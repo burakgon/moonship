@@ -617,6 +617,8 @@ pub struct Known {
     pub hearer: String,
     /// The models on this computer, as the `hear` part tells them.
     pub models: Models,
+    /// Which services have a key: none while the keychain is asked.
+    pub keyed: Option<Result<crate::hearing::Keyed, String>>,
 }
 
 /// The Whisper models of a computer: whether it has the program to hear
@@ -698,6 +700,11 @@ pub enum Fetched {
     Check(String, String),
     Offers(String, Result<Vec<Offer>, String>),
     Models(Option<Models>),
+    /// Which services have a key, as the keychain told.
+    Keyed(Result<crate::hearing::Keyed, String>),
+    /// A key kept or forgotten, by the service's id: why not, where not.
+    Saved(&'static str, bool, Result<(), String>),
+    Microphones(Vec<(String, String)>),
 }
 
 /// The languages a hearer elsewhere is told, by ISO 639-1, as the owner's
@@ -819,6 +826,15 @@ pub struct Voice {
     told: Vec<mpsc::Receiver<Fetched>>,
     tested: Option<String>,
     microphones: Option<(Instant, Vec<(String, String)>)>,
+    /// Which services have a key, as read beside the window: none while
+    /// it is asked; and for what it was asked last.
+    pub keyed: Option<Result<crate::hearing::Keyed, String>>,
+    pub keyed_for: Option<(u64, String)>,
+    /// Keys just kept, for the window to choose who hears by.
+    pub saved: Vec<&'static str>,
+    /// Whether Settings shows talking now: the microphones are listed
+    /// then alone.
+    pub listing: bool,
     /// This computer's models, as read last, and when.
     pub models: Models,
     pub models_read: Option<Instant>,
@@ -861,6 +877,10 @@ impl Default for Voice {
             microphones: None,
             models: Models::default(),
             models_read: None,
+            keyed: None,
+            keyed_for: None,
+            saved: Vec::new(),
+            listing: false,
         }
     }
 }
@@ -994,6 +1014,22 @@ impl Voice {
                     self.offers.retain(|(of, _)| *of != computer);
                     self.offers.push((computer, list));
                 }
+                Fetched::Keyed(keyed) => {
+                    self.keyed = Some(keyed);
+                    // Who hears is made anew from it.
+                    self.made = None;
+                }
+                Fetched::Saved(id, kept, Ok(())) => {
+                    self.stamp += 1;
+                    self.forget_catalog(id);
+                    if kept {
+                        self.saved.push(id);
+                    } else {
+                        self.check(id, "The key is forgotten.".into());
+                    }
+                }
+                Fetched::Saved(id, _, Err(why)) => self.check(id, format!("The keychain did not keep it: {why}")),
+                Fetched::Microphones(list) => self.microphones = Some((Instant::now(), list)),
                 Fetched::Models(models) => {
                     if let Some(models) = models {
                         self.models = models;
@@ -1024,9 +1060,15 @@ impl Voice {
         self.ear.as_ref().is_some_and(|ear| ear.recognizes())
     }
 
-    /// The microphones there are, an id and a name.
-    pub fn microphones(&self) -> Vec<(String, String)> {
-        self.ear.as_ref().map(|ear| ear.microphones()).unwrap_or_default()
+    /// Lists the microphones beside the window, each few seconds while
+    /// Settings shows talking: the last list is kept meanwhile.
+    pub fn list_microphones(&mut self, waker: &Waker, now: Instant) {
+        if !self.listing || self.microphones.as_ref().is_some_and(|(at, _)| now.saturating_duration_since(*at) < Duration::from_secs(5)) {
+            return;
+        }
+        let Some(list) = self.ear.as_ref().map(|ear| ear.microphones()) else { return };
+        self.microphones = Some((now, self.microphones.take().map(|(_, m)| m).unwrap_or_default()));
+        self.fetch("microphones".into(), waker, move || Fetched::Microphones(list()));
     }
 
     pub fn busy(&self) -> bool {
@@ -1782,10 +1824,7 @@ impl Voice {
         if self.ear.is_some() && self.keyboard.as_ref().is_none_or(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(1)) {
             self.keyboard = Some((now, self.keyboard_language()));
         }
-        // The microphones, listed again each few seconds while shown.
-        if self.ear.is_some() && self.microphones.as_ref().is_none_or(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(5)) {
-            self.microphones = Some((now, self.microphones()));
-        }
+
         let testing = matches!(&self.phase, Phase::Listening(s) | Phase::Finishing(s, _) if s.target.same(&Target::Test));
         let level = match &self.phase {
             Phase::Listening(s) if testing => level_line(&s.meter.bars),
@@ -1805,6 +1844,7 @@ impl Voice {
             level,
             hearer: self.hearer.as_ref().map(Hearer::told).unwrap_or_default(),
             models: self.models.clone(),
+            keyed: self.keyed.clone(),
         };
         KNOWN.with(|k| *k.borrow_mut() = known);
         if self.ear.is_some() && self.access.is_none_or(|(at, _)| now.saturating_duration_since(at) >= Duration::from_secs(2)) {

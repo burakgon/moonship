@@ -290,6 +290,37 @@ fn switches(tag: u8, length: usize) -> bool {
 /// The most of one held request: a project's files, and room for a
 /// Helper's environment.
 const HELD_MOST: usize = crate::projects::FILES_LIMIT + (256 << 10);
+/// What the sending end said of the gates it judges, as it started this
+/// end: none from one before 0.30.
+fn told_gates() -> Option<&'static str> {
+    static TOLD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    TOLD.get_or_init(|| std::env::var(super::GATES_VAR).ok()).as_deref()
+}
+
+/// Who started this far end, as this computer's Core tells it: asked once,
+/// on the first of a person's requests. sshd and Direct are a person's; a
+/// Terminal's program is not, whatever it sets.
+fn started_by() -> crate::who::Who {
+    static WHO: std::sync::Mutex<Option<crate::who::Who>> = std::sync::Mutex::new(None);
+    let mut kept = WHO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(who) = *kept {
+        return who;
+    }
+    let who = crate::who::told(Some(std::process::id()));
+    // One the Core did not answer is asked again next time.
+    if who.lasting() {
+        *kept = Some(who);
+    }
+    who
+}
+
+/// The most of a held request about talking: a recording, and its words.
+const HELD_VOICE: usize = crate::hearing::MOST + (64 << 10);
+
+/// How many requests about talking this host hears at once: one more is
+/// told it is busy.
+const VOICE_AT_ONCE: usize = 2;
+static VOICE_NOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl Gate {
     fn feed(&mut self, bytes: &[u8]) -> Vec<Piece> {
@@ -343,7 +374,7 @@ impl Gate {
             self.after = first && switches(tag, length);
             let head = std::mem::take(&mut self.head);
             if crate::who::gated(tag) {
-                if length > HELD_MOST {
+                if length > if tag == Request::VOICE_TAG { HELD_VOICE } else { HELD_MOST } {
                     pieces.push(Piece::Large);
                     return pieces;
                 }
@@ -1037,6 +1068,19 @@ impl Link<'_> {
                     loop {
                         let request = match ch.partial.take_frame(MAX_REQUEST) {
                             Ok(Some(frame)) => {
+                                // A person's request from a sender that does not
+                                // judge it: refused, whatever it is.
+                                if let Some(&tag) = frame.first()
+                                    && super::PERSONS.iter().any(|(of, _)| *of == tag)
+                                    && let Err(reason) = super::served(tag, told_gates(), started_by())
+                                {
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                    self.remove(id, false);
+                                    let (read, mut write) = UnixStream::pair()?;
+                                    self.add(id, read)?;
+                                    let _ = write.write_all(&crate::wire::Reply::Failed { reason }.encode());
+                                    return Ok(());
+                                }
                                 let first = std::mem::take(&mut ch.fresh);
                                 // A chat's own socket, its lines passed through.
                                 // A client may say its first line without waiting:
@@ -1159,11 +1203,22 @@ impl Link<'_> {
                                     self.remove(id, false);
                                     let (read, mut write) = UnixStream::pair()?;
                                     self.add(id, read)?;
-                                    std::thread::spawn(move || {
-                                        use crate::wire::Reply;
+                                    use std::sync::atomic::Ordering;
+                                    use crate::wire::Reply;
+                                    // A few at once: each holds a recording and a service's time.
+                                    if VOICE_NOW.fetch_add(1, Ordering::AcqRel) >= VOICE_AT_ONCE {
+                                        VOICE_NOW.fetch_sub(1, Ordering::AcqRel);
+                                        let _ = write.write_all(&Reply::Failed { reason: "This computer is hearing other recordings: try again in a moment.".into() }.encode());
+                                        return Ok(());
+                                    }
+                                    let spawned = std::thread::Builder::new().name("voice-serve".into()).spawn(move || {
                                         let reply = crate::hearing::serve(&words, &payload).map_or_else(|reason| Reply::Failed { reason }, |text| Reply::Text { text });
                                         let _ = write.write_all(&reply.encode());
+                                        VOICE_NOW.fetch_sub(1, Ordering::AcqRel);
                                     });
+                                    if spawned.is_err() {
+                                        VOICE_NOW.fetch_sub(1, Ordering::AcqRel);
+                                    }
                                     return Ok(());
                                 }
                                 let slow = Some(&frame).filter(|frame| frame.len() <= 512).and_then(|frame| Request::decode(frame));

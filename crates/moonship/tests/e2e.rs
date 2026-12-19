@@ -16395,6 +16395,7 @@ mod started;
 mod trips;
 mod usage;
 mod versions;
+mod who;
 
 #[cfg(target_os = "linux")]
 fn usage(pid: u32) -> (u64, u64) {

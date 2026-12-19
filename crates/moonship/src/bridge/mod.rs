@@ -11,6 +11,69 @@ use crate::wire::{self, Reply, Request};
 use profile::Host;
 use crate::update::Version;
 use std::io;
+
+/// How many of a person's requests the sending end of a Bridge judges
+/// before they go (`who`'s table): told to the far end when it starts it,
+/// as `MOONSHIP_BRIDGE_GATES`. An end before 0.30 says nothing, and judges
+/// none of them.
+///
+/// The far end serves a tag of `PERSONS` only where the sender said a
+/// number at least as high as the tag's: a sender that does not judge it
+/// could pass a program's request. A later release that makes another tag
+/// a person's alone adds it to `PERSONS` with the next number, and raises
+/// `GATES` to it.
+pub const GATES: u32 = 1;
+pub const GATES_VAR: &str = "MOONSHIP_BRIDGE_GATES";
+pub const PERSONS: [(u8, u32); 3] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1)];
+
+/// What a program is told it cannot do, by the tag it sent.
+fn cannot(tag: u8) -> &'static str {
+    if tag == Request::VOICE_TAG { crate::hearing::CANNOT } else { crate::hear::CANNOT }
+}
+
+/// Whether the far end serves a request with `tag`: to a far end this
+/// computer's Core says a person started (sshd or Direct; never one started
+/// inside a Terminal, whatever it says of itself), whose sender said `told`
+/// of the gates it judges. Why not, where not.
+pub fn served(tag: u8, told: Option<&str>, who: crate::who::Who) -> Result<(), String> {
+    let Some((_, needs)) = PERSONS.iter().find(|(of, _)| *of == tag) else { return Ok(()) };
+    if !who.person() {
+        return Err(who.refusal(cannot(tag)));
+    }
+    let judged = told.and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
+    if judged >= *needs {
+        Ok(())
+    } else {
+        Err("The computer you connect from has a Moonship older than 0.30: update Moonship there to hear speech or manage its keys and models here.".into())
+    }
+}
+
+#[cfg(test)]
+mod gates {
+    use super::*;
+    use crate::who::Who;
+
+    #[test]
+    fn a_sender_that_does_not_judge_a_persons_request_is_never_served_one() {
+        for tag in [Request::VOICE_TAG, Request::HEAR_TAG, Request::HEAR_SOUND_TAG] {
+            // Silent, as before 0.30, or garbled: refused.
+            for told in [None, Some(""), Some("0"), Some("0.29.0"), Some("yes")] {
+                assert!(served(tag, told, Who::Person).unwrap_err().contains("update Moonship there"), "{tag} {told:?}");
+            }
+            // A sender of 0.30 judges them.
+            assert_eq!(served(tag, Some(&GATES.to_string()), Who::Person), Ok(()));
+            // A far end started inside a Terminal is a program's, whatever
+            // it says of its sender; one the Core cannot place is too.
+            for who in [Who::Program(Some(7)), Who::Program(None), Who::Silent, Who::Unseen] {
+                assert_eq!(served(tag, Some(&GATES.to_string()), who), Err(who.refusal(cannot(tag))), "{tag} {who:?}");
+            }
+            // Every tag of the list is one the table makes a person's.
+            assert!(crate::who::gated(tag));
+        }
+        // Any other request is served as before.
+        assert_eq!(served(Request::PROFILES_TAG, None, Who::Program(Some(7))), Ok(()));
+    }
+}
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;

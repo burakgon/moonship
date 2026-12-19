@@ -24,6 +24,8 @@ pub enum Fault {
     Said(u16, String),
     /// It answered with something that is no answer.
     Garbled,
+    /// The keychain did not give the key: why.
+    Keychain(String),
 }
 
 impl Fault {
@@ -38,6 +40,7 @@ impl Fault {
             Fault::Said(code, why) if why.is_empty() => format!("it answered {code}"),
             Fault::Said(_, why) => why.trim_end_matches('.').to_owned(),
             Fault::Garbled => "it answered with no words".into(),
+            Fault::Keychain(why) => why.trim_end_matches('.').to_owned(),
         }
     }
 }

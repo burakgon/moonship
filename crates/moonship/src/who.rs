@@ -108,23 +108,79 @@ impl Who {
 /// Who process `pid` is, as this computer's Core tells it to a process of
 /// this computer that is not the Core: a Bridge for the peer of its own
 /// socket, a chat's program for one of its clients. Where no Keeper runs
-/// here, no Terminal is open, so none asks from one: a person. Where the
-/// Core does not answer, is older or answers what does not read, a
-/// program. It may wait seconds for the Core: the Bridge asks on a thread
-/// of its own; a chat's program as a client comes, and again only while
-/// the Core could not tell.
+/// in the runtime folder, its processes alone tell (`judge` with no
+/// Terminal known). Where the Core does not answer, is older or answers
+/// what does not read, a program. A person is never one below a Keeper of
+/// any Moonship, whichever folder it serves, as the system tells its
+/// processes: the folder is the asker's to name (`MOONSHIP_RUNTIME_DIR`),
+/// and one of its own, empty or with a Core of its own, must not make a
+/// program in a Terminal a person (0.30). It may wait seconds for the
+/// Core: the Bridge asks on a thread of its own; a chat's program as a
+/// client comes, and again only while the Core could not tell.
 pub fn told(pid: Option<u32>) -> Who {
     use std::time::Duration;
     let runtime = crate::runtime::Runtime::locate();
     let keeper = std::fs::read_to_string(runtime.keeper_pid_file()).ok().and_then(|text| text.trim().parse::<Pid>().ok());
     if keeper.is_none_or(|keeper| keeper <= 1 || crate::sys::process(keeper).is_none()) {
-        return Who::Person;
+        return judge(pid, &Processes);
     }
-    let Some(pid) = pid else { return Who::Unseen };
+    let Some(asker) = pid else { return Who::Unseen };
     let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return Who::Silent };
     let _ = core.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = core.set_write_timeout(Some(Duration::from_secs(3)));
-    answered(crate::cli::exchange(&mut core, &Request::Who { pid }).ok())
+    match answered(crate::cli::exchange(&mut core, &Request::Who { pid: asker }).ok()) {
+        // Whatever Core the folder holds, the processes tell too.
+        Who::Person => judge(pid, &Processes),
+        told => told,
+    }
+}
+
+/// Whether process `pid` is a Keeper of Moonship, of any runtime folder:
+/// Moonship's program run as `keeper`, as the App, a command and launchd
+/// start one and each Handoff runs it again. One that only looks like one
+/// makes the processes below it programs, never a person.
+pub(crate) fn is_keeper(pid: Pid) -> bool {
+    let arguments = crate::sys::arguments(pid);
+    matches!(arguments.as_slice(), [file, role] if role == "keeper" && std::path::Path::new(file).file_name().is_some_and(|name| name == "moonship"))
+}
+
+/// This computer's processes as the system tells them, and no Terminal:
+/// what `told` judges by where no Core of the folder could.
+struct Processes;
+
+impl Seen for Processes {
+    fn terminal(&self, _: Pid) -> Option<u32> {
+        None
+    }
+    fn keeper(&self, _: Pid) -> bool {
+        false
+    }
+    fn other_keeper(&self, pid: Pid) -> bool {
+        is_keeper(pid)
+    }
+    fn core(&self, _: Pid) -> bool {
+        false
+    }
+    fn parent(&self, pid: Pid) -> Option<Pid> {
+        crate::sys::parent(pid)
+    }
+    fn names(&self, pid: Pid) -> Vec<String> {
+        let name = crate::sys::process(pid).map(|process| process.name);
+        let path = crate::sys::program_path(pid).and_then(|path| Some(path.file_name()?.to_str()?.to_owned()));
+        name.into_iter().chain(path).collect()
+    }
+    fn session(&self, pid: Pid) -> Option<Pid> {
+        crate::sys::session(pid)
+    }
+    fn of_session(&self, _: Pid) -> Option<u32> {
+        None
+    }
+    fn ended(&self, _: Pid) -> bool {
+        false
+    }
+    fn borrowed(&self, _: Pid, _: bool) -> Option<u32> {
+        None
+    }
 }
 
 /// What this computer's Core tells of process `pid` (`told`), and who it
@@ -289,6 +345,10 @@ pub const TABLE: &[Line] = &[
     // disk. Every word of it, listing too.
     line(Request::HEAR_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
     line(Request::HEAR_SOUND_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
+    // Talking heard elsewhere (0.30): who hears, its keys and what it hears
+    // are a person's, every word of it (ADR 0047): a program would spend or
+    // replace their key.
+    line(Request::VOICE_TAG, &[], 0, Need::Person(crate::hearing::CANNOT)),
 ];
 
 const fn line(tag: u8, words: &'static [&'static str], least: usize, need: Need) -> Line {
@@ -358,6 +418,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
         Request::AgentTab(_) => (AGENT_TAB, Vec::new()),
         Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
         Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
+        Request::Voice { words, .. } => (Request::VOICE_TAG, strs(words)),
         _ => return None,
     })
 }
@@ -399,6 +460,9 @@ pub(crate) trait Seen {
     /// Whether `pid` is the Keeper, whose children are the Terminals'
     /// programs and the Core.
     fn keeper(&self, pid: Pid) -> bool;
+    /// Whether `pid` is a Keeper of Moonship other than that one: of any
+    /// runtime folder (`is_keeper`).
+    fn other_keeper(&self, pid: Pid) -> bool;
     /// Whether `pid` is the Core that asks.
     fn core(&self, pid: Pid) -> bool;
     /// Its parent, where it can be read.
@@ -449,6 +513,12 @@ pub(crate) fn judge(pid: Option<u32>, seen: &impl Seen) -> Who {
             Some(parent) if seen.keeper(parent) && !seen.core(at) => {
                 opening = true;
                 break;
+            }
+            // Below another Keeper, in a session not its own: a program
+            // of one of its Terminals, which began sessions of their own.
+            // Its Core, in the Keeper's session, goes on up.
+            Some(parent) if seen.other_keeper(parent) && (seen.session(at).is_none() || seen.session(at) != seen.session(parent)) => {
+                return Who::Program(None);
             }
             Some(parent) => at = parent,
             // Not even its own process reads: not one of a person's.
@@ -516,6 +586,9 @@ mod tests {
         fn keeper(&self, pid: Pid) -> bool {
             pid == self.keeper
         }
+        fn other_keeper(&self, pid: Pid) -> bool {
+            pid != self.keeper && self.of(pid).is_some_and(|p| p.2 == "moonship keeper")
+        }
         fn core(&self, pid: Pid) -> bool {
             pid == self.core
         }
@@ -582,6 +655,13 @@ mod tests {
         // A shell in another terminal program, through root's login.
         let elsewhere = [(900, Some(800), "moonship", 800, 99), (800, Some(300), "-zsh", 800, 99), (300, Some(200), "login", 300, 99), (200, Some(1), "Terminal", 200, 0)];
         assert_eq!(judge(Some(900), &with(&elsewhere)), Who::Person);
+        // Below another Keeper, of a runtime folder a program named: its
+        // Terminal began a session of its own, so it is a program, wherever
+        // it asks; that Keeper's Core and what it starts are in its session.
+        let other = [(400, Some(1), "moonship keeper", 400, 0), (410, Some(400), "moonship", 400, 0), (420, Some(400), "zsh", 420, 66)];
+        assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(420), "moonship", 420, 66)]].concat())), Who::Program(None));
+        assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(410), "moonship", 400, 0)]].concat())), Who::Person);
+        assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(400), "sh", 900, 0)]].concat())), Who::Program(None));
     }
 
     #[test]
@@ -701,6 +781,18 @@ mod tests {
 
     // A program in a Terminal hears with no model and downloads none, over
     // a bridge as here: only a person, from the window or a phone, does.
+    #[test]
+    fn a_program_is_refused_every_word_of_talking_heard_elsewhere() {
+        let voice = |w: &[&str], payload: &[u8]| Request::Voice { words: w.iter().map(|word| (*word).to_owned()).collect(), payload: payload.to_vec() };
+        for request in [voice(&["key", "set", "openai"], b"sk-program"), voice(&["key", "remove", "openai"], b""), voice(&["hear", "openai", "gpt-transcribe", "en"], b"RIFF"), voice(&["offers"], b""), voice(&["models", "openai"], b""), voice(&[], b"")] {
+            assert_eq!(need(&request), Need::Person(crate::hearing::CANNOT));
+            let refused = for_program(&request, Who::Program(Some(3))).unwrap_err();
+            assert_eq!(refused, format!("Moonship cannot tell a person from a program inside a Terminal, so nothing there can {}. Use the App, or a shell outside Moonship.", crate::hearing::CANNOT));
+        }
+        // Held whole on the way to another computer, to be read there first.
+        assert!(gated(Request::VOICE_TAG));
+    }
+
     #[test]
     fn a_program_is_refused_every_hearing_request() {
         let hear = |w: &[&str]| Request::Hear(w.iter().map(|word| (*word).to_owned()).collect());

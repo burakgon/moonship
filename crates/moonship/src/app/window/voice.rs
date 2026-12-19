@@ -23,6 +23,21 @@ impl Viewer {
             }
         }
         self.voice.begin(&view.waker());
+        // Which services have a key, read beside the window whenever a key
+        // or the own server's address changed.
+        let want = (self.voice.stamp, self.settings.voice.server.clone());
+        if self.voice.possible() && self.voice.keyed_for.as_ref() != Some(&want) {
+            self.voice.keyed_for = Some(want);
+            let server = self.settings.voice.server.clone();
+            // Named by what it is asked for: a fetch for an older address
+            // still on its way never holds back the one for the new.
+            self.voice.fetch(format!("keyed {} {server}", self.voice.stamp), &view.waker(), move || talking::Fetched::Keyed(crate::hearing::keyed(&server)));
+        }
+        self.voice.listing = self.screen.is_some();
+        self.voice.list_microphones(&view.waker(), Instant::now());
+        if !self.voice.saved.is_empty() {
+            self.voice_saved(view);
+        }
         // Who hears, made again when what it is made of changed.
         // The models on this computer, read again: often while one comes
         // down, else now and then.
@@ -59,7 +74,8 @@ impl Viewer {
     fn voice_hearer(&mut self) {
         use crate::hearing::{self, Ask, providers};
         let choices = self.voice.choices.clone();
-        self.voice.ready = providers::ALL.iter().filter(|p| hearing::ready(p, &choices.server)).map(|p| p.id).collect();
+        let keyed = self.voice.keyed.clone().and_then(Result::ok).unwrap_or_default();
+        self.voice.ready = providers::ALL.iter().filter(|p| hearing::ready_with(p, &choices.server, &keyed)).map(|p| p.id).collect();
         if self.voice.models.helper && self.voice.models.chosen(&choices).is_some_and(|m| m.state == "ready") {
             self.voice.ready.push("model");
         }
@@ -124,7 +140,7 @@ impl Viewer {
                 }
             }
             id => match providers::of(id) {
-                Some(provider) if hearing::ready(provider, &choices.server) => {
+                Some(provider) if hearing::ready_with(provider, &choices.server, &keyed) => {
                     let model = choices.model(provider.id).unwrap_or_else(|| provider.models.first().map(|(m, _)| (*m).to_owned()).unwrap_or_default());
                     let label = provider.models.iter().find(|(m, _)| *m == model).map_or_else(|| model.clone(), |(_, name)| (*name).to_owned());
                     let server = choices.server.clone();
@@ -134,6 +150,10 @@ impl Viewer {
                         hearing::transcribe(&ask, wav).map_err(|fault| fault.short())
                     });
                     Some(talking::Hearer { name: provider.name.into(), model: label, hear: Some(hear), stream: None })
+                }
+                Some(_) if self.voice.keyed.is_none() => {
+                    self.voice.missing = "Moonship is still asking the keychain for your keys.".into();
+                    None
                 }
                 Some(provider) => {
                     self.voice.missing = if provider.base.is_empty() { "Give the address of your server in Settings, Voice.".into() } else { format!("Add your {} key in Settings, Voice.", provider.name) };
@@ -149,7 +169,7 @@ impl Viewer {
             "off" => talking::Tidying::Off,
             "fillers" => talking::Tidying::Fillers,
             other => match other.split_once(' ').and_then(|(id, model)| Some((providers::of(id)?, model.to_owned()))) {
-                Some((provider, model)) if hearing::ready(provider, &choices.server) => {
+                Some((provider, model)) if hearing::ready_with(provider, &choices.server, &keyed) => {
                     let (provider, server) = (*provider, choices.server.clone());
                     let tidy: talking::Tidy = std::sync::Arc::new(move |words: &str| hearing::write(&provider, &server, &model, hearing::TIDY_RULES, words).map_err(|fault| fault.short()));
                     talking::Tidying::Model(provider.name.into(), tidy)
@@ -184,20 +204,30 @@ impl Viewer {
         if key.is_empty() {
             return;
         }
-        let done = crate::hearing::keys::set(id, key);
-        match done {
-            Ok(()) => {
-                self.voice.stamp += 1;
-                self.voice.forget_catalog(id);
-                // Given a key, it is who hears: the person chose it.
-                if self.settings.voice.hears.is_empty() || !self.voice.ready.contains(&id) {
-                    let _ = self.write_setting(view, "voice-hears", id);
-                }
-                self.voice_check(view, id);
+        // Kept beside the window: the keychain may ask the person. The
+        // own server's key is kept for the address it is typed for.
+        let (key, server) = (key.to_owned(), crate::hearing::providers::root(&self.settings.voice.server));
+        self.voice.check(id, "Asking the keychain…".into());
+        self.voice.fetch(format!("key {id}"), &view.waker(), move || {
+            let done = if id == "server" {
+                server.ok_or_else(|| "give the address first".to_owned()).and_then(|at| crate::hearing::keys::set_server(&at, &key))
+            } else {
+                crate::hearing::keys::set(id, &key)
+            };
+            talking::Fetched::Saved(id, true, done)
+        });
+        view.request_frame();
+    }
+
+    /// Keys just kept: each service is who hears, as the person chose it by
+    /// giving it a key, and is checked.
+    fn voice_saved(&mut self, view: View) {
+        for id in std::mem::take(&mut self.voice.saved) {
+            if self.settings.voice.hears.is_empty() || !self.voice.ready.contains(&id) {
+                let _ = self.write_setting(view, "voice-hears", id);
             }
-            Err(why) => self.voice.check(id, format!("Could not keep the key: {why}")),
+            self.voice_check(view, id);
         }
-        self.voice_sync(view);
     }
 
     /// A model named by hand: the service's model from now on, and the
@@ -259,15 +289,11 @@ impl Viewer {
 
     /// The key forgotten, once the person said so.
     pub(super) fn voice_forgotten(&mut self, view: View, id: &'static str) {
-        match crate::hearing::keys::remove(id) {
-            Ok(()) => {
-                self.voice.stamp += 1;
-                self.voice.forget_catalog(id);
-                self.voice.check(id, "The key is forgotten.".into());
-            }
-            Err(why) => self.voice.check(id, format!("Could not forget the key: {why}")),
-        }
-        self.voice_sync(view);
+        self.voice.check(id, "Asking the keychain…".into());
+        self.voice.fetch(format!("forget {id}"), &view.waker(), move || {
+            let done = if id == "server" { crate::hearing::keys::remove_server() } else { crate::hearing::keys::remove(id) };
+            talking::Fetched::Saved(id, false, done)
+        });
         view.request_frame();
     }
 

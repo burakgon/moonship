@@ -873,9 +873,18 @@ fn hears_line(row: Row, settings: &Settings) -> Option<String> {
                     None => format!("One of your computers hears with its own keys and models.{check}"),
                 },
                 "server" if providers::root(&voice.server).is_none() => format!("{}. Words come when you stop.", providers::CUSTOM.line),
+                // A key given for another address is not sent to this one.
+                "server" if known.keyed.as_ref().and_then(|k| k.as_ref().ok()).is_some_and(|k| k.moved) => {
+                    format!("The address changed since its key was given: the key is not sent to {}. Give it again for this address.{check}", voice.server)
+                }
                 "server" => format!("{now}Sent to {} alone. Words come when you stop.{check}", voice.server),
                 id => {
                     let p = providers::of(id)?;
+                    match &known.keyed {
+                        None => return Some(format!("{}. Asking the keychain…", p.line)),
+                        Some(Err(why)) => return Some(format!("{}. The keychain did not answer: {why}.", p.line)),
+                        Some(Ok(_)) => {}
+                    }
                     if known.ready.contains(&p.id) {
                         let keeper = crate::hearing::keys::kept_where();
                         format!("{now}{}. Your key, {keeper}; sent to {} alone. Words come when you stop.{check}", p.line, p.name)
@@ -2212,9 +2221,7 @@ impl SettingsScreen {
                 if crate::hearing::providers::root(&now.settings.voice.server).is_some() {
                     if typing {
                         parts.push(Part::KeyField(i));
-                        // As the hearers were last read away from this
-                        // thread: the keychain is never asked while laid out.
-                        if ready {
+                        if crate::app::voice::known().keyed.and_then(Result::ok).is_some_and(|k| k.ids.contains(&id)) {
                             parts.push(Part::Forget(i));
                         }
                     } else {

@@ -58,6 +58,10 @@ impl Seen for Facts<'_> {
         pid == self.keeper
     }
 
+    fn other_keeper(&self, pid: Pid) -> bool {
+        pid != self.keeper && crate::who::is_keeper(pid)
+    }
+
     fn core(&self, pid: Pid) -> bool {
         pid == self.own
     }
