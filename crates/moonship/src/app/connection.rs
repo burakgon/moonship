@@ -59,6 +59,8 @@ struct Inner {
     /// The same of each profile's version.
     versions: Mutex<HashMap<String, Versioned>>,
     reader: Mutex<Option<UnixStream>>,
+    /// Since when its Sidebar has been lost, after it was heard once.
+    lost: Mutex<Option<Instant>>,
 }
 
 /// A profile's version as read last, and how it is being asked.
@@ -161,6 +163,9 @@ impl Connection {
         self.0.interruptions.load(Ordering::Acquire)
     }
     pub fn follow(&self, ready: bool) {
+        let mut lost = self.0.lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *lost = if ready { None } else { Some(lost.unwrap_or_else(Instant::now)) };
+        drop(lost);
         if ready {
             self.0.synced.store(true, Ordering::Release);
             self.0.ready.store(true, Ordering::Release);
@@ -174,6 +179,11 @@ impl Connection {
         if self.0.single && self.remote() {
             self.follow(ready);
         }
+    }
+    /// Stale, and for longer than `grace` since its Sidebar was lost: a
+    /// reconnect that takes less is not worth telling.
+    pub fn stale_for(&self, grace: std::time::Duration) -> bool {
+        self.stale() && self.0.lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none_or(|since| since.elapsed() >= grace)
     }
     pub fn stale(&self) -> bool {
         (self.remote() || self.0.synced.load(Ordering::Acquire)) && !self.0.ready.load(Ordering::Acquire)
