@@ -190,7 +190,9 @@ impl Repo {
         let git_dir = PathBuf::from(lines.next()?);
         let scope = lines.next().unwrap_or_default().to_owned();
         let fine = scope.is_empty() || (scope.ends_with('/') && safe_path(scope.trim_end_matches('/')));
-        (top.is_absolute() && git_dir.is_absolute() && fine).then(|| Repo { top, git_dir, scope, known: RefCell::default(), seen: RefCell::default() })
+        let repo = (top.is_absolute() && git_dir.is_absolute() && fine).then(|| Repo { top, git_dir, scope, known: RefCell::default(), seen: RefCell::default() })?;
+        sweep(&repo.git_dir);
+        Some(repo)
     }
 
     /// Whether checkpoints are kept here: not where the repository's work
@@ -204,6 +206,11 @@ impl Repo {
         }
         if home.is_some_and(|home| canonical(home) == top) {
             return Err("This folder is in a Git repository of your whole home folder, whose files are too many to keep at every message.".into());
+        }
+        // Git may fetch a file it lacks from the network to read it there,
+        // asking for a password: before 2.44 whatever it is told.
+        if self.text(&["config", "--get", "extensions.partialClone"], &[]).is_ok_and(|v| !v.is_empty()) {
+            return Err("This folder is in a partial clone, whose files Git may fetch from the network to read them.".into());
         }
         Ok(())
     }
@@ -1253,29 +1260,41 @@ impl Repo {
             }
             _ => {}
         }
-        let Some(name) = target.file_name().and_then(|n| n.to_str()) else {
-            restored.failed.push(path.to_owned());
-            return;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::MetadataExt;
+        // Made where it was read out and moved over its place in one step,
+        // where both are on one disk; else made beside it under a name of its
+        // own first.
+        let disk = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.dev()).ok();
+        let one_disk = disk(staged).is_some() && disk(staged) == target.parent().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.dev());
+        let from = if one_disk {
+            staged.with_extension("made")
+        } else {
+            let mut bytes = [0u8; 6];
+            let name = target.file_name().and_then(|n| n.to_str());
+            match (name, crate::sys::random(&mut bytes)) {
+                (Some(name), Ok(())) => target.with_file_name(format!(".{name}.moonship-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())),
+                _ => {
+                    restored.failed.push(path.to_owned());
+                    return;
+                }
+            }
         };
-        let mut bytes = [0u8; 6];
-        let _ = crate::sys::random(&mut bytes);
-        let tag: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let beside = target.with_file_name(format!(".{name}.moonship-{tag}"));
         let made = if entry.mode == "120000" {
-            use std::os::unix::ffi::OsStrExt;
-            std::fs::read(staged).and_then(|to| std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&to), &beside))
+            std::fs::read(staged).and_then(|to| std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&to), &from))
         } else {
             let exec = entry.mode == "100755";
             // The file's own permissions, or a new one's as the umask gives.
             let made = std::fs::metadata(staged).map_or(0o644, |m| m.permissions().mode() & 0o666);
             let base = existing.as_ref().filter(|m| m.is_file()).map_or(made, |m| m.permissions().mode() & 0o666);
             let mode = if exec { base | ((base & 0o444) >> 2) } else { base };
-            std::fs::rename(staged, &beside).or_else(|_| std::fs::copy(staged, &beside).map(drop)).and_then(|()| std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(mode)))
+            let moved = if one_disk { std::fs::rename(staged, &from) } else { std::fs::copy(staged, &from).map(drop) };
+            moved.and_then(|()| std::fs::set_permissions(&from, std::fs::Permissions::from_mode(mode)))
         };
-        match made.and_then(|()| std::fs::rename(&beside, &target)) {
+        match made.and_then(|()| std::fs::rename(&from, &target)) {
             Ok(()) => restored.changed += 1,
             Err(_) => {
-                let _ = std::fs::remove_file(&beside);
+                let _ = std::fs::remove_file(&from);
                 restored.failed.push(path.to_owned());
             }
         }
@@ -1516,6 +1535,26 @@ impl Dirs {
             }
         }
         true
+    }
+}
+
+/// Folders of Moonship's own in the Git folder `git_dir` that a program which
+/// ended part way left behind: gone after an hour. Only folders of exactly
+/// those names, never through a link.
+fn sweep(git_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(git_dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(tag) = name.to_str().and_then(|name| ["moonship-blobs-", "moonship-rules-", "moonship-files-"].iter().find_map(|label| name.strip_prefix(label))) else { continue };
+        if tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        let old = meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(60 * 60));
+        if meta.file_type().is_dir() && old {
+            let _ = std::fs::remove_dir_all(&path);
+        }
     }
 }
 
