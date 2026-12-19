@@ -81,6 +81,8 @@ pub enum Deco {
     Check { x: f64, y: f64, ticked: bool },
     /// A Copy for the code block whose text it holds.
     Copy { x: f64, y: f64, width: f64, height: f64, text: String },
+    /// The file a code block is of, which opens it.
+    Named { x: f64, y: f64, width: f64, height: f64, path: String },
 }
 
 /// A table wider than its room: where it is, and how wide it and its room
@@ -555,7 +557,7 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
                 };
                 *y += paragraph(spans, Look { style, line, ink }, room, x, *y, &mut laid.lines);
             }
-            Block::Code { lang, text, lines } => code(lang, text, lines, room, x, y, laid),
+            Block::Code { lang, text, lines, name } => code(lang, name, text, lines, room, x, y, laid),
             Block::Quote(inner) => {
                 let top = *y;
                 put(inner, room - 15.5, x + 15.5, y, Ink::Secondary, laid);
@@ -596,12 +598,24 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
 
 /// A fenced block: its language and Copy over its lines, which break where
 /// the box ends.
-fn code(lang: &str, text: &str, starts: &[usize], room: f64, x: f64, y: &mut f64, laid: &mut Laid) {
+#[allow(clippy::too_many_arguments)]
+fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64, y: &mut f64, laid: &mut Laid) {
     let top = *y;
     let head = 30.;
     let inner = room - 28.;
+    // A file named by the fence: its name opens it, and its kind is that
+    // of its name where the fence says no other.
+    let lang = if name.is_empty() || (!lang.is_empty() && !lang.contains([':', '/', '.', '='])) { lang } else { name.rsplit_once('.').map_or("", |(_, ext)| ext) };
     let language = language_name(lang);
-    laid.decos.push(Deco::Word { x: x + 14., y: top, width: inner - 60., height: head, text: language, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
+    if name.is_empty() {
+        laid.decos.push(Deco::Word { x: x + 14., y: top, width: inner - 60., height: head, text: language, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
+    } else {
+        let wide = (wide(Style::Note, name) + 2.).min(inner - 90.);
+        laid.decos.push(Deco::Named { x: x + 14., y: top, width: wide, height: head, path: name.to_owned() });
+        if !lang.is_empty() {
+            laid.decos.push(Deco::Word { x: x + 14. + wide + 8., y: top, width: (inner - 60. - wide - 8.).max(0.), height: head, text: language, style: Style::Note, ink: Ink::Tertiary, align: Align::Start });
+        }
+    }
     laid.decos.push(Deco::Copy { x: x + room - 70., y: top, width: 62., height: head, text: text.to_owned() });
     *y += head;
     let lexer = syntax::language(&format!("x.{}", extension(lang)));
@@ -841,6 +855,13 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                         p.sized(r, crate::app::icons::Icon::Check, 12., [0xff; 3]);
                     } else {
                         p.fill(r, 4., tint(t.chrome.label, 0x1a));
+                    }
+                }
+                Deco::Named { x: dx, y: dy, width, height, path } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
+                    if visible(r.y, r.height) {
+                        let lit = copying.0 == Some(path.as_str());
+                        p.text(r, path, Style::Note, Align::Start, if lit { t.accent() } else { t.chrome.label });
                     }
                 }
                 Deco::Copy { x: dx, y: dy, width, height, text } if pan == 0 => {

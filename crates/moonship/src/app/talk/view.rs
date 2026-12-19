@@ -1351,6 +1351,16 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             {
                 return Some(Hit::Copy(text.clone()));
             }
+            // The file a code block is of opens.
+            if let text::Deco::Named { x: dx, y: dy, width, height, path } = deco
+                && tx >= *dx
+                && tx <= dx + width
+                && ty >= *dy
+                && ty <= dy + height
+                && let Some((path, line)) = linked(path)
+            {
+                return Some(Hit::File(path, line));
+            }
         }
         if let Some(line) = laid.lines.iter().find(|l| ty >= l.y && ty < l.y + l.height)
             && let Some(run) = line.runs.iter().find(|r| tx + shift(line, pans) >= line.x + r.x && tx + shift(line, pans) <= line.x + r.x + r.width)

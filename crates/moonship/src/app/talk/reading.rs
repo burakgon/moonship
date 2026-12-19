@@ -487,10 +487,9 @@ impl Talk {
         let has = |r: Rect| r.contains(x, y);
         if self.reading.about.is_some() {
             let lines = self.about_lines();
-            if let Some((card, places)) = self.about_place(frame, &lines) {
-                if !has(card) {
-                    return None;
-                }
+            if let Some((card, places)) = self.about_place(frame, &lines)
+                && has(card)
+            {
                 for (line, r) in lines.iter().zip(&places) {
                     if !has(*r) {
                         continue;
