@@ -20,13 +20,17 @@ pub fn path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("MOONSHIP_RESTORE") {
         return Some(path.into());
     }
-    standard()
-}
-
-/// Where the file is when nothing says otherwise.
-pub fn standard() -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
     let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
+    Some(state.join("moonship").join("restore"))
+}
+
+/// Where the person's own file is: in the state folder of the account's
+/// home as the system keeps it, whatever HOME says, so that a program that
+/// lost its variables is not taken for the person's.
+pub fn account_path() -> Option<PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+    let state = state.or_else(|| crate::sys::account_home().map(|home| home.join(".local/state")))?;
     Some(state.join("moonship").join("restore"))
 }
 

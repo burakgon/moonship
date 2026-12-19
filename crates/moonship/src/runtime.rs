@@ -60,18 +60,32 @@ impl Runtime {
     }
 }
 
-/// Where the directory is when nothing says otherwise.
 #[cfg(target_os = "macos")]
-pub(crate) fn default_dir() -> PathBuf {
+fn default_dir() -> PathBuf {
     std::env::temp_dir().join("moonship")
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn default_dir() -> PathBuf {
+fn default_dir() -> PathBuf {
     let uid = crate::sys::uid();
     let run = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
     if run.is_dir() { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) }
+}
+
+/// Where the person's own directory is, by the account as the system keeps
+/// it, whatever TMPDIR or XDG_RUNTIME_DIR say: a program that lost its
+/// variables is not taken for the person's.
+#[cfg(target_os = "macos")]
+pub(crate) fn account_dir() -> Option<PathBuf> {
+    crate::sys::account_temp().map(|temp| temp.join("moonship"))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn account_dir() -> Option<PathBuf> {
+    let uid = crate::sys::uid();
+    let run = PathBuf::from(format!("/run/user/{uid}"));
+    Some(if run.is_dir() { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) })
 }

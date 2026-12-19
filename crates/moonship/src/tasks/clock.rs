@@ -29,9 +29,13 @@ const COUNTED: usize = 1000;
 /// Starts the clock where `rule` lets it; `MOONSHIP_TASKS_SETTLE` is the
 /// seconds it settles for, as a test wants it shorter.
 pub fn start() {
-    let own = |name: &str, standard: Option<std::path::PathBuf>| std::env::var_os(name).is_some_and(|set| standard.is_none_or(|s| std::path::Path::new(&set) != s));
-    let runtime = own("MOONSHIP_RUNTIME_DIR", Some(crate::runtime::default_dir()));
-    let restore = own("MOONSHIP_RESTORE", crate::restore::standard());
+    // Each by where it is, not by which variables are set: a program that
+    // lost them is not the person's Core for it.
+    let runtime = crate::runtime::account_dir().is_none_or(|person| crate::runtime::Runtime::locate().dir != person);
+    let restore = match (crate::restore::path(), crate::restore::account_path()) {
+        (Some(path), Some(person)) => path != person,
+        _ => true,
+    };
     match rule(std::env::var("MOONSHIP_TASKS_CLOCK").ok().as_deref(), runtime, restore) {
         Ok(true) => {}
         Ok(false) => return,
@@ -48,9 +52,10 @@ pub fn start() {
 }
 
 /// Whether a Core runs the clock: only the person's own, whose runtime
-/// folder and restore file are where they are when nothing says otherwise,
-/// or one that `MOONSHIP_TASKS_CLOCK=on` asks to; `off` always wins. A test
-/// or a lab that wants a clock says `on` with a restore file of its own: a
+/// folder and restore file are the account's own as the system keeps it
+/// (in its temporary folder and its home), or one that
+/// `MOONSHIP_TASKS_CLOCK=on` asks to; `off` always wins. A test or a lab
+/// that wants a clock says `on` with a restore file of its own: a
 /// Core of a folder of its own beside the person's tasks would run them
 /// with nobody to see, so `on` is refused there. `runtime` and `restore`
 /// say whether each is the Core's own rather than the person's.

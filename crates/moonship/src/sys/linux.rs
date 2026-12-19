@@ -672,3 +672,39 @@ impl Termios {
         self.flags[1] = saved.flags[1]; // c_oflag
     }
 }
+
+#[repr(C)]
+struct Passwd {
+    name: *mut c_char,
+    password: *mut c_char,
+    uid: u32,
+    gid: u32,
+    gecos: *mut c_char,
+    dir: *mut c_char,
+    shell: *mut c_char,
+}
+
+unsafe extern "C" {
+    fn getpwuid_r(uid: u32, entry: *mut Passwd, buffer: *mut c_char, size: usize, found: *mut *mut Passwd) -> c_int;
+}
+
+/// The home folder of this account as the system keeps it, whatever HOME
+/// says.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    let mut entry = std::mem::MaybeUninit::<Passwd>::zeroed();
+    let mut buffer = vec![0 as c_char; 16 * 1024];
+    let mut found: *mut Passwd = std::ptr::null_mut();
+    // SAFETY: an entry and a buffer of the size given, both alive for the call.
+    let code = unsafe { getpwuid_r(uid(), entry.as_mut_ptr(), buffer.as_mut_ptr(), buffer.len(), &mut found) };
+    if code != 0 || found.is_null() {
+        return None;
+    }
+    // SAFETY: `found` is the entry, filled; its folder points into `buffer` or is null.
+    let dir = unsafe { (*found).dir };
+    if dir.is_null() {
+        return None;
+    }
+    // SAFETY: a string the call ended with a nul inside `buffer`.
+    let dir = unsafe { CStr::from_ptr(dir) };
+    Some(std::path::PathBuf::from(OsStr::from_bytes(dir.to_bytes())))
+}
