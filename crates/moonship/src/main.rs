@@ -41,6 +41,7 @@ mod review;
 mod runtime;
 mod settings;
 mod sys;
+mod tasks;
 mod uploads;
 mod usage;
 mod versions;

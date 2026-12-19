@@ -1,0 +1,650 @@
+//! The scheduled tasks of this computer, kept in files of the user's beside
+//! Restore's: `tasks/tasks.json` with every task and what its clock claimed,
+//! and for each task a folder with its history, one run a line, and the
+//! files that go with its words. Every change is made under a lock, read
+//! anew under it and written whole in the file's place, so that a window,
+//! the command line and the Core's clock never undo each other.
+//!
+//! What a later Moonship writes that this one does not know (a member, a
+//! task of a kind it cannot read) is kept as it was and written back.
+use super::schedule::{Local, When};
+use crate::chat::js::J;
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// The most tasks a computer keeps, and runs kept of each.
+pub const MOST: usize = 200;
+pub const RUNS: usize = 200;
+/// The most words a task says, as a chat's first words.
+pub const WORDS: usize = crate::projects::TASK_LIMIT;
+/// A time limit: at most a day.
+pub const LIMIT_MOST: u32 = 24 * 60;
+const VERSION: u64 = 1;
+
+/// Where a run goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A new workspace of the project in `folder` each run, from `branch`
+    /// ("" for the project's own first starting point).
+    New { folder: String, branch: String },
+    /// One conversation, each run a new message in it: an agent's id of it
+    /// and the folder it is kept for, as `projects conversations` tells.
+    Conversation { agent: String, id: String, folder: String, title: String },
+}
+
+/// What happens when it is time and the last run still goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlap {
+    Skip,
+    Queue,
+    Stop,
+}
+
+impl Overlap {
+    pub const ALL: [Overlap; 3] = [Overlap::Skip, Overlap::Queue, Overlap::Stop];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Overlap::Skip => "skip",
+            Overlap::Queue => "queue",
+            Overlap::Stop => "stop",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Overlap> {
+        Self::ALL.into_iter().find(|o| o.word() == word)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Overlap::Skip => "Skip This Run",
+            Overlap::Queue => "Run It After",
+            Overlap::Stop => "Stop the Last Run",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Overlap::Skip => "The new run is left out, and its history says so.",
+            Overlap::Queue => "One run waits and starts when the last one ends; never more than one.",
+            Overlap::Stop => "The last run's turn is stopped, and the new one starts.",
+        }
+    }
+}
+
+/// What the agent may do while nobody watches: the chat's one permission
+/// control, in its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum May {
+    Plan,
+    Ask,
+    Edits,
+    Auto,
+    Full,
+}
+
+impl May {
+    pub const ALL: [May; 5] = [May::Ask, May::Edits, May::Auto, May::Full, May::Plan];
+
+    /// As the chat's mode choices name their access (`access_choice`).
+    pub fn word(self) -> &'static str {
+        match self {
+            May::Plan => "plan",
+            May::Ask => "ask",
+            May::Edits => "edits",
+            May::Auto => "auto",
+            May::Full => "full",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<May> {
+        Self::ALL.into_iter().find(|m| m.word() == word)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            May::Plan => "Plan First",
+            May::Ask => "Ask First",
+            May::Edits => "Accept Edits",
+            May::Auto => "Auto",
+            May::Full => "Full Access",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            May::Plan => "Reads and plans; changes nothing.",
+            May::Ask => "Reads; asks you before it edits a file or runs a command, and the run waits for you.",
+            May::Edits => "Edits files in its folder without asking; asks you before it runs a command.",
+            May::Auto => "Its own reviewer allows what is routine; asks you about the rest.",
+            May::Full => "Edits any file and runs any command without asking.",
+        }
+    }
+
+    /// How much it may: a task made by a program in a Terminal may no more
+    /// than ask.
+    pub fn rank(self) -> u8 {
+        match self {
+            May::Plan => 0,
+            May::Ask => 1,
+            May::Edits => 2,
+            May::Auto => 3,
+            May::Full => 4,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub id: String,
+    pub name: String,
+    pub words: String,
+    /// The names of its files, kept in its folder.
+    pub files: Vec<String>,
+    /// The profile it starts, `claude@work` or `claude`; empty for a
+    /// conversation's own.
+    pub profile: String,
+    pub model: String,
+    pub effort: String,
+    pub place: Place,
+    pub when: When,
+    /// A command that must end with 0 for a run to start; empty for none.
+    pub check: String,
+    /// Minutes a run may take before its turn is stopped; 0 for no limit.
+    pub limit: u32,
+    pub overlap: Overlap,
+    /// Run once at wake for what was missed while the computer slept.
+    pub catch_up: bool,
+    pub may: May,
+    pub on: bool,
+    pub made: i64,
+    pub changed: i64,
+    /// Who made it: "" for a person, else "Terminal N".
+    pub by: String,
+    /// The newest time its clock claimed: never run again.
+    pub claimed: i64,
+    /// A time that waits for the last run to end, with how it came.
+    pub queued: Option<(i64, String)>,
+    /// A Run Now asked for, not yet started.
+    pub now: i64,
+    /// What a later Moonship wrote of it, kept.
+    extra: Vec<(String, J)>,
+}
+
+impl Task {
+    pub fn new(id: String, now: i64) -> Task {
+        Task {
+            id,
+            name: String::new(),
+            words: String::new(),
+            files: Vec::new(),
+            profile: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            place: Place::New { folder: String::new(), branch: String::new() },
+            when: When::Days { days: super::schedule::WEEKDAYS, at: super::schedule::Clock { hour: 9, minute: 0 } },
+            check: String::new(),
+            limit: 30,
+            overlap: Overlap::Skip,
+            catch_up: false,
+            may: May::Ask,
+            on: true,
+            made: now,
+            changed: now,
+            by: String::new(),
+            claimed: 0,
+            queued: None,
+            now: 0,
+            extra: Vec::new(),
+        }
+    }
+
+    /// When it runs next, as its clock would start it: never before what
+    /// was claimed, nor before it was made or last changed.
+    pub fn next(&self, zone: &dyn super::schedule::Zone) -> Option<i64> {
+        if !self.on {
+            return None;
+        }
+        let after = match self.when {
+            // A once is its own time, whenever it was made.
+            When::Once { .. } => self.claimed,
+            _ => self.claimed.max(self.changed - 1),
+        };
+        self.when.next(zone, after)
+    }
+
+    pub fn json(&self) -> J {
+        let place = match &self.place {
+            Place::New { folder, branch } => J::obj().with("kind", "new").with("folder", folder.as_str()).with("branch", branch.as_str()),
+            Place::Conversation { agent, id, folder, title } => {
+                J::obj().with("kind", "conversation").with("agent", agent.as_str()).with("id", id.as_str()).with("folder", folder.as_str()).with("title", title.as_str())
+            }
+        };
+        let mut j = J::Obj(self.extra.clone());
+        j.set("id", self.id.as_str());
+        j.set("name", self.name.as_str());
+        j.set("words", self.words.as_str());
+        j.set("files", J::Arr(self.files.iter().map(|f| J::from(f.as_str())).collect()));
+        j.set("profile", self.profile.as_str());
+        j.set("model", self.model.as_str());
+        j.set("effort", self.effort.as_str());
+        j.set("place", place);
+        j.set("when", self.when.line());
+        j.set("check", self.check.as_str());
+        j.set("limit", u64::from(self.limit));
+        j.set("overlap", self.overlap.word());
+        j.set("catchUp", self.catch_up);
+        j.set("may", self.may.word());
+        j.set("on", self.on);
+        j.set("made", self.made as f64);
+        j.set("changed", self.changed as f64);
+        j.set("by", self.by.as_str());
+        j.set("claimed", self.claimed as f64);
+        match &self.queued {
+            Some((at, how)) => j.set("queued", J::obj().with("at", *at as f64).with("how", how.as_str())),
+            None => {
+                j.remove("queued");
+            }
+        }
+        j.set("now", self.now as f64);
+        j
+    }
+
+    /// A task as the file holds it; none where anything it needs is not
+    /// there or not one this version reads.
+    pub fn read(j: &J) -> Option<Task> {
+        let text = |key: &str| j.str(key).map(str::to_owned);
+        let time = |key: &str| j.num(key).filter(|n| n.is_finite() && n.abs() < 1e13).map_or(0, |n| n as i64);
+        let id = text("id").filter(|id| crate::projects::valid_id(id))?;
+        let place = j.get("place")?;
+        let place = match place.str("kind")? {
+            "new" => Place::New { folder: place.str("folder")?.to_owned(), branch: place.str("branch").unwrap_or_default().to_owned() },
+            "conversation" => Place::Conversation {
+                agent: place.str("agent")?.to_owned(),
+                id: place.str("id")?.to_owned(),
+                folder: place.str("folder").unwrap_or_default().to_owned(),
+                title: place.str("title").unwrap_or_default().to_owned(),
+            },
+            _ => return None,
+        };
+        let when = When::parse(&Local, j.str("when")?, 0).ok()?;
+        let extra = match j {
+            J::Obj(members) => members.iter().filter(|(k, _)| !KNOWN.contains(&k.as_str())).cloned().collect(),
+            _ => return None,
+        };
+        let queued = j.get("queued").and_then(|q| Some((q.num("at").filter(|n| n.is_finite())? as i64, q.str("how").unwrap_or("clock").to_owned())));
+        Some(Task {
+            id,
+            name: text("name")?,
+            words: text("words")?,
+            files: j.arr("files").iter().filter_map(J::as_str).filter(|f| crate::uploads::clean_name(f).as_deref() == Some(*f)).map(str::to_owned).collect(),
+            profile: text("profile").unwrap_or_default(),
+            model: text("model").unwrap_or_default(),
+            effort: text("effort").unwrap_or_default(),
+            place,
+            when,
+            check: text("check").unwrap_or_default(),
+            limit: j.num("limit").filter(|n| (0.0..=f64::from(LIMIT_MOST)).contains(n)).map_or(30, |n| n as u32),
+            overlap: j.str("overlap").and_then(Overlap::named).unwrap_or(Overlap::Skip),
+            catch_up: j.flag("catchUp"),
+            // What it may do is never read wider than said: none is asking.
+            may: j.str("may").and_then(May::named).unwrap_or(May::Ask),
+            on: j.flag("on"),
+            made: time("made"),
+            changed: time("changed"),
+            by: text("by").unwrap_or_default(),
+            claimed: time("claimed"),
+            queued,
+            now: time("now"),
+            extra,
+        })
+    }
+
+    /// The folder of its history and files.
+    pub fn folder(&self) -> Option<PathBuf> {
+        Some(folder()?.join(&self.id))
+    }
+
+    pub fn file_paths(&self) -> Vec<PathBuf> {
+        self.folder().map(|folder| self.files.iter().map(|name| folder.join("files").join(name)).collect()).unwrap_or_default()
+    }
+}
+
+const KNOWN: [&str; 23] = [
+    "id", "name", "words", "files", "profile", "model", "effort", "place", "when", "check", "limit", "overlap", "catchUp", "may", "on", "made", "changed", "by", "claimed", "queued", "now", "next", "last",
+];
+
+/// Where the tasks are: `tasks` beside Restore's file.
+pub fn folder() -> Option<PathBuf> {
+    Some(crate::restore::path()?.with_file_name("tasks"))
+}
+
+fn private_folder(path: &std::path::Path) -> Result<(), String> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(path).map_err(|e| format!("Could not keep tasks here: {e}"))
+}
+
+/// The tasks file as read, with what could not be read kept aside.
+#[derive(Default)]
+pub struct Book {
+    pub tasks: Vec<Task>,
+    /// Tasks this version cannot read, as they were.
+    kept: Vec<J>,
+}
+
+impl Book {
+    fn parse(text: &str) -> Book {
+        let Some(root) = J::parse(text) else { return Book::default() };
+        let mut book = Book::default();
+        for item in root.arr("tasks").iter().take(MOST * 2) {
+            match Task::read(item) {
+                Some(task) if !book.tasks.iter().any(|t| t.id == task.id) => book.tasks.push(task),
+                Some(_) => {}
+                None => book.kept.push(item.clone()),
+            }
+        }
+        book
+    }
+
+    fn text(&self) -> String {
+        let mut all: Vec<J> = self.tasks.iter().map(Task::json).collect();
+        all.extend(self.kept.iter().cloned());
+        J::obj().with("version", VERSION).with("tasks", J::Arr(all)).text() + "\n"
+    }
+
+    pub fn find(&self, id: &str) -> Option<&Task> {
+        self.tasks.iter().find(|t| t.id == id || (id.len() >= 4 && t.id.starts_with(id)))
+    }
+
+    pub fn find_mut(&mut self, id: &str) -> Option<&mut Task> {
+        let at = self.tasks.iter().position(|t| t.id == id || (id.len() >= 4 && t.id.starts_with(id)))?;
+        self.tasks.get_mut(at)
+    }
+}
+
+/// Every task, as the file says now: none where there is none.
+pub fn read() -> Book {
+    folder().and_then(|folder| fs::read_to_string(folder.join("tasks.json")).ok()).map(|text| Book::parse(&text)).unwrap_or_default()
+}
+
+/// What tells one state of the file from another, for the clock.
+pub fn stamp() -> Option<(std::time::SystemTime, u64)> {
+    let file = fs::metadata(folder()?.join("tasks.json")).ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
+/// The book under its lock: read anew, changed and saved, then let go.
+pub struct Locked {
+    _lock: fs::File,
+    pub book: Book,
+}
+
+/// Takes the lock, waiting at most five seconds for another holder.
+pub fn lock() -> Result<Locked, String> {
+    let folder = folder().ok_or("Neither HOME nor MOONSHIP_RESTORE is set.")?;
+    private_folder(&folder)?;
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(folder.join("lock")).map_err(|e| e.to_string())?;
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        match crate::sys::try_lock(&file) {
+            Ok(true) => break,
+            Ok(false) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            Ok(false) => return Err("The tasks are being changed elsewhere. Try again.".into()),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let book = fs::read_to_string(folder.join("tasks.json")).map(|text| Book::parse(&text)).unwrap_or_default();
+    Ok(Locked { _lock: file, book })
+}
+
+impl Locked {
+    /// Writes the book in the file's place: whole or not at all.
+    pub fn save(&self) -> Result<(), String> {
+        let folder = folder().ok_or("Neither HOME nor MOONSHIP_RESTORE is set.")?;
+        let part = folder.join("tasks.json.part");
+        let mut file = fs::OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&part).map_err(|e| e.to_string())?;
+        file.write_all(self.book.text().as_bytes()).and_then(|()| file.sync_all()).map_err(|e| format!("Could not save the tasks: {e}"))?;
+        fs::rename(&part, folder.join("tasks.json")).map_err(|e| format!("Could not save the tasks: {e}"))
+    }
+}
+
+/// How a run ended, or that it goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// It goes on: checked, started, or its agent at work.
+    Running,
+    /// The agent asks something and waits for a person.
+    Asking,
+    /// Its agent finished and said something.
+    Done,
+    /// Its agent finished without a word to say.
+    Quiet,
+    /// It went wrong: the agent failed, or it could not start.
+    Failed,
+    /// Its turn was stopped: by its time limit, a person or a newer run.
+    Stopped,
+    /// It did not start: its check said no, or the last still went.
+    Skipped,
+    /// Its time came while the computer slept or was off.
+    Missed,
+}
+
+impl End {
+    const ALL: [End; 8] = [End::Running, End::Asking, End::Done, End::Quiet, End::Failed, End::Stopped, End::Skipped, End::Missed];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            End::Running => "running",
+            End::Asking => "asking",
+            End::Done => "done",
+            End::Quiet => "quiet",
+            End::Failed => "failed",
+            End::Stopped => "stopped",
+            End::Skipped => "skipped",
+            End::Missed => "missed",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<End> {
+        Self::ALL.into_iter().find(|e| e.word() == word)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            End::Running => "Running",
+            End::Asking => "Waiting for You",
+            End::Done => "Done",
+            End::Quiet => "Done, Nothing to Say",
+            End::Failed => "Failed",
+            End::Stopped => "Stopped",
+            End::Skipped => "Skipped",
+            End::Missed => "Missed",
+        }
+    }
+
+    /// Whether it may still change.
+    pub fn open(self) -> bool {
+        matches!(self, End::Running | End::Asking)
+    }
+}
+
+/// One run, as its history keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub id: String,
+    /// The time it was for: its slot, or when Run Now was pressed.
+    pub slot: i64,
+    /// How it came: clock, now (Run Now), late (caught up at wake).
+    pub how: String,
+    pub began: i64,
+    pub ended: i64,
+    pub end: End,
+    pub why: String,
+    pub workspace: String,
+    pub terminal: u32,
+    pub title: String,
+    /// The process that runs it, while it runs.
+    pub pid: u32,
+    /// For a missed line: how many it stands for.
+    pub count: u32,
+}
+
+impl Run {
+    pub fn new(slot: i64, how: &str, began: i64) -> Run {
+        Run {
+            id: crate::consult::receipt().unwrap_or_else(|_| format!("{began:032x}")),
+            slot,
+            how: how.into(),
+            began,
+            ended: 0,
+            end: End::Running,
+            why: String::new(),
+            workspace: String::new(),
+            terminal: 0,
+            title: String::new(),
+            pid: 0,
+            count: 1,
+        }
+    }
+
+    pub fn json(&self) -> J {
+        J::obj()
+            .with("run", self.id.as_str())
+            .with("slot", self.slot as f64)
+            .with("how", self.how.as_str())
+            .with("began", self.began as f64)
+            .with("ended", self.ended as f64)
+            .with("end", self.end.word())
+            .with("why", self.why.as_str())
+            .with("workspace", self.workspace.as_str())
+            .with("terminal", u64::from(self.terminal))
+            .with("title", self.title.as_str())
+            .with("pid", u64::from(self.pid))
+            .with("count", u64::from(self.count))
+    }
+
+    pub fn read(j: &J) -> Option<Run> {
+        let time = |key: &str| j.num(key).filter(|n| n.is_finite() && n.abs() < 1e13).map_or(0, |n| n as i64);
+        let small = |key: &str| j.num(key).filter(|n| (0.0..=f64::from(u32::MAX)).contains(n)).map_or(0, |n| n as u32);
+        Some(Run {
+            id: j.str("run")?.chars().take(64).collect(),
+            slot: time("slot"),
+            how: j.str("how").unwrap_or("clock").chars().take(16).collect(),
+            began: time("began"),
+            ended: time("ended"),
+            end: End::named(j.str("end")?)?,
+            why: j.str("why").unwrap_or_default().chars().take(1000).collect(),
+            workspace: j.str("workspace").unwrap_or_default().chars().take(64).collect(),
+            terminal: small("terminal"),
+            title: j.str("title").unwrap_or_default().chars().take(300).collect(),
+            pid: small("pid"),
+            count: small("count").max(1),
+        })
+    }
+}
+
+fn history_path(task: &str) -> Option<PathBuf> {
+    crate::projects::valid_id(task).then_some(())?;
+    Some(folder()?.join(task).join("history"))
+}
+
+/// Notes a run as it stands now: a later line of the same run replaces an
+/// earlier one when read. The file is cut back to the newest runs now and
+/// then.
+pub fn note(task: &str, run: &Run) -> Result<(), String> {
+    let path = history_path(task).ok_or("This task has no place for its history.")?;
+    if let Some(parent) = path.parent() {
+        private_folder(parent)?;
+    }
+    let mut file = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path).map_err(|e| e.to_string())?;
+    file.write_all(format!("{}\n", run.json().text()).as_bytes()).map_err(|e| e.to_string())?;
+    drop(file);
+    if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 512 << 10 {
+        let runs = history(task);
+        let keep: String = runs.iter().rev().take(RUNS).rev().map(|r| r.json().text() + "\n").collect();
+        let part = path.with_extension("part");
+        fs::write(&part, keep).and_then(|()| fs::rename(&part, &path)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// A task's runs, oldest first, each as its last line says.
+pub fn history(task: &str) -> Vec<Run> {
+    let Some(text) = history_path(task).and_then(|path| fs::read_to_string(path).ok()) else { return Vec::new() };
+    let mut runs: Vec<Run> = Vec::new();
+    for line in text.lines() {
+        let Some(run) = J::parse(line).as_ref().and_then(Run::read) else { continue };
+        match runs.iter().position(|r| r.id == run.id) {
+            Some(at) => {
+                if let Some(slot) = runs.get_mut(at) {
+                    *slot = run;
+                }
+            }
+            None => runs.push(run),
+        }
+    }
+    let skip = runs.len().saturating_sub(RUNS);
+    runs.drain(..skip);
+    runs
+}
+
+/// A file goes with the task's words: copied into its folder under its own
+/// name, the name returned.
+pub fn keep_file(task: &str, from: &std::path::Path) -> Result<String, String> {
+    let name = from.file_name().and_then(|n| n.to_str()).and_then(crate::uploads::clean_name).ok_or("Choose a file with a name.")?;
+    let meta = fs::metadata(from).map_err(|_| format!("{} is not a file here.", from.display()))?;
+    if !meta.is_file() || meta.len() > crate::uploads::FILE_MAX {
+        return Err(format!("{name} is not a file of at most 50 MB."));
+    }
+    let folder = folder().ok_or("Neither HOME nor MOONSHIP_RESTORE is set.")?.join(task).join("files");
+    private_folder(&folder)?;
+    let to = folder.join(&name);
+    if to != from {
+        fs::copy(from, &to).map_err(|e| format!("Could not keep {name}: {e}"))?;
+    }
+    Ok(name)
+}
+
+/// Removes what a deleted task kept: its history and files.
+pub fn forget(task: &str) {
+    if let (true, Some(folder)) = (crate::projects::valid_id(task), folder()) {
+        let _ = fs::remove_dir_all(folder.join(task));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_later_moonship_wrote_is_written_back_as_it_was() {
+        let text = r#"{"version":1,"tasks":[
+            {"id":"0123456789abcdef0123456789abcdef","name":"Nightly","words":"Run it","files":["a.png","../x"],"profile":"claude","model":"","effort":"","place":{"kind":"new","folder":"/w","branch":"main"},"when":"daily 02:00","check":"","limit":30,"overlap":"queue","catchUp":true,"may":"edits","on":true,"made":1797000000,"changed":1797000000,"by":"","claimed":0,"now":0,"later":{"x":1}},
+            {"id":"fedcba9876543210fedcba9876543210","name":"Odd","when":"fortnightly 09:00","place":{"kind":"new","folder":"/w"}},
+            {"id":"00000000000000000000000000000001","name":"Wide","words":"x","place":{"kind":"new","folder":"/w"},"when":"daily 09:00","may":"root"}
+        ]}"#;
+        let book = Book::parse(text);
+        assert_eq!(book.tasks.len(), 2);
+        let task = book.find("0123456789abcdef0123456789abcdef").unwrap();
+        assert_eq!((task.overlap, task.catch_up, task.may, task.files.clone()), (Overlap::Queue, true, May::Edits, vec!["a.png".to_owned()]));
+        // A permission it does not know is never read as more than asking.
+        assert_eq!(book.find("00000000000000000000000000000001").unwrap().may, May::Ask);
+        let again = Book::parse(&book.text());
+        assert!(book.text().contains(r#""later":{"x":1}"#));
+        assert!(book.text().contains("fortnightly"));
+        assert_eq!(again.tasks, book.tasks);
+    }
+
+    #[test]
+    fn a_run_s_last_line_is_what_its_history_says() {
+        let line = |end: &str| format!(r#"{{"run":"r1","slot":10,"began":10,"end":"{end}"}}"#);
+        let runs: Vec<Run> = [line("running"), line("done"), r#"{"run":"r2","end":"exploded"}"#.into(), "not json".into()]
+            .iter()
+            .filter_map(|l| J::parse(l).as_ref().and_then(Run::read))
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs.last().map(|r| r.end), Some(End::Done));
+    }
+}
