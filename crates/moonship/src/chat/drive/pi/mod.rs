@@ -311,11 +311,12 @@ impl Pi {
                     self.current = Some(format!("{}/{}", model.str("provider").unwrap_or_default(), model.str("id").unwrap_or_default()));
                     // No provider it can use: Orca's pi/rpc/rpc-session-startup.ts
                     // reads this as signed out.
-                    if model.str("provider") == Some("unknown") {
+                    // The bar says so; a message sent meanwhile tells Pi's own words.
+                    let out = model.str("provider") == Some("unknown");
+                    if out {
                         self.current = None;
-                        self.note("bad", "Pi has no model provider it can use on this computer.\nSign in with pi in a Terminal (/login), then send again.");
-                        self.events.push(Event::State(J::obj().with("signin", true)));
                     }
+                    self.events.push(Event::State(J::obj().with("signin", if out { J::from(true) } else { J::Null })));
                 }
                 self.thinking = data.str("thinkingLevel").map(str::to_owned);
                 self.named(data.str("sessionName"));
