@@ -515,6 +515,16 @@ impl Viewer {
         }
     }
 
+    /// Words for the chat on its way, in its field as if pasted there:
+    /// the person reads them and sends them.
+    pub(in super::super) fn hold_pasted(&mut self, view: View, text: String) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.bytes += text.len();
+            job.held.push(Input::Paste(text));
+            view.request_frame();
+        }
+    }
+
     pub(in super::super) fn waiting_for_prompt(&self) -> bool {
         self.project_actions.opening.as_ref().is_some_and(|job| job.blank_until.is_some())
     }
@@ -605,6 +615,7 @@ impl Viewer {
                         bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
+                    self.fall_opened(id);
                     self.leave_document();
                     // With no previous terminal the sidebar already displays
                     // the first row, but the Core still needs an explicit focus.
@@ -646,12 +657,15 @@ impl Viewer {
             }
             // A chat takes what was typed for it as it takes what is typed
             // now, in its field: the program in its Terminal reads none of
-            // it, and Return there sends what was written.
+            // it, and Return there sends what was written. Words handed to a
+            // new agent go there too, as a paste: a long text a file of its
+            // own where the chat can attach one (0.29, as `hand` gives them
+            // to a chat that is open).
             // One started here waits until its program said it is a chat;
             // one shown as its Terminal gets it as a Terminal does.
             let form = self.bar.as_ref().and_then(|bar| self.talks.shows(&self.connection, bar, target));
             let shows = form == Some(true);
-            if job.words.is_none() && (shows || job.chat && form.is_none()) {
+            if shows || job.chat && form.is_none() {
                 // Its view is made at the end of the turn it shows in.
                 if !shows || !self.talks.made(&self.connection, target) {
                     self.project_actions.opening = Some(job);
@@ -667,6 +681,9 @@ impl Viewer {
                         Input::Physical(key) => Event::Key(key),
                     };
                     self.chat_input(view, &event);
+                }
+                if let Some(origin) = job.words.and_then(|words| words.notes) {
+                    self.words_given(&origin);
                 }
                 view.request_frame();
                 return;

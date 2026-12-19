@@ -64,6 +64,8 @@ internal data class Ink(
     val card: Color = layer,
     /** Menus: a step above what they open over, a sheet too. */
     val menu: Color = Color.White,
+    /** Every sheet's ground: the card, but on OLED a grey of its own with an edge (`sheetEdge`), never black on black. */
+    val sheet: Color = card,
 )
 
 private val night = Ink(
@@ -77,6 +79,7 @@ private val black = night.copy(
     base = Color.Black, layer = Color(0xFF161618), raised = Color(0xFF3A3A3C),
     text = Color(0xFFE8E8ED), muted = Color(0xFF8E8E93), quiet = Color(0xFF797980),
     hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled, card = Color(0xFF161618), menu = Color(0xFF222225),
+    sheet = Color(0xFF0B0B0C),
 )
 private val day = Ink(
     false, Color(0xFFF3F4F7), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
@@ -397,3 +400,10 @@ internal fun Confirm(
         containerColor = ink.layer,
     )
 }
+
+/** A sheet's edge of one pixel on OLED, where its ground lies on the black screen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Modifier.sheetEdge(): Modifier =
+    if (ink.base == Color.Black) border(Dp.Hairline, Color.White.copy(alpha = .13f), androidx.compose.material3.BottomSheetDefaults.ExpandedShape)
+    else this

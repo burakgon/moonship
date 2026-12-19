@@ -79,10 +79,11 @@ fn server(ms: &Moonship) -> String {
 fn codex_is_offered_as_a_chat_where_it_is_installed() {
     let ms = agents();
     let list = ms.ok(&["projects", "list"]);
-    assert!(list.contains(r#""chatAgents":["claude","codex"]"#), "{list}");
+    // Pi and OpenCode are chats too since 0.29, and their stand-ins are installed.
+    assert!(list.contains(r#""chatAgents":["claude","codex","pi","opencode"]"#), "{list}");
     std::fs::remove_file(ms.dir.join("bin/codex")).unwrap();
     let list = ms.ok(&["projects", "list"]);
-    assert!(list.contains(r#""chatAgents":["claude"]"#), "{list}");
+    assert!(list.contains(r#""chatAgents":["claude","pi","opencode"]"#), "{list}");
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn a_chat_with_codex_begins_its_conversation_at_the_server_it_starts_with_the_fi
     assert!(said.contains(r#""text":"hello codex""#) && said.contains("You said: hello codex"), "{said}");
     assert!(!said.contains(r#""by":"Terminal""#), "the chat's own: {said}");
     let quiet = state(&mut client, &[], r#""compact""#);
-    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","compact","move","draft"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
+    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","rewind","fork","side","mcp","shell","review","clear","compact","move","draft","status","memory","rules"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
     // Started in the background, in the chat's folder, with nothing chosen
     // for it: Codex's own settings say how it may work.
     let folder = folder(&ms);
@@ -327,7 +328,7 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     // Before a message: Codex's own program as it was chosen.
     let (id, mut client, first) = chat(&ms, &["--model", "gpt-6-mini"]);
     let options = state(&mut client, &first, r#""shown":"GPT-6-Mini""#);
-    assert!(options.contains(r#""can":["images","queue","steer","terminal","move","draft"]"#), "{options}");
+    assert!(options.contains(r#""can":["images","queue","steer","terminal","rewind","mcp","shell","review","move","draft","status","memory","rules"]"#), "{options}");
     assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
     logs(&ms, "argv -m gpt-6-mini");

@@ -90,6 +90,12 @@ struct ChatComposer: View {
     let feed: ChatFeed
     @Environment(\.verticalSizeClass) private var sizeClass
     @Environment(\.theme) private var theme
+    @Environment(Fleet.self) private var fleet
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
+    /// One row, "+", the field, the model as its mark and ring, send: a
+    /// phone on its side and a short screen, where every line counts. The
+    /// field grows with the words; the mode is under "+".
+    private var oneRow: Bool { sizeClass == .compact || fleet.short }
     /// The draft lives with the feed: a card sends it along.
     private var text: String {
         get { feed.draft }
@@ -211,11 +217,11 @@ struct ChatComposer: View {
                         }
                     }
                 }
-                if sizeClass == .compact {
-                    // A phone on its side: one row, the model and mode under "+".
-                    HStack(alignment: .bottom, spacing: 12) {
+                if oneRow {
+                    HStack(alignment: .bottom, spacing: 10) {
                         plus
-                        field(lines: 1...3)
+                        field(lines: 1...5).padding(.bottom, 7)
+                        if let model = shown("model") { modelChip(model, mark: true) }
                         action
                     }
                     .foregroundStyle(.primary)
@@ -224,8 +230,8 @@ struct ChatComposer: View {
                     row
                 }
             }
-            .padding(.horizontal, 16).padding(.top, sizeClass == .compact ? 8 : 14)
-            .padding(.bottom, sizeClass == .compact ? 8 : 10)
+            .padding(.horizontal, 16).padding(.top, oneRow ? 8 : 14)
+            .padding(.bottom, oneRow ? 8 : 10)
             .background {
                 // In light a white card with a hairline and a soft shadow, as on
                 // the desktop; on a dark ground a tint of its text.
@@ -239,7 +245,7 @@ struct ChatComposer: View {
             }
             .padding(.horizontal, 10).padding(.bottom, 8)
         }
-        .frame(maxWidth: 720)
+        .frame(maxWidth: measure)
         .onAppear {
             text = UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? ""
             #if DEBUG
@@ -270,7 +276,7 @@ struct ChatComposer: View {
             }
             .ignoresSafeArea()
         }
-        .sheet(isPresented: $options) { ChatOptions(feed: feed, leaving: sizeClass == .compact ? [] : ["model", "effort"]) }
+        .sheet(isPresented: $options) { ChatOptions(feed: feed, leaving: oneRow ? [] : ["model", "effort"]) }
         .sheet(isPresented: $startsWith) {
             ChatStartsWith(host: host, feed: feed, agent: agent, account: account)
         }
@@ -296,7 +302,7 @@ struct ChatComposer: View {
             Button("Paste", systemImage: "doc.on.clipboard") { pasteImage() }
                 .disabled(!UIPasteboard.general.hasImages)
             Button("File", systemImage: "doc") { importing = true }
-            if sizeClass == .compact && !optionsLabel.isEmpty {
+            if oneRow && !optionsLabel.isEmpty {
                 Divider()
                 Button("Model and Mode", systemImage: "slider.horizontal.3") { options = true }
             }
@@ -334,21 +340,24 @@ struct ChatComposer: View {
 
     /// The chip of the model: the agent's tile, the model, the effort in the
     /// second ink, and the ring of the account the chat runs in.
-    private func modelChip(_ model: String) -> some View {
+    /// `mark`: the agent's tile and the ring alone, in a row of one line.
+    private func modelChip(_ model: String, mark: Bool = false) -> some View {
         let effort = shown("effort") ?? ""
         let profile = host.agentProfiles?.first { $0.id == account }
         let left = profile.map { host.planLeft($0) } ?? .nothing
         return Button {
             startsWith = true
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: mark ? 5 : 7) {
                 AgentTile(agent: agent, size: 22)
-                Text(verbatim: model).foregroundStyle(.primary)
-                if !effort.isEmpty { Text(verbatim: effort).foregroundStyle(Ink.secondary) }
+                if !mark {
+                    Text(verbatim: model).foregroundStyle(.primary)
+                    if !effort.isEmpty { Text(verbatim: effort).foregroundStyle(Ink.secondary) }
+                }
                 PlanRing(left: left, size: 15)
             }
             .chatFont(size: 14.5).lineLimit(1).fixedSize()
-            .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 36)
+            .padding(.leading, mark ? 7 : 8).padding(.trailing, mark ? 9 : 12).frame(minHeight: 36)
             .background(Color(rgb: theme.foreground).opacity(0.08), in: .capsule)
             .contentShape(.capsule)
         }

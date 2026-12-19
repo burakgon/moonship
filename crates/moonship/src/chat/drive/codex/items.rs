@@ -62,6 +62,9 @@ fn ran(item: &J, done: bool, folder: &str) -> J {
         step("read", ("Reading", "Read"), &read.join(", "), state)
     } else if looks {
         step("search", ("Listing", "Listed"), if sought.is_empty() { &command } else { sought[0].as_str() }, state)
+    } else if item.str("source") == Some("userShell") {
+        // A line the person ran with ! (0.29).
+        step("run", ("Running", "You ran"), &command, state).with("by", "you")
     } else {
         step("run", ("Running", "Ran"), &command, state)
     };
@@ -244,7 +247,7 @@ pub fn item(item: &J, done: bool, folder: &str) -> Option<J> {
         "sleep" => step("run", ("Waiting", "Waited"), &format!("{} s", (item.num("durationMs").unwrap_or(0.0) / 1000.0).round()), if done { "done" } else { "doing" }),
         "enteredReviewMode" => J::obj().with("kind", "note").with("tone", "plain").with("text", format!("Review: {}", line(item.str("review").unwrap_or_default()))),
         "exitedReviewMode" if done => J::obj().with("kind", "text").with("text", words("review")),
-        "contextCompaction" if done => J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted."),
+        "contextCompaction" if done => J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact"),
         _ => return None,
     };
     if !done && matches!(out.str("kind"), Some("text" | "thought")) {
@@ -551,6 +554,17 @@ pub fn context(params: &J) -> Option<J> {
     Some(J::obj().with("used", used).with("of", usage.num("modelContextWindow")?))
 }
 
+/// The tokens the whole conversation used, as Codex counts them: read
+/// fresh, read from its cache, and written, thinking included.
+pub fn usage(params: &J) -> Option<J> {
+    let total = params.get("tokenUsage")?.get("total")?;
+    let n = |k: &str| total.num(k).filter(|v| v.is_finite() && *v >= 0.).unwrap_or(0.);
+    let cached = n("cachedInputTokens");
+    let fresh = (n("inputTokens") - cached).max(0.);
+    let written = n("outputTokens");
+    (fresh + cached + written > 0.).then(|| J::obj().with("input", fresh).with("cached", cached).with("output", written))
+}
+
 /// How a turn ended, and why it failed.
 pub fn ended(turn: &J) -> (&'static str, Option<String>) {
     match turn.str("status") {
@@ -583,7 +597,7 @@ mod tests {
         assert!(ran(&format!(r#"{search},"status":"failed","aggregatedOutput":"rg: no such","exitCode":2"#), true).contains(r#""state":"failed""#));
         assert!(ran(r#""command":"ls","commandActions":[{"type":"listFiles","command":"ls"}],"status":"completed""#, true).contains(r#""title":"Listed","what":"ls""#));
         // One a person ran is their command, whatever it does.
-        assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"Ran","what":"rg -n todo src""#));
+        assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"You ran","what":"rg -n todo src""#));
         assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""state":"refused""#));
     }
 

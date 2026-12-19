@@ -13,12 +13,21 @@
 //! there, the launcher or a chat, takes the program and the words from it.
 //! So a Terminal goes on as it was started, whatever the file says later,
 //! and nothing depends on where a program in it would look for the file.
+//!
+//! Since 0.29 a profile also says what goes on in its place: the profile
+//! started where its plan is used up (`fallback`), whether pickers leave it
+//! out (`hidden`), and the colour it is marked with wherever it is named.
+//! None of these changes what a start runs.
 
 use crate::agents::{Agent, OFFERED};
 use std::path::PathBuf;
 
 /// What a profile may say, in the order the file is written in.
-pub const KEYS: [&str; 7] = ["name", "program", "home", "arguments", "environment", "model", "effort"];
+pub const KEYS: [&str; 10] = ["name", "program", "home", "arguments", "environment", "model", "effort", "fallback", "hidden", "colour"];
+
+/// The colours a profile may be marked with, in the order a person is
+/// offered them: the window draws each as the project colour of its place.
+pub const COLOURS: [&str; 8] = ["blue", "orange", "purple", "teal", "red", "green", "pink", "yellow"];
 
 /// Tells what runs in a Terminal started through a profile which one it
 /// is, the program it runs and the words it adds, and which variables are
@@ -48,6 +57,14 @@ pub struct Profile {
     /// What it starts with unless told otherwise.
     pub model: String,
     pub effort: String,
+    /// The profile started in its place where its plan is used up, by id;
+    /// none by default.
+    pub fallback: String,
+    /// `yes` where pickers leave it out: it is still set up, signed in and
+    /// resumed.
+    pub hidden: String,
+    /// The colour it is marked with, one of `COLOURS`; none for no mark.
+    pub colour: String,
 }
 
 /// A line of the file not understood: its number, and why.
@@ -125,11 +142,19 @@ pub fn program(agent: Agent) -> Option<PathBuf> {
     told(agent).program.or_else(|| agent.program())
 }
 
-/// Of the words a profile adds, those a chat passes on. Claude Code takes
-/// every option with what follows it but those the chat sets itself, and
-/// no word before the first option, which would be a message. Codex's
-/// chats share one server and Antigravity's speak another protocol: they
-/// take none.
+/// Whether a chat with `agent` starts with its profile's arguments: Codex's
+/// chats share one server, and Antigravity's and OpenCode's take none before
+/// their ACP mode (OpenCode's own are its screen's, and neither peer gives it
+/// any in a chat).
+pub fn chat_takes_arguments(agent: Agent) -> bool {
+    !matches!(agent, Agent::Codex | Agent::Antigravity | Agent::OpenCode)
+}
+
+/// Of the words a profile adds, those a chat passes on. Claude Code and Pi
+/// take every option with what follows it but those the chat sets itself,
+/// and no word before the first option, which would be a message. An agent
+/// over ACP takes them all, before what starts its ACP mode. Codex's chats
+/// share one server, and Antigravity's and OpenCode's take none.
 pub fn chat_words(agent: Agent, words: &[String]) -> Vec<String> {
     const OWN: [&str; 27] = [
         "-p", "--print", "--input-format", "--output-format", "--json-schema", "--verbose", "--include-partial-messages",
@@ -137,11 +162,22 @@ pub fn chat_words(agent: Agent, words: &[String]) -> Vec<String> {
         "--continue", "-c", "--session-id", "--fork-session", "--no-session-persistence", "--model", "--effort", "--from-pr",
         "--teleport", "--remote", "--help", "-h", "--version", "-v",
     ];
+    // What a chat with Pi sets itself, and what would make it no chat.
+    const PI: [&str; 22] = [
+        "--mode", "--print", "-p", "--continue", "-c", "--resume", "-r", "--session", "--session-id", "--fork", "--no-session",
+        "--model", "--provider", "--thinking", "--export", "--list-models", "--help", "-h", "--version", "-v", "--name", "-n",
+    ];
+    let own: &[&str] = match agent {
+        Agent::Claude => &OWN,
+        Agent::Pi => &PI,
+        Agent::Codex | Agent::Antigravity | Agent::OpenCode => return Vec::new(),
+        Agent::Acp(_) => return words.iter().take_while(|word| *word != "--").cloned().collect(),
+    };
     let mut kept = Vec::new();
     let mut keep = false;
-    for word in words.iter().take_while(|word| *word != "--").filter(|_| agent == Agent::Claude) {
+    for word in words.iter().take_while(|word| *word != "--") {
         if word.starts_with('-') {
-            keep = !OWN.contains(&word.split_once('=').map_or(word.as_str(), |(flag, _)| flag));
+            keep = !own.contains(&word.split_once('=').map_or(word.as_str(), |(flag, _)| flag));
         }
         if keep {
             kept.push(word.clone());
@@ -152,7 +188,42 @@ pub fn chat_words(agent: Agent, words: &[String]) -> Vec<String> {
 
 impl Profile {
     fn new(agent: Agent, slug: &str) -> Profile {
-        Profile { agent, slug: slug.into(), name: String::new(), program: String::new(), home: String::new(), arguments: String::new(), environment: String::new(), model: String::new(), effort: String::new() }
+        Profile {
+            agent,
+            slug: slug.into(),
+            name: String::new(),
+            program: String::new(),
+            home: String::new(),
+            arguments: String::new(),
+            environment: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            fallback: String::new(),
+            hidden: String::new(),
+            colour: String::new(),
+        }
+    }
+
+    /// Whether pickers leave it out.
+    pub fn is_hidden(&self) -> bool {
+        self.hidden == "yes"
+    }
+
+    /// What `key` of it says, as written.
+    pub fn said(&self, key: &str) -> &str {
+        match key {
+            "name" => &self.name,
+            "program" => &self.program,
+            "home" => &self.home,
+            "arguments" => &self.arguments,
+            "environment" => &self.environment,
+            "model" => &self.model,
+            "effort" => &self.effort,
+            "fallback" => &self.fallback,
+            "hidden" => &self.hidden,
+            "colour" => &self.colour,
+            _ => "",
+        }
     }
 
     /// How it is named where an agent is: `claude`, `claude@work`.
@@ -229,6 +300,9 @@ impl Profile {
             "arguments" => &mut self.arguments,
             "environment" => &mut self.environment,
             "model" => &mut self.model,
+            "fallback" => &mut self.fallback,
+            "hidden" => &mut self.hidden,
+            "colour" => &mut self.colour,
             _ => &mut self.effort,
         };
         value.clone_into(field);
@@ -250,7 +324,7 @@ pub fn home_variable(agent: Agent) -> Option<&'static str> {
     match agent {
         Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
         Agent::Codex => Some("CODEX_HOME"),
-        Agent::OpenCode | Agent::Pi | Agent::Antigravity => None,
+        Agent::OpenCode | Agent::Pi | Agent::Antigravity | Agent::Acp(_) => None,
     }
 }
 
@@ -322,6 +396,9 @@ pub fn check(agent: Agent, key: &str, value: &str) -> Result<(), String> {
             }),
         },
         "model" | "effort" if value.contains(char::is_whitespace) => Err(format!("{key} is one word")),
+        "fallback" if !value.is_empty() && named(value).is_none() => Err(format!("fallback is a profile, as claude@personal, not {value:?}")),
+        "hidden" if !["", "yes", "no"].contains(&value) => Err(format!("hidden is yes or no, not {value:?}")),
+        "colour" if !value.is_empty() && !COLOURS.contains(&value) => Err(format!("colour is one of {}, not {value:?}", COLOURS.join(", "))),
         _ if KEYS.contains(&key) => Ok(()),
         _ => Err(format!("a profile has {}, not {key:?}", KEYS.join(", "))),
     }
@@ -371,6 +448,7 @@ fn picks(agent: Agent) -> &'static [&'static str] {
         Agent::Antigravity => &["--conversation"],
         Agent::Pi => &["--session", "--resume", "-r", "--continue", "-c", "--print", "-p"],
         Agent::OpenCode => &["--session", "-s", "--continue", "-c"],
+        Agent::Acp(at) => crate::agents::acp::spoken(at).map_or(&[], |spoken| spoken.picks),
     }
 }
 
@@ -574,7 +652,7 @@ impl Profiles {
         };
         if !extras.is_empty() {
             check(agent, "arguments", &extras)?;
-            if chat && agent != Agent::Claude {
+            if chat && !chat_takes_arguments(agent) {
                 return Err(format!("A chat with {} takes no arguments: open it in a Terminal to use them.", agent.title()));
             }
         }
@@ -788,7 +866,7 @@ pub fn without(text: &str, id: &str) -> String {
 }
 
 /// What the file begins with when Moonship makes it.
-pub const HEADER: &str = "# The agents as you set them up on this computer. A profile begins with its\n# heading, [claude] for the agent as it is installed or [claude@work] for\n# another; under it name = value lines: name, program, home, arguments,\n# environment, model, effort. `moonship profiles` tells what is wrong.\n";
+pub const HEADER: &str = "# The agents as you set them up on this computer. A profile begins with its\n# heading, [claude] for the agent as it is installed or [claude@work] for\n# another; under it name = value lines: name, program, home, arguments,\n# environment, model, effort, fallback, hidden, colour. `moonship profiles`\n# tells what is wrong.\n";
 
 /// Where the profiles are: beside the settings.
 pub fn path() -> Option<PathBuf> {
@@ -831,6 +909,12 @@ pub fn write(text: &str) -> Result<(), String> {
 pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, String> {
     match key {
         "program" => runnable(value)?,
+        "fallback" if value == id => return Err("fallback is another profile: a plan used up is not taken up again by itself".into()),
+        "fallback" if !value.is_empty() && named(value).is_some() && Profiles::parse(text).known(value).is_none() => {
+            return Err(format!("There is no profile called {value} on this computer."));
+        }
+        // Shown is said by no line at all.
+        "hidden" if value == "no" => return with(text, id, key, ""),
         "variable" => {
             let environment = Profiles::parse(text).of(id).map(|profile| profile.environment.clone()).unwrap_or_default();
             return with(text, id, "environment", &varied(&environment, value)?);
@@ -847,16 +931,26 @@ pub fn own_home(id: &str) -> String {
     format!("~/.config/moonship/homes/{}", id.replace('@', "-"))
 }
 
-/// Whether `folder` is on the disk already; in a unit test, where the test
-/// says so, as no test reads a person's folders.
+/// Which of `folders` is the first that is not on the disk yet, looked at
+/// apart and waited for no longer than a look at a program, so that a disk
+/// that does not answer holds nobody who asked, the Core among them.
 #[cfg(not(test))]
-fn there(folder: &std::path::Path) -> bool {
-    folder.exists()
+fn first_absent(folders: Vec<PathBuf>) -> Result<Option<usize>, String> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let apart = move || {
+        let _ = tell.send(folders.iter().position(|folder| !folder.exists()));
+    };
+    if std::thread::Builder::new().name("profile-home".into()).spawn(apart).is_err() {
+        return Err("The homes of profiles could not be looked at.".into());
+    }
+    told.recv_timeout(LOOK).map_err(|_| "The folder of the homes of profiles did not answer in time: is its disk there?".to_owned())
 }
 
+/// The same in a unit test, by what the test says is there, as no test
+/// reads a person's folders.
 #[cfg(test)]
-fn there(folder: &std::path::Path) -> bool {
-    tests::THERE.with(|there| there.borrow().iter().any(|known| known == folder))
+fn first_absent(folders: Vec<PathBuf>) -> Result<Option<usize>, String> {
+    Ok(folders.iter().position(|folder| !tests::THERE.with(|there| there.borrow().iter().any(|known| known == folder))))
 }
 
 /// The home that has the profile `id` of `text` sign in as `who` says:
@@ -876,8 +970,13 @@ fn sign_in(text: &str, id: &str, who: &str) -> Result<String, String> {
                 return Ok(this.home);
             }
             let given = own_home(id);
-            let free = (1..).map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") }).find(|home| folder(home).is_none_or(|folder| !others.contains(&folder) && !there(&folder)));
-            Ok(free.unwrap_or(given))
+            // Of those no other profile has, the first not on the disk.
+            let free: Vec<(String, PathBuf)> = (1..=64)
+                .map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") })
+                .filter_map(|home| folder(&home).filter(|folder| !others.contains(folder)).map(|folder| (home, folder)))
+                .collect();
+            let first = first_absent(free.iter().map(|(_, folder)| folder.clone()).collect())?;
+            Ok(first.and_then(|at| free.get(at)).map_or(given, |(home, _)| home.clone()))
         }
         owner => {
             let theirs = profiles.known(owner).ok_or_else(|| format!("There is no profile called {owner} on this computer."))?;
@@ -1069,7 +1168,9 @@ pub fn made(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Resul
         }
         // As it is: a program that has gone since is the request's to
         // change, and only one the request says is looked for.
-        for (key, value) in [("program", &like.program), ("home", &like.home), ("arguments", &like.arguments), ("environment", &like.environment), ("model", &like.model), ("effort", &like.effort)] {
+        // What goes on in its place too, but not its colour, nor whether
+        // pickers leave it out: a copy is made to be told apart, and found.
+        for (key, value) in [("program", &like.program), ("home", &like.home), ("arguments", &like.arguments), ("environment", &like.environment), ("model", &like.model), ("effort", &like.effort), ("fallback", &like.fallback)] {
             new = with(&new, &id, key, value).map_err(|why| about(key, &why))?;
         }
     }
@@ -1088,10 +1189,22 @@ pub fn remove(id: &str) -> Result<(), String> {
     if Profiles::parse(&old).of(id).is_none() {
         return Err(format!("There is no profile called {id} on this computer."));
     }
-    let new = without(&old, id);
+    let new = unfallen(&without(&old, id), id);
     write(&new)?;
     left(&old, &new);
     Ok(())
+}
+
+/// `text` with no profile falling back on `id`, which is gone: each such
+/// line goes, the rest as written.
+fn unfallen(text: &str, id: &str) -> String {
+    let mut text = text.to_owned();
+    for profile in Profiles::parse(&text).list.iter().filter(|profile| profile.fallback == id) {
+        if let Ok(new) = with(&text, &profile.id(), "fallback", "") {
+            text = new;
+        }
+    }
+    text
 }
 
 /// Takes Moonship out of the folders the profiles of `old` had their agents
@@ -1135,6 +1248,12 @@ pub const VERSIONS: &str = "agentVersions";
 /// and tells whose sign-in each uses. An earlier one refuses those words.
 pub const SETUP: &str = "profileSetup";
 
+/// What a computer tells with its profiles since 0.29: that it keeps what
+/// carries a profile on, its fallback, whether pickers show it and its
+/// colour, and what a project always starts with. An earlier one refuses
+/// those keys and words.
+pub const CARRY: &str = "profileCarry";
+
 impl Profiles {
     /// What a window or a phone is told of the profiles of `installed`: all
     /// but the values of their environments, which may be keys.
@@ -1143,18 +1262,30 @@ impl Profiles {
         let offered = self.offered(installed);
         let profiles: Vec<String> = offered.iter().map(|profile| {
             let names: Vec<String> = profile.variables().iter().skip(usize::from(profile.lives().is_some())).map(|(name, _)| quoted(name)).collect();
+            // Since 0.29, at the end and only where the file says them, so
+            // that what an earlier window reads is as it was.
+            let mut after = String::new();
+            if !profile.fallback.is_empty() {
+                after += &format!(r#","fallback":{}"#, quoted(&profile.fallback));
+            }
+            if profile.is_hidden() {
+                after += r#","hidden":true"#;
+            }
+            if !profile.colour.is_empty() {
+                after += &format!(r#","colour":{}"#, quoted(&profile.colour));
+            }
             format!(
-                r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{},"signIn":{},"usageOf":{}}}"#,
+                r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{},"signIn":{},"usageOf":{}{after}}}"#,
                 quoted(&profile.id()), quoted(profile.agent.name()), quoted(&profile.title()), quoted(&profile.name), quoted(&profile.program), quoted(&profile.home),
                 quoted(&profile.arguments), names.join(","), quoted(&profile.model), quoted(&profile.effort), quoted(&Self::signs_in(&offered, profile).id()), quoted(&Self::reads_as(&offered, profile).id())
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true}}"#, profiles.join(","), problems.join(","))
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true}}"#, profiles.join(","), problems.join(","))
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nlike <id> gives a profile all of that one's but its name, then what follows.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]] [--json]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the one used last, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.";
 
 /// Makes another profile of `agent`, called `name`, whole as `said` says
 /// (see `made`), in one write or not at all, and tells its id.
@@ -1186,6 +1317,9 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         ["values", id] => return values(&text(), id),
         ["value", id, name] => return value(&text(), id, name),
         ["rename", id, old, new] => rename(id, old, new).map(|()| None)?,
+        // Since 0.29: what a project always starts with, told or set. An
+        // earlier Moonship refuses these words.
+        ["always", rest @ ..] => return always(rest),
         _ => return Err(UNKNOWN.into()),
     };
     let told = read().json(&installed());
@@ -1198,6 +1332,55 @@ pub fn asked(words: &[String]) -> Result<String, String> {
     Ok(format!(r#"{{{added}"file":{},"home":{},{}"#, crate::json::quoted(&file), crate::json::quoted(&home), &told[1..]))
 }
 
+/// The project a folder is in, by its main checkout's folder.
+fn project_root(folder: &str) -> String {
+    crate::projects::setup::root_of(folder).unwrap_or_else(|| folder.trim_end_matches('/').to_owned())
+}
+
+/// What the projects always start with, as `always_json` tells it, after
+/// `words` changed one: none to be told all, `FOLDER` to be told that
+/// project's, `FOLDER KEY [VALUE]` to set its `profile` or `place`.
+pub fn always(words: &[&str]) -> Result<String, String> {
+    use crate::projects::started;
+    let root = match words {
+        [] => None,
+        [folder, ..] if !folder.starts_with('/') => return Err("Name a project by its folder's full path.".into()),
+        [folder, said @ ..] => {
+            let root = project_root(folder);
+            // Each key with its value; one said alone is taken off.
+            for pair in said.chunks(2) {
+                if let [key, value @ ..] = pair {
+                    started::always(&root, key, value.first().copied().unwrap_or_default())?;
+                }
+            }
+            Some(root)
+        }
+    };
+    Ok(started::always_json(&started::load(), root.as_deref()))
+}
+
+/// What `always` tells, as lines a person reads: each project's folder,
+/// then what it always starts with under it.
+fn always_lines(told: &str) -> String {
+    let Some(told) = crate::json::parse(told) else { return String::new() };
+    let rows = match told.get("always").map(|rows| &rows.kind) {
+        Some(crate::json::Kind::Array(rows)) => rows.as_slice(),
+        _ => &[],
+    };
+    let mut lines = String::new();
+    for row in rows {
+        let said = |key: &str| row.get(key).and_then(crate::json::Value::as_str).unwrap_or_default().to_owned();
+        lines += &said("root");
+        lines.push('\n');
+        for key in ["profile", "place"] {
+            if !said(key).is_empty() {
+                lines += &format!("  {key} = {}\n", said(key));
+            }
+        }
+    }
+    lines
+}
+
 /// The same asked of a Core, which reads and writes its own file: the one
 /// of another computer, or the one that runs here, whose file may be
 /// another than this command's own environment names. What it tells, as
@@ -1205,7 +1388,7 @@ pub fn asked(words: &[String]) -> Result<String, String> {
 fn of_the_core(args: &[&str]) -> Result<Option<String>, String> {
     let words = match args {
         [] | ["--json"] => Vec::new(),
-        ["add" | "set" | "remove", ..] => args.iter().map(|word| (*word).to_owned()).collect(),
+        ["add" | "set" | "remove" | "always", ..] => args.iter().map(|word| (*word).to_owned()).collect(),
         _ => return Err(USAGE.into()),
     };
     told_by_the_core(&crate::wire::Request::Profiles { words })
@@ -1244,13 +1427,40 @@ pub(crate) fn told_by_the_core(request: &crate::wire::Request) -> Result<Option<
 /// says them, with each problem in it, or changes one. Whether all is well.
 pub fn run(args: &[&str]) -> Result<bool, String> {
     let remote = crate::bridge::selected().is_some();
+    // `always … --json` tells the same as JSON, for programs.
+    let json = matches!(args, ["always", .., "--json"]);
+    let args = if json { &args[..args.len() - 1] } else { args };
+    let always_said = |told: &str| if json { println!("{told}") } else { print!("{}", always_lines(told)) };
+    // A project named from here, as `projects setup` takes it.
+    let absolute;
+    let mut owned: Vec<&str>;
+    let args = match args {
+        ["always", folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            owned = vec!["always", absolute.as_str()];
+            owned.extend_from_slice(rest);
+            owned.as_slice()
+        }
+        args => args,
+    };
     // A Core that runs is asked: the file is the one it reads, and who
     // lists this computer's agents hears of a change at once.
     let Some(told) = of_the_core(args)? else {
-        return if remote { Err("That computer did not answer.".into()) } else { here(args, path()) };
+        return if remote {
+            Err("That computer did not answer.".into())
+        } else if let ["always", rest @ ..] = args {
+            always(rest).map(|told| {
+                always_said(&told);
+                true
+            })
+        } else {
+            here(args, path())
+        };
     };
     match args.first() {
         Some(&"add") => println!("{}", word_of(&told, "added").unwrap_or_default()),
+        Some(&"always") => always_said(&told),
         Some(&"--json") => println!("{told}"),
         // Another computer's file is not this one's to read: as it tells it.
         None if remote => println!("{told}"),
@@ -1270,15 +1480,7 @@ fn here(args: &[&str], path: Option<PathBuf>) -> Result<bool, String> {
             for profile in profiles.offered(&installed()) {
                 println!("\n[{}]", profile.id());
                 for key in KEYS {
-                    let value = match key {
-                        "name" => &profile.name,
-                        "program" => &profile.program,
-                        "home" => &profile.home,
-                        "arguments" => &profile.arguments,
-                        "environment" => &profile.environment,
-                        "model" => &profile.model,
-                        _ => &profile.effort,
-                    };
+                    let value = profile.said(key);
                     if !value.is_empty() {
                         println!("{key} = {value}");
                     }
@@ -1389,7 +1591,7 @@ mod tests {
         assert_eq!(named.start(&argv(&["codex@b"]), None, "").unwrap().unwrap().argv, ["codex"]);
         assert_eq!(named.start(&argv(&["codex"]), None, ""), Ok(None));
         // Every agent that may have one is started by the launcher, which reads it.
-        assert!(OFFERED.into_iter().all(|agent| crate::agents::interactive(agent.name())));
+        assert!(OFFERED.into_iter().all(|agent| crate::agents::launched(agent.name())));
         // Untouched: an agent without a profile, by its word or its path,
         // a shell, another program, and a chat with one.
         for words in [&["codex"][..], &["/opt/homebrew/bin/codex", "resume"], &["/bin/zsh", "-l"], &["/usr/local/bin/claude-next"], &["chat:antigravity"], &["chat:codex"], &[]] {
@@ -1606,9 +1808,12 @@ mod tests {
         let kept = chat_words(Agent::Claude, &words("fix --chrome --model opus --add-dir /a /b -p --mcp-config=x.json --resume abc --settings '{\"a\": 1}' -- later"));
         assert_eq!(kept, ["--chrome", "--add-dir", "/a", "/b", "--mcp-config=x.json", "--settings", "{\"a\": 1}"]);
         assert_eq!(chat_words(Agent::Claude, &words("--permission-mode=plan --dangerously-skip-permissions")), ["--dangerously-skip-permissions"]);
-        for agent in [Agent::Codex, Agent::Antigravity, Agent::Pi, Agent::OpenCode] {
+        for agent in [Agent::Codex, Agent::Antigravity, Agent::OpenCode] {
             assert_eq!(chat_words(agent, &words("--yolo -c a=b")), [""; 0], "{agent:?}");
         }
+        // Pi's chat is its own program in RPC mode since 0.29: it keeps what
+        // it does not set itself, as Claude Code's does.
+        assert_eq!(chat_words(Agent::Pi, &words("--yolo -c a=b --extension x.ts --session s")), ["--yolo", "--extension", "x.ts"]);
     }
 
     #[test]
@@ -1803,7 +2008,7 @@ mod tests {
         let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex]);
         assert_eq!(
             listed,
-            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true}"#
+            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true}"#
         );
         assert!(!listed.contains("sk-1") && !listed.contains("proxy:3128"), "{listed}");
     }
@@ -1877,7 +2082,7 @@ mod tests {
         assert_eq!(refused(&[("variable", "TERM=x")]), "variable: TERM is the Terminal's own");
         assert_eq!(refused(&[("environment", "MOONSHIP_X=1")]), "environment: MOONSHIP_X is Moonship's own");
         assert_eq!(refused(&[("sign-in", "codex")]), "sign-in: codex is a profile of Codex, not of Claude Code");
-        assert_eq!(refused(&[("speed", "fast")]), "speed: a profile has name, program, home, arguments, environment, model, effort, not \"speed\"");
+        assert_eq!(refused(&[("speed", "fast")]), "speed: a profile has name, program, home, arguments, environment, model, effort, fallback, hidden, colour, not \"speed\"");
         assert_eq!(refused(&[("name", "Other")]), "name: it is said once, after the agent");
         assert_eq!(made(text, "claude", " ", &[]).unwrap_err(), "name: A profile needs a name, as Work.");
         assert!(made(text, "agy", "Key", &[("sign-in", "own")]).unwrap_err().starts_with("sign-in: a home of its own is for Claude Code and Codex"));
@@ -1917,6 +2122,37 @@ mod tests {
         let (id, cleared) = made(&text, "claude", "X", &[("like", "claude@work"), ("program", "")]).unwrap();
         assert_eq!(Profiles::parse(&cleared).of(&id).unwrap().program, "");
         assert_eq!(made(&text, "claude", "X", &[("like", "claude@work"), ("program", &runs)]).unwrap_err(), format!("program: nothing to run at {runs}"));
+    }
+
+    #[test]
+    fn what_goes_on_in_a_profiles_place_is_kept_in_its_file_and_told_at_the_end_of_it_only_where_said() {
+        let text = "[claude@work]\nname = Work\nfallback = claude@personal\nhidden = yes\ncolour = green\n\n[claude@personal]\nname = Personal\n";
+        let profiles = Profiles::parse(text);
+        assert!(profiles.problems.is_empty(), "{:?}", profiles.problems);
+        let work = profiles.of("claude@work").unwrap();
+        assert_eq!((work.fallback.as_str(), work.is_hidden(), work.colour.as_str()), ("claude@personal", true, "green"));
+        // None of it changes what a start runs.
+        assert!(Profiles::parse("[claude]\nfallback = claude@work\ncolour = red\nhidden = yes\n").of("claude").unwrap().plain());
+        // Told after all an earlier window reads, and only where said.
+        let told = profiles.json(&[Agent::Claude]);
+        assert!(told.contains(r#""signIn":"claude","usageOf":"claude","fallback":"claude@personal","hidden":true,"colour":"green"}"#), "{told}");
+        assert!(told.contains(r#""name":"Personal","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"}"#), "{told}");
+        // Set as other keys are, and what cannot be is refused.
+        assert_eq!(changed(text, "claude@personal", "colour", "teal").unwrap(), format!("{text}colour = teal\n"));
+        assert_eq!(changed(text, "claude@work", "hidden", "no").unwrap(), text.replace("hidden = yes\n", ""));
+        assert_eq!(changed(text, "claude@work", "fallback", "claude@work").unwrap_err(), "fallback is another profile: a plan used up is not taken up again by itself");
+        assert_eq!(changed(text, "claude@work", "fallback", "claude@gone").unwrap_err(), "There is no profile called claude@gone on this computer.");
+        assert!(changed(text, "claude@work", "fallback", "codex").is_ok());
+        assert_eq!(changed(text, "claude@work", "colour", "mauve").unwrap_err(), "colour is one of blue, orange, purple, teal, red, green, pink, yellow, not \"mauve\"");
+        assert_eq!(changed(text, "claude@work", "hidden", "maybe").unwrap_err(), "hidden is yes or no, not \"maybe\"");
+        let odd = Profiles::parse("[codex]\nfallback = work\n");
+        assert_eq!(odd.problems, vec![(2, "fallback is a profile, as claude@personal, not \"work\"".to_owned())]);
+        // A profile that goes takes with it every line that fell back on it.
+        assert_eq!(unfallen(&without(text, "claude@personal"), "claude@personal"), "[claude@work]\nname = Work\nhidden = yes\ncolour = green\n");
+        // A copy goes on in the same place, and is told apart and found.
+        let (id, copied) = made(text, "claude", "Work 2", &[("like", "claude@work")]).unwrap();
+        let copy = Profiles::parse(&copied).of(&id).unwrap().clone();
+        assert_eq!((copy.fallback.as_str(), copy.is_hidden(), copy.colour.as_str()), ("claude@personal", false, ""));
     }
 
     #[test]

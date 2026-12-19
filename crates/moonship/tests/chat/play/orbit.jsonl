@@ -50,5 +50,5 @@
 {"after":250,"grow":{"id":"i25","text":"**0 frames** while idle, "}}
 {"after":250,"grow":{"id":"i25","text":"against 414 a second before."}}
 {"after":200,"set":[{"id":"i25","kind":"text","turn":"i13","text":"A hidden pane now draws **0 frames** while idle, against 414 a second before."}]}
-{"after":800,"set":[{"id":"i26","kind":"note","turn":"i13","tone":"warn","text":"Your 5-hour limit is used up until 18:00.","action":{"id":"continue-at-reset","name":"Go On at 18:00"}}],"state":{"limit":{"until":10800000,"name":"5-hour limit"}}}
+{"after":800,"set":[{"id":"i26","kind":"note","turn":"i13","tone":"warn","text":"Your 5-hour limit is used up until 18:00.","action":{"id":"continue-at-reset","name":"Go On at 18:00"}}],"state":{"limit":{"until":10800000,"name":"5-hour limit","span":18000000},"usedUp":true}}
 {"after":0,"end":"failed"}

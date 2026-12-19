@@ -119,6 +119,9 @@ pub struct Composer {
     pub parked_seen: u64,
     /// Every waiting message shown, not the first few (Show All).
     pub queue_open: bool,
+    /// A `!` was typed into the empty field: Return runs its line in the
+    /// workspace while it is one (0.29, parity).
+    pub bang: bool,
 }
 
 /// What the cards over the field can do, as the chat says now.
@@ -224,6 +227,7 @@ impl Composer {
             parked: usize::MAX,
             parked_seen: 0,
             queue_open: false,
+            bang: false,
         };
         if let Some(kept) = kept {
             composer.take(&kept);
@@ -359,6 +363,7 @@ impl Composer {
 
     /// Puts other words in the field, the cursor at their end.
     pub fn set(&mut self, text: &str) {
+        self.bang = false;
         self.editor = Editor::chat(text.to_owned());
         let end = self.editor.field.value.len();
         self.editor.field.set_cursor(end, false);
@@ -661,7 +666,11 @@ impl Composer {
         let dark = t.is_dark();
         p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
         let ring = px(0.5).max(1);
-        p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18.5, if dark { c.edge } else { [0, 0, 0, 0x12] });
+        // A line to run is marked as one, as the agent's own shell mode is.
+        let runs = super::panels::runs(self);
+        let ring = if runs { px(1.5).max(2) } else { ring };
+        let edge = if runs { tint(t.palette[5], 0xff) } else if dark { c.edge } else { [0, 0, 0, 0x12] };
+        p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18. + f64::from(ring) / scale, edge);
         p.fill(card, 18., tint(super::view::composer_face(t), 0xff));
         let mut inner_y = card.y + px(13.);
         // Quotes over the files, the files over the field.
@@ -712,6 +721,7 @@ impl Composer {
         let mode_o = option("mode").filter(|_| access.is_none());
         // An effort left as it is by default says nothing.
         let effort = option("effort").and_then(|e| e.str("shown").filter(|s| !s.is_empty()).map(str::to_owned));
+        let effort = super::panels::with_thinking(effort, option("thinking").as_ref());
         // How full the conversation is, where the agent tells it and there
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
@@ -821,8 +831,14 @@ impl Composer {
         }
         // What Return does now, while the agent works and words wait to go,
         // where there is room for it.
-        if self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh {
-            let says = if self.queue.adds { "↩ adds to this turn" } else { "↩ waits its turn" };
+        if runs || self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh {
+            let says = if runs {
+                "↩ runs it in the workspace"
+            } else if self.queue.adds {
+                "↩ adds to this turn"
+            } else {
+                "↩ waits its turn"
+            };
             let w = px(text::wide(Style::Note, says));
             if right - w - px(8.) > x {
                 p.text(Rect { x: right - w - px(4.), width: w + 2, ..chip }, says, Style::Note, Align::Start, c.tertiary);

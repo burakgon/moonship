@@ -1,0 +1,178 @@
+//! A chat with Pi, its own program in RPC mode, through a stand-in that
+//! speaks the lines Pi's documents tell (`pi.pl`); and OpenCode's, as any
+//! agent that speaks ACP, through the ACP stand-in under its name.
+use super::claude::{quiet, send};
+use super::*;
+
+const SESSION: &str = "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f5";
+
+fn log(ms: &Moonship) -> String {
+    std::fs::read_to_string(ms.dir.join("home/pi.log")).unwrap_or_default()
+}
+
+fn pi_chat(ms: &Moonship) -> Client {
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi.pl").as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "pi"]);
+    let (mut client, first) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""shown":"Neon""#)) {
+        client.until(|l| l.contains(r#""shown":"Neon""#));
+    }
+    client
+}
+
+#[test]
+fn pi_streams_its_turn_offers_its_own_models_and_a_stop_gives_back_what_waited_in_its_queue() {
+    let ms = agents();
+    let mut client = pi_chat(&ms);
+    let id = send(&mut client, "hello pi");
+    let turn = quiet(&mut client);
+    assert!(turn.contains(&format!(r#""id":"{id}""#)) && turn.contains(r#""state":"sent""#), "{turn}");
+    assert!(turn.contains(r#""kind":"thought""#) && turn.contains(r#""text":"You said: hello pi""#) && turn.contains(r#""end":"done""#), "{turn}");
+    assert!(turn.contains(r#""context":{"used":1200,"of":200000}"#), "{turn}");
+    // A step, as it runs and once done.
+    send(&mut client, "run the bench");
+    let ran = quiet(&mut client);
+    assert!(ran.contains(r#""title":"Ran""#) && ran.contains(r#""what":"cargo bench""#) && ran.contains(r#""out":"bench ok""#), "{ran}");
+    // A line typed after a `!` in the field runs as a command, as in Pi's
+    // prompt; `!!` keeps its output from the model.
+    let ran = client.ask_lines(r#"{"do":"shell","command":"!ls -a"}"#).join("\n") + &quiet(&mut client);
+    assert!(ran.contains(r#""what":"ls -a""#) && ran.contains(r#""by":"you""#) && ran.contains(r#""out":"ran ls -a\n""#) && ran.contains(r#""exit":0"#), "{ran}");
+    assert!(log(&ms).contains("bash ls -a hidden"), "{}", log(&ms));
+    // A message is words, one that begins with `!` too: a paste, a draft
+    // or a message from the queue runs nothing.
+    send(&mut client, "!pwd");
+    let said = quiet(&mut client);
+    assert!(said.contains(r#""text":"You said: !pwd""#) && log(&ms).contains("prompt !pwd") && !log(&ms).contains("bash pwd"), "{said}\n{}", log(&ms));
+    // Its own models and levels, chosen as Pi takes them.
+    let chosen = client.ask_lines(r#"{"do":"option","id":"model","value":"stand/argon"}"#).join("\n");
+    let chosen = chosen + &client.until(|l| l.contains(r#""value":"stand/argon""#)).join("\n");
+    assert!(chosen.contains(r#""shown":"Argon""#), "{chosen}");
+    assert!(log(&ms).contains("model stand/argon"), "{}", log(&ms));
+    // A message sent while it works waits in Pi's queue; Stop takes it back
+    // as Esc does in Pi, and it waits in the chat's.
+    send(&mut client, "wait for it");
+    let waiting = send(&mut client, "and then this");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !log(&ms).contains("steer and then this") && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let stopped = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
+    assert!(stopped.contains(r#""end":"stopped""#), "{stopped}");
+    assert!(stopped.contains(&format!(r#""id":"{waiting}""#)) && stopped.contains(r#""state":"waiting""#), "{stopped}");
+    assert!(log(&ms).contains("cleared and then this"), "{}", log(&ms));
+}
+
+#[test]
+fn a_pi_conversation_is_listed_and_goes_on_as_a_chat_with_what_was_said_in_it() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi.pl").as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let folder = folder.to_str().unwrap();
+    let safe = folder.trim_start_matches('/').replace(['/', '\\', ':'], "-");
+    let sessions = ms.dir.join(format!("home/.pi/agent/sessions/--{safe}--"));
+    std::fs::create_dir_all(&sessions).unwrap();
+    let lines = [
+        format!(r#"{{"type":"session","version":3,"id":"{SESSION}","timestamp":"2026-12-18T09:00:00.000Z","cwd":"{folder}"}}"#),
+        r#"{"type":"message","id":"a1b2c3d4","parentId":null,"timestamp":"2026-12-18T09:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Fix the flaky list"}]}}"#.to_owned(),
+        r#"{"type":"message","id":"a1b2c3d5","parentId":"a1b2c3d4","timestamp":"2026-12-18T09:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fixed: it sorts once."}],"stopReason":"stop","provider":"stand","model":"neon"}}"#.to_owned(),
+    ];
+    std::fs::write(sessions.join(format!("2026-12-18T09-00-00-000Z_{SESSION}.jsonl")), lines.join("\n") + "\n").unwrap();
+    let list = ms.ok(&["projects", "conversations"]);
+    let row = format!(r#"{{"agent":"pi","id":"{SESSION}","title":"Fix the flaky list","folder":"{folder}","used":"#);
+    assert!(list.contains(&row) && list.contains(r#","chat":true}"#), "{list}");
+    let opened = ms.ok(&["projects", "resume", "pi", SESSION, "chat"]).trim().to_owned();
+    let terminal = opened.strip_prefix(r#"{"version":1,"terminal":"#).and_then(|rest| rest.strip_suffix('}')).unwrap_or_else(|| panic!("{opened}")).to_owned();
+    let (mut client, first) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"test","last":100}"#);
+    let said = first.join("\n");
+    assert!(said.contains("Fix the flaky list") && said.contains("Fixed: it sorts once."), "{said}");
+    send(&mut client, "go on");
+    let turn = quiet(&mut client);
+    assert!(turn.contains("You said: go on"), "{turn}");
+    assert!(log(&ms).contains(&format!("--mode rpc --session-id {SESSION}")), "{}", log(&ms));
+}
+
+#[test]
+fn opencode_is_a_chat_by_its_entry_and_asks_before_it_starts_in_a_folder_not_trusted() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/opencode"), include_str!("acp.pl").as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "opencode", "--first", "first words"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let mut asked = first.into_iter().filter(|l| l.contains(r#""kind":"ask""#)).collect::<Vec<_>>();
+    if asked.is_empty() {
+        asked = client.until(|l| l.contains(r#""kind":"ask""#));
+    }
+    let card = asked.pop().unwrap();
+    let card = card[card.find(r#"{"id":"trust-"#).unwrap_or_default()..].to_owned();
+    assert!(card.contains("OpenCode can read, change and run files here"), "{card}");
+    let acp_log = || std::fs::read_to_string(ms.dir.join("home/acp.log")).unwrap_or_default();
+    assert!(!acp_log().contains("prompt"), "{}", acp_log());
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, field(&card, "id").unwrap()));
+    client.until(|l| l.contains("You said: first words"));
+    assert!(acp_log().contains("argv acp"), "{}", acp_log());
+}
+
+/// Pi's own program in a Terminal, as `pi` typed into a shell: it tells how
+/// its conversation goes on (OSC 7577) and draws its prompt between rules.
+#[test]
+fn a_pi_typed_into_a_shell_is_shown_as_a_chat_and_a_message_from_it_is_typed_into_pi() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    let id = ms.open(&["pi"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // What was said in the Terminal is there, as Pi wrote it.
+    ms.ok(&["write", &id, "\x1b[200~typed there\x1b[201~\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("You said: typed there")));
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains(r#""text":"typed there""#) && first.contains(r#""follows":true"#), "{first}");
+    // A message from the chat goes into Pi's prompt and is answered there.
+    let sent = send(&mut client, "from the chat");
+    let answered = client.until(|l| l.contains("You said: from the chat")).join("\n");
+    // Its item is the one Pi wrote, by the same id: one message, not two.
+    assert!(answered.lines().any(|l| l.contains(&format!(r#""id":"{sent}""#)) && l.contains(r#""text":"from the chat""#) && l.contains(r#""state":"sent""#)), "{answered}");
+    assert_eq!(answered.matches(r#""text":"from the chat""#).count(), answered.lines().filter(|l| l.contains(&format!(r#""id":"{sent}""#)) && l.contains(r#""text":"from the chat""#)).count(), "{answered}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("You said: from the chat")));
+}
+
+#[test]
+fn a_command_goes_into_pi_in_its_terminal_only_as_a_line_typed_after_a_bang_and_never_as_a_message() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    let id = ms.open(&["pi"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (mut client, _) = Client::reach(&ms, &id);
+    // Pi's prompt would run all of any message that begins with `!`, the
+    // file's path too: refused, nothing typed. A message is words.
+    let file = field(&client.ask(r#"{"do":"file","name":"run.sh","type":"text/x-sh","bytes":3}"#), "file").unwrap();
+    client.ask(&format!(r#"{{"do":"part","file":"{file}","data":"bHMK"}}"#));
+    // Refused as it is sent: the answer comes after.
+    for message in [format!(r#"{{"do":"send","text":"!sh","files":["{file}"]}}"#), r#"{"do":"send","text":"!echo one\necho two"}"#.to_owned(), r#"{"do":"send","text":"!echo pasted"}"#.to_owned()] {
+        let refused = client.ask_lines(&message).join("\n");
+        assert!(refused.contains(r#""why":"In its Terminal, Pi runs a message that begins with ! as a command."#), "{refused}");
+    }
+    // A line typed after a `!` in the field is typed with its `!`, and Pi
+    // runs it; two lines never.
+    let two = client.ask(r#"{"do":"shell","command":"echo one\necho two"}"#);
+    assert!(two.contains(r#""error":"Write the command after the !, on one line.""#), "{two}");
+    let ran = client.ask(r#"{"do":"shell","command":"echo alone"}"#);
+    assert!(ran.contains(r#""ok":true"#), "{ran}");
+    let ran = ms.dir.join("home/pi-ran");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !std::fs::read_to_string(&ran).unwrap_or_default().contains("echo alone") {
+        assert!(Instant::now() < deadline, "Pi was given no command");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "echo alone\n");
+}

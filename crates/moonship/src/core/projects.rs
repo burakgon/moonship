@@ -197,12 +197,32 @@ impl Core {
         let setup = crate::projects::setup::root_of(&folder)
             .filter(|root| *root != folder)
             .and_then(|root| crate::projects::setup::runs(&root).map(|command| (command, root)));
-        let Some((command, root)) = setup else { return self.open_workspace(id, program) };
+        let Some((command, root)) = setup else {
+            let opened = self.open_workspace(id, program);
+            self.open_made_actions(id, &folder);
+            return opened;
+        };
         let name = if title.is_empty() { Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned() } else { title.to_owned() };
-        self.begin = Some([command, root, folder, name]);
+        self.begin = Some([command, root, folder.clone(), name]);
         let opened = self.open_workspace(id, program);
         self.begin = None;
+        self.open_made_actions(id, &folder);
         opened
+    }
+
+    /// The actions a person said run when a workspace is made, each in a
+    /// tab of its own after the agent's, without waiting for its setup.
+    fn open_made_actions(&mut self, id: &str, folder: &str) {
+        let actions = crate::projects::actions::made(folder);
+        if actions.is_empty() {
+            return;
+        }
+        let Ok((_, env)) = startup("", "", None, &Default::default()) else { return };
+        // One that no longer runs by itself leaves the others to.
+        for argv in actions {
+            let _ = self.open_in(&argv, folder, &env, None, Some(id), None);
+        }
+        self.keep_layout_now();
     }
 
     /// Which conversation each Terminal holds: in an agent's own program,

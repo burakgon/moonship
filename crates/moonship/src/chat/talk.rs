@@ -11,6 +11,10 @@ use super::pictures::{self, Shelf};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod back;
+pub use back::{Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
+mod going_on;
+
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
 /// After a stop is asked, how long before `can` offers a hard one.
@@ -49,6 +53,23 @@ pub struct Who {
     /// How an answer names them: "Ada's iPhone".
     pub by: String,
 }
+
+impl Who {
+    /// The chat itself at its plan's reset, going on as it was asked to:
+    /// no person's new message.
+    pub fn reset() -> Who {
+        Who { inside: false, by: RESET.to_owned() }
+    }
+
+    /// Whether it is the chat itself at its plan's reset.
+    pub fn at_reset(&self) -> bool {
+        !self.inside && self.by == RESET
+    }
+}
+
+/// How the chat itself is named at its plan's reset: no client is ever
+/// named so, as a client's name holds no control character.
+const RESET: &str = "\u{1}reset";
 
 #[derive(Debug)]
 struct Entry {
@@ -127,6 +148,18 @@ pub struct Talk {
     /// What stands in the field of every client, unsent (0.29): its words,
     /// quotes and files, who wrote it last and when.
     draft: Option<J>,
+    /// What the chat's panels asked that is answered later (0.29).
+    later: super::asked::Later,
+    /// Turns that began or ended, for their checkpoints.
+    marks: Vec<Mark>,
+    /// The key of the message the brief of a conversation went with.
+    carrying: Option<String>,
+    /// The files are being kept before a turn begins: a message that would
+    /// begin one is written as sending, and goes to the agent once they are.
+    pub gate: bool,
+    gated: Option<J>,
+    /// Whether it goes on when its plan starts anew.
+    going: going_on::GoingOn,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -243,6 +276,12 @@ impl Talk {
             shown: Vec::new(),
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
             draft: draft_path(chat).and_then(|path| std::fs::read(path).ok()).and_then(|bytes| J::parse(&String::from_utf8_lossy(&bytes))).filter(|d| matches!(d, J::Obj(_))),
+            later: super::asked::Later::default(),
+            marks: Vec::new(),
+            carrying: None,
+            gate: false,
+            gated: None,
+            going: going_on::GoingOn::default(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -270,6 +309,7 @@ impl Talk {
                 }
             }
         }
+        talk.going_kept();
         talk
     }
 
@@ -456,6 +496,7 @@ impl Talk {
     /// (one still streaming is told only).
     pub fn put(&mut self, item: J) -> bool {
         self.flush_growth();
+        let item = self.carry(item);
         let Some(item) = self.normalize(item) else { return false };
         let id = item.str("id").unwrap_or_default().to_owned();
         self.growth.retain(|g| g.id != id);
@@ -584,6 +625,9 @@ impl Talk {
         }
         match item.str("end") {
             None if self.running.as_deref() != Some(&id) => {
+                if new {
+                    self.marks.push(Mark::Began { turn: id.clone() });
+                }
                 self.running = Some(id.clone());
                 self.stopping = None;
                 self.stuck = false;
@@ -615,6 +659,10 @@ impl Talk {
     /// next waiting message goes.
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
+        if let Some(item) = self.item(&turn) {
+            let checkpoint = item.get(CHECKPOINT).cloned().unwrap_or_default();
+            self.marks.push(Mark::Ended { turn: turn.clone(), checkpoint, began: item.num("began").unwrap_or(0.0) });
+        }
         self.stopping = None;
         self.stuck = false;
         // The turn itself last: what was open in it closes first.
@@ -674,6 +722,7 @@ impl Talk {
         if end == "failed" {
             self.held = Some("The last turn failed.".into());
         }
+        self.going_ended(&turn, end);
     }
 
     /// Whether a step goes on in the background, or is inside one that
@@ -718,8 +767,9 @@ impl Talk {
     /// The next waiting message goes, unless the queue is held or a turn
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
+        self.go_on_if_due(driver);
         // A message waits while the last agent process is not proven gone.
-        if self.running.is_some() || self.held.is_some() || self.holds(driver) || driver.blocked() {
+        if !self.next_goes(driver) || self.gate {
             return;
         }
         if let Some(id) = self.queue().first().cloned() {
@@ -727,6 +777,23 @@ impl Talk {
             let at = self.new_at();
             item.set("at", at);
             self.dispatch(item, false, driver);
+        }
+    }
+
+    /// Whether a waiting message would go now: none goes, and nothing
+    /// holds the queue. The files are kept first.
+    pub fn next_goes(&self, driver: &dyn Driver) -> bool {
+        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds(driver) && !driver.blocked() && !self.queue().is_empty()
+    }
+
+    /// The files are kept: the message that waited for them goes, sent or
+    /// waiting. Left to the next look, a waiting one would have the files
+    /// kept for it again, and so on for ever.
+    pub fn open_gate(&mut self, driver: &mut dyn Driver) {
+        self.gate = false;
+        match self.gated.take() {
+            Some(item) => self.deliver(item, false, driver),
+            None => self.next(driver),
         }
     }
 
@@ -743,9 +810,18 @@ impl Talk {
             self.put(item.with("state", "failed").with("why", "Could not keep it on disk."));
             return;
         }
+        if self.gate && !steer {
+            self.gated = Some(item);
+            return;
+        }
+        self.deliver(item, steer, driver);
+    }
+
+    fn deliver(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
         let id = item.str("id").unwrap_or_default().to_owned();
         let key = item.str("key").unwrap_or_default().to_owned();
         let text = item.str("text").unwrap_or_default().to_owned();
+        let text = self.carried(&key, &text);
         let files = item.arr("files").to_vec();
         let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
         match driver.send(&message) {
@@ -771,10 +847,14 @@ impl Talk {
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
             Event::Gone(ids) => self.remove(&ids),
-            Event::Sent(id) => self.user_state(&id, "sent", None),
+            Event::Sent(id) => {
+                self.went_with(&id);
+                self.user_state(&id, "sent", None);
+            }
             Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::NotStarted => {
+                self.going_stopped();
                 for id in self.queue() {
                     self.user_state(&id, "failed", Some("It was not sent."));
                 }
@@ -798,6 +878,7 @@ impl Talk {
                         value => self.told.set(key, value.clone()),
                     }
                 }
+                self.limit_told();
             }
             Event::Session(session) => {
                 if self.head.str("session") != Some(&session) {
@@ -812,6 +893,7 @@ impl Talk {
                 }
                 let _ = self.journal.append(&change.text(), true);
             }
+            Event::Answer(key, result) => self.later.answer(&key, result),
         }
         self.next(driver);
     }
@@ -896,10 +978,33 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).min()
+    }
+
+    /// The answers to the panels' requests that came since (0.29): each
+    /// key with its line. A change's is kept for its key, as any other.
+    pub fn take_later(&mut self) -> Vec<(String, String)> {
+        let mut lines = Vec::new();
+        for (key, line, keep) in self.later.take() {
+            if keep {
+                self.keys.push_back((key.clone(), line.clone()));
+                if self.keys.len() > KEYS {
+                    self.keys.pop_front();
+                }
+            }
+            lines.push((key, line));
+        }
+        lines
     }
 
     pub fn tick(&mut self, now: Instant) {
+        let agent = match self.head.str("agent") {
+            Some("claude") => "Claude Code",
+            Some("codex") => "Codex",
+            Some("antigravity") => "Antigravity",
+            _ => "The agent",
+        };
+        self.later.tick(now, agent);
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
         }
@@ -944,7 +1049,12 @@ impl Talk {
         }
         let mut can = self.told.arr("can").to_vec();
         if self.in_terminal() {
-            can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear")));
+            can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear" | "rewind")));
+        }
+        // A fork goes on from the agent's own conversation: none before it
+        // has one (0.29).
+        if self.head.str("session").is_none_or(str::is_empty) {
+            can.retain(|c| !matches!(c.as_str(), Some("fork" | "side")));
         }
         // A conversation followed in a Terminal is stopped with Esc alone.
         if stuck && self.running.is_some() && !self.told.flag("follows") {
@@ -957,8 +1067,18 @@ impl Talk {
         }
         // What this program does with the queue and the field (0.29).
         can.extend([J::from("move"), J::from("draft")]);
+        // What the chat's panels read from the agent's files, and what
+        // every chat tells of itself (0.29, `asked`).
+        can.push(J::from("status"));
+        match self.head.str("agent") {
+            Some("claude") => can.extend(["memory", "agents", "rules"].map(J::from)),
+            Some("codex") => can.extend(["memory", "rules"].map(J::from)),
+            _ => {}
+        }
+        can.dedup_by(|a, b| a == b);
+        self.tell_going(&mut state, &mut can);
         state.set("can", J::Arr(can));
-        for key in ["context", "limit", "signin", "setup", "background", "follows"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
@@ -1006,6 +1126,18 @@ impl Talk {
             .with("agent", self.head.str("agent").unwrap_or_default())
             .with("name", self.head.str("name").unwrap_or_default())
             .with("folder", self.head.str("folder").unwrap_or_default());
+        // A copy of another chat says of which, and how (0.29).
+        let mut head = head;
+        if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {
+            head.set("from", from.clone());
+            // Words for its field, until a message of the person went.
+            let since = self.entries.iter().rev().find(|e| e.id.starts_with("from-")).map_or(f64::MAX, |e| e.at);
+            if let Some(draft) = self.head.str("draft")
+                && !self.entries.iter().any(|e| e.kind == "user" && e.at > since)
+            {
+                head.set("draft", draft);
+            }
+        }
         let mut lines = vec![head.text()];
         let items: Vec<J> = match since {
             Some((epoch, seen)) if epoch == self.epoch && seen <= n => {
@@ -1093,7 +1225,8 @@ impl Talk {
     }
 
     /// A client's request, answered: the same key again gives the same
-    /// answer and does nothing twice.
+    /// answer and does nothing twice. Empty where it is answered later, by
+    /// its key (`take_later`).
     pub fn request(&mut self, who: &Who, request: &J, driver: &mut dyn Driver) -> String {
         let key = request.str("key").unwrap_or_default().to_owned();
         if !valid_key(&key) {
@@ -1103,7 +1236,7 @@ impl Talk {
             return answer.clone();
         }
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "commands" | "picture");
+        let reads = matches!(what, "page" | "item" | "commands" | "picture" | "look");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
             Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
@@ -1130,9 +1263,20 @@ impl Talk {
                     None => Err("There is no such item.".into()),
                 },
                 "picture" => self.picture(request),
-                "commands" => Ok(J::obj().with("commands", driver.commands())),
+                "commands" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    let follows = self.told.flag("follows");
+                    match super::asked::commands(&mut self.later, &self.head, follows, &key, driver.commands()) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
                 "file" => self.file(request),
                 "part" => self.part(request),
+                "go-on" => self.go_on(request),
+                "act" if request.str("action") == Some("continue-at-reset") => self.go_on(&J::obj()),
                 "act" => match request.str("id").and_then(|id| self.item(id)) {
                     Some(item) => driver.act(&item, request.str("action").unwrap_or_default()).map(|()| J::obj()),
                     None => Err("There is no such item.".into()),
@@ -1140,6 +1284,16 @@ impl Talk {
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                // What the chat's panels ask (0.29): later by its key, or now.
+                what if super::asked::ours(what) => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match super::asked::ask(&mut self.later, &self.head, &key, request, driver) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
                 _ => Err(format!("Moonship {} does not know “{what}”.", env!("CARGO_PKG_VERSION"))),
             }
         };
@@ -1181,16 +1335,22 @@ impl Talk {
         if !matches!(when, "now" | "after") {
             return Err("Send now or after.".into());
         }
+        // A message after a going back makes it final.
+        self.settle_back();
         let id = self.new_id();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if who.inside {
             item.set("by", who.by.as_str());
+        } else if who.at_reset() {
+            // The phones say whose a message is: this one nobody wrote.
+            item.set("by", "Moonship at the reset");
         }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside {
+        // The chat's own "continue" at its plan's reset is no person's.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() {
             self.held = None;
             if self.running.is_none() && waiting && !self.holds(driver) {
                 item.set("state", "waiting");
@@ -1202,7 +1362,7 @@ impl Talk {
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.gated.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
             if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
@@ -1221,6 +1381,7 @@ impl Talk {
     }
 
     fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
+        self.going_stopped();
         if self.running.is_none() {
             // A new workspace's setup under way, or a Terminal's program at
             // work with no turn written down: Stop ends it.
@@ -1328,7 +1489,7 @@ impl Talk {
             return Err("That is not one of the choices.".into());
         }
         driver.option(id, &value)?;
-        if let Some(id) = ["model", "effort", "mode"].into_iter().find(|known| *known == id) {
+        if let Some(id) = ["model", "effort", "mode", "thinking"].into_iter().find(|known| *known == id) {
             self.chosen(id, &value);
         }
         Ok(J::obj())
@@ -1987,6 +2148,41 @@ mod tests {
         assert_eq!(d.sent, ["first", "third", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert_eq!(d.sent, ["first", "third", "second", "fourth"]);
+    }
+
+    #[test]
+    fn a_message_that_waits_for_the_files_to_be_kept_goes_once_they_are_and_one_after_it_waits_its_turn() {
+        let mut t = talk("gate");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.gate = true;
+        let first = t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        let first = J::parse(&first).unwrap().str("id").unwrap().to_owned();
+        let second = t.request(&person(), &request(r#"{"key":"b","do":"send","text":"second"}"#), &mut d);
+        let second = J::parse(&second).unwrap().str("id").unwrap().to_owned();
+        assert!(d.sent.is_empty());
+        assert_eq!(t.item(&first).unwrap().str("state"), Some("sending"));
+        assert_eq!(t.item(&second).unwrap().str("state"), Some("waiting"));
+        t.next(&mut d);
+        assert!(d.sent.is_empty());
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first"]);
+        t.apply(Event::Ended("done"), &mut d);
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
+        // One that waited (for an agent to be gone, for a yes) and is due
+        // goes as the files are kept for it.
+        t.apply(Event::Ended("done"), &mut d);
+        t.held = Some("held".into());
+        let third = t.request(&person(), &request(r#"{"key":"c","do":"send","text":"third","when":"after"}"#), &mut d);
+        let third = J::parse(&third).unwrap().str("id").unwrap().to_owned();
+        assert_eq!(t.item(&third).unwrap().str("state"), Some("waiting"));
+        t.held = None;
+        t.gate = true;
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first", "second", "third"]);
     }
 
     #[test]

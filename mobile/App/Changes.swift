@@ -23,6 +23,7 @@ struct ChangesView: View {
     var inPanel = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.openURL) private var openURL
+    @Environment(\.theme) private var theme
     @State private var repo: Repository?
     @State private var failure: String?
     @State private var revision = UUID()
@@ -95,7 +96,8 @@ struct ChangesView: View {
                 .padding(.horizontal, 8).padding(.bottom, 20)
             }
             .refreshable { refresh(github: true) }
-            .background(inPanel ? Color.clear : Ink.card)
+            // In OLED the sheet's own ground, the one every sheet has.
+            .background(inPanel || theme.background == 0 ? Color.clear : Ink.card)
             .navigationTitle(inPanel ? "" : String(localized: "Changes")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !inPanel {
@@ -115,7 +117,7 @@ struct ChangesView: View {
             NavigationStack {
                 CommitSheet(preview: preview) { message, paths in commit(preview, message: message, paths: paths) }
             }
-            .presentationBackground(Ink.card)
+            .sheetGround(theme.background == 0 ? theme.raisedSheet : Ink.card)
         }
         .sheet(item: $proposing) { preview in
             NavigationStack {
@@ -123,7 +125,7 @@ struct ChangesView: View {
                     open(preview, title: title, body: body, draft: draft)
                 }
             }
-            .presentationBackground(Ink.card)
+            .sheetGround(theme.background == 0 ? theme.raisedSheet : Ink.card)
         }
         .confirmationDialog(
             pushing.map { String(localized: "Push \($0.branch) to \($0.remote)?") } ?? "",

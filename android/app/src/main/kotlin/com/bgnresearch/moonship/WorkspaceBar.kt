@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.pluralStringResource
@@ -35,24 +36,15 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
     val current = host.selectedSession
     val row = host.projects.active
     var more by remember { mutableStateOf(false) }
-    // On a wide screen the list names the workspace: the card has only its strip.
-    if (!back) {
-        TabStrip(state, wide = true)
+    // On a wide screen the list names the workspace: the card has only its strip. A short window gives its height to
+    // the work: the strip is the one line, back at its start; the list and the menu say where the work is.
+    if (!back || shortWindow()) {
+        TabStrip(state, wide = true, back = back)
         return
     }
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp).testTag("workspace-heading"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (back) {
-            val waiting = state.fleet.waiting().size
-            val label = if (waiting > 0) pluralStringResource(R.plurals.back_waiting, waiting, waiting) else t(R.string.back)
-            Row(Modifier.height(44.dp).widthIn(min = 44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
-                .clickable(role = Role.Button) { state.fleet.home() }.semantics { contentDescription = label }
-                .testTag("workspace-back").padding(start = 11.dp, end = if (waiting > 0) 14.dp else 11.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Sign(S.Back, tint = ink.text, size = 22.dp)
-                if (waiting > 0) Text(waiting.toString(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink.warning)
-            }
-        } else Spacer(Modifier.width(4.dp))
+        BackButton(state)
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             val title = row?.displayName ?: host.profile.name
             Text(visibleText(title), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
@@ -102,6 +94,20 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
         }
     }
     TabStrip(state)
+}
+
+/** Back to the list, with how many wait there. */
+@Composable
+private fun BackButton(state: WorkspaceState, height: Dp = 44.dp) {
+    val waiting = state.fleet.waiting().size
+    val label = if (waiting > 0) pluralStringResource(R.plurals.back_waiting, waiting, waiting) else t(R.string.back)
+    Row(Modifier.height(height).widthIn(min = 44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
+        .clickable(role = Role.Button) { state.fleet.home() }.semantics { contentDescription = label }
+        .testTag("workspace-back").padding(start = 11.dp, end = if (waiting > 0) 14.dp else 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Sign(S.Back, tint = ink.text, size = 22.dp)
+        if (waiting > 0) Text(waiting.toString(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink.warning)
+    }
 }
 
 /** What the strip of a wide screen ends with: "…", the changes when the panel
@@ -164,7 +170,7 @@ internal val activeTab: Color @Composable get() = when {
 }
 
 @Composable
-private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
+private fun TabStrip(state: WorkspaceState, wide: Boolean = false, back: Boolean = false) {
     val host = state.host
     val focus = LocalFocusManager.current
     val scroll = rememberLazyListState()
@@ -182,8 +188,9 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
         if (visible == null || visible.offset < 0 || visible.offset + visible.size > scroll.layoutInfo.viewportEndOffset)
             scroll.animateScrollToItem(at)
     }
-    Row(Modifier.fillMaxWidth().height(if (wide) 52.dp else 44.dp).padding(end = if (wide) 6.dp else 0.dp),
+    Row(Modifier.fillMaxWidth().height(if (wide && !back) 52.dp else 44.dp).padding(end = if (wide) 6.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically) {
+    if (back) Box(Modifier.padding(start = 8.dp)) { BackButton(state, height = 36.dp) }
     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
     // No wider than its tabs: "+" follows them, and stays in sight however many there are.
     LazyRow(Modifier.weight(1f, fill = false).height(44.dp).testTag("workspace-tabs"), state = scroll,

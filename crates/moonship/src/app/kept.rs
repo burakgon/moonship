@@ -51,10 +51,6 @@ pub fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
-pub fn get(path: &Path) -> Option<Vec<u8>> {
-    read(path).ok().flatten()
-}
-
 /// What the file holds: none where there is no file, and why where there
 /// is one that cannot be read whole (too large too). What cannot be read
 /// is never written over: what it holds may be all someone has.

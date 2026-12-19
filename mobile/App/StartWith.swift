@@ -32,6 +32,61 @@ enum SheetFit {
     }
 }
 
+/// A sheet as tall as the list or page it scrolls, which a hand can still
+/// pull to the whole height; on a wide screen a card in the middle, as tall
+/// as its content. Until the content is measured, the whole height.
+struct FittedSheet: ViewModifier {
+    @State private var page: CGFloat = 0
+    @State private var detent: PresentationDetent = .large
+
+    func body(content: Content) -> some View {
+        let fitted: PresentationDetent = .height(page + SheetFit.bar)
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
+                let height = ceil(height)
+                guard height > 0, abs(height - page) >= 1 else { return }
+                // Kept where the person pulled it; else it follows its content.
+                let following = detent != .large || page == 0
+                page = height
+                if following { detent = .height(height + SheetFit.bar) }
+            }
+            .frame(idealHeight: page > 0 ? page + SheetFit.bar : nil)
+            .presentationDetents(page > 0 ? [fitted, .large] : [.large], selection: $detent)
+            .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+    }
+}
+
+extension View {
+    /// As tall as what it holds: see ``FittedSheet``.
+    func fittedSheet() -> some View { modifier(FittedSheet()) }
+}
+
+/// The ground of a sheet that leaves the work in sight under it. On OLED it
+/// is a card with an edge of one pixel, never black on black.
+struct SheetGround: ViewModifier {
+    let ground: Color
+    @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var scale
+
+    func body(content: Content) -> some View {
+        content
+            .presentationBackground(ground)
+            // A list shows the sheet's ground, not a grey of its own.
+            .scrollContentBackground(theme.background == 0 ? .hidden : .automatic)
+            .overlay {
+                if theme.background == 0 {
+                    // Half of the line lies outside the sheet: one pixel shows.
+                    ConcentricRectangle().stroke(Color.white.opacity(0.13), lineWidth: 2 / max(scale, 1))
+                        .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+extension View {
+    func sheetGround(_ ground: Color) -> some View { modifier(SheetGround(ground: ground)) }
+}
+
 extension PlanLeft {
     /// What VoiceOver says of it where the plan's words say nothing: "Its
     /// own key", "Sign in".

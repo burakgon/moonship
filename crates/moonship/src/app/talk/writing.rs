@@ -114,7 +114,7 @@ impl Talk {
                 // A question takes the composer's place.
                 cards - cut - 8. + header.get()
             } else {
-                self.composer.height(width, queue, rows, scale) + header.get() + cards - cut
+                self.composer.height(width, queue, rows, scale) + header.get() + self.going_height() + cards - cut
             }
         };
         self.card_full.set(card);
@@ -264,6 +264,7 @@ impl Talk {
             placeholder,
             who: self.held_by.as_ref().map(super::composer::HeldBy::who),
         };
+        let mut heading = None;
         if fresh {
             let folder = self.conv.hello.str("folder").unwrap_or_default();
             let name = std::path::Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -275,10 +276,17 @@ impl Talk {
             let card_y = foot - (foot - frame.column.y) / 2 - card_h / 2 + px(20.);
             let x = frame.column.x + (frame.column.width - px(a + b)) / 2;
             let line = Rect { x, y: card_y - px(36.), width: px(a) + 2, height: px(22.) };
+            heading = Some((line, lead, name, px(a), px(b)));
+        }
+        // Drawn once the cards are, above the highest of them: a sign-in
+        // bar of an agent signed out stands where it would.
+        let head = |p: &mut Paint<'_, '_>, heading: Option<(Rect, String, String, i32, i32)>, top: i32| {
+            let Some((line, lead, name, a, b)) = heading else { return };
+            let line = Rect { y: line.y.min(top - frame.px(36.)), ..line };
             let c = &t.chrome;
             p.text(line, &lead, crate::app::glyphs::Style::Body, crate::app::renderer::Align::Start, c.secondary);
-            p.text(Rect { x: x + px(a), width: px(b) + px(4.), ..line }, &name, crate::app::glyphs::Style::Strong, crate::app::renderer::Align::Start, c.label);
-        }
+            p.text(Rect { x: line.x + a, width: b + frame.px(4.), ..line }, &name, crate::app::glyphs::Style::Strong, crate::app::renderer::Align::Start, c.label);
+        };
         let foot = frame.dock.y + frame.dock.height - frame.px(18.);
         if self.question_shown() {
             // The question stands where the composer was; its own words are
@@ -286,7 +294,8 @@ impl Talk {
             self.dock = Default::default();
             self.dock_hits = vec![];
             self.cards_place = Some((frame.column, foot + frame.px(8.)));
-            let (hits, _) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
+            let (hits, top) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
+            head(p, heading, top);
             self.card_hits = hits;
             return self.own_caret;
         }
@@ -306,7 +315,13 @@ impl Talk {
             over = r.y;
         }
         self.cards_place = Some((frame.column, over + frame.px(6.)));
-        let (mut cards, _) = self.paint_cards(p, t, frame.column, over + frame.px(6.), false);
+        let (mut cards, top) = self.paint_cards(p, t, frame.column, over + frame.px(6.), false);
+        // The line of a plan used up stands over the cards, under the
+        // words over a new chat; with no card, as far over the field as a
+        // card would be.
+        let going = self.paint_going(p, t, frame.column, top.min(over));
+        let top = if self.going_height() > 0. { going } else { top };
+        head(p, heading, top);
         if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, over) {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
@@ -340,6 +355,9 @@ impl Talk {
         }
         if let Some(editing) = &self.composer.editing {
             let _ = writeln!(out, "write-editing {} {} 0 0 0 {}", self.terminal, editing.place, editing.id.as_deref().unwrap_or("back to its place"));
+        }
+        if super::panels::runs(&self.composer) {
+            let _ = writeln!(out, "parity-bang {} 0 0 0 0", self.terminal);
         }
         for (press, r) in &self.dock_hits {
             let name = match press {
@@ -399,6 +417,7 @@ impl Talk {
             let _ = writeln!(out, "write-panel {} {} {} {} {}", open.of, r.x, r.y, r.width, r.height);
             open.panel.describe(r, out);
         }
+        self.describe_going(out);
     }
 
     /// The tokens the conversation holds, and how many it may, where the
@@ -420,6 +439,9 @@ impl Talk {
 
     /// Takes an answer to something asked; whether to draw again.
     pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
+        if let Some(changed) = super::takeback::answered(self, request, answer) {
+            return changed;
+        }
         let error = answer.str("error").map(str::to_owned);
         let key = request.str("key").unwrap_or_default().to_owned();
         // An answer to the panel's request is the panel's.
@@ -459,7 +481,7 @@ impl Talk {
                 }
                 true
             }
-            "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" => {
+            "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" => {
                 if let Some(error) = error {
                     self.composer.warning = Some(error);
                     // What did not go is where it was written, with what
@@ -489,6 +511,8 @@ impl Talk {
                     false
                 }
             },
+            // A line run with ! that did not run comes back (0.29, parity).
+            "shell" => super::panels::shell_refused(self, given, error),
             "commands" => {
                 let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
                 self.composer.commands = Some(list);
@@ -606,6 +630,17 @@ impl Talk {
     pub fn send(&mut self, after: bool) {
         if self.composer.quotes.is_empty() && self.composer.files.is_empty() && self.composer.editing.is_none() {
             let text = self.composer.text().to_owned();
+            // A line that begins with ! runs in the workspace (0.29, parity).
+            match super::panels::bang(self, &text) {
+                Some(true) => {
+                    self.composer.clear();
+                    self.composer.keep();
+                    self.say_draft(true);
+                    return;
+                }
+                Some(false) => return,
+                None => {}
+            }
             let facts = self.facts();
             if let Some((slash, rest)) = slash::typed(&text, &facts) {
                 let rest = rest.to_owned();
@@ -832,6 +867,11 @@ impl Talk {
                 return true;
             }
         }
+        // The agent's keys for its modes, thinking, background and to-dos
+        // (0.29, parity).
+        if super::panels::key(self, key) {
+            return true;
+        }
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
         let option = held & modifiers::OPTION != 0;
@@ -1026,6 +1066,7 @@ impl Talk {
     }
 
     fn after_edit(&mut self) {
+        super::panels::edited(self);
         if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {
             self.composer.asked_commands = true;
             self.ask(J::obj().with("do", "commands"));
@@ -1361,7 +1402,8 @@ impl Talk {
 
     fn dock_press(&mut self, press: Press) {
         match press {
-            Press::Field | Press::Room => {}
+            Press::Field => {}
+            Press::Room => self.reading.toggle_about(super::reading::Anchor::Ring),
             Press::Plus => self.wants.push(Want::Choose),
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
