@@ -93,11 +93,19 @@ internal fun hues(all: List<WorkspaceInfo>): Map<String, Int> {
     val taken = mutableListOf<Int>()
     val roots = linkedMapOf<String, String>()
     for (row in all) roots.getOrPut(row.root) { row.project }
-    return roots.mapValues { (_, project) ->
+    val chosen = all.mapNotNull { row -> row.color?.let { row.root to it } }.toMap()
+    // As the window: each project's own by its name, the next free where two would look the same; the colour a project chose
+    // (0.29) in its place.
+    return roots.mapValues { (root, project) ->
         val first = ((fnv(project) shr 8) % 8u).toInt()
-        (0 until 8).map { (first + it) % 8 }.minBy { hue -> taken.count { it == hue } }.also(taken::add)
+        val own = (0 until 8).map { (first + it) % 8 }.minBy { hue -> taken.count { it == hue } }.also(taken::add)
+        chosen[root] ?: own
     }
 }
+
+/** The mark a project chose for its tile (0.29), "" where it goes by its name's letters. */
+internal fun marks(all: List<WorkspaceInfo>): Map<String, String> =
+    all.filter { it.mark.isNotEmpty() }.associate { it.root to it.mark }
 
 internal fun fnv(text: String): UInt = text.encodeToByteArray().fold(2166136261u) { hash, byte ->
     (hash xor byte.toUByte().toUInt()) * 16777619u
@@ -123,7 +131,7 @@ internal fun letters(name: String): String {
 }
 
 @Composable
-internal fun Tile(project: String, hue: Int, size: Dp = 38.dp) {
+internal fun Tile(project: String, hue: Int, size: Dp = 38.dp, mark: String = "") {
     val (dark, light, base) = hueColors[hue % hueColors.size]
     val text = Color(if (ink.dark) dark else light)
     val fill = Color(base).copy(alpha = if (ink.dark) 0x2b / 255f else 0x22 / 255f)
@@ -131,7 +139,7 @@ internal fun Tile(project: String, hue: Int, size: Dp = 38.dp) {
     val small = (size.value * 0.4f / LocalDensity.current.fontScale).sp
     Box(Modifier.size(size).background(fill, RoundedCornerShape(size * 0.29f)).clearAndSetSemantics {},
         contentAlignment = Alignment.Center) {
-        Text(letters(project), color = text, maxLines = 1, fontSize = small, lineHeight = small,
+        Text(mark.ifEmpty { letters(project) }, color = text, maxLines = 1, fontSize = small, lineHeight = small,
             fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp)
     }
 }
@@ -638,7 +646,7 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
                 }
                 .padding(start = 12.dp, end = if (folds) 0.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { Tile(ws.project, entry.hue, size.tile) }
+                Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { Tile(ws.project, entry.hue, size.tile, ws.mark) }
                 Spacer(Modifier.width(12.dp))
                 Beside(Modifier.weight(1f)) {
                     Text(visibleText(row.name), fontSize = size.title.sp, lineHeight = (size.title + 5).sp, fontWeight = FontWeight.SemiBold,

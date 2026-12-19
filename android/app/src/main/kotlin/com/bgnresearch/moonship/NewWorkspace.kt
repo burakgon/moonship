@@ -449,13 +449,13 @@ private fun Chip(label: String, tag: String, opens: Boolean, leading: @Composabl
 private fun ProjectChip(fleet: Fleet, form: StartForm) {
     val several = fleet.saved.count { it.profile.isBridge && it.interactive } > 1
     val label = if (several) form.source.project + " · " + form.host.profile.name else form.source.project
-    Chip(visibleText(label), "new-project", true, { Tile(form.source.project, form.host.hueOf(form.source.root), 18.dp) }) { close ->
+    Chip(visibleText(label), "new-project", true, { Tile(form.source.project, form.host.hueOf(form.source.root), 18.dp, form.source.mark) }) { close ->
         for (computer in fleet.saved.filter { it.profile.isBridge && it.projects.available }) {
             if (several) Text(computer.profile.name, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = ink.muted,
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             for (row in computer.projects.listing.workspaces.filter { it.id.isNotEmpty() && it.folder == it.root }.distinctBy { it.root }) {
                 DropdownMenuItem(text = { Text(visibleText(row.project)) },
-                    leadingIcon = { Tile(row.project, computer.hueOf(row.root), 20.dp) },
+                    leadingIcon = { Tile(row.project, computer.hueOf(row.root), 20.dp, row.mark) },
                     trailingIcon = { if (computer === form.host && row.root == form.source.root) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
                     onClick = { close(); form.project(computer, row) })
             }
