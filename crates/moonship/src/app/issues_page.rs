@@ -1590,3 +1590,23 @@ impl IssuesPage {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::finder::issue_typed;
+    use super::color;
+
+    #[test]
+    fn an_issue_typed_or_pasted_is_read_whole_or_not_at_all() {
+        assert_eq!(issue_typed("#123"), Some((String::new(), 123)));
+        assert_eq!(issue_typed(" https://github.com/shop-co/shop/issues/41#issuecomment-9 "), Some(("shop-co/shop".into(), 41)));
+        assert_eq!(issue_typed("github.com/a/b/issues/7/"), Some(("a/b".into(), 7)));
+        for odd in ["#", "#0", "#-1", "#99999999999", "#12a", "https://github.com/a/b/pull/7", "https://github.com/a/b/issues/7/x", "https://github.com/a/b/issues/", "https://github.com/a b/c/issues/1", "https://evil.example/a/b/issues/1", "https://github.com/a/b/issues/é"] {
+            assert_eq!(issue_typed(odd), None, "{odd}");
+        }
+        // A label's colour as GitHub keeps it, and what is not one.
+        assert_eq!(color("d73a4a"), [0xd7, 0x3a, 0x4a]);
+        assert_eq!(color("zz"), [0x88, 0x88, 0x88]);
+        assert_eq!(color("é1"), [0x88, 0x88, 0x88]);
+    }
+}
