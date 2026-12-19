@@ -53,15 +53,20 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   through that conversation's chat, as a person's message goes (0.29): `chat::give(terminal, words, by)` in the
   program, or `moonship chat give TERMINAL [--by NAME] TEXT|-` from another one, which prints `sent ID`, `waiting ID
   WHY` or `refused WHY` and ends 1 for the last. They go as `"when":"after"`, never into a turn under way, also where
-  the agent could be steered: with a turn under way or others waiting they wait in the queue ("It waits in the
-  conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
+  the agent could be steered: with a turn under way or others waiting they wait in the queue, why as the chat's phase
+  tells it ("Claude Code in Terminal 2 is working. It is sent once it can take it.", "typed" where Claude Code or Pi
+  goes on in its Terminal; else "It waits in the conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
   in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
   one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run by a
   program in a Terminal, as the Core tells it, `moonship chat give` says that Terminal ("Terminal 2") and refuses
   `--by`, and the chat names the words of every such client so, whatever its hello says. A Terminal whose agent has no
   chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
   part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
-  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's.
+  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's. `moonship chat send ID TEXT|-`
+  is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
+  where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as
+  "Pull requests" (`moonship chat give TERMINAL --by "Pull requests" -`, started outside every Terminal), and counts
+  words that wait in the conversation as told. In the tree nothing else runs `chat send` but tests.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
@@ -311,7 +316,10 @@ has no `turn`; a message sent into a running turn has it.
             the last client left, or after ten minutes, it is `failed` ("It was not sent: …") with its words
             kept, as any message that was not sent. An answer or a Stop given then is refused with
             "… is stopped or behind another program: bring it to the front and try again." The Core does that check as it writes
-            (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
+            (request `WriteFor`, 0.29), and a message not typed yet asks it first, with a `WriteFor` of no bytes that
+            writes nothing: stopped, the real program gives its screen back and the shell's prompt is all that
+            shows, so the message waits as above, and "The Terminal shows something else now." is said only while
+            the agent is in front and the screen is not its prompt. A Core of 0.28, met for the minutes of an update, does not know it: the
             chat then looks itself whether the agent's own process is stopped in its terminal, and else types
             as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a
             space before them, so that they stay words. Files go as their paths in its words, and stay on

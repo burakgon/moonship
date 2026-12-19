@@ -49,6 +49,33 @@ impl Core {
             // it, and files go to another computer: only a person's, by the
             // table beside `who`, which refused a program before this.
             ["setup-access" | "upload-access" | "settings-access" | "actions-access"] => Ok(Reply::Text { text: String::new() }),
+            // Who makes or changes a scheduled task: a person, or a program
+            // in one of the Terminals, which may give it less.
+            // Told as the shared check tells a person from a program (0.29):
+            // one inside tmux or screen, or one it cannot place, is a
+            // program's.
+            ["tasks-access"] => Ok(Reply::Text {
+                text: match self.who_asks(client) {
+                    crate::who::Who::Person => r#"{"person":true}"#.into(),
+                    // The agent at work there, by the name a person knows it by.
+                    who => match who.terminal() {
+                        Some(terminal) => {
+                            let app = self.terminals.get(&terminal).map(|t| facts(terminal, t, &self.layout).app).unwrap_or_default();
+                            let agent = Agent::offered(&app).map_or_else(String::new, |agent| format!(r#","agent":"{}""#, agent.title()));
+                            format!(r#"{{"terminal":{terminal}{agent}}}"#)
+                        }
+                        None => r#"{"terminal":0}"#.into(),
+                    },
+                },
+            }),
+            // A run takes the token its clock gave it, once: never a program
+            // in one of the Terminals.
+            ["tasks-take", task, token] => match self.who_asks(client) {
+                crate::who::Who::Person => crate::tasks::clock::take(task, token).map(|(slot, how)| Reply::Text { text: format!("{slot} {how}") }).ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
+                _ => Err(crate::tasks::run::ONLY_THE_CLOCK.into()),
+            },
+            // Whether this Core runs the scheduled tasks, and why not.
+            ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {

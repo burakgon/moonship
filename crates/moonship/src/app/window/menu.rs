@@ -97,6 +97,10 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// A choice of the Scheduled Tasks page's form.
+    TaskChoice(crate::app::tasks_page::S, String),
+    /// A choice of the Issues page.
+    IssueChoice(crate::app::issues_page::Which, String),
     /// What a menu of a project's actions or of Open In does.
     Act(super::actions::Act),
     /// What a menu of the page of a pull request does, in its word.
@@ -841,6 +845,8 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::TaskChoice(which, value) => self.task_choice(view, which, &value),
+            Offer::IssueChoice(which, value) => self.issue_choice(view, which, &value),
             Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Takeback(id, command) => self.takeback_for(view, id, command),
