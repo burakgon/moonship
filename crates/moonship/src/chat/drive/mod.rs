@@ -295,9 +295,20 @@ pub struct Message<'a> {
 /// in its Terminal.
 pub const ELSEWHERE: &str = "The Terminal shows something else now.";
 
-/// What an agent's own record says its program holds: the conversation,
-/// and since when, in seconds since 1970, where it says (parity).
-pub type Said = (String, Option<u64>);
+/// What an agent's own record says its program holds (parity).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    /// The conversation, and since when, in seconds since 1970, where it
+    /// says.
+    Holds(String, Option<u64>),
+    /// It left its conversation to the background, where a job of its own
+    /// goes on in it: none here holds it.
+    Away,
+}
+
+/// Reads what the agent's own record of program `pid`, started at `begun`,
+/// says it holds now: on a thread, away from the chat's loop.
+pub type Recorder = fn(crate::sys::Pid, std::time::SystemTime) -> Option<Said>;
 
 pub trait Driver {
     /// Whether the agent works, in a turn or in the background: a chat
@@ -333,11 +344,10 @@ pub trait Driver {
     fn tells(&self) -> Option<&'static str> {
         None
     }
-    /// The conversation the agent's own program `pid`, started at `begun`,
-    /// holds now, in its own record kept apart from what it tells (Claude
-    /// Code's `sessions/PID.json`), with since when where it says: read as
-    /// the chat tells that program to go, while it still runs.
-    fn says(&self, _pid: crate::sys::Pid, _begun: std::time::SystemTime) -> Option<Said> {
+    /// How the conversation the agent's own program holds is read in its
+    /// own record, kept apart from what it tells (Claude Code's
+    /// `sessions/PID.json`): read now and then while that program runs.
+    fn recorder(&self) -> Option<Recorder> {
         None
     }
     /// Back from the Terminal form, which holds another conversation than
@@ -372,6 +382,11 @@ pub trait Driver {
     /// next message.
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String>;
     fn stop(&mut self, hard: bool) -> Result<(), String>;
+    /// Takes back message `id` it was given, which waits and of which
+    /// nothing was written yet: whether it did.
+    fn withdraw(&mut self, _id: &str) -> bool {
+        false
+    }
     fn option(&mut self, id: &str, value: &J) -> Result<(), String>;
     fn act(&mut self, item: &J, action: &str) -> Result<(), String>;
     fn commands(&mut self) -> J {

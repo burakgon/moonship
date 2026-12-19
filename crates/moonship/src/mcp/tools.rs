@@ -176,6 +176,8 @@ impl Scope {
             catalog.extend([
                 &AGENTS, &INBOX, &RESULT, &HISTORY, &COLLECT, &REPLY, &CANCEL, &RESUME,
             ]);
+            catalog.extend(super::tasks::TOOLS);
+            catalog.extend(super::issues::TOOLS);
             catalog.extend([&ACTIONS, &ACTION_RUN]);
             if c.ask() {
                 catalog.push(&ASK);
@@ -267,6 +269,12 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
     let offset = a.text("offset").parse().unwrap_or_default();
     if name.starts_with("browser_") {
         return super::pages::run(parent, name, a);
+    }
+    if name.starts_with("tasks_") {
+        return super::tasks::run(name, a);
+    }
+    if name.starts_with("issues_") {
+        return super::issues::run(name, a);
     }
     let data = match name {
         "actions" | "action_run" => {

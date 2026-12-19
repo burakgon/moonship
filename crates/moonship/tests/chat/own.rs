@@ -52,6 +52,14 @@ fn thread(ms: &Moonship) -> String {
     log(ms).lines().rev().find_map(|line| line.strip_prefix("turn/start ")?.split(' ').next().map(str::to_owned)).unwrap()
 }
 
+/// Sends `text` now, which waits: its id, and the state that says why,
+/// told with the answer or after it.
+fn send_held(client: &mut Client, text: &str, why: &str) -> (String, String) {
+    let lines = client.ask_lines(&format!(r#"{{"do":"send","text":{text:?},"when":"now"}}"#));
+    let id = lines.last().and_then(|answer| field(answer, "id")).unwrap_or_else(|| panic!("not sent: {lines:?}"));
+    (id.clone(), state(client, &lines, why))
+}
+
 /// What a chat's journal says, every line of it.
 fn journal(ms: &Moonship, chat: &str) -> String {
     std::fs::read_to_string(ms.dir.join(format!("home/.local/state/moonship/chats/{chat}.jsonl"))).unwrap()
@@ -344,11 +352,24 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     logs(&ms, &format!("argv resume {thread}"));
     logs(&ms, &format!("cwd {}", folder(&ms).display()));
     client.until(|l| l.contains("word40"));
-    // What is said meanwhile goes to Codex, which the Terminal shows, too.
-    send(&mut client, "meanwhile");
+    // What is said meanwhile waits, and says why: the Terminal may hold
+    // another conversation by the time the chat is back.
+    let (waiting, held) = send_held(&mut client, "meanwhile", "They go once the chat is back from the Terminal and the turn under way is over.");
+    assert!(held.contains(&format!(r#""queue":["{waiting}"]"#)), "{held}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!log(&ms).contains("meanwhile"), "{}", log(&ms));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    // Back, it waits as any message does while Codex works: one stopped
+    // by a person goes on with Resume.
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    turn(&mut client, "stopped");
+    assert!(client.ask(r#"{"do":"go"}"#).contains(r#""ok":true"#));
     assert!(turn(&mut client, "done").contains("You said: meanwhile"));
+    // Back while it works, in the same conversation: it goes on.
     send(&mut client, "slow again");
     client.until(|l| l.contains("word3"));
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {thread}"))));
     assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
     client.until(|l| l.contains("word40"));
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
@@ -406,6 +427,34 @@ fn a_conversation_begun_anew_in_its_terminal_is_the_chats_once_it_comes_back() {
     let chats = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap();
     let held = chats.flatten().any(|file| std::fs::read_to_string(file.path()).unwrap_or_default().contains(&format!(r#"{{"session":"{after}"}}"#)));
     assert!(held, "no chat holds {after}");
+}
+
+/// Back from its Terminal, which began another conversation while the
+/// chat's turn still ran there: the chat goes on in that one once the turn
+/// is over, and what is sent meanwhile waits for it, then goes there.
+#[test]
+fn a_conversation_begun_in_its_terminal_while_codex_works_is_the_chats_once_the_turn_is_over() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, first) = chat(&ms, &[]);
+    state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    send(&mut client, "slow words");
+    client.until(|l| l.contains("word3"));
+    let before = thread(&ms);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {before}"))));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("a new conversation")));
+    ms.ok(&["write", &id, "typed in the new one\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("typed: typed in the new one")));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    let (waiting, held) = send_held(&mut client, "after the return", "They go once the turn under way is over and the chat goes on in the conversation the Terminal began.");
+    assert!(held.contains(&format!(r#""queue":["{waiting}"]"#)), "{held}");
+    // The turn before ends by itself, with nothing else to come.
+    std::fs::write(ms.dir.join("home/.codex/stand-in-end"), "").unwrap();
+    let back = client.until(|l| l.contains("You said: after the return")).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal.") && back.contains("You said: typed in the new one"), "{back}");
+    assert_ne!(thread(&ms), before);
 }
 
 /// Taken back in its Terminal, a message is gone from the chat with all that

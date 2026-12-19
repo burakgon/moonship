@@ -197,8 +197,9 @@ impl Viewer {
                 let pointing = self.bar.as_ref().and_then(|bar| bar.browsers.key(number)).and_then(|key| self.bar.as_ref()?.browsers.state(key)).is_some_and(|state| state.pointing);
                 self.ask_page_state(view, number);
                 let state = self.bar.as_ref().and_then(|bar| bar.browsers.key(number)).and_then(|key| self.bar.as_ref()?.browsers.state(key).cloned());
-                // Pointing ended with elements kept: the card to send them.
-                if pointing && state.as_ref().is_some_and(|state| !state.pointing && state.elements > 0) {
+                // Pointing ended with elements kept, or left out: the card
+                // to send them, or to say what was left out.
+                if pointing && state.as_ref().is_some_and(|state| !state.pointing && (state.elements > 0 || state.dropped > 0)) {
                     self.open_elements(view, number);
                 }
                 true
@@ -215,7 +216,7 @@ impl Viewer {
                         }
                         view.request_frame();
                     }
-                    _ if state.as_ref().is_some_and(|state| !state.pointing && state.elements > 0) && self.browser_more.page.is_none() => {
+                    _ if state.as_ref().is_some_and(|state| !state.pointing && (state.elements > 0 || state.dropped > 0)) && self.browser_more.page.is_none() => {
                         self.open_elements(view, number);
                     }
                     _ => {}
@@ -252,8 +253,19 @@ impl Viewer {
                     self.place_page(view, number, here, Opening::Tab);
                 }
             }
+            // With a Terminal in front, as after a paste: the page of its
+            // workspace used last comes to the front to be pointed at.
             Command::PointAtElements => {
-                if let Some(page) = self.bar.as_ref().and_then(Bar::page_in_front)
+                let front = self.bar.as_ref().and_then(Bar::page_in_front);
+                let behind = self.bar.as_ref().filter(|_| front.is_none()).and_then(|bar| {
+                    let focus = bar.focus()?;
+                    bar.browsers.last_used(|key| bar.same_workspace(focus, key))
+                });
+                if let Some(key) = behind {
+                    self.look_at(view, key);
+                }
+                let page = front.or_else(|| self.bar.as_ref().zip(behind).and_then(|(bar, key)| bar.browsers.page(key)));
+                if let Some(page) = page
                     && self.browser_can(view, "elements")
                 {
                     let _ = self.browser(view, &format!("perform {page} pick-many"));
@@ -784,8 +796,9 @@ impl Viewer {
 
     // The elements.
 
+    /// A Terminal as its tab names it: `#2 sh` where two share a name.
     fn destination_name(&self, terminal: u32) -> String {
-        self.bar.as_ref().map_or_else(String::new, |bar| bar.name(terminal).into_owned())
+        self.bar.as_ref().map_or_else(String::new, |bar| bar.terminal_title(terminal).into_owned())
     }
 
     /// The card of a page's elements, sending them to the agent of its
@@ -811,8 +824,16 @@ impl Viewer {
     /// The Terminals of a page's workspace that run an agent.
     fn agents_of(&self, key: u32) -> Vec<u32> {
         let Some(bar) = &self.bar else { return Vec::new() };
-        let Some(ws) = bar.workspace_of(key) else { return Vec::new() };
-        ws.terminals.iter().copied().filter(|&id| bar.agent_in(id).is_some() || bar.chat_of(id).is_some()).collect()
+        self.workspace_terminals(key).into_iter().filter(|&id| bar.agent_in(id).is_some() || bar.chat_of(id).is_some()).collect()
+    }
+
+    /// The Terminals of a page's workspace: the page is not one of the
+    /// workspace's own, so it is found by the workspace the page is of.
+    fn workspace_terminals(&self, key: u32) -> Vec<u32> {
+        let Some(bar) = &self.bar else { return Vec::new() };
+        let Some(ws) = bar.workspace_id(key) else { return Vec::new() };
+        let terminals = bar.projects.workspaces.iter().find(|w| w.id == ws).map(|w| w.terminals.clone()).unwrap_or_default();
+        terminals.into_iter().filter(|&id| bar.browsers.page(id).is_none()).collect()
     }
 
     fn elements_input(&mut self, view: View, event: &Event) -> bool {
@@ -866,19 +887,19 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let Some(key) = bar.browsers.key(card.page) else { return };
         let mut menu = Menu::new();
-        let agents = self.agents_of(key);
-        let near = bar.terminal_for(key);
-        let mut ids = agents.clone();
-        if let Some(near) = near
-            && !ids.contains(&near)
-        {
-            ids.push(near);
+        // The agents of the page's workspace first, then the one beside the
+        // page, then every other Terminal of the workspace.
+        let mut ids = self.agents_of(key);
+        for id in bar.terminal_for(key).into_iter().chain(self.workspace_terminals(key)) {
+            if !ids.contains(&id) && bar.browsers.page(id).is_none() {
+                ids.push(id);
+            }
         }
         for id in ids {
             let chat = self.talks.shows(&self.connection, bar, id) == Some(true);
             let chosen = card.to.as_ref().is_some_and(|to| to.terminal == id);
             let how = if chat { "chat" } else { "Terminal" };
-            menu.choose(format!("{} ({how})", bar.name(id)), chosen, Offer::Browser(Do::Destination(id, chat)));
+            menu.choose(format!("{} ({how})", bar.terminal_title(id)), chosen, Offer::Browser(Do::Destination(id, chat)));
         }
         self.offer_at(view, menu, Some(under));
     }

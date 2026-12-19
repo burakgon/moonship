@@ -958,6 +958,7 @@ impl Core {
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         crate::chat::sweep_daily(self.restore_path.clone());
+        crate::tasks::clock::start(self.exe.clone());
         crate::projects::watch::start();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
@@ -1173,6 +1174,12 @@ impl Core {
                 let title = crate::conversations::title(conversation.agent);
                 if !agent_in_front(t.pid, pid, title) {
                     return Reply::Failed { reason: wire::behind(if title.is_empty() { "The agent" } else { title }, id) };
+                }
+                // With nothing to write it writes nothing, and answers
+                // whether it would: a follower asks so before it judges the
+                // screen of a message it has not typed yet.
+                if bytes.is_empty() {
+                    return Reply::Done;
                 }
                 self.respond(client, Request::Write { id, bytes })
             }
@@ -3098,15 +3105,21 @@ pub const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mks
 
 /// Whether what is typed in the Terminal whose own program is `program`
 /// reaches the agent whose conversation goes on in process `pid`, titled
-/// `title`: the group its pty has in front is that process's, or the one
-/// the agent's own program there leads, which shows a conversation that
-/// goes on in another process (Claude Code's background sessions). Not so
-/// while the agent is stopped, as Ctrl-Z stops it and gives its shell the
-/// Terminal, nor while another program has it: words then land on a
-/// shell's command line, or in that program.
+/// `title`: the group its pty has in front is that process's. Where that
+/// process has no terminal of its own, as Claude Code's background
+/// sessions go on outside the Terminal while its program there shows
+/// them, the group the agent's own program in front leads will do; never
+/// where it has one, as a second `claude` started after Ctrl-Z would get
+/// the first one's words. Not so while the agent is stopped, as Ctrl-Z
+/// stops it and gives its shell the Terminal, nor while another program
+/// has it: words then land on a shell's command line, or in that program.
 fn agent_in_front(program: Pid, pid: Pid, title: &str) -> bool {
     let Some(front) = sys::front_group(program) else { return false };
-    sys::in_group(pid, front) || sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
+    if sys::in_group(pid, front) {
+        return true;
+    }
+    let elsewhere = sys::process(pid).is_some_and(|process| process.tty.is_none());
+    elsewhere && sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
 }
 
 /// The program in the foreground of a Terminal whose program is `pid`, and

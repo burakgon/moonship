@@ -443,7 +443,10 @@ impl Welcome {
             Step::Alerts => matches!(now.alerts, Alerts::Granted | Alerts::Unavailable),
             Step::Command => self.command().is_some_and(|command| command.link == command::Link::Ours),
             Step::Project => now.projects > 0,
-            Step::Devices => now.computers > 0 || self.state.chose.contains(&Step::Devices),
+            // Done once a computer is added. Nothing on this computer knows
+            // of a phone paired with it: a phone's route in is one SSH
+            // connection, while it lasts, by an address alone.
+            Step::Devices => now.computers > 0,
         }
     }
 
@@ -593,14 +596,9 @@ impl Welcome {
                 self.added = None;
                 Outcome::AddFolders(folders)
             }
-            Part::AddComputer => {
-                self.state.choose(Step::Devices);
-                Outcome::AddComputer
-            }
-            Part::ConnectPhone => {
-                self.state.choose(Step::Devices);
-                Outcome::ConnectPhone
-            }
+            // A press opens a card; what the person does there counts.
+            Part::AddComputer => Outcome::AddComputer,
+            Part::ConnectPhone => Outcome::ConnectPhone,
         }
     }
 
@@ -634,26 +632,37 @@ impl Welcome {
                 Outcome::Stay
             }
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing => {
-                let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
                 let controls: Vec<(Part, Rect)> = layout.parts.iter().filter(|(part, _)| !matches!(part, Part::Step(_) | Part::Close)).cloned().collect();
-                match (key.code, held) {
-                    (0x35, _) if self.focus.is_some() => self.focus = None,
-                    (0x35, _) => return Outcome::Close,
+                let focused = self.focus.clone().and_then(|focus| controls.iter().find(|(part, _)| *part == focus).cloned());
+                // What the key means here, as the table of each place's keys
+                // says.
+                let act = super::place_keys::place("welcome").and_then(|here| {
+                    here.act(key, |act| match act {
+                        "tab" => !controls.is_empty(),
+                        "press" => focused.is_some(),
+                        "next" => focused.is_none(),
+                        "let-go" => self.focus.is_some(),
+                        _ => true,
+                    })
+                });
+                match act {
+                    Some("let-go") => self.focus = None,
+                    Some("close") => return Outcome::Close,
                     // Up and down: the steps.
-                    (0x7e, 0) => {
+                    Some("step") if key.code == 0x7e => {
                         if let Some(step) = self.step.at().checked_sub(1).and_then(|at| STEPS.get(at)) {
                             self.go(*step);
                         }
                     }
-                    (0x7d, 0) => {
+                    Some("step") => {
                         if let Some(step) = STEPS.get(self.step.at() + 1) {
                             self.go(*step);
                         }
                     }
-                    (0x30, 0 | modifiers::SHIFT) if !controls.is_empty() => {
+                    Some("tab") => {
                         let at = self.focus.as_ref().and_then(|focus| controls.iter().position(|(part, _)| part == focus));
                         let count = controls.len();
-                        let next = match (at, held == modifiers::SHIFT) {
+                        let next = match (at, key.modifiers & modifiers::SHIFT != 0) {
                             (None, false) => 0,
                             (None, true) => count - 1,
                             (Some(at), false) => (at + 1) % count,
@@ -666,14 +675,12 @@ impl Welcome {
                     }
                     // Return and the space press what has the keys;
                     // Return alone goes on.
-                    (0x24 | 0x4c | 0x31, 0) => {
-                        let focused = self.focus.clone().and_then(|focus| controls.iter().find(|(part, _)| *part == focus).cloned());
-                        match focused {
-                            Some((part, r)) => return self.press(part, now, Some(waker), r),
-                            None if key.code != 0x31 => return self.next(),
-                            None => {}
+                    Some("press") => {
+                        if let Some((part, r)) = focused {
+                            return self.press(part, now, Some(waker), r);
                         }
                     }
+                    Some("next") => return self.next(),
                     _ => {}
                 }
                 Outcome::Stay

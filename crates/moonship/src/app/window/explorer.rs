@@ -17,6 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The longest a listing is waited for.
+const LISTING_LONGEST: Duration = Duration::from_secs(60);
 /// How often the tree in sight is listed again by itself, at the most:
 /// a project whose listing costs more is listed less often, so that this
 /// takes no more than a fiftieth of what one core can do.
@@ -544,6 +546,9 @@ impl Explorer {
         }
         if let Some(job) = &self.pending {
             let result = match job.reply.try_recv() {
+                // A listing that never comes, as of a mount that stopped
+                // answering, is given up: the next may go.
+                Err(mpsc::TryRecvError::Empty) if job.asked.elapsed() >= LISTING_LONGEST => Some(Err(Issue::Slow)),
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => Some(Err(Issue::Offline)),
                 Ok(result) => Some(result),

@@ -191,13 +191,16 @@ fn look() {
         let mut first = false;
         Note::change(&open.id, |note| {
             match &told {
+                // In the conversation, waiting there or not: told, with no
+                // note. The person sees the words there, under the
+                // watcher's name, and Don't Send is theirs.
                 Told::Yes | Told::Unknown => {
                     note.told.extend(keys);
                     let keep = note.told.len().saturating_sub(20);
                     note.told.drain(..keep);
                     note.streak = if comments_only { note.streak + 1 } else { 0 };
                     note.missed.clear();
-                    note.untold = match told {
+                    note.untold = match &told {
                         Told::Unknown => UNKNOWN.into(),
                         _ => String::new(),
                     };
@@ -320,6 +323,9 @@ fn waiting(page: &Page, note: &Note, everyone: bool) -> Vec<String> {
 
 /// What came of telling an agent.
 enum Told {
+    /// The words are in the agent's conversation: the agent has them, or
+    /// they wait there under the watcher's name, where the person sees why
+    /// and may take them back, and go by themselves once it can take them.
     Yes,
     /// Its chat did not answer in time: it may have heard, so it is not
     /// said again.
@@ -328,34 +334,73 @@ enum Told {
     No(String),
 }
 
-/// Gives the agent of Terminal `terminal` the words as a message, through
-/// its chat or the one that follows its conversation now, as `moonship
-/// chat send` finds them at this moment. Nothing is ever typed into a
-/// Terminal: where there is no chat to send to, it is not told.
+/// The name the watcher's words carry in the agent's conversation.
+const BY: &str = "Pull requests";
+
+/// Gives the agent of Terminal `terminal` the words as a message of the
+/// watcher's own, `moonship chat give TERMINAL --by "Pull requests"`:
+/// through its chat or the one that follows its conversation now, as it
+/// finds them at this moment, after what goes on there and never into a
+/// turn under way. Nothing is ever typed into a Terminal: where there is
+/// no chat to give them to, it is not told. The program is started as a
+/// part starts one, outside every Terminal, so that the name is its to say.
 fn tell(terminal: u32, text: &str) -> Told {
-    let refused = || Told::No(format!("The agent was not told: Terminal {terminal} holds no chat Moonship can send to, and nothing is typed into a Terminal by itself."));
-    let Ok(exe) = std::env::current_exe() else { return refused() };
+    // Why, as `give` said it where it did, in a sentence of its own.
+    let refused = |why: &str| {
+        Told::No(match why.trim() {
+            "" => format!("The agent was not told: Terminal {terminal} holds no chat Moonship can give words to, and nothing is typed into a Terminal by itself."),
+            why => format!("The agent was not told. {why}"),
+        })
+    };
+    let Ok(exe) = std::env::current_exe() else { return refused("") };
     let mut command = std::process::Command::new(exe);
     command
-        .args(["chat", "send", &terminal.to_string(), "-"])
+        .args(["chat", "give", &terminal.to_string(), "--by", BY, "-"])
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .env_remove("MOONSHIP_TERMINAL");
-    let Ok(mut child) = command.spawn() else { return refused() };
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    crate::chat::as_a_part(&mut command);
+    let Ok(mut child) = command.spawn() else { return refused("") };
+    // Its one line, read beside it: what it says comes as it ends.
+    let (said, heard) = std::sync::mpsc::channel();
+    if let Some(out) = child.stdout.take() {
+        let _ = std::thread::Builder::new().name("pull-tell".into()).spawn(move || {
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(std::io::Read::take(out, 64 * 1024)), &mut line);
+            let _ = said.send(line);
+        });
+    }
     let sent = child.stdin.take().is_some_and(|mut pipe| pipe.write_all(text.as_bytes()).is_ok());
     let until = Instant::now() + Duration::from_secs(40);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if sent && status.success() => return Told::Yes,
-            Ok(Some(_)) => return refused(),
+            Ok(Some(_)) => break,
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return if sent { Told::Unknown } else { refused() };
+                return if sent { Told::Unknown } else { refused("") };
             }
         }
+    }
+    // What it says it did stands, the words whole or not: what is in the
+    // conversation is not given twice.
+    match told(&heard.recv_timeout(Duration::from_secs(2)).unwrap_or_default()) {
+        Some(Told::No(why)) => refused(&why),
+        Some(told) => told,
+        None => refused(""),
+    }
+}
+
+/// What `moonship chat give` said in its one `line`: `sent ID`, `waiting ID
+/// WHY` or `refused WHY`; none where it said nothing it knows.
+fn told(line: &str) -> Option<Told> {
+    let line = line.trim_end_matches(['\n', '\r']);
+    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    match word {
+        "sent" | "waiting" => Some(Told::Yes),
+        "refused" => Some(Told::No(rest.trim().to_owned())),
+        _ => None,
     }
 }
 

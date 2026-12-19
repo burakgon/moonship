@@ -20,7 +20,7 @@ use super::said::Saying;
 use super::servers::Servers;
 use crate::bridge::preview::Server;
 use crate::review::files::{self, Answer, Call, Catalog, Issue};
-use desktop::window::{Event, KeyKind, MouseKind, View, modifiers};
+use desktop::window::{Event, KeyKind, MouseKind, View};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -52,6 +52,9 @@ pub enum Goal {
     /// A conversation of an agent on the computer it was found on, to go on
     /// with: as a chat, in a Terminal, or as agents open.
     Resume(Connection, Conversation, Option<bool>),
+    /// A GitHub issue by its number, with the repository its address
+    /// named: "" for `#123`, which is of the project in front.
+    Issue(String, u64),
     /// A project's action to run in a workspace, by their ids.
     Action(String, String),
     /// The page of a workspace's pull request, by its number and address.
@@ -171,6 +174,8 @@ enum Row {
     Command(usize),
     Server(usize),
     Conversation(usize),
+    /// The GitHub issue typed or pasted.
+    Issue(u64),
     /// A message found in a conversation.
     Said(usize),
     Setting(usize),
@@ -654,6 +659,11 @@ impl Finder {
             // Found by its computer: after what is found by its name.
             ((!self.hits.is_empty()).then_some(4 * words.len()), "Said in conversations", (0..self.hits.len()).map(Row::Said).collect()),
         ];
+        if self.scope == Scope::Everything
+            && let Some((_, number)) = issue_typed(&typed)
+        {
+            kinds.push((Some(0), "Issues", vec![Row::Issue(number)]));
+        }
         kinds.retain(|(grade, ..)| grade.is_some());
         match only {
             Some(Only::Commands) => kinds.retain(|(_, name, _)| matches!(*name, "Commands" | "Settings")),
@@ -679,6 +689,12 @@ impl Finder {
         self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), foot).with_heads(heads)
     }
 
+    /// Whether a key pressed does this here, as the table of each place's
+    /// keys says.
+    fn means(key: &desktop::window::Key, act: &str) -> bool {
+        super::place_keys::place("search").and_then(|here| here.act(key, |asked| asked == act)).is_some()
+    }
+
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let layout = self.lay_out(size, scale);
@@ -687,7 +703,7 @@ impl Finder {
             let chips = self.chip_rects(&layout, scale);
             let chosen = match event {
                 Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 0 => chips.iter().find(|(_, r)| r.contains(mouse.x, mouse.y)).map(|(here, _)| *here),
-                Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == 0x30 && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => Some(!self.here_only),
+                Event::Key(key) if key.kind == Some(KeyKind::Down) && Self::means(key, "chips") => Some(!self.here_only),
                 _ => None,
             };
             if let Some(here) = chosen {
@@ -705,7 +721,7 @@ impl Finder {
         // A server can be opened in more than one way.
         let asked = match event {
             Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 1 => layout.row_at(mouse.x, mouse.y),
-            Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == 0x7c && self.list.text.value.len() == self.list.text.cursor => self.list.chosen(&layout),
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && Self::means(key, "menu") && self.list.text.value.len() == self.list.text.cursor => self.list.chosen(&layout),
             _ => None,
         };
         if let Some(at) = asked
@@ -761,6 +777,7 @@ impl Finder {
                 Some(Row::Said(at)) => Outcome::Go(self.hits[*at].goal.clone()),
                 Some(Row::Setting(at)) => Outcome::Go(self.settings[*at].goal.clone()),
                 Some(Row::Server(at)) => self.server(*at).map_or(Outcome::Stay, Outcome::Go),
+                Some(Row::Issue(number)) => Outcome::Go(Goal::Issue(issue_typed(self.typed()).map(|(repo, _)| repo).unwrap_or_default(), *number)),
                 Some(Row::File(at)) => {
                     let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(*at).cloned());
                     path.map_or(Outcome::Stay, |path| Outcome::Go(Goal::File(path, parse(self.typed()).1)))
@@ -817,6 +834,11 @@ impl Finder {
                     (format!("localhost:{}", server.port), server.runtime, end)
                 });
                 Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), ink: None, state: None }
+            }
+            Row::Issue(number) => {
+                let repo = issue_typed(self.typed()).map(|(repo, _)| repo).filter(|repo| !repo.is_empty());
+                let aside = repo.map_or_else(|| "Open it in Issues, to start a workspace from it".to_owned(), |repo| format!("{repo}: open it in Issues, to start a workspace from it"));
+                Item { face: Face::Icon(Icon::Problem), name: format!("Issue #{number}").into(), aside: aside.into(), end: "".into(), ink: None, state: None }
             }
             Row::File(at) => {
                 let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(at)).map_or("", String::as_str);
@@ -1088,6 +1110,23 @@ impl Names {
     }
 }
 
+/// A GitHub issue typed or pasted: `#123`, or the address of one, with
+/// the repository the address names.
+pub fn issue_typed(typed: &str) -> Option<(String, u64)> {
+    let typed = typed.trim();
+    let number = |digits: &str| digits.parse::<u64>().ok().filter(|n| (1..=u64::from(i32::MAX as u32)).contains(n));
+    if let Some(digits) = typed.strip_prefix('#') {
+        return Some((String::new(), number(digits)?));
+    }
+    let rest = typed.strip_prefix("https://github.com/").or_else(|| typed.strip_prefix("github.com/"))?;
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let mut parts = rest.trim_end_matches('/').split('/');
+    let (owner, name, kind, digits) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let plain = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    (kind == "issues" && plain(owner) && plain(name) && parts.next().is_none()).then_some(())?;
+    Some((format!("{owner}/{name}"), number(digits)?))
+}
+
 /// The workspaces of a computer and their tabs. Of the one in front those
 /// used last come first and the one the user is in comes last: there is no
 /// need to go there.
@@ -1257,6 +1296,8 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::ScheduledTasks | Command::NewScheduledTask => "schedule scheduled task cron timer daily nightly every morning automation recurring routine repeat zamanlanmış görev",
+        Command::Issues | Command::NewIssue => "github issue issues bug report ticket backlog triage hata kayıt",
         Command::AgentStatus => "/status /cost /usage chat agent version account model plan left durum",
         Command::AgentContext => "/context chat tokens room full compact bağlam",
         Command::McpServers => "/mcp chat tools servers sign in connect",
