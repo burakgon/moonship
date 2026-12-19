@@ -26,6 +26,11 @@ pub const GATES: u32 = 1;
 pub const GATES_VAR: &str = "MOONSHIP_BRIDGE_GATES";
 pub const PERSONS: [(u8, u32); 3] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1)];
 
+/// What a program is told it cannot do, by the tag it sent.
+fn cannot(tag: u8) -> &'static str {
+    if tag == Request::VOICE_TAG { crate::hearing::CANNOT } else { crate::hear::CANNOT }
+}
+
 /// Whether the far end serves a request with `tag`: to a far end this
 /// computer's Core says a person started (sshd or Direct; never one started
 /// inside a Terminal, whatever it says of itself), whose sender said `told`
@@ -33,7 +38,7 @@ pub const PERSONS: [(u8, u32); 3] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG
 pub fn served(tag: u8, told: Option<&str>, who: crate::who::Who) -> Result<(), String> {
     let Some((_, needs)) = PERSONS.iter().find(|(of, _)| *of == tag) else { return Ok(()) };
     if !who.person() {
-        return Err(who.refusal(crate::hearing::CANNOT));
+        return Err(who.refusal(cannot(tag)));
     }
     let judged = told.and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
     if judged >= *needs {
@@ -60,7 +65,7 @@ mod gates {
             // A far end started inside a Terminal is a program's, whatever
             // it says of its sender; one the Core cannot place is too.
             for who in [Who::Program(Some(7)), Who::Program(None), Who::Silent, Who::Unseen] {
-                assert_eq!(served(tag, Some(&GATES.to_string()), who), Err(who.refusal(crate::hearing::CANNOT)), "{tag} {who:?}");
+                assert_eq!(served(tag, Some(&GATES.to_string()), who), Err(who.refusal(cannot(tag))), "{tag} {who:?}");
             }
             // Every tag of the list is one the table makes a person's.
             assert!(crate::who::gated(tag));
