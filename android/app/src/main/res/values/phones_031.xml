@@ -29,4 +29,7 @@
         <item quantity="one">1 workspace</item>
         <item quantity="other">%d workspaces</item>
     </plurals>
+    <!-- The plan's card in a chat (0.31). -->
+    <string name="going_waits">Nothing failed; the turn waits.</string>
+    <string name="going_by_itself">Go on by itself at %1$s</string>
 </resources>

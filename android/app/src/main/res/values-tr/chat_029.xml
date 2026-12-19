@@ -114,10 +114,10 @@
     <string name="going_anew">Planı yenilendi (%1$s).</string>
     <string name="going_goes_on">Siz önce yazmazsanız %1$s olunca devam eder.</string>
     <string name="going_at">%1$s Olunca Devam Et</string>
-    <string name="going_now">Şimdi Devam Et</string>
-    <string name="going_dont">Devam Etme</string>
-    <string name="going_continue_with">%1$s ile Sürdür</string>
-    <string name="going_continue_any">Başka Ajanla Sürdür…</string>
+    <string name="going_now">Şimdi devam et</string>
+    <string name="going_dont">Devam etme</string>
+    <string name="going_continue_with">%1$s ile sürdür…</string>
+    <string name="going_continue_any">Başka ajanla sürdür…</string>
     <string name="going_go_on_words">Bu işe devam et.</string>
     <string name="going_passed_named">%1$s planı bu turu durdurdu. Verdiği sıfırlanma zamanı geçti: devam etmek için bir mesaj gönderin.</string>
     <string name="going_passed">Planı bu turu durdurdu. Verdiği sıfırlanma zamanı geçti: devam etmek için bir mesaj gönderin.</string>
@@ -135,8 +135,8 @@
     <string name="plan_did_not">Devam etmedi (%1$s)</string>
     <string name="plan_will_not">%1$s olunca devam etmeyecek</string>
     <string name="plan_will_not_reset">Sıfırlanınca devam etmeyecek</string>
-    <string name="plan_ran_out">Plan bitti</string>
-    <string name="plan_ran_out_after">Plan %1$s sonra bitti</string>
+    <string name="plan_ran_out">Planının sınırında durdu</string>
+    <string name="plan_ran_out_after">%1$s sonra planının sınırında durdu</string>
     <string name="picker_until">%1$s olana kadar</string>
     <string name="picker_instead">yerine %1$s başlar</string>
     <string name="picker_until_instead">%1$s olana kadar → %2$s</string>

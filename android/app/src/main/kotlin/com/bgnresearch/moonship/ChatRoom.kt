@@ -542,6 +542,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         panels["mcp"] = line.look("mcp")
     }
 
+    /** The plan's stop the person said not to go on from (0.31): its card stands aside until another stop comes. */
+    var setAside by mutableStateOf<com.bgnresearch.moonship.bridge.PlanStop?>(null)
+
     /** "Go On at …": the turn goes on by itself once the plan's window starts anew; "off" takes it back. */
     fun goOn(at: String) = request { line.goOn(at) }
 

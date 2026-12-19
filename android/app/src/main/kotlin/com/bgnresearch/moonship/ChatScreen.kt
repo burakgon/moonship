@@ -325,6 +325,8 @@ private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
             .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
             .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // A plan's stop says so with the clock, in the waiting ink: never a failure's mark.
+            if (plan) Glyph(G.Clock3, tint = ink.warning, size = 14.dp)
             Text(label, color = if (plan) ink.warning else ink.muted, fontSize = 14.sp)
             Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = if (plan) ink.warning else ink.quiet, size = 14.dp)
         }

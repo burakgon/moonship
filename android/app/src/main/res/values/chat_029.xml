@@ -121,10 +121,10 @@
     <string name="going_anew">Its plan started anew at %1$s.</string>
     <string name="going_goes_on">Goes on at %1$s unless you write first.</string>
     <string name="going_at">Go On at %1$s</string>
-    <string name="going_now">Go On Now</string>
-    <string name="going_dont">Don\'t Go On</string>
-    <string name="going_continue_with">Continue with %1$s</string>
-    <string name="going_continue_any">Continue With…</string>
+    <string name="going_now">Go on now</string>
+    <string name="going_dont">Don\'t go on</string>
+    <string name="going_continue_with">Continue with %1$s…</string>
+    <string name="going_continue_any">Continue with…</string>
     <string name="going_go_on_words">Go on with this work.</string>
     <string name="going_passed_named">%1$s\'s plan stopped this turn. The reset time it gave has passed: send a message to go on.</string>
     <string name="going_passed">Its plan stopped this turn. The reset time it gave has passed: send a message to go on.</string>
@@ -142,8 +142,8 @@
     <string name="plan_did_not">Did not go on at %1$s</string>
     <string name="plan_will_not">Will not go on at %1$s</string>
     <string name="plan_will_not_reset">Will not go on at the reset</string>
-    <string name="plan_ran_out">Plan ran out</string>
-    <string name="plan_ran_out_after">Plan ran out after %1$s</string>
+    <string name="plan_ran_out">Stopped at its plan\'s limit</string>
+    <string name="plan_ran_out_after">Stopped at its plan\'s limit after %1$s</string>
     <string name="picker_until">until %1$s</string>
     <string name="picker_instead">%1$s starts instead</string>
     <string name="picker_until_instead">until %1$s → %2$s</string>

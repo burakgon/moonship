@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -292,27 +293,45 @@ internal fun GoingOn(room: ChatRoom) {
             if (fallback != null) host.goOnFrom(room, null, GoOn.Continue, fallback, room.app(R.string.going_go_on_words)) else picking = true
         })
     val goNow: Pair<String, () -> Unit> = t(R.string.going_now) to { room.sendWords("continue") }
-    // Used up until a time told, it can be set to go on then.
-    val settable = until?.takeIf { goes && stop.caseAt(seconds) == PlanStop.Case.UsedUp }
-    val buttons = when (stop.caseAt(seconds)) {
+    val case = stop.caseAt(seconds)
+    // 0.31, as T3 Code's card: used up until a time told, a switch says whether it goes on by itself then; Go on now,
+    // Don't go on and Continue with … beside it. Nothing here says "Failed": the turn waits.
+    val switchable = goes && until != null && (case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn)
+    if (room.setAside == stop) return
+    val dont: Pair<String, () -> Unit> = t(R.string.going_dont) to {
+        if (case == PlanStop.Case.GoesOn) room.goOn("off")
+        room.setAside = stop
+    }
+    val buttons = when (case) {
         // Where it cannot be known, it did not go on, and says why.
         PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation -> if (until != null && until <= seconds) listOf(goNow) + carry else carry
-        PlanStop.Case.Passed -> carry
-        PlanStop.Case.GoesOn -> listOf(t(R.string.going_dont) to { room.goOn("off") }) + carry
-        PlanStop.Case.Anew -> listOf(goNow)
-        PlanStop.Case.UsedUp -> if (settable != null) listOf(t(R.string.going_at, time(settable)) to { room.goOn("reset") }) + carry else carry
+        PlanStop.Case.Passed -> listOf(goNow) + carry
+        PlanStop.Case.Anew -> listOf(goNow) + carry
+        PlanStop.Case.GoesOn, PlanStop.Case.UsedUp -> listOf(goNow, dont) + carry
     }
-    val long = planLong(stop, seconds, name, ::time)
-    // Its button tells the time: the shortest words need not.
-    val short = (if (settable != null) t(R.string.plan_used) else planLine(stop, seconds, ::time)) + "."
+    // While the switch says when, the first line says what holds: used up until then.
+    val long = if (switchable) planLong(stop.copy(case = PlanStop.Case.UsedUp), seconds, name, ::time) else planLong(stop, seconds, name, ::time)
+    val short = planLine(stop.copy(case = if (switchable) PlanStop.Case.UsedUp else stop.case), seconds, ::time) + "."
+    val under = if (case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn)
+        (listOfNotNull(profile?.name?.ifEmpty { null }, stop.limit.ifEmpty { null }).joinToString(" · ").let { if (it.isEmpty()) "" else "$it. " } +
+            t(R.string.going_waits)) else null
     BoxWithConstraints(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
         val narrow = maxWidth < 360.dp
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.warning.copy(alpha = if (ink.dark) .13f else .09f))
-            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("going-on")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Glyph(G.Clock3, tint = ink.warning, size = 15.dp)
+            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 8.dp).testTag("going-on")) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 2.dp)) { Glyph(G.Clock3, tint = ink.warning, size = 15.dp) }
                 Spacer(Modifier.width(8.dp))
-                Text(if (narrow) short else long, Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp)
+                Column(Modifier.weight(1f)) {
+                    Text(if (narrow) short else long, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                    under?.let { Text(it, Modifier.padding(top = 2.dp), color = ink.muted, fontSize = 13.5.sp, lineHeight = 18.sp) }
+                }
+            }
+            if (switchable && until != null) Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 44.dp)
+                .toggleable(case == PlanStop.Case.GoesOn, role = Role.Switch) { on -> room.goOn(if (on) "reset" else "off") }
+                .testTag("going-switch"), verticalAlignment = Alignment.CenterVertically) {
+                Text(t(R.string.going_by_itself, time(until)), Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp)
+                androidx.compose.material3.Switch(case == PlanStop.Case.GoesOn, onCheckedChange = null)
             }
             if (buttons.isNotEmpty()) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {

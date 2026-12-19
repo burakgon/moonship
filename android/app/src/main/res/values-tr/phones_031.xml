@@ -29,4 +29,7 @@
         <item quantity="one">1 çalışma alanı</item>
         <item quantity="other">%d çalışma alanı</item>
     </plurals>
+    <!-- The plan's card in a chat (0.31). -->
+    <string name="going_waits">Hiçbir şey başarısız olmadı; tur bekliyor.</string>
+    <string name="going_by_itself">%1$s olunca kendiliğinden devam et</string>
 </resources>
