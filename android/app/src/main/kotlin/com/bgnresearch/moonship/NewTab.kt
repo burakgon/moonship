@@ -80,7 +80,7 @@ internal fun NewTabSheet(fleet: Fleet, sheet: NewTab) {
 @Composable
 private fun NewTabList(fleet: Fleet, sheet: NewTab, chat: Boolean, form: (Boolean) -> Unit) {
     val host = sheet.host
-    val profiles = host.agentProfiles
+    val profiles = host.agentProfiles?.filter { !it.hidden }
     val say = appWords()
     fun go(then: () -> Unit) {
         if (fleet.panel === sheet) fleet.back()

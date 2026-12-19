@@ -320,6 +320,21 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         else if (!host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
             target.session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude)
             Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target) }
+        // A chat's own (0.29): its panels, going on from it, and how much of the work shows.
+        val room = host.chat(target.id)?.takeIf { it.state?.form != "terminal" }
+        if (room != null) {
+            val can = room.state?.can.orEmpty()
+            HorizontalDivider(color = ink.hairline)
+            if ("status" in can) Choice(G.Info, R.string.panel_status_menu, "chat-status") { dismiss(); room.panel = "status" }
+            if ("mcp" in can) Choice(G.Plug, R.string.panel_mcp, "chat-mcp") { dismiss(); room.panel = "mcp" }
+            if (room.forks && room.items.any { it.kind == "turn" && it.json.has("end") }) Choice(G.GitBranch, R.string.fork_conversation, "chat-fork") {
+                dismiss(); host.goOnFrom(room, null, GoOn.Fork)
+            }
+            if (room.hello?.chat?.isNotEmpty() == true && room.items.any { it.kind == "turn" && it.json.has("end") })
+                Choice(G.Bot, R.string.continue_with, "chat-continue") { dismiss(); room.continuing = true }
+            HorizontalDivider(color = ink.hairline)
+            ShowsChoices(dismiss)
+        }
         HorizontalDivider(color = ink.hairline)
         if (!target.session.raw) Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { dismiss(); state.rename = target }
         Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) { dismiss(); state.closing = CloseIntent(target) }
