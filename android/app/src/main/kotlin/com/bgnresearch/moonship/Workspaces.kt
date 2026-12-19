@@ -601,7 +601,7 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
     // The project's own folder offers what its row did; a project without it, what may start from it.
     val offers = if (!live) emptyList() else buildList {
         if (entry.own || !host.profile.isBridge) addAll(rowOffers(fleet, host, ws) { renaming = true })
-        else if (host.projects.available && ws.id.isNotEmpty()) add(Offer(R.string.from_here, "row-from-here") { fleet.newWorkspace(host, ws) })
+        else if (host.projects.available && ws.id.isNotEmpty()) add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, ws) })
         if (folds) add(Offer(if (sum != null) R.string.list_show_project else R.string.list_fold_project, "row-fold", run = fold))
     }
     val labels = offers.map { t(it.text) }
@@ -680,20 +680,20 @@ private fun Beside(modifier: Modifier, content: @Composable () -> Unit) = Layout
 /** What the row of a workspace offers, as it did before each agent had its own. */
 private fun rowOffers(fleet: Fleet, host: Computer, row: WorkspaceInfo, rename: () -> Unit): List<Offer> = buildList {
     val usable = host.interactive && host.projects.available && row.id.isNotEmpty()
-    if (usable || !host.profile.isBridge) add(Offer(R.string.new_tab_here, "row-new-tab") {
+    if (usable || !host.profile.isBridge) add(Offer(R.string.new_tab_here, "row-new-tab", G.Plus) {
         if (usable) host.projects.open(fleet, row) else { fleet.show(host); host.openShell() }
     })
     if (usable) {
-        add(Offer(R.string.from_here, "row-from-here") { fleet.newWorkspace(host, row) })
-        if (host.projects.listing.workspaceTasks) add(Offer(R.string.rename_space, "row-rename", run = rename))
+        add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, row) })
+        if (host.projects.listing.workspaceTasks) add(Offer(R.string.rename_space, "row-rename", G.Pencil, run = rename))
     }
     val pinned = row.terminals.firstOrNull { it in host.sidebar.pins }
     val pinTarget = pinned ?: host.projects.destination(row)?.id
-    if (host.profile.isBridge && pinTarget != null) add(Offer(if (pinned != null) R.string.unpin else R.string.pin, "row-pin") {
+    if (host.profile.isBridge && pinTarget != null) add(Offer(if (pinned != null) R.string.unpin else R.string.pin, "row-pin", if (pinned != null) G.PinOff else G.Pin) {
         if (pinTarget in host.sessions) host.perform(Request.pin(pinTarget, pinned == null))
     })
     // The same command: a folder Moonship made goes, any other stays.
-    if (usable) add(Offer(if (row.deletable) R.string.delete_space else R.string.remove_space, "row-delete", danger = true) {
+    if (usable) add(Offer(if (row.deletable) R.string.delete_space else R.string.remove_space, "row-delete", G.Trash, danger = true) {
         fleet.open(DeleteWorkspace(host, row))
     })
 }
