@@ -80,9 +80,9 @@ pub(super) fn new(core: &mut std::os::unix::net::UnixStream, name: &str, parent:
             Err(why) => note = if note.is_empty() { why } else { format!("{note} {why}") },
         }
     }
-    if commit.ok {
-        let first = git(&folder, &["rev-list", "--max-parents=0", "-n", "1", "HEAD"], Duration::from_secs(5)).unwrap_or_default();
-        super::settings::note_identity(&root, first.trim(), &url);
+    let identity = identity(&folder);
+    if !identity.first.is_empty() {
+        super::settings::note_identity(&root, &identity);
     }
     Ok(format!(
         r#"{{"version":1,"workspace":{},"folder":{},"shown":{},"committed":{},"github":{},"note":{}}}"#,
@@ -148,8 +148,10 @@ pub(super) fn publish(root: &str, visibility: &str, name: Option<&str>) -> Resul
     }
     let name = name.map(str::to_owned).unwrap_or_else(|| folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let url = publish_folder(folder, visibility, &name)?;
-    let first = git(folder, &["rev-list", "--max-parents=0", "-n", "1", "HEAD"], Duration::from_secs(5)).unwrap_or_default();
-    super::settings::note_identity(root, first.trim(), &url);
+    let identity = identity(folder);
+    if !identity.first.is_empty() {
+        super::settings::note_identity(root, &identity);
+    }
     Ok(format!(r#"{{"version":1,"github":{}}}"#, quoted(&url)))
 }
 
@@ -157,15 +159,15 @@ pub(super) fn publish(root: &str, visibility: &str, name: Option<&str>) -> Resul
 /// is there, its remote, default and other branches, the folders it could
 /// bring along and how a copy of them would be made, the GitHub name a
 /// branch can begin with, and where its workspaces go.
-pub(super) fn about(root: &str) -> Result<String, String> {
+pub(super) fn about(core: &mut std::os::unix::net::UnixStream, root: &str) -> Result<String, String> {
     let folder = Path::new(root);
     let store = super::settings::load();
     if !folder.is_dir() {
-        let found = find(root, &store);
-        return Ok(format!(r#"{{"version":1,"root":{},"missing":true,"found":{}}}"#, quoted(root), found.map_or_else(|| "null".to_owned(), |f| quoted(&f))));
+        return Ok(format!(r#"{{"version":1,"root":{},"missing":true,{}}}"#, quoted(root), find(core, root, &store)?.json()));
     }
     let limit = Duration::from_secs(8);
-    let remote = git(folder, &["config", "--get", "remote.origin.url"], limit).map(|url| super::address::without_credentials(url.trim())).unwrap_or_default();
+    let identity = identity(folder);
+    let remote = identity.remote.clone();
     let default = git(folder, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], limit)
         .and_then(|name| name.trim().strip_prefix("refs/remotes/origin/").map(str::to_owned))
         .or_else(|| git(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"], limit).map(|name| name.trim().to_owned()))
@@ -177,8 +179,9 @@ pub(super) fn about(root: &str) -> Result<String, String> {
         .filter(|name| !name.is_empty() && !name.ends_with("/HEAD") && *name != "origin")
         .map(quoted)
         .collect();
-    let first = git(folder, &["rev-list", "--max-parents=0", "-n", "1", "HEAD"], limit).unwrap_or_default();
-    super::settings::note_identity(root, first.trim(), &remote);
+    if !identity.first.is_empty() {
+        super::settings::note_identity(root, &identity);
+    }
     // Where the copies would go, Moonship's own folder too: whether that
     // disk shares blocks with the project's.
     let (workspaces, _) = store.workspaces_of(root);
@@ -208,35 +211,114 @@ pub(crate) fn github_user(store: &super::settings::Store) -> String {
     });
     match name {
         Some(name) => {
-            let mut changed = super::settings::load();
-            name.clone_into(&mut changed.all.user);
-            let _ = super::settings::store(&changed);
+            let _ = super::settings::update(|store| {
+                name.clone_into(&mut store.all.user);
+                Ok(())
+            });
             name
         }
         None => String::new(),
     }
 }
 
-/// Where the folder of a project that moved is now: one with the same
-/// first commit, else the same name, in the folders around where it was
-/// and where projects go, a few deep.
-pub(super) fn find(root: &str, store: &super::settings::Store) -> Option<String> {
+/// What tells the repository at `folder` from another: its first commit,
+/// its origin as the person set it, its Git folder on the disk, and where
+/// its branches are.
+pub(crate) fn identity(folder: &Path) -> super::settings::Identity {
+    use std::os::unix::fs::MetadataExt;
+    let limit = Duration::from_secs(8);
+    let first = git(folder, &["rev-list", "--max-parents=0", "-n", "1", "HEAD"], limit).unwrap_or_default().trim().to_owned();
+    let remote = git(folder, &["config", "--get", "remote.origin.url"], limit).map(|url| super::address::without_credentials(url.trim())).unwrap_or_default();
+    let inode = folder.join(".git").symlink_metadata().map_or(0, |meta| meta.ino());
+    let tips = git(folder, &["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], limit)
+        .map(|refs| crate::sys::sha256(refs.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect())
+        .unwrap_or_default();
+    super::settings::Identity { first, remote, inode, tips }
+}
+
+/// Where a project whose folder moved may be now.
+pub(super) enum Found {
+    /// One folder holds its repository: the same first commit and origin;
+    /// and whether it is the very folder that moved, which a copy is not.
+    One(String, bool),
+    /// Several do, and none is surely the one that moved: copies.
+    Copies(Vec<String>),
+    Nothing,
+}
+
+impl Found {
+    pub fn json(&self) -> String {
+        let (found, moved, copies) = match self {
+            Found::One(path, moved) => (quoted(path), *moved, String::new()),
+            Found::Copies(paths) => ("null".to_owned(), false, paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",")),
+            Found::Nothing => ("null".to_owned(), false, String::new()),
+        };
+        format!(r#""found":{found},"moved":{moved},"copies":[{copies}]"#)
+    }
+}
+
+/// The folders that are a project in Moonship already, or have settings of
+/// one: never where another project moved.
+fn listed(core: &mut std::os::unix::net::UnixStream, store: &super::settings::Store) -> Result<Vec<String>, String> {
+    let listing = super::exchange(core, false, &["list"])?;
+    let value = crate::json::parse(&listing).ok_or(super::UPDATE)?;
+    let Some(crate::json::Value { kind: crate::json::Kind::Array(items), .. }) = value.get("workspaces") else { return Err(super::UPDATE.into()) };
+    let mut all: Vec<String> = store.projects.keys().cloned().collect();
+    for item in items {
+        for key in ["root", "folder"] {
+            all.extend(item.get(key).and_then(crate::json::Value::as_str).map(str::to_owned));
+        }
+    }
+    Ok(all)
+}
+
+/// How sure it is that `found` is the repository `known` tells of: none
+/// where it is another, or nothing says it is the same.
+fn same(known: &super::settings::Identity, found: &Path) -> Option<bool> {
+    if known.first.is_empty() {
+        return None;
+    }
+    let roots = git(found, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(3))?;
+    if !roots.lines().any(|line| line.trim() == known.first) {
+        return None;
+    }
+    let here = identity(found);
+    if here.remote != known.remote {
+        return None;
+    }
+    // A move keeps the Git folder; a copy is another, as a backup is.
+    let moved = known.inode != 0 && here.inode == known.inode;
+    // Without an origin, the branches where they were, or the move itself.
+    if known.remote.is_empty() && !moved && (known.tips.is_empty() || here.tips != known.tips) {
+        return None;
+    }
+    Some(moved)
+}
+
+/// Where the folder of a project that moved is now: the one folder with
+/// the same first commit and origin around where it was and where projects
+/// go, a few deep; never one that is a project already, and never one by
+/// its name alone.
+pub(super) fn find(core: &mut std::os::unix::net::UnixStream, root: &str, store: &super::settings::Store) -> Result<Found, String> {
     let old = Path::new(root);
-    let name = old.file_name()?.to_str()?;
-    let known = store.projects.get(root);
-    let first = known.map(|p| p.first.as_str()).unwrap_or_default();
+    let known = super::settings::identity_of(store, root);
+    if known.first.is_empty() {
+        return Ok(Found::Nothing);
+    }
+    let listed = listed(core, store)?;
     let mut places: Vec<PathBuf> = old.ancestors().skip(1).take(2).map(Path::to_path_buf).collect();
     places.extend(expand(&store.projects_place()));
     places.extend(expand("~"));
     places.sort();
     places.dedup();
     let deadline = std::time::Instant::now() + Duration::from_secs(4);
-    let mut by_name = None;
-    for place in places {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut matched: Vec<(String, bool)> = Vec::new();
+    'places: for place in places {
         let mut stack = vec![(place, 0)];
         while let Some((dir, depth)) = stack.pop() {
             if std::time::Instant::now() > deadline {
-                return by_name;
+                break 'places;
             }
             let Ok(entries) = fs::read_dir(&dir) else { continue };
             for entry in entries.flatten() {
@@ -246,12 +328,12 @@ pub(super) fn find(root: &str, store: &super::settings::Store) -> Option<String>
                     continue;
                 }
                 if path.join(".git").is_dir() {
-                    let same_first = !first.is_empty() && git(&path, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(3)).is_some_and(|roots| roots.lines().any(|line| line.trim() == first));
-                    if same_first {
-                        return path.to_str().map(str::to_owned);
+                    let Some(text) = path.to_str() else { continue };
+                    if !seen.insert(text.to_owned()) || listed.iter().any(|known| known == text) {
+                        continue;
                     }
-                    if first.is_empty() && file == name && by_name.is_none() {
-                        by_name = path.to_str().map(str::to_owned);
+                    if let Some(moved) = same(&known, &path) {
+                        matched.push((text.to_owned(), moved));
                     }
                 } else if depth < 3 {
                     stack.push((path, depth + 1));
@@ -259,22 +341,77 @@ pub(super) fn find(root: &str, store: &super::settings::Store) -> Option<String>
             }
         }
     }
-    by_name
+    let moved: Vec<&String> = matched.iter().filter(|(_, moved)| *moved).map(|(path, _)| path).collect();
+    Ok(match (moved.as_slice(), matched.as_slice()) {
+        ([one], _) => Found::One((*one).clone(), true),
+        (_, [(one, moved)]) => Found::One(one.clone(), *moved),
+        (_, []) => Found::Nothing,
+        _ => Found::Copies(matched.into_iter().map(|(path, _)| path).take(4).collect()),
+    })
+}
+
+/// How the repository at `to` differs from the one the project had, as a
+/// person reads it before joining its workspaces to it; none where nothing
+/// says it is another.
+fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
+    if known.first.is_empty() {
+        return Some("Moonship never noted this project’s first commit, so it cannot tell whether that folder holds the same repository.".into());
+    }
+    let here = identity(to);
+    let shown = |remote: &str| if remote.is_empty() { "none".to_owned() } else { remote.to_owned() };
+    if here.remote != known.remote {
+        return Some(format!("Its origin is {}; the project’s was {}.", shown(&here.remote), shown(&known.remote)));
+    }
+    // A move keeps Git's folder; a copy, or a move to another disk, not.
+    if known.inode != 0 && here.inode != known.inode {
+        return Some("It is a copy of the project’s repository, not the folder that moved: Git’s own folder in it is another one. A move to another disk makes it so too.".into());
+    }
+    if known.remote.is_empty() && known.inode == 0 && (known.tips.is_empty() || here.tips != known.tips) {
+        return Some("It has no origin, and its branches are not where the project’s were when Moonship last looked: it may be a copy.".into());
+    }
+    None
+}
+
+/// The workspaces Git keeps in `to` under the name of one in `linked`, but
+/// for another folder: joined, it would be that one's. The first such, by
+/// its folder.
+fn in_the_way(to: &Path, linked: &[String]) -> Option<String> {
+    for folder in linked {
+        let Ok(link) = fs::read_to_string(Path::new(folder).join(".git")) else { continue };
+        let Some(id) = link.trim().strip_prefix("gitdir:").map(str::trim).and_then(|dir| Path::new(dir).file_name()).and_then(|id| id.to_str()) else { continue };
+        let Ok(kept) = fs::read_to_string(to.join(".git/worktrees").join(id).join("gitdir")) else { continue };
+        let kept = Path::new(kept.trim());
+        let ours = Path::new(folder).join(".git");
+        let same = kept == ours || kept.canonicalize().ok().zip(ours.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+        if !same {
+            return Some(folder.clone());
+        }
+    }
+    None
 }
 
 /// The project's folder moved to `to`: its workspaces are joined to it
-/// again, it is in the list there, and its settings go with it.
-pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to: &str) -> Result<String, String> {
-    let to_path = Path::new(to);
-    if !to_path.join(".git").is_dir() {
-        return Err("That folder holds no Git repository of its own.".into());
+/// again, it is in the list there, and its settings go with it. Where
+/// `to` may hold another repository, nothing is done without `anyway`,
+/// and the answer says how it differs.
+pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to: &str, anyway: bool) -> Result<String, String> {
+    let none = "That folder holds no Git repository of its own.";
+    // As the list has it: its real path.
+    let real = Path::new(to).canonicalize().map_err(|_| none)?;
+    let to = real.to_str().ok_or(none)?;
+    let to_path = real.as_path();
+    if !to.starts_with('/') || !to_path.join(".git").is_dir() {
+        return Err(none.into());
     }
     if Path::new(root).is_dir() {
         return Err("The project’s folder is still where it was.".into());
     }
-    let store = super::settings::load();
-    let first = store.projects.get(root).map(|p| p.first.clone()).unwrap_or_default();
-    if !first.is_empty() && !git(to_path, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(5)).is_some_and(|roots| roots.lines().any(|line| line.trim() == first)) {
+    let store = super::settings::read()?;
+    if store.projects.contains_key(to) {
+        return Err(super::settings::TAKEN.into());
+    }
+    let known = super::settings::identity_of(&store, root);
+    if !known.first.is_empty() && !git(to_path, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(5)).is_some_and(|roots| roots.lines().any(|line| line.trim() == known.first)) {
         return Err("That folder holds another repository: its first commit is not this project’s.".into());
     }
     // Git joins the workspaces to the folder where it is now.
@@ -288,6 +425,9 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
         for item in items {
             let text = |key: &str| item.get(key).and_then(crate::json::Value::as_str).unwrap_or_default().to_owned();
             let folder = text("folder");
+            if folder == to || text("root") == to {
+                return Err("That folder is a project in Moonship already. Remove it from Moonship first, if it is the same.".into());
+            }
             if folder == root {
                 ids.push(text("id"));
                 if let Some(crate::json::Value { kind: crate::json::Kind::Array(terminals), .. }) = item.get("terminals") {
@@ -297,6 +437,14 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
                 linked.push(folder);
             }
         }
+    }
+    if !anyway && let Some(differs) = difference(&known, to_path) {
+        return Ok(format!(r#"{{"version":1,"differs":{}}}"#, quoted(&differs)));
+    }
+    // Never joined where that repository keeps a workspace of the same
+    // name for another folder: its commits would go there.
+    if let Some(folder) = in_the_way(to_path, &linked) {
+        return Err(format!("The workspace at {} stands in the way: that folder’s Git keeps a workspace of the same name for another folder, so it is not the repository the project moved to.", tilde(Path::new(&folder))));
     }
     // Its Terminals run in the folder it moved to: they keep the row it has.
     if open > 0 {
@@ -310,9 +458,12 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     for id in ids {
         let _ = super::exchange(core, false, &["forget", &id]);
     }
-    super::settings::moved(root, to)?;
-    let note = if repaired { String::new() } else { "Git could not join every workspace to the new folder: run git worktree repair in it.".to_owned() };
-    Ok(format!(r#"{{"version":1,"workspace":{},"joined":{},"note":{}}}"#, quoted(&workspace), linked.len(), quoted(&note)))
+    let kept = super::settings::moved(root, to);
+    let mut note = if repaired { String::new() } else { "Git could not join every workspace to the new folder: run git worktree repair in it.".to_owned() };
+    if let Err(why) = kept {
+        note = [note, format!("Its settings stayed behind: {why}")].join(" ").trim().to_owned();
+    }
+    Ok(format!(r#"{{"version":1,"root":{},"workspace":{},"joined":{},"note":{}}}"#, quoted(to), quoted(&workspace), linked.len(), quoted(&note)))
 }
 
 /// Takes the project out of Moonship: every workspace of it leaves the
@@ -339,9 +490,12 @@ pub(super) fn remove(core: &mut std::os::unix::net::UnixStream, root: &str) -> R
     for id in ids.iter().rev() {
         super::exchange(core, false, &["forget", id])?;
     }
-    let mut store = super::settings::load();
-    if store.projects.remove(root).is_some() {
-        super::settings::store(&store)?;
+    // Settings that do not read stay as they are, for a person to look at.
+    if super::settings::load().projects.contains_key(root) {
+        super::settings::update(|store| {
+            store.projects.remove(root);
+            Ok(())
+        })?;
     }
     Ok(format!(r#"{{"version":1,"removed":{}}}"#, ids.len()))
 }

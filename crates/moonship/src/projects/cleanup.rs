@@ -264,7 +264,7 @@ pub(super) fn by_itself(core: &mut UnixStream) -> Result<String, String> {
     if !deleted.is_empty()
         && let Some(path) = last_path()
     {
-        let _ = crate::restore::write(&path, told.as_bytes());
+        let _ = super::tools::write_whole(&path, told.as_bytes());
     }
     Ok(format!(r#"{{"version":1,{}"#, &told[1..]))
 }

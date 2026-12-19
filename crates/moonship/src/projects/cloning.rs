@@ -88,7 +88,7 @@ impl Job {
 
     fn save(&self) {
         if let Some(path) = job_path(&self.id) {
-            let _ = crate::restore::write(&path, self.text().as_bytes());
+            let _ = super::tools::write_whole(&path, self.text().as_bytes());
         }
     }
 
@@ -213,8 +213,12 @@ pub(super) fn stop(id: &str) -> Result<String, String> {
 /// Takes a finished clone out of the list.
 pub(super) fn dismiss(id: &str) -> Result<String, String> {
     let path = job_path(id).ok_or("No such clone.")?;
-    if Job::load(id).is_some_and(|job| job.state == "running") {
-        return Err("Stop the clone first.".into());
+    // Only one that reads, and has ended: never one taken for gone.
+    match Job::load(id) {
+        Some(job) if job.state == "running" => return Err("Stop the clone first.".into()),
+        Some(_) => {}
+        None if path.symlink_metadata().is_ok() => return Err("That clone’s file does not read. It stays as it is.".into()),
+        None => return Ok(list()),
     }
     let _ = fs::remove_file(&path);
     let mut stop = path.into_os_string();
@@ -284,9 +288,11 @@ pub fn run(id: &str) -> Result<(), String> {
     if let Ok(listing) = added {
         job.workspace = workspace_of(&listing, &job.folder).unwrap_or_default();
     }
-    if let Some(root) = folder.to_str() {
-        let first = super::tools::git(&folder, &["rev-list", "--max-parents=0", "-n", "1", "HEAD"], Duration::from_secs(10)).unwrap_or_default();
-        super::settings::note_identity(root, first.trim(), &job.shown);
+    let identity = super::making::identity(&folder);
+    if let Some(root) = folder.to_str()
+        && !identity.first.is_empty()
+    {
+        super::settings::note_identity(root, &identity);
     }
     let done = if job.workspace.is_empty() { "Cloned. Add the folder to Moonship to open it." } else { "" };
     finish(&mut job, "done", done);

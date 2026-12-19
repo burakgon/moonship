@@ -72,8 +72,8 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
     Some(match args {
         ["settings", "all", rest @ ..] => settings::command(&[&["all"], rest].concat()),
         ["settings", folder, rest @ ..] => root(folder).and_then(|root| settings::command(&[&[root.as_str()], rest].concat())),
-        ["value", folder, name] => root(folder).and_then(|root| settings::value(&settings::load(), &root, name)),
-        ["about", folder] => root(folder).and_then(|root| making::about(&root)),
+        ["value", folder, name] => root(folder).and_then(|root| settings::value(&settings::read()?, &root, name)),
+        ["about", folder] => root(folder).and_then(|root| making::about(stream, &root)),
         ["cleanup", "all"] => cleanup::propose(stream, "all"),
         ["cleanup", folder] => root(folder).and_then(|root| cleanup::propose(stream, &root)),
         ["cleanup-auto"] => cleanup::by_itself(stream),
@@ -84,11 +84,8 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["repositories"] => cloning::repositories(),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
-        ["find", folder] => root(folder).map(|root| {
-            let found = making::find(&root, &settings::load());
-            format!(r#"{{"version":1,"found":{}}}"#, found.map_or_else(|| "null".to_owned(), |f| crate::json::quoted(&f)))
-        }),
-        ["relocate", folder, to] => making::relocate(stream, folder.trim_end_matches('/'), to.trim_end_matches('/')),
+        ["find", folder] => root(folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
+        ["relocate", folder, to, anyway @ ..] if matches!(anyway, [] | ["--anyway"]) => making::relocate(stream, folder.trim_end_matches('/'), to.trim_end_matches('/'), !anyway.is_empty()),
         ["remove", folder] => root(folder).and_then(|root| making::remove(stream, &root)),
         _ => Err(USAGE.into()),
     })

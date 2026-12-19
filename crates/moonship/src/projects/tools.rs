@@ -20,7 +20,7 @@ pub(crate) fn git_command(folder: &Path) -> Command {
     let mut command = Command::new("/usr/bin/git");
     command
         .current_dir(folder)
-        .args(["--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", "-c", "core.fsmonitor=false"])
+        .args(["--no-pager", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", "-c", "core.fsmonitor=false"])
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0");
     for (key, _) in std::env::vars_os() {
@@ -30,6 +30,32 @@ pub(crate) fn git_command(folder: &Path) -> Command {
     }
     command.env("GIT_TERMINAL_PROMPT", "0");
     command
+}
+
+/// Writes the file at `path` whole or not at all, for its user alone to
+/// read: through a name of its own beside it, so that two writers at once
+/// never put each other's half-written file in its place.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let folder = path.parent().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let name = path.file_name().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    let mut seed = [0u8; 8];
+    crate::sys::random(&mut seed)?;
+    let mut own = std::ffi::OsString::from(".");
+    own.push(name);
+    own.push(format!(".{:016x}.partial", u64::from_le_bytes(seed)));
+    let partial = folder.join(own);
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    let result = written.and_then(|()| std::fs::rename(&partial, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
 }
 
 /// What Git prints for `args` in `folder`, or none where it fails or takes

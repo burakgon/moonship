@@ -365,6 +365,9 @@ mod deletion;
 #[path = "projects/cleanup.rs"]
 mod cleanup;
 
+#[path = "projects/kept.rs"]
+mod kept;
+
 #[path = "projects/removed.rs"]
 mod removed;
 

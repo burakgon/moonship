@@ -70,9 +70,12 @@ pub struct Project {
     pub variables: Vec<(String, String)>,
     pub cleanup: Rule,
     /// The repository's first commit and its address, by which a project
-    /// whose folder moved is found again.
+    /// whose folder moved is found again; its Git folder on the disk, which
+    /// a move keeps and a copy does not; where its branches were.
     pub first: String,
     pub remote: String,
+    pub inode: u64,
+    pub tips: String,
     /// The names its workspaces' folder had where the project was before
     /// it moved: those are still the workspaces Moonship made.
     pub formerly: Vec<String>,
@@ -197,6 +200,8 @@ impl Store {
                 cleanup: rule_of(p.get("cleanup"), text),
                 first: string(p, "first"),
                 remote: string(p, "remote"),
+                inode: p.get("inode").filter(|v| matches!(v.kind, Kind::Number)).and_then(|v| text[v.start..v.end].parse().ok()).unwrap_or(0),
+                tips: string(p, "tips"),
                 formerly: match p.get("formerly").map(|v| &v.kind) {
                     Some(Kind::Array(names)) => names.iter().filter_map(Value::as_str).filter(|name| !name.contains('/') && !name.is_empty()).map(str::to_owned).take(8).collect(),
                     _ => Vec::new(),
@@ -221,8 +226,8 @@ impl Store {
                 let variables = p.variables.iter().map(|(name, value)| format!("[{},{}]", quoted(name), quoted(value))).collect::<Vec<_>>().join(",");
                 let formerly = p.formerly.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 format!(
-                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"formerly":[{formerly}]}}"#,
-                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote)
+                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"inode":{},"tips":{},"formerly":[{formerly}]}}"#,
+                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.inode, quoted(&p.tips)
                 )
             })
             .collect();
@@ -269,24 +274,88 @@ impl Store {
     }
 }
 
-/// The settings saved on this computer; none where there is no file.
+/// The settings saved on this computer; none where there is no file, or
+/// where it does not read, which [`trouble`] then tells.
 pub fn load() -> Store {
-    let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, FILE_MOST).ok().flatten()) else { return Store::default() };
-    std::str::from_utf8(&bytes).map(Store::parse).unwrap_or_default()
+    read().unwrap_or_default()
 }
 
-/// Whether there is a file that does not read: it is never written over.
-fn unreadable() -> bool {
-    let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, FILE_MOST).ok().flatten()) else { return false };
-    std::str::from_utf8(&bytes).ok().and_then(json::parse).is_none()
-}
-
-pub fn store(all: &Store) -> Result<(), String> {
-    let path = path().ok_or("Moonship cannot keep settings on this computer.")?;
-    if unreadable() {
-        return Err("The projects’ settings file does not read. Look at it before changing a setting.".into());
+/// The settings saved on this computer, or why the file there does not
+/// read. Only a file that is not there is none: one that does not read is
+/// never taken for no settings, and never written over.
+pub(super) fn read() -> Result<Store, String> {
+    let Some(path) = path() else { return Ok(Store::default()) };
+    match super::catalog::read_private(&path, FILE_MOST) {
+        Ok(None) => Ok(Store::default()),
+        Ok(Some(bytes)) => match std::str::from_utf8(&bytes).ok().filter(|text| json::parse(text).is_some()) {
+            Some(text) => Ok(Store::parse(text)),
+            None => Err(unreadable(&path, "it is not the settings Moonship writes")),
+        },
+        Err(error) => Err(unreadable(&path, &why_not(&path, &error))),
     }
-    crate::restore::write(&path, all.text().as_bytes()).map_err(|_| "Moonship could not save the setting.".to_owned())
+}
+
+/// Why the settings cannot be read, as a person reads it; none where they
+/// can, or there are none yet.
+pub fn trouble() -> Option<String> {
+    read().err()
+}
+
+fn unreadable(path: &Path, why: &str) -> String {
+    format!("Moonship could not read the projects’ settings in {}: {why}. It changes none of them until that file reads again.", tilde(path))
+}
+
+/// What keeps the file at `path` from being read, which `error` told.
+fn why_not(path: &Path, error: &std::io::Error) -> String {
+    use std::os::unix::fs::MetadataExt;
+    match path.symlink_metadata() {
+        Err(_) if error.kind() == std::io::ErrorKind::PermissionDenied => "Moonship may not open it".into(),
+        Err(_) => "it could not be opened".into(),
+        Ok(meta) if meta.file_type().is_symlink() => "it is a link, and Moonship reads only a file of its own there".into(),
+        Ok(meta) if !meta.is_file() => "it is not a file".into(),
+        Ok(meta) if meta.uid() != crate::sys::uid() => "it belongs to another account".into(),
+        Ok(meta) if meta.mode() & 0o077 != 0 => format!("others may read it, and Moonship reads it only as its owner’s alone (mode 600, it is {:o})", meta.mode() & 0o777),
+        Ok(meta) if meta.len() > FILE_MOST as u64 => "it is larger than the 4 MB Moonship keeps".into(),
+        Ok(_) if error.kind() == std::io::ErrorKind::PermissionDenied => "Moonship may not open it".into(),
+        Ok(_) => "it could not be read".into(),
+    }
+}
+
+/// Changes the settings as `change` says: read, changed and written whole
+/// under one lock, so that two changes at once both stay. Refused where
+/// the file there does not read, and where it would grow past what is
+/// read again.
+pub fn update<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T, String> {
+    let path = path().ok_or("Moonship cannot keep settings on this computer.")?;
+    let _held = hold(&path)?;
+    let mut store = read()?;
+    let answer = change(&mut store)?;
+    let text = store.text();
+    if text.len() > FILE_MOST {
+        return Err("That would make the projects’ settings larger than the 4 MB Moonship keeps. Keep a value this long in a file, and name the file here.".into());
+    }
+    super::tools::write_whole(&path, text.as_bytes()).map_err(|_| "Moonship could not save the setting.".to_owned())?;
+    Ok(answer)
+}
+
+/// The lock beside the settings, held while one change reads and writes.
+fn hold(path: &Path) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let busy = "Another change of the projects’ settings did not end. Try again.";
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
+    }
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(PathBuf::from(name)).map_err(|_| busy)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => return Err(busy.into()),
+        }
+    }
 }
 
 /// Why `path` cannot be a folder brought into a new workspace: it is one
@@ -528,8 +597,8 @@ fn all_json(store: &Store) -> String {
     let all = &store.all;
     let branch = all.branch.as_ref().map_or_else(|| "null".to_owned(), |b| quoted(b));
     format!(
-        r#""all":{{"projects":{},"byOwner":{},"workspaces":{},"branch":{branch},"cleanup":{}}},"defaults":{{"projects":{},"workspaces":{},"branch":{},"merged":true,"days":{DAYS},"auto":false}},"home":{},"user":{}"#,
-        quoted(&all.projects), all.by_owner, quoted(&all.workspaces), rule_json(&all.cleanup), quoted(&projects_default()), quoted(WORKSPACES), quoted(BRANCH), quoted(&tilde_home()), quoted(&all.user)
+        r#""all":{{"projects":{},"byOwner":{},"workspaces":{},"branch":{branch},"cleanup":{}}},"defaults":{{"projects":{},"workspaces":{},"branch":{},"merged":true,"days":{DAYS},"auto":false}},"home":{},"user":{},"trouble":{}"#,
+        quoted(&all.projects), all.by_owner, quoted(&all.workspaces), rule_json(&all.cleanup), quoted(&projects_default()), quoted(WORKSPACES), quoted(BRANCH), quoted(&tilde_home()), quoted(&all.user), quoted(&trouble().unwrap_or_default())
     )
 }
 
@@ -578,32 +647,58 @@ pub fn variables_for(folder: &str) -> Vec<(String, String)> {
 /// Moves what is kept of a project from one folder to another, as it was
 /// found again there.
 pub fn moved(from: &str, to: &str) -> Result<(), String> {
-    let mut store = load();
-    let mut project = store.projects.remove(from).unwrap_or_default();
-    let before = crate::review::workspaces::destination_name(from);
-    project.formerly.retain(|name| *name != before);
-    project.formerly.insert(0, before);
-    project.formerly.truncate(8);
-    store.projects.insert(to.to_owned(), project);
-    self::store(&store)
+    update(|store| {
+        // Never over another project's own.
+        if store.projects.contains_key(to) {
+            return Err(TAKEN.into());
+        }
+        let mut project = store.projects.remove(from).unwrap_or_default();
+        let before = crate::review::workspaces::destination_name(from);
+        project.formerly.retain(|name| *name != before);
+        project.formerly.insert(0, before);
+        project.formerly.truncate(8);
+        store.projects.insert(to.to_owned(), project);
+        Ok(())
+    })
 }
+
+/// Why a project's settings never go to a folder that has its own.
+pub const TAKEN: &str = "That folder has settings of its own in Moonship: it is another project. Remove that one from Moonship first, if it is the same.";
 
 /// The names the folder of a project's workspaces had before it moved.
 pub fn formerly(root: &str) -> Vec<String> {
     load().projects.get(root).map(|p| p.formerly.clone()).unwrap_or_default()
 }
 
-/// Notes the repository's first commit and address, by which it is found
-/// again where its folder moved: only where they changed.
-pub fn note_identity(root: &str, first: &str, remote: &str) {
-    let mut store = load();
-    let project = store.projects.entry(root.to_owned()).or_default();
-    if project.first == first && project.remote == remote {
+/// What tells a project's repository from a copy of it, or another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    pub first: String,
+    pub remote: String,
+    pub inode: u64,
+    pub tips: String,
+}
+
+/// Notes what tells the repository at `root` from another, by which it is
+/// found again where its folder moved: only where it changed.
+pub fn note_identity(root: &str, identity: &Identity) {
+    let known = |p: &Project| p.first == identity.first && p.remote == identity.remote && p.inode == identity.inode && p.tips == identity.tips;
+    if load().projects.get(root).is_some_and(known) {
         return;
     }
-    first.clone_into(&mut project.first);
-    remote.clone_into(&mut project.remote);
-    let _ = self::store(&store);
+    let _ = update(|store| {
+        let project = store.projects.entry(root.to_owned()).or_default();
+        identity.first.clone_into(&mut project.first);
+        identity.remote.clone_into(&mut project.remote);
+        project.inode = identity.inode;
+        identity.tips.clone_into(&mut project.tips);
+        Ok(())
+    });
+}
+
+/// What was noted of the repository of the project at `root`.
+pub fn identity_of(store: &Store, root: &str) -> Identity {
+    store.projects.get(root).map(|p| Identity { first: p.first.clone(), remote: p.remote.clone(), inode: p.inode, tips: p.tips.clone() }).unwrap_or_default()
 }
 
 /// What the list tells of each project that has a name, a colour or a
@@ -632,20 +727,11 @@ pub fn shown(folder: &str) -> String {
 
 /// Answers `projects settings …` on the computer that has the project.
 pub fn command(args: &[&str]) -> Result<String, String> {
-    let mut all = load();
     match args {
-        ["all"] => Ok(all_answer(&all)),
-        ["all", key, value] => {
-            change_all(&mut all, key, value)?;
-            store(&all)?;
-            Ok(all_answer(&all))
-        }
-        [root] => Ok(json(&all, root)),
-        [root, key, value @ ..] if !value.is_empty() => {
-            change(&mut all, root, key, value)?;
-            store(&all)?;
-            Ok(json(&all, root))
-        }
+        ["all"] => Ok(all_answer(&load())),
+        ["all", key, value] => update(|all| change_all(all, key, value).map(|()| all_answer(all))),
+        [root] => Ok(json(&load(), root)),
+        [root, key, value @ ..] if !value.is_empty() => update(|all| change(all, root, key, value).map(|()| json(all, root))),
         _ => Err(USAGE.into()),
     }
 }

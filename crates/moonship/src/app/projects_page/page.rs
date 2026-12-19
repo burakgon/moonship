@@ -70,6 +70,8 @@ pub enum Act {
     RemoveNow,
     UseFound,
     Relocate,
+    /// The folder typed, though its repository may be another.
+    RelocateAnyway,
     CleanUp,
     CleanUpAll,
     LookAgain,
@@ -94,6 +96,7 @@ impl Act {
             Act::RemoveNow => "remove-now".into(),
             Act::UseFound => "use-found".into(),
             Act::Relocate => "relocate".into(),
+            Act::RelocateAnyway => "relocate-anyway".into(),
             Act::CleanUp => "clean-up".into(),
             Act::CleanUpAll => "clean-up-all".into(),
             Act::LookAgain => "look-again".into(),
@@ -515,6 +518,10 @@ impl ProjectsPage {
             below += form.px(18.);
         }
         form.y = (y + side).max(below) + form.px(14.);
+        // Settings that do not read are changed by nothing: said on every page.
+        if let Some(trouble) = self.section().and_then(|section| section.all.as_ref()).map(|all| all.trouble.as_str()).filter(|trouble| !trouble.is_empty()) {
+            form.words(trouble, Ink::Blocked, Style::Message, 4);
+        }
         if let Some((note, ink)) = &self.note {
             form.words(note, *ink, Style::Message, 3);
         }
@@ -737,7 +744,12 @@ impl ProjectsPage {
         form.words(&format!("Its folder is not there any more: {}.", section.shown(root)), Ink::Blocked, Style::Quiet, 2);
         match &about.found {
             Some(found) => {
-                form.words(&format!("A copy of the same repository is at {}. Use that folder, and Moonship joins its workspaces to it again where Git can.", section.shown(found)), Ink::Secondary, Style::Message, 3);
+                let said = if about.moved {
+                    format!("It moved to {}. Use that folder, and Moonship joins its workspaces to it again where Git can.", section.shown(found))
+                } else {
+                    format!("A copy of the same repository is at {}: the same first commit and origin. Moonship asks before it joins the workspaces to a copy.", section.shown(found))
+                };
+                form.words(&said, Ink::Secondary, Style::Message, 3);
                 let y = form.y;
                 let r = form.button(Spot::Act(Act::UseFound), "Use That Folder", Look::Primary, form.x, y);
                 if self.on_way.contains("relocate") {
@@ -746,6 +758,10 @@ impl ProjectsPage {
                 form.y += form.px(CONTROL + 10.);
             }
             None => {
+                if !about.copies.is_empty() {
+                    let copies: Vec<String> = about.copies.iter().map(|copy| section.shown(copy)).collect();
+                    form.words(&format!("Copies of the same repository are at {}. Moonship cannot tell which one the project moved to.", copies.join(", ")), Ink::Secondary, Style::Message, 3);
+                }
                 let r = form.row("Where it is now", FIELD, CONTROL, self.says("relocate", "Type the folder it moved to. Moonship joins its workspaces to it again where Git can.".into()));
                 form.push(Part::Field(Control::Moved, "~/Developer/name".into()), r);
                 let b = Rect { x: r.x + r.width + form.px(8.), y: r.y, width: wide(Style::Entry, "Use This Folder", form.scale) + form.px(24.), height: r.height };
@@ -757,6 +773,13 @@ impl ProjectsPage {
             && about.found.is_some()
         {
             form.words(why, Ink::Blocked, Style::Message, 3);
+        }
+        // A folder whose repository may be another: only as a person says.
+        if let Some((to, differs)) = &self.differs {
+            form.words(&format!("{} may hold another repository. {differs} Joined to the wrong one, the workspaces’ commits go there.", section.shown(to)), Ink::Blocked, Style::Message, 4);
+            let y = form.y;
+            form.button(Spot::Act(Act::RelocateAnyway), "Use It Anyway", Look::Plain, form.x, y);
+            form.y += form.px(CONTROL + 10.);
         }
     }
 
@@ -1328,17 +1351,22 @@ impl ProjectsPage {
             Act::UseFound => {
                 let found = root.as_ref().and_then(|root| self.section().and_then(|section| section.about.get(root))).and_then(|about| about.as_ref().ok()).and_then(|about| about.found.clone());
                 if let (Some(root), Some(found)) = (root, found) {
-                    self.relocate(root, found, waker);
+                    self.relocate(root, found, false, waker);
                 }
             }
             Act::Relocate => {
                 let typed = self.fields.get(&Control::Moved).map(|field| field.value.trim().to_owned()).unwrap_or_default();
                 if let Some(root) = root {
                     match crate::projects::tools::expand(&typed) {
-                        Some(to) if self.section().is_some_and(|section| section.here) => self.relocate(root, to.display().to_string(), waker),
-                        _ if typed.starts_with('/') => self.relocate(root, typed, waker),
+                        Some(to) if self.section().is_some_and(|section| section.here) => self.relocate(root, to.display().to_string(), false, waker),
+                        _ if typed.starts_with('/') => self.relocate(root, typed, false, waker),
                         _ => self.refused = Some(("relocate".into(), "Type the folder from / or from ~, as ~/Developer/name.".into())),
                     }
+                }
+            }
+            Act::RelocateAnyway => {
+                if let (Some(root), Some((to, _))) = (root, self.differs.clone()) {
+                    self.relocate(root, to, true, waker);
                 }
             }
             Act::CleanUp => self.choose(Pick::Cleanup(root), waker),
@@ -1378,10 +1406,15 @@ impl ProjectsPage {
         Outcome::Stay
     }
 
-    fn relocate(&mut self, root: String, to: String, waker: &Waker) {
+    fn relocate(&mut self, root: String, to: String, anyway: bool, waker: &Waker) {
         self.on_way.insert("relocate".into());
         self.refused = None;
-        self.ask(self.tab, super::Asked::Relocate(root.clone(), to.clone()), super::words(&["relocate", &root, &to]), waker);
+        self.differs = None;
+        let mut words = vec!["relocate", root.as_str(), to.as_str()];
+        if anyway {
+            words.push("--anyway");
+        }
+        self.ask(self.tab, super::Asked::Relocate(root.clone(), to.clone()), super::words(&words), waker);
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {

@@ -128,6 +128,9 @@ pub struct All {
     /// The computer's home and GitHub name, where it tells them (0.29).
     pub home: String,
     pub user: String,
+    /// Why the settings file there does not read, where it does not: then
+    /// nothing is changed.
+    pub trouble: String,
 }
 
 impl All {
@@ -178,6 +181,10 @@ pub struct Told {
 pub struct About {
     pub missing: bool,
     pub found: Option<String>,
+    /// The folder found is the very one that moved, not a copy.
+    pub moved: bool,
+    /// Copies of the same repository, none surely the one that moved.
+    pub copies: Vec<String>,
     pub shown: String,
     pub remote: String,
     pub default: String,
@@ -406,6 +413,9 @@ pub struct ProjectsPage {
     refused: Option<(String, String)>,
     /// A sentence over the detail about what was done last.
     note: Option<(String, Ink)>,
+    /// The folder a project moved to as typed, where its repository may be
+    /// another: how it differs, for a person to choose it anyway.
+    differs: Option<(String, String)>,
     removing: bool,
     /// Publish to GitHub, asked: private or not.
     publishing: Option<bool>,
@@ -444,6 +454,7 @@ impl ProjectsPage {
             saved: None,
             refused: None,
             note: None,
+            differs: None,
             removing: false,
             publishing: None,
             adding: Adding::default(),
@@ -540,6 +551,7 @@ impl ProjectsPage {
             self.publishing = None;
             self.refused = None;
             self.note = None;
+            self.differs = None;
             self.env_removing = None;
             if matches!(pick, Pick::Cleanup(_))
                 && let Some(section) = self.section_mut()
@@ -791,7 +803,14 @@ impl ProjectsPage {
                 match said {
                     Ok(body) => {
                         let value = json::parse(&body);
+                        if let Some(differs) = value.as_ref().and_then(|v| super::projects::text(v, "differs")) {
+                            self.differs = Some((to, differs));
+                            return;
+                        }
+                        self.differs = None;
                         let note = value.as_ref().and_then(|v| super::projects::text(v, "note")).unwrap_or_default();
+                        // As its computer has it: its real path.
+                        let to = value.as_ref().and_then(|v| super::projects::text(v, "root")).filter(|root| !root.is_empty()).unwrap_or(to);
                         if let Some(section) = self.sections.get_mut(at) {
                             section.about.remove(&root);
                             section.told.remove(&root);
@@ -1265,6 +1284,7 @@ fn read_all_in(body: &str, value: &Value) -> Option<All> {
         default_branch: string(defaults, "branch"),
         home: string(value, "home"),
         user: string(value, "user"),
+        trouble: string(value, "trouble"),
     })
 }
 
@@ -1302,7 +1322,8 @@ fn read_told(body: &str) -> Option<(Told, All)> {
 fn read_about(body: &str) -> Option<About> {
     let value = super::projects::read(body)?;
     if flag(body, &value, "missing") == Some(true) {
-        return Some(About { missing: true, found: value.get("found").and_then(Value::as_str).map(str::to_owned), ..About::default() });
+        let copies = super::projects::array(&value, "copies").unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        return Some(About { missing: true, found: value.get("found").and_then(Value::as_str).map(str::to_owned), moved: flag(body, &value, "moved") == Some(true), copies, ..About::default() });
     }
     let names = |key: &str| super::projects::array(&value, key).unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
     let candidates = super::projects::array(&value, "candidates")
@@ -1314,6 +1335,8 @@ fn read_about(body: &str) -> Option<About> {
     Some(About {
         missing: false,
         found: None,
+        moved: false,
+        copies: Vec::new(),
         shown: string(&value, "shown"),
         remote: string(&value, "remote"),
         default: string(&value, "default"),
