@@ -36,7 +36,16 @@ pub(super) struct Taking {
     /// Answers to send once what they changed was told.
     due: Vec<(RawFd, String)>,
     answers: VecDeque<(String, String)>,
+    /// A message waits for the files to be kept until then, at most.
+    gate: Option<Instant>,
+    /// Keeping them took long this many times in a row, the last then: no
+    /// message waits for them for a while.
+    slow: (u8, Option<Instant>),
 }
+
+/// After two slow checkpoints in a row, messages go without waiting for
+/// one this long; then one waits again, to see.
+const SLOW_REST: Duration = Duration::from_secs(5 * 60);
 
 impl Taking {
     pub(super) fn new(talk: &Talk, driver: &dyn Driver) -> Taking {
@@ -54,13 +63,39 @@ impl Taking {
     pub(super) fn busy(&self) -> bool {
         self.later.is_some()
     }
+
+    /// Before a message goes that begins a turn: the files are kept first,
+    /// and the message waits for them, `AHEAD_MOST` at most.
+    fn ahead(&mut self, talk: &mut Talk) {
+        let Some(turns) = self.turns.as_mut() else { return };
+        if talk.gate || talk.working() {
+            return;
+        }
+        let resting = self.slow.0 >= 2 && self.slow.1.is_some_and(|at| at.elapsed() < SLOW_REST);
+        turns.ahead();
+        if !resting {
+            talk.gate = true;
+            self.gate = Some(Instant::now() + crate::chat::turns::AHEAD_MOST);
+        }
+    }
 }
 
 impl Host {
+    /// Before a waiting message goes by itself, the files are kept, as for
+    /// one sent.
+    pub(super) fn ahead_of_next(&mut self) {
+        if self.talk.next_goes(self.driver.as_ref()) {
+            self.taking.ahead(&mut self.talk);
+        }
+    }
+
     /// A request of taking back, if `value` is one: its answer now, or none
     /// when it comes once the files are taken back.
     pub(super) fn takeback(&mut self, fd: RawFd, value: &J, who: &Who) -> Option<Option<String>> {
         let what = value.str("do")?;
+        if what == "send" && !self.taking.busy() {
+            self.taking.ahead(&mut self.talk);
+        }
         let undo_note = what == "act" && value.str("action") == Some("undo") && value.str("id").is_some_and(|id| self.talk.is_back_note(id));
         let send = what == "send" && self.taking.busy();
         if !matches!(what, "rewind" | "undo") && !undo_note && !send {
@@ -145,6 +180,12 @@ impl Host {
     /// comes into the turns' items, or answers the request that waited.
     pub(super) fn checkpoints(&mut self) {
         let marks = self.talk.take_marks();
+        // A message that waited for the files goes once they are kept, or
+        // once it waited long enough.
+        if self.taking.gate.is_some_and(|until| Instant::now() >= until) {
+            self.taking.gate = None;
+            self.talk.open_gate(self.driver.as_mut());
+        }
         let Some(turns) = self.taking.turns.as_mut() else { return };
         for mark in marks {
             match mark {
@@ -158,6 +199,12 @@ impl Host {
                 Done::Restored { key, result } => {
                     if let Some(later) = self.taking.later.take_if(|later| later.key == key) {
                         self.finish(later, result);
+                    }
+                }
+                Done::Ahead { slow } => {
+                    self.taking.slow = if slow { (self.taking.slow.0.saturating_add(1), Some(Instant::now())) } else { (0, None) };
+                    if self.taking.gate.take().is_some() {
+                        self.talk.open_gate(self.driver.as_mut());
                     }
                 }
                 Done::Nothing => {}

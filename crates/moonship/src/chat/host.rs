@@ -556,6 +556,7 @@ impl Host {
     fn settle(&mut self) {
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
+            self.ahead_of_next();
             self.talk.next(self.driver.as_mut());
         }
         for _ in 0..64 {

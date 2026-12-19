@@ -7,9 +7,18 @@ use super::checkpoint::{Repo, Restored, Taken};
 use super::js::J;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
+/// How long a message waits for the files to be kept before it goes
+/// anyway; one that waited longer may find the agent's first changes in the
+/// checkpoint of before its turn.
+pub const AHEAD_MOST: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the files kept ahead of a message count for the turn it begins.
+const AHEAD_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// What the thread is asked.
 #[derive(Debug)]
 enum Job {
+    /// The files as they are before a message goes that begins a turn.
+    Ahead,
     Began { turn: String },
     Ended { turn: String, checkpoint: J, began: f64 },
     /// Files back to tree `to`, for the request `key`.
@@ -23,6 +32,8 @@ pub enum Done {
     /// once it ended: files, lines added and removed.
     Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)> },
     Restored { key: String, result: Result<Restored, String> },
+    /// The files are kept ahead of a turn; whether that took long.
+    Ahead { slow: bool },
     /// Nothing to tell: no Git here, or Git could not keep the files.
     Nothing,
 }
@@ -45,10 +56,21 @@ impl Turns {
         let _ = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
             let repo = Repo::of(&folder);
             let mut began: std::collections::HashMap<String, (Taken, u64)> = std::collections::HashMap::new();
+            let mut ahead: Option<(Taken, std::time::Instant)> = None;
             for job in asked {
                 let done = (|| match job {
+                    Job::Ahead => {
+                        let start = std::time::Instant::now();
+                        ahead = repo.as_ref().and_then(|repo| repo.take(&conversation, "before a message").ok()).map(|taken| (taken, start));
+                        Some(Done::Ahead { slow: start.elapsed() > AHEAD_MOST })
+                    }
                     Job::Began { turn } => {
-                        let taken = repo.as_ref()?.take(&conversation, &format!("turn {turn} began")).ok()?;
+                        // As kept just before its message went, or now.
+                        let kept = ahead.take().filter(|(_, at)| at.elapsed() < AHEAD_KEPT).map(|(taken, _)| taken);
+                        let taken = match kept {
+                            Some(taken) => taken,
+                            None => repo.as_ref()?.take(&conversation, &format!("turn {turn} began")).ok()?,
+                        };
                         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                         let checkpoint = told(&taken, "before", "head");
                         began.insert(turn.clone(), (taken, at));
@@ -88,6 +110,12 @@ impl Turns {
             }
         });
         Turns { jobs, done, owed: 0 }
+    }
+
+    /// Keeps the files as they are, for the turn a message about to go
+    /// begins: told as `Done::Ahead`.
+    pub fn ahead(&mut self) {
+        self.ask(Job::Ahead);
     }
 
     pub fn began(&mut self, turn: &str) {

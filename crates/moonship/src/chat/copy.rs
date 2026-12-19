@@ -110,7 +110,7 @@ fn own_workspace(from: &str, copied: &Copied, place: &str, chat: &str) -> Result
     let label = format!("fork-{}", chat.get(..8).unwrap_or(chat));
     let target = repo.own_place(&label)?;
     let branch = format!("ms/{label}");
-    repo.branch_at(from, &target, &branch, head, tree)?;
-    std::env::set_current_dir(&target).map_err(|e| format!("The new workspace could not be opened ({e})."))?;
-    Ok((target.display().to_string(), branch))
+    let inside = repo.branch_at(from, &target, &branch, head, tree)?;
+    std::env::set_current_dir(&inside).map_err(|e| format!("The new workspace could not be opened ({e})."))?;
+    Ok((inside.display().to_string(), branch))
 }

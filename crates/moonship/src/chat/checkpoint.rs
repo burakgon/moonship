@@ -76,17 +76,21 @@ pub struct Turn {
 }
 
 /// The repository a folder is in: its work tree's top folder and its own
-/// Git folder (a linked worktree has one of its own).
+/// Git folder (a linked worktree has one of its own), and the folder inside
+/// it whose files are kept: a conversation in one folder of a larger
+/// repository keeps, shows and takes back only the files of that folder.
 #[derive(Debug, Clone)]
 pub struct Repo {
     pub top: PathBuf,
     git_dir: PathBuf,
+    /// The folder, from the top, with a slash at its end; empty for the top.
+    pub scope: String,
 }
 
 impl Repo {
     /// The repository of `folder`, if it is in the work tree of one.
     pub fn of(folder: &Path) -> Option<Repo> {
-        let out = run(folder, &["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir"], &[], None, SHORT).ok()?;
+        let out = run(folder, &["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir", "--show-prefix"], &[], None, SHORT).ok()?;
         let text = String::from_utf8(out).ok()?;
         let mut lines = text.lines();
         if lines.next()? != "true" {
@@ -94,7 +98,20 @@ impl Repo {
         }
         let top = PathBuf::from(lines.next()?);
         let git_dir = PathBuf::from(lines.next()?);
-        (top.is_absolute() && git_dir.is_absolute()).then_some(Repo { top, git_dir })
+        let scope = lines.next().unwrap_or_default().to_owned();
+        let fine = scope.is_empty() || (scope.ends_with('/') && safe_path(scope.trim_end_matches('/')));
+        (top.is_absolute() && git_dir.is_absolute() && fine).then_some(Repo { top, git_dir, scope })
+    }
+
+    /// The pathspec of the scope's files, for Git: every file of the work
+    /// tree where the conversation is at its top.
+    fn spec(&self) -> String {
+        if self.scope.is_empty() { ".".into() } else { format!(":(literal){}", self.scope.trim_end_matches('/')) }
+    }
+
+    /// Whether `path`, from the top, is one of the scope's.
+    fn holds(&self, path: &str) -> bool {
+        path.starts_with(&self.scope)
     }
 
     fn git(&self, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
@@ -164,28 +181,39 @@ impl Repo {
             self.begin_index(&index, head.as_deref())?;
         }
         let env = [("GIT_INDEX_FILE", index.0.as_path())];
+        let scope = self.spec();
         // New files, and which of them are too large to keep.
-        let new = self.git(&["ls-files", "-z", "--others", "--exclude-standard"], &env, None);
-        let new = match new {
+        let others = ["ls-files", "-z", "--others", "--exclude-standard", "--", scope.as_str()];
+        let new = match self.git(&others, &env, None) {
             Ok(new) => new,
             Err(_) if copied => {
                 // A split or sparse index of the person's: begun anew.
                 self.begin_index(&index, head.as_deref())?;
-                self.git(&["ls-files", "-z", "--others", "--exclude-standard"], &env, None)?
+                self.git(&others, &env, None)?
             }
             Err(why) => return Err(why),
         };
+        if copied {
+            self.unflag(&env)?;
+        }
         let new: Vec<&[u8]> = new.split(|&b| b == 0).filter(|p| !p.is_empty()).collect();
         let mut taken = Taken { head: head.clone(), ..Taken::default() };
         let mut spec = Vec::new();
         if new.len() > NEW_MOST {
             taken.new_left = true;
             // Tracked files alone: what is new stays as it is.
-            self.git(&["add", "-u", "--", "."], &env, None)?;
+            self.git(&["add", "-u", "--", scope.as_str()], &env, None)?;
         } else {
-            spec.extend_from_slice(b".\0");
+            spec.extend_from_slice(scope.as_bytes());
+            spec.push(0);
             for path in &new {
                 let Ok(path) = std::str::from_utf8(path) else { continue };
+                // A repository of its own inside, not yet added: Git
+                // cannot add one without a commit, and it is not this one's.
+                if let Some(inner) = path.strip_suffix('/') {
+                    spec.extend_from_slice(format!(":(exclude,literal){inner}\0").as_bytes());
+                    continue;
+                }
                 let large = std::fs::symlink_metadata(self.top.join(path)).is_ok_and(|m| m.is_file() && m.len() > FILE_MOST);
                 if large {
                     taken.left.push(path.to_owned());
@@ -199,6 +227,34 @@ impl Repo {
             return Err("Git wrote no tree.".into());
         }
         Ok(taken)
+    }
+
+    /// Files the person's index marks as unchanged whatever they are (assume
+    /// unchanged), or as not in the work tree (skip worktree) while they
+    /// are there, are read like every other: else a change to one would be
+    /// in no checkpoint. A file of a sparse checkout that is not there stays
+    /// marked, as it is.
+    fn unflag(&self, env: &[(&str, &Path)]) -> Result<(), String> {
+        let listed = self.git(&["ls-files", "-z", "-v", "--", &self.spec()], env, None)?;
+        let (mut assumed, mut skipped) = (Vec::new(), Vec::new());
+        for record in listed.split(|&b| b == 0).filter(|r| r.len() > 2) {
+            let (tag, path) = (record[0], &record[2..]);
+            if tag.is_ascii_lowercase() {
+                assumed.extend_from_slice(path);
+                assumed.push(0);
+            }
+            if tag.eq_ignore_ascii_case(&b'S') && std::str::from_utf8(path).is_ok_and(|p| std::fs::symlink_metadata(self.top.join(p)).is_ok()) {
+                skipped.extend_from_slice(path);
+                skipped.push(0);
+            }
+        }
+        if !assumed.is_empty() {
+            self.git(&["update-index", "--no-assume-unchanged", "-z", "--stdin"], env, Some(&assumed))?;
+        }
+        if !skipped.is_empty() {
+            self.git(&["update-index", "--no-skip-worktree", "-z", "--stdin"], env, Some(&skipped))?;
+        }
+        Ok(())
     }
 
     fn begin_index(&self, index: &Scratch, head: Option<&str>) -> Result<(), String> {
@@ -221,12 +277,15 @@ impl Repo {
             let told = self.text(&["log", "-1", "--format=%T%n%B", last], &[]).unwrap_or_default();
             if let Some((tree, message)) = told.split_once('\n')
                 && tree == taken.tree
-                && message.split_once(&format!("conversation {conversation}\n")).is_some_and(|(_, said)| said.trim() == record.trim())
+                && message.split_once(&format!("conversation {conversation}\n")).is_some_and(|(_, said)| said.lines().filter(|l| !l.starts_with("folder ")).collect::<Vec<_>>() == record.lines().collect::<Vec<_>>())
             {
                 return Ok(());
             }
         }
-        let message = format!("Moonship checkpoint: {what}\n\nconversation {conversation}\n{record}");
+        // The folder, so that the checkpoints go with a workspace deleted.
+        let folder = self.top.join(&self.scope);
+        let folder = folder.to_str().filter(|f| !f.contains(['\n', '\r'])).map(|f| format!("folder {f}\n")).unwrap_or_default();
+        let message = format!("Moonship checkpoint: {what}\n\nconversation {conversation}\n{folder}{record}");
         let mut args = vec!["commit-tree", "--no-gpg-sign", taken.tree.as_str()];
         if let Some(last) = &last {
             args.extend(["-p", last.as_str()]);
@@ -318,7 +377,7 @@ impl Repo {
                 self.keep(conversation, &laid, "what a pull or a merge brought in")?;
             }
         }
-        let numbers = self.git(&["diff-tree", "-r", "-z", "--numstat", "--no-renames", &from, after], &[], None)?;
+        let numbers = self.git(&["diff-tree", "-r", "-z", "--numstat", "--no-renames", &from, after, "--", &self.spec()], &[], None)?;
         let mut turn = Turn { from, to: after.to_owned(), brought: brought.len(), ..Turn::default() };
         // Each record: "ADD\tDEL\tPATH\0"; a binary file counts "-".
         for record in numbers.split(|&b| b == 0).filter(|r| !r.is_empty()) {
@@ -412,7 +471,10 @@ impl Repo {
     }
 
     /// Writes tree `to` over the work tree, whose files are as `before`
-    /// keeps them.
+    /// keeps them. Only the scope's files are touched. What goes is removed
+    /// first, then what comes is written: a file and a folder of one name,
+    /// or two names that differ only in case on a disk that does not tell
+    /// them apart, then each take their turn.
     fn lay(&self, to: &str, record: &Record, before: Taken) -> Result<Restored, String> {
         let mut restored = Restored { before: before.clone(), ..Restored::default() };
         if before.tree == to {
@@ -420,12 +482,12 @@ impl Repo {
         }
         let left_now: std::collections::HashSet<&str> = before.left.iter().map(String::as_str).collect();
         let left_then: std::collections::HashSet<&str> = record.left.iter().map(String::as_str).collect();
-        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-status", to, &before.tree], &[], None)?;
+        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-status", to, &before.tree, "--", &self.spec()], &[], None)?;
         let mut fields = listed.split(|&b| b == 0).filter(|r| !r.is_empty());
-        let (mut write, mut remove) = (Vec::new(), Vec::new());
+        let (mut changed, mut gone, mut remove) = (Vec::new(), Vec::new(), Vec::new());
         while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
             let path = String::from_utf8_lossy(path).into_owned();
-            if !safe_path(&path) {
+            if !safe_path(&path) || !self.holds(&path) {
                 restored.kept_as_they_are.push(path);
                 continue;
             }
@@ -437,16 +499,42 @@ impl Repo {
                 b"A" => remove.push(path),
                 // Not in the files now: written where nothing stands there
                 // that was left out of the checkpoint of now (or that Git
-                // ignores).
-                b"D" => {
-                    let there = std::fs::symlink_metadata(self.top.join(&path)).is_ok();
-                    if there || left_now.contains(path.as_str()) {
-                        restored.kept_as_they_are.push(path);
+                // ignores), once what goes is gone.
+                b"D" if left_now.contains(path.as_str()) => restored.kept_as_they_are.push(path),
+                b"D" => gone.push(path),
+                _ => changed.push(path),
+            }
+        }
+        // Files a sparse checkout keeps out of the work tree stay out.
+        let sparse = self.text(&["config", "--bool", "core.sparseCheckout"], &[]).is_ok_and(|v| v == "true");
+        if sparse {
+            let absent = |p: &String| std::fs::symlink_metadata(self.top.join(p)).is_err();
+            let (out, kept): (Vec<String>, Vec<String>) = changed.into_iter().partition(absent);
+            changed = kept;
+            restored.kept_as_they_are.extend(out);
+        }
+        for path in remove {
+            let target = self.top.join(&path);
+            match std::fs::symlink_metadata(&target) {
+                Ok(meta) if !meta.is_dir() => {
+                    if std::fs::remove_file(&target).is_ok() {
+                        restored.changed += 1;
+                        self.tidy(target.parent());
                     } else {
-                        write.push(path);
+                        restored.kept_as_they_are.push(path);
                     }
                 }
-                _ => write.push(path),
+                Ok(_) => restored.kept_as_they_are.push(path),
+                Err(_) => {}
+            }
+        }
+        // What was not there now and stands there after the removals was
+        // left out of both, or Git ignores it: it stays.
+        for path in gone {
+            if std::fs::symlink_metadata(self.top.join(&path)).is_ok() {
+                restored.kept_as_they_are.push(path);
+            } else {
+                changed.push(path);
             }
         }
         // A folder inside that is a repository of its own is not this
@@ -460,7 +548,7 @@ impl Repo {
                 meta.starts_with("160000").then(|| path.to_owned())
             })
             .collect();
-        let (write, blocked): (Vec<String>, Vec<String>) = write.into_iter().partition(|p| !links.contains(p) && !std::fs::symlink_metadata(self.top.join(p)).is_ok_and(|m| m.is_dir()));
+        let (write, blocked): (Vec<String>, Vec<String>) = changed.into_iter().partition(|p| !links.contains(p) && !std::fs::symlink_metadata(self.top.join(p)).is_ok_and(|m| m.is_dir()));
         restored.kept_as_they_are.extend(blocked);
         if !write.is_empty() {
             let index = Scratch::new()?;
@@ -478,21 +566,6 @@ impl Repo {
                         Err(_) => restored.kept_as_they_are.push(path),
                     }
                 }
-            }
-        }
-        for path in remove {
-            let target = self.top.join(&path);
-            match std::fs::symlink_metadata(&target) {
-                Ok(meta) if !meta.is_dir() => {
-                    if std::fs::remove_file(&target).is_ok() {
-                        restored.changed += 1;
-                        self.tidy(target.parent());
-                    } else {
-                        restored.kept_as_they_are.push(path);
-                    }
-                }
-                Ok(_) => restored.kept_as_they_are.push(path),
-                Err(_) => {}
             }
         }
         restored.kept_as_they_are.sort();
@@ -513,14 +586,35 @@ impl Repo {
     /// Makes a work tree at `folder`, on a new branch `branch` at the
     /// commit HEAD was at when tree `tree`, a checkpoint of `conversation`,
     /// was kept, with the files of that tree as its uncommitted changes:
-    /// the code as it was then.
-    pub fn branch_at(&self, conversation: &str, folder: &Path, branch: &str, head: &str, tree: &str) -> Result<(), String> {
+    /// the code as it was then. Only the scope's files are laid; the
+    /// conversation's folder there is answered.
+    pub fn branch_at(&self, conversation: &str, folder: &Path, branch: &str, head: &str, tree: &str) -> Result<PathBuf, String> {
         let record = self.record(conversation, tree).filter(|_| object_id(head) && self.has(tree)).ok_or("That checkpoint is no longer kept.")?;
         let folder_text = folder.to_str().ok_or("Use a folder whose name is UTF-8.")?;
         self.git(&["worktree", "add", "-q", "-b", branch, folder_text, head], &[], None)?;
-        let new = Repo::of(folder).ok_or("Git made no work tree there.")?;
+        let mut new = Repo::of(folder).ok_or("Git made no work tree there.")?;
+        new.scope = self.scope.clone();
         let now = new.snapshot()?;
-        new.lay(tree, &record, now).map(drop)
+        new.lay(tree, &record, now)?;
+        let inside = new.top.join(&self.scope);
+        std::fs::create_dir_all(&inside).map_err(|e| format!("The conversation's folder could not be made there ({e})."))?;
+        Ok(inside)
+    }
+}
+
+/// Lets go of the checkpoints of every conversation that was in `folder`
+/// or a folder inside it, in the repository whose work tree `main` is: a
+/// workspace deleted takes them along.
+pub fn forget_folder(main: &Path, folder: &str) {
+    let Ok(listed) = run(main, &["for-each-ref", "--format=%(refname)%00%(contents)%00", REFS], &[], None, SHORT) else { return };
+    let mut fields = listed.split(|&b| b == 0);
+    let inside = |f: &str| f == folder || f.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+    while let (Some(name), Some(message)) = (fields.next(), fields.next()) {
+        let name = String::from_utf8_lossy(name).trim().to_owned();
+        let message = String::from_utf8_lossy(message);
+        if name.starts_with(REFS) && message.lines().filter_map(|l| l.strip_prefix("folder ")).any(inside) {
+            let _ = run(main, &["update-ref", "-d", &name], &[], None, SHORT);
+        }
     }
 }
 
@@ -627,6 +721,14 @@ fn command(folder: &Path) -> Command {
         "gc.auto=0",
         "-c",
         "maintenance.auto=false",
+        // A file with mixed line ends is kept as it is, not refused.
+        "-c",
+        "core.safecrlf=false",
+        // What is kept is on the disk once Git says so.
+        "-c",
+        "core.fsync=objects,reference",
+        "-c",
+        if cfg!(target_os = "macos") { "core.fsyncMethod=batch" } else { "core.fsyncMethod=fsync" },
     ]);
     for (name, _) in std::env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"GIT_") {

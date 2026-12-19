@@ -125,6 +125,10 @@ pub struct Talk {
     marks: Vec<Mark>,
     /// The key of the message the brief of a conversation went with.
     carrying: Option<String>,
+    /// The files are being kept before a turn begins: a message that would
+    /// begin one is written as sending, and goes to the agent once they are.
+    pub gate: bool,
+    gated: Option<J>,
 }
 
 fn io(e: std::io::Error) -> String {
@@ -236,6 +240,8 @@ impl Talk {
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
             marks: Vec::new(),
             carrying: None,
+            gate: false,
+            gated: None,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -720,7 +726,7 @@ impl Talk {
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
         // A message waits while the last agent process is not proven gone.
-        if self.running.is_some() || self.held.is_some() || self.holds(driver) || driver.blocked() {
+        if !self.next_goes(driver) || self.gate {
             return;
         }
         if let Some(id) = self.queue().first().cloned() {
@@ -728,6 +734,20 @@ impl Talk {
             let at = self.new_at();
             item.set("at", at);
             self.dispatch(item, false, driver);
+        }
+    }
+
+    /// Whether a waiting message would go now: none goes, and nothing
+    /// holds the queue. The files are kept first.
+    pub fn next_goes(&self, driver: &dyn Driver) -> bool {
+        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds(driver) && !driver.blocked() && !self.queue().is_empty()
+    }
+
+    /// The files are kept: the message that waited for them goes.
+    pub fn open_gate(&mut self, driver: &mut dyn Driver) {
+        self.gate = false;
+        if let Some(item) = self.gated.take() {
+            self.deliver(item, false, driver);
         }
     }
 
@@ -744,6 +764,14 @@ impl Talk {
             self.put(item.with("state", "failed").with("why", "Could not keep it on disk."));
             return;
         }
+        if self.gate && !steer {
+            self.gated = Some(item);
+            return;
+        }
+        self.deliver(item, steer, driver);
+    }
+
+    fn deliver(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
         let id = item.str("id").unwrap_or_default().to_owned();
         let key = item.str("key").unwrap_or_default().to_owned();
         let text = item.str("text").unwrap_or_default().to_owned();
@@ -1167,7 +1195,7 @@ impl Talk {
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.gated.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             self.put(item);
         } else if driver.blocked() {
@@ -1809,6 +1837,28 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert!(t.state().get("held").is_none());
+    }
+
+    #[test]
+    fn a_message_that_waits_for_the_files_to_be_kept_goes_once_they_are_and_one_after_it_waits_its_turn() {
+        let mut t = talk("gate");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.gate = true;
+        let first = t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        let first = J::parse(&first).unwrap().str("id").unwrap().to_owned();
+        let second = t.request(&person(), &request(r#"{"key":"b","do":"send","text":"second"}"#), &mut d);
+        let second = J::parse(&second).unwrap().str("id").unwrap().to_owned();
+        assert!(d.sent.is_empty());
+        assert_eq!(t.item(&first).unwrap().str("state"), Some("sending"));
+        assert_eq!(t.item(&second).unwrap().str("state"), Some("waiting"));
+        t.next(&mut d);
+        assert!(d.sent.is_empty());
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first"]);
+        t.apply(Event::Ended("done"), &mut d);
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
     }
 
     #[test]

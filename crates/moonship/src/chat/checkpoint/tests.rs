@@ -221,3 +221,76 @@ fn a_folder_without_git_has_no_checkpoints() {
     assert_eq!(ref_name("9f86d081884c7d659a2feaa0c55ad015"), Some("refs/moonship/checkpoints/9f86d081884c7d659a2feaa0c55ad015".into()));
     assert_eq!(ref_name("../heads/main"), None);
 }
+
+#[test]
+fn a_conversation_in_one_folder_keeps_counts_and_takes_back_only_that_folders_files() {
+    let lab = Lab::new("scope");
+    lab.write("app/main.rs", "fn main() {}\n");
+    lab.write("lib/util.rs", "pub fn u() {}\n");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "two folders"]);
+    let repo = Repo::of(&lab.dir.join("app")).unwrap();
+    assert_eq!(repo.scope, "app/");
+    let before = repo.take("c1", "turn i1 began").unwrap();
+    lab.write("app/main.rs", "fn main() { go() }\n");
+    lab.write("app/new.rs", "new\n");
+    // Someone else's work in another folder of the same repository.
+    lab.write("lib/util.rs", "pub fn u() { 2 }\n");
+    lab.write("lib/other.rs", "theirs\n");
+    let after = repo.take("c1", "turn i1 ended").unwrap();
+    let turn = repo.turn("c1", &before.tree, before.head.as_deref(), &after.tree, after.head.as_deref(), 0).unwrap();
+    assert_eq!(turn.files, 2);
+    repo.restore("c1", &before.tree, "back").unwrap();
+    assert_eq!(lab.read("app/main.rs").as_deref(), Some("fn main() {}\n"));
+    assert_eq!(lab.read("app/new.rs"), None);
+    assert_eq!(lab.read("lib/util.rs").as_deref(), Some("pub fn u() { 2 }\n"));
+    assert_eq!(lab.read("lib/other.rs").as_deref(), Some("theirs\n"));
+}
+
+#[test]
+fn a_file_that_became_a_folder_of_its_name_goes_back_and_forth() {
+    let lab = Lab::new("swap");
+    lab.write("docs", "one file\n");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "docs as a file"]);
+    let repo = lab.repo();
+    let file = repo.take("c1", "turn i1 began").unwrap();
+    std::fs::remove_file(lab.dir.join("docs")).unwrap();
+    lab.write("docs/guide.md", "a folder now\n");
+    let folder = repo.take("c1", "turn i1 ended").unwrap();
+    let back = repo.restore("c1", &file.tree, "back").unwrap();
+    assert_eq!(lab.read("docs").as_deref(), Some("one file\n"), "{back:?}");
+    repo.restore("c1", &folder.tree, "undo").unwrap();
+    assert_eq!(lab.read("docs/guide.md").as_deref(), Some("a folder now\n"));
+}
+
+#[test]
+fn a_file_git_is_told_to_think_unchanged_and_a_repository_inside_without_a_commit_do_not_stop_a_checkpoint() {
+    let lab = Lab::new("flags");
+    lab.git(&["update-index", "--assume-unchanged", "README"]);
+    lab.write("README", "changed while Git looks away\n");
+    lab.write("vendor/thing/file.c", "int x;\n");
+    lab.git(&["-C", "vendor/thing", "init", "-q"]);
+    let repo = lab.repo();
+    let taken = repo.take("c1", "turn i1 began").unwrap();
+    assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:README", taken.tree)]), "changed while Git looks away");
+    lab.write("README", "the agent's\n");
+    repo.restore("c1", &taken.tree, "back").unwrap();
+    assert_eq!(lab.read("README").as_deref(), Some("changed while Git looks away\n"));
+    // The person's own mark stays.
+    assert!(lab.git(&["ls-files", "-v", "README"]).starts_with('h'));
+    assert_eq!(lab.read("vendor/thing/file.c").as_deref(), Some("int x;\n"));
+}
+
+#[test]
+fn a_deleted_workspace_takes_the_checkpoints_of_its_conversations_along_and_no_others() {
+    let lab = Lab::new("forget");
+    lab.write("ws/a.txt", "a\n");
+    lab.write("other/b.txt", "b\n");
+    Repo::of(&lab.dir.join("ws")).unwrap().take("in-ws", "turn i1 began").unwrap();
+    Repo::of(&lab.dir.join("other")).unwrap().take("elsewhere", "turn i1 began").unwrap();
+    forget_folder(&lab.dir, lab.dir.join("ws").to_str().unwrap());
+    let refs = lab.git(&["for-each-ref", "--format=%(refname)"]);
+    assert!(!refs.contains("in-ws"), "{refs}");
+    assert!(refs.contains("refs/moonship/checkpoints/elsewhere"), "{refs}");
+}
