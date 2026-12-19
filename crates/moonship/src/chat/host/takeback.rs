@@ -280,7 +280,7 @@ impl Host {
             (_, Err(why)) => Err(why),
             (Pending::Back(back, to), Ok(restored)) => {
                 let kept = restored.before.tree.clone();
-                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left };
+                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left, left_out: restored.left_out, unnamed: restored.unnamed };
                 match self.talk.go_back(back, Some(files), self.driver.as_mut()) {
                     Ok(answer) => Ok(answer),
                     Err(why) => {

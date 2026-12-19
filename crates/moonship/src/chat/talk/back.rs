@@ -39,6 +39,12 @@ pub struct Files {
     /// New files were too many or too large in all to keep: they stay as
     /// they are.
     pub new_left: bool,
+    /// Files a checkpoint left out (over 10 MB, unreadable, not a regular
+    /// file): they stay as they are.
+    pub left_out: Vec<String>,
+    /// Files the checkpoint of then did not hold, which may be some it left
+    /// out without naming them: they stay as they are.
+    pub unnamed: Vec<String>,
 }
 
 /// What a note says where new files were left out of a checkpoint.
@@ -172,6 +178,14 @@ impl Talk {
         }
         if files.as_ref().is_some_and(|f| f.new_left) {
             text.push_str(&format!(" New files were not taken back: {NEW_LEFT}."));
+        }
+        if let Some(files) = files.as_ref().filter(|f| !f.left_out.is_empty()) {
+            let one = files.left_out.len() == 1;
+            text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", files.left_out.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&files.left_out)));
+        }
+        if let Some(files) = files.as_ref().filter(|f| !f.unnamed.is_empty()) {
+            let one = files.unnamed.len() == 1;
+            text.push_str(&format!(" {} the checkpoint did not hold {} as {}, as it left out more files than it could name: {}.", capital(&count(files.unnamed.len(), "file")), if one { "stays" } else { "stay" }, if one { "it is" } else { "they are" }, list(&files.unnamed)));
         }
         if let Some(files) = files.as_ref().filter(|f| !f.failed.is_empty()) {
             let one = files.failed.len() == 1;

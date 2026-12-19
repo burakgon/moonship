@@ -60,6 +60,13 @@ impl Drop for Lab {
     }
 }
 
+/// The tests' folder for temporary files: their own, in the temporary
+/// folder, never the runtime folder of the computer's Moonship. Empty once
+/// they end (the Linux lab's temporary folder goes with its run).
+pub(crate) fn scratch_dir() -> PathBuf {
+    std::env::temp_dir().join("ms-checkpoint-scratch")
+}
+
 #[test]
 fn a_checkpoint_touches_nothing_of_the_persons_git_and_keeps_no_ignored_file() {
     let lab = Lab::new("untouched");
@@ -118,15 +125,18 @@ fn a_checkpoint_holds_each_file_as_it_is_in_a_merge_and_names_one_it_cannot_read
     let taken = lab.repo().take("c28", "turn i1 began").unwrap();
     assert_eq!(lab.git(&["status", "--porcelain=v1"]), status);
     let files = lab.git(&["ls-tree", "-r", "--name-only", &taken.tree]);
-    assert_eq!(files.lines().collect::<Vec<_>>(), [".gitignore", "README", "both.txt", "planned.txt", "secret.txt"]);
     let blob = |path: &str| lab.git(&["cat-file", "-p", &format!("{}:{path}", taken.tree)]);
     assert_eq!(blob("both.txt"), conflicted.trim_end());
     assert_eq!(blob("README"), "orbit");
     assert_eq!(blob("planned.txt"), "");
-    // One that cannot be read is kept as the index has it, and named.
+    // One that cannot be read is left out of the tree, never as the index
+    // has it, and named.
     if unreadable {
-        assert_eq!(blob("secret.txt"), "kept");
+        assert_eq!(files.lines().collect::<Vec<_>>(), [".gitignore", "README", "both.txt", "planned.txt"]);
         assert_eq!(taken.left, ["secret.txt"]);
+    } else {
+        assert_eq!(files.lines().collect::<Vec<_>>(), [".gitignore", "README", "both.txt", "planned.txt", "secret.txt"]);
+        assert_eq!(blob("secret.txt"), "changed");
     }
 }
 
@@ -183,7 +193,7 @@ fn a_file_neither_checkpoint_holds_is_never_removed_nor_written_over() {
     assert!(back.kept_as_they_are.contains(&"notes.md".to_owned()), "{back:?}");
     let restored = repo.restore("c3", &then.tree, "back to i1").unwrap();
     assert_eq!(lab.read("data.csv").as_deref(), Some("small now\n"));
-    assert!(restored.kept_as_they_are.contains(&"data.csv".to_owned()), "{restored:?}");
+    assert_eq!(restored.left_out, ["data.csv"], "{restored:?}");
 }
 
 #[test]
@@ -319,8 +329,8 @@ fn a_file_that_became_a_folder_of_its_name_goes_back_and_forth() {
     let folder = repo.take("c1", "turn i1 ended").unwrap();
     let back = repo.restore("c1", &file.tree, "back").unwrap();
     assert_eq!(lab.read("docs").as_deref(), Some("one file\n"), "{back:?}");
-    repo.restore("c1", &folder.tree, "undo").unwrap();
-    assert_eq!(lab.read("docs/guide.md").as_deref(), Some("a folder now\n"));
+    let undo = repo.restore("c1", &folder.tree, "undo").unwrap();
+    assert_eq!(lab.read("docs/guide.md").as_deref(), Some("a folder now\n"), "{undo:?} {:?}", repo.record("c1", &folder.tree));
 }
 
 #[test]
@@ -543,6 +553,186 @@ fn a_file_changed_behind_what_was_read_of_it_before_is_read_again() {
     assert_eq!(third.tree, second.tree);
 }
 
+/// A filter that writes `ran` beside the lab each time it runs, and leaves
+/// bytes in capitals.
+fn loud(lab: &Lab) -> PathBuf {
+    let ran = lab.dir.with_extension("ran");
+    let mark = |what: &str| format!("echo {what} >> '{}'; tr a-z A-Z", ran.display());
+    lab.git(&["config", "filter.loud.clean", &mark("clean")]);
+    lab.git(&["config", "filter.loud.smudge", &mark("smudge")]);
+    ran
+}
+
+#[test]
+fn a_checkpoint_never_runs_a_filter_through_git_reading_a_file_again() {
+    let lab = Lab::new("racy");
+    let ran = loud(&lab);
+    lab.write(".gitattributes", "*.txt filter=loud\n");
+    lab.write("notes.txt", "LOWER\n");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "loud"]);
+    // A file the filter leaves as it is, dated an hour ahead: Git takes it
+    // for one that may have changed since it wrote the index, whenever it
+    // writes an index, and reads it again through the filter.
+    lab.write("UP.txt", "ABC\n");
+    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(lab.dir.join("UP.txt")).unwrap().set_modified(ahead).unwrap();
+    lab.git(&["add", "UP.txt"]);
+    lab.write("notes.txt", "CHANGED\n");
+    let _ = std::fs::remove_file(&ran);
+    let taken = lab.repo().take("c42", "turn i1 began").unwrap();
+    assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:UP.txt", taken.tree)]), "ABC");
+    assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:notes.txt", taken.tree)]), "CHANGED");
+    assert!(!ran.exists(), "{}", std::fs::read_to_string(&ran).unwrap_or_default());
+}
+
+#[test]
+fn a_blob_a_filter_made_is_not_taken_for_a_file_whose_attribute_went_since() {
+    let lab = Lab::new("attribute");
+    let ran = loud(&lab);
+    // Added through a filter that keeps the size; then the attribute goes,
+    // and the file stays as it was, as Git last read it.
+    lab.write(".gitattributes", "*.txt filter=loud\n");
+    lab.write("a.txt", "hello\n");
+    a_minute_ago(&lab, "a.txt");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "loud"]);
+    assert_eq!(lab.git(&["cat-file", "-p", "HEAD:a.txt"]), "HELLO");
+    lab.write(".gitattributes", "");
+    a_minute_ago(&lab, ".gitattributes");
+    lab.git(&["commit", "-q", "-am", "no filter"]);
+    let _ = std::fs::remove_file(&ran);
+    let taken = lab.repo().take("c43", "turn i1 began").unwrap();
+    assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:a.txt", taken.tree)]), "hello");
+    assert!(!ran.exists());
+}
+
+#[test]
+fn files_left_out_are_never_taken_back_however_many_and_whatever_their_names() {
+    let lab = Lab::new("left");
+    let mut repo = lab.repo();
+    // "Large" here is over 64 bytes, as over 10 MB is in use.
+    repo.file_most = 64;
+    let names: Vec<String> = (0..501).map(|n| format!("big/f{n}.bin")).chain(["odd\nname.bin".to_owned()]).collect();
+    let fill = |what: &str| {
+        for name in &names {
+            std::fs::create_dir_all(lab.dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(lab.dir.join(name), what.repeat(50)).unwrap();
+        }
+    };
+    fill("v0");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "large"]);
+    // At the checkpoint each differs from what the index holds.
+    fill("v1");
+    let then = repo.take("c44", "turn i1 began").unwrap();
+    assert_eq!(then.left.len(), 502);
+    assert!(!lab.git(&["ls-tree", "-r", "--name-only", &then.tree]).contains("f0.bin"));
+    // Then each changes again and is committed, so that the index holds
+    // other bytes; and the turn makes a file of its own.
+    fill("v2");
+    lab.git(&["commit", "-q", "-am", "committed"]);
+    lab.write("by-the-turn.txt", "new\n");
+    let back = repo.restore("c44", &then.tree, "back to i1").unwrap();
+    for name in &names {
+        assert_eq!(std::fs::read_to_string(lab.dir.join(name)).unwrap(), "v2".repeat(50), "{name:?}");
+    }
+    assert!(!lab.dir.join("by-the-turn.txt").exists());
+    assert_eq!(back.left_out.len(), 502);
+    assert!(back.left_out.contains(&"odd\nname.bin".to_owned()) && back.unnamed.is_empty());
+}
+
+#[test]
+fn files_left_out_past_what_a_checkpoint_can_name_keep_every_file_it_did_not_hold() {
+    let lab = Lab::new("unnamed");
+    let mut repo = lab.repo();
+    repo.file_most = 64;
+    repo.names_most = 100;
+    let names: Vec<String> = (0..101).map(|n| format!("big/f{n}.bin")).collect();
+    for name in &names {
+        lab.write(name, &"v0".repeat(50));
+    }
+    let then = repo.take("c45", "turn i1 began").unwrap();
+    assert_eq!(then.left.len(), 101);
+    // Now each is small, and a file of the turn's own is there too: none of
+    // them can be told from one the checkpoint left out without a name.
+    for name in &names {
+        lab.write(name, "small\n");
+    }
+    lab.write("by-the-turn.txt", "new\n");
+    let back = repo.restore("c45", &then.tree, "back to i1").unwrap();
+    for name in &names {
+        assert_eq!(lab.read(name).as_deref(), Some("small\n"));
+    }
+    assert_eq!(lab.read("by-the-turn.txt").as_deref(), Some("new\n"));
+    assert_eq!(back.unnamed.len(), 102);
+    assert_eq!(back.changed, 0);
+}
+
+#[test]
+fn a_pipe_or_a_socket_in_the_files_is_never_read_and_is_named() {
+    let lab = Lab::new("pipe");
+    lab.write("data.txt", "data\n");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "data"]);
+    std::fs::remove_file(lab.dir.join("data.txt")).unwrap();
+    for path in ["data.txt", "new.pipe"] {
+        assert!(std::process::Command::new("mkfifo").arg(lab.dir.join(path)).status().unwrap().success());
+    }
+    let taken = lab.repo().take("c46", "turn i1 began").unwrap();
+    assert!(taken.left.contains(&"data.txt".to_owned()), "{:?}", taken.left);
+    let files = lab.git(&["ls-tree", "-r", "--name-only", &taken.tree]);
+    assert!(!files.contains("data.txt") && !files.contains("new.pipe"), "{files}");
+}
+
+#[test]
+fn a_going_back_makes_no_file_outside_a_sparse_checkout() {
+    let lab = Lab::new("sparse");
+    lab.write("docs/x.md", "docs\n");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "docs"]);
+    lab.git(&["sparse-checkout", "set", "src"]);
+    assert!(!lab.dir.join("docs").exists());
+    lab.write("src/notes.txt", "mine\n");
+    lab.write("src/new/plan.txt", "mine too\n");
+    let repo = lab.repo();
+    let then = repo.take("c47", "turn i1 began").unwrap();
+    // The index loses the path outside, and the turn takes away files of
+    // the person's inside, one with its folder.
+    lab.git(&["rm", "-q", "--cached", "--sparse", "docs/x.md"]);
+    std::fs::remove_file(lab.dir.join("src/notes.txt")).unwrap();
+    std::fs::remove_dir_all(lab.dir.join("src/new")).unwrap();
+    let back = repo.restore("c47", &then.tree, "back to i1").unwrap();
+    assert!(!lab.dir.join("docs").exists());
+    assert!(back.kept_as_they_are.contains(&"docs/x.md".to_owned()), "{back:?}");
+    assert_eq!(lab.read("src/notes.txt").as_deref(), Some("mine\n"));
+    assert_eq!(lab.read("src/new/plan.txt").as_deref(), Some("mine too\n"));
+}
+
+#[test]
+fn what_a_chat_that_ended_part_way_left_goes_and_nothing_else() {
+    let lab = Lab::new("sweep");
+    let dir = lab.base.join("scratch");
+    std::fs::create_dir_all(dir.join("moonship-read-00000000000000aa")).unwrap();
+    std::fs::write(dir.join("moonship-read-00000000000000aa/0"), "a copy").unwrap();
+    let outside = lab.base.join("outside.txt");
+    std::fs::write(&outside, "not Moonship's").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("moonship-told-00000000000000bb")).unwrap();
+    for name in ["moonship-index-00000000000000cc", "moonship-index-00000000000000cc.lock", "moonship-given-00000000000000dd", "moonship-index-short", "notes-00000000000000ee"] {
+        std::fs::write(dir.join(name), "x").unwrap();
+    }
+    // A copy of an index in use is dated 1970: never taken for an old one.
+    std::fs::File::options().write(true).open(dir.join("moonship-index-00000000000000cc")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    sweep_in(&dir, std::time::Duration::from_secs(60 * 60));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 7);
+    // Once old, those of its names go, a link without what it points to.
+    sweep_in(&dir, std::time::Duration::ZERO);
+    let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["moonship-index-short", "notes-00000000000000ee"]);
+    assert!(outside.exists());
+}
+
 /// One checkpoint of a made-up repository of 100 000 small files, timed: the
 /// first, then one after a change. Run by name, on Linux.
 #[test]
@@ -568,4 +758,18 @@ fn time_a_checkpoint_of_a_hundred_thousand_files() {
     let second_took = start.elapsed();
     assert_ne!(first.tree, second.tree);
     eprintln!("TIMING 100000 files: first {first_took:?}, after one change {second_took:?}");
+    // With a filter set up, as installing Git LFS does for every repository:
+    // no blob is taken from the index, and the first checkpoint of a chat's
+    // program reads every file.
+    lab.git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+    let repo = lab.repo();
+    let start = std::time::Instant::now();
+    let first = repo.take("c40", "third").unwrap();
+    let first_took = start.elapsed();
+    lab.write("d050/f50001.txt", "changed\n");
+    let start = std::time::Instant::now();
+    let second = repo.take("c40", "fourth").unwrap();
+    let second_took = start.elapsed();
+    assert_ne!(first.tree, second.tree);
+    eprintln!("TIMING 100000 files with a filter set up: first {first_took:?}, after one change {second_took:?}");
 }

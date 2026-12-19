@@ -82,6 +82,8 @@ impl Turns {
         let found = off.clone();
         let (conversation, folder) = (conversation.to_owned(), std::path::PathBuf::from(folder));
         let _ = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
+            // What a program of before that ended part way left.
+            super::checkpoint::sweep_scratch();
             let mut repo = Repo::of(&folder).filter(|repo| match repo.keeps(home.as_deref()) {
                 Ok(()) => true,
                 Err(why) => {

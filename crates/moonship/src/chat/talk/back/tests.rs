@@ -130,3 +130,18 @@ fn a_turns_checkpoint_stays_on_its_item_when_its_agent_tells_it_again() {
     assert_eq!((turn.num("files"), turn.num("add"), turn.num("ms")), (Some(2.0), Some(5.0), Some(41.0)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
+    let (mut talk, dir) = lab("left");
+    let mut driver = Back::default();
+    let back = talk.back_to("u3", &driver).unwrap();
+    let left_out: Vec<String> = (0..502).map(|n| format!("big/f{n}.bin")).collect();
+    let files = Files { before: "ee".into(), to: "cc".into(), stayed: Vec::new(), failed: Vec::new(), new_left: false, left_out, unnamed: vec!["by-the-turn.txt".into()] };
+    talk.go_back(back, Some(files), &mut driver).unwrap();
+    let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
+    let text = talk.item(&note).unwrap().str("text").unwrap().to_owned();
+    assert!(text.contains(" 502 files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: big/f0.bin, big/f1.bin, big/f2.bin and 499 more."), "{text}");
+    assert!(text.contains(" 1 file the checkpoint did not hold stays as it is, as it left out more files than it could name: by-the-turn.txt."), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
