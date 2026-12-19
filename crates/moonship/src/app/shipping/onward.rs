@@ -116,6 +116,14 @@ pub struct Branches {
     pub changed: usize,
     pub local: Vec<String>,
     pub remote: Vec<String>,
+    /// Branches checked out in another folder, each with that folder.
+    pub held: Vec<(String, String)>,
+}
+
+/// Settles one file of a paused operation: `ours`, `theirs`, `keep` or
+/// `delete`.
+pub fn resolve(connection: &Connection, id: &str, how: &str, path: &str) -> Done {
+    confirmed(connection, id, "resolve", &[how, path])
 }
 
 pub fn branches(connection: &Connection, id: &str) -> Done {
@@ -126,7 +134,11 @@ pub fn branches(connection: &Connection, id: &str) -> Done {
     let parsed = read(&body).and_then(|root| {
         let list = |key: &str| array(&root, key)?.iter().map(|name| Some(name.as_str()?.to_owned())).collect::<Option<Vec<_>>>();
         let changed = root.get("changed").and_then(|value| body.get(value.start..value.end)?.parse().ok())?;
-        Some(Branches { current: text(&root, "current")?, changed, local: list("local")?, remote: list("remote")? })
+        let held = match root.get("held").map(|held| &held.kind) {
+            Some(crate::json::Kind::Object(members)) => members.iter().filter_map(|member| Some((member.name.clone(), member.value.as_str()?.to_owned()))).collect(),
+            _ => Vec::new(),
+        };
+        Some(Branches { current: text(&root, "current")?, changed, local: list("local")?, remote: list("remote")?, held })
     });
     parsed.map_or_else(|| Done::Failed(UPDATE.into()), Done::Branches)
 }

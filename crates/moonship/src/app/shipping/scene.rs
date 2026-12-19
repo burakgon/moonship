@@ -47,6 +47,8 @@ pub enum Action {
     /// One side of a file in conflict, by its row: the branch's own, or what
     /// comes in.
     Side(usize, bool),
+    /// Brings back what a switch of branch kept.
+    Restore,
 }
 
 /// Sizes, in points, as the design has them.
@@ -558,6 +560,8 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
     }
     if let Some(undo) = &work.undo {
         y = undone(d, area, y, undo);
+    } else if let Some((_, to)) = state.kept.as_ref().filter(|_| state.paused.is_none() && state.onward) {
+        y = restorable(d, area, y, &state.branch, to);
     }
     if trouble.is_none() && work.unread.is_none() && !why.is_empty() {
         let top = y;
@@ -583,23 +587,39 @@ fn hand(d: &mut Draft<'_>, area: Rect, y: i32, label: &str) -> i32 {
 
 /// What a discard kept: how many files, where, and the way back.
 fn undone(d: &mut Draft<'_>, area: Rect, y: i32, undo: &super::Undo) -> i32 {
-    let c = d.theme.chrome;
     let said = format!("Discarded {}.", files(undo.count));
+    let kept = format!("Kept in Git’s stash as “{}”.", visible(&undo.label));
+    offer(d, area, y, (&said, "discarded"), (Action::Undo, "Undo", "undo"), &kept)
+}
+
+/// What was kept in Git's stash when the person switched away from this
+/// branch, as GitHub Desktop shows its stashed changes on coming back.
+fn restorable(d: &mut Draft<'_>, area: Rect, y: i32, branch: &str, to: &str) -> i32 {
+    let said = format!("Changes were kept when you switched to {}.", visible(to));
+    let kept = format!("They are in Git’s stash as “Kept on {} when switching to {}”.", visible(branch), visible(to));
+    offer(d, area, y, (&said, "kept-changes"), (Action::Restore, "Restore", "restore"), &kept)
+}
+
+/// A line that says what happened, a link to take it back, and where it is
+/// kept meanwhile.
+fn offer(d: &mut Draft<'_>, area: Rect, y: i32, (said, name): (&str, &str), (action, link_words, link_name): (Action, &str, &str), kept: &str) -> i32 {
+    let c = d.theme.chrome;
     let row = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width: area.width - d.px(24.), height: d.px(LINE) };
-    let width = d.wide(Style::Note, &said);
-    d.p.text(Rect { width, ..row }, &said, Style::Note, Align::Start, c.label);
-    let link = Rect { x: row.x + width + d.px(6.), width: d.wide(Style::Note, "Undo") + d.px(4.), y: row.y - d.px(4.), height: row.height + d.px(8.) };
-    if d.over(Action::Undo) {
+    let link_width = d.wide(Style::Note, link_words) + d.px(4.);
+    let said_shown = cut(Style::Note, said, f64::from(row.width - link_width - d.px(6.)).max(20.) / d.p.scale).into_owned();
+    let width = d.wide(Style::Note, &said_shown);
+    d.p.text(Rect { width, ..row }, &said_shown, Style::Note, Align::Start, c.label);
+    let link = Rect { x: row.x + width + d.px(6.), width: link_width, y: row.y - d.px(4.), height: row.height + d.px(8.) };
+    if d.over(action) {
         d.p.fill(link, 5., c.hover);
     }
-    d.p.text(Rect { x: link.x + d.px(2.), y: row.y, height: row.height, ..link }, "Undo", Style::Note, Align::Start, c.status[1]);
-    d.say(format_args!("ship discarded"), row, &said);
-    d.say(format_args!("ship undo"), link, "Undo");
-    d.hit(Action::Undo, link);
-    let kept = format!("Kept in Git’s stash as “{}”.", visible(&undo.label));
+    d.p.text(Rect { x: link.x + d.px(2.), y: row.y, height: row.height, ..link }, link_words, Style::Note, Align::Start, c.status[1]);
+    d.say(format_args!("ship {name}"), row, said);
+    d.say(format_args!("ship {link_name}"), link, link_words);
+    d.hit(action, link);
     let top = row.y + row.height;
-    let end = d.sentence(area, top - d.px(8.) + d.px(2.), &kept, c.tertiary);
-    d.say(format_args!("ship kept"), Rect { y: top, height: end - top, ..area }, &kept);
+    let end = d.sentence(area, top - d.px(8.) + d.px(2.), kept, c.tertiary);
+    d.say(format_args!("ship kept"), Rect { y: top, height: end - top, ..area }, kept);
     end
 }
 
@@ -881,14 +901,22 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
     if file.status == 'U' && let Some(paused) = &state.paused && work.form.is_none() {
         let mut right = row.x + row.width - d.px(SIDE);
         let mut said = Vec::new();
+        let kind = paused.kind(&file.path);
         for (name, theirs) in sides(state, paused).into_iter().rev() {
             let name = cut(Style::Note, &name, 72.).into_owned();
+            // A side that deleted the file has no text to show: it says so.
+            let has = kind.has(theirs);
+            let name = if has { name } else { format!("{name} deleted") };
             let width = d.wide(Style::Note, &name) + d.px(12.);
             let chip = Rect { x: right - width, y: row.y + (row.height - d.px(20.)) / 2, width, height: d.px(20.) };
             let action = Action::Side(at, theirs);
-            d.p.fill(chip, 6., tint(c.label, if d.over(action) { 0x22 } else { 0x10 }));
-            d.p.text(chip, &name, Style::Note, Align::Center, c.secondary);
-            chips.push((action, chip));
+            if has {
+                d.p.fill(chip, 6., tint(c.label, if d.over(action) { 0x22 } else { 0x10 }));
+                d.p.text(chip, &name, Style::Note, Align::Center, c.secondary);
+                chips.push((action, chip));
+            } else {
+                d.p.text(chip, &name, Style::Note, Align::Center, c.tertiary);
+            }
             d.say(format_args!("ship-side {at} {}", if theirs { "theirs" } else { "ours" }), chip, &name);
             said.push(name);
             right = chip.x - d.px(4.);
@@ -962,6 +990,7 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
         }
         Action::Hand => "The agent of this workspace gets it as a message: you send it".into(),
         Action::Undo => "Bring the discarded files back from Git’s stash".into(),
+        Action::Restore => "Bring back the changes kept when you switched branches".into(),
         _ => return None,
     })
 }

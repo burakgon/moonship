@@ -182,6 +182,11 @@ impl Viewer {
         self.shipped_press(view, pressed);
     }
 
+    pub(super) fn settle_conflict(&mut self, view: View, path: String, how: &'static str) {
+        let pressed = self.shipping.settle(view, path, how);
+        self.shipped_press(view, pressed);
+    }
+
     /// The list of what a diff can be of, under the chip that names it.
     pub(super) fn sources_menu(&mut self, view: View, under: Rect) {
         let shown = self.shown_change();

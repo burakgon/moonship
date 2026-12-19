@@ -68,6 +68,8 @@ pub(super) enum Offer {
     Source(Option<changes::Shown>, String),
     /// These files are discarded, once the person says so.
     Discard(Vec<String>),
+    /// One file of a conflict settled one way.
+    Settle(String, &'static str),
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
@@ -282,6 +284,13 @@ impl Viewer {
         }
         menu.rule();
         menu.add("Copy Path", Offer::CopyPath(path.clone()));
+        let settles = self.shipping.resolutions(&path);
+        if !settles.is_empty() {
+            menu.rule();
+            for (title, how) in settles {
+                menu.add(title, Offer::Settle(path.clone(), how));
+            }
+        }
         if let Some((title, files)) = self.shipping.discards(&path) {
             menu.rule();
             menu.add(title, Offer::Discard(files));
@@ -682,6 +691,7 @@ impl Viewer {
             Offer::CopyPath(path) => self.copy_changed_path(view, &path),
             Offer::Source(shown, name) => self.open_change_source(view, shown, &name),
             Offer::Discard(files) => self.discard_changes(view, files),
+            Offer::Settle(path, how) => self.settle_conflict(view, path, how),
             Offer::Preview(preview, how) => {
                 if how != previews::Open::Stop {
                     self.put_search_away(view);

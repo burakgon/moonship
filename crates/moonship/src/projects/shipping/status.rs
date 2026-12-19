@@ -162,14 +162,24 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
             r#"{{"version":1,"workspace":{},"git":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
             r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
             r#""pr":{},"next":"{}","reason":{},"changes":[{}],"commits":{},"#,
-            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{}}}"#,
+            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{}}}"#,
         ),
         quoted(id), git, quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.changes.files.len(),
         p.changes.added, p.changes.removed, p.changes.complete, p.ahead, p.published, quoted(remote), quoted(target),
         quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason), rows(&p.changes),
         own.as_ref().map_or_else(|| "null".into(), commits),
         p.behind_count, p.base_new, quoted(&p.base_from), p.rewritten, held(&paused), step, quoted(&why),
+        kept(folder, git, &p.branch),
     ))
+}
+
+/// What was kept in Git's stash when the person last switched away from
+/// this branch, while it is there: `{"stash":OID,"to":BRANCH}`, or null.
+fn kept(folder: &str, git: bool, branch: &str) -> String {
+    match ship::kept(folder, branch).filter(|_| git && !branch.is_empty()) {
+        Some((stash, to)) => format!(r#"{{"stash":"{stash}","to":{}}}"#, quoted(&to)),
+        None => "null".into(),
+    }
 }
 
 /// A paused operation, or null.
@@ -178,8 +188,9 @@ fn held(paused: &ship::Paused) -> String {
     let list = |paths: &[String]| paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",");
     let (at, of) = paused.step.unwrap_or_default();
     format!(
-        r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}]}}"#,
+        r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}],"kinds":[{}]}}"#,
         operation.word(), quoted(&paused.onto), quoted(&paused.branch), list(&paused.conflicts), list(&paused.unresolved),
+        paused.kinds.iter().map(|kind| format!("\"{}\"", kind.word())).collect::<Vec<_>>().join(","),
     )
 }
 

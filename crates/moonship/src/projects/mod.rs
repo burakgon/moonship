@@ -28,7 +28,7 @@ const REPLY_LIMIT: usize = 8 << 20;
 /// The verbs of 0.29 that go to the worker of a workspace's changes, as
 /// ship, commit, push and pr do.
 fn shipping_verb(verb: &str) -> bool {
-    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch")
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve")
 }
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
@@ -88,9 +88,14 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   continue ID [KEY]                     go on with a paused merge, rebase,
                                         cherry-pick or revert
   abort ID [KEY]                        go back to before it began
+  resolve ID [KEY ours|theirs|keep|delete PATH]
+                                        settle one file of a paused operation:
+                                        one side's text, the file as it is now,
+                                        or no file
   discard ID [KEY [-- PATH...]]         keep the changes in Git's stash and put
                                         the files back as the last commit has them
-  restore ID STASH                      bring back what a discard kept
+  restore ID STASH                      bring back what a discard or a switch
+                                        of branch kept
   amend ID [KEY MESSAGE [-- [PATH...]]] amend the last commit: what is staged,
                                         these files, or with -- alone the message
   refused ID                            what a hook said when it refused a commit
@@ -313,13 +318,13 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         }.into());
     }
     let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _])
-        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch", _]);
+        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         // Git can merge, rebase or switch a large tree, and run hooks.
-        (true, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore", _, _, ..]) => 200,
-        (true, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused", _]) => 75,
+        (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve", _, _, ..]) => 200,
+        (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
         _ => 10,

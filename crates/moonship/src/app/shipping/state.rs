@@ -25,6 +25,8 @@ pub enum Step {
     Abort,
     Discard,
     Switch,
+    /// Look at the branch's remote now, as GitHub Desktop's Fetch origin.
+    Fetch,
 }
 
 /// What Git paused in the middle of.
@@ -60,6 +62,58 @@ pub struct Paused {
     pub conflicts: Vec<String>,
     /// Those of them that still have Git's markers in them.
     pub unresolved: Vec<String>,
+    /// Of each file in conflict, in the order of `conflicts`, what the two
+    /// sides did to it. An older computer tells none: then both changed it.
+    pub kinds: Vec<Conflict>,
+}
+
+/// What the two sides of a conflict did to a file, by Git's sides: ours is
+/// what is checked out, theirs what comes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conflict {
+    BothChanged,
+    BothAdded,
+    BothDeleted,
+    AddedByUs,
+    AddedByThem,
+    DeletedByUs,
+    DeletedByThem,
+}
+
+impl Conflict {
+    fn read(word: &str) -> Self {
+        match word {
+            "both-added" => Self::BothAdded,
+            "both-deleted" => Self::BothDeleted,
+            "added-by-us" => Self::AddedByUs,
+            "added-by-them" => Self::AddedByThem,
+            "deleted-by-us" => Self::DeletedByUs,
+            "deleted-by-them" => Self::DeletedByThem,
+            _ => Self::BothChanged,
+        }
+    }
+
+    /// Whether a side has a text of the file: Git's ours, or theirs.
+    pub fn has(self, theirs: bool) -> bool {
+        match self {
+            Self::BothChanged | Self::BothAdded => true,
+            Self::BothDeleted => false,
+            Self::AddedByUs | Self::DeletedByThem => !theirs,
+            Self::AddedByThem | Self::DeletedByUs => theirs,
+        }
+    }
+
+    /// Whether one side deleted the file.
+    pub fn deleted(self) -> bool {
+        matches!(self, Self::BothDeleted | Self::DeletedByUs | Self::DeletedByThem)
+    }
+}
+
+impl Paused {
+    /// What the sides did to a file in conflict.
+    pub fn kind(&self, path: &str) -> Conflict {
+        self.conflicts.iter().position(|file| file == path).and_then(|at| self.kinds.get(at)).copied().unwrap_or(Conflict::BothChanged)
+    }
 }
 
 impl Paused {
@@ -79,6 +133,7 @@ impl Paused {
             of: count(body, value, "of").unwrap_or(0),
             conflicts: list("conflicts")?,
             unresolved: list("unresolved")?,
+            kinds: array(value, "kinds").map(|kinds| kinds.iter().map(|kind| Conflict::read(kind.as_str().unwrap_or_default())).collect()).unwrap_or_default(),
         })
     }
 
@@ -214,6 +269,9 @@ pub struct State {
     pub base_from: String,
     pub paused: Option<Paused>,
     pub why: String,
+    /// What Git's stash kept when the person last switched away from this
+    /// branch: the entry, and the branch they went to.
+    pub kept: Option<(String, String)>,
     /// It told the steps of 0.29: it knows their requests too.
     pub onward: bool,
 }
@@ -321,6 +379,7 @@ impl State {
             base_from: text(&root, "baseFrom").unwrap_or_default(),
             paused,
             why: text(&root, "why").unwrap_or_default(),
+            kept: root.get("kept").and_then(|kept| Some((text(kept, "stash")?, text(kept, "to")?))).filter(|(stash, _): &(String, String)| stash.len() >= 40 && stash.bytes().all(|b| b.is_ascii_hexdigit())),
             onward: onward.is_some(),
         })
     }
@@ -330,7 +389,7 @@ impl State {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
             next: None, reason: String::new(), commits: None, behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
-            why: String::new(), onward: false,
+            why: String::new(), kept: None, onward: false,
         }
     }
 
@@ -449,6 +508,7 @@ impl State {
             Step::Abort => format!("Abort {}…", self.paused.as_ref().map_or("", |paused| paused.operation.word())),
             Step::Discard => "Discard all changes…".into(),
             Step::Switch => "Switch branch…".into(),
+            Step::Fetch => format!("Fetch from {}", visible(&self.remote)),
         }
     }
 

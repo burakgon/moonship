@@ -10,6 +10,7 @@ const TAKEN: &str = "A branch of that name is here already. Choose it in the lis
 const DIFFERS: &str = "Some changed files differ on that branch. Keep them here first, then switch.";
 const KEEP_FAILED: &str = "Git did not keep the changes, so the branch stays as it was.";
 const FAILED: &str = "Git did not switch. Look at the folder in Terminal.";
+const HELD: &str = "That branch is checked out in another folder. Open the workspace of that folder instead.";
 /// How many of each kind are listed.
 const MOST: usize = 300;
 
@@ -20,6 +21,9 @@ pub(crate) struct Branches {
     pub current: String,
     pub local: Vec<String>,
     pub remote: Vec<String>,
+    /// Branches of this clone checked out in another folder, which Git
+    /// lets no second folder have: each with that folder.
+    pub held: Vec<(String, String)>,
     /// How many files are changed and not committed.
     pub changed: usize,
     state: State,
@@ -48,27 +52,40 @@ pub(crate) fn branches(root: &str) -> Result<Branches> {
     if !own(root) {
         return Err(OWN_FOLDER);
     }
+    if let Some(operation) = super::paused(root).operation {
+        return Err(match operation {
+            super::paused::Operation::Merge => "Finish or abort the merge before switching branches.",
+            super::paused::Operation::Rebase => "Finish or abort the rebase before switching branches.",
+            super::paused::Operation::CherryPick => "Finish or abort the cherry-pick before switching branches.",
+            super::paused::Operation::Revert => "Finish or abort the revert before switching branches.",
+        });
+    }
     let checkout = checkout(root, &["post-checkout", "reference-transaction"])?;
-    let listed = read(root, &["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes"])?;
-    let (mut local, mut remote) = (Vec::new(), Vec::new());
+    let listed = read(root, &["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(symref)%00%(worktreepath)", "refs/heads", "refs/remotes"])?;
+    let (mut local, mut remote, mut held) = (Vec::new(), Vec::new(), Vec::new());
     for line in listed.lines() {
-        let Some((name, symref)) = line.split_once('\0') else { continue };
+        let mut parts = line.split('\0');
+        let (Some(name), Some(symref), elsewhere) = (parts.next(), parts.next(), parts.next().unwrap_or_default()) else { continue };
         if !symref.is_empty() {
             continue;
         }
         if let Some(branch) = name.strip_prefix("refs/heads/").filter(|branch| safe(branch) && *branch != checkout.branch) {
-            local.push(branch.to_owned());
+            if elsewhere.is_empty() {
+                local.push(branch.to_owned());
+            } else if held.len() < MOST {
+                held.push((branch.to_owned(), elsewhere.to_owned()));
+            }
         } else if let Some(branch) = name.strip_prefix("refs/remotes/").filter(|branch| safe(branch) && branch.contains('/')) {
             remote.push(branch.to_owned());
         }
     }
     let short = |name: &String| name.split_once('/').map_or_else(String::new, |(_, rest)| rest.to_owned());
-    remote.retain(|name| short(name) != checkout.branch && !local.contains(&short(name)));
+    remote.retain(|name| short(name) != checkout.branch && !local.contains(&short(name)) && !held.iter().any(|(branch, _)| *branch == short(name)));
     local.truncate(MOST);
     remote.truncate(MOST);
     let status = read(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"])?;
     let changed = super::super::rows(format!("## x\0{status}").as_bytes())?.1.len();
-    Ok(Branches { current: checkout.branch, local, remote, changed, state: checkout.state, status: crate::sys::sha256(status.as_bytes()) })
+    Ok(Branches { current: checkout.branch, local, remote, held, changed, state: checkout.state, status: crate::sys::sha256(status.as_bytes()) })
 }
 
 /// Switches to `to`: a branch of this clone, one of a remote, which then
@@ -86,11 +103,13 @@ pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Resu
         if !safe(to) || read(&root, &["check-ref-format", "--branch", to]).is_err() {
             return Err(BAD_NAME);
         }
-        if preview.local.iter().any(|name| name == to) || to == preview.current {
+        if preview.local.iter().any(|name| name == to) || preview.held.iter().any(|(name, _)| name == to) || to == preview.current {
             return Err(TAKEN);
         }
         args.extend(["-c".into(), to.into()]);
         label = to.to_owned();
+    } else if preview.held.iter().any(|(name, _)| name == to) {
+        return Err(HELD);
     } else if preview.local.iter().any(|name| name == to) {
         args.push(to.into());
         label = to.to_owned();
@@ -103,7 +122,7 @@ pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Resu
     }
     let mut kept = String::new();
     if keep && preview.changed > 0 {
-        kept = format!("Kept on {} when switching to {label}", preview.current);
+        kept = format!("Kept on {}{}{label}", preview.current, super::discard::KEPT);
         let mut git = command(&root);
         git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &kept]);
         update(&mut git, None, 60, KEEP_FAILED)?;

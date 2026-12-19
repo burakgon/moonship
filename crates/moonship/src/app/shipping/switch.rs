@@ -24,6 +24,8 @@ enum Row {
     New(String),
     Local(usize),
     Remote(usize),
+    /// Checked out in another folder, which keeps it.
+    Held(usize),
 }
 
 pub struct Switcher {
@@ -32,6 +34,13 @@ pub struct Switcher {
     branches: Branches,
     list: Picker,
     rows: Vec<Row>,
+    /// An agent works in the folder: nothing is switched under it, as Orca
+    /// refuses then too.
+    working: bool,
+    /// The branch the workspace started from, marked in the list.
+    base: String,
+    /// What a press on a row that cannot be taken said.
+    said: Option<String>,
 }
 
 /// What the person chose.
@@ -56,8 +65,8 @@ fn valid(name: &str) -> bool {
 }
 
 impl Switcher {
-    pub(super) fn new(connection: Connection, id: String, branches: Branches) -> Self {
-        let mut this = Self { connection, id, branches, list: Picker::default(), rows: Vec::new() };
+    pub(super) fn new(connection: Connection, id: String, branches: Branches, working: bool, base: String) -> Self {
+        let mut this = Self { connection, id, branches, list: Picker::default(), rows: Vec::new(), working, base, said: None };
         this.find();
         this
     }
@@ -68,13 +77,14 @@ impl Switcher {
         let fits = |name: &str| wanted.is_empty() || fold(name).contains(&wanted);
         let b = &self.branches;
         let mut rows = Vec::new();
-        let known = typed == b.current || b.local.iter().any(|name| name == typed);
+        let known = typed == b.current || b.local.iter().any(|name| name == typed) || b.held.iter().any(|(name, _)| name == typed);
         let remote = b.remote.iter().any(|name| name.split_once('/').is_some_and(|(_, short)| short == typed));
         if valid(typed) && !known && !remote {
             rows.push(Row::New(typed.to_owned()));
         }
         let local: Vec<usize> = (0..b.local.len()).filter(|&at| fits(&b.local[at])).collect();
         let theirs: Vec<usize> = (0..b.remote.len()).filter(|&at| fits(&b.remote[at])).collect();
+        let held: Vec<usize> = (0..b.held.len()).filter(|&at| fits(&b.held[at].0)).collect();
         if !local.is_empty() {
             rows.push(Row::Head("On this computer"));
             rows.extend(local.into_iter().map(Row::Local));
@@ -83,7 +93,12 @@ impl Switcher {
             rows.push(Row::Head("On its remotes"));
             rows.extend(theirs.into_iter().map(Row::Remote));
         }
+        if !held.is_empty() {
+            rows.push(Row::Head("In other folders"));
+            rows.extend(held.into_iter().map(Row::Held));
+        }
         self.rows = rows;
+        self.said = None;
     }
 
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
@@ -96,7 +111,15 @@ impl Switcher {
         let (face, name, aside): (Face, Cow<'_, str>, Cow<'_, str>) = match self.rows.get(at) {
             Some(Row::Head(words)) => (Face::None, Cow::Borrowed(*words), Cow::Borrowed("")),
             Some(Row::New(name)) => (Face::Icon(Icon::Plus), Cow::Owned(format!("New branch “{}”", visible(name))), Cow::Owned(format!("from {}", visible(&b.current)))),
-            Some(Row::Local(at)) => (Face::Icon(Icon::Branch), Cow::Borrowed(b.local.get(*at).map_or("", String::as_str)), Cow::Borrowed("")),
+            Some(Row::Local(at)) => {
+                let name = b.local.get(*at).map_or("", String::as_str);
+                (Face::Icon(Icon::Branch), Cow::Borrowed(name), Cow::Borrowed(if !name.is_empty() && name == self.base { "base" } else { "" }))
+            }
+            Some(Row::Held(at)) => {
+                let (name, folder) = b.held.get(*at).map_or(("", ""), |(name, folder)| (name.as_str(), folder.as_str()));
+                let folder = folder.rsplit('/').find(|part| !part.is_empty()).unwrap_or(folder);
+                (Face::Icon(Icon::Branch), Cow::Borrowed(name), Cow::Owned(format!("in {}", visible(folder))))
+            }
             Some(Row::Remote(at)) => (Face::Icon(Icon::Branch), Cow::Borrowed(b.remote.get(*at).map_or("", String::as_str)), Cow::Borrowed("gets a branch here")),
             None => (Face::None, Cow::Borrowed(""), Cow::Borrowed("")),
         };
@@ -104,6 +127,12 @@ impl Switcher {
     }
 
     fn note(&self) -> String {
+        if let Some(said) = &self.said {
+            return said.clone();
+        }
+        if self.working {
+            return "An agent is working in this folder. Wait for it to finish before switching branches.".into();
+        }
         let changed = match self.branches.changed {
             0 => String::new(),
             1 => " 1 changed file goes along, or is kept first.".into(),
@@ -133,8 +162,16 @@ impl Switcher {
                     Some(Row::New(name)) => (name.clone(), true, false),
                     Some(Row::Local(at)) => (b.local.get(*at).cloned().unwrap_or_default(), false, false),
                     Some(Row::Remote(at)) => (b.remote.get(*at).cloned().unwrap_or_default(), false, true),
+                    Some(Row::Held(at)) => {
+                        let folder = b.held.get(*at).map_or("", |(_, folder)| folder.as_str());
+                        self.said = Some(format!("That branch is checked out in {}. Open the workspace of that folder instead.", visible(folder)));
+                        return Switched::Stay;
+                    }
                     _ => return Switched::Stay,
                 };
+                if self.working {
+                    return Switched::Stay;
+                }
                 if name.is_empty() {
                     return Switched::Stay;
                 }

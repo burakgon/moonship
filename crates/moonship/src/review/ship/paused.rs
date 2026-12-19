@@ -39,6 +39,58 @@ pub(crate) struct Paused {
     /// deleted them, or no text to mark.
     pub conflicts: Vec<String>,
     pub unresolved: Vec<String>,
+    /// Of each file in conflict, what the two sides did to it, in the order
+    /// of `conflicts`.
+    pub kinds: Vec<Kind>,
+}
+
+/// What the two sides did to a file in conflict, as `git status` says it
+/// (the kinds Orca names in src/renderer/.../listing/conflict-label.ts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    BothChanged,
+    BothAdded,
+    BothDeleted,
+    AddedByUs,
+    AddedByThem,
+    DeletedByUs,
+    DeletedByThem,
+}
+
+impl Kind {
+    fn of(index: u8, disk: u8) -> Self {
+        match (index, disk) {
+            (b'A', b'A') => Self::BothAdded,
+            (b'D', b'D') => Self::BothDeleted,
+            (b'A', b'U') => Self::AddedByUs,
+            (b'U', b'A') => Self::AddedByThem,
+            (b'D', b'U') => Self::DeletedByUs,
+            (b'U', b'D') => Self::DeletedByThem,
+            _ => Self::BothChanged,
+        }
+    }
+
+    /// Its word on the wire.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::BothChanged => "both-changed",
+            Self::BothAdded => "both-added",
+            Self::BothDeleted => "both-deleted",
+            Self::AddedByUs => "added-by-us",
+            Self::AddedByThem => "added-by-them",
+            Self::DeletedByUs => "deleted-by-us",
+            Self::DeletedByThem => "deleted-by-them",
+        }
+    }
+
+    /// Whether Git kept a text of our side, or of theirs.
+    fn ours(self) -> bool {
+        matches!(self, Self::BothChanged | Self::BothAdded | Self::AddedByUs | Self::DeletedByThem)
+    }
+
+    fn theirs(self) -> bool {
+        matches!(self, Self::BothChanged | Self::BothAdded | Self::AddedByThem | Self::DeletedByUs)
+    }
 }
 
 const NOT_PAUSED: &str = "Git is not in the middle of a merge, a rebase, a cherry-pick or a revert here.";
@@ -107,7 +159,7 @@ pub(crate) fn paused(root: &str) -> Paused {
         paused.onto = subject(root, &head);
     }
     if paused.operation.is_some() {
-        (paused.conflicts, paused.unresolved) = conflicts(root).unwrap_or_default();
+        (paused.conflicts, paused.unresolved, paused.kinds) = conflicts(root).unwrap_or_default();
         if paused.branch.is_empty() {
             let head = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
             paused.branch = head.trim().to_owned();
@@ -119,19 +171,21 @@ pub(crate) fn paused(root: &str) -> Paused {
 /// The files in conflict, and those of them that are not resolved yet.
 /// Only a text both sides changed is resolved by what is in it: once its
 /// markers are gone, staging it is all that is left.
-fn conflicts(root: &str) -> Result<(Vec<String>, Vec<String>)> {
+fn conflicts(root: &str) -> Result<(Vec<String>, Vec<String>, Vec<Kind>)> {
     let data = super::super::git(Path::new(root), super::super::STATUS, None, READ)?;
     let (_, rows) = super::super::rows(&data)?;
     let mut all = Vec::new();
     let mut open = Vec::new();
+    let mut kinds = Vec::new();
     for row in rows.into_iter().filter(super::super::Row::conflict) {
         let both = matches!((row.index, row.disk), (b'U', b'U') | (b'A', b'A'));
         if !both || marked(&Path::new(root).join(&row.path)) {
             open.push(row.path.clone());
         }
+        kinds.push(Kind::of(row.index, row.disk));
         all.push(row.path);
     }
-    Ok((all, open))
+    Ok((all, open, kinds))
 }
 
 /// Whether a file still holds Git's markers, or cannot be read as text.
@@ -162,6 +216,8 @@ pub(crate) struct Resume {
     /// The files whose conflict is resolved and that are staged on the way.
     pub resolved: Vec<String>,
     pub unresolved: Vec<String>,
+    /// Each file in conflict and what the sides did to it.
+    pub kinds: Vec<(String, Kind)>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -189,6 +245,7 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
     let status = read(root, &["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=all"])?;
     let resolved = paused.conflicts.iter().filter(|path| !paused.unresolved.contains(path)).cloned().collect();
     Ok(Resume {
+        kinds: paused.conflicts.iter().cloned().zip(paused.kinds.iter().copied()).collect(),
         operation,
         onto: paused.onto,
         branch: paused.branch,
@@ -275,4 +332,79 @@ pub(crate) fn abort(preview: Resume) -> Result<String> {
         return Err(BACK_FAILED);
     }
     Ok(format!("Aborted the {verb}."))
+}
+
+/// How one file's conflict is settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Settle {
+    /// The whole text of our side, or of theirs, as the commit had it.
+    Ours,
+    Theirs,
+    /// The file as it is in the folder now, markers or not.
+    Keep,
+    /// The file goes, as one side wanted.
+    Delete,
+}
+
+impl Settle {
+    pub(crate) fn read(word: &str) -> Option<Self> {
+        Some(match word {
+            "ours" => Self::Ours,
+            "theirs" => Self::Theirs,
+            "keep" => Self::Keep,
+            "delete" => Self::Delete,
+            _ => return None,
+        })
+    }
+}
+
+/// Settles the conflict of one file of a paused operation, after reading
+/// the file again: Git's own ways, `checkout --ours` or `--theirs`, `add`,
+/// `rm` (the cases Orca allows in src/shared/source-control/listing/
+/// source-control-entry-actions.ts and VS Code in its "Keep Our Version").
+pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String> {
+    let root = preview.root.clone();
+    if resume_preview(&root).map_err(|_| STALE)? != preview {
+        return Err(STALE);
+    }
+    let kind = preview.kinds.iter().find(|(file, _)| file == path).map(|(_, kind)| *kind).ok_or("That file is not in conflict any more.")?;
+    let there = fs::symlink_metadata(Path::new(&root).join(path)).is_ok();
+    let fits = match how {
+        Settle::Ours => kind.ours(),
+        Settle::Theirs => kind.theirs(),
+        Settle::Keep => there,
+        Settle::Delete => true,
+    };
+    if !fits {
+        return Err("That side has no text of the file. Keep it or delete it instead.");
+    }
+    let name = format!(":(literal){path}");
+    let mut git = command(&root);
+    match how {
+        Settle::Ours | Settle::Theirs => {
+            let side = if how == Settle::Ours { "--ours" } else { "--theirs" };
+            git.args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]);
+            update(&mut git, None, 30, ON_FAILED)?;
+            git = command(&root);
+            git.args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]);
+        }
+        Settle::Keep => {
+            git.args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]);
+        }
+        Settle::Delete => {
+            git.args(["-c", "core.hooksPath=/dev/null", "rm", "--force", "--quiet", "--", &name]);
+        }
+    }
+    update(&mut git, None, 30, ON_FAILED)?;
+    let file = path.rsplit('/').next().unwrap_or(path);
+    Ok(match how {
+        Settle::Ours | Settle::Theirs => {
+            // In a rebase, "ours" is what the branch is put onto.
+            let rebase = preview.operation == Operation::Rebase;
+            let side = if (how == Settle::Ours) != rebase { &preview.branch } else { &preview.onto };
+            if side.is_empty() { format!("Took one side's {file}.") } else { format!("Took {file} as {side} has it.") }
+        }
+        Settle::Keep => format!("Marked {file} as resolved."),
+        Settle::Delete => format!("Deleted {file}."),
+    })
 }

@@ -1,7 +1,8 @@
 //! The verbs of 0.29 that take a workspace's work the rest of the way: a
 //! look at its remote, pull, update from the base, go on with or abort a
 //! paused operation, discard and undo, amend, the words of a refused hook,
-//! and another branch in a project's own folder. Each one that changes
+//! another branch in a project's own folder, and one file of a conflict
+//! settled. Each one that changes
 //! something has its preview and key, as commit and push do.
 use super::{CHANGED, TEXT, key, message, quoted};
 use crate::review::ship;
@@ -92,6 +93,20 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
             Ok(message(ship::amend(p, text, rest.get(3..))?))
         }
+        ("resolve", []) => {
+            let p = ship::resume_preview(folder)?;
+            let kinds: Vec<String> = p.kinds.iter().map(|(path, kind)| format!("{}:\"{}\"", quoted(path), kind.word())).collect();
+            Ok(format!(
+                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"kinds":{{{}}}}}"#,
+                key(action, id, &p.fingerprint()), p.operation.word(), quoted(&p.onto), quoted(&p.branch), kinds.join(","),
+            ))
+        }
+        ("resolve", [given, how, path]) => {
+            let how = ship::Settle::read(how).ok_or(super::super::UNKNOWN)?;
+            let p = ship::resume_preview(folder)?;
+            confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
+            Ok(message(ship::settle(p, path, how)?))
+        }
         ("refused", []) => {
             let said = ship::refused(folder);
             Ok(format!(r#"{{"version":1,"output":{}}}"#, said.as_deref().map_or_else(|| "null".into(), quoted)))
@@ -99,8 +114,9 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         ("branches", []) => {
             let p = ship::branches(folder)?;
             Ok(format!(
-                r#"{{"version":1,"key":"{}","current":{},"changed":{},"local":[{}],"remote":[{}]}}"#,
+                r#"{{"version":1,"key":"{}","current":{},"changed":{},"local":[{}],"remote":[{}],"held":{{{}}}}}"#,
                 key("switch", id, &p.fingerprint()), quoted(&p.current), p.changed, list(&p.local), list(&p.remote),
+                p.held.iter().map(|(branch, folder)| format!("{}:{}", quoted(branch), quoted(folder))).collect::<Vec<_>>().join(","),
             ))
         }
         ("switch", [given, to, how @ ..]) => {

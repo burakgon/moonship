@@ -70,6 +70,8 @@ enum Doing {
     Switch,
     /// The branches to switch to are read.
     Branches,
+    /// One file of a conflict is settled.
+    Settle,
 }
 
 impl Doing {
@@ -88,6 +90,7 @@ impl Doing {
             Self::Restore => "Bringing back…",
             Self::Switch => "Switching…",
             Self::Branches => "Reading branches…",
+            Self::Settle => "Resolving…",
         }
     }
 }
@@ -171,6 +174,8 @@ struct Work {
     fetching: Option<mpsc::Receiver<Fetched>>,
     fetch_soon: bool,
     fetch_never: bool,
+    /// The person asked for the look at the remote: what came of it is said.
+    fetch_asked: bool,
     /// The branches read for a switch, for the window to show.
     branches: Option<Branches>,
 }
@@ -208,6 +213,7 @@ impl Work {
             fetching: None,
             fetch_soon: true,
             fetch_never: false,
+            fetch_asked: false,
             branches: None,
         }
     }
@@ -314,6 +320,13 @@ impl Work {
         let since = self.fetched.map_or(Duration::MAX, |at| now.duration_since(at));
         let due = self.fetch_soon && since >= FETCH_SOON || since >= FETCH_EVERY;
         due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && self.fetching.is_none()
+    }
+
+    /// Whether its remote can be looked at by hand now.
+    fn fetchable(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| state.onward && state.git && !state.remote.is_empty() && state.paused.is_none())
+            && self.fetching.is_none()
+            && self.doing().is_none()
     }
 
     fn fetch(&mut self, view: View, now: Instant) {
@@ -436,9 +449,22 @@ impl Work {
                     self.fetching = None;
                     match answer {
                         // What it saw is read as soon as nothing else is done.
-                        Ok(Fetched::Looked) => self.clock.again(Look::Here),
+                        Ok(Fetched::Looked) => {
+                            self.fetch_never = false;
+                            self.clock.again(Look::Here);
+                        }
                         Ok(Fetched::Never) => self.fetch_never = true,
                         _ => {}
+                    }
+                    if std::mem::take(&mut self.fetch_asked) {
+                        let remote = self.state.as_ref().map(|state| visible(&state.remote)).unwrap_or_default();
+                        let words = match answer {
+                            Ok(Fetched::Looked) => format!("Fetched from {remote}."),
+                            Ok(Fetched::Never) => format!("{remote} asks for a password or a key. Fetch it in Terminal once."),
+                            _ => format!("{remote} could not be reached."),
+                        };
+                        self.notice = Some((words, None));
+                        came = true;
                     }
                 }
             }
@@ -649,6 +675,8 @@ pub enum Asked {
     Replace,
     /// To a branch: one there is, or a new one.
     Switch { to: String, new: bool },
+    /// One file of a conflict: `ours`, `theirs`, `keep` or `delete`.
+    Settle { path: String, how: &'static str },
 }
 
 /// What the strip says of a workspace whose panel is closed.
@@ -695,7 +723,8 @@ impl Shipping {
         if let Some(work) = self.works.first_mut().filter(|_| self.front)
             && let Some(branches) = work.branches.take()
         {
-            self.switcher = Some(Switcher::new(work.connection.clone(), work.id.clone(), branches));
+            let base = work.state.as_ref().map(|state| state.base.clone()).unwrap_or_default();
+            self.switcher = Some(Switcher::new(work.connection.clone(), work.id.clone(), branches, work.clock.working(), base));
             changed = true;
         }
         self.works.retain(|work| !work.connection.retired());
@@ -989,6 +1018,14 @@ impl Shipping {
                 let files: Vec<String> = state.files.iter().flat_map(state::Row::paths).map(str::to_owned).collect();
                 self.discard(files)
             }
+            Step::Fetch => {
+                if work.fetchable() {
+                    work.fetch_asked = true;
+                    work.notice = Some((format!("Fetching from {}…", visible(&state.remote)), None));
+                    work.fetch(view, Instant::now());
+                }
+                Outcome::Stay
+            }
             Step::Switch => {
                 work.run(view, Some(Doing::Branches), onward::branches);
                 Outcome::Stay
@@ -1005,18 +1042,34 @@ impl Shipping {
         if rows.is_empty() {
             return Outcome::Stay;
         }
-        let title = match rows.as_slice() {
-            [row] => format!("Discard the changes to “{}”?", visible(row.path.rsplit('/').next().unwrap_or(&row.path))),
-            _ if rows.len() == state.files.len() => format!("Discard all changes to {}?", state::files(rows.len())),
-            _ => format!("Discard the changes to {}?", state::files(rows.len())),
+        let name = |row: &state::Row| format!("“{}”", visible(row.path.rsplit('/').next().unwrap_or(&row.path)));
+        // A deletion that is discarded brings the file back, as Orca and
+        // VS Code call it.
+        let restores = rows.iter().all(|row| row.status == 'D');
+        let (title, accept) = match rows.as_slice() {
+            [row] if restores => (format!("Restore {}?", name(row)), "Restore"),
+            [row] => (format!("Discard the changes to {}?", name(row)), "Discard"),
+            _ if rows.len() == state.files.len() => (format!("Discard all changes to {}?", state::files(rows.len())), "Discard"),
+            _ => (format!("Discard the changes to {}?", state::files(rows.len())), "Discard"),
         };
-        let mut lines = vec![(false, "The files go back to how the last commit has them.".to_owned())];
-        if rows.iter().any(|row| row.status == 'A' && !row.staged) {
-            lines[0].1 += " New files leave the folder.";
+        let mut lines = Vec::new();
+        // The files by name, as GitHub Desktop lists them, up to a few.
+        if rows.len() > 1 {
+            const NAMED: usize = 8;
+            let mut named: Vec<String> = rows.iter().take(NAMED).map(|row| name(row)).collect();
+            if rows.len() > NAMED {
+                named.push(format!("and {} more", rows.len() - NAMED));
+            }
+            lines.push((false, format!("{}.", named.join(", "))));
         }
+        let mut back = if restores { "It comes back as the last commit has it.".to_owned() } else { "The files go back to how the last commit has them.".to_owned() };
+        if rows.iter().any(|row| row.status == 'A' && !row.staged) {
+            back += " New files leave the folder.";
+        }
+        lines.push((false, back));
         lines.push((false, "Moonship keeps the changes in Git’s stash first: Undo brings them back.".into()));
         let files = rows.iter().flat_map(|row| row.paths()).map(str::to_owned).collect();
-        Outcome::Ask(Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Discard(files), title, lines, accept: "Discard".into(), check: None })
+        Outcome::Ask(Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Discard(files), title, lines, accept: accept.into(), check: None })
     }
 
     /// What the menu of a changed file offers to discard: it, or the files
@@ -1032,6 +1085,58 @@ impl Shipping {
         Some(("Discard Changes…".into(), row.paths().map(str::to_owned).collect()))
     }
 
+    /// What the menu of a file in conflict offers: each side's whole text
+    /// where that side has one, the file as it is, or its deletion where a
+    /// side deleted it (as Orca, VS Code and GitHub Desktop offer them).
+    pub fn resolutions(&self, path: &str) -> Vec<(String, &'static str)> {
+        let Some(work) = self.work().filter(|work| !work.offline() && work.doing().is_none()) else { return Vec::new() };
+        let Some(state) = work.state.as_ref().filter(|state| state.onward) else { return Vec::new() };
+        let Some(paused) = state.paused.as_ref().filter(|paused| paused.conflicts.iter().any(|file| file == path)) else { return Vec::new() };
+        let kind = paused.kind(path);
+        let mut offers = Vec::new();
+        for (name, theirs) in scene::sides(state, paused) {
+            if kind.has(theirs) {
+                offers.push((format!("Use {name}’s Version"), if theirs { "theirs" } else { "ours" }));
+            }
+        }
+        if kind != state::Conflict::BothDeleted {
+            offers.push((if kind.deleted() { "Keep the File".into() } else { "Mark as Resolved".into() }, "keep"));
+        }
+        if kind.deleted() || matches!(kind, state::Conflict::AddedByUs | state::Conflict::AddedByThem) {
+            offers.push(("Delete the File".into(), "delete"));
+        }
+        offers
+    }
+
+    /// Settles one file of a conflict, after asking where text would go.
+    pub fn settle(&mut self, view: View, path: String, how: &'static str) -> Outcome {
+        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+        let Some(state) = work.state.as_ref() else { return Outcome::Stay };
+        let Some(paused) = state.paused.as_ref().filter(|paused| paused.conflicts.contains(&path)) else { return Outcome::Stay };
+        let file = visible(path.rsplit('/').next().unwrap_or(&path));
+        let marked = paused.unresolved.contains(&path);
+        let side = scene::sides(state, paused).into_iter().find(|(_, theirs)| *theirs == (how == "theirs")).map(|(name, _)| name).unwrap_or_default();
+        let (title, lines, accept) = match how {
+            "ours" | "theirs" => (
+                format!("Use {side}’s version of “{file}”?"),
+                vec![(false, format!("The file in the folder becomes the whole of {side}’s text, and the other side’s changes to it are left out."))],
+                format!("Use {side}’s Version"),
+            ),
+            "delete" => (format!("Delete “{file}”?"), vec![(false, "It leaves the folder and the commit, as one side wanted.".to_owned())], "Delete".to_owned()),
+            _ if marked && !paused.kind(&path).deleted() => (
+                format!("“{file}” still has Git’s markers. Mark it as resolved?"),
+                vec![(true, "The markers are committed as they are.".to_owned())],
+                "Mark as Resolved".to_owned(),
+            ),
+            // The file as it is: nothing in it is lost.
+            _ => {
+                work.run(view, Some(Doing::Settle), move |connection, id| onward::resolve(connection, id, how, &path));
+                return Outcome::Stay;
+            }
+        };
+        Outcome::Ask(Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, accept, check: None })
+    }
+
     /// The person said yes: the step is taken, if the workspace it was asked
     /// for is still the one in front. `checked` is the box of the question.
     pub fn answered(&mut self, view: View, asking: Asking, checked: bool) {
@@ -1045,6 +1150,7 @@ impl Shipping {
             Asked::Rebase => work.run(view, Some(Doing::Rebase), |connection, id| onward::update(connection, id, true)),
             Asked::Replace => work.run(view, Some(Doing::Replace), onward::replace),
             Asked::Switch { to, new } => work.run(view, Some(Doing::Switch), move |connection, id| onward::switch(connection, id, &to, new, checked)),
+            Asked::Settle { path, how } => work.run(view, Some(Doing::Settle), move |connection, id| onward::resolve(connection, id, how, &path)),
         }
     }
 
@@ -1081,7 +1187,17 @@ impl Shipping {
             Action::Update => {}
             Action::Next => return state.next.map_or(Outcome::Stay, |step| self.take(view, step)),
             Action::More => {
-                let steps = state.others(work.leaves).into_iter().map(|step| (step, state.says(step))).collect();
+                let mut steps: Vec<(Step, String)> = state.others(work.leaves).into_iter().map(|step| (step, state.says(step))).collect();
+                if work.fetchable() {
+                    let since = work.fetched.map(|at| Instant::now().duration_since(at).as_secs() / 60);
+                    let age = match since {
+                        None => "not fetched yet".to_owned(),
+                        Some(0) => "fetched just now".to_owned(),
+                        Some(1) => "fetched a minute ago".to_owned(),
+                        Some(minutes) => format!("fetched {minutes} minutes ago"),
+                    };
+                    steps.push((Step::Fetch, format!("{}   {age}", state.says(Step::Fetch))));
+                }
                 // Under the button, or its caret alone where nothing else is to do.
                 let under = scene.place(Action::Next).or_else(|| scene.place(Action::More));
                 return under.map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
@@ -1123,6 +1239,12 @@ impl Shipping {
                 if let Some(undo) = work.undo.take().filter(|_| !work.offline() && work.doing().is_none()) {
                     work.notice = None;
                     work.run(view, Some(Doing::Restore), move |connection, id| onward::restore(connection, id, &undo.stash));
+                }
+            }
+            Action::Restore => {
+                if let Some((stash, _)) = state.kept.clone().filter(|_| !work.offline() && work.doing().is_none()) {
+                    work.notice = None;
+                    work.run(view, Some(Doing::Restore), move |connection, id| onward::restore(connection, id, &stash));
                 }
             }
             Action::Own | Action::Single(_) => {

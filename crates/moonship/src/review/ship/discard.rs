@@ -71,6 +71,19 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
 }
 
 /// The stash entries, newest first: each one's commit and its message.
+/// What a switch of branch kept in the stash says, after the branch's name.
+pub(crate) const KEPT: &str = " when switching to ";
+
+/// What was kept in the stash on `branch` when the person switched away from
+/// it, newest first: the entry, and the branch they went to.
+pub(crate) fn kept(root: &str, branch: &str) -> Option<(String, String)> {
+    let start = format!("Kept on {branch}{KEPT}");
+    entries(root).into_iter().find_map(|(id, said)| {
+        let (_, words) = said.split_once(&start)?;
+        Some((id, words.to_owned()))
+    })
+}
+
 fn entries(root: &str) -> Vec<(String, String)> {
     let listed = read(root, &["reflog", "show", "--format=%H%x00%gs", "refs/stash", "--"]).unwrap_or_default();
     listed.lines().filter_map(|line| line.split_once('\0')).map(|(id, said)| (id.to_owned(), said.to_owned())).collect()
@@ -121,7 +134,7 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<usize> {
     if !oid(id) {
         return Err(GONE);
     }
-    let at = entries(root).iter().position(|(entry, said)| entry == id && said.contains("Discarded from ")).ok_or(GONE)?;
+    let at = entries(root).iter().position(|(entry, said)| entry == id && (said.contains("Discarded from ") || said.contains(KEPT))).ok_or(GONE)?;
     let paths = held(root, id)?;
     let listed = status(root)?;
     let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;

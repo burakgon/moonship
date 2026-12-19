@@ -101,7 +101,13 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
     {
         let reference = format!("refs/heads/{}", p.branch);
         let before = read(root, &["reflog", "show", "--format=%H", "-n", "1000", &reference, "--"]).unwrap_or_default();
-        p.rewritten = before.lines().any(|line| line == tip);
+        // The remote's tip was this branch's once, or each commit only the
+        // remote has is here again with the same patch, as after a rebase
+        // (Orca's test of twins, src/main/git/source-control/upstream/
+        // diverged-upstream-probe.ts, made with `git rev-list --cherry-pick`).
+        p.rewritten = before.lines().any(|line| line == tip)
+            || read(root, &["rev-list", "--count", "--cherry-pick", "--right-only", "--no-merges", &format!("{}...{tip}", p.head), "--"])
+                .is_ok_and(|count| count.trim() == "0");
     }
     if p.base != p.branch && oid(&p.start) && !p.head.is_empty() {
         p.base_new = read(root, &["rev-list", "--count", &format!("{}..{}", p.head, p.start), "--"])

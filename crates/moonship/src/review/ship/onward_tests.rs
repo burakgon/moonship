@@ -1,5 +1,6 @@
 //! What 0.29 does to a branch and its files, where a mistake would lose
-//! someone's work: discard and undo, a push that replaces, a paused merge.
+//! someone's work: discard and undo, a push that replaces, a paused merge
+//! and its files settled one by one, a switch of branch.
 use super::super::tests::Repo;
 use super::tests::isolated;
 use super::*;
@@ -169,9 +170,54 @@ fn a_switch_keeps_the_changes_in_the_stash_or_takes_them_along() {
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "base\n");
         assert!(repo.git(&["stash", "list"]).contains("Kept on topic when switching to other"));
 
+        // Back on the branch, what was kept is found and comes back.
+        switch(branches(root).unwrap(), "topic", false, false).unwrap();
+        let (stash, to) = kept(root, "topic").unwrap();
+        assert_eq!(to, "other");
+        restore(root, &stash).unwrap();
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "changed\n");
+        assert_eq!((repo.git(&["stash", "list"]).as_str(), kept(root, "topic")), ("", None));
+
         repo.save("a", "carried\n");
         switch(branches(root).unwrap(), "fresh", true, false).unwrap();
         assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]).trim(), "fresh");
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "carried\n");
+    });
+}
+
+#[test]
+fn each_file_of_a_conflict_is_settled_by_one_side_as_it_is_or_by_its_deletion() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.save("b", "base\n");
+        repo.git(&["add", "a", "b"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        repo.save("a", "mine\n");
+        repo.save("b", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["rm", "-q", "b"]);
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+        let held = paused(root);
+        assert_eq!(held.conflicts, ["a", "b"]);
+        assert_eq!(held.kinds.iter().map(|kind| kind.word()).collect::<Vec<_>>(), ["both-changed", "deleted-by-them"]);
+
+        // Their side has no b to take; a key of before is no key.
+        assert!(settle(resume_preview(root).unwrap(), "b", Settle::Theirs).is_err());
+        let old = resume_preview(root).unwrap();
+        settle(resume_preview(root).unwrap(), "a", Settle::Theirs).unwrap();
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "theirs\n");
+        assert!(settle(old, "b", Settle::Keep).is_err());
+        settle(resume_preview(root).unwrap(), "b", Settle::Keep).unwrap();
+        let resume = resume_preview(root).unwrap();
+        assert!(resume.unresolved.is_empty() && paused(root).conflicts.is_empty());
+        proceed(resume).unwrap();
+        assert_eq!((repo.git(&["show", "HEAD:a"]).as_str(), repo.git(&["show", "HEAD:b"]).as_str()), ("theirs\n", "mine\n"));
     });
 }
