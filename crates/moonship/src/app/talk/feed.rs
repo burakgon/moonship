@@ -96,17 +96,6 @@ fn against_right(words: &str, most: f64, ink: Ink) -> Rc<Laid> {
     Rc::new(Laid { lines, height, widest, ..Laid::default() })
 }
 
-/// Why a message was not sent, as it shows over "Not sent.": a why that
-/// only says so again shows nothing more, and one that begins so shows
-/// what follows.
-fn refusal(why: &str) -> Option<String> {
-    let why = why.trim();
-    let rest = why.strip_prefix("It was not sent").map_or(why, |rest| rest.trim_start_matches([':', '.']).trim());
-    let mut chars = rest.chars();
-    let first = chars.next()?;
-    Some(first.to_uppercase().chain(chars).collect())
-}
-
 /// How much higher a bubble's row is for why it was not sent: its words
 /// and the room under them.
 pub fn refused_high(refused: &Laid) -> f64 {
@@ -1007,7 +996,7 @@ impl<'a> Builder<'a> {
                 // so does one that was not sent (0.29).
                 let why = item.j.str("why").filter(|why| !why.trim().is_empty());
                 let held = why.filter(|_| state == "sending").map(|why| Held::of(why, most, self.c.state.flag("follows")));
-                let refused = why.filter(|_| failed).and_then(refusal).map(|why| against_right(&why, most, Ink::Secondary));
+                let refused = why.filter(|_| failed).and_then(crate::chat::refusal).map(|why| against_right(&why, most, Ink::Secondary));
                 let extra = if unsure || failed { 24. + refused.as_deref().map_or(0., refused_high) } else { held.as_ref().map_or(0., Held::high) };
                 // A long message of one's own folds, with Show All.
                 let long = laid.height > LONG_SAID;
