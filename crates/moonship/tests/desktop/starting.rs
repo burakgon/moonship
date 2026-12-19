@@ -663,8 +663,8 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     let (menu, place) = (rect_of(&scene, "new-place-menu page "), rect_of(&scene, "chip place "));
     assert!(menu[1] >= place[1] + place[3] && menu[0] == place[0], "{scene}");
     // By keys: down over the rule to the folder, and Return; one branch
-    // alone has no "Another branch…".
-    send_key(&mut app, 0x7d, 0);
+    // alone has no "Another branch…". Once more would light Always Start
+    // Here.
     send_key(&mut app, 0x7d, 0);
     until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
     app.ask(RETURN);
