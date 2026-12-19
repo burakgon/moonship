@@ -754,7 +754,8 @@ static void devToolsEvent(cef_dev_tools_message_observer_t *self, cef_browser_t 
       ![event isEqual:@"Overlay.inspectModeCanceled"] &&
       ![event isEqual:@"Runtime.consoleAPICalled"] && ![event isEqual:@"Runtime.exceptionThrown"] &&
       ![event isEqual:@"Network.responseReceived"] && ![event isEqual:@"Network.loadingFailed"] &&
-      ![event isEqual:@"Runtime.bindingCalled"] &&
+      ![event isEqual:@"Runtime.bindingCalled"] && ![event isEqual:@"Target.attachedToTarget"] &&
+      ![event isEqual:@"Target.detachedFromTarget"] &&
       ![event isEqual:@"Runtime.executionContextDestroyed"] &&
       ![event isEqual:@"Runtime.executionContextsCleared"] && ![event isEqual:@"Log.entryAdded"])
     return;

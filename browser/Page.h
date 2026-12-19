@@ -77,6 +77,11 @@ typedef NS_ENUM(unsigned, PageNews) {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *callLimits;
 // The page closed: what it was asked of is answered, and nothing more is.
 @property(nonatomic) BOOL gone;
+// While pointing: the guard's script for new documents, as Chromium names
+// it, and the frames of other processes the page holds, each by the
+// session Chromium attached for it.
+@property(nonatomic, copy) NSString *guardIdentifier;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *outsideFrames;
 - (void)ensureObserver;
 - (void)perform:(NSString *)action;
 - (void)focus;
