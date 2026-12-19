@@ -158,6 +158,19 @@ the text cannot be given back whole, nothing changes. `continue` stages the file
 lets Git finish; a rebase can stop again at its next commit. `refused`
 gives what a hook printed when it refused a commit.
 
+`continue` of a rebase that still runs commands between its commits is
+refused, with the command for Terminal, as a command can take longer than
+Git is given here; so is one at a `break` or a failed command while files
+have changes that are not committed, which Git takes only once they are
+committed or stashed, and `ship` then answers `step` `none` with those words
+in `why`. Where Git is stopped at its time limit, nothing is left out: the
+message says where it was. `abort` is refused while it would throw away a
+path staged during the pause that is neither in conflict, settled, nor one
+the operation brings, for every operation; of a rebase also a file changed
+since it stopped or one in the way; and, as Switch's `keep` and the skip
+of a commit already in the branch, while a file marked assume-unchanged
+differs from the index. Each refusal names the files.
+
 ## Discard, amend and switch
 
 ```sh
@@ -191,27 +204,38 @@ with a folder of its own keeps its branch. No step goes into a submodule.
 
 ```sh
 moonship projects programs WORKSPACE
-moonship projects allow-programs WORKSPACE HASH
-moonship projects forget-programs WORKSPACE
 ```
 
-Every step refuses a repository whose own Git settings run programs that
-nobody allowed for it: a filter, a merge driver, a credential helper, a
-hooks folder or a hook in its settings, an SSH, proxy or password program,
-an fsmonitor hook, a signing program, a program for a remote's other end,
-a file of settings it includes, or git-lfs's transfer agents and
-extensions. Exactly what `git lfs install` writes is not asked for. The
-refusal names the settings. `programs` answers `hash`, `allowed`, `file`
-(the settings file), `list`, each with `key`, `value` whole, `file` where
-it is written, `moves` (written in or naming a file of the work tree, so
-that a pull changes it) and `was` (`null`, `""` where it is new since the
-last Allow, or the value it had then), and `gone`, the keys allowed then
-that are no longer set. `allow-programs` allows exactly the set of that
-`hash`, by a person in the Moonship window: a program in one of its
-Terminals is refused. `forget-programs` forgets every set allowed for the
-repository, so that each step refuses it again until a person allows it
-anew; it too is refused to a program in a Terminal. Reads of the panel
-run meanwhile with each such setting turned off.
+Every step refuses a repository whose own Git settings or hooks run
+programs that nobody allowed for it: a filter, a merge driver, a
+credential helper, a hooks folder or a hook in its settings, an SSH,
+proxy or password program, an fsmonitor hook, a signing program, a program
+for a remote's other end or its proxy, a file of settings it includes, a
+diff program or text conversion, an `http.*` setting other than those that
+only tune a transfer, git-lfs's transfer agents and extensions, and each
+executable hook of its Git folder by its sha256. Exactly what `git lfs
+install` writes, its hooks included, is not asked for. The refusal names
+the settings and hooks. `programs` answers `hash`, `allowed`, `file` (the
+settings file), `list`, each with `key`, `value` whole, `file` where it is
+written, `moves` (written in or naming a file of the work tree, so that a
+pull changes it), `was` (`null`, `""` where it is new since the last
+Allow, or the value it had then) and, for a hook, `hook` `true` at the
+end, its `key` the hook's name and its `value` `sha256` and its digest; and
+`gone`, the keys allowed then that are no longer set.
+
+Only the Moonship window allows them and stops allowing them, through
+`allow-programs WORKSPACE HASH` and `forget-programs WORKSPACE`, which the
+Core takes from the App's own connection alone; from the command line, or
+a program, they answer "Only the Moonship window allows a repository’s own
+Git programs, or stops allowing them: Allow for This Repository, or Stop
+Allowing, in the Changes panel of its project." A window that shows
+another computer's project sends them through that computer's Bridge once
+its own Core knew it as the App. Reads of the panel run meanwhile with each
+such setting turned off and hooks off, through Git's environment. While a
+local `core.gitProxy` is not allowed, `fetch` is refused with words that
+name it. Where a repository's settings cannot be read, or put its work tree
+in another folder (`core.worktree`), no Git runs there: `ship` answers why
+in `reason`, naming both folders for the second.
 
 ## Open or view a pull request
 
