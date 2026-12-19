@@ -236,41 +236,81 @@ impl Drop for Held {
     }
 }
 
-/// The file a change to `path` is written to: the one a link leads to, so
-/// that the link stays a link. A link in an agent's own folder is the
-/// person's (a dotfiles folder makes them); one elsewhere is followed
-/// within its project, or to a file the panel lists (`listed`). A link
-/// that leads nowhere is not made into a file, and a file its mode keeps
-/// from changes is not changed.
+/// The project a chat's folder is in: its repository, unless that is the
+/// home folder or one above it (a home kept in git), then the folder.
+fn project(folder: &Path) -> PathBuf {
+    let homes: Vec<PathBuf> = home().into_iter().flat_map(|h| [std::fs::canonicalize(&h).ok(), Some(h)]).flatten().collect();
+    let above = |top: &PathBuf| [Some(top.to_owned()), std::fs::canonicalize(top).ok()].into_iter().flatten().any(|top| homes.iter().any(|h| h.starts_with(&top)));
+    repository(folder).filter(|top| !above(top)).unwrap_or_else(|| folder.to_owned())
+}
+
+/// The file a change to `path` is written to: where it really is, the file
+/// a link leads to, so that the link stays a link. Where the path is in an
+/// agent's own folder, it is the person's (a dotfiles folder links there);
+/// where it is in the project, the file must really be in the project too,
+/// whether a link leads there or a folder on its way; above the project,
+/// within the project its link is in. Or it is a file the panel lists
+/// (`listed`). A link that leads nowhere is not made into a file, and a file
+/// this user may not write is not changed.
 fn target(path: &Path, folder: &Path, homes: &Homes, listed: &[PathBuf]) -> Result<PathBuf, String> {
     let shown = homely(path);
-    let real = match path.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(path.to_owned()),
+    let canonical = |p: &Path| std::fs::canonicalize(p).ok();
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Err(format!("{shown} is not a file, so it was not changed.")) };
+    let at = canonical(parent).ok_or_else(|| format!("Could not find the folder of {shown}, so it was not changed."))?;
+    let (real, there) = match path.symlink_metadata() {
+        // Made where its folder really is.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (at.join(name), false),
         Err(e) => return Err(format!("Could not read {shown}: {e}")),
-        Ok(meta) if meta.file_type().is_symlink() => {
-            let real = std::fs::canonicalize(path).map_err(|_| format!("{shown} is a link to a file that is not there, so it was not changed."))?;
-            let canonical = |p: &Path| std::fs::canonicalize(p).ok();
-            let at = path.parent().and_then(canonical).unwrap_or_default();
-            let own = [&homes.claude, &homes.codex].into_iter().flatten().filter_map(|h| canonical(h)).any(|h| at.starts_with(h));
-            let projects = [Some(at.clone()), canonical(folder)].into_iter().flatten().map(|dir| repository(&dir).unwrap_or(dir));
-            let within = projects.into_iter().any(|top| real.starts_with(top));
-            let regular = |p: &&PathBuf| p.symlink_metadata().is_ok_and(|m| m.is_file());
-            let named = listed.iter().filter(regular).filter_map(|p| canonical(p)).any(|p| p == real);
-            if !(own || within || named) {
-                return Err(format!("{shown} is a link to {}, outside the project, so it was not changed.", homely(&real)));
-            }
-            real
-        }
-        Ok(_) => path.to_owned(),
+        Ok(meta) if meta.file_type().is_symlink() => (std::fs::canonicalize(path).map_err(|_| format!("{shown} is a link to a file that is not there, so it was not changed."))?, true),
+        Ok(_) => (canonical(path).ok_or_else(|| format!("Could not read {shown}."))?, true),
     };
+    let top = project(folder);
+    let own = [&homes.claude, &homes.codex].into_iter().flatten().any(|h| path.starts_with(h));
+    let within = own
+        || if path.starts_with(&top) {
+            canonical(&top).is_some_and(|top| real.starts_with(top))
+        } else {
+            real.starts_with(project(&at))
+        };
+    let regular = |p: &&PathBuf| p.as_path() != path && p.symlink_metadata().is_ok_and(|m| m.is_file());
+    let named = listed.iter().filter(regular).filter_map(|p| canonical(p)).any(|p| p == real);
+    if !(within || named) {
+        let how = if path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) { "is a link to" } else { "is in a linked folder that leads to" };
+        return Err(format!("{shown} {how} {}, outside the project, so it was not changed.", homely(&real)));
+    }
+    if !there {
+        return Ok(real);
+    }
     let meta = std::fs::metadata(&real).map_err(|e| format!("Could not read {}: {e}", homely(&real)))?;
     if !meta.is_file() {
         return Err(format!("{} is not a file, so it was not changed.", homely(&real)));
     }
-    if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o200 == 0 {
+    // What this user may do, not what the mode says its owner may.
+    if !crate::sys::writable(&real) {
         return Err(format!("{} is read-only, so it was not changed.", homely(&real)));
     }
     Ok(real)
+}
+
+/// How long a file a change was written to may wait beside its file
+/// before it is taken for one a change left behind.
+const LEFT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Deletes what changes left beside `real` (`.<name>.moonship-<pid>-<n>`)
+/// where their program has ended, or long ago.
+fn sweep(real: &Path, name: &str) {
+    let (Some(dir), prefix) = (real.parent(), format!(".{name}.moonship-")) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten().take(10_000) {
+        let file = entry.file_name();
+        let Some(rest) = file.to_str().and_then(|f| f.strip_prefix(&prefix)) else { continue };
+        let Some(pid) = rest.split_once('-').and_then(|(pid, n)| n.parse::<u64>().ok().and(pid.parse::<crate::sys::Pid>().ok())) else { continue };
+        let ended = pid <= 0 || matches!(crate::sys::signal_process(pid, 0), Err(e) if e.raw_os_error() == Some(3));
+        let old = entry.metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > LEFT);
+        if (ended || old) && entry.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// What the file at `path` holds now; none where it is not.
@@ -300,10 +340,21 @@ fn change_file(path: &Path, folder: &Path, homes: &Homes, listed: &[PathBuf], ch
     let real = target(path, folder, homes, listed)?;
     let _held = Held::of(&real)?;
     let name = real.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+    sweep(&real, &name);
     for _ in 0..3 {
         let before = now_in(&real)?;
         let text = std::str::from_utf8(before.as_deref().unwrap_or_default()).map_err(|_| format!("{} is not text, so it was not changed.", homely(&real)))?;
         let after = change(text)?;
+        // A file of more than one name (CLAUDE.md and AGENTS.md as one) is
+        // written where it is: one put in its place would part the names.
+        if std::fs::metadata(&real).is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1) {
+            if now_in(&real)? != before {
+                continue;
+            }
+            let mut out = std::fs::OpenOptions::new().write(true).open(&real).map_err(|e| format!("Could not write {}: {e}", homely(&real)))?;
+            out.write_all(after.as_bytes()).and_then(|()| out.set_len(after.len() as u64)).and_then(|()| out.sync_all()).map_err(|e| format!("Could not write {}: {e}", homely(&real)))?;
+            return Ok(after);
+        }
         let mode = std::fs::metadata(&real).ok().map(|m| m.permissions().mode() & 0o7777);
         // A name of its own, never one another write has.
         let (beside, mut out) = (0..100)
@@ -822,6 +873,14 @@ mod tests {
         forget("codex", "/tmp", &homes, &file.display().to_string(), "allow", "npm test").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# kept\nprefix_rule(pattern=[\"ls\"], decision=\"allow\")\n");
         assert!(forget("codex", "/tmp", &homes, &file.display().to_string(), "allow", "npm test").is_err());
+        // Two rules on a line are listed as unread, and Remove leaves both.
+        let two = "prefix_rule(pattern=[\"ls\"]); prefix_rule(pattern=[\"rm\"], decision=\"forbidden\")\n";
+        std::fs::write(&file, two).unwrap();
+        let listed = rules("codex", "/tmp", &homes).unwrap();
+        let row = listed.arr("rules").first().cloned().unwrap();
+        assert_eq!((row.str("list"), row.flag("fixed")), (Some("unread"), true));
+        assert!(forget("codex", "/tmp", &homes, &file.display().to_string(), "unread", row.str("rule").unwrap()).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), two);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -893,6 +952,22 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_two_names_stays_one_file() {
+        use std::os::unix::fs::MetadataExt;
+        let base = lab("names");
+        let project = base.join("project");
+        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
+        // CLAUDE.md and AGENTS.md are one file, so that two agents read it.
+        std::fs::write(project.join("AGENTS.md"), "# Shared\n").unwrap();
+        std::fs::hard_link(project.join("AGENTS.md"), project.join("CLAUDE.md")).unwrap();
+        remember("claude", &project.display().to_string(), &homes, &project.join("CLAUDE.md").display().to_string(), "Use tabs").unwrap();
+        let (claude, agents) = (std::fs::metadata(project.join("CLAUDE.md")).unwrap(), std::fs::metadata(project.join("AGENTS.md")).unwrap());
+        assert_eq!((claude.ino(), claude.nlink()), (agents.ino(), 2));
+        assert_eq!(std::fs::read_to_string(project.join("AGENTS.md")).unwrap(), "# Shared\n- Use tabs\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_read_only_file_is_not_changed_and_says_why() {
         use std::os::unix::fs::PermissionsExt;
         let base = lab("read-only");
@@ -933,7 +1008,8 @@ mod tests {
         let settings = project.join(".claude/settings.local.json");
         let twice = "{\"permissions\":{\"allow\":[\"Read\",\"Read\"]}}";
         std::fs::write(&settings, twice).unwrap();
-        assert!(forget("claude", &project.display().to_string(), &homes, &settings.display().to_string(), "allow", "Read").is_err());
+        let why = forget("claude", &project.display().to_string(), &homes, &settings.display().to_string(), "allow", "Read").unwrap_err();
+        assert!(why.contains("more than once"), "{why}");
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), twice);
         let _ = std::fs::remove_dir_all(&base);
     }

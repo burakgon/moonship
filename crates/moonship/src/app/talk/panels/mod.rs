@@ -244,31 +244,40 @@ fn shell_runs(talk: &Talk) -> bool {
     talk.conv.items.iter().rev().take(40).any(|i| i.kind == "step" && i.str("by") == "you" && i.str("state") == "doing")
 }
 
-/// Words typed in the field: a `!` typed into the empty field makes it a
-/// line to run, as the agent's own program goes into its shell mode then.
-/// Words pasted, quoted, or put there from a draft or a waiting message
-/// never do.
-pub fn typed(talk: &mut Talk, text: &str) {
+/// Whether the chat's program runs lines in the workspace.
+fn can_shell(state: &J) -> bool {
+    state.arr("can").iter().any(|c| c.as_str() == Some("shell"))
+}
+
+/// Whether a key press begins a line to run: a `!` typed on the keyboard
+/// into the empty field, as the agent's own program goes into its shell
+/// mode then. Text that comes in any other way (a paste, a drop, dictation,
+/// the Character Viewer, an input method's commit, a draft, a quote, a
+/// waiting message) never does: a run is only ever what a person typed as
+/// that line. A key that composes, as a dead key does, neither.
+pub fn begins(talk: &Talk, key: &Key) -> bool {
     let c = &talk.composer;
-    let starts = text == "!" && c.text().is_empty() && c.quotes.is_empty() && c.files.is_empty() && c.editing.is_none() && !talk.writing_own();
-    let can = talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("shell"));
-    talk.insert(text);
-    if starts && can && talk.composer.text() == "!" {
+    key.text == "!" && !key.composing && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 && c.text().is_empty() && c.quotes.is_empty() && c.files.is_empty() && c.editing.is_none() && !talk.writing_own() && can_shell(&talk.conv.state)
+}
+
+/// After a key that `begins` one: the field holds its `!`, a line to run.
+pub fn began(talk: &mut Talk) {
+    if talk.composer.text() == "!" {
         talk.composer.bang = true;
     }
 }
 
-/// Whether Return runs what the field holds: a `!` typed first, and one
-/// line, with nothing else to send.
-pub fn runs(composer: &super::composer::Composer) -> bool {
+/// Whether Return runs what the field holds: a `!` typed first, one line,
+/// with nothing else to send, in a chat that runs lines (`state`).
+pub fn runs(composer: &super::composer::Composer, state: &J) -> bool {
     let text = composer.text();
-    composer.bang && text.starts_with('!') && !text.contains('\n') && composer.quotes.is_empty() && composer.files.is_empty() && composer.editing.is_none()
+    composer.bang && text.starts_with('!') && !text.contains('\n') && composer.quotes.is_empty() && composer.files.is_empty() && composer.editing.is_none() && can_shell(state)
 }
 
 /// The field changed: with its `!` deleted, or a second line, it holds
 /// words again.
 pub fn edited(talk: &mut Talk) {
-    if talk.composer.bang && !runs(&talk.composer) {
+    if talk.composer.bang && !runs(&talk.composer, &talk.conv.state) {
         talk.composer.bang = false;
     }
 }
@@ -278,7 +287,7 @@ pub fn edited(talk: &mut Talk) {
 /// it. Whether it was taken, and then whether it went; none where it is a
 /// message, as every other text that begins with `!` is.
 pub fn bang(talk: &mut Talk, _text: &str) -> Option<bool> {
-    if !runs(&talk.composer) || !talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("shell")) {
+    if !runs(&talk.composer, &talk.conv.state) {
         return None;
     }
     let line = talk.composer.text().strip_prefix('!')?.trim().to_owned();
