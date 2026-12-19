@@ -13,7 +13,7 @@ impl Viewer {
             return None;
         }
         let mut projects: Vec<Project> = Vec::new();
-        for ws in bar.projects.workspaces.iter().filter(|ws| ws.git && !crate::app::projects::Projects::stands_in(&ws.id)) {
+        for ws in bar.projects.saved().filter(|ws| ws.git && !crate::app::projects::Projects::stands_in(&ws.id)) {
             match projects.iter_mut().find(|p| p.root == ws.root) {
                 Some(p) if ws.own && ws.folder == ws.root => p.workspace = ws.id.clone(),
                 Some(_) => {}
@@ -101,7 +101,7 @@ impl Viewer {
     /// else of its project's own folder. The list waits behind it.
     fn open_pull_of(&mut self, view: View, row: Row) {
         let Some(bar) = &self.bar else { return };
-        let on_branch = (!row.fork).then(|| bar.projects.workspaces.iter().find(|ws| ws.root == row.root && ws.branch == row.branch)).flatten();
+        let on_branch = (!row.fork).then(|| bar.projects.saved().find(|ws| ws.root == row.root && ws.branch == row.branch)).flatten();
         let id = on_branch.map(|ws| ws.id.clone()).or_else(|| self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == row.root)).map(|p| p.workspace));
         let Some(id) = id else { return };
         // The list leaves the middle: the pull request opens as a tab of

@@ -59,12 +59,12 @@ impl Viewer {
     fn issues_projects(&self) -> Option<(Vec<Project>, Vec<Workspace>, Option<String>)> {
         let bar = self.bar.as_ref()?;
         let mut projects: Vec<Project> = Vec::new();
-        for ws in bar.projects.workspaces.iter().filter(|ws| ws.git) {
+        for ws in bar.projects.saved().filter(|ws| ws.git) {
             if !projects.iter().any(|p| p.root == ws.root) {
                 projects.push(Project { root: ws.root.clone(), name: ws.project.clone() });
             }
         }
-        let workspaces = bar.projects.workspaces.iter().map(|ws| Workspace { root: ws.root.clone(), name: ws.name.clone(), branch: ws.branch.clone(), terminal: ws.terminals.first().copied() }).collect();
+        let workspaces = bar.projects.saved().map(|ws| Workspace { root: ws.root.clone(), name: ws.name.clone(), branch: ws.branch.clone(), terminal: ws.terminals.first().copied() }).collect();
         Some((projects, workspaces, bar.creation_source().map(|ws| ws.root.clone())))
     }
 

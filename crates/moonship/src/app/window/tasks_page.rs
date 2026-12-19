@@ -231,7 +231,7 @@ fn chosen_from(bar: &Bar) -> Option<Offered> {
     let chats = &bar.projects.chat_agents;
     let profiles = bar.projects.profiles.clone().unwrap_or_default().into_iter().filter(|profile| chats.iter().any(|name| name == profile.agent.name())).collect();
     let mut projects: Vec<(String, String, bool)> = Vec::new();
-    for ws in &bar.projects.workspaces {
+    for ws in bar.projects.saved() {
         if !projects.iter().any(|(root, ..)| *root == ws.root) {
             projects.push((ws.root.clone(), ws.project.clone(), ws.git));
         }

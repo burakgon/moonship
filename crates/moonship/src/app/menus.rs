@@ -237,10 +237,13 @@ pub enum Command {
     /// Settings at Agents: each computer's agents, accounts, versions and
     /// what their plans have left (0.30).
     Agents = 343,
+    /// A shell in the folder in front, as a project that is never saved
+    /// and leaves with its last tab.
+    NewTempProject = 344,
 }
 
 impl Command {
-    const ALL: [Command; 137] = [
+    const ALL: [Command; 138] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -378,6 +381,7 @@ impl Command {
         Command::Projects,
         Command::CleanUpWorkspaces,
         Command::Agents,
+        Command::NewTempProject,
     ];
 
     /// Every command, in the order of their numbers.
@@ -408,7 +412,7 @@ impl Command {
         matches!(
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
-                | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
+                | NewWorkspace | NewTempProject | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
                 | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks
         )
     }
@@ -435,7 +439,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject | BrowserProfiles | ImportCookies
-            | AddProject | Projects | CleanUpWorkspaces | Agents => Reach::Front,
+            | AddProject | Projects | CleanUpWorkspaces | Agents | NewTempProject => Reach::Front,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
             RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
@@ -571,7 +575,7 @@ const APP_VIEW: Menu = view!(
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
     #[cfg(target_os = "macos")]
-    Do("New Private Browser Page", Command::PrivateBrowser as isize, "n", COMMAND | SHIFT),
+    Do("New Private Browser Page", Command::PrivateBrowser as isize, "n", CONTROL | COMMAND),
     #[cfg(target_os = "macos")]
     Do("Point at Elements", Command::PointAtElements as isize, "", 0),
     #[cfg(target_os = "macos")]
@@ -613,6 +617,7 @@ pub const APP: [Menu; 7] = [
         title: "File",
         items: &[
             Do("New Workspace…", Command::NewWorkspace as isize, "n", COMMAND),
+            Do("New Temp Project", Command::NewTempProject as isize, "n", COMMAND | SHIFT),
             Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),

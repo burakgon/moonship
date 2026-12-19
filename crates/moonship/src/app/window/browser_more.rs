@@ -343,7 +343,7 @@ impl Viewer {
         let mut projects: Vec<(String, String)> = Vec::new();
         let mut pages: Vec<(String, usize)> = Vec::new();
         if let (false, Some(bar)) = (self.connection.remote(), &self.bar) {
-            for ws in &bar.projects.workspaces {
+            for ws in bar.projects.saved() {
                 if !projects.iter().any(|(root, _)| *root == ws.root) {
                     projects.push((ws.root.clone(), ws.project.clone()));
                 }

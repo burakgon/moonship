@@ -1594,7 +1594,7 @@ impl NewWorkspace {
     /// that was so.
     pub fn follow_list(&mut self, view: View, bar: &Bar, next: impl FnOnce() -> Option<Source>) -> bool {
         let Some(source) = &self.source else { return false };
-        if bar.projects.workspaces.iter().any(|ws| ws.root == source.root) {
+        if bar.projects.saved().any(|ws| ws.root == source.root) {
             self.listed = true;
             return false;
         }

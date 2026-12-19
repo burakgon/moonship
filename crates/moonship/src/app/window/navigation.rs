@@ -136,6 +136,7 @@ impl Viewer {
                         | Command::Settings
                         | Command::Review
                         | Command::NewWorkspace
+                        | Command::NewTempProject
                         | Command::DevelopmentServers
                         | Command::Computers
                         | Command::Commands
@@ -158,6 +159,13 @@ impl Viewer {
         let Event::Mouse(m) = event else { return false };
         let Some(bar) = &mut self.bar else { return false };
         let hit = bar.list_action_at(m.x, m.y).map(Held::List).or_else(|| bar.button_at(m.x, m.y).map(Held::Button));
+        // With its modifier held, the "+" of a computer opens a temp
+        // project: so until the button is let go, whenever the key is.
+        let all = modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT;
+        let temp = m.modifiers & all == Bar::temp_modifier() || m.kind == MouseKind::Up && matches!(self.held, Some(Held::List(Action::Temp(_))));
+        let hit = bar.temp_press(m.x, m.y, temp && m.button == 0).map(Held::List).or(hit);
+        // A second click on a temp project's name opens it in place.
+        let named = (m.kind == MouseKind::Up && m.button == 0 && m.clicks == 2).then(|| bar.temp_name_at(m.x, m.y)).flatten();
         let left = m.button == 0 && !(cfg!(target_os = "macos") && m.modifiers & modifiers::CONTROL != 0);
         match m.kind {
             MouseKind::Moved => {
@@ -216,6 +224,8 @@ impl Viewer {
                         Held::List(action) => self.list_action(view, action),
                         Held::Button(button) => self.use_button(view, button, (m.x, m.y)),
                     }
+                } else if let Some(id) = named {
+                    self.rename_workspace(view, id);
                 }
                 true
             }

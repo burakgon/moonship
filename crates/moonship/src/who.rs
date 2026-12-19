@@ -401,7 +401,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
         Request::Projects(call) => {
             let mut words = strs(&call.0);
             // A window's list, as it asks it, is the list.
-            if matches!(words.first(), Some(&("with-titles" | "with-tasks"))) {
+            if matches!(words.first(), Some(&("with-titles" | "with-tasks" | "with-temps"))) {
                 words.remove(0);
             }
             (Request::PROJECTS_TAG, words)
@@ -723,6 +723,16 @@ mod tests {
         assert_eq!(need(&Request::Profiles { words: words(&["always", "/p"]) }), Need::Anyone);
         assert_eq!(need(&projects(&["settings", "/p"])), Need::Anyone);
         assert_eq!(need(&projects(&["settings", "/p", "set", "a", "b"])), Need::Person("change a project's settings or read its variables"));
+        // The word a list is asked with stands before the request and is
+        // none of it: what follows is judged as it is without the word.
+        for with in ["with-titles", "with-tasks", "with-temps"] {
+            assert_eq!(need(&projects(&[with, "settings", "/p", "set", "a", "b"])), Need::Person("change a project's settings or read its variables"));
+            assert_eq!(need(&projects(&[with, "list"])), Need::Anyone);
+        }
+        // A temp project is anyone's to make and to keep, as a project is
+        // anyone's to add.
+        assert_eq!(need(&projects(&["temp", "/p"])), Need::Anyone);
+        assert_eq!(need(&projects(&["keep", "ws"])), Need::Anyone);
         assert_eq!(need(&projects(&["actions", "/p"])), Need::Anyone);
         assert_eq!(need(&projects(&["actions", "/p", "run", "Dev"])), Need::Anyone);
         assert_eq!(need(&projects(&["actions", "/p", "allow", "Dev"])), Need::Person(crate::projects::actions::CANNOT));

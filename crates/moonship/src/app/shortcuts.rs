@@ -1170,6 +1170,7 @@ mod tests {
         assert_eq!(named("resize_split:up,25"), Some(Command::DividerUp));
         assert_eq!(named("increase_font_size:2"), Some(Command::Bigger));
         assert_eq!(named("new_tab_card"), Some(Command::NewTabCard));
+        assert_eq!(named("new_temp_project"), Some(Command::NewTempProject));
     }
 
     #[test]

@@ -25,7 +25,8 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents).with_actions(self.action_runs());
+        let temp_in = bar.projects.temps.then(|| bar.abbreviate(&self.temp_folder()));
+        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents).with_actions(self.action_runs()).with_temp_in(temp_in);
         if scope == Scope::Servers {
             finder = finder.with_servers(self.read_servers(view));
         }

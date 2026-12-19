@@ -57,7 +57,7 @@ pub enum News {
 impl Start {
     pub fn new(view: View, id: u64, connection: Connection, projects: &Projects, order: Order) -> Self {
         let (tx, rx) = mpsc::channel();
-        let used: Vec<_> = projects.workspaces.iter().filter(|ws| ws.root == order.source.root).collect();
+        let used: Vec<_> = projects.saved().filter(|ws| ws.root == order.source.root).collect();
         let names: HashSet<String> = used.iter().map(|ws| ws.name.to_lowercase()).collect();
         let before = used.iter().map(|ws| ws.id.clone()).collect();
         let (route, job, waker) = (connection.clone(), order.clone(), view.waker());
@@ -127,7 +127,7 @@ impl Start {
             // The list can be faster than the answer.
             State::Underway(_) => {
                 let name = self.name();
-                let mut rows = projects.workspaces.iter().filter(|ws| ws.root == self.order.source.root);
+                let mut rows = projects.saved().filter(|ws| ws.root == self.order.source.root);
                 rows.any(|ws| !self.before.contains(&ws.id) && ws.name.starts_with(&name))
             }
         }

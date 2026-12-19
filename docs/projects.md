@@ -20,6 +20,41 @@ moonship --on studio projects add '~/work/orbit'
 
 Quote `~` for another computer, so that it is expanded there.
 
+## Open a temp project
+
+For a shell in a folder you do not want in the list for good, choose
+**File → New Temp Project** (⇧⌘N on Mac, Ctrl+Alt+N on Linux), or hold ⌘
+(Ctrl on Linux) and click the **+** beside the computer in the Sidebar: while
+the key is held, the **+** says what the click will do. Nothing is asked. The
+shell opens in the folder of the Terminal in front, where its shell is now;
+with a chat, a file or the browser in front, in the folder of the workspace;
+with nothing open, in the folder new Terminals start in. In Files,
+**New Temp Project Here** in a folder’s menu opens one there.
+
+A temp project is a project of its own at the end of the list, named after
+its folder and marked **Temp**; a second one in the same folder is “api 2”.
+It has what a workspace has: tabs, splits, agents, chats, Files and Changes.
+Where its folder is inside a Git repository, Changes is the repository’s, and
+Files shows the repository opened at the folder. It is gone from the list
+when its last tab closes, and after the computer restarts. Closing the window or updating Moonship does not end it. Nothing of
+it is saved, and its folder is never changed or deleted.
+
+To keep one, choose **Keep as Project** in its menu: it is saved with its
+tabs as they are. Where its folder is inside a project you already have, the
+menu says **Keep as Workspace in** that project instead, and it becomes a
+workspace there that shares the project’s folder. **Rename…**, or a second
+click on its name, gives it a name of its own; kept as a project of its own
+folder, the project takes that name. A temp project is not offered where saved ones are chosen: not in
+Settings, for a scheduled task, in Clean Up Workspaces or as the place of a
+new workspace.
+
+```sh
+moonship projects temp
+moonship projects temp ~/Downloads
+moonship --on studio projects temp '~/work/orbit'
+moonship projects keep ID
+```
+
 ## Start a workspace
 
 Press **⌘N** on Mac or **Ctrl+Shift+N** on Linux, or choose **New workspace**
@@ -229,6 +264,8 @@ same computer for the whole job.
 
 ```sh
 moonship projects list
+moonship projects temp [FOLDER]
+moonship projects keep ID
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
 moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
@@ -542,6 +579,16 @@ how it goes on the command line; another computer and the App are told
 it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
+
+A temp project is in none of these files. `list` tells of the open ones under
+`temps`, beside `workspaces` and never in it, each with `"temp":true`, with
+`"named":true` once you gave it a name and, where **Keep** would make it a
+workspace of a saved project, that project’s workspace as `keepIn`;
+`tempProjects` says that the computer has them. The
+Core that follows an update learns of them from `temps` in Moonship’s runtime
+folder, which the system empties when the computer restarts. A computer with
+a Moonship before this one answers that it does not know the command, and the
+window says to update it. The phones do not show temp projects yet.
 
 What a person does to the list's rows and to the notifications (0.29)
 goes to the Core as `List(words)`, tag 130, in the words of `moonship

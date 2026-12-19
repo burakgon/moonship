@@ -309,7 +309,7 @@ fn listed(bar: &Bar) -> Vec<Listed> {
             let last = bar.projects.last_start.as_ref().filter(|last| last.carries);
             let always = last.and_then(|last| last.always(&ws.root)).map(str::to_owned);
             let goes = last.and_then(|last| last.always_in_folder(&ws.root));
-            let workspaces = bar.projects.workspaces.iter().filter(|other| other.root == ws.root).count();
+            let workspaces = bar.projects.saved().filter(|other| other.root == ws.root).count();
             Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes, workspaces, pinned: bar.projects.pinned(&ws.root), archived: bar.projects.archived(&ws.root) }
         })
         .collect()

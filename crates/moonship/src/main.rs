@@ -302,6 +302,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          use the tools in an interactive agent
        moonship mcp [--stdio] [--browser] [--review]    agent tools over stdio
        moonship projects list            saved workspaces on this computer as JSON
+       moonship projects temp [FOLDER]   a shell in a folder as it is, as a temp project
        moonship projects help            create, share and delete workspaces
        moonship tasks list               scheduled tasks on this computer as JSON
        moonship tasks help               schedule words for an agent, run and pause them

@@ -9,6 +9,8 @@ use crate::app::projects::{self, Workspace};
 use crate::rows::{Mark as Placed, Put, Row};
 use std::fmt::Write as _;
 
+mod temp;
+
 /// What goes on in a workspace or a Terminal, by how much it asks of the
 /// user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -166,6 +168,11 @@ pub struct Entry {
     pub muted: bool,
     /// When the person last looked at it, by this computer's clock.
     pub(super) touched: Option<u64>,
+    /// A temp project: a row of its own after its computer's projects,
+    /// never under one. Its `root` is a key of its own, not the folder of
+    /// the project it may be in, and `tabs` how many tabs it holds.
+    pub(super) temp: bool,
+    tabs: usize,
 }
 
 impl Entry {
@@ -221,11 +228,13 @@ pub struct Group {
     pub rows: Vec<Entry>,
     /// It has no project to start a branch in yet.
     pub bare: bool,
+    /// It opens temp projects: its "+" does with the modifier held.
+    pub temps: bool,
 }
 
 impl Group {
     pub fn local() -> Self {
-        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false }
+        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, temps: false }
     }
 
     pub fn title(&self) -> &str {
@@ -352,6 +361,13 @@ pub enum Action {
     LetGo,
     /// The bar of the rows chosen, pressed where it has no button.
     Chosen,
+    /// A temp project on a computer, from the "+" of its heading with the
+    /// modifier held: in the folder in front, or in the home of another.
+    Temp(String),
+    /// The menu of a temp project of the computer in front, from the "⋯"
+    /// at its row's end, and Close Temp Project from the "×": by its id.
+    TempMenu(String),
+    CloseTemp(String),
 }
 
 /// Where rows are put, or what is done to them.
@@ -404,6 +420,11 @@ pub(super) enum Kind {
     Archived(usize, usize),
     /// A button over the row of a task, or of an agent of it.
     Quick(usize, usize, Option<usize>, Quick),
+    /// A temp project's row, and at its end under the pointer its menu and
+    /// what closes it.
+    Temp(usize, usize),
+    TempMore(usize, usize),
+    TempClose(usize, usize),
 }
 
 /// Where a row's icon has its middle and where its words begin, in points
@@ -489,6 +510,9 @@ pub struct List {
     /// Shift-click goes from.
     pub(super) picked: Vec<(String, Row)>,
     pub(super) anchor: Option<(String, Row)>,
+    /// What is kept of temp projects: whether the "+" shows their sign, and
+    /// when each was first seen.
+    temps: temp::Temps,
 }
 
 impl Default for List {
@@ -508,6 +532,7 @@ impl Default for List {
             seeing: super::tidy::Seeing::load(),
             picked: Vec::new(),
             anchor: None,
+            temps: Default::default(),
         }
     }
 }
@@ -529,6 +554,9 @@ impl List {
         | Kind::Agent(group, row, _)
         | Kind::Helper(group, row, _)
         | Kind::Shelf(group, row)
+        | Kind::Temp(group, row)
+        | Kind::TempMore(group, row)
+        | Kind::TempClose(group, row)
         | Kind::Quick(group, row, ..)) = kind
         else {
             return None;
@@ -606,6 +634,14 @@ impl List {
                     Quick::Snooze => Action::Snooze { computer, row },
                 }
             }
+            // As a project's own heading: back to where the person was.
+            Kind::Temp(..) => {
+                let (group, row) = self.entry(kind)?;
+                let terminal = if row.spreads() { row.last } else { row.terminal };
+                Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal }
+            }
+            Kind::TempMore(..) => Action::TempMenu(self.entry(kind)?.1.workspace.clone()),
+            Kind::TempClose(..) => Action::CloseTemp(self.entry(kind)?.1.workspace.clone()),
         })
     }
 
@@ -664,7 +700,8 @@ fn hues<'a>(roots: impl Iterator<Item = &'a Workspace>) -> HashMap<&'a str, usiz
 /// its height and what it is.
 fn rows_of(entry: &Entry, group: usize, row: usize) -> Vec<(f64, f64, Kind)> {
     // The agents of a task that has several stand under its name.
-    let step = if entry.own || !entry.spreads() { 0. } else { STEP };
+    // So do those of a temp project, under its name.
+    let step = if entry.temp || !entry.own && entry.spreads() { STEP } else { 0. };
     let helpers = |under: &dyn Fn(&Helper) -> bool| {
         let all = entry.helpers.iter().enumerate().filter(|(_, helper)| under(helper));
         all.map(|(helper, _)| (10. + step + STEP, 26., Kind::Helper(group, row, helper))).collect::<Vec<_>>()
@@ -855,7 +892,7 @@ impl Bar {
         let listed = &self.projects.workspaces;
         let mut roots = Vec::<(&str, Vec<&Workspace>)>::new();
         let mut at = HashMap::<&str, usize>::new();
-        for ws in listed {
+        for ws in listed.iter().filter(|ws| !ws.temp) {
             let index = *at.entry(&ws.root).or_insert_with(|| {
                 roots.push((&ws.root, Vec::new()));
                 roots.len() - 1
@@ -898,6 +935,9 @@ impl Bar {
             });
             entries.insert(at, entry);
         }
+        // The temp projects, after the projects and in the order they were
+        // made: each a row of its own, whatever project its folder is in.
+        entries.extend(listed.iter().filter(|ws| ws.temp).map(|ws| self.temp_entry(ws, &order)));
         entries
     }
 
@@ -927,13 +967,15 @@ impl Bar {
             put: None,
             muted: false,
             touched: None,
+            temp: false,
+            tabs: 0,
         }
     }
 
     /// The letters and the color a project goes by here.
     pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
         let mut seen = HashSet::new();
-        let roots = self.projects.workspaces.iter().filter(|ws| seen.insert(ws.root.as_str()));
+        let roots = self.projects.saved().filter(|ws| seen.insert(ws.root.as_str()));
         let mark = self.projects.marks.get(root);
         let letters = mark.map(|mark| mark.letters.clone()).filter(|letters| !letters.is_empty()).unwrap_or_else(|| self.badge(root, project));
         (letters, mark.and_then(|mark| mark.hue).unwrap_or_else(|| hues(roots).get(root).copied().unwrap_or(0)))
@@ -1019,6 +1061,8 @@ impl Bar {
             put: (!own).then(|| Row::Workspace(ws.id.clone())).and_then(|row| self.sidebar.list.mark(&row)),
             muted: self.sidebar.list.muted(&Row::Workspace(ws.id.clone())),
             touched: self.sidebar.list.touched(&Row::Workspace(ws.id.clone())),
+            temp: false,
+            tabs: 0,
         }
     }
 
@@ -1029,7 +1073,8 @@ impl Bar {
             status: status.to_owned(),
             detail: detail.to_owned(),
             rows: self.entries(),
-            bare: self.projects.ready && !self.projects.workspaces.iter().any(|ws| ws.git),
+            bare: self.projects.ready && !self.projects.saved().any(|ws| ws.git),
+            temps: self.projects.ready && self.projects.temps,
         }
     }
 
@@ -1085,7 +1130,8 @@ impl Bar {
     /// is something to fold.
     pub fn project_of(&self, computer: &str, workspace: &str) -> Option<(&str, bool)> {
         let group = self.list.groups.iter().find(|group| group.name == computer)?;
-        let root = &group.rows.iter().find(|row| row.workspace == workspace)?.root;
+        // A temp project is no project to fold.
+        let root = &group.rows.iter().find(|row| row.workspace == workspace && !row.temp)?.root;
         let first = group.rows.iter().position(|row| &row.root == root)?;
         group.folds(first).then(|| (root.as_str(), self.list.away(computer, root)))
     }
@@ -1207,6 +1253,9 @@ impl Bar {
             let midnight = tidy::midnight(crate::core::seconds());
             let mut row = 0;
             let mut archived = 0;
+            let mut archived_told = false;
+            // Whether the block before left room under it.
+            let mut spaced = false;
             while row < group.rows.len() {
                 let block = group.block(row);
                 // An archived project is left out, unless they are shown
@@ -1233,8 +1282,23 @@ impl Bar {
                     row += block.len();
                     continue;
                 }
-                put(&mut y, 10., 32., Kind::Project(at, row));
-                if !self.list.away(&group.name, &block[0].root) {
+                // A temp project is a row of two lines: eight points under
+                // the projects, and four under the one before it.
+                let apart = block[0].temp;
+                // The projects' "1 archived · Show" closes the projects, before
+                // the temp projects at the list's end (0.31).
+                if apart && archived > 0 && !archived_told {
+                    put(&mut y, 10., 26., Kind::Archived(at, archived));
+                    archived_told = true;
+                }
+                if apart {
+                    let first = row > 0 && !group.rows[row - 1].temp;
+                    y += px(if !first { 3. } else if spaced { 1. } else { 7. });
+                    put(&mut y, 10., temp::HEIGHT, Kind::Temp(at, row));
+                } else {
+                    put(&mut y, 10., 32., Kind::Project(at, row));
+                }
+                if apart || !self.list.away(&group.name, &block[0].root) {
                     let (shelved, shown): (Vec<_>, Vec<_>) = seen.into_iter().partition(|seen| seen.shelved);
                     for one in &shown {
                         put(&mut y, one.left, one.height, one.kind);
@@ -1252,11 +1316,14 @@ impl Bar {
                         }
                     }
                     // What belongs together stands together.
-                    y += px(if block.len() > 1 || block[0].spreads() || !shelved.is_empty() { 6. } else { 0. });
+                    spaced = block.len() > 1 || block[0].spreads() || !shelved.is_empty();
+                    y += px(if spaced { 6. } else { 0. });
+                } else {
+                    spaced = false;
                 }
                 row += block.len();
             }
-            if archived > 0 {
+            if archived > 0 && !archived_told {
                 put(&mut y, 10., 26., Kind::Archived(at, archived));
             }
             if group.bare && group.connected() {
@@ -1304,6 +1371,8 @@ impl Bar {
             .collect();
         places.extend(adds);
         places.extend(gears);
+        let ends = self.temp_ends(&places);
+        places.extend(ends);
         let quick = self.quick_places(&places);
         places.extend(quick);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
@@ -1340,7 +1409,7 @@ impl Bar {
         if self.new_work {
             return false;
         }
-        if matches!(kind, Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..)) {
+        if matches!(kind, Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..) | Kind::TempMore(..) | Kind::TempClose(..)) {
             return false;
         }
         let Some((group, entry)) = self.list.entry(kind) else { return false };
@@ -1397,8 +1466,15 @@ impl Bar {
         }
         if let Some(place) = self.place_at(x, y) {
             return Some(Cow::Owned(match place.kind {
-                Kind::Start(at) if self.list.groups[at].name == self.list.active => format!("Add a project to {}", self.list.groups[at].title()),
-                Kind::Start(at) => format!("New workspace on {}", self.list.groups[at].title()),
+                Kind::Start(at) if self.temp_sign(at) => self.sign_tip(at),
+                Kind::Start(at) if self.list.groups[at].name == self.list.active => format!("Add a project to {}{}", self.list.groups[at].title(), self.temp_hint(at)),
+                Kind::Start(at) => format!("New workspace on {}{}", self.list.groups[at].title(), self.temp_hint(at)),
+                Kind::Temp(..) => {
+                    let (_, entry) = self.list.entry(place.kind)?;
+                    format!("{} · Temp project · {}", entry.name, entry.folder)
+                }
+                Kind::TempMore(..) => "More".into(),
+                Kind::TempClose(..) => "Close Temp Project".into(),
                 Kind::Folder(_) => "Open a project folder to start a branch in it".into(),
                 Kind::Task(_, task) => {
                     let task = self.tasks.get(task)?;
@@ -1497,7 +1573,9 @@ impl Bar {
             Kind::Computer(at) => {
                 let group = &self.list.groups[at];
                 let x = r.x + p.px(10.);
-                let width = self.wide(Style::Section, group.title()).min(end - x - p.px(70.));
+                // Cut short before what the "+" says while it shows the sign.
+                let sign = self.temp_sign(at);
+                let width = self.wide(Style::Section, group.title()).min(end - x - p.px(70.) - self.sign_room(at));
                 p.text(Rect { x, width: width + 1, ..r }, group.title(), Style::Section, Align::Start, if over { c.label } else { c.secondary });
                 let beside = x + width + p.px(7.);
                 let ink = match group.status.as_str() {
@@ -1519,11 +1597,12 @@ impl Bar {
                 }
                 // Put away, it still tells who waits.
                 let waiting = if self.list.folded.contains(&group.name) { group.rows.iter().map(|row| row.waiting).sum() } else { 0 };
-                if waiting > 0 {
+                if waiting > 0 && !sign {
                     let at = Rect { x: end - p.px(48.), width: p.px(16.), ..r };
                     p.icon(at, Icon::Question, c.status[2]);
                 }
             }
+            Kind::Start(at) if self.temp_sign(at) => self.sign_marks(r, over, theme, &mut p),
             Kind::Start(_) => {
                 if over {
                     p.fill(r, 8., c.hover);
@@ -1531,6 +1610,14 @@ impl Bar {
                 p.sized(r, Icon::Plus, 14., if over { c.label } else { c.secondary });
             }
             Kind::Task(_, task) => self.task_marks(task, r, over, theme, &mut p),
+            Kind::Temp(..) => {
+                let Some((_, entry)) = self.list.entry(place.kind) else { return };
+                let over = hovered.and_then(temp::row) == Some(place.kind);
+                self.face(place, over, theme, &mut p);
+                self.temp_marks(entry, place, hovered, theme, &mut p);
+            }
+            // Drawn with their row.
+            Kind::TempMore(..) | Kind::TempClose(..) => {}
             Kind::Folder(_) => {
                 if over {
                     p.fill(r, 9., c.hover);
@@ -1837,7 +1924,7 @@ impl Bar {
 
     /// Where the name of a workspace of the computer in front stands.
     pub(super) fn row_name(&self, id: &str) -> Option<Rect> {
-        self.name_in(|kind, entry| matches!(kind, Kind::Entry(..)) && entry.workspace == id)
+        self.name_in(|kind, entry| matches!(kind, Kind::Entry(..) | Kind::Temp(..)) && entry.workspace == id)
     }
 
     /// And that of an agent's row.
@@ -1848,8 +1935,13 @@ impl Bar {
     fn name_in(&self, wanted: impl Fn(Kind, &Entry) -> bool) -> Option<Rect> {
         let place = self.list.places.iter().find(|place| self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && wanted(place.kind, entry)))?;
         let x = place.rect.x + self.px(WORDS - 5.);
-        let top = if place.rect.height > self.px(40.) { 3. } else { 5. };
-        Some(Rect { x, y: place.rect.y + self.px(top), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })
+        // A temp project's name stands in the line of its tile.
+        let (top, height) = match place.kind {
+            Kind::Temp(..) => (5., 22.),
+            _ if place.rect.height > self.px(40.) => (3., 20.),
+            _ => (5., 20.),
+        };
+        Some(Rect { x, y: place.rect.y + self.px(top), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(height) })
     }
 
     fn fixed_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -1915,7 +2007,7 @@ impl Bar {
                 [(style, row.name.as_str()), (Style::Name, row.project.as_str()), (Style::Age, row.age.as_str())].into_iter().chain(agents).chain(helpers)
             });
             std::iter::once((Style::Section, group.title())).chain(names)
-        })
+        }).chain(temp::TEXTS)
     }
 
     /// Whether an arc turns in the list. One that nobody sees, scrolled away
@@ -1929,7 +2021,7 @@ impl Bar {
                 Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
                 Kind::Agent(_, _, at) => entry.agents.get(at).map(|agent| agent.state),
                 Kind::Project(_, first) => self.list.away(&group.name, &entry.root).then(|| group.sum(first).state),
-                Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) => None,
+                Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::TempMore(..) | Kind::TempClose(..) => None,
                 _ => (!entry.spreads()).then_some(entry.state),
             }
         });
@@ -1982,8 +2074,18 @@ impl Bar {
                     let group = &self.list.groups[at];
                     let _ = writeln!(out, "computer {} {rect} {} {}", group.name, group.status, group.title());
                 }
+                // What the "+" does with the modifier held, where its
+                // computer opens temp projects, and whether it shows that.
                 Kind::Start(at) => {
-                    let _ = writeln!(out, "computer-new {} {rect}", self.list.groups[at].name);
+                    let temp = if self.temp_sign(at) { " temp-sign" } else if self.list.groups[at].temps { " temp" } else { "" };
+                    let _ = writeln!(out, "computer-new {} {rect}{temp}", self.list.groups[at].name);
+                }
+                Kind::Temp(..) => self.describe_temp(place, out),
+                Kind::TempMore(..) => {
+                    let _ = writeln!(out, "temp-more {rect}");
+                }
+                Kind::TempClose(..) => {
+                    let _ = writeln!(out, "temp-close {rect}");
                 }
                 Kind::Task(_, task) => {
                     let Some(task) = self.tasks.get(task) else { continue };
@@ -2081,6 +2183,9 @@ mod tests {
                 deletable: false,
                 terminals: terminals.to_vec(),
                 setup: None,
+                temp: false,
+                keep_in: None,
+                named: false,
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
         }
@@ -2362,6 +2467,9 @@ mod tests {
                         deletable: !own,
                         terminals,
                         setup: None,
+                        temp: false,
+                        keep_in: None,
+                        named: false,
                     });
                 }
                 ("terminal", &[_, program, app, status, message, title, name]) => {
@@ -2567,7 +2675,7 @@ mod tests {
     fn every_computer_has_a_heading_and_the_rows_follow_it_wherever_the_list_is_scrolled() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
         let studio = listing(&[("ingest", "", "ingest", "main", &[1])]).group("studio", "online", "12 ms");
-        let offline = Group { name: "attic".into(), status: "offline".into(), detail: "Offline".into(), rows: vec![], bare: false };
+        let offline = Group { name: "attic".into(), status: "offline".into(), detail: "Offline".into(), rows: vec![], bare: false, temps: false };
         bar.lay_out((1280, 800), 1.);
         bar.groups_changed("local", vec![Group::local(), studio, offline]);
         let scene = bar.describe();
@@ -2726,5 +2834,72 @@ mod tests {
         bar.projects.workspaces[0].git = true;
         bar.lay_out((1280, 800), 1.);
         assert!(!bar.describe().contains("open-folder"));
+    }
+
+    #[test]
+    fn temp_projects_are_rows_of_their_own_after_the_projects_and_the_plus_opens_one_with_its_modifier() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/code/orbit-fix", "fix", "fix", &[2])]);
+        // One in a folder of a saved project, with two tabs; one elsewhere.
+        for (id, name, root, folder, terminals) in [("t1", "api", "/code/orbit", "/code/orbit/crates/api", &[3u32, 4][..]), ("t2", "Old notes", "/home/notes", "/home/notes", &[5][..])] {
+            let temp = Workspace { id: id.into(), root: root.into(), project: name.into(), folder: folder.into(), name: name.into(), terminals: terminals.to_vec(), temp: true, ..bar.projects.workspaces[0].clone() };
+            bar.projects.workspaces.push(temp);
+            bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
+        }
+        bar.projects.workspaces[2].keep_in = Some("id-orbit".into());
+        bar.projects.index();
+        bar.note_temps();
+        bar.focus = Some(4);
+        let see = |bar: &mut Bar| {
+            bar.lay_out((1280, 800), 1.);
+            bar.groups_changed("local", vec![Group::local()]);
+            bar.lay_out((1280, 800), 1.);
+            // Drawing it must hold for every row, the dashed ones too.
+            for look in ["dark", "light", "oled"] {
+                assert!(!bar.marks(&Theme::named(look).unwrap()).is_empty());
+            }
+            bar.describe()
+        };
+        let scene = see(&mut bar);
+        let lines: Vec<&str> = scene.lines().filter(|line| ["workspace ", "temp "].iter().any(|kind| line.starts_with(kind))).collect();
+        let kinds: Vec<&str> = lines.iter().map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).map(|said| &*said.leak()).collect();
+        // After the saved ones, each alone: the one in orbit's folder is
+        // not a workspace under orbit, and no project's "+" or fold is its.
+        assert_eq!(kinds, ["workspace local.orbit", "workspace local.fix", "temp local.api", "temp local.Old_notes"], "{scene}");
+        assert!(lines[2].ends_with(" front 4 | /code/orbit/crates/api"), "{scene}");
+        assert!(lines[3].ends_with(" back 5 | /home/notes"), "{scene}");
+        assert!(scene.contains("temp-end local.api ") && scene.lines().any(|line| line.starts_with("temp-end local.api ") && line.ends_with(" 2 2 tabs")), "{scene}");
+        assert_eq!(scene.matches("project-new ").count(), 1, "{scene}");
+        assert_eq!(scene.matches("temp-more ").count(), 2, "{scene}");
+        // A press on its row shows it, on its cross closes it, on its
+        // menu opens that.
+        assert_eq!(press(&bar, "temp local.Old_notes"), Some(Action::Open { computer: "local".into(), workspace: "t2".into(), terminal: Some(5) }));
+        let ends = |what: &str, at: usize| {
+            let line = scene.lines().filter(|line| line.starts_with(what)).nth(at).unwrap();
+            let n: Vec<f64> = line.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
+            bar.list_action_at(n[0] + n[2] / 2., n[1] + n[3] / 2.)
+        };
+        assert_eq!(ends("temp-more ", 1), Some(Action::TempMenu("t2".into())));
+        assert_eq!(ends("temp-close ", 0), Some(Action::CloseTemp("t1".into())));
+        // A computer of before opens none: its "+" is as it was, held key
+        // or not. One that does opens one with the key, and says so.
+        let plus = scene.lines().find(|line| line.starts_with("computer-new local ")).unwrap();
+        assert!(!plus.ends_with("temp"), "{plus}");
+        let n: Vec<f64> = plus.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        let (x, y) = (n[0] + n[2] / 2., n[1] + n[3] / 2.);
+        assert_eq!(bar.temp_press(x, y, true), None);
+        bar.projects.temps = true;
+        let scene = see(&mut bar);
+        assert!(scene.lines().any(|line| line.starts_with("computer-new local ") && line.ends_with(" temp")), "{scene}");
+        assert_eq!(bar.temp_press(x, y, false), None);
+        assert_eq!(bar.temp_press(x, y, true), Some(Action::Temp("local".into())));
+        assert!(bar.show_temp_sign(Some("/code/orbit/crates/api".into())));
+        let scene = see(&mut bar);
+        assert!(scene.lines().any(|line| line.starts_with("computer-new local ") && line.ends_with(" temp-sign")), "{scene}");
+        assert_eq!(bar.list_tip(x, y).as_deref(), Some("New temp project in /code/orbit/crates/api"));
+        // The last tab of one closed: its row leaves with it.
+        bar.projects.workspaces.retain(|ws| ws.id != "t2");
+        bar.projects.index();
+        bar.note_temps();
+        assert!(!see(&mut bar).contains("Old_notes"));
     }
 }

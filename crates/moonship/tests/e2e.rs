@@ -8187,7 +8187,11 @@ fn a_field_of_the_settings_screen_takes_what_a_turkish_keyboard_types() {
     // A key held with Control types nothing in it, though macOS makes
     // text of some: of Control, Option and N, the ~ that Option and N type.
     key(&mut app, "down", 0x0b, CONTROL, ["\u{2}", "b", "B"]);
-    key(&mut app, "down", 0x2d, CONTROL | OPTION, ["~", "n", "N"]);
+    // On Linux Ctrl+Alt+N is New Temp Project's, and types nothing by
+    // being a command: the key is a Mac's to try.
+    if cfg!(target_os = "macos") {
+        key(&mut app, "down", 0x2d, CONTROL | OPTION, ["~", "n", "N"]);
+    }
     settings_field_until(&mut app, Some(("command", false, "sh -c \"a\\\"b\"")));
     // Nor does one held with Command: ⌘A is the menu's Select All.
     key(&mut app, "down", 0x0a, COMMAND, ["\"", "\"", "é"]);

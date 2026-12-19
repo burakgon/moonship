@@ -106,7 +106,7 @@ impl NewWorkspace {
     /// newest first: three at most.
     pub(super) fn recent(&self, bar: &Bar) -> Vec<&Conversation> {
         let Some(source) = &self.source else { return vec![] };
-        let mut folders: Vec<&str> = bar.projects.workspaces.iter().filter(|ws| ws.root == source.root).map(|ws| ws.folder.as_str()).collect();
+        let mut folders: Vec<&str> = bar.projects.saved().filter(|ws| ws.root == source.root).map(|ws| ws.folder.as_str()).collect();
         folders.push(&source.root);
         let here = |folder: &str| folders.iter().any(|here| folder == *here || folder.strip_prefix(here).is_some_and(|rest| rest.starts_with('/')));
         let mut rows: Vec<&Conversation> = self.recent.rows.iter().filter(|c| here(&c.folder)).collect();
@@ -296,7 +296,7 @@ impl NewWorkspace {
         }
         // Without a project, under the row, the key of a Terminal.
         let shell = Rect { x: column.x, y: row_y + px(row + below + SHELL_GAP), width: column.width, height: px(ROW) };
-        let shell = (self.source.is_none() && bar.projects.workspaces.is_empty() && shell.y + shell.height + px(MARGIN) <= area.y + area.height).then_some(shell);
+        let shell = (self.source.is_none() && bar.projects.saved().next().is_none() && shell.y + shell.height + px(MARGIN) <= area.y + area.height).then_some(shell);
         Form {
             area,
             column,

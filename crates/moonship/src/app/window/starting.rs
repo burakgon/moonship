@@ -182,7 +182,8 @@ impl Viewer {
     pub(super) fn new_workspace(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        let here = ws.linked();
+        // Nothing branches from a temp project before it is kept.
+        let here = ws.linked() && !ws.temp;
         let source = if here { Some(ws) } else { bar.projects.main(&ws.root) };
         if let Some(source) = source.map(|ws| Source::of(ws, bar)) {
             self.compose(view, Some(source), here);
@@ -206,7 +207,7 @@ impl Viewer {
     /// Opens the card for a project, by its folder.
     pub(super) fn new_workspace_of(&mut self, view: View, project: &str) {
         let Some(bar) = &self.bar else { return };
-        let of = bar.projects.main(project).or_else(|| bar.projects.workspaces.iter().find(|ws| ws.root == project));
+        let of = bar.projects.main(project).or_else(|| bar.projects.saved().find(|ws| ws.root == project));
         match of.map(|ws| Source::of(ws, bar)) {
             Some(source) => self.compose(view, Some(source), false),
             // Not known any more: the card asks for the project itself.

@@ -411,6 +411,9 @@ impl Core {
                 self.remember_workspace(id, self.layout.opener(id), &folder);
             }
         }
+        // After a reboot none of the temp projects has a Terminal, and after
+        // a Handoff those whose last one closed meanwhile: they leave.
+        self.projects.sweep(&self.layout.workspaces);
         let interrupted: Vec<_> = self.layout.consultations.all().iter()
             .filter(|t| t.open() && !self.live(t.terminal)).map(|t| t.terminal).collect();
         for id in interrupted {
@@ -485,13 +488,27 @@ impl Core {
         }
     }
 
+    /// What comes back after a reboot, without the temp projects: nothing
+    /// of them does, and a Terminal brought back without its workspace
+    /// would save its folder as a project.
+    fn restorable(&self) -> Layout {
+        let mut saved = self.layout.restorable();
+        let temps: Vec<u32> = saved.workspaces.iter().filter(|(_, workspace)| self.projects.is_temp(workspace)).map(|(&id, _)| id).collect();
+        for id in temps {
+            if saved.contains(id) {
+                saved.remove(id);
+            }
+        }
+        saved
+    }
+
     /// Writes what comes back after a reboot, if it changed, unless the
     /// file tells of Terminals that wait to be restored. The serve loop
     /// does at each turn, before the turn's requests are heard.
     fn keep_restorable(&mut self) {
         self.restore_changed = false;
         let (Some(path), Some(kept)) = (&self.restore_path, &self.kept) else { return };
-        let bytes = restore::encode(self.owner, &self.layout.restorable());
+        let bytes = restore::encode(self.owner, &self.restorable());
         if bytes != *kept && restore::write(path, &bytes).is_ok() {
             self.kept = Some(bytes);
         }
@@ -854,7 +871,7 @@ impl Core {
             return Reply::Restored { ids: Vec::new() };
         }
         let saved = self.restore_path.as_deref().and_then(restore::read);
-        let bytes = restore::encode(self.owner, &self.layout.restorable());
+        let bytes = restore::encode(self.owner, &self.restorable());
         if let Some(path) = &self.restore_path
             && let Err(e) = restore::write(path, &bytes)
         {
@@ -2386,6 +2403,8 @@ impl Core {
         }
         if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
         self.layout.remove(id);
+        // A temp project goes with its last Terminal.
+        self.projects.sweep(&self.layout.workspaces);
         self.codexes.remove(&id);
         self.antigravities.remove(&id);
         self.held.remove(&id);

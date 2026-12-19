@@ -27,7 +27,8 @@ impl Viewer {
             id: ws.id.clone(),
             terminal,
             folder: bar.works_in(terminal).unwrap_or_default().to_owned(),
-            leaves: !ws.main(),
+            // A temp project leaves by itself, with its last tab.
+            leaves: !ws.main() && !ws.temp,
             pulse: bar.pulse(ws, self.panes.iter().filter_map(|pane| Some((pane.id, pane.row()?)))),
             panel: self.changes_area().is_some() && if self.control { self.visible } else { view.on_screen() },
             active: self.in_front(view),
