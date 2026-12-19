@@ -107,6 +107,11 @@ X11Forwarding no
 # The SFTP subsystem chooses its own start directory, independently of HOME.
 Subsystem sftp internal-sftp -d "$dir"
 EOF
+# A lab whose HOME is outside the account's own (under /private/tmp, whose
+# folder anyone may write in) has its key refused by sshd's check of the
+# folders above it: that check is for the account's own keys, not this one.
+account_home=$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
+case "$dir" in "$account_home"/*) ;; *) printf 'StrictModes no\n' >>"$dir/configuration" ;; esac
 # sshd accepts the first SetEnv block only.
 printf 'SetEnv XDG_CONFIG_HOME=%s/.config MOONSHIP_RUNTIME_DIR=%s/run MOONSHIP_SETTINGS=%s/config/settings MOONSHIP_RESTORE=%s/state/restore' \
     "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
