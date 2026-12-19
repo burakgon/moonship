@@ -586,15 +586,24 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
                 Err(_) => *pipe = None,
             }
         }
-        if out.is_none() && err.is_none() {
-            match child.try_wait() {
-                Ok(Some(status)) => break if status.success() { Ok(()) } else { Err(READ) },
-                Ok(None) => {}
-                Err(_) => break Err(READ),
-            }
+        if moved {
+            continue;
         }
-        if !moved {
-            std::thread::sleep(Duration::from_millis(3));
+        if out.is_none() && err.is_none() && stdin.is_none() {
+            // All it said is read: what is left is its end.
+            break match super::ended(&mut child, deadline) {
+                Ok(Some(status)) if status.success() => Ok(()),
+                Ok(Some(_)) | Err(_) => Err(READ),
+                Ok(None) => Err(super::BUSY),
+            };
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        // Nothing moves now: wait on the pipes themselves until one does,
+        // or the time is up.
+        let wanted = [(out.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (err.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (stdin.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLOUT)];
+        let mut pipes: Vec<crate::sys::PollFd> = wanted.into_iter().filter_map(|(fd, events)| Some(crate::sys::PollFd { fd: fd?, events, revents: 0 })).collect();
+        if crate::sys::poll(&mut pipes, left).is_err() {
+            break Err(READ);
         }
     };
     if result.is_err() && matches!(child.try_wait(), Ok(None)) {

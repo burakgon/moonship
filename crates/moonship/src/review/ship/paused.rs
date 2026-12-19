@@ -374,16 +374,12 @@ fn written(root: &str, object: &str, to: &Path) -> Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| NOT_WHOLE)?;
-    let until = Instant::now() + Duration::from_secs(120);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
-            Ok(Some(_)) => return Err(NOT_WHOLE),
-            _ => {
-                super::super::end(&mut child);
-                return Err(NOT_WHOLE);
-            }
+    match super::super::ended(&mut child, Instant::now() + Duration::from_secs(120)) {
+        Ok(Some(status)) if status.success() => Ok(()),
+        Ok(Some(_)) => Err(NOT_WHOLE),
+        _ => {
+            super::super::end(&mut child);
+            Err(NOT_WHOLE)
         }
     }
 }
