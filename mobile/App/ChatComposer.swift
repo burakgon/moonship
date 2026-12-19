@@ -110,8 +110,12 @@ struct ChatComposer: View {
     @State private var picking = false
     @State private var importing = false
     @State private var camera = false
-    @State private var commands: [(name: String, about: String)] = []
+    @State private var commands: [(name: String, about: String, hint: String)] = []
     @State private var paths: [String]?
+    /// Full Access, asked once before it is given.
+    /// The width the field's card has: under 340 the agent's mark never
+    /// stands in the row.
+    @State private var width: CGFloat = 400
     var focused: FocusState<Bool>.Binding
 
     private var chat: String { terminal.conversation ?? "" }
@@ -170,6 +174,14 @@ struct ChatComposer: View {
     /// The account the chat runs in; its plan is the ring's.
     private var account: String { ChatStart.account(host.layout.profiles[terminal.id], agent: agent) }
 
+    /// The agent's mark folds into "+" while words are being written, so the
+    /// words have the row; in a narrow pane it never stands there.
+    private var markInRow: Bool {
+        width >= 340 && !(focused.wrappedValue && !text.isEmpty)
+    }
+
+    private var access: ChatAccess? { ChatAccess(feed.state) }
+
     /// The word being written, when it is a "/" command or an "@" file.
     private var asking: (mark: Character, query: String)? {
         let word = text.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init) ?? ""
@@ -221,7 +233,7 @@ struct ChatComposer: View {
                     HStack(alignment: .bottom, spacing: 10) {
                         plus
                         field(lines: 1...5).padding(.bottom, 7)
-                        if let model = shown("model") { modelChip(model, mark: true) }
+                        if markInRow, let model = shown("model") { modelChip(model, mark: true) }
                         action
                     }
                     .foregroundStyle(.primary)
@@ -232,6 +244,8 @@ struct ChatComposer: View {
             }
             .padding(.horizontal, 16).padding(.top, oneRow ? 8 : 14)
             .padding(.bottom, oneRow ? 8 : 10)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .animation(.snappy(duration: 0.2), value: markInRow)
             .background {
                 // In light a white card with a hairline and a soft shadow, as on
                 // the desktop; on a dark ground a tint of its text.
@@ -260,6 +274,8 @@ struct ChatComposer: View {
             #endif
         }
         .onChange(of: text) { UserDefaults.standard.set(text, forKey: "chat-draft-" + chat) }
+
+
         .photosPicker(isPresented: $picking, selection: $photos, maxSelectionCount: 4, matching: .images)
         .onChange(of: photos) {
             let items = photos
@@ -288,9 +304,19 @@ struct ChatComposer: View {
     }
 
     private func field(lines: ClosedRange<Int>) -> some View {
-        TextField(placeholder, text: Bindable(feed).draft, axis: .vertical)
-            .chatFont(size: 16).lineLimit(lines).focused(focused)
-            .accessibilityIdentifier("chat-field")
+        // Typed by hand: the conversation's draft follows a moment after.
+        TextField(
+            placeholder,
+            text: Binding(
+                get: { feed.draft },
+                set: {
+                    guard $0 != feed.draft else { return }
+                    feed.draft = $0
+                    feed.typed()
+                }), axis: .vertical
+        )
+        .chatFont(size: 16).lineLimit(lines).focused(focused)
+        .accessibilityIdentifier("chat-field")
     }
 
     private var plus: some View {
@@ -302,9 +328,31 @@ struct ChatComposer: View {
             Button("Paste", systemImage: "doc.on.clipboard") { pasteImage() }
                 .disabled(!UIPasteboard.general.hasImages)
             Button("File", systemImage: "doc") { importing = true }
-            if oneRow && !optionsLabel.isEmpty {
+            if oneRow {
                 Divider()
-                Button("Model and Mode", systemImage: "slider.horizontal.3") { options = true }
+                // The mark folded away: the model is here.
+                if !markInRow, let model = shown("model") {
+                    Button {
+                        startsWith = true
+                    } label: {
+                        Label(
+                            title: { Text(verbatim: [model, shown("effort")].compactMap { $0 }.joined(separator: " ")) },
+                            icon: { Image(systemName: "cpu") })
+                    }
+                }
+                if let access {
+                    Button {
+                        feed.sheet = .access
+                    } label: {
+                        Label(
+                            String(localized: "What It May Do: \(access.shown + (access.plan?.on == true ? " · Plan First" : ""))…"),
+                            systemImage: "hand.raised")
+                    }
+                    .accessibilityIdentifier("chat-plus-access")
+                }
+                if !optionsLabel.isEmpty {
+                    Button("Model and Mode", systemImage: "slider.horizontal.3") { options = true }
+                }
             }
         } label: {
             Image(systemName: "plus").chatFont(size: 17).frame(width: 30, height: 30)
@@ -316,7 +364,18 @@ struct ChatComposer: View {
         HStack(spacing: 10) {
             plus
             if let model = shown("model") { modelChip(model) }
-            if let mode = said("mode"), !mode.isEmpty {
+            if let access {
+                Button {
+                    feed.sheet = .access
+                } label: {
+                    ChatAccessLabel(access: access)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("What it may do"))
+                .accessibilityValue(Text(verbatim: access.shown + (access.plan?.on == true ? ", Plan First" : "")))
+                .accessibilityIdentifier("chat-access")
+                .layoutPriority(1)
+            } else if let mode = said("mode"), !mode.isEmpty {
                 // In the room there is: whole, else its short word whole,
                 // else not at all beside the chip ("+" has it too). Never
                 // cut inside a word.
@@ -398,16 +457,21 @@ struct ChatComposer: View {
 
     @ViewBuilder private var suggestions: some View {
         if let asking {
+            let slashes = ChatSlash.filter(
+                ChatSlash.all(feed, agents: commands), asking.query)
             let shown: [(String, String)] =
                 asking.mark == "/"
-                ? commands.filter { asking.query.isEmpty || $0.name.lowercased().contains(asking.query) }
-                    .prefix(6).map { ($0.name, $0.about) }
+                ? slashes.prefix(focused.wrappedValue && oneRow ? 5 : 8).map { ($0.name, $0.about) }
                 : (paths ?? []).filter { asking.query.isEmpty || $0.lowercased().contains(asking.query) }
                     .prefix(6).map { ($0, "") }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown, id: \.0) { name, about in
                     Button {
-                        complete(with: asking.mark == "@" ? "@" + name : name)
+                        if asking.mark == "/", let slash = slashes.first(where: { $0.name == name }) {
+                            choose(slash)
+                        } else {
+                            complete(with: asking.mark == "@" ? "@" + name : name)
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: name).chatFont(
@@ -432,12 +496,41 @@ struct ChatComposer: View {
     private func load(_ mark: Character) async {
         if mark == "/", commands.isEmpty {
             let answer = try? await feed.session.request(["do": "commands"])
-            commands = (answer?["commands"]?.array ?? []).compactMap { command in
-                command["name"]?.string.map { ($0, command["about"]?.string ?? "") }
+            commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap { command in
+                command["name"]?.string.map {
+                    ($0.hasPrefix("/") ? $0 : "/" + $0, command["about"]?.string ?? "", command["hint"]?.string ?? "")
+                }
             }
         } else if mark == "@", paths == nil, let bridge = host.bridge {
             paths = (try? await bridge.projectFiles(terminal: terminal.id, in: feed.hello?.folder ?? ""))?.paths ?? []
         }
+    }
+
+    /// A command of the list chosen: the chat's own does its thing; the
+    /// agent's goes into the field to be sent.
+    private func choose(_ slash: ChatSlash) {
+        switch slash.run {
+        case .words:
+            complete(with: slash.name)
+            return
+        case .panel(let which): feed.sheet = .panel(which)
+        case .clear: feed.ask(["do": "clear"])
+        case .compact: feed.ask(["do": "compact"])
+        case .plan:
+            if let plan = access?.plan { feed.ask(["do": "option", "id": "mode", "value": plan.on ? plan.back : plan.id]) }
+        case .model: startsWith = true
+        case .fork:
+            if let at = feed.lastWholeTurn,
+                let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: nil)
+            {
+                host.openAgent(words: words)
+            } else {
+                feed.problemWithSend = String(localized: "Available after the first answer.")
+            }
+        case .changes: fleet.panel = .changes(host.id, terminal.id)
+        }
+        text = ""
+        feed.typed()
     }
 
     private func complete(with word: String) {
@@ -466,7 +559,18 @@ struct ChatComposer: View {
         let after = asked || trusting
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attached
-        guard !words.isEmpty || !files.isEmpty, let chat = terminal.conversation else { return }
+        // A waiting message changed in the field goes back to its place.
+        if feed.editing != nil {
+            guard !words.isEmpty else { return }
+            feed.saveChange(words)
+            feed.sayDraft()
+            return
+        }
+        if files.isEmpty, feed.extras.empty, let (slash, _) = ChatSlash.typed(words, feed: feed), slash.run != .words {
+            choose(slash)
+            return
+        }
+        guard !words.isEmpty || !files.isEmpty || !feed.extras.empty, let chat = terminal.conversation else { return }
         sending = true
         Task {
             defer { sending = false }
@@ -478,10 +582,19 @@ struct ChatComposer: View {
                 }
                 ids.append(id)
             }
+            let sent = feed.withQuotes(words)
+            let kept = feed.keptFiles
             text = ""
             attached = []
+            feed.extras = ChatDraftExtras()
             feed.problemWithSend = nil
-            feed.send(words, files: ids, after: after, chat: chat)
+            feed.sayDraft()
+            if kept.isEmpty {
+                feed.send(sent, files: ids, after: after, chat: chat)
+            } else {
+                // Files of a window's draft are on the computer already.
+                feed.ask(["do": "send", "text": sent, "files": (kept as [Any]) + (ids as [Any]), "when": after ? "after" : "now"])
+            }
         }
     }
 }

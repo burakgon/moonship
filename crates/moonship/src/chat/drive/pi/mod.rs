@@ -916,6 +916,7 @@ impl Driver for Pi {
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
         self.ready = false;
+        self.booted = None;
         self.pending.clear();
         true
     }
@@ -929,6 +930,7 @@ impl Driver for Pi {
             process.rest();
         }
         self.ready = false;
+        self.booted = None;
         self.pending.clear();
         let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
         // Where its file stood: what is said there from now on comes back.

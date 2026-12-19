@@ -21,8 +21,9 @@ pub enum Body {
     Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action> },
     /// The agent's words.
     Text { laid: Rc<Laid> },
-    /// A finished turn folded, or a run of steps: its words, open or not.
-    Fold { label: String, open: bool },
+    /// A finished turn folded, or a run of steps: its words, open or not;
+    /// in the warning tone, of a turn its plan stopped.
+    Fold { label: String, open: bool, warn: bool },
     /// A step: what it did, to what, and what it came to; and a Stop of its
     /// own at its end, where the agent lets it be stopped alone.
     Step { icon: Icon, ink: Ink, verb: String, what: String, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
@@ -657,7 +658,10 @@ impl<'a> Builder<'a> {
         let opened = self.opened.turns.contains(&turn.id);
         if let Some(end) = end {
             let ms = turn.j.num("ms");
+            // One its plan stopped did not fail: it waits for its plan.
+            let warn = end == "failed" && turn.j.str("by") == Some("plan");
             let label = match (end, ms) {
+                _ if warn => crate::plan_stop::fold(ms.filter(|ms| *ms >= 1000.).map(took)),
                 ("done", Some(ms)) if ms >= 1000. => format!("Worked for {}", took(ms)),
                 ("stopped", Some(ms)) if ms >= 1000. => format!("Stopped after {}", took(ms)),
                 ("failed", Some(ms)) if ms >= 1000. => format!("Failed after {}", took(ms)),
@@ -676,7 +680,7 @@ impl<'a> Builder<'a> {
             // only messages show, a turn that went well has no line.
             let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i) || decided(i)));
             if !hidden || opened {
-                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened }, Some(Act::Turn(turn.id.clone())));
+                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, Some(Act::Turn(turn.id.clone())));
             }
             if opened {
                 self.run_of(inside, false);
@@ -789,7 +793,7 @@ impl<'a> Builder<'a> {
                     let open = self.opened.runs.contains(&first.id);
                     if run.len() > 1 {
                         let label = summary(run.iter().copied());
-                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open }, Some(Act::Run(run[0].id.clone())));
+                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open, warn: false }, Some(Act::Run(run[0].id.clone())));
                     }
                     if open || run.len() == 1 {
                         for step in &run {
@@ -819,7 +823,7 @@ impl<'a> Builder<'a> {
                     let mut kept = 0;
                     let label = summary(run.iter().filter(|i| !doing(i)).take(folded).copied());
                     let act = Act::Run(run[0].id.clone());
-                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false }, Some(act.clone()));
+                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false, warn: false }, Some(act.clone()));
                     let away: Vec<&Item> = run.iter().copied().filter(|i| !doing(i)).take(folded).collect();
                     self.folded(run[0], &away, &act);
                     for step in &run {
@@ -832,7 +836,7 @@ impl<'a> Builder<'a> {
                 } else {
                     if folded > 1 {
                         let label = summary(run.iter().filter(|i| !doing(i)).take(folded).copied());
-                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: true }, Some(Act::Run(run[0].id.clone())));
+                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: true, warn: false }, Some(Act::Run(run[0].id.clone())));
                     }
                     for step in &run {
                         self.item(step, 0);
@@ -951,7 +955,7 @@ impl<'a> Builder<'a> {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
                     let wide = text::wide(Style::Fold, &label) + 20.;
                     self.y -= 12.;
-                    self.push(item, 7, Kind::Fold, 28., width - wide, wide, Body::Fold { label, open: whole }, Some(Act::Whole(item.id.clone())));
+                    self.push(item, 7, Kind::Fold, 28., width - wide, wide, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
                 }
             }
             "text" => {
@@ -968,7 +972,7 @@ impl<'a> Builder<'a> {
                 self.laid_by(Lay::Markdown(room));
                 if long {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
-                    self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole }, Some(Act::Whole(item.id.clone())));
+                    self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
                 }
                 // The pictures an answer shows, of this computer: as tiles.
                 if self.cache.thumbs && !item.open() {
@@ -1480,7 +1484,7 @@ mod tests {
             .map(|r| match &r.body {
                 Body::Bubble { .. } => "bubble".into(),
                 Body::Text { .. } => "text".into(),
-                Body::Fold { label, open } => format!("fold {label}{}", if *open { " open" } else { "" }),
+                Body::Fold { label, open, warn } => format!("fold {label}{}{}", if *open { " open" } else { "" }, if *warn { " warn" } else { "" }),
                 Body::Step { verb, what, .. } => format!("step {verb} {what}"),
                 Body::Summary { files, .. } => format!("summary {files}"),
                 Body::Foot { .. } => "foot".into(),
@@ -1614,6 +1618,11 @@ mod tests {
         assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text", "foot"]);
         assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text", "foot"]);
         assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text", "foot"]);
+        // One its plan stopped waits for its plan, in the warning tone; one
+        // that failed for anything else says so as before.
+        assert_eq!(ends("failed", r#","ms":312000,"by":"plan""#), ["fold Plan ran out after 5 m 12 s warn", "text", "foot"]);
+        assert_eq!(ends("failed", r#","by":"plan""#), ["fold Plan ran out warn", "text", "foot"]);
+        assert_eq!(ends("failed", ""), ["fold Failed", "text", "foot"]);
     }
 
     #[test]

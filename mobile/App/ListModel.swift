@@ -382,6 +382,8 @@ struct ListRow: Identifiable {
         case task
         case agent(Int)
         case helper(Int)
+        /// The folded line of a project's rows put away: how many.
+        case away(PutAway, Int)
     }
     let kind: Kind
     /// The workspace it is of.
@@ -389,6 +391,43 @@ struct ListRow: Identifiable {
     /// How far in it stands.
     let deep: Int
     let id: String
+    /// Put away: it stands under its project's Done or Snoozed line, or on
+    /// the archived page.
+    var away: PutAway? = nil
+}
+
+extension ListRow.Kind {
+    var isAgent: Bool { if case .agent = self { true } else { false } }
+}
+
+/// Where a row was put away, as its project's foot shows it.
+enum PutAway: Equatable {
+    case done, snoozed, archived
+}
+
+/// What the list shows: everything, or only what asks, only what works,
+/// only what was archived. The choice is kept.
+enum ListShows: String, CaseIterable, Identifiable {
+    case all, needsYou, working, archived
+    var id: Self { self }
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .all: "All"
+        case .needsYou: "Needs You"
+        case .working: "Working"
+        case .archived: "Archived"
+        }
+    }
+
+    /// Whether a row in `state` stands under it.
+    func shows(_ state: WorkspaceState) -> Bool {
+        switch self {
+        case .all, .archived: true
+        case .needsYou: state == .waiting || state == .failed
+        case .working: state == .working
+        }
+    }
 }
 
 /// The page of one computer: its workspaces, and the rows shown of them.
@@ -400,9 +439,14 @@ struct ListPage {
     /// the search finds projects, workspaces, agents and Helpers; while it
     /// finds, nothing is folded. `computer` is the computer's name, which
     /// finds all of it.
+    /// `put`: how the computer put a row away, where it did (0.29); `opened`:
+    /// the Done and Snoozed lines opened here, by `done-`/`snoozed-` and the
+    /// project's folder; `filter` and `hideDone`, what the list shows.
     init(
         _ entries: [ListEntry], folded: Set<String> = [], search: CommandSearch = CommandSearch(""),
-        computer: String = "", found: (TerminalID) -> Bool = { _ in false }
+        computer: String = "", found: (TerminalID) -> Bool = { _ in false },
+        put: (MarkedRow) -> PutAway? = { _ in nil }, opened: Set<String> = [], filter: ListShows = .all,
+        hideDone: Bool = false
     ) {
         self.entries = entries
         var rows = [ListRow]()
@@ -412,9 +456,43 @@ struct ListPage {
             let head = entries[first]
             let heading = ListRow(kind: .project, entry: first, deep: 0, id: "p" + head.root)
             if search.isEmpty {
-                rows.append(heading)
+                var shown = [ListRow]()
+                var away: [PutAway: [ListRow]] = [:]
+                for at in first..<end {
+                    for (row, put) in Self.marked(entries[at], at, put: put) {
+                        let state = Self.state(of: row, entries[at])
+                        if filter == .archived {
+                            if put == .archived { shown.append(row) }
+                        } else if let put {
+                            if put != .archived { away[put, default: []].append(row) }
+                        } else if filter.shows(state) || row.kind == .task && entries[at].spreads {
+                            shown.append(row)
+                        }
+                    }
+                }
+                // A task's name with none of its agents under it says nothing.
+                shown = shown.enumerated().filter { n, row in
+                    guard filter != .all, filter != .archived, row.kind == .task, entries[row.entry].spreads else {
+                        return true
+                    }
+                    return shown.dropFirst(n + 1).first { $0.entry == row.entry } != nil
+                }.map(\.1)
+                let anything = !shown.isEmpty || !(away[.done] ?? []).isEmpty || !(away[.snoozed] ?? []).isEmpty
+                if filter == .all || anything && (filter != .archived || !shown.isEmpty) {
+                    rows.append(heading)
+                }
                 if !folded.contains(head.root) {
-                    for at in first..<end { rows += Self.rows(of: entries[at], at) }
+                    rows += shown
+                    if filter != .archived {
+                        for kind in [PutAway.snoozed, .done] where !(hideDone && kind == .done) {
+                            let put = away[kind] ?? []
+                            let tasks = put.filter { $0.kind == .task || $0.kind.isAgent }.count
+                            guard tasks > 0 else { continue }
+                            let key = (kind == .done ? "done-" : "snoozed-") + head.root
+                            rows.append(ListRow(kind: .away(kind, tasks), entry: first, deep: 0, id: key))
+                            if opened.contains(key) { rows += put }
+                        }
+                    }
                 }
             } else {
                 let whole =
@@ -441,7 +519,7 @@ struct ListPage {
                         case .helper(let n): Self.finds(entry.helpers[n], search) || found(entry.helpers[n].id)
                         // A task of one agent is that agent's row.
                         case .task: entry.one.map { Self.finds($0, search) || found($0.id) } ?? false
-                        case .project: false
+                        case .project, .away: false
                         }
                     }
                     // The name of a task stands over the agents found in it.
@@ -455,6 +533,41 @@ struct ListPage {
             first = end
         }
         self.rows = rows
+    }
+
+    /// The rows of a workspace, each with where it was put away: a task's
+    /// mark holds for all its rows, an agent's in a project's own folder for
+    /// it and its Helpers.
+    private static func marked(_ entry: ListEntry, _ at: Int, put: (MarkedRow) -> PutAway?) -> [(ListRow, PutAway?)] {
+        let all = rows(of: entry, at)
+        if !entry.own {
+            let mark = entry.row.workspace.flatMap { put(.workspace($0.id.word)) }
+            return all.map { row in
+                var row = row
+                row.away = mark
+                return (row, mark)
+            }
+        }
+        var under: PutAway?
+        return all.map { row in
+            var row = row
+            switch row.kind {
+            case .agent(let n): under = put(.terminal(entry.agents[n].id))
+            case .helper(let n): if entry.helpers[n].under == nil { under = nil }
+            default: under = nil
+            }
+            row.away = under
+            return (row, under)
+        }
+    }
+
+    /// How the row goes, for the filter.
+    private static func state(of row: ListRow, _ entry: ListEntry) -> WorkspaceState {
+        switch row.kind {
+        case .agent(let n): entry.agents[n].state
+        case .helper(let n): entry.helpers[n].state
+        default: entry.state
+        }
     }
 
     private static func finds(_ agent: ListAgent, _ search: CommandSearch) -> Bool {
