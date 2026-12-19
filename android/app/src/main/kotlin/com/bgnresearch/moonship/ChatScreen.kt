@@ -208,7 +208,11 @@ private fun ChatRowView(
         is ChatRow.Foot -> {
             val files = row.turn.json.optInt("files") > 0
             Row(Modifier.padding(top = if (files) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (files) FilesButton(row.turn) { state.fleet.open(ReviewPage(session)) }
+                if (files) {
+                    val words = pluralStringResource(R.plurals.chat_files, row.turn.json.optInt("files"), row.turn.json.optInt("files"))
+                    // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
+                    FilesButton(row.turn) { state.fleet.open(ReviewPage(session, turn = room.turnOf(row.turn, words))) }
+                }
                 // As far in as the words it copies.
                 row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}")) }
                 // Fork from Here and Continue with Another Agent (0.29), beside Copy.

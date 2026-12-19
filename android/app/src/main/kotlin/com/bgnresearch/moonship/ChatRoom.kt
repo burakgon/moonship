@@ -39,6 +39,16 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     val line = ChatLine(terminal, "android ${BuildConfig.VERSION_NAME}", by, meant = chat.takeIf { follows })
     var items by mutableStateOf<List<ChatItem>>(emptyList())
         private set
+
+    /** Turn [turn] as Changes opens on it (0.29): its checkpoints' trees as it began (its base where one is told) and as it
+     * ended, and which turn of the chat it is, from one; none where its checkpoints did not keep both ends. */
+    fun turnOf(turn: ChatItem, files: String): ChatTurn? {
+        val checkpoint = turn.json.optJSONObject("checkpoint") ?: return null
+        val began = (checkpoint.opt("base") as? String) ?: (checkpoint.opt("before") as? String) ?: return null
+        val ended = checkpoint.opt("after") as? String ?: return null
+        val number = items.count { it.kind == "turn" && it.at <= turn.at }
+        return ChatTurn(began, ended, number.coerceAtLeast(1), files)
+    }
     var state by mutableStateOf<ChatState?>(null)
         private set
     var hello by mutableStateOf<ChatHello?>(null)

@@ -82,4 +82,5 @@
         <item quantity="one">1 dosya çakışıyor. Burada çözün ya da ajana verin.</item>
         <item quantity="other">%d dosya çakışıyor. Burada çözün ya da ajana verin.</item>
     </plurals>
+    <string name="review_turn">Bu sohbetin %1$d. turu</string>
 </resources>

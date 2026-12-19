@@ -23,8 +23,11 @@ internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPat
     val source get() = ReviewSource(file.path, file.staged, repo.revision?.key)
 }
 
+/** One turn of a chat to open Changes on (0.29): the trees its checkpoints kept, which turn it is, and its files' line. */
+internal data class ChatTurn(val began: String, val ended: String, val number: Int, val files: String)
+
 internal class ReviewPage(
-    val terminal: Session, private val focus: String? = null, private val start: ReviewRevision? = null,
+    val terminal: Session, private val focus: String? = null, start: ReviewRevision? = null, turn: ChatTurn? = null,
 ) : TaskPanel() {
     val host = terminal.host
     private val projectFolder = terminal.facts.folder
@@ -75,6 +78,12 @@ internal class ReviewPage(
     /** The last write's answer, said once under the button. */
     var done by mutableStateOf<String?>(null)
     var lastPull by mutableStateOf<com.bgnresearch.moonship.bridge.PullRequest?>(null)
+
+    /** What the page was opened on and goes back from: a commit, or one turn of a chat, which only a computer of 0.29 with
+     * that turn's checkpoints reads; else the workspace's Changes as before. */
+    private val start: ReviewRevision? = start ?: turn?.let {
+        runCatching { api().turn(it.began, it.ended, host.app.getString(R.string.review_turn, it.number), it.files) }.getOrNull()
+    }
 
     init {
         refresh(start)
