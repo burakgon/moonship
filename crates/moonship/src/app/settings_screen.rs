@@ -2212,7 +2212,9 @@ impl SettingsScreen {
                 if crate::hearing::providers::root(&now.settings.voice.server).is_some() {
                     if typing {
                         parts.push(Part::KeyField(i));
-                        if crate::hearing::keys::has(id) {
+                        // As the hearers were last read away from this
+                        // thread: the keychain is never asked while laid out.
+                        if ready {
                             parts.push(Part::Forget(i));
                         }
                     } else {

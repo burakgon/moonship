@@ -847,7 +847,7 @@ impl Agents {
                 n => {
                     let shown = names.iter().take(8).copied().collect::<Vec<_>>().join(", ");
                     let more = if n > 8 { format!(" and {} more", n - 8) } else { String::new() };
-                    let lock = if locks { ", each locked" } else { "" };
+                    let lock = if locks { ", each locked" } else { ", to be added in plain text" };
                     let out = if *left > 0 { format!(" The other {left} lines are left out: {} at most at once.", environment::MOST_PASTED) } else { String::new() };
                     format!("Found {n} {} on the clipboard{lock}: {shown}{more}.{out}", if n == 1 { "variable" } else { "variables" })
                 }
@@ -869,19 +869,34 @@ impl Agents {
             parts.push((Part::Button(Spot::PasteCancel, cancel.to_owned(), Look::Plain), Rect { x: bx, y: *y, width: cancel_w, height: px(CONTROL) }));
             *y += px(CONTROL) + gap;
         }
-        // Values in plain text that look like keys, offered to be locked.
+        // Those a test build locked, with no value here: said once.
+        let unkept = if editable { self.unkept() } else { Vec::new() };
+        if !unkept.is_empty() {
+            let (was, has, them) = if unkept.len() == 1 { ("was", "has", "it") } else { ("were", "have", "them") };
+            let said = format!("{} {was} locked by a test build and {has} no value here: give {them} again.", crate::versions::and(&unkept));
+            let lines = lines_of(&said, Style::Note, value_w - px(10.), 2, scale);
+            for (n, line) in lines.iter().enumerate() {
+                parts.push((Part::Words(line.clone(), Ink::Blocked, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
+            }
+            *y += px(16.) * lines.len() as i32 + px(4.);
+        }
+        // Values in plain text that look like keys: said as they are; where
+        // its computer locks one, offered to be locked.
         let plain = if editable { self.plain_keys() } else { Vec::new() };
         if !plain.is_empty() {
             let said = format!("{} {} plain text in the profiles file, which agents can read.", crate::versions::and(&plain), if plain.len() == 1 { "is" } else { "are" });
             let button = if plain.len() == 1 { "Lock It" } else { "Lock Them" };
-            let button_w = wide(Style::Entry, button, scale) + px(22.);
+            let button_w = if self.can_lock() { wide(Style::Entry, button, scale) + px(22.) } else { -px(10.) };
             let lines = lines_of(&said, Style::Note, value_w - button_w - px(20.), 2, scale);
             for (n, line) in lines.iter().enumerate() {
-                // No failure: in the secondary ink, its button beside it.
+                // No failure: in the secondary ink.
                 parts.push((Part::Words(line.clone(), Ink::Secondary, Style::Note), Rect { x: value_x + px(10.), y: *y + px(6.) + px(16.) * n as i32, width: value_w - button_w - px(20.), height: px(16.) }));
             }
-            parts.push((Part::Button(Spot::LockKeys, button.to_owned(), Look::Plain), Rect { x: value_x + value_w - button_w, y: *y, width: button_w, height: px(CONTROL) }));
-            *y += px(CONTROL).max(px(16.) * lines.len() as i32 + px(8.)) + gap;
+            if self.can_lock() {
+                parts.push((Part::Button(Spot::LockKeys, button.to_owned(), Look::Plain), Rect { x: value_x + value_w - button_w, y: *y, width: button_w, height: px(CONTROL) }));
+            }
+            let high = if self.can_lock() { px(CONTROL) } else { 0 };
+            *y += high.max(px(16.) * lines.len() as i32 + px(8.)) + gap;
         }
         if editable {
             let note = if self.can_lock() { environment::NOTE } else { environment::NOTE_BEFORE };

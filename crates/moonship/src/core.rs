@@ -9,6 +9,7 @@ mod line_editor;
 mod projects;
 mod list;
 mod held;
+mod locked;
 mod who;
 use crate::agents::Agent;
 use crate::antigravity;
@@ -35,6 +36,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// when a completion finds nothing or an editor refuses a motion: it asks
 /// for nobody's attention.
 const BELL_AFTER_WRITING: Duration = Duration::from_secs(2);
+/// How soon the loop looks again while a client waits for a thread.
+const PARKED: Duration = Duration::from_millis(20);
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
@@ -145,11 +148,16 @@ struct Peer {
     /// Bytes of screens queued since the outbox was last empty: a viewer
     /// is behind only when it owes more than these and `VIEWER_BEHIND`.
     screens: usize,
+    /// Which connection it is, never given twice while the Core runs: its
+    /// socket's number goes to the next one as soon as it is gone.
+    serial: u64,
 }
 
 impl Peer {
     fn new(stream: UnixStream) -> Self {
-        Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0 }
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0, serial }
     }
 
     fn behind(&self) -> bool {
@@ -314,6 +322,12 @@ struct Core {
     antigravities: BTreeMap<u32, antigravity::Called>,
     /// Finds still stepping through a Terminal's history, one slice a turn.
     finds: Vec<PendingFind>,
+    /// Since 0.30: clients that wait for a thread (locked values of a
+    /// profile, read or changed away from the loop); what is read of each
+    /// profile's; and the profile a start just began to wait for.
+    parked: Vec<locked::Parked>,
+    locked: HashMap<String, locked::Read>,
+    waits_for: Option<String>,
     /// The conversation each Terminal was opened to resume, and when, until
     /// its agent tells which one it has: a second resume in that moment
     /// would start it twice.
@@ -952,6 +966,9 @@ impl Core {
             codexes: BTreeMap::new(),
             antigravities: BTreeMap::new(),
             finds: Vec::new(),
+            parked: Vec::new(),
+            locked: HashMap::new(),
+            waits_for: None,
             resuming: BTreeMap::new(),
             held: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
@@ -1009,6 +1026,8 @@ impl Core {
                 self.keep_restorable();
             }
             let inbox_timeout = self.deliver_inboxes();
+            // Clients whose thread ended are answered.
+            self.unpark();
             self.publish();
             for id in std::mem::take(&mut self.refit) {
                 self.fit_window(id);
@@ -1016,6 +1035,8 @@ impl Core {
             let timeout = (!self.finds.is_empty() || !self.refit.is_empty())
                 .then_some(Duration::ZERO)
                 .or(inbox_timeout);
+            // While a client waits for a thread, looked at again soon.
+            let timeout = if self.any_parked() { Some(timeout.map_or(PARKED, |t| t.min(PARKED))) } else { timeout };
             let n = self.kq.wait(&mut events, timeout)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
@@ -1094,22 +1115,41 @@ impl Core {
         loop {
             // A client waiting on a Handoff or an in-progress Find is
             // answered before anything it asked after it.
-            if self.handoff == Some(Some(fd)) || self.finds.iter().any(|find| find.client == fd) {
+            if self.handoff == Some(Some(fd)) || self.finds.iter().any(|find| find.client == fd) || self.parked(fd) {
                 return;
             }
             let Some(client) = self.clients.get_mut(&fd) else { return };
-            let request = match client.inbox.take_frame(wire::MAX_FRAME) {
-                Ok(Some(message)) => Request::decode(&message),
+            let frame = match client.inbox.take_frame(wire::MAX_FRAME) {
+                Ok(Some(message)) => message,
                 Ok(None) => return,
                 Err(()) => return self.drop_client(fd),
             };
+            let request = Request::decode(&frame);
             // What only a person asks, by the table beside `who`: refused
             // to a program here, before any part sees it.
             if let Some(reason) = request.as_ref().and_then(|request| self.refused(fd, request)) {
                 self.send(fd, &Reply::Failed { reason });
                 continue;
             }
-            let reply = match request {
+            self.waits_for = None;
+            // Asked again once its locked values are read only where its
+            // start is the first thing it does: nothing is made twice.
+            let again = matches!(request, Some(Request::Open { .. } | Request::WorkspaceProgram { .. } | Request::Beside { .. } | Request::Helper { .. } | Request::AgentTab(_)));
+            let reply = self.dispatch(fd, request);
+            if self.park_start(fd, frame, again) {
+                return;
+            }
+            if let Some(reply) = reply {
+                self.send(fd, &reply);
+            }
+        }
+    }
+
+    /// What a request is answered with on the loop, where it is no
+    /// Handoff, Find or wait.
+    pub(super) fn dispatch(&mut self, fd: RawFd, request: Option<Request>) -> Option<Reply> {
+        {
+            match request {
                 Some(Request::Handoff) => self.begin_handoff(fd),
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(Request::Attach { id }) => self.attach(fd, id),
@@ -1138,9 +1178,6 @@ impl Core {
                 }
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
-            };
-            if let Some(reply) = reply {
-                self.send(fd, &reply);
             }
         }
     }
@@ -1729,6 +1766,9 @@ impl Core {
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
         self.finds.retain(|find| find.client != fd);
+        // What it waits for goes with it: never answered to whoever gets
+        // this number next (0.30).
+        self.parked.retain(|parked| parked.fd != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
         }
@@ -1761,6 +1801,8 @@ impl Core {
         let stamp = crate::profiles::stamp();
         if stamp != self.profiles.0 {
             self.projects.changed();
+            // Their locked values, read ahead anew (0.30).
+            self.read_locked();
         }
         self.profiles = (stamp, Instant::now());
     }
@@ -2424,7 +2466,16 @@ impl Core {
         // `claude@work`, from any client and over a Bridge: the agent as
         // it was set up on this computer, the one place its file is read.
         let opener = parent.map_or("", |parent| self.layout.profile(parent));
-        let profile = crate::profiles::read().start(argv, through, opener).map_err(io::Error::other)?;
+        let mut profile = crate::profiles::read().start(argv, through, opener).map_err(io::Error::other)?;
+        // Its locked values, read away from the loop (0.30): the request
+        // waits for them and is asked again, or the start says why not.
+        if let Some(start) = profile.as_mut().filter(|start| !start.locked.is_empty()) {
+            match self.locked_values(&start.id, &start.locked.clone()) {
+                Some(Ok(values)) => start.env.extend(values),
+                Some(Err(why)) => return Err(io::Error::other(format!("{} did not start: {why}", start.id))),
+                None => return Err(io::Error::other(locked::READING)),
+            }
+        }
         let argv = profile.as_ref().map_or(argv, |start| &start.argv[..]);
         // `chat:claude`, from any client and over a Bridge: a chat with it.
         let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;

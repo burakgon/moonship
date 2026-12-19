@@ -9886,6 +9886,10 @@ echo "reported $id as $$"
 read line
 "#;
 
+// The tests of locked values (a start that waits for them, a waiting
+// client that goes, a restore that reads them first) went with locking,
+// which leaves 0.30.0; `profiles` tests that a `secret` line starts nothing.
+
 #[test]
 fn an_agent_starts_as_its_profile_says_wherever_it_is_started_and_goes_on_so_after_a_reboot() {
     use std::os::unix::fs::PermissionsExt;
