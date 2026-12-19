@@ -61,6 +61,8 @@ pub enum Part {
     Sounds,
     /// Whether agents at work keep the computer awake.
     Awake,
+    /// A named row of the Sidebar, standing or hidden (0.30).
+    Sidebar(u8),
     Updates,
     OpenAs,
     /// Whether this computer looks for newer agents.
@@ -186,6 +188,7 @@ enum Row {
     Option,
     Sounds,
     Awake,
+    Sidebar(u8),
     Updates,
     OpenAs,
     AgentUpdates,
@@ -335,7 +338,7 @@ impl Section {
     /// Its groups, each a title and its rows.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AgentUpdates, Row::Skill])],
+            Section::General => &[("Updates", &[Row::Updates]), ("Sidebar rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
@@ -421,6 +424,7 @@ impl Row {
             Row::Option => "Option key",
             Row::Sounds => "Sounds",
             Row::Awake => "Keep awake while agents work",
+            Row::Sidebar(at) => crate::app::sidebar::named::Page::ALL.get(usize::from(at)).map_or("", |page| page.name()),
             Row::AgentUpdates => "Look for agent updates",
             Row::Scope => "Project",
             Row::NewAgent => "Starts with",
@@ -472,6 +476,7 @@ impl Row {
             Row::Option => "option alt meta key keyboard layout",
             Row::Sounds => "sound sounds bell chime tone notification alert",
             Row::Awake => "awake sleep caffeinate energy battery idle",
+            Row::Sidebar(_) => "sidebar rows row pull requests issues scheduled tasks hide show list",
             Row::AgentUpdates => "agent updates versions newer claude codex check upgrade",
             Row::Scope => "project projects all scope default defaults per project",
             Row::NewAgent => "new work agent profile default start starts with model effort",
@@ -514,6 +519,7 @@ impl Row {
     fn word(self) -> String {
         match self {
             Row::Ring(at) => RINGS.get(usize::from(at)).map_or_else(String::new, |(kind, _)| ring_name(*kind).to_owned()),
+            Row::Sidebar(at) => settings::SIDEBAR_ROWS.get(usize::from(at)).map_or_else(String::new, |row| format!("sidebar-{row}")),
             _ => self.label().to_lowercase().replace('\'', "").replace(' ', "-"),
         }
     }
@@ -531,6 +537,7 @@ impl Row {
             Row::Option => option_line(settings.option),
             Row::Sounds => "A tone for each kind ticked under Sound. Off, nothing sounds.".into(),
             Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
+            Row::Sidebar(_) => "Stands under the list in the Sidebar. Hide from Sidebar in its right-click menu hides it too.".into(),
             Row::AgentUpdates => "Asks each agent's own source for a newer version, at most once an hour, and says so in Agents and in the bar.".into(),
             Row::Scope => "All Projects, or one project: what a project sets comes before what All Projects does.".into(),
             Row::NewAgent => "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts.".into(),
@@ -608,6 +615,7 @@ impl Row {
             "option" => Row::Option,
             "sounds" => Row::Sounds,
             "awake" => Row::Awake,
+            "sidebar-rows" => Row::Sidebar(0),
             "agent-updates" => Row::AgentUpdates,
             "new-work-agent" => Row::NewAgent,
             "new-work-place" => Row::NewPlace,
@@ -649,6 +657,7 @@ impl Row {
             Part::Option => Row::Option,
             Part::Sounds => Row::Sounds,
             Part::Awake => Row::Awake,
+            Part::Sidebar(at) => Row::Sidebar(at),
             Part::AgentUpdates => Row::AgentUpdates,
             Part::Scope => Row::Scope,
             Part::NewAgent | Part::ResetAgent => Row::NewAgent,
@@ -1386,7 +1395,7 @@ impl SettingsScreen {
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
             Part::Words => visible(&settings.voice.words),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -1524,7 +1533,7 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends);
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::Sidebar(_) | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
                 // Laid out on a middle at 0 first: the row's height follows
@@ -1554,6 +1563,7 @@ impl SettingsScreen {
                     Row::Bar => controls.push((Part::Bar, the::switch_at(right, 0, scale))),
                     Row::Sounds => controls.push((Part::Sounds, the::switch_at(right, 0, scale))),
                     Row::Awake => controls.push((Part::Awake, the::switch_at(right, 0, scale))),
+                    Row::Sidebar(at) => controls.push((Part::Sidebar(at), the::switch_at(right, 0, scale))),
                     Row::AgentUpdates => controls.push((Part::AgentUpdates, the::switch_at(right, 0, scale))),
                     Row::PullWatch => controls.push((Part::PullWatch, the::switch_at(right, 0, scale))),
                     Row::GoOn => controls.push((Part::GoOn, the::switch_at(right, 0, scale))),
@@ -1723,6 +1733,7 @@ impl SettingsScreen {
                     Row::Option => vec![Part::Option],
                     Row::Sounds => vec![Part::Sounds],
                     Row::Awake => vec![Part::Awake],
+                    Row::Sidebar(at) => vec![Part::Sidebar(at)],
                     Row::AgentUpdates => vec![Part::AgentUpdates],
                     Row::Updates => vec![Part::Updates],
                     Row::OpenAs => vec![Part::OpenAs],
@@ -1885,6 +1896,13 @@ impl SettingsScreen {
             Part::Bar => write("bar", if settings.bar { "off" } else { "on" }.into()),
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
+            Part::Sidebar(at) => {
+                let mut rows = settings.sidebar_rows;
+                if let Some(row) = rows.get_mut(usize::from(at)) {
+                    *row = !*row;
+                }
+                write("sidebar-rows", settings::sidebar_rows_value(rows))
+            }
             Part::AgentUpdates => write("agent-updates", if settings.agent_updates { "off" } else { "check" }.into()),
             Part::ResetAgent => write("project-new-work-agent", "none".into()),
             Part::ResetPlace => write("project-new-work-place", "none".into()),
@@ -2373,11 +2391,12 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Quiet, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Bar => settings.bar,
                     Part::Awake => settings.awake,
+                    Part::Sidebar(at) => settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true),
                     Part::AgentUpdates => settings.agent_updates,
                     Part::PullWatch => settings.pull_watch,
                     Part::GoOn => settings.go_on,
@@ -2433,6 +2452,7 @@ impl SettingsScreen {
                 Part::Bar => "bar".to_owned(),
                 Part::Sounds => "sounds".to_owned(),
                 Part::Awake => "awake".to_owned(),
+                Part::Sidebar(at) => Row::Sidebar(at).word(),
                 Part::AgentUpdates => "agent-updates".to_owned(),
                 Part::Updates => "updates".to_owned(),
                 Part::OpenAs => "agents-open-as".to_owned(),
@@ -2485,6 +2505,7 @@ impl SettingsScreen {
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
+                Part::Sidebar(at) => (if now.settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true) { "on" } else { "off" }).into(),
                 Part::AgentUpdates => (if now.settings.agent_updates { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),
