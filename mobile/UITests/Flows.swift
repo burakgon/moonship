@@ -6040,9 +6040,17 @@ final class Flows: XCTestCase {
     private func keyboardDown() {
         guard app.keyboards.firstMatch.exists else { return }
         let tabs = element("workspace-tabs")
-        let y = tabs.exists ? (tabs.frame.maxY + 40) / app.windows.firstMatch.frame.height : 0.25
+        let window = app.windows.firstMatch.frame
+        let y = tabs.exists ? (tabs.frame.maxY + 40) / window.height : 0.25
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).tap()
-        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        // A tap that met a step's output or a message: once more, in the
+        // chat's margin, where nothing is.
+        let feed = element("chat-feed")
+        if !app.keyboards.firstMatch.waitForNonExistence(timeout: 3), feed.exists, !feed.frame.isEmpty {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: (feed.frame.minX + 5) / window.width, dy: y))
+                .tap()
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        }
     }
 
     /// Writes in the chat's field and queues it, as Send's menu does while
