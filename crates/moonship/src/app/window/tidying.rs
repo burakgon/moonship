@@ -696,7 +696,7 @@ impl Viewer {
         let posting = !front && self.notifications.available() && self.notifications.auth() == Some(Auth::Granted);
         let (mut posted, mut sound) = (0, false);
         for notice in ring {
-            let muted = self.bar.as_ref().is_some_and(|bar| bar.workspace_muted(&notice.workspace));
+            let muted = self.bar.as_ref().is_some_and(|bar| bar.workspace_muted(&notice.workspace) || notice.terminal != 0 && bar.terminal_muted(notice.terminal));
             let ways = tidy::ways(&self.settings.rings, notice.kind, muted, now);
             let sounds = ways.has(Ways::SOUND) && self.settings.sounds;
             if ways.has(Ways::SYSTEM) && posting {
@@ -706,7 +706,12 @@ impl Viewer {
                     let identifier = format!("moonship-notice-{}", self.next_notification);
                     // The newest alone carries the sound.
                     let carries = sounds && !std::mem::replace(&mut sound, true);
-                    self.notifications.post(&identifier, notice.terminal, &notice.title, &notice.body, if carries { notify::Sound::Default } else { notify::Sound::None });
+                    // A program's says where it came from before its words.
+                    let title = match crate::notifications::from_program(&notice.about) {
+                        true => crate::notifications::clip(&format!("{}: {}", notice.about, notice.title), crate::notifications::TITLE),
+                        false => notice.title.clone(),
+                    };
+                    self.notifications.post(&identifier, notice.terminal, &title, &notice.body, if carries { notify::Sound::Default } else { notify::Sound::None });
                 }
                 continue;
             }

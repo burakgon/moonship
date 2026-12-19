@@ -7,6 +7,7 @@
 use super::*;
 use crate::notifications::{Kind, New, Notices};
 use crate::rows::{Going, Put, Row, Rows, Why};
+use std::collections::VecDeque;
 
 /// The timer that wakes the Core when a snoozed row's time comes, and to
 /// look for rows untouched for days.
@@ -14,6 +15,12 @@ pub(super) const TIMER: usize = 1 << 39;
 
 /// How often rows untouched for days are looked for.
 const SWEEP: u64 = 600;
+
+/// How often the files are written at most, however much changes.
+const WRITES: Duration = Duration::from_secs(1);
+
+/// How many notifications a program in one Terminal posts in a minute.
+const POSTS: usize = 30;
 
 #[derive(Default)]
 pub(super) struct List {
@@ -35,6 +42,15 @@ pub(super) struct List {
     /// Rows put away since the turn began, or kept from before this Core:
     /// asked at its end whether an agent there asks now.
     fresh: BTreeSet<Row>,
+    /// The timer went off: the snoozed rows are looked at, and it is set
+    /// again for what is still to come.
+    fired: bool,
+    /// When the files were last written, and the Keeper whose Terminals
+    /// they name.
+    written: Option<Instant>,
+    owner: restore::Owner,
+    /// When each Terminal's program posted, in the last minute.
+    posts: BTreeMap<u32, VecDeque<Instant>>,
 }
 
 impl List {
@@ -44,7 +60,45 @@ impl List {
         let notices = Notices::load(Notices::path().as_deref(), owner);
         let revisions = (rows.revision(), notices.revision());
         let fresh = rows.marks().map(|(row, _)| row.clone()).collect();
-        List { rows, notices, kept: revisions, told: revisions, swept: seconds(), fresh, ..List::default() }
+        let mut list = List::default();
+        (list.rows, list.notices, list.kept, list.told, list.swept, list.fresh, list.owner) = (rows, notices, revisions, revisions, seconds(), fresh, owner);
+        list
+    }
+
+    /// Writes what changed in the files: the rows, then the notifications.
+    fn write(&mut self) {
+        let revisions = (self.rows.revision(), self.notices.revision());
+        if revisions.0 != self.kept.0
+            && let Some(path) = Rows::path()
+        {
+            self.kept.0 = revisions.0;
+            if let Err(reason) = restore::write(&path, &self.rows.encode()) {
+                eprintln!("moonship: {}: {reason}", path.display());
+            }
+        }
+        if revisions.1 != self.kept.1
+            && let Some(path) = Notices::path()
+        {
+            self.kept.1 = revisions.1;
+            if let Err(reason) = restore::write(&path, &self.notices.encode(self.owner)) {
+                eprintln!("moonship: {}: {reason}", path.display());
+            }
+        }
+        self.written = Some(Instant::now());
+    }
+
+    /// Whether something is not written yet.
+    fn unwritten(&self) -> bool {
+        (self.rows.revision(), self.notices.revision()) != self.kept
+    }
+}
+
+impl Drop for List {
+    /// What changed in the last second is written as the Core ends.
+    fn drop(&mut self) {
+        if self.unwritten() {
+            self.write();
+        }
     }
 }
 
@@ -143,6 +197,24 @@ impl Core {
         }
     }
 
+    /// The list's timer went off: what is due is looked at as the turn ends,
+    /// and the timer set again for what is still to come, even where it
+    /// went off before its second.
+    pub(super) fn list_timer(&mut self) {
+        self.list.fired = true;
+        self.list.armed = None;
+    }
+
+    /// A row as its word names it: a workspace by its id; an agent by the
+    /// number of any Terminal of its tab, as its tab.
+    fn row_named(&self, word: &str) -> Result<Row, String> {
+        match Row::parse(word) {
+            Some(Row::Terminal(id)) => Ok(Row::Terminal(self.layout.tab_of(id))),
+            Some(row) => Ok(row),
+            None => Err(format!("not a row: {word}; a row is a workspace's id or a Terminal's number")),
+        }
+    }
+
     /// The Terminals a Restore opened, each for the one of the Keeper
     /// before that sat there.
     pub(super) fn list_restored(&mut self, opened: &BTreeMap<u32, u32>) {
@@ -168,6 +240,8 @@ impl Core {
             // What came before this Core was heard by the one before.
             self.list.heard = self.terminals.keys().map(|&id| (id, self.layout.marks(id))).collect();
             self.list.focus = self.layout.focused();
+            let terminals = &self.terminals;
+            self.list.notices.forget_programs(|id| !terminals.contains_key(&id));
         }
         let changed: Vec<u32> = self.changed.iter().copied().collect();
         for &id in &changed {
@@ -181,6 +255,9 @@ impl Core {
         if changed.iter().any(|id| !self.terminals.contains_key(id)) {
             let terminals = &self.terminals;
             self.list.heard.retain(|id, _| terminals.contains_key(id));
+            self.list.posts.retain(|id, _| terminals.contains_key(id));
+            // What a program posted is replaced by none once it ended.
+            self.list.notices.forget_programs(|id| !terminals.contains_key(&id));
         }
         // What the person looks at, they have seen.
         let focus = self.layout.focused();
@@ -200,7 +277,7 @@ impl Core {
         // Asked about: the rows of the Terminals that changed and those put
         // away this turn, each only where it is put away; the snoozed ones
         // when the timer says one's time came.
-        let due = self.list.armed.is_some_and(|at| at <= now);
+        let due = std::mem::take(&mut self.list.fired) || self.list.armed.is_some_and(|at| at <= now);
         let mut looked = std::mem::take(&mut self.list.fresh);
         looked.extend(self.rows_of(&changed));
         looked.retain(|row| self.list.rows.mark(row).is_some());
@@ -284,24 +361,16 @@ impl Core {
         }
     }
 
-    /// Keeps what changed in its file, has the windows told, and sets the
-    /// timer for the next row whose time comes.
+    /// Keeps what changed in its files, once a second at most, has the
+    /// windows told, and sets the timer for the next row whose time comes,
+    /// or for what is still to be written.
     fn keep_list(&mut self, now: u64) {
         let revisions = (self.list.rows.revision(), self.list.notices.revision());
-        if revisions.0 != self.list.kept.0
-            && let Some(path) = Rows::path()
-        {
-            self.list.kept.0 = revisions.0;
-            if let Err(reason) = restore::write(&path, &self.list.rows.encode()) {
-                eprintln!("moonship: {}: {reason}", path.display());
-            }
-        }
-        if revisions.1 != self.list.kept.1
-            && let Some(path) = Notices::path()
-        {
-            self.list.kept.1 = revisions.1;
-            if let Err(reason) = restore::write(&path, &self.list.notices.encode(self.owner)) {
-                eprintln!("moonship: {}: {reason}", path.display());
+        let mut wait = None;
+        if self.list.unwritten() {
+            match self.list.written.map(|at| at.elapsed()).filter(|since| *since < WRITES) {
+                Some(since) => wait = Some(WRITES - since),
+                None => self.list.write(),
             }
         }
         if revisions != self.list.told {
@@ -318,6 +387,14 @@ impl Core {
             if self.kq.after(TIMER, Duration::from_secs(next - now)).is_ok() {
                 self.list.armed = Some(next);
             }
+        }
+        // What is still to be written comes sooner: the timer is set again
+        // once it went off.
+        if let Some(wait) = wait
+            && self.list.armed.is_some_and(|at| at > now + 1)
+            && self.kq.after(TIMER, wait + Duration::from_millis(10)).is_ok()
+        {
+            self.list.armed = Some(now + 1);
         }
     }
 
@@ -340,7 +417,6 @@ impl Core {
         let asker = self.asker(client);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let now = seconds();
-        let row = |word: &str| Row::parse(word).ok_or_else(|| format!("not a row: {word}; a row is a workspace's id or a Terminal's number"));
         let done = |text: &str| Reply::Text { text: format!("{{\"done\":{text}}}") };
         // A program puts away or brings back the row of its own Terminal
         // alone; the rest is a person's.
@@ -360,7 +436,7 @@ impl Core {
                 ["notifications", most] => Reply::Text { text: self.list.notices.json(most.parse().map_err(|_| format!("not a number: {most}"))?) },
                 ["done", id, rest @ ..] => {
                     let why = rest.first().map_or(Some(Why::Person), |word| Why::named(word)).ok_or("why is person, merged, untouched or task")?;
-                    let row = row(id)?;
+                    let row = self.row_named(id)?;
                     own(self, &row)?;
                     let marked = self.mark_done(row.clone(), why)?;
                     // What a person put away they have dealt with.
@@ -370,10 +446,14 @@ impl Core {
                     done(&marked.to_string())
                 }
                 ["snooze", id, until] => {
-                    let row = row(id)?;
+                    let row = self.row_named(id)?;
                     own(self, &row)?;
                     if !self.row_here(&row) {
                         return Err(format!("no row {id} on this computer"));
+                    }
+                    // Only the person puts a question off.
+                    if asker != Asker::Person && self.going(&row).iter().any(|(going, _)| *going == Going::Asks) {
+                        return Err("It asks you. Only you snooze it, in a Moonship window.".into());
                     }
                     let until = match until.strip_prefix('+') {
                         Some(after) => after.parse::<u64>().ok().map(|after| now.saturating_add(after)),
@@ -390,7 +470,7 @@ impl Core {
                 }
                 ["archive", id] => {
                     person()?;
-                    let row = row(id)?;
+                    let row = self.row_named(id)?;
                     if !matches!(row, Row::Workspace(_)) || !self.row_here(&row) {
                         return Err(format!("no workspace {id} on this computer"));
                     }
@@ -402,7 +482,7 @@ impl Core {
                     done(&self.list.rows.put(row, Put::Archived, Why::Person, now).to_string())
                 }
                 ["restore", id] => {
-                    let row = row(id)?;
+                    let row = self.row_named(id)?;
                     own(self, &row)?;
                     done(&self.list.rows.restore(&row).to_string())
                 }
@@ -410,9 +490,9 @@ impl Core {
                     person()?;
                     // A workspace, or one agent of a project's own folder by
                     // its tab.
-                    let row = match row(id)? {
+                    let row = match self.row_named(id)? {
                         Row::Workspace(ws) if self.projects.contains(&ws) => Row::Workspace(ws),
-                        Row::Terminal(id) if self.terminals.contains_key(&id) => Row::Terminal(self.layout.tab_of(id)),
+                        Row::Terminal(tab) if self.terminals.contains_key(&tab) => Row::Terminal(tab),
                         _ => return Err(format!("no workspace or Terminal {id} on this computer")),
                     };
                     done(&self.list.rows.mute(row, *how == "on").to_string())
@@ -423,16 +503,26 @@ impl Core {
                     match asker {
                         Asker::Person => self.notify(new),
                         // A program speaks in its own name, of what is meant
-                        // for programs, and never in place of another's.
+                        // for programs, a few times a minute, never in place
+                        // of another's, and a press goes to it alone.
                         Asker::Terminal(id) => {
                             if !matches!(new.kind, Kind::Checks | Kind::Tasks) {
                                 return Err("A program in a Terminal posts only checks and tasks.".into());
                             }
-                            if !new.key.is_empty() {
-                                new.key = format!("terminal {id}: {}", new.key);
+                            let posts = self.list.posts.entry(id).or_default();
+                            while posts.front().is_some_and(|at| at.elapsed() >= Duration::from_secs(60)) {
+                                posts.pop_front();
                             }
-                            let about = if id == 0 { "From a program".to_owned() } else { format!("From Terminal {id}") };
-                            self.list.notices.post(new, about, false, now);
+                            if posts.len() >= POSTS {
+                                return Err(format!("Too many notifications from Terminal {id} in a minute."));
+                            }
+                            posts.push_back(Instant::now());
+                            if !new.key.is_empty() {
+                                new.key = crate::notifications::program_key(id, &new.key);
+                            }
+                            new.terminal = if self.terminals.contains_key(&id) { id } else { 0 };
+                            new.workspace = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
+                            self.list.notices.post(new, crate::notifications::program_about(id), false, now);
                         }
                     }
                     done("true")

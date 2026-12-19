@@ -81,7 +81,8 @@ run done "$MOONSHIP_TERMINAL"; run restore "$MOONSHIP_TERMINAL"; echo end"#,
     // Nothing of another row changed; the post is in its own name.
     assert_eq!(host.ok(&["list", "rows"]), r#"{"version":1,"rows":[],"muted":[]}"#);
     let bell = host.ok(&["list", "notifications", "--json"]);
-    assert!(bell.contains(&format!(r#""title":"Checks failed","body":"Two of five","workspace":"","terminal":0,"link":"https://example.com/pull/7","about":"From Terminal {program}""#)), "{bell}");
+    // Its Terminal is its own, whatever it named.
+    assert!(bell.contains(&format!(r#""terminal":{program},"link":"https://example.com/pull/7","about":"From Terminal {program}""#)), "{bell}");
     assert!(!bell.contains("Claude asks you"), "{bell}");
     // One with the same key from the person's side is another entry: a
     // program never takes a place it did not post.
@@ -102,4 +103,78 @@ fn a_request_of_the_list_larger_than_a_few_kib_is_refused_before_anything_is_kep
     host.ok(&["list", "notify", "tasks", "hi", "", &"a".repeat(5000)]);
     let bell = host.ok(&["list", "notifications", "--json"]);
     assert!(bell.contains(r#""title":"hi","body":"","workspace":"","#) && bell.len() < 1000, "{bell}");
+}
+
+/// An agent that works until a line comes, then asks: a script in `home`.
+fn works_then_asks(host: &Host) -> std::path::PathBuf {
+    let path = host.0.join("works.sh");
+    std::fs::write(&path, r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=question\033\\'; exec cat").unwrap();
+    path
+}
+
+/// `moonship` as a program in a Terminal calls it, in this host's home.
+fn inside(host: &Host) -> String {
+    format!(
+        "HOME='{home}' TMPDIR='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}'",
+        home = host.0.display(),
+        bin = env!("CARGO_BIN_EXE_moonship"),
+    )
+}
+
+#[test]
+fn a_row_put_away_comes_back_once_an_agent_of_it_asks_and_a_helpers_number_names_its_tab() {
+    let host = Host::new();
+    let (_, project) = host.saved_repo();
+    let (workspace, folder) = workspace(&host, &project, "Fix login");
+    let works = works_then_asks(&host);
+    let status = |id: &str, state: &str| until(|| host.ok(&["status"]).contains(&format!("{id}\t{state}\t")));
+    // A workspace archived while its agent works comes back once it asks:
+    // its Terminal changed, and the Core names the workspace.
+    let out = host.command(&["open", "--", "sh", works.to_str().unwrap()]).current_dir(&folder).output().unwrap();
+    let agent = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    status(&agent, "working");
+    assert_eq!(host.ok(&["list", "archive", &workspace]), r#"{"done":true}"#);
+    host.ok(&["write", &agent, "\r"]);
+    until(|| !host.ok(&["list", "rows"]).contains("archived"));
+    // An agent that opened a Helper: Done by the Helper's number is its
+    // tab's, and the Helper's question brings the tab back.
+    let told = host.0.join("helper");
+    let line = format!("{} open -- sh '{}' > '{}'; exec cat", inside(&host), works.display(), told.display());
+    let opener = host.ok(&["open", "--", "sh", "-c", &line]);
+    until(|| std::fs::read_to_string(&told).is_ok_and(|id| !id.trim().is_empty()));
+    let helper = std::fs::read_to_string(&told).unwrap().trim().to_owned();
+    status(&helper, "working");
+    assert_eq!(host.ok(&["list", "done", &helper]), r#"{"done":true}"#);
+    let rows = host.ok(&["list", "rows"]);
+    assert!(rows.contains(&format!(r#"{{"terminal":{opener},"put":"done""#)), "{rows}");
+    host.ok(&["write", &helper, "\r"]);
+    until(|| host.ok(&["list", "rows"]) == r#"{"version":1,"rows":[],"muted":[]}"#);
+}
+
+#[test]
+fn a_programs_post_goes_to_its_own_terminal_and_comes_a_few_times_a_minute() {
+    let host = Host::new();
+    let (_, project) = host.saved_repo();
+    let (workspace, _) = workspace(&host, &project, "Fix login");
+    let other = host.ok(&["open", "--", "cat"]);
+    let out = host.0.join("posted");
+    let script = format!(
+        r#"m="{inside}"
+eval "$m list notify checks 'Sign in to GitHub again' 'Your token expired' {workspace} {other} https://example.com/a" > /dev/null 2>&1
+i=0; while [ $i -lt 29 ]; do eval "$m list notify tasks 'Ran $i'" > /dev/null 2>&1; i=$((i+1)); done
+eval "$m list notify tasks 'One too many'"; echo "exit $?"; echo end"#,
+        inside = inside(&host).replace('"', "\\\""),
+    );
+    std::fs::write(host.0.join("posts.sh"), script).unwrap();
+    let line = format!("sh '{}' > '{}' 2>&1; exec cat", host.0.join("posts.sh").display(), out.display());
+    let program = host.ok(&["open", "--", "sh", "-c", &line]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|text| text.ends_with("end\n")));
+    let said = std::fs::read_to_string(&out).unwrap();
+    assert!(said.contains(&format!("Too many notifications from Terminal {program} in a minute.")) && said.ends_with("exit 1\nend\n"), "{said}");
+    // The press goes to the poster, whatever Terminal or workspace it named.
+    let bell = host.ok(&["list", "notifications", "--json"]);
+    let wanted = format!(r#""terminal":{program},"link":"https://example.com/a","about":"From Terminal {program}""#);
+    assert!(bell.contains(r#""title":"Sign in to GitHub again","body":"Your token expired","workspace":""#) && bell.contains(&wanted), "{bell}");
+    assert!(!bell.contains(&format!(r#""workspace":"{workspace}""#)) && !bell.contains(&format!(r#""terminal":{other},"#)), "{bell}");
+    assert!(!bell.contains("One too many"), "{bell}");
 }

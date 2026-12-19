@@ -737,7 +737,9 @@ impl Bar {
         if line == name || line.is_empty() {
             line = self.agent_named(id).filter(|agent| *agent != name).unwrap_or_default().to_owned();
         }
-        let row = Row::Terminal(id);
+        // Marked by its tab, as the Core marks it: a Terminal opened from
+        // another workspace goes with its opener's.
+        let row = Row::Terminal(self.root(id));
         let (put, touched, muted) = (self.sidebar.list.mark(&row), self.sidebar.list.touched(&row), self.sidebar.list.muted(&row));
         Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id), put, touched, muted }
     }

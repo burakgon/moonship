@@ -121,8 +121,8 @@ impl New {
             body: clip(get(2), BODY),
             workspace,
             terminal: get(4).parse().unwrap_or(0),
-            // Only a page on the web: a press opens nothing else.
-            link: Some(clip(get(5), LINK)).filter(|link| link.starts_with("https://") || link.starts_with("http://")).unwrap_or_default(),
+            // Only a page on the web, whole: a press opens nothing else.
+            link: Some(clip(get(5), LINK)).filter(|link| (link.starts_with("https://") || link.starts_with("http://")) && !link.contains(char::is_whitespace)).unwrap_or_default(),
             key: clip(get(6), TITLE),
         };
         (!new.title.trim().is_empty()).then_some(new)
@@ -135,6 +135,28 @@ impl New {
 #[allow(dead_code)]
 pub fn request(new: &New) -> crate::wire::Request {
     crate::wire::Request::List(new.words())
+}
+
+/// The key a program in Terminal `id` posts by: of its own, beside every
+/// other's, until its Terminal ends.
+pub fn program_key(id: u32, key: &str) -> String {
+    format!("terminal {id}: {key}")
+}
+
+/// What a program in a Terminal posted is about: where it came from, which
+/// its banner says before its own words.
+pub fn program_about(id: u32) -> String {
+    if id == 0 { "From a program".into() } else { format!("From Terminal {id}") }
+}
+
+/// Whether what a notification is about says it came from a program.
+pub fn from_program(about: &str) -> bool {
+    about == "From a program" || about.strip_prefix("From Terminal ").is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The Terminal a program's key names.
+fn program_of(key: &str) -> Option<u32> {
+    key.strip_prefix("terminal ")?.split_once(": ")?.0.parse().ok()
 }
 
 /// The most bytes each part keeps.
@@ -255,6 +277,21 @@ impl Notices {
         any
     }
 
+    /// Lets the entries of programs whose Terminal is `gone` be replaced by
+    /// none: a Terminal that gets the number later is another's.
+    pub fn forget_programs(&mut self, gone: impl Fn(u32) -> bool) {
+        let mut any = false;
+        for notice in &mut self.list {
+            if program_of(&notice.key).is_some_and(&gone) {
+                notice.key.clear();
+                any = true;
+            }
+        }
+        if any {
+            self.changed();
+        }
+    }
+
     /// The Terminals a Restore opened, each for the one before that sat
     /// there: a press still goes to them.
     pub fn renumber(&mut self, opened: &std::collections::BTreeMap<u32, u32>) {
@@ -322,7 +359,11 @@ impl Notices {
         let bytes = path.and_then(|path| read_limited(path, LARGEST));
         let notices = match bytes.and_then(|bytes| Notices::decode(&bytes)) {
             Some((notices, theirs)) if theirs == owner => notices,
-            Some((notices, _)) => Notices { stale: true, ..notices },
+            Some((mut notices, _)) => {
+                // Every Terminal named is of a Keeper before.
+                notices.forget_programs(|_| true);
+                Notices { stale: true, ..notices }
+            }
             None => Notices::default(),
         };
         // A Core started anew tells a revision no window saw before, so
@@ -700,5 +741,36 @@ mod tests {
         let owner = (5, 6);
         let (back, _) = Notices::decode(&notices.encode(owner)).expect("the file reads");
         assert_eq!((back.list.len(), back.next), (MOST, MOST as u64));
+    }
+
+    #[test]
+    fn a_programs_entry_is_replaced_by_none_once_its_terminal_ended_or_was_of_a_keeper_before() {
+        let post = |notices: &mut Notices, title: &str| notices.post(New::new(Kind::Checks, title).key(program_key(7, "pr-7")), program_about(7), false, 1);
+        let titles = |notices: &Notices| notices.all().map(|n| n.title.clone()).collect::<Vec<_>>();
+        let mut notices = Notices::default();
+        post(&mut notices, "First");
+        post(&mut notices, "Second");
+        assert_eq!(titles(&notices), ["Second"]);
+        // Terminal 7 ended: a later Terminal 7 is another program.
+        notices.forget_programs(|id| id == 7);
+        post(&mut notices, "Third");
+        assert_eq!(titles(&notices), ["Second", "Third"]);
+        // Kept by a Keeper before a reboot: every Terminal named is gone.
+        let path = std::env::temp_dir().join(format!("moonship-notices-{}", std::process::id()));
+        std::fs::write(&path, notices.encode((1, 1))).unwrap();
+        let mut loaded = Notices::load(Some(&path), (2, 2));
+        std::fs::remove_file(&path).unwrap();
+        post(&mut loaded, "Fourth");
+        assert_eq!(titles(&loaded), ["Second", "Third", "Fourth"]);
+        assert!(from_program(&program_about(7)) && from_program(&program_about(0)) && !from_program("From Terminal") && !from_program("Orbit"));
+    }
+
+    #[test]
+    fn a_link_is_kept_only_as_a_whole_page_on_the_web() {
+        let link = |link: &str| New::from_words(&["checks".into(), "t".into(), String::new(), String::new(), "0".into(), link.into()]).unwrap().link;
+        for gone in ["javascript:alert(1)", "file:///etc/hosts", "HTTP://example.com", "https://example.com/a\u{7}b", "https://a b", "https://example.com/\nx"] {
+            assert_eq!(link(gone), "", "{gone:?}");
+        }
+        assert_eq!(link("https://example.com/pull/7"), "https://example.com/pull/7");
     }
 }
