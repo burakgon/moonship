@@ -198,15 +198,7 @@ impl Moonship {
     fn run(&self, args: &[&str]) -> Output {
         // A concurrent fork can briefly inherit the write descriptor of a
         // just-copied fixture until exec closes it. Linux reports ETXTBSY.
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let child = loop {
-            match self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
-                Err(e) if cfg!(target_os = "linux") && e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                other => break other.unwrap(),
-            }
-        };
+        let child = started::started(|| self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()).unwrap();
         let pid = child.id().to_string();
         let (send, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || send.send(child.wait_with_output()));
@@ -16322,6 +16314,8 @@ mod consultations;
 #[path = "harness/sealed.rs"]
 #[allow(dead_code)]
 mod sealed;
+#[path = "harness/started.rs"]
+mod started;
 mod usage;
 mod versions;
 
