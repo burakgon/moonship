@@ -180,6 +180,9 @@ fn a_program_that_stops_itself_in_the_chats_own_terminal_goes_on_at_once() {
     ms.ok(&["write", &id, "stop\r"]);
     logged(&ms, "stopping");
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("went on")));
+    // And each time after.
+    ms.ok(&["write", &id, "stop\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.contains("went on")).count() == 2);
     ms.ok(&["write", &id, "said after the stop\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
     assert_eq!(argvs(&ms).len(), starts, "another program started");

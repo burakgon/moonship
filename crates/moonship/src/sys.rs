@@ -762,12 +762,17 @@ pub fn in_front(command: &mut std::process::Command) -> io::Result<std::process:
     Ok(child)
 }
 
-// waitid(2): P_PID; WSTOPPED | WEXITED | WNOWAIT; CLD_STOPPED in si_code.
+// waitid(2): P_PID; WSTOPPED | WEXITED | WNOWAIT, and WSTOPPED | WNOHANG;
+// CLD_STOPPED in si_code.
 const P_PID: c_int = 1;
 #[cfg(target_os = "macos")]
 const STOPPED_OR_ENDED: c_int = 0x08 | 0x04 | 0x20;
 #[cfg(target_os = "linux")]
 const STOPPED_OR_ENDED: c_int = 0x02 | 0x04 | 0x0100_0000;
+#[cfg(target_os = "macos")]
+const STOPPED_NOW: c_int = 0x08 | 0x01;
+#[cfg(target_os = "linux")]
+const STOPPED_NOW: c_int = 0x02 | 0x01;
 const CLD_STOPPED: c_int = 5;
 #[cfg(target_os = "macos")]
 const SIG_BLOCK: c_int = 1;
@@ -775,8 +780,9 @@ const SIG_BLOCK: c_int = 1;
 const SIG_BLOCK: c_int = 0;
 
 /// Waits until child `pid` stops or ends: `true` once it is stopped, as
-/// Ctrl-Z stops a program. Its end is left for its own wait to collect,
-/// and is `false`, as is a process that is no child of this one's.
+/// Ctrl-Z stops a program, that stop told no more. Its end is left for
+/// its own wait to collect, and is `false`, as is a process that is no
+/// child of this one's.
 pub fn wait_stopped(pid: Pid) -> bool {
     // A siginfo_t, of 104 bytes on Darwin and 128 on Linux; si_code is its
     // third int on both.
@@ -787,7 +793,14 @@ pub fn wait_stopped(pid: Pid) -> bool {
         // SAFETY: the kernel writes one siginfo_t, which the buffer holds.
         let done = unsafe { waitid(P_PID, pid as u32, info.0.as_mut_ptr().cast(), STOPPED_OR_ENDED) };
         if done == 0 {
-            return info.0[2] == CLD_STOPPED;
+            let stopped = info.0[2] == CLD_STOPPED;
+            if stopped {
+                // Taken, so that the next wait is for the next stop, which
+                // can never collect an end, as WEXITED is not asked.
+                // SAFETY: as above.
+                unsafe { waitid(P_PID, pid as u32, info.0.as_mut_ptr().cast(), STOPPED_NOW) };
+            }
+            return stopped;
         }
         if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
             return false;
