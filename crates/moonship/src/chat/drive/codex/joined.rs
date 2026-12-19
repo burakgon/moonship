@@ -764,6 +764,9 @@ impl Joined {
     fn hear(&mut self, message: &J) {
         let params = message.get("params").cloned().unwrap_or_default();
         match (message.get("id"), message.str("method")) {
+            // The account's limits name no conversation: they are every
+            // one's of it.
+            (None, Some(method @ "account/rateLimits/updated")) => self.goes_on(method, &params),
             (id, Some(method)) => {
                 // It tells of every conversation begun while this is here.
                 let thread = params.str("threadId").unwrap_or_default().to_owned();
