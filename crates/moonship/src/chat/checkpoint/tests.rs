@@ -819,6 +819,37 @@ fn a_checkpoint_whose_copy_of_the_index_went_meanwhile_is_not_kept() {
     assert_eq!(lab.git(&["for-each-ref", "refs/moonship"]), "");
 }
 
+#[test]
+fn only_a_filter_that_is_not_git_lfs_counts_as_one_that_may_have_made_a_blob() {
+    assert_eq!(filters(""), (false, false));
+    assert_eq!(filters("filter.lfs.clean git-lfs clean -- %f\nfilter.lfs.process git-lfs filter-process\n"), (false, true));
+    assert_eq!(filters("filter.lfs.clean git-lfs clean -- %f\nfilter.strip.clean nbstripout\n"), (true, true));
+    assert_eq!(filters("filter.lfs.clean my-lfs clean\n"), (true, false));
+}
+
+#[test]
+fn a_file_as_large_as_a_git_lfs_pointer_is_read_where_git_lfs_is_set_up() {
+    let lab = Lab::new("pointer");
+    let ran = loud(&lab);
+    // Added through a filter that keeps the size, as long as a pointer; then
+    // its attribute and its settings go, and Git LFS is set up.
+    lab.write(".gitattributes", "*.txt filter=loud\n");
+    lab.write("a.txt", &"a".repeat(129));
+    a_minute_ago(&lab, "a.txt");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "loud"]);
+    lab.write(".gitattributes", "");
+    a_minute_ago(&lab, ".gitattributes");
+    lab.git(&["commit", "-q", "-am", "no filter"]);
+    lab.git(&["config", "--remove-section", "filter.loud"]);
+    lab.git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+    lab.git(&["config", "filter.lfs.process", "git-lfs filter-process"]);
+    let _ = std::fs::remove_file(&ran);
+    let taken = lab.repo().take("c54", "turn i1 began").unwrap();
+    assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:a.txt", taken.tree)]), "a".repeat(129));
+    assert!(!ran.exists());
+}
+
 /// One checkpoint of a made-up repository of 100 000 small files, timed: the
 /// first, then one after a change. Run by name, on Linux.
 #[test]
@@ -844,18 +875,30 @@ fn time_a_checkpoint_of_a_hundred_thousand_files() {
     let second_took = start.elapsed();
     assert_ne!(first.tree, second.tree);
     eprintln!("TIMING 100000 files: first {first_took:?}, after one change {second_took:?}");
-    // With a filter set up, as installing Git LFS does for every repository:
-    // no blob is taken from the index, and the first checkpoint of a chat's
-    // program reads every file.
-    lab.git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+    // Git LFS set up, as `git lfs install` does for every repository of the
+    // person: blobs are still taken from the index.
+    for (key, value) in [("filter.lfs.clean", "git-lfs clean -- %f"), ("filter.lfs.smudge", "git-lfs smudge -- %f"), ("filter.lfs.process", "git-lfs filter-process"), ("filter.lfs.required", "true")] {
+        lab.git(&["config", key, value]);
+    }
+    let (first_took, second_took) = twice(&lab, "d050/f50001.txt");
+    eprintln!("TIMING 100000 files with Git LFS set up: first {first_took:?}, after one change {second_took:?}");
+    // Another filter set up: no blob is taken from the index, and the first
+    // checkpoint of a chat's program reads every file.
+    lab.git(&["config", "filter.strip.clean", "nbstripout"]);
+    let (first_took, second_took) = twice(&lab, "d050/f50002.txt");
+    eprintln!("TIMING 100000 files with another filter set up: first {first_took:?}, after one change {second_took:?}");
+}
+
+/// How long the first checkpoint of a new program takes in `lab`, and one
+/// after file `change` changed.
+fn twice(lab: &Lab, change: &str) -> (std::time::Duration, std::time::Duration) {
     let repo = lab.repo();
     let start = std::time::Instant::now();
-    let first = repo.take("c40", "third").unwrap();
+    let first = repo.take("c40", &format!("first before {change}")).unwrap();
     let first_took = start.elapsed();
-    lab.write("d050/f50001.txt", "changed\n");
+    lab.write(change, "changed\n");
     let start = std::time::Instant::now();
-    let second = repo.take("c40", "fourth").unwrap();
-    let second_took = start.elapsed();
+    let second = repo.take("c40", &format!("after {change}")).unwrap();
     assert_ne!(first.tree, second.tree);
-    eprintln!("TIMING 100000 files with a filter set up: first {first_took:?}, after one change {second_took:?}");
+    (first_took, start.elapsed())
 }

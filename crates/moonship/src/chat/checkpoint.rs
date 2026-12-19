@@ -324,7 +324,10 @@ impl Repo {
         // as the file, from other bytes while an attribute since removed
         // named it: no blob is taken from the index then. Only read, never
         // run; where Git cannot tell, as though one were.
-        let filtered = run_none_is_one(&self.top, &["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"], None).map_or(true, |out| !out.is_empty());
+        let (filtered, lfs) = match run_none_is_one(&self.top, &["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"], None) {
+            Ok(out) => filters(&String::from_utf8_lossy(&out)),
+            Err(_) => (true, false),
+        };
         // When the person's index was last written: a file changed within
         // that tick Git cannot tell from one it read then.
         let index_time = std::fs::symlink_metadata(self.git_dir.join("index")).ok().map(|m| {
@@ -471,14 +474,15 @@ impl Repo {
         }
         // A blob is a file's bytes only where it is as large: a line end Git
         // changed when the file was added, under settings since changed, is
-        // not, and the file is read.
+        // not, and the file is read. Where Git LFS is set up, a file as large
+        // as one of its pointers is read too.
         if !seedable.is_empty() {
             let ids: Vec<&str> = seedable.iter().filter_map(|&n| if let Some((_, Is::Blob(oid, _), _)) = is.get(n) { Some(oid.as_str()) } else { None }).collect();
             let sizes = self.sizes(&ids).unwrap_or_default();
             for &n in &seedable {
                 if let Some((_, what, _)) = is.get_mut(n)
                     && let Is::Blob(oid, stamp) = what
-                    && sizes.get(oid.as_str()) != Some(&stamp.size)
+                    && (sizes.get(oid.as_str()) != Some(&stamp.size) || (lfs && LFS_POINTER.contains(&stamp.size)))
                 {
                     *what = Is::Hash(*stamp);
                 }
@@ -1822,6 +1826,27 @@ fn literal_chunks(paths: &[String]) -> Vec<&[String]> {
     }
     chunks.extend(paths.get(from..).filter(|rest| !rest.is_empty()));
     chunks
+}
+
+/// How large a Git LFS pointer is: its three lines, with a size of 1 to 20
+/// digits.
+const LFS_POINTER: std::ops::RangeInclusive<u64> = 120..=160;
+
+/// Whether `told`, the filters Git's settings set up (`git config
+/// --get-regexp`), hold one that may have made a blob of the index from
+/// other bytes than the file's, and whether Git LFS's own is among them.
+/// LFS's makes a pointer, far smaller than the file: the sizes tell.
+fn filters(told: &str) -> (bool, bool) {
+    let (mut other, mut lfs) = (false, false);
+    for line in told.lines().filter(|l| !l.trim().is_empty()) {
+        let command = line.split_once(' ').map_or("", |(_, value)| value).trim();
+        if command == "git-lfs" || command.starts_with("git-lfs ") {
+            lfs = true;
+        } else {
+            other = true;
+        }
+    }
+    (other, lfs)
 }
 
 /// Dates index `path` 1970: Git, writing it, then takes no entry of it for
