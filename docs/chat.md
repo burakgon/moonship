@@ -67,18 +67,23 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
 - A chat's agent in its terminal form tells how its conversation is resumed as any agent in a Terminal does (OSC 7577,
-  Claude Code through Moonship's hook) since 0.29. The Core keeps what each program other than the chat's own told in
-  a chat's Terminal aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in
-  what is saved for a restore or passed on at a handoff; it goes with the Terminal. Once the program is gone the chat
+  Claude Code through Moonship's hook) since 0.29. The chat's own program is the one the Core started in that
+  Terminal (or the one a restore's sh runs), never as a report says; what is told with its number counts only as how
+  a chat opens again, and its mark only while the chat has the terminal back. The Core keeps what each program below it told
+  aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in what is saved
+  for a restore or passed on at a handoff; it goes with the Terminal. What runs below a program that told already (a
+  `claude -p` the agent's Bash tool ran, with the same secret and hook) is dropped. Once the program is gone the chat
   tells its own report again with a pair `mark=N` (a Core of before leaves the key unread) and asks
   `Held { id, pid, mark }`, tag 66, answered `Text`: "waiting" until the Core heard that mark, and so all the program
-  wrote before it; then when it told it, in seconds since 1970 by its own clock, and its command, a line each; "clear"
-  where it took that back, which says nothing of which
-  conversation (Codex takes it back for one not written down yet, a sub-agent's or under Full Access) but where Pi
-  took it back before the chat ended it: a new one without a file; nothing where it told nothing.
+  wrote before it; then, of what was told since the mark before, by the program nearest to `pid` (it, or the first
+  below it, as under a launcher): when it told it, in seconds since 1970 by its own clock, and its command, a line
+  each; "clear" and when, where it took that back, which says nothing of which conversation (Codex takes it back for
+  one not written down yet, a sub-agent's or under Full Access) but where Pi took it back more than a second before
+  the chat ended it: a new one without a file; nothing where it told nothing.
   Only the chat program of Terminal `id` is told: any other caller hears nothing, and asking changes nothing. A Core
   of before answers `Failed`, and would take such a report for the Terminal's own agent: the chat asks `Held` with
-  pid 0 and mark 0 as it starts, and its agent's program is given `OSC7577_TOKEN` only once a Core answered it.
+  pid 0 and mark 0 as it starts and each time it goes to its Terminal form, and its agent's program is given
+  `OSC7577_TOKEN` only where the last answer was a Core's that keeps them.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, those installed
 there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23; from 0.29 `pi`, `opencode` and each agent of
@@ -243,9 +248,10 @@ STATE:
      "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
                                           "move" and "draft": it takes the requests of 0.29 below;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
-                                          its Terminal at any time and comes back, a turn and all, and what is sent
-                                          meanwhile goes on to the agent (Codex, 0.23); without it a client stops a
-                                          turn first
+                                          its Terminal at any time and comes back, a turn and all (Codex, 0.23);
+                                          without it a client stops a turn first. What is sent while the form is
+                                          terminal waits for the chat to be back, for every agent (0.29), `held`
+                                          saying so, in one line with the turn under way where that holds it too
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
@@ -523,14 +529,22 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      Terminal.", its items from the start and its
                                                                      `session`; the one before stays to resume.
                                                                      Claude Code's own record of that very process,
-                                                                     read as the chat tells it to go, counts as its
+                                                                     read each second while it runs, counts as its
                                                                      report does: where they differ, the later by its
-                                                                     own time. Where
+                                                                     own time; the same conversation only where the
+                                                                     record says so, and none where it left it to the
+                                                                     background. Where
                                                                      nothing tells, a note `untold-…` says so for that
                                                                      return and the chat goes on at no reset; an
-                                                                     answer within a minute still takes the other up.
-                                                                     Against a Core of before, the note
-                                                                     `untold-earlier` says so once
+                                                                     answer within a minute still takes the other up
+                                                                     while no message went since. While the chat's
+                                                                     agent still works in the one before, it goes on
+                                                                     in the other once quiet, and what is sent waits
+                                                                     with `held` saying so. Against a Core of before,
+                                                                     the note `untold-earlier` says so once. While the
+                                                                     form is terminal, a panel's request the agent's
+                                                                     own program would answer is refused: bring the
+                                                                     chat back first
     {"key","do":"rewind","id":MESSAGE,"files"?:true}                 (0.29, where `can` has "rewind") back to before a
                                                                      message that began a turn: it and all after it go
                                                                      (`gone`), the agent goes back too (Claude Code from
