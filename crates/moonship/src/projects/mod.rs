@@ -222,10 +222,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if let ["setup", folder, change @ ..] = args {
         // A person changes it, never a program in one of its Terminals.
         if !change.is_empty() {
-            let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-            if let Some(local) = &mut local {
-                exchange(local, false, &["setup-access"])?;
-            }
+            person_asks(&stream, remote, "setup-access")?;
         }
         if !remote {
             let root = setup_root(folder)?;
@@ -240,10 +237,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     // Files go to another computer only from a person, never from a
     // program in one of the Terminals: checked here, before the first part.
     if matches!(args, ["upload" | "upload-part", ..]) {
-        let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-        if let Some(local) = &mut local {
-            exchange(local, false, &["upload-access"])?;
-        }
+        person_asks(&stream, remote, "upload-access")?;
         if !remote {
             return match args {
                 ["upload", name, bytes] => crate::uploads::begin(name, bytes),
@@ -297,6 +291,17 @@ fn setup_root(folder: &str) -> Result<String, String> {
 
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {
     exchange(stream, false, &["folder", id])
+}
+
+/// Whether a person asks, as this computer's Core tells by `word`, which
+/// knows its Terminals: also for another computer's project, whose Core
+/// sees only its Bridge. Where no Core runs here to tell, refused.
+pub(super) fn person_asks(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
+    let local = if remote { crate::cli::local_connection(false).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
+    let Some(mut local) = local else {
+        return Err("Moonship is not running on this computer, so it cannot tell that a person asks. Open Moonship, and do it there.".into());
+    };
+    exchange(&mut local, false, &[word]).map(drop)
 }
 
 fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<String, String> {

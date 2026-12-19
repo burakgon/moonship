@@ -2,7 +2,7 @@
 //! the project: its settings and variables, what it is, cloning, a new
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
-use super::{Route, UPDATE, address::Protocol, cleanup, cloning, exchange, making, settings};
+use super::{Route, address::Protocol, cleanup, cloning, making, settings};
 use std::os::unix::net::UnixStream;
 
 /// The words this part answers, as the first of a request.
@@ -32,11 +32,7 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
 /// given. Asked of this computer's Core, which knows its Terminals, also
 /// for another computer's project: where there is none to ask, refused.
 fn person(stream: &UnixStream, remote: bool) -> Result<(), String> {
-    let local = if remote { crate::cli::local_connection(false).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-    let Some(mut local) = local else {
-        return Err("Moonship is not running on this computer, so it cannot tell that a person asks. Open Moonship, and change it there.".into());
-    };
-    exchange(&mut local, false, &["settings-access"]).map(drop)
+    super::person_asks(stream, remote, "settings-access")
 }
 
 /// The project a folder named in a request is: its main checkout, or the
