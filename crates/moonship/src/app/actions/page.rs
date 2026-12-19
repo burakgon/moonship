@@ -997,7 +997,7 @@ fn when_words(when: &str) -> &'static str {
 
 /// How a key of an action is written.
 fn key_words(key: u8) -> String {
-    if cfg!(target_os = "linux") { format!("Action Key {key}") } else { format!("⌃⌘{key}") }
+    if cfg!(target_os = "linux") { format!("Ctrl+Alt+{key}") } else { format!("⌃⌘{key}") }
 }
 
 fn first_line(command: &str) -> String {

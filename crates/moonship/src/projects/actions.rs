@@ -567,6 +567,11 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
             if was.source == Source::Setup {
                 return Err("Change the setup with projects setup.".into());
             }
+            // What runs by itself is changed by a person alone: its
+            // command too.
+            if was.source == Source::Own && was.action.when != When::Pressed && !person {
+                return Err(PERSON.into());
+            }
             let mut action = was.action.clone();
             let shared = options(&mut action, rest)?.unwrap_or(was.source == Source::Repository);
             check(&action)?;

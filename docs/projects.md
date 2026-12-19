@@ -234,6 +234,13 @@ moonship projects setup FOLDER
 moonship projects setup FOLDER --on
 moonship projects setup FOLDER --set 'pnpm install && pnpm db:migrate'
 moonship projects setup FOLDER --clear
+moonship projects actions FOLDER
+moonship projects actions FOLDER add Test 'pnpm test' --icon test --key 2
+moonship projects actions FOLDER add Dev 'pnpm dev' --opens --shared
+moonship projects actions FOLDER edit Test --when made
+moonship projects actions FOLDER remove Test
+moonship projects actions FOLDER allow Dev
+moonship projects actions FOLDER run Test --wait
 moonship projects files WORKSPACE [KEY]
 moonship projects upload NAME BYTES
 moonship projects upload-part ID OFFSET BASE64
@@ -266,6 +273,37 @@ moonship projects resume AGENT ID [chat]
   own command ticked, and `--clear` goes back to what the project proposes.
   `list` has the same as `setup` on the row of a project’s own folder, and
   `"setups":true` where the computer runs them.
+- `actions` lists the project’s actions and what its files propose:
+  `{"version":1,"root","actions":[…],"last","proposed":[…],"file":".moonship/actions.json"}`.
+  Each action has `id`, `name`, `command`, `icon` (`play`, `test`, `lint`,
+  `build`, `configure` or `debug`), `key` (1 to 9, left out for none),
+  `"opens":true` where its address opens once it is up, `when` (`made` or
+  `deleting`, left out for when pressed), `source` (`own`, `repository` or
+  `setup`) and `on`, whether it runs at its moment. The project’s setup comes
+  first, with the id `setup`. `last` is the id run last. A proposal has
+  `from`, the file it came from; nothing proposed runs before you keep it.
+  `"broken":true` comes last where `.moonship/actions.json` is there but
+  can’t be read: its actions are left out and nothing is written over it.
+- `add` keeps an action on this computer, or with `--shared` in the
+  repository’s `.moonship/actions.json`, which is written anew with what it
+  held that Moonship does not read and goes once it is empty. An action of
+  yours wins over the repository’s of the same name. `edit` changes one;
+  `--shared` and `--own` move it. `remove` takes it away. Up to 50 to a
+  project, a name up to 40 characters.
+- `--when made` runs it by itself in each new workspace, and `--when
+  deleting` before one is deleted: if it fails, nothing is deleted. Only a
+  person sets a moment for an action of their own, and only a person
+  `allow`s the repository’s to run at its moment; `deny` takes that back. A
+  program in a terminal can list, add and run actions that run when pressed.
+- `run` opens the action in a tab of the workspace in FOLDER, named after it,
+  and answers `{"version":1,"terminal","name"}`. With `--wait` it answers once
+  it ended, with `"exit"`, or `"stopped":true` where Control-C ended it, and
+  `"output"`, the end of what it printed. Its tab runs `moonship act`, which
+  prints the command first and how it ended last, and ends with its code.
+- `list` has the project’s actions on the row of its own folder,
+  `"actions":{"list":[…],"last"}`, and `"actions":true` where the computer
+  keeps them. A terminal opened for an action says `action:ID` as its
+  program, for every window and phone.
 - `list` says on the row of a project’s own folder what it was last
   started with: `"lastStart":{"profile":"claude@work","place":"branch"}`,
   the profile’s id (`""` for a Terminal only) and, for a new workspace,
@@ -309,6 +347,8 @@ or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
 within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
 the workspaces that share a folder. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
+`restore.actions` holds each project’s own actions, the SHA-256 of each
+repository action you allowed to run at its moment, and the one run last.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 
