@@ -3,7 +3,8 @@ use super::*;
 /// Git as the tests run it: no configuration of the computer's own, global
 /// or system, nor its own ignore and attributes files, is read.
 pub(crate) fn own_git(command: &mut std::process::Command) -> &mut std::process::Command {
-    command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("XDG_CONFIG_HOME", "/dev/null")
+    let global = GLOBAL.with(|global| global.borrow().clone()).unwrap_or_else(|| PathBuf::from("/dev/null"));
+    command.env("GIT_CONFIG_GLOBAL", global).env("GIT_CONFIG_SYSTEM", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("XDG_CONFIG_HOME", "/dev/null")
 }
 
 /// A repository of its own in a folder of its own in the test folder, with
@@ -61,6 +62,8 @@ impl Drop for Lab {
 }
 
 thread_local! {
+    /// Git's global settings as a test sets them up: else none.
+    static GLOBAL: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// What a test does to the copy of the index just before Git writes it.
     pub(crate) static MEDDLE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
 }
@@ -891,18 +894,20 @@ fn time_a_checkpoint_of_a_hundred_thousand_files() {
     let second_took = start.elapsed();
     assert_ne!(first.tree, second.tree);
     eprintln!("TIMING 100000 files: first {first_took:?}, after one change {second_took:?}");
-    // Git LFS set up, as `git lfs install` does for every repository of the
-    // person: blobs are still taken from the index.
-    for (key, value) in [("filter.lfs.clean", "git-lfs clean -- %f"), ("filter.lfs.smudge", "git-lfs smudge -- %f"), ("filter.lfs.process", "git-lfs filter-process"), ("filter.lfs.required", "true")] {
-        lab.git(&["config", key, value]);
-    }
+    // Git LFS installed, as `git lfs install` writes it into Git's global
+    // settings: blobs are still taken from the index.
+    let global = lab.base.join("gitconfig");
+    std::fs::write(&global, "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n").unwrap();
+    GLOBAL.with(|set| *set.borrow_mut() = Some(global));
+    assert_eq!(lab.git(&["config", "--global", "filter.lfs.process"]), "git-lfs filter-process");
     let (first_took, second_took) = twice(&lab, "d050/f50001.txt");
-    eprintln!("TIMING 100000 files with Git LFS set up: first {first_took:?}, after one change {second_took:?}");
+    eprintln!("TIMING 100000 files with Git LFS installed: first {first_took:?}, after one change {second_took:?}");
     // Another filter set up: no blob is taken from the index, and the first
     // checkpoint of a chat's program reads every file.
     lab.git(&["config", "filter.strip.clean", "nbstripout"]);
     let (first_took, second_took) = twice(&lab, "d050/f50002.txt");
-    eprintln!("TIMING 100000 files with another filter set up: first {first_took:?}, after one change {second_took:?}");
+    GLOBAL.with(|set| *set.borrow_mut() = None);
+    eprintln!("TIMING 100000 files with Git LFS installed and another filter set up: first {first_took:?}, after one change {second_took:?}");
 }
 
 /// How long the first checkpoint of a new program takes in `lab`, and one
