@@ -184,7 +184,7 @@ pub(super) fn tests_failed(rows: &[String]) -> Option<(u32, u32)> {
             return None;
         }
         let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
-        let number_before = |name: &str| words.windows(2).find(|w| w[1] == name).and_then(|w| w[0].parse::<u32>().ok());
+        let number_before = |name: &str| words.windows(2).find_map(|w| if w[1] == name { w[0].parse::<u32>().ok() } else { None });
         let failed = number_before("failed")?;
         let passed = number_before("passed").unwrap_or(0);
         let skipped = number_before("skipped").unwrap_or(0);

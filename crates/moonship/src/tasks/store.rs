@@ -756,5 +756,20 @@ mod tests {
             .collect();
         assert_eq!(runs.len(), 2);
         assert_eq!(runs.last().map(|r| r.end), Some(End::Done));
+        // 0.30's line has no answer and no count of files; 0.31's keeps
+        // both at its end, which a line of 0.30 does not hold.
+        let old = Run::read(&J::parse(&line("done")).unwrap()).unwrap();
+        assert_eq!((old.answer.as_str(), old.files), ("", None));
+        let mut run = old.clone();
+        run.answer = "Six commits read.".into();
+        run.files = Some(2);
+        run.base = "a".repeat(40);
+        let text = run.json().text();
+        assert!(text.ends_with(r#","answer":"Six commits read.","files":2}"#) && !text.contains("base"), "{text}");
+        let back = Run::read(&J::parse(&text).unwrap()).unwrap();
+        assert_eq!((back.answer.as_str(), back.files, back.base.as_str()), ("Six commits read.", Some(2), ""));
+        // What is odd in a file is read as nothing, and a long answer cut.
+        let odd = Run::read(&J::parse(&format!(r#"{{"run":"r","end":"done","files":-3,"answer":"{}"}}"#, "x".repeat(9000))).unwrap()).unwrap();
+        assert_eq!((odd.files, odd.answer.chars().count()), (None, ANSWER));
     }
 }
