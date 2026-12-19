@@ -448,4 +448,73 @@ mod tests {
         assert_eq!((other_agent_check(Some(lab.dir.to_str().unwrap().to_owned()), None, || None).0)().err().as_deref(), Some(UNSURE));
         assert_eq!((other_agent_check(Some("folder".into()), None, || None).0)().err().as_deref(), Some(UNSURE));
     }
+
+    /// A Core at `socket` that answers a Sidebar request with Terminals
+    /// `listed` and the Facts `told`, then keeps the connection open.
+    fn core(socket: &std::path::Path, listed: Vec<u32>, told: Vec<crate::wire::Facts>) {
+        use crate::wire::Reply;
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            let _ = crate::wire::receive(&mut stream, 1 << 20);
+            let sidebar = crate::layout::Sidebar { rows: listed.into_iter().map(crate::layout::Node::Terminal).collect(), ..Default::default() };
+            let _ = crate::wire::send(&mut stream, &Reply::Sidebar(sidebar).encode());
+            for facts in told {
+                let _ = crate::wire::send(&mut stream, &Reply::Facts(facts).encode());
+            }
+            let _ = std::io::Read::read(&mut stream, &mut [0u8; 1]);
+        });
+    }
+
+    /// A turn changes a file and makes one; its files are asked back with
+    /// the Core at the lab's socket telling Terminals `listed` and `told`.
+    fn back_with(name: &str, listed: Vec<u32>, told: impl Fn(&str) -> Vec<crate::wire::Facts>) -> (Lab, Result<crate::chat::checkpoint::Restored, String>) {
+        let lab = Lab::new(name);
+        let folder = lab.dir.to_str().unwrap().to_owned();
+        let socket = lab.dir.with_extension("sock");
+        core(&socket, listed, told(&folder));
+        let mut turns = Turns::new("c32", &folder);
+        turns.began("t1");
+        let Done::Turn { checkpoint, .. } = next(&mut turns) else { panic!("no checkpoint") };
+        let before = checkpoint.str("before").unwrap().to_owned();
+        lab.write("src/a.rs", "fn a() { by the turn }\n");
+        lab.write("src/new.rs", "fn new() {}\n");
+        let check = other_agent_check(Some(folder), Some(1), move || std::os::unix::net::UnixStream::connect(&socket).ok());
+        turns.restore("k1", &before, "back", Some(check));
+        let Done::Restored { result, .. } = next(&mut turns) else { panic!("not answered") };
+        (lab, result)
+    }
+
+    fn facts(id: u32, status: &str, app: &str, folder: &str, name: &str) -> crate::wire::Facts {
+        crate::wire::Facts { id, status: status.into(), app: app.into(), folder: folder.into(), name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn files_are_taken_back_where_the_core_tells_no_other_agent_works_in_the_folder() {
+        // This chat's own Terminal works there; another agent works elsewhere,
+        // and one rests there.
+        let (lab, result) = back_with("agents-elsewhere", vec![1, 2, 3], |folder| {
+            vec![facts(1, "working", "claude", folder, ""), facts(2, "working", "codex", "/elsewhere", ""), facts(3, "idle", "codex", folder, "")]
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+        assert!(!lab.dir.join("src/new.rs").exists());
+    }
+
+    #[test]
+    fn files_are_not_taken_back_while_another_agent_works_in_the_folder_and_it_is_named() {
+        let (lab, result) = back_with("agent-here", vec![1, 2], |folder| vec![facts(1, "idle", "claude", folder, ""), facts(2, "working", "codex", &format!("{folder}/src"), "api tests")]);
+        assert_eq!(result.err().as_deref(), Some("Codex in “api tests” works in this folder now: the files can be taken back once it stops."));
+        assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { by the turn }\n"));
+        assert!(lab.dir.join("src/new.rs").exists());
+    }
+
+    #[test]
+    fn files_are_not_taken_back_where_a_terminal_the_core_lists_is_never_told() {
+        let (lab, result) = back_with("agent-untold", vec![1, 2, 3], |folder| vec![facts(1, "idle", "claude", folder, ""), facts(2, "idle", "codex", folder, "")]);
+        assert_eq!(result.err().as_deref(), Some(UNSURE));
+        assert!(UNSURE.ends_with("Try again in a moment."));
+        assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { by the turn }\n"));
+        assert!(lab.dir.join("src/new.rs").exists());
+    }
 }
