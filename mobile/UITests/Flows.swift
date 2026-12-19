@@ -6449,7 +6449,7 @@ final class Flows: XCTestCase {
             button("workspace-menu").tap()
             if app.buttons["workspace-actions"].firstMatch.waitForExistence(timeout: 4) {
                 app.buttons["workspace-actions"].firstMatch.tap()
-                let tests = app.buttons["action-tests"].firstMatch
+                let tests = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tests'")).firstMatch
                 if tests.waitForExistence(timeout: 3) {
                     tests.tap()
                     sleep(4)
