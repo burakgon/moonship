@@ -112,7 +112,8 @@ where the remote wants one, it says so and fetches nothing. It has 30
 seconds, or the number given, up to 180; one that takes longer says so,
 and the panel gives its next look twice the time. A look the remote did
 not answer, the second look in a row that took longer, one that had the
-whole 180 seconds, and a repository whose own settings name a program
+whole 180 seconds, and a look refused for what the repository's own
+settings or its computer said, such as a `core.gitProxy` nobody allowed,
 stop the panel's own looks, said once, until a Fetch from the menu goes
 through. The pull and
 update previews name the branch, where the commits come from (`from`),
@@ -175,6 +176,13 @@ the operation brings, for every operation; of a rebase also a file changed
 since it stopped or one in the way; and, as Switch's `keep` and the skip
 of a commit already in the branch, while a file marked assume-unchanged
 differs from the index. Each refusal names the files.
+
+Known limits: an `abort` also sets back what changed since the pause in
+the files the operation itself brought, as its question says. The mark that
+refuses a `continue` after Git was stopped at its time limit is kept with
+Moonship's runtime files, so it does not outlive a restart of the
+computer: after one, look at the folder in Terminal (`git status`, `git
+log`) before going on.
 
 ## Discard, amend and switch
 
