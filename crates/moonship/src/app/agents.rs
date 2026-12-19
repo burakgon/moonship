@@ -24,6 +24,8 @@ mod page;
 pub mod usage;
 
 pub use page::{Outcome, Spot};
+/// How a paste of `NAME=value` lines is read, for a project's variables too.
+pub(super) use environment::pasted as pasted_variables;
 
 /// A computer's part of the page: its tab.
 pub struct Section {

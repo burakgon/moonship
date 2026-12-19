@@ -13,6 +13,9 @@ pub(super) enum Matter {
         pane: usize,
         subscription: Subscription,
         inputs: Vec<Input>,
+        /// Where the notes on lines of files these hold are kept: given to
+        /// the agent once the paste goes in, kept if it does not.
+        notes: Option<std::path::PathBuf>,
     },
     /// The Terminals of a tab, with work in them, or with Helpers the user
     /// saw counted.
@@ -30,6 +33,10 @@ pub(super) enum Matter {
     /// A chat that goes back to before message `item`, the files too where
     /// the other answer is chosen (0.29).
     Rewind { route: Connection, terminal: u32, item: String, files: bool },
+    /// A step of the panel's Changes that throws away or rewrites.
+    Ship(crate::app::shipping::Asking),
+    /// A browser profile's data to clear, or the profile to delete.
+    Browser(super::browser_more::Asked),
 }
 
 pub(super) struct Asked {
@@ -56,8 +63,9 @@ impl Viewer {
         }
     }
 
-    pub(super) fn paste_batch(&mut self, view: View, index: usize, inputs: Vec<Input>, approved: Option<Subscription>) {
-        let Some(pane) = self.panes.get_mut(index) else { return };
+    /// Whether the paste went in at once.
+    pub(super) fn paste_batch(&mut self, view: View, index: usize, inputs: Vec<Input>, approved: Option<Subscription>) -> bool {
+        let Some(pane) = self.panes.get_mut(index) else { return false };
         match pane.paste_batch(inputs, approved) {
             PasteResult::Review(subscription, inputs) => {
                 let terminal = pane.id;
@@ -71,11 +79,15 @@ impl Viewer {
                 let mut question = Question::new(words, "Paste several lines?".into(), lines, "Paste");
                 // A Return that was meant for the Terminal pastes nothing.
                 question.hesitate();
-                let matter = Matter::Paste { terminal, focused: self.focused, pane: index, subscription, inputs };
+                let matter = Matter::Paste { terminal, focused: self.focused, pane: index, subscription, inputs, notes: None };
                 self.ask(view, matter, question);
+                false
             }
-            PasteResult::Gone => self.opening_failed(view, "Terminal changed · nothing pasted"),
-            PasteResult::Sent => {}
+            PasteResult::Gone => {
+                self.opening_failed(view, "Terminal changed · nothing pasted");
+                false
+            }
+            PasteResult::Sent => true,
         }
     }
 
@@ -237,9 +249,12 @@ impl Viewer {
         match matter {
             Matter::Quit if !self.unsaved_files() => self.quit(view),
             Matter::Quit => {}
-            Matter::Paste { pane, terminal, focused, subscription, inputs } => {
-                if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal) {
-                    self.paste_batch(view, pane, inputs, Some(subscription));
+            Matter::Paste { pane, terminal, focused, subscription, inputs, notes } => {
+                if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal)
+                    && self.paste_batch(view, pane, inputs, Some(subscription))
+                    && let Some(place) = notes
+                {
+                    self.file_notes_sent(view, place);
                 }
             }
             Matter::Close { ids, helpers } => {
@@ -256,6 +271,8 @@ impl Viewer {
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
+            Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
+            Matter::Browser(asked) => self.browser_go_on(view, asked),
         }
     }
 }

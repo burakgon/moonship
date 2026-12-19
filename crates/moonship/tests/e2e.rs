@@ -8,6 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const SYSTEM_FONT_SETTING: &str = if cfg!(target_os = "linux") { "font = monospace" } else { "font = SF Mono" };
+/// Talking's lines, by default: a Mac's settings file holds them, a
+/// Linux one does not (voice, 0.29).
+const VOICE_SETTINGS: &[&str] = if cfg!(target_os = "macos") {
+    &["voice = on", "voice-language = keyboard", "voice-key = press-or-hold", "voice-sends = off", "voice-silence = 30", "voice-words ="]
+} else {
+    &[]
+};
 
 /// One isolated Moonship: its own copy of the binary and its own runtime
 /// directory, so tests never touch each other or a real Moonship.
@@ -145,6 +152,7 @@ impl Moonship {
             // A folder for the addresses that tell the newest version of
             // each agent: no test asks the network.
             .env("MOONSHIP_AGENT_RELEASES", self.dir.join("releases"))
+            .env("MOONSHIP_AGENT_INSTALLS", self.dir.join("installs"))
             .env_remove("MOONSHIP_TERMINAL")
             // An agent may run the tests: they are not its commands.
             .env_remove("CODEX_THREAD_ID")
@@ -175,6 +183,9 @@ impl Moonship {
         ] {
             command.env_remove(folder);
         }
+        // And what a program it starts without Moonship's own variables
+        // finds, in the test's folder.
+        sealed::seal(&mut command, &self.dir, &home);
         // The stand-ins first, where there are.
         if self.agents {
             command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display()));
@@ -187,15 +198,7 @@ impl Moonship {
     fn run(&self, args: &[&str]) -> Output {
         // A concurrent fork can briefly inherit the write descriptor of a
         // just-copied fixture until exec closes it. Linux reports ETXTBSY.
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let child = loop {
-            match self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
-                Err(e) if cfg!(target_os = "linux") && e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                other => break other.unwrap(),
-            }
-        };
+        let child = started::started(|| self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()).unwrap();
         let pid = child.id().to_string();
         let (send, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || send.send(child.wait_with_output()));
@@ -553,39 +556,56 @@ impl Drop for Moonship {
         for pid in pids.iter().filter(|pid| ours(pid)) {
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
-        let trips = guard_trips(&self.dir);
-        let _ = std::fs::remove_dir_all(&self.dir);
-        fail_on_trips(&trips);
-    }
-}
-
-/// What a test build's chats wrote down under `dir` each time a chat's loop
-/// turned for nothing (`chat-guard.log` in a runtime folder).
-fn guard_trips(dir: &std::path::Path) -> String {
-    let mut folders = vec![dir.to_path_buf()];
-    let mut trips = String::new();
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                folders.push(entry.path());
-            } else if entry.file_name() == "chat-guard.log" {
-                trips.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
-            }
+        // A follower of a Terminal's conversation runs on its own, outside
+        // the Keeper: ended too, by its pid, if it runs from this test's
+        // directory.
+        for pid in followers(&self.dir) {
+            let _ = Command::new("kill").args(["-9", &pid]).status();
         }
+        let trips = trips::read(&[&self.dir], &self.dir);
+        let _ = std::fs::remove_dir_all(&self.dir);
+        sealed::end(&self.dir);
+        trips::fail_on(&trips);
     }
-    trips
 }
 
-/// A test whose chats turned for nothing fails at its end, with the lines.
-fn fail_on_trips(trips: &str) {
-    if trips.is_empty() {
-        return;
+/// A program a test's Moonship starts without Moonship's own variables,
+/// and that runs it again, finds the test's runtime folder, not the
+/// person's: its Core is never reached from a test.
+#[test]
+fn a_moonship_started_without_its_variables_finds_the_tests_runtime_folder() {
+    let ms = Moonship::new();
+    let found = sealed::runtime_without_ours(&mut ms.command(&["settings"]));
+    assert!(sealed::is_own(&found, &ms.dir), "{}", found.display());
+}
+
+/// The followers (`moonship chat follow`) that run from directory `dir`:
+/// their pids.
+fn followers(dir: &std::path::Path) -> Vec<String> {
+    let Ok(out) = Command::new("ps").args(["-eo", "pid=,command="]).output() else { return Vec::new() };
+    // The directory whole: `ms-1-1` is not `ms-1-10`, a test's that runs
+    // beside it.
+    let dir = format!("{}/", dir.to_string_lossy());
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim_start().split_once(' '))
+        .filter(|(_, command)| command.contains(&dir) && command.contains(" chat follow "))
+        .map(|(pid, _)| pid.to_owned())
+        .collect()
+}
+
+/// The processor time process `pid` has used, in seconds.
+fn processor_time(pid: &str) -> f64 {
+    // Linux tells it in clock ticks, a hundredth of a second each.
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let fields: Vec<&str> = stat.rsplit_once(") ").map_or(Vec::new(), |(_, rest)| rest.split_whitespace().collect());
+        let ticks = |at: usize| fields.get(at).and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.);
+        return (ticks(11) + ticks(12)) / 100.;
     }
-    if std::thread::panicking() {
-        eprintln!("a chat's loop turned for nothing in this test:\n{trips}");
-    } else {
-        panic!("a chat's loop turned for nothing in this test:\n{trips}");
-    }
+    // Elsewhere ps tells it as minutes and seconds.
+    let out = Command::new("ps").args(["-o", "time=", "-p", pid]).output().unwrap();
+    let time = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    time.split(':').fold(0., |total, part| total * 60. + part.parse::<f64>().unwrap_or(0.))
 }
 
 #[test]
@@ -7234,6 +7254,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "done-when-merged = on",
             "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
@@ -7275,6 +7298,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "done-when-merged = on",
             "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
     assert_eq!(settings(&ms).1[9], format!("folder = {}", ms.dir.display()));
@@ -7320,6 +7346,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "done-when-merged = on",
             "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     let problems: Vec<&str> = stderr.lines().collect();
     assert_eq!(problems.len(), 11, "{stderr}");
@@ -7663,7 +7692,7 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
     // only told. With what is wrong said at its end, the card is higher
     // than the window: its link is scrolled to.
     let (x, y) = shown.center("setting", "card");
-    assert_eq!(app.ask(&format!("wheel {x} {y} -20")), "ok");
+    assert_eq!(app.ask(&format!("wheel {x} {y} -40")), "ok");
     let scrolled = app.describe_until(|d| d.find("setting", "open-file").is_some());
     app.click_at(scrolled.center("setting", "open-file"));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -7672,7 +7701,7 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
         std::thread::sleep(Duration::from_millis(10));
     }
     // Put away and shown again, the card still knows Dark was chosen.
-    assert_eq!(app.ask(&format!("wheel {x} {y} 20")), "ok");
+    assert_eq!(app.ask(&format!("wheel {x} {y} 40")), "ok");
     app.describe_until(|d| d.find("setting", "theme-light") == shown.find("setting", "theme-light"));
     app.click_at(shown.center("setting", "theme-light"));
     file_until(&path, |text| text.contains("\ntheme = light   # black"));
@@ -7709,8 +7738,9 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert!(!path.parent().unwrap().exists());
     let mut app = AppWindow::open_app(&ms);
     // High enough for the whole card, the line under each row with it:
-    // its link at the end, its themes at the top.
-    assert_eq!(app.ask("resize 1280 1500"), "ok");
+    // its link at the end, its themes at the top. Since 0.29 its Projects
+    // group makes it longer.
+    assert_eq!(app.ask("resize 1280 1640"), "ok");
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
@@ -7723,7 +7753,8 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
+            VOICE_SETTINGS.iter().map(|line| format!("{line}\n")).collect::<String>()
         )
     );
     // Changed, one that is not there is made with that setting alone.
@@ -16317,6 +16348,13 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
 mod awake;
 mod chat;
 mod consultations;
+#[path = "harness/sealed.rs"]
+#[allow(dead_code)]
+mod sealed;
+#[path = "harness/started.rs"]
+mod started;
+#[path = "harness/trips.rs"]
+mod trips;
 mod usage;
 mod versions;
 

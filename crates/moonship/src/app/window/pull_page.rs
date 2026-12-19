@@ -113,7 +113,7 @@ impl Viewer {
         let Some(first) = self.first_terminal(workspace) else {
             return self.opening_failed(view, "Start an agent in this workspace first.");
         };
-        self.ask_agent(view, first, Words { text, notes: None });
+        self.ask_agent(view, first, Words { text, notes: None, files: None });
     }
 
     /// The page gets every event while it is open.

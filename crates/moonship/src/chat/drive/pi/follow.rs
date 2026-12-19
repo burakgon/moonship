@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{CLOSED, OUT_OF_REACH, Told, Watch, worked};
+use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, OUT_OF_REACH, Told, Watch, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -46,6 +46,9 @@ struct Out {
     step: Step,
     at: Instant,
     until: Instant,
+    /// Why it waits, told its client once: Pi is stopped in its shell, or
+    /// behind another program.
+    behind: Option<String>,
 }
 
 #[derive(Debug)]
@@ -243,13 +246,30 @@ impl Follow {
     }
 
     /// Writes into the Terminal while it shows this conversation still.
-    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+    /// The Core writes only while Pi has the Terminal in front.
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Fault> {
         let pid = self.told.pid;
-        match self.watch.write(bytes, |told| told.pid == pid) {
-            Some(true) => Ok(()),
-            Some(false) => Err(ELSEWHERE.into()),
-            None => Err("The Terminal could not be written to.".into()),
+        self.watch.write(bytes, |told| told.pid == pid).result()
+    }
+
+    /// What is being typed waits, as it stands, for Pi to have the Terminal
+    /// in front again: a message's client is told why once, a line run with
+    /// `!` by a note.
+    fn behind(&mut self, words: String, now: Instant) {
+        let Some(out) = self.out.front_mut() else { return };
+        out.at = now + BEHIND;
+        out.until = out.until.max(now + SHOWS);
+        if out.behind.as_ref() == Some(&words) {
+            return;
         }
+        out.behind = Some(words.clone());
+        let event = if out.id.is_empty() {
+            self.notes += 1;
+            J::obj().with("id", format!("note-shell-{}-{}", std::process::id(), self.notes)).with("kind", "note").with("tone", "plain").with("text", format!("{} waits: {words}", out.text))
+        } else {
+            J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files.clone())).with("key", out.key.as_str()).with("state", "sending").with("why", words.as_str())
+        };
+        self.events.push(Event::Set(event));
     }
 
     fn hear(&mut self, now: Instant) {
@@ -345,6 +365,12 @@ impl Follow {
             Step::Waits => {
                 let modes = screen.modes();
                 let Some(draft) = draft.filter(|_| modes.bracketed_paste) else {
+                    // Brought back to the front, it draws its prompt and sets
+                    // its modes again: a moment for that.
+                    if self.out[0].behind.is_some() && now < self.out[0].until {
+                        self.out[0].at = worked(now, began) + STEP;
+                        return;
+                    }
                     let out = self.out.pop_front();
                     if let Some(out) = out {
                         self.failed(out, ELSEWHERE);
@@ -365,7 +391,8 @@ impl Follow {
                         let out = &mut self.out[0];
                         (out.step, out.until, out.at) = (Step::Pastes, now + SHOWS, worked(now, began) + STEP);
                     }
-                    Err(why) => {
+                    Err(Fault::Behind(words)) => self.behind(words, worked(now, began)),
+                    Err(Fault::Failed(why)) => {
                         let out = self.out.pop_front();
                         if let Some(out) = out {
                             self.failed(out, &why);
@@ -382,7 +409,8 @@ impl Follow {
                             let out = &mut self.out[0];
                             (out.step, out.until, out.at) = (Step::Lands, now + LANDS, worked(now, began) + STEP);
                         }
-                        Err(why) => {
+                        Err(Fault::Behind(words)) => self.behind(words, worked(now, began)),
+                        Err(Fault::Failed(why)) => {
                             let out = self.out.pop_front();
                             if let Some(out) = out {
                                 self.failed(out, &why);
@@ -532,7 +560,7 @@ impl Driver for Follow {
         }
         let now = Instant::now();
         self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
-        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now });
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now, behind: None });
         Ok(false)
     }
 
@@ -549,7 +577,7 @@ impl Driver for Follow {
         }
         let words: String = format!("{}{command}", if hidden { "!!" } else { "!" }).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
         let now = Instant::now();
-        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now });
+        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now, behind: None });
         Ok(Some(J::obj()))
     }
 

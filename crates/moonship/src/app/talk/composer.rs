@@ -83,8 +83,8 @@ pub struct Composer {
     /// The agent's commands, once asked: name, what it does, what follows.
     pub commands: Option<Vec<(String, String, String)>>,
     pub asked_commands: bool,
-    /// The chat the draft belongs to, and the draft as last kept.
-    chat: Option<String>,
+    /// Where the draft is kept, and the draft as last kept.
+    disk: Option<DraftFiles>,
     kept: String,
     /// When the field last changed here, in milliseconds since 1970; and
     /// the draft as the chat's program last had it, whoever wrote it.
@@ -202,14 +202,33 @@ fn written_at(path: &std::path::Path) -> Option<f64> {
     Some(since.as_secs_f64() * 1000.)
 }
 
-/// Where drafts are kept: beside the restore file, a file for each chat.
-fn draft_path(chat: &str, extension: &str) -> Option<PathBuf> {
-    if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return None;
+/// Where a chat's draft is kept on this computer: whole, its words alone,
+/// as 0.28 keeps them, and a note that its last change could not be kept,
+/// which the field says when it opens again.
+#[derive(Debug, Clone)]
+struct DraftFiles {
+    whole: PathBuf,
+    words: PathBuf,
+    unkept: PathBuf,
+}
+
+impl DraftFiles {
+    /// Those of `chat` in `folder`.
+    fn in_folder(folder: &std::path::Path, chat: &str) -> DraftFiles {
+        let [whole, words, unkept] = ["json", "txt", "unkept"].map(|extension| folder.join(format!("{chat}.{extension}")));
+        DraftFiles { whole, words, unkept }
     }
-    #[cfg(test)]
-    std::env::var_os("MOONSHIP_RESTORE")?;
-    Some(crate::restore::path()?.parent()?.join("drafts").join(format!("{chat}.{extension}")))
+
+    /// Those of `chat`: beside the restore file, a pair for each chat. A
+    /// test keeps none but in its own folder.
+    fn of(chat: &str) -> Option<DraftFiles> {
+        if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            return None;
+        }
+        #[cfg(test)]
+        std::env::var_os("MOONSHIP_RESTORE")?;
+        Some(Self::in_folder(&crate::restore::path()?.parent()?.join("drafts"), chat))
+    }
 }
 
 impl Composer {
@@ -219,7 +238,12 @@ impl Composer {
     /// draft's, or none where the draft says they were written, are what
     /// 0.28 left in the field since.
     pub fn new(chat: Option<&str>) -> Composer {
-        let (whole_at, words_at) = (chat.and_then(|c| draft_path(c, "json")), chat.and_then(|c| draft_path(c, "txt")));
+        Self::with_disk(chat.and_then(DraftFiles::of))
+    }
+
+    /// The same, with the draft kept in `disk`.
+    fn with_disk(disk: Option<DraftFiles>) -> Composer {
+        let (whole_at, words_at) = (disk.as_ref().map(|d| d.whole.clone()), disk.as_ref().map(|d| d.words.clone()));
         // A file there that says nothing this one reads, empty or cut short
         // by a loss of power, is not known, and nothing is taken for gone.
         let whole = match read_kept(whole_at) {
@@ -261,7 +285,7 @@ impl Composer {
             menu: None,
             commands: None,
             asked_commands: false,
-            chat: chat.map(str::to_owned),
+            disk,
             kept: String::new(),
             at: 0.,
             synced: None,
@@ -287,6 +311,13 @@ impl Composer {
             composer.at = kept.num("at").unwrap_or(0.);
         }
         composer.kept = composer.whole().text();
+        // Its last change could not be kept on this disk (a disk nearly full
+        // takes the words alone and refuses the draft): said once more.
+        if let Some(why) = composer.disk.as_ref().and_then(|d| std::fs::read_to_string(&d.unkept).ok()) {
+            let why = why.trim();
+            composer.warning = Some(format!("This draft's last change could not be kept on this computer's disk ({}): what stands here may be older than it was.", if why.is_empty() { "it was full" } else { why }));
+            composer.unkept = true;
+        }
         // 0.28 tells the chat's program nothing: what it left is as old as
         // when it wrote it, and told; the first draft the program tells is
         // weighed against it.
@@ -375,17 +406,39 @@ impl Composer {
             Written::Failed(why) => {
                 if !self.unkept {
                     self.warning = Some(format!("This draft could not be kept on this computer's disk ({why}): it is in the field while the window is open."));
+                    // Noted beside it where that can be, for the field to
+                    // say so when it opens again.
+                    if let Some(disk) = &self.disk {
+                        use std::io::Write;
+                        use std::os::unix::fs::OpenOptionsExt;
+                        let note = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&disk.unkept);
+                        let _ = note.and_then(|mut f| f.write_all(why.as_bytes()));
+                    }
                 }
                 self.unkept = true;
                 Kept::Failed
             }
             Written::Yes => {
+                if self.unkept
+                    && let Some(disk) = &self.disk
+                {
+                    let _ = gone(&disk.unkept);
+                }
                 self.unkept = false;
                 self.kept = whole;
                 Kept::Yes
             }
             Written::Nowhere => Kept::Nowhere,
         }
+    }
+
+    /// Says `line` over the field, after what it says of a draft this disk
+    /// could not keep while that stands.
+    pub fn say(&mut self, line: String) {
+        self.warning = Some(match self.warning.take() {
+            Some(disk) if self.unkept => format!("{disk} {line}"),
+            _ => line,
+        });
     }
 
     /// Keeps the field's draft again, though it did not change: once what
@@ -403,28 +456,28 @@ impl Composer {
     /// cannot be written, the whole says it has none before they go; where
     /// that fails too, both stay as they were, an older pair.
     fn write(&self, whole: &str) -> Written {
-        let Some(chat) = self.chat.as_deref() else { return Written::Nowhere };
-        let (Some(path), Some(words)) = (draft_path(chat, "json"), draft_path(chat, "txt")) else { return Written::Nowhere };
+        let Some(disk) = &self.disk else { return Written::Nowhere };
+        let (path, words) = (&disk.whole, &disk.words);
         let failed = |e: std::io::Error| Written::Failed(e.to_string());
         // One notion of empty for both: words are kept only beside a draft.
         if self.empty() && self.editing.is_none() {
             // The words go first: a window that ends between leaves a draft
             // that says they were written, read as emptied.
-            if let Err(e) = gone(&words).and_then(|()| gone(&path)) {
+            if let Err(e) = gone(words).and_then(|()| gone(path)) {
                 return failed(e);
             }
             return Written::Yes;
         }
         let mut draft = J::parse(whole).unwrap_or_else(J::obj).with("at", self.at);
         let text = self.text();
-        if !text.is_empty() && put(&words, text.as_bytes()).is_ok() {
+        if !text.is_empty() && put(words, text.as_bytes()).is_ok() {
             draft.set("words", true);
-            return put(&path, draft.text().as_bytes()).map_or_else(failed, |()| Written::Yes);
+            return put(path, draft.text().as_bytes()).map_or_else(failed, |()| Written::Yes);
         }
-        if let Err(e) = put(&path, draft.text().as_bytes()) {
+        if let Err(e) = put(path, draft.text().as_bytes()) {
             return failed(e);
         }
-        let _ = gone(&words);
+        let _ = gone(words);
         Written::Yes
     }
 
@@ -790,7 +843,7 @@ impl Composer {
         let rows = self.field_rows(width, scale);
         let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(26.), height: px(rows * ROW) };
         let caret = self.editor.draw_focused(p, field, t, "", focused);
-        if self.text().is_empty() && self.editor.field.composing.is_empty() {
+        if self.text().is_empty() && self.editor.field.composing.is_empty() && self.editor.heard.is_none() {
             p.text(Rect { height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
         }
         hits.push((Press::Field, field));
@@ -824,7 +877,7 @@ impl Composer {
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
         let parked_w = if parked > 0 && width >= 420. { 8. + 15. + 5. + text::wide(Style::Quiet, &parked.to_string()) + 8. } else { 0. };
-        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. }) - x) / scale - parked_w;
+        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. } + crate::app::voice::room()) - x) / scale - parked_w;
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -907,16 +960,26 @@ impl Composer {
             mode = r;
         }
         let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
-        let mut right = send.x - px(6.);
-        if let Some((used, of)) = full {
-            let r = Rect { x: send.x - px(6. + 28.), y: send.y + px(2.), width: px(28.), height: px(28.) };
+        // The microphone, left of Send; while it listens here, its strip
+        // over the line of controls.
+        let here = self.editor.heard.is_some();
+        let right = crate::app::voice::dock(p, t, card, top, send, here, tint(super::view::composer_face(t), 0xff));
+        // The ring and the parked drafts go left of the microphone, and
+        // none of them is drawn or pressed under its strip.
+        let covered = crate::app::voice::covers(here);
+        if covered {
+            hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode));
+        }
+        let mut right = right - px(6.);
+        if let Some((used, of)) = full.filter(|_| !covered) {
+            let r = Rect { x: right - px(28.), y: send.y + px(2.), width: px(28.), height: px(28.) };
             let step = (used / of * f64::from(crate::app::icons::TURN)).round().clamp(1., f64::from(crate::app::icons::TURN)) as u8;
             let ink = if used >= of * 0.8 { c.status[2] } else if hover == Some(&Press::Room) { c.label } else { c.secondary };
             p.sized(r, Icon::Room(step), 16., ink);
             hits.push((Press::Room, r));
             right = r.x - px(4.);
         }
-        if parked_w > 0. {
+        if parked_w > 0. && !covered {
             let r = Rect { x: right - px(parked_w), width: px(parked_w), ..chip };
             if hover == Some(&Press::Parked) {
                 p.fill(r, 8., tint(c.label, 0x10));
@@ -929,7 +992,7 @@ impl Composer {
         }
         // What Return does now, while the agent works and words wait to go,
         // where there is room for it.
-        if runs || self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh {
+        if !covered && (runs || self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh) {
             let says = if runs {
                 "↩ runs it in the workspace"
             } else if self.queue.adds {
@@ -1124,6 +1187,30 @@ mod tests {
         assert_eq!(items[0].1, "Sum the conversation up to free its room");
         assert!(c.accept());
         assert_eq!(c.text(), "/compact");
+    }
+
+    /// A disk nearly full takes the small file of words and refuses the
+    /// draft beside it: the next open shows the newer words, and says the
+    /// draft could not be kept on this computer's disk.
+    #[test]
+    fn words_whose_draft_the_disk_refused_come_up_newest_with_the_line_about_the_disk() {
+        let folder = std::env::temp_dir().join(format!("ms-write-nearly-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let disk = || DraftFiles::in_folder(&folder, "c0ffee");
+        let mut c = Composer::with_disk(Some(disk()));
+        c.set("first words");
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: None });
+        assert_eq!(c.keep(), Kept::Yes);
+        // The draft alone cannot be written: its folder is a file.
+        std::fs::write(folder.join("full"), "").unwrap();
+        c.disk.as_mut().unwrap().whole = folder.join("full/c0ffee.json");
+        c.set("newer words");
+        assert_eq!(c.keep(), Kept::Failed);
+        let again = Composer::with_disk(Some(disk()));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(again.text(), "newer words");
+        assert!(again.warning.as_deref().is_some_and(|w| w.contains("could not be kept on this computer's disk")), "{:?}", again.warning);
     }
 
     #[test]

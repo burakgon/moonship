@@ -414,7 +414,7 @@ fn a_version_is_read_from_what_the_program_prints_when_it_ends_well_in_time() {
     let t = Folder::new();
     let run = |said: &str, limit: u64| {
         let program = t.program(&format!("bin/{}", number(said)), said);
-        version_of(std::process::Command::new(&program), "codex", &t.0, Duration::from_millis(limit))
+        crate::started::started(|| version_of(std::process::Command::new(&program), "codex", &t.0, Duration::from_millis(limit)))
     };
     assert_eq!(run("echo codex-cli 0.178.0", 5000), Ok("0.178.0".to_owned()));
     assert_eq!(run("echo 'claude 2.1.352' >&2", 5000), Ok("2.1.352".to_owned()));

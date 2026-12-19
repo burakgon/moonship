@@ -90,6 +90,11 @@ pub enum Look {
 
 impl Clock {
     /// The workspace comes to the front.
+    /// Whether an agent of the workspace is at work.
+    pub fn working(&self) -> bool {
+        !self.pulse.working.is_empty()
+    }
+
     pub fn arrive(&mut self, now: Instant, pulse: Pulse, sight: Sight) {
         self.rows.extend(pulse.rows.iter().copied());
         (self.pulse, self.sight) = (pulse, sight);

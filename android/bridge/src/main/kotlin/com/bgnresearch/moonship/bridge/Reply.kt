@@ -140,6 +140,12 @@ private fun Reader.sidebar(): Sidebar {
         val profile = string(256)
         if (terminal in ids) verify(profile.isNotEmpty() && profiles.put(terminal, profile) == null)
     }
+    // 0.26 tells whether the computer is kept awake; 0.29 tells the list after it, and the flag again at the end. A tail
+    // that does not read leaves what came before it as it is.
+    val list = if (timed && remaining >= 4) {
+        int()
+        try { listMarks(ids) } catch (_: LinkException) { null } catch (_: java.nio.BufferUnderflowException) { null }
+    } else null
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
         inboxRevision = inbox,
@@ -150,9 +156,44 @@ private fun Reader.sidebar(): Sidebar {
         since = since,
         clock = clock,
         profiles = profiles,
+        list = list,
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar
+}
+
+/** What 0.29 tells after the awake flag, forward in its order; none where nothing follows the flag. */
+private fun Reader.listMarks(terminals: Set<Int>): ListMarks? {
+    if (remaining < 4) return null
+    val workspaces = HashMap<Int, String>()
+    repeat(count(stride = 8)) {
+        val terminal = int()
+        val workspace = string(256)
+        if (terminal in terminals) workspaces[terminal] = workspace
+    }
+    fun row(): ListRow? = when (int()) {
+        0 -> ListRow(workspace = string(256))
+        1 -> ListRow(terminal = int())
+        else -> null
+    }
+    val marks = HashMap<ListRow, ListMark>()
+    repeat(count(stride = 25)) {
+        val row = row() ?: throw LinkException(Failure.Invalid)
+        val put = ListMark.Put.entries.getOrNull(int())
+        val until = long()
+        val at = long()
+        val why = ListMark.Why.entries.getOrNull(int()) ?: ListMark.Why.Person
+        if (put != null) marks[row] = ListMark(put, until, at, why)
+    }
+    val muted = List(count(stride = 4)) { string(256) }.toSet()
+    val touched = HashMap<ListRow, Long>()
+    repeat(count(stride = 16)) {
+        val row = row() ?: throw LinkException(Failure.Invalid)
+        touched[row] = long()
+    }
+    val notices = if (remaining >= 12) long() else 0
+    val unread = if (remaining >= 4) int().coerceIn(0, 1_000_000) else 0
+    return ListMarks(workspaces, marks, muted, touched, notices, unread)
 }
 
 /** After the revisions, 0.18 names the Terminals that hold a chat. Ids

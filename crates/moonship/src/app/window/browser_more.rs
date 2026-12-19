@@ -1,0 +1,1028 @@
+//! The browser's profiles, cookies brought from the person's own browsers,
+//! elements of a page sent to an agent and what a page's tab tells of it,
+//! in the window. The profiles are this App's, kept in a file beside its
+//! restore file and told to the browser whenever they or the projects'
+//! Terminals change; reading another browser's cookies runs off the
+//! window's thread and comes back with a wake.
+use super::*;
+use super::confirm::Matter;
+use super::menu::{COMMAND, Menu, Offer, SHIFTED};
+use std::fmt::Write as _;
+use crate::app::browser_elements::{self, Destination, ElementsCard};
+use crate::app::browser_page::{self, BrowserPage, Facts, Step};
+use crate::app::browser_profiles::{DEFAULT, PRIVATE, Profiles};
+use crate::app::question::{Question, Tone, Words};
+use crate::app::sidebar::{Button, Opening};
+use crate::app::talk::{Fill, Quote};
+use crate::cookies::{self, Failure, Site, Source};
+
+/// What the browser tells of a page beyond `pages::told`, as `browser/Page.h`
+/// numbers it.
+pub(super) mod news {
+    /// Its profile, its sound, its errors or its elements changed.
+    pub const STATE: u32 = 9;
+    /// Its elements changed, or pointing at them began or ended.
+    pub const ELEMENTS: u32 = 10;
+    /// Cookies were given to a profile: told with page 0.
+    pub const IMPORTED: u32 = 11;
+}
+
+/// What reading another browser came to.
+enum Job {
+    Found(Vec<Source>),
+    Sites(usize, Result<(Vec<Site>, bool), Failure>),
+    /// The words the browser is given, and the cookies left out with
+    /// their sites.
+    Read(Result<(String, usize, Vec<String>), Failure>),
+}
+
+/// Elements on their way to an agent: its Terminal, what is written, the
+/// pictures, whether its chat takes them, and since when.
+/// A project's root and its name.
+type Named = (String, String);
+
+struct Delivery {
+    terminal: u32,
+    text: String,
+    since: Instant,
+}
+
+#[derive(Default)]
+pub(super) struct BrowserMore {
+    profiles: Option<Profiles>,
+    /// What the browser says it can do, asked once.
+    features: Option<String>,
+    /// What it was told of the profiles last.
+    sent: String,
+    page: Option<BrowserPage>,
+    jobs: Option<mpsc::Receiver<Job>>,
+    /// Set when what the job reads is no longer wanted: the sheet closed,
+    /// or another job took its place.
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    elements: Option<ElementsCard>,
+    delivery: Option<Delivery>,
+    /// The cookies of an import left out as they were read, and their
+    /// sites.
+    skipped: (usize, Vec<String>),
+    /// The pictures handed to agents more than a day ago were let go of,
+    /// once at the start.
+    swept: bool,
+}
+
+/// What a menu of the browser's chose.
+#[derive(Clone, Debug)]
+pub(super) enum Do {
+    /// A page opens again in a profile, by its number and the profile's id.
+    Move(u32, String),
+    /// A project's profile, by its root: on or off.
+    Project(String, String, bool),
+    /// Where elements go: a Terminal, and whether as a chat.
+    Destination(u32, bool),
+    /// The card of a page's elements, by its number.
+    Elements(u32),
+    /// The menu of a project's browser profile, by its root.
+    ProjectProfiles(String),
+}
+
+/// The questions before a profile's data goes.
+pub(super) enum Asked {
+    Clear(String),
+    Delete(String),
+}
+
+impl Viewer {
+    /// Whether the browser here can do `word`: macOS's can, Linux's not yet.
+    pub(super) fn browser_can(&mut self, view: View, word: &str) -> bool {
+        if !self.has_browser() {
+            return false;
+        }
+        if self.browser_more.features.is_none() {
+            let said = self.browser(view, "features").unwrap_or_default();
+            self.browser_more.features = Some(said);
+        }
+        self.browser_more.features.as_deref().is_some_and(|said| said.split(' ').any(|w| w == word))
+    }
+
+    fn browser_profiles(&mut self) -> &mut Profiles {
+        self.browser_more.profiles.get_or_insert_with(|| {
+            // A test keeps its own, as it keeps its own restore file.
+            if self.control && std::env::var_os("MOONSHIP_RESTORE").is_none() {
+                Profiles::read("")
+            } else {
+                Profiles::load()
+            }
+        })
+    }
+
+    /// This computer's name, as projects' profiles are kept by it: the
+    /// browser is this computer's alone.
+    fn here(&self) -> String {
+        "local".to_owned()
+    }
+
+    /// Tells the browser the profiles and each Terminal's project's, when
+    /// that changed: before a page opens, and as the projects change.
+    pub(super) fn sync_browser_profiles(&mut self, view: View) {
+        if !self.browser_can(view, "profiles") {
+            return;
+        }
+        let here = self.here();
+        let mut terminals = Vec::new();
+        let _ = self.browser_profiles();
+        if let (false, Some(bar)) = (self.connection.remote(), &self.bar) {
+            let profiles = self.browser_more.profiles.as_ref();
+            for id in bar.ids() {
+                if let Some(ws) = bar.workspace_of(id)
+                    && let Some(profile) = profiles.and_then(|p| p.of_project(&here, &ws.root))
+                {
+                    terminals.push((id, profile.to_owned()));
+                }
+            }
+        }
+        let profiles = self.browser_profiles();
+        let words = profiles.words(&terminals);
+        let names: Vec<(String, String, Option<[u8; 3]>)> = profiles.ids().into_iter().map(|id| (id.clone(), profiles.name(&id), profiles.colour(&id))).collect();
+        if let Some(bar) = &mut self.bar
+            && bar.browsers.profiles != names
+        {
+            bar.browsers.profiles = names;
+            view.request_frame();
+        }
+        if words == self.browser_more.sent {
+            return;
+        }
+        let Ok(left) = self.browser(view, &format!("profiles {words}")) else { return };
+        self.browser_more.sent = words;
+        // Folders removed from disk are no longer to remove.
+        let left: Vec<&str> = left.lines().collect();
+        let profiles = self.browser_profiles();
+        let before = profiles.gone.len();
+        profiles.gone.retain(|folder| left.contains(&folder.as_str()));
+        if profiles.gone.len() != before {
+            let _ = profiles.save();
+        }
+    }
+
+    /// Keeps the profiles and tells the browser: what could not be kept is
+    /// said on the bar.
+    fn keep_profiles(&mut self, view: View) {
+        if let Err(why) = self.browser_profiles().save()
+            && let Some(bar) = &mut self.bar
+        {
+            bar.word = Some(why);
+        }
+        self.sync_browser_profiles(view);
+        view.request_frame();
+    }
+
+    /// Asks what holds of a page beside its title.
+    pub(super) fn ask_page_state(&mut self, view: View, number: u32) {
+        if !self.browser_can(view, "profiles") {
+            return;
+        }
+        let Ok(words) = self.browser(view, &format!("state {number}")) else { return };
+        if let Some(bar) = &mut self.bar
+            && bar.browsers.set_state(number, &words)
+        {
+            bar.lay_out(self.size, self.glyphs.scale);
+            view.request_frame();
+        }
+    }
+
+    /// What the browser told of a page that `pages` does not take: whether
+    /// it was this.
+    pub(super) fn browser_news(&mut self, view: View, number: u32, what: u32) -> bool {
+        match what {
+            news::STATE => {
+                let pointing = self.bar.as_ref().and_then(|bar| bar.browsers.key(number)).and_then(|key| self.bar.as_ref()?.browsers.state(key)).is_some_and(|state| state.pointing);
+                self.ask_page_state(view, number);
+                let state = self.bar.as_ref().and_then(|bar| bar.browsers.key(number)).and_then(|key| self.bar.as_ref()?.browsers.state(key).cloned());
+                // Pointing ended with elements kept: the card to send them.
+                if pointing && state.as_ref().is_some_and(|state| !state.pointing && state.elements > 0) {
+                    self.open_elements(view, number);
+                }
+                true
+            }
+            news::ELEMENTS => {
+                self.ask_page_state(view, number);
+                let state = self.bar.as_ref().and_then(|bar| bar.browsers.key(number)).and_then(|key| self.bar.as_ref()?.browsers.state(key).cloned());
+                match &mut self.browser_more.elements {
+                    Some(card) if card.page == number => {
+                        let words = self.browser(view, &format!("elements {number}")).unwrap_or_default();
+                        if let Some(card) = &mut self.browser_more.elements {
+                            card.update(browser_elements::read(&words));
+                            card.dropped = state.as_ref().map_or(card.dropped, |state| state.dropped);
+                        }
+                        view.request_frame();
+                    }
+                    _ if state.as_ref().is_some_and(|state| !state.pointing && state.elements > 0) && self.browser_more.page.is_none() => {
+                        self.open_elements(view, number);
+                    }
+                    _ => {}
+                }
+                true
+            }
+            news::IMPORTED => {
+                self.imported(view);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The browser's commands of the menu bar that this part adds.
+    pub(super) fn browser_more_command(&mut self, view: View, command: Command) {
+        match command {
+            Command::BrowserProfiles => self.open_browser_page(view, None, false),
+            Command::ImportCookies => {
+                let profile = self.profile_in_front();
+                self.open_browser_page(view, profile, true);
+            }
+            Command::PrivateBrowser => {
+                if !self.browser_can(view, "profiles") {
+                    return;
+                }
+                self.sync_browser_profiles(view);
+                let Some(bar) = &self.bar else { return };
+                let here = bar.selection().unwrap_or(0);
+                let from = bar.browsers.opener(here).unwrap_or(here);
+                if let Ok(number) = self.browser(view, &format!("new-in {PRIVATE} {from}"))
+                    && let Ok(number) = number.trim().parse()
+                {
+                    self.place_page(view, number, here, Opening::Tab);
+                }
+            }
+            Command::PointAtElements => {
+                if let Some(page) = self.bar.as_ref().and_then(Bar::page_in_front)
+                    && self.browser_can(view, "elements")
+                {
+                    let _ = self.browser(view, &format!("perform {page} pick-many"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The profile of the page in front, or of its project, or where new
+    /// pages open.
+    fn profile_in_front(&mut self) -> Option<String> {
+        let bar = self.bar.as_ref()?;
+        let key = bar.selection()?;
+        if let Some(state) = bar.browsers.state(key).filter(|state| !state.profile.is_empty() && state.profile != PRIVATE) {
+            return Some(state.profile.clone());
+        }
+        let root = bar.workspace_of(key).map(|ws| ws.root.clone());
+        let here = self.here();
+        let profiles = self.browser_profiles();
+        root.and_then(|root| profiles.of_project(&here, &root).map(str::to_owned)).or_else(|| Some(profiles.new_pages.clone()))
+    }
+
+    /// The Browser Profiles page, on a profile; with its import begun.
+    pub(super) fn open_browser_page(&mut self, view: View, profile: Option<String>, import: bool) {
+        if !self.browser_can(view, "profiles") {
+            return;
+        }
+        self.sync_browser_profiles(view);
+        self.screen = None;
+        self.agent_picker = None;
+        self.finding = None;
+        self.browser_more.elements = None;
+        let profiles = self.browser_profiles();
+        let mut page = BrowserPage::new(profiles, profile.as_deref());
+        let outcome = if import { page.start_import() } else { browser_page::Outcome::Stay };
+        self.browser_more.page = Some(page);
+        self.pressed = None;
+        self.forget_pointer(view);
+        self.page_outcome(view, outcome);
+        view.request_frame();
+    }
+
+    /// Whether a card of this part is over the window: pages hide under it.
+    pub(super) fn browser_card_open(&self) -> bool {
+        self.browser_more.page.is_some() || self.browser_more.elements.is_some()
+    }
+
+    fn page_facts<'a>(&'a self, profiles: &'a Profiles, projects: &'a [(String, String)], pages: &'a [(String, usize)], here: &'a str) -> Facts<'a> {
+        Facts { profiles, computer: here, projects, pages, imports: self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import")) }
+    }
+
+    /// The projects of this computer, by their roots and names, and how
+    /// many pages each profile has.
+    fn page_lists(&self) -> (Vec<Named>, Vec<(String, usize)>) {
+        let mut projects: Vec<(String, String)> = Vec::new();
+        let mut pages: Vec<(String, usize)> = Vec::new();
+        if let (false, Some(bar)) = (self.connection.remote(), &self.bar) {
+            for ws in &bar.projects.workspaces {
+                if !projects.iter().any(|(root, _)| *root == ws.root) {
+                    projects.push((ws.root.clone(), ws.project.clone()));
+                }
+            }
+            for key in bar.browsers.keys() {
+                let profile = bar.browsers.state(key).map_or(DEFAULT, |state| if state.profile.is_empty() { DEFAULT } else { state.profile.as_str() }).to_owned();
+                match pages.iter_mut().find(|(of, _)| *of == profile) {
+                    Some((_, n)) => *n += 1,
+                    None => pages.push((profile, 1)),
+                }
+            }
+        }
+        projects.sort_by_key(|(_, name)| name.to_lowercase());
+        (projects, pages)
+    }
+
+    pub(super) fn browser_more_input(&mut self, view: View, event: &Event) -> bool {
+        if matches!(event, Event::Frame | Event::Wake) {
+            self.tend_browser_more(view);
+            return false;
+        }
+        if self.browser_more.page.is_some() {
+            return self.browser_page_input(view, event);
+        }
+        if self.browser_more.elements.is_some() {
+            return self.elements_input(view, event);
+        }
+        false
+    }
+
+    /// What runs on: the profiles told, other browsers read, elements on
+    /// their way.
+    fn tend_browser_more(&mut self, view: View) {
+        if !self.browser_more.swept {
+            self.browser_more.swept = true;
+            let _ = std::thread::Builder::new().name("handed pictures".into()).spawn(|| browser_elements::forget_old_handed(&std::env::temp_dir()));
+        }
+        if self.has_browser() {
+            self.sync_browser_profiles(view);
+        }
+        let scale = self.glyphs.scale;
+        if let Some(card) = &mut self.browser_more.elements
+            && card.tend(&view.waker(), scale)
+        {
+            view.request_frame();
+        }
+        let mut done = Vec::new();
+        if let Some(jobs) = &self.browser_more.jobs {
+            while let Ok(job) = jobs.try_recv() {
+                done.push(job);
+            }
+        }
+        for job in done {
+            self.job_done(view, job);
+        }
+        if let Some(page) = &self.browser_more.page
+            && let Some(at) = page.wake_at()
+            && at > Instant::now()
+        {
+            view.waker().wake_after(at - Instant::now() + Duration::from_millis(5));
+        }
+        self.deliver(view);
+    }
+
+    fn browser_page_input(&mut self, view: View, event: &Event) -> bool {
+        match event {
+            Event::Command(number) => match Command::numbered(*number) {
+                Some(Command::CloseTerminal) => {
+                    self.close_browser_page(view);
+                    return true;
+                }
+                Some(Command::SelectAll | Command::ClearScrollback) => return true,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                Some(_) => {
+                    self.close_browser_page(view);
+                    return false;
+                }
+            },
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
+            _ => return false,
+        }
+        let (projects, pages) = self.page_lists();
+        let here = self.here();
+        let mut profiles = std::mem::take(self.browser_profiles());
+        let facts_imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
+        let outcome = {
+            let snapshot = Profiles::read(&profiles.text());
+            let facts = Facts { profiles: &snapshot, computer: &here, projects: &projects, pages: &pages, imports: facts_imports };
+            match &mut self.browser_more.page {
+                Some(page) => page.input(view, event, &mut profiles, &facts, self.size, self.glyphs.scale),
+                None => browser_page::Outcome::Stay,
+            }
+        };
+        *self.browser_profiles() = profiles;
+        self.page_outcome(view, outcome);
+        view.request_frame();
+        true
+    }
+
+    fn page_outcome(&mut self, view: View, outcome: browser_page::Outcome) {
+        use browser_page::Outcome;
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Close => self.close_browser_page(view),
+            Outcome::Changed => self.keep_profiles(view),
+            Outcome::ProjectsMenu(under) => self.projects_menu(view, under),
+            Outcome::Clear(id) => self.ask_clear(view, id),
+            Outcome::Delete(id) => self.ask_delete(view, id),
+            Outcome::Find => self.find_browsers(view),
+            Outcome::Read(at) => self.read_sites(view, at),
+            Outcome::Start(at, sites) => self.read_cookies(view, at, sites),
+            Outcome::NewPrivate => {
+                self.close_browser_page(view);
+                self.browser_more_command(view, Command::PrivateBrowser);
+            }
+            Outcome::Privacy => {
+                if !self.control {
+                    let _ = native::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
+                }
+            }
+        }
+    }
+
+    fn close_browser_page(&mut self, view: View) {
+        // A step that waits on the browser goes on: what it brings is kept.
+        // Another browser's store read for the sheet is no longer wanted.
+        self.browser_more.page = None;
+        self.stop_job();
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    /// The menu of a profile's projects: each ticked where it uses it.
+    fn projects_menu(&mut self, view: View, under: Rect) {
+        let Some(chosen) = self.browser_more.page.as_ref().map(|page| page.chosen.clone()) else { return };
+        let (projects, _) = self.page_lists();
+        let here = self.here();
+        let profiles = self.browser_profiles();
+        let mut menu = Menu::new();
+        if projects.is_empty() {
+            menu.add("No project is open on this Mac", Offer::Command(Command::OpenFolder));
+        }
+        for (root, name) in &projects {
+            let on = profiles.of_project(&here, root) == Some(chosen.as_str());
+            let other = profiles.of_project(&here, root).filter(|id| *id != chosen).map(|id| profiles.name(id));
+            let title = match other {
+                Some(other) => format!("{name} (now {other})"),
+                None => name.clone(),
+            };
+            menu.choose(title, on, Offer::Browser(Do::Project(root.clone(), chosen.clone(), !on)));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    fn ask_clear(&mut self, view: View, id: String) {
+        let name = self.browser_profiles().name(&id);
+        let open = self.page_lists().1.iter().find(|(of, _)| *of == id).map_or(0, |(_, n)| *n);
+        let mut lines = vec![(Tone::Lost, format!("Its cookies, storage and cache go: every site signs {name} out."))];
+        if open > 0 {
+            lines.push((Tone::Plain, if open == 1 { "Its page stays open, signed out.".to_owned() } else { format!("Its {open} pages stay open, signed out.") }));
+        }
+        let question = Question::new(Words { card: "browser-clear", cancel: "cancel", accept: "clear" }, format!("Clear the data of {name}?"), lines, "Clear Data");
+        self.ask(view, Matter::Browser(Asked::Clear(id)), question);
+    }
+
+    fn ask_delete(&mut self, view: View, id: String) {
+        let name = self.browser_profiles().name(&id);
+        let open = self.page_lists().1.iter().find(|(of, _)| *of == id).map_or(0, |(_, n)| *n);
+        let mut lines = vec![(Tone::Lost, "Its cookies, storage and cache go with it.".to_owned())];
+        if open > 0 {
+            lines.push((Tone::Lost, if open == 1 { "Its page closes.".to_owned() } else { format!("Its {open} pages close.") }));
+        }
+        lines.push((Tone::Plain, "Projects that used it open pages where new pages open.".into()));
+        let question = Question::new(Words { card: "browser-delete", cancel: "cancel", accept: "delete" }, format!("Delete {name}?"), lines, "Delete Profile");
+        self.ask(view, Matter::Browser(Asked::Delete(id)), question);
+    }
+
+    /// What was answered yes to.
+    pub(super) fn browser_go_on(&mut self, view: View, asked: Asked) {
+        let pages_of = |viewer: &Viewer, id: &str| -> Vec<u32> {
+            let Some(bar) = &viewer.bar else { return Vec::new() };
+            bar.browsers.keys().filter(|&key| bar.browsers.state(key).is_some_and(|state| state.profile == id)).filter_map(|key| bar.browsers.page(key)).collect()
+        };
+        match asked {
+            Asked::Clear(id) => {
+                self.browser_profiles().clear(&id);
+                self.keep_profiles(view);
+                // Its pages open again in its new folder, as they were.
+                for page in pages_of(self, &id) {
+                    self.move_page(view, page, &id);
+                }
+            }
+            Asked::Delete(id) => {
+                for page in pages_of(self, &id) {
+                    let _ = self.browser(view, &format!("close {page}"));
+                }
+                self.browser_profiles().remove(&id);
+                if let Some(page) = &mut self.browser_more.page {
+                    let profiles = self.browser_more.profiles.as_ref();
+                    if let Some(profiles) = profiles {
+                        page.choose(profiles, DEFAULT);
+                    }
+                }
+                self.keep_profiles(view);
+            }
+        }
+    }
+
+    /// A page opens again in a profile, in its place and under its key.
+    fn move_page(&mut self, view: View, page: u32, profile: &str) {
+        let Ok(number) = self.browser(view, &format!("move {page} {profile}")) else { return };
+        let Ok(number) = number.trim().parse::<u32>() else { return };
+        if let Some(bar) = &mut self.bar {
+            bar.browsers.renumber(page, number);
+        }
+        self.ask_page_state(view, number);
+        if let Ok(title) = self.browser(view, &format!("title {number}"))
+            && let Some(bar) = &mut self.bar
+        {
+            bar.browsers.set_title(number, &title);
+        }
+        self.place();
+        view.request_frame();
+    }
+
+    /// Does what a menu of this part chose.
+    pub(super) fn browser_offer(&mut self, view: View, what: Do) {
+        match what {
+            Do::Move(page, profile) => {
+                self.sync_browser_profiles(view);
+                self.move_page(view, page, &profile);
+            }
+            Do::Project(root, profile, on) => {
+                let here = self.here();
+                let profiles = self.browser_profiles();
+                if on {
+                    profiles.set_project(&here, &root, Some(&profile));
+                } else if profiles.of_project(&here, &root) == Some(profile.as_str()) {
+                    profiles.set_project(&here, &root, None);
+                }
+                self.keep_profiles(view);
+            }
+            Do::Destination(terminal, chat) => {
+                let name = self.destination_name(terminal);
+                if let Some(card) = &mut self.browser_more.elements {
+                    card.to = Some(Destination { terminal, name, chat });
+                }
+                view.request_frame();
+            }
+            Do::Elements(page) => self.open_elements(view, page),
+            Do::ProjectProfiles(root) => self.project_profiles_menu(view, &root),
+        }
+    }
+
+    /// The items a page's menu adds for this part.
+    pub(super) fn browser_page_items(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
+        if !self.browser_can(view, "profiles") {
+            return;
+        }
+        let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
+        menu.command("Reload Without Cache", Offer::Page(page, "reload-fresh"), "r", SHIFTED);
+        menu.command("Find in Page…", Offer::Page(page, "find"), "f", COMMAND);
+        if state.muted {
+            menu.add("Unmute Page", Offer::Page(page, "unmute"));
+        } else {
+            menu.add("Mute Page", Offer::Page(page, "mute"));
+        }
+        menu.rule();
+        menu.add(if state.pointing { "Done Pointing" } else { "Point at Elements" }, Offer::Page(page, "pick-many"));
+        if state.elements > 0 && !state.pointing {
+            let words = if state.elements == 1 { "Send 1 Element…".to_owned() } else { format!("Send {} Elements…", state.elements) };
+            menu.add(words, Offer::Browser(Do::Elements(page)));
+        }
+        menu.rule();
+        let profiles = self.browser_profiles();
+        let now = if state.profile.is_empty() { DEFAULT.to_owned() } else { state.profile.clone() };
+        for id in profiles.ids() {
+            let title = format!("In {}", profiles.name(&id));
+            menu.choose(title, id == now, Offer::Browser(Do::Move(page, id)));
+        }
+        menu.add("Browser Profiles…", Offer::Command(Command::BrowserProfiles));
+    }
+
+    /// The items a page's tab's menu adds.
+    pub(super) fn browser_tab_items(&self, menu: &mut Menu, page: u32, key: u32) {
+        if !self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "sound")) {
+            return;
+        }
+        let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key));
+        menu.add("Reload Without Cache", Offer::Page(page, "reload-fresh"));
+        if state.is_some_and(|state| state.muted) {
+            menu.add("Unmute Page", Offer::Page(page, "unmute"));
+        } else {
+            menu.add("Mute Page", Offer::Page(page, "mute"));
+        }
+    }
+
+    /// A press on a page's sound: it is muted, or plays again.
+    pub(super) fn press_page_mark(&mut self, view: View, button: Button) {
+        if let Button::PageSound(key) = button
+            && let Some(bar) = &self.bar
+            && let Some(page) = bar.browsers.page(key)
+        {
+            let muted = bar.browsers.state(key).is_some_and(|state| state.muted);
+            let _ = self.browser(view, &format!("perform {page} {}", if muted { "unmute" } else { "mute" }));
+        }
+    }
+
+    /// A press on a page's errors: they are listed, to copy, with its
+    /// Developer Tools.
+    pub(super) fn page_errors_menu(&mut self, view: View, key: u32) -> bool {
+        let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return false };
+        let words = self.browser(view, &format!("errors {page}")).unwrap_or_default();
+        let errors: Vec<(String, String, String)> = match crate::json::parse(&words).map(|v| v.kind) {
+            Some(crate::json::Kind::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    let text = |name: &str| item.get(name).and_then(crate::json::Value::as_str).unwrap_or_default().to_owned();
+                    (text("kind"), text("text"), text("where"))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut menu = Menu::new();
+        let count = self.bar.as_ref().and_then(|bar| bar.browsers.state(key)).map_or(errors.len(), |state| state.errors);
+        menu.add(if count == 1 { "1 error since the page loaded".to_owned() } else { format!("{count} errors since the page loaded") }, Offer::Page(page, "tools"));
+        menu.rule();
+        let all: Vec<String> = errors.iter().map(|(kind, text, place)| if place.is_empty() { format!("{kind}: {text}") } else { format!("{kind}: {text} ({place})") }).collect();
+        for (line, (_, text, _)) in all.iter().zip(&errors).rev().take(12) {
+            let short: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+            menu.add(format!("Copy “{short}”"), Offer::Copy(line.clone()));
+        }
+        menu.rule();
+        if !all.is_empty() {
+            menu.add("Copy All Errors", Offer::Copy(all.join("\n")));
+        }
+        menu.command("Developer Tools", Offer::Page(page, "tools"), "i", COMMAND | modifiers::OPTION);
+        let under = self.bar.as_ref().and_then(|bar| bar.button_rect(Button::PageErrors(key)));
+        self.offer_at(view, menu, under);
+        true
+    }
+
+    // The import.
+
+    /// Where other browsers are looked for, and their keys: the home
+    /// folder and the keychain; under `--control` only a test's own, never
+    /// the person's.
+    fn browsers_place(&self) -> (Option<PathBuf>, cookies::keychain::Keys) {
+        cookies::place(self.control, std::env::var_os("HOME"), std::env::var_os("MOONSHIP_BROWSER_HOME"))
+    }
+
+    fn browsers_home(&self) -> Option<PathBuf> {
+        self.browsers_place().0
+    }
+
+    fn keys(&self) -> cookies::keychain::Keys {
+        self.browsers_place().1
+    }
+
+    /// Tells the job that runs that what it reads is no longer wanted.
+    fn stop_job(&mut self) {
+        if let Some(stop) = self.browser_more.stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Runs `work` off the window's thread, in place of the one before;
+    /// its answer comes with a wake.
+    fn run_job(&mut self, view: View, name: &str, work: impl FnOnce() -> Job + Send + 'static) {
+        self.stop_job();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.browser_more.stop = Some(stop.clone());
+        let (tx, rx) = mpsc::channel();
+        let waker = view.waker();
+        let started = std::thread::Builder::new().name(name.into()).spawn(move || {
+            cookies::stop_with(stop);
+            if tx.send(work()).is_ok() {
+                waker.wake();
+            }
+        });
+        if started.is_ok() {
+            self.browser_more.jobs = Some(rx);
+        }
+    }
+
+    fn find_browsers(&mut self, view: View) {
+        let home = self.browsers_home();
+        self.run_job(view, "browsers", move || Job::Found(home.map(|home| cookies::sources(&home)).unwrap_or_default()));
+    }
+
+    fn read_sites(&mut self, view: View, at: usize) {
+        let Some(source) = self.browser_more.page.as_ref().and_then(|page| page.import.as_ref()).and_then(|import| import.source(at)).cloned() else { return };
+        self.run_job(view, "browser-sites", move || {
+            let running = source.running();
+            Job::Sites(at, cookies::sites(&source).map(|sites| (sites, running)))
+        });
+    }
+
+    fn read_cookies(&mut self, view: View, at: usize, sites: Vec<String>) {
+        let Some(import) = self.browser_more.page.as_ref().and_then(|page| page.import.as_ref()) else { return };
+        let Some(source) = import.source(at).cloned() else { return };
+        let profile = import.profile.clone();
+        let keys = self.keys();
+        self.run_job(view, "browser-cookies", move || {
+            let read = cookies::keychain::password(&keys, source.browser.engine)
+                .and_then(|password| cookies::read(&source, &sites, password.as_deref()))
+                .map(|read| (crate::app::browser_profiles::import_words(&profile, &sites, &read.cookies), read.skipped, read.skipped_sites));
+            Job::Read(read)
+        });
+    }
+
+    fn job_done(&mut self, view: View, job: Job) {
+        view.request_frame();
+        let Some(import) = self.browser_more.page.as_mut().and_then(|page| page.import.as_mut()) else { return };
+        match job {
+            Job::Found(sources) => {
+                import.sources = sources;
+                import.step = Step::Sources;
+            }
+            Job::Sites(at, Ok((sites, running))) if matches!(import.step, Step::Reading(reading) if reading == at) => {
+                import.step = Step::Sites { source: at, sites, running };
+            }
+            Job::Sites(at, Err(failure)) if matches!(import.step, Step::Reading(reading) if reading == at) => {
+                import.step = Step::Failed { source: Some(at), failure };
+            }
+            Job::Sites(..) => {}
+            Job::Read(Err(failure)) => {
+                if let Step::Importing { source, .. } = import.step {
+                    import.step = Step::Failed { source: Some(source), failure };
+                }
+            }
+            Job::Read(Ok((words, skipped, left))) => {
+                // Until the browser tells it is done, the page says it
+                // imports still.
+                let Step::Importing { source, .. } = import.step else { return };
+                self.browser_more.skipped = (skipped, left);
+                if let Err(why) = self.browser(view, &format!("cookies {words}"))
+                    && let Some(import) = self.browser_more.page.as_mut().and_then(|page| page.import.as_mut())
+                {
+                    import.step = Step::Failed { source: Some(source), failure: Failure::Unreadable(if why.is_empty() { "the browser did not start".into() } else { why }) };
+                }
+            }
+        }
+    }
+
+    /// The browser gave the cookies to the profile.
+    fn imported(&mut self, view: View) {
+        let words = self.browser(view, "cookies-result").unwrap_or_default();
+        let value = crate::json::parse(&words);
+        let number = |name: &str| value.as_ref().and_then(|v| v.get(name)).and_then(|v| words.get(v.start..v.end)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+        let error = value.as_ref().and_then(|v| v.get("error")).and_then(crate::json::Value::as_str).map(str::to_owned);
+        let (skipped, left) = std::mem::take(&mut self.browser_more.skipped);
+        let Some(import) = self.browser_more.page.as_mut().and_then(|page| page.import.as_mut()) else { return };
+        let Step::Importing { source, sites } = import.step else { return };
+        import.step = match error {
+            Some(error) => Step::Failed { source: Some(source), failure: Failure::Unreadable(error) },
+            None => Step::Done { source, imported: number("imported"), sites, skipped, failed: number("failed"), left },
+        };
+        // Pages of the profile load again, signed in.
+        let profile = import.profile.clone();
+        if let Some(bar) = &self.bar {
+            let pages: Vec<u32> = bar.browsers.keys().filter(|&key| bar.browsers.state(key).is_some_and(|state| state.profile == profile)).filter_map(|key| bar.browsers.page(key)).collect();
+            for page in pages {
+                let _ = self.browser(view, &format!("perform {page} reload"));
+            }
+        }
+        view.request_frame();
+    }
+
+    // The elements.
+
+    fn destination_name(&self, terminal: u32) -> String {
+        self.bar.as_ref().map_or_else(String::new, |bar| bar.name(terminal).into_owned())
+    }
+
+    /// The card of a page's elements, sending them to the agent of its
+    /// workspace that opened it, or the one in front there.
+    fn open_elements(&mut self, view: View, page: u32) {
+        let words = self.browser(view, &format!("elements {page}")).unwrap_or_default();
+        let elements = browser_elements::read(&words);
+        let Some(bar) = &self.bar else { return };
+        let to = bar.browsers.key(page).and_then(|key| {
+            let agents = self.agents_of(key);
+            let near = bar.terminal_for(key);
+            near.filter(|id| agents.contains(id)).or(agents.first().copied()).or(near)
+        });
+        let to = to.map(|terminal| Destination { terminal, name: self.destination_name(terminal), chat: self.talks.shows(&self.connection, bar, terminal) == Some(true) });
+        let mut card = ElementsCard::new(page, elements, to);
+        card.dropped = bar.browsers.key(page).and_then(|key| bar.browsers.state(key)).map_or(0, |state| state.dropped);
+        self.browser_more.elements = Some(card);
+        self.pressed = None;
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
+    /// The Terminals of a page's workspace that run an agent.
+    fn agents_of(&self, key: u32) -> Vec<u32> {
+        let Some(bar) = &self.bar else { return Vec::new() };
+        let Some(ws) = bar.workspace_of(key) else { return Vec::new() };
+        ws.terminals.iter().copied().filter(|&id| bar.agent_in(id).is_some() || bar.chat_of(id).is_some()).collect()
+    }
+
+    fn elements_input(&mut self, view: View, event: &Event) -> bool {
+        match event {
+            Event::Command(number) => match Command::numbered(*number) {
+                Some(Command::CloseTerminal) => {
+                    self.browser_more.elements = None;
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::SelectAll | Command::ClearScrollback) => return true,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                Some(_) => {
+                    self.browser_more.elements = None;
+                    return false;
+                }
+            },
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
+            _ => return false,
+        }
+        let Some(card) = &mut self.browser_more.elements else { return false };
+        let outcome = card.input(view, event, self.size, self.glyphs.scale);
+        let page = card.page;
+        view.request_frame();
+        use browser_elements::Outcome;
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Close => {
+                self.browser_more.elements = None;
+                native::set_pointer(Pointer::Arrow);
+            }
+            Outcome::Forget(number) => {
+                let _ = self.browser(view, &format!("forget-element {page} {number}"));
+            }
+            Outcome::To(under) => self.destinations_menu(view, under),
+            Outcome::More => {
+                self.browser_more.elements = None;
+                let _ = self.browser(view, &format!("perform {page} pick-many"));
+            }
+            Outcome::Clear => {
+                self.browser_more.elements = None;
+                let _ = self.browser(view, &format!("perform {page} elements-clear"));
+            }
+            Outcome::Send => self.send_elements(view),
+        }
+        true
+    }
+
+    fn destinations_menu(&mut self, view: View, under: Rect) {
+        let Some(card) = &self.browser_more.elements else { return };
+        let Some(bar) = &self.bar else { return };
+        let Some(key) = bar.browsers.key(card.page) else { return };
+        let mut menu = Menu::new();
+        let agents = self.agents_of(key);
+        let near = bar.terminal_for(key);
+        let mut ids = agents.clone();
+        if let Some(near) = near
+            && !ids.contains(&near)
+        {
+            ids.push(near);
+        }
+        for id in ids {
+            let chat = self.talks.shows(&self.connection, bar, id) == Some(true);
+            let chosen = card.to.as_ref().is_some_and(|to| to.terminal == id);
+            let how = if chat { "chat" } else { "Terminal" };
+            menu.choose(format!("{} ({how})", bar.name(id)), chosen, Offer::Browser(Do::Destination(id, chat)));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    fn send_elements(&mut self, view: View) {
+        let Some(card) = self.browser_more.elements.take() else { return };
+        let Some(to) = card.to.clone() else {
+            self.browser_more.elements = Some(card);
+            return;
+        };
+        if card.elements.is_empty() {
+            return;
+        }
+        let notes = card.notes();
+        for (element, note) in card.elements.iter().zip(&notes) {
+            if !note.trim().is_empty() {
+                let _ = self.browser(view, &format!("note {} {} {}", card.page, element.number, note.replace('\n', " ")));
+            }
+        }
+        // A picture handed off is no longer its page's: an agent may read it
+        // minutes later, or after Moonship started again, so it stays for a
+        // day. The list empties.
+        let elements: Vec<_> = card.elements.iter().map(|element| browser_elements::Element { picture: browser_elements::hand_off(&element.picture), ..element.clone() }).collect();
+        let _ = self.browser(view, &format!("perform {} elements-sent", card.page));
+        if to.chat {
+            // A chat: a quote for each element, a chip that says which,
+            // and its picture along as a file of this computer.
+            let quotes = elements.iter().zip(&notes).map(|(element, note)| Quote { from: element.from(), text: element.quoted(note), code: None }).collect();
+            let local = elements.iter().map(|e| e.picture.clone()).filter(|p| !p.is_empty()).collect();
+            self.talks.fill(&self.connection, to.terminal, Fill { quotes, local, ..Fill::default() });
+            self.look_at(view, to.terminal);
+            view.request_frame();
+            return;
+        }
+        // A Terminal reads the pictures' paths in the words.
+        let text = browser_elements::message(&elements, &notes, true);
+        self.browser_more.delivery = Some(Delivery { terminal: to.terminal, text, since: Instant::now() });
+        self.look_at(view, to.terminal);
+        self.deliver(view);
+    }
+
+    /// Writes elements in their agent's chat or Terminal once it is in
+    /// front; a few seconds on, it says why it could not.
+    fn deliver(&mut self, view: View) {
+        let Some(delivery) = &self.browser_more.delivery else { return };
+        let terminal = delivery.terminal;
+        if delivery.since.elapsed() > Duration::from_secs(5) {
+            self.browser_more.delivery = None;
+            if let Some(bar) = &mut self.bar {
+                bar.word = Some("The elements did not reach their agent: its Terminal did not come in front.".into());
+            }
+            view.request_frame();
+            return;
+        }
+        let Some(index) = self.panes.iter().position(|pane| pane.id == terminal) else {
+            view.waker().wake_after(Duration::from_millis(100));
+            return;
+        };
+        let Some(delivery) = self.browser_more.delivery.take() else { return };
+        self.terminal_paste(view, index, delivery.text);
+        view.request_frame();
+    }
+
+    // The window's parts.
+
+    pub(super) fn draw_browser_more(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if let Some(page) = &self.browser_more.page
+            && let Some(profiles) = &self.browser_more.profiles
+        {
+            let (projects, pages) = self.page_lists();
+            let here = self.here();
+            let facts = self.page_facts(profiles, &projects, &pages, &here);
+            if let Some(at) = page.draw(&facts, self.size, self.glyphs.scale, &self.theme, over) {
+                view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+            }
+        }
+        if let Some(card) = &self.browser_more.elements
+            && let Some(at) = card.draw(self.size, self.glyphs.scale, &self.theme, over)
+        {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_browser_more(&self) -> String {
+        let mut out = String::new();
+        if let Some(page) = &self.browser_more.page
+            && let Some(profiles) = &self.browser_more.profiles
+        {
+            let (projects, pages) = self.page_lists();
+            let here = self.here();
+            let facts = self.page_facts(profiles, &projects, &pages, &here);
+            out.push_str(&page.describe(&facts, self.size, self.glyphs.scale));
+        }
+        if let Some(card) = &self.browser_more.elements {
+            out.push_str(&card.describe(self.size, self.glyphs.scale));
+        }
+        // Facts with no place of their own: a word that ends in `-says`, as
+        // every reader of the places passes such a line by.
+        if let Some(profiles) = &self.browser_more.profiles {
+            for id in profiles.ids() {
+                let _ = writeln!(out, "browser-profile-says {id} {}{}", profiles.name(&id), if profiles.new_pages == id { " new-pages" } else { "" });
+            }
+        }
+        out
+    }
+
+    // For the other parts.
+
+    /// The browser profile a project's pages open in, by its name and its
+    /// colour (none for Default and Private): for a project's row or page
+    /// to show. None on another computer, or where the browser has no
+    /// profiles (Linux).
+    #[allow(dead_code)]
+    pub(super) fn project_browser_profile(&self, computer: &str, root: &str) -> Option<(String, Option<[u8; 3]>)> {
+        let has = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "profiles"));
+        let profiles = self.browser_more.profiles.as_ref().filter(|_| has && computer == "local")?;
+        let id = profiles.of_project(computer, root).unwrap_or(&profiles.new_pages);
+        Some((profiles.name(id), profiles.colour(id)))
+    }
+
+    /// The item of a project's menu that leads to its browser profile: of
+    /// this computer's projects, where the browser has profiles.
+    pub(super) fn project_browser_item(&self, menu: &mut Menu, computer: &str, root: &str) {
+        let has = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "profiles"));
+        let Some(profiles) = self.browser_more.profiles.as_ref().filter(|_| has && computer == "local") else { return };
+        let name = profiles.name(profiles.of_project(computer, root).unwrap_or(&profiles.new_pages));
+        menu.add(format!("Browser Profile: {name}…"), Offer::Browser(Do::ProjectProfiles(root.to_owned())));
+    }
+
+    /// The profiles a project's pages can open in, its own ticked.
+    fn project_profiles_menu(&mut self, view: View, root: &str) {
+        let here = self.here();
+        let profiles = self.browser_profiles();
+        let now = profiles.of_project(&here, root).map(str::to_owned);
+        let mut menu = Menu::new();
+        let new_pages = profiles.name(&profiles.new_pages);
+        menu.choose(format!("As New Pages ({new_pages})"), now.is_none(), Offer::Browser(Do::Project(root.to_owned(), now.clone().unwrap_or_default(), false)));
+        menu.rule();
+        for id in profiles.ids().into_iter().filter(|id| id != PRIVATE) {
+            let on = now.as_deref() == Some(id.as_str());
+            menu.choose(profiles.name(&id), on, Offer::Browser(Do::Project(root.to_owned(), id, true)));
+        }
+        menu.rule();
+        menu.add("Browser Profiles…", Offer::Command(Command::BrowserProfiles));
+        self.offer_at(view, menu, None);
+    }
+}

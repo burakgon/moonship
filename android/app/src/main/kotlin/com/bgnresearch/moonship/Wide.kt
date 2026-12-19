@@ -29,6 +29,18 @@ internal val WIDE = 700.dp
 @Composable
 internal fun shortWindow(): Boolean = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 720
 
+/** The keyboard up in a window that leaves under 300 dp above it (a phone on its side): the conversation and the field have
+ * what little room there is, and what stands over the field (the strip, the plan's line, the waiting messages) waits under
+ * the keyboard until it goes down. An approval or a question stays. */
+@Composable
+internal fun crowdedWhileWriting(): Boolean {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val ime = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density)
+    if (ime <= 0) return false
+    val height = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
+    return with(density) { (height - ime).toDp() } < 300.dp
+}
+
 /** The phone's list, or a wide screen: the list at the left, the tabs and
  * terminal in one card, and Changes | Files at the right, which can be put
  * away. An open foldable in book posture keeps its halves apart at the hinge. */

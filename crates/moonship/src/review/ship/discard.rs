@@ -1,0 +1,221 @@
+//! Throwing away changes, which Moonship never does without keeping them:
+//! what is discarded goes to Git's stash first, as Delete keeps what was not
+//! committed, under a name that says where it came from. Undo applies that
+//! entry again, exactly it, and only then drops it.
+use super::*;
+
+const NOTHING: &str = "Nothing changed here since the last commit.";
+const NONE_LEFT: &str = "The chosen files have no changes any more.";
+const CONFLICTS: &str = "Files in conflict are resolved, not discarded. Abort the operation to go back.";
+const GONE: &str = "That stash entry is not there any more. Look at git stash list in Terminal.";
+const MOVED: &str = "Some of these files changed since. Bring them back in Terminal with git stash apply.";
+const KEEP_FAILED: &str = "Git did not keep the changes, so nothing was discarded. Look at the folder in Terminal.";
+const BACK_FAILED: &str = "Git did not bring the changes back. They stay in Git's stash.";
+
+/// What can be discarded here, and what it is bound to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Discard {
+    pub branch: String,
+    /// Every changed path, and the old name of a renamed one.
+    pub paths: Vec<String>,
+    /// Each changed file: its path, its old name or nothing, and what
+    /// discarding does to it: `new` leaves the folder, `deleted` comes
+    /// back, `changed` goes back to the last commit.
+    pub files: Vec<(String, String, &'static str)>,
+    root: String,
+    head: String,
+    status: [u8; 32],
+    settings: Settings,
+}
+
+impl Discard {
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
+        let mut w = crate::wire::Writer::default();
+        w.tag(1).str("discard").str(&self.root).str(&self.head).str(&self.branch).bytes(&self.status);
+        self.settings.seal(&mut w);
+        crate::sys::sha256(&w.finish())
+    }
+}
+
+fn status(root: &str) -> Result<String> {
+    read(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"])
+        .map_err(|e| if e == super::super::LARGE { super::super::MANY } else { e })
+}
+
+pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
+    // Keeping in the stash runs the repository's filters: never those its
+    // own settings name. Its hooks are off for it.
+    let settings = guarded(root, &[])?;
+    if paused::paused(root).operation.is_some() {
+        return Err(CONFLICTS);
+    }
+    let branch = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default().trim().to_owned();
+    let head = read(root, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]).map_err(|_| "Make a commit first: there is nothing to go back to.")?;
+    let listed = status(root)?;
+    let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;
+    if rows.iter().any(super::super::Row::conflict) {
+        return Err(CONFLICTS);
+    }
+    let mut paths: Vec<String> = Vec::new();
+    let mut files = Vec::new();
+    for row in &rows {
+        for path in row.from.iter().chain([&row.path]) {
+            if !paths.contains(path) {
+                paths.push(path.clone());
+            }
+        }
+        let kind = match (row.index, row.disk) {
+            (b'?' | b'A', _) => "new",
+            (b'D', _) | (_, b'D') => "deleted",
+            _ => "changed",
+        };
+        files.push((row.path.clone(), row.from.clone().unwrap_or_default(), kind));
+    }
+    if paths.is_empty() {
+        return Err(NOTHING);
+    }
+    // A file written again since it was shown is not what was chosen.
+    let mut seen = listed.into_bytes();
+    for path in &paths {
+        seen.extend(stamp(&Path::new(root).join(path)));
+    }
+    Ok(Discard { branch, paths, files, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings })
+}
+
+/// The stash entries, newest first: each one's commit and its message.
+/// What a switch of branch kept in the stash says, after the branch's name.
+pub(crate) const KEPT: &str = " when switching to ";
+
+/// What was kept in the stash on `branch` when the person switched away from
+/// it, newest first: the entry, and the branch they went to.
+pub(crate) fn kept(root: &str, branch: &str) -> Option<(String, String)> {
+    let start = format!("Kept on {branch}{KEPT}");
+    entries(root).into_iter().find_map(|(id, said)| {
+        let (_, words) = said.split_once(&start)?;
+        Some((id, words.to_owned()))
+    })
+}
+
+pub(super) fn entries(root: &str) -> Vec<(String, String)> {
+    let listed = read(root, &["reflog", "show", "--format=%H%x00%gs", "refs/stash", "--"]).unwrap_or_default();
+    listed.lines().filter_map(|line| line.split_once('\0')).map(|(id, said)| (id.to_owned(), said.to_owned())).collect()
+}
+
+/// Keeps the files in the stash, all of them or those named, and puts them
+/// back as the last commit has them. A new file goes from the folder. What
+/// was kept, and how many files.
+pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> Result<(String, usize)> {
+    let root = preview.root.clone();
+    if discard_preview(&root).map_err(|_| STALE)? != preview {
+        return Err(STALE);
+    }
+    let chosen: Vec<&str> = match files {
+        Some(files) => files.iter().copied().filter(|path| preview.paths.iter().any(|known| known == path)).collect(),
+        None => preview.paths.iter().map(String::as_str).collect(),
+    };
+    if chosen.is_empty() {
+        return Err(NONE_LEFT);
+    }
+    let label: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
+    let message = format!("Discarded from {}", if label.trim().is_empty() { preview.branch.as_str() } else { label.trim() });
+    let before = ids(&root);
+    let names: Vec<u8> = chosen.iter().flat_map(|path| [":(literal)", path, "\0"]).flat_map(str::bytes).collect();
+    let mut git = command(&root);
+    git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
+    update(&mut git, Some(&names), 60, KEEP_FAILED)?;
+    let kept = pushed(&root, &before, &message).ok_or(KEEP_FAILED)?;
+    Ok((kept, chosen.len()))
+}
+
+/// The size, times and file number of a file as it is, or that it is not
+/// there: a file written again, even to the same size and time, as `cp -p`
+/// or `touch -r` leave it, has another stamp.
+pub(super) fn stamp(path: &Path) -> Vec<u8> {
+    let mut stamp = Vec::with_capacity(48);
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            for value in [meta.len(), meta.ino(), meta.mtime() as u64, meta.mtime_nsec() as u64, meta.ctime() as u64, meta.ctime_nsec() as u64] {
+                stamp.extend(value.to_le_bytes());
+            }
+        }
+        Err(_) => stamp.extend(u64::MAX.to_le_bytes()),
+    }
+    stamp
+}
+
+/// The commits of the stash entries there are now.
+pub(super) fn ids(root: &str) -> Vec<String> {
+    entries(root).into_iter().map(|(id, _)| id).collect()
+}
+
+/// The entry a `stash push` just made, by its commit: the newest one that
+/// was not there `before` and says what it was asked to say. Another entry
+/// that came meanwhile, from an agent or another window, is never taken
+/// for it, nor an older one that says the same.
+pub(super) fn pushed(root: &str, before: &[String], message: &str) -> Option<String> {
+    entries(root).into_iter().find(|(id, said)| !before.contains(id) && said.ends_with(message)).map(|(id, _)| id)
+}
+
+/// Drops one stash entry by its commit. Git drops by place, so the place is
+/// read just before, and if what went was another entry, which came in
+/// that moment, that one is stored again and the place read anew: no
+/// entry is ever lost, and the one asked for goes.
+fn drop_entry(root: &str, id: &str) {
+    for _ in 0..3 {
+        let Some(at) = entries(root).iter().position(|(entry, _)| entry == id) else { return };
+        let Ok(said) = capture(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "drop", &format!("stash@{{{at}}}")]), None, Duration::from_secs(20), LIMIT, false, BACK_FAILED) else { return };
+        let said = String::from_utf8_lossy(&said);
+        let Some(went) = said.trim_end().strip_suffix(')').and_then(|said| said.rsplit_once('(')).map(|(_, went)| went.to_owned()) else { return };
+        if went == id || !oid(&went) {
+            return;
+        }
+        let message = read(root, &["log", "-1", "--no-show-signature", "--format=%s", &went, "--"]).unwrap_or_default();
+        if update(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "store", "--quiet", "-m", message.trim(), &went]), None, 20, BACK_FAILED).is_err() {
+            return;
+        }
+    }
+}
+
+/// The paths a stash entry holds: its changes to tracked files and the new
+/// files it kept.
+fn held(root: &str, id: &str) -> Result<Vec<String>> {
+    let mut paths: Vec<String> = Vec::new();
+    let tracked = read(root, &["diff", "--name-only", "-z", "--no-renames", &format!("{id}^1"), id, "--"])?;
+    paths.extend(tracked.split_terminator('\0').map(str::to_owned));
+    if read(root, &["rev-parse", "--quiet", "--verify", &format!("{id}^3^{{commit}}")]).is_ok() {
+        let new = read(root, &["ls-tree", "-r", "-z", "--name-only", &format!("{id}^3"), "--"])?;
+        paths.extend(new.split_terminator('\0').map(str::to_owned));
+    }
+    Ok(paths)
+}
+
+/// Brings back what a discard kept, by the commit it answered: only while
+/// none of its files changed again, so that nothing meets in a conflict.
+pub(crate) fn restore(root: &str, id: &str) -> Result<usize> {
+    if !oid(id) {
+        return Err(GONE);
+    }
+    guarded(root, &[])?;
+    if !entries(root).iter().any(|(entry, said)| entry == id && (said.contains("Discarded from ") || said.contains(KEPT))) {
+        return Err(GONE);
+    }
+    let paths = held(root, id)?;
+    let listed = status(root)?;
+    let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;
+    if rows.iter().any(|row| paths.contains(&row.path) || row.from.as_ref().is_some_and(|from| paths.contains(from))) {
+        return Err(MOVED);
+    }
+    let apply = |index: bool| {
+        let mut git = command(root);
+        git.args(["-c", "core.hooksPath=/dev/null", "stash", "apply", "--quiet"]);
+        if index {
+            git.arg("--index");
+        }
+        git.arg(id);
+        update(&mut git, None, 60, BACK_FAILED)
+    };
+    apply(true).or_else(|_| apply(false))?;
+    // The entry goes only now, and only it.
+    drop_entry(root, id);
+    Ok(paths.len())
+}

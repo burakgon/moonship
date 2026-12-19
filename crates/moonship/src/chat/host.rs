@@ -999,16 +999,7 @@ mod tests {
         copy(&program);
         // A process another test starts that very moment holds the copy
         // open for writing until it runs its own program: tried again.
-        let mut tries = 0;
-        let mut child = loop {
-            match std::process::Command::new(&program).arg("30").spawn() {
-                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
-                    tries += 1;
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                started => break started.unwrap(),
-            }
-        };
+        let mut child = crate::started::started(|| std::process::Command::new(&program).arg("30").spawn()).unwrap();
         let pid = child.id() as sys::Pid;
         let deadline = Instant::now() + Duration::from_secs(5);
         while !moonship(pid) {

@@ -72,6 +72,28 @@ pub(crate) struct Comment {
     pub url: String,
     /// comment, or a review's word: approved, changes, commented.
     pub kind: &'static str,
+    /// Who the writer is to the repository: owner, member, collaborator;
+    /// none for everyone else, apps too. Only the words of the first three
+    /// reach an agent without a press.
+    pub role: &'static str,
+}
+
+impl Comment {
+    /// Whether the repository trusts who wrote it.
+    pub(crate) fn trusted(&self) -> bool {
+        !self.role.is_empty()
+    }
+
+    /// Who wrote it, as an agent is told.
+    pub(crate) fn who(&self) -> String {
+        let role = match self.role {
+            "owner" => "the repository's owner",
+            "member" => "a member of the repository's organization",
+            "collaborator" => "a collaborator on the repository",
+            _ => "someone outside the repository",
+        };
+        format!("{} ({role})", self.author)
+    }
 }
 
 /// A review thread on a line of a file.
@@ -237,6 +259,7 @@ impl Comment {
             .with("at", self.at)
             .with("url", self.url.as_str())
             .with("kind", self.kind)
+            .with("role", self.role)
     }
 }
 
@@ -334,10 +357,11 @@ fn said(j: &J, key: &str) -> String {
 
 const CHECKS: [&str; 8] = ["neutral", "passing", "failing", "running", "waiting", "skipped", "cancelled", "approval"];
 const KINDS: [&str; 5] = ["comment", "approved", "changes", "commented", "dismissed"];
+const ROLES: [&str; 4] = ["", "owner", "member", "collaborator"];
 
 impl Comment {
     fn read(j: &J) -> Option<Self> {
-        Some(Self { id: j.str("id")?.to_owned(), author: said(j, "author"), body: said(j, "body"), at: count(j, "at"), url: said(j, "url"), kind: one_of(j.str("kind"), &KINDS) })
+        Some(Self { id: j.str("id")?.to_owned(), author: said(j, "author"), body: said(j, "body"), at: count(j, "at"), url: said(j, "url"), kind: one_of(j.str("kind"), &KINDS), role: one_of(j.str("role"), &ROLES) })
     }
 }
 

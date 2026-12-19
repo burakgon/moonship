@@ -283,4 +283,74 @@ class ChatGrowthTest {
         assertNull(line.item("i1"))
         assertEquals(1, line.n)
     }
+
+    /** What 0.29 tells (the field's draft, what was used, the access words, going on at a reset) is read where it is
+     * whole and left out where it is rubbish, missing or unknown; none of it ever ends the chat (docs/chat.md). */
+    @Test fun whatAChatOf029TellsIsReadAndRubbishIsLeftOut() {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        val drafts = mutableListOf<Boolean>()
+        line.onChange = { drafts.add(it.draft) }
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"gemini","name":"Gemini CLI","folder":"/f","from":{"chat":"d","at":"i3","as":"side"}}""",
+            """{"n":2,"draft":{"text":"Keep this","at":1797000000000,"by":"Ada's iPhone","quotes":[{"from":"a.rs","text":"x"}],"files":"rubbish","more":7}}""",
+            """{"n":3,"state":{"phase":"quiet","queue":["q1"],"held":"Paused since you stopped it.","can":["move","draft","rewind"],"usage":{"input":1200000,"cached":"lots","output":-4,"cost":4.12},"background":2,"goOn":{"at":1797000000000},"options":[{"id":"mode","value":"plan","before":"default","choices":[{"id":"default","name":"Ask First","access":"ask"},{"id":"acceptEdits","name":"Accept Edits","access":"edits"},{"id":"yolo","name":"Full Access","access":"full"},{"id":"plan","name":"Plan First","plan":true},{"id":"odd","name":"Odd","access":"sideways"},{"id":"own","name":"Its own","access":7}]}],"unknown":{"deep":[1,2]}}}""",
+            """{"ready":true,"n":3}""")
+        assertEquals("Gemini CLI", line.hello!!.name)
+        assertTrue(line.hello!!.side)
+        val draft = line.draft!!
+        assertEquals("Keep this", draft.text)
+        assertEquals("Ada's iPhone", draft.by)
+        assertEquals(1, draft.quotes.size)
+        assertTrue(draft.files.isEmpty())
+        assertFalse(draft.empty)
+        assertTrue(drafts.any { it })
+        val state = line.state!!
+        assertTrue(state.paused)
+        assertEquals(1_200_000L, state.usage!!.input)
+        assertNull(state.usage!!.cached)
+        assertNull(state.usage!!.output)
+        assertEquals(4.12, state.usage!!.cost!!, 0.001)
+        assertEquals(2, state.background)
+        assertEquals(1797000000000L, state.goOn)
+        val mode = state.option("mode")!!
+        assertEquals("default", mode.before)
+        assertEquals(listOf("ask", "edits", "full", null, null, null), mode.choices.map { it.access })
+        assertEquals(listOf(false, false, false, true, false, false), mode.choices.map { it.plan })
+        // Rubbish where a whole member stood: nothing of it, and the chat goes on.
+        say("""{"n":4,"state":{"phase":"working","usage":"none","background":"two","goOn":{"at":"soon"},"held":7,"options":[{"id":"mode","choices":[{"access":null}],"before":3}]}}""",
+            """{"n":5,"draft":{"text":7,"at":"now"}}""", """{"n":6,"draft":"rubbish"}""")
+        val after = line.state!!
+        assertNull(after.usage)
+        assertEquals(0, after.background)
+        assertNull(after.goOn)
+        assertFalse(after.paused)
+        assertNull(after.option("mode")!!.before)
+        assertEquals("", line.draft!!.text)
+        assertTrue(line.draft!!.empty)
+        assertEquals(6, line.n)
+        // A state of 0.28: none of the new members, and none of them read as zero.
+        say("""{"n":7,"state":{"phase":"quiet","can":["images","queue"]}}""")
+        assertNull(line.state!!.usage)
+        assertNull(line.state!!.goOn)
+        assertFalse(line.state!!.paused)
+        // The requests of 0.29 say what docs/chat.md names, and the place is never below 0.
+        runBlocking {
+            for (ask in listOf<suspend () -> Unit>({ line.move("q1", -3) }, { line.now("q1") }, { line.draft("Words") },
+                { line.rewind("u1", files = true) }, { line.undo() }, { line.look("mcp") }, { line.mcp("linear", "off") }, { line.goOn("reset") })) {
+                launch(start = CoroutineStart.UNDISPATCHED) { ask() }.cancel()
+            }
+        }
+        val asked = loop.said.filter { it.has("do") }.associateBy { it.getString("do") }
+        assertEquals(0, asked.getValue("move").getInt("place"))
+        assertEquals("Words", asked.getValue("draft").getString("text"))
+        assertFalse(asked.getValue("draft").has("quotes"))
+        assertTrue(asked.getValue("rewind").getBoolean("files"))
+        assertEquals("mcp", asked.getValue("look").getString("at"))
+        assertEquals("off", asked.getValue("mcp").getString("act"))
+        assertEquals("reset", asked.getValue("go-on").getString("at"))
+        assertTrue(asked.containsKey("now") && asked.containsKey("undo"))
+    }
 }

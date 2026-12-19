@@ -682,8 +682,13 @@ impl Viewer {
                     };
                     self.chat_input(view, &event);
                 }
+                let files = job.words.as_ref().and_then(|words| words.files.clone());
                 if let Some(origin) = job.words.and_then(|words| words.notes) {
                     self.words_given(&origin);
+                }
+                // In its field: the notes on files went with it.
+                if let Some(place) = files {
+                    self.file_notes_sent(view, place);
                 }
                 view.request_frame();
                 return;
@@ -692,15 +697,29 @@ impl Viewer {
                 self.project_actions.opening = Some(job);
                 return;
             }
+            let files = job.words.as_ref().and_then(|words| words.files.clone());
             let notes = job.words.and_then(|words| words.notes);
             if job.held.iter().any(Input::multiline_paste) {
-                self.paste_batch(view, self.focused, job.held, None);
+                let sent = self.paste_batch(view, self.focused, job.held, None);
                 if let Some(origin) = notes {
                     self.words_given(&origin);
+                }
+                // The notes on files go once the paste is in: now, or when
+                // the person lets the paste asked about go in.
+                if let Some(place) = files {
+                    if sent {
+                        self.file_notes_sent(view, place);
+                    } else if let Some(super::super::confirm::Asked { matter: super::super::confirm::Matter::Paste { notes, .. }, .. }) = &mut self.confirmation {
+                        *notes = Some(place);
+                    }
                 }
             } else {
                 for input in job.held {
                     self.panes[self.focused].queue(input);
+                }
+                // Typed into its Terminal: the notes on files went with it.
+                if let Some(place) = files {
+                    self.file_notes_sent(view, place);
                 }
             }
             view.request_frame();

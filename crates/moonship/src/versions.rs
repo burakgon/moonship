@@ -6,7 +6,7 @@
 //! Terminal on that computer that they see.
 
 mod newest;
-mod way;
+pub(crate) mod way;
 
 use crate::agents::Agent;
 use crate::chat::js::J;

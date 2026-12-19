@@ -70,6 +70,8 @@ impl Host {
             // folders it adds are this one of the test's own.
             .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
             .env("SHELL", self.lab().join("shell/sh"));
+        // And what a program it starts without those finds, in the lab.
+        sealed::seal(&mut cmd, &self.lab(), &self.0);
         cmd
     }
 
@@ -103,8 +105,8 @@ impl Host {
         self.install("bin/ssh", &format!(r#"#!/bin/sh
 set -eu
 cd '{dir}'
-exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{dir}.lab/system-bin' '{bin}' bridge serve
-"#, dir = host.0.display(), bin = env!("CARGO_BIN_EXE_moonship")));
+exec /usr/bin/env -i {sealed} SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{dir}.lab/system-bin' '{bin}' bridge serve
+"#, dir = host.0.display(), sealed = sealed::words(&host.lab(), &host.0), bin = env!("CARGO_BIN_EXE_moonship")));
         self.ok(&["bridge", "add", "studio", "dev@studio"]);
         self.ok(&["bridge", "connect", "studio"]);
     }
@@ -180,40 +182,23 @@ impl Drop for Host {
             let _ = self.run(&["bridge", "disconnect", "studio"]);
         }
         let _ = self.run(&["shutdown"]);
-        let trips = guard_trips(&self.0) + &guard_trips(&self.lab());
+        let trips = trips::read(&[&self.0, &self.lab()], &self.lab());
         let _ = std::fs::remove_dir_all(&self.0);
         let _ = std::fs::remove_dir_all(self.lab());
-        fail_on_trips(&trips);
+        sealed::end(&self.lab());
+        trips::fail_on(&trips);
     }
 }
 
-/// What a test build's chats wrote down under `dir` each time a chat's loop
-/// turned for nothing (`chat-guard.log` in a runtime folder).
-fn guard_trips(dir: &std::path::Path) -> String {
-    let mut folders = vec![dir.to_path_buf()];
-    let mut trips = String::new();
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                folders.push(entry.path());
-            } else if entry.file_name() == "chat-guard.log" {
-                trips.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
-            }
-        }
-    }
-    trips
-}
-
-/// A test whose chats turned for nothing fails at its end, with the lines.
-fn fail_on_trips(trips: &str) {
-    if trips.is_empty() {
-        return;
-    }
-    if std::thread::panicking() {
-        eprintln!("a chat's loop turned for nothing in this test:\n{trips}");
-    } else {
-        panic!("a chat's loop turned for nothing in this test:\n{trips}");
-    }
+/// A program a test's Moonship starts without Moonship's own variables,
+/// and that runs it again, finds the test's runtime folder, not the
+/// person's: its Core is never reached from a test.
+#[test]
+fn a_moonship_started_without_its_variables_finds_the_tests_runtime_folder() {
+    let host = Host::new();
+    let mut command = host.command(&["settings"]);
+    let found = sealed::runtime_without_ours(&mut command);
+    assert!(sealed::is_own(&found, &host.lab()), "{}", found.display());
 }
 
 fn field<'a>(text: &'a str, key: &str) -> &'a str {
@@ -494,6 +479,15 @@ mod bridge;
 #[path = "projects/deletion.rs"]
 mod deletion;
 
+#[path = "projects/cleanup.rs"]
+mod cleanup;
+
+#[path = "projects/kept.rs"]
+mod kept;
+
+#[path = "projects/clones.rs"]
+mod clones;
+
 #[path = "projects/removed.rs"]
 mod removed;
 
@@ -536,3 +530,8 @@ mod list;
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]
 mod stand_ins;
+
+#[path = "harness/sealed.rs"]
+mod sealed;
+#[path = "harness/trips.rs"]
+mod trips;

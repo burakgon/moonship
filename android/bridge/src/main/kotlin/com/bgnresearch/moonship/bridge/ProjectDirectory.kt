@@ -168,6 +168,10 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         return call(*args.toTypedArray()) { Resumed(terminal(), enabled("open")) }
     }
 
+    /** A command of 0.29's whose answer the app reads member by member (actions, pull requests): the answer of version 1
+     * whole, or the computer's words as a [LinkException] of [Failure.Remote]. */
+    suspend fun answer(vararg args: String): JSONObject = call(*args) { this }
+
     internal suspend fun <T> call(vararg args: String, parse: JSONObject.() -> T): T {
         val request = validated { Request.projects(args) }
         val reply = send(request) as? Reply.Text ?: throw LinkException(Failure.Invalid)
