@@ -172,7 +172,12 @@ impl Talk {
         }
         self.remove(&back.gone);
         let first = super::super::show::sentence(back.message.str("text").unwrap_or_default());
-        let quoted = if first.is_empty() { "your message".to_owned() } else { format!("“{}”", first.chars().take(60).collect::<String>()) };
+        // Cut as the question cuts it: "…" where it was, no space before.
+        let quoted = match first.char_indices().nth(60) {
+            _ if first.is_empty() => "your message".to_owned(),
+            Some((cut, _)) => format!("“{}…”", first[..cut].trim_end()),
+            None => format!("“{first}”"),
+        };
         let mut text = format!("Went back to before {quoted}.");
         match &files {
             Some(files) if files.stayed.is_empty() => text.push_str(" The files were taken back too."),
