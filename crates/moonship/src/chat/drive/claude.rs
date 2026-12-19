@@ -1564,7 +1564,7 @@ impl Driver for Claude {
         self.name_model();
         self.called();
         let (session, after, folder) = (self.session.clone(), after.map(uuid_of), self.folder.clone());
-        Box::new(move || said_since(&session, after.as_deref(), &folder))
+        Box::new(move || read_since(&session, after.as_deref(), &folder).unwrap_or_else(|| vec![J::obj().with("unread", true)]))
     }
 
     fn blocked(&self) -> bool {
@@ -2112,16 +2112,22 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
 /// Claude said and did in it, as items. For a conversation that went on
 /// in a Terminal, or began there.
 pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
+    read_since(session, after, folder).unwrap_or_default()
+}
+
+/// As `said_since`; none where it cannot be read: no transcript, or one
+/// without the message `after`.
+fn read_since(session: &str, after: Option<&str>, folder: &str) -> Option<Vec<J>> {
     use std::io::BufRead;
-    let Some((path, file)) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file))) else { return Vec::new() };
+    let (path, file) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file)))?;
     let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(&path, &meta));
     let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
     let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines);
-    let Some(after) = after else { return items };
+    let Some(after) = after else { return Some(items) };
     // What follows the turn of that message: it is known already.
     let (user, turn) = (format!("u-{after}"), format!("t-{after}"));
-    let Some(at) = items.iter().position(|item| item.str("id") == Some(user.as_str())) else { return Vec::new() };
-    items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect()
+    let at = items.iter().position(|item| item.str("id") == Some(user.as_str()))?;
+    Some(items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect())
 }
 
 /// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in
