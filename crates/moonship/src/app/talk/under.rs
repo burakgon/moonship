@@ -10,8 +10,8 @@
 //! show while the pointer is over their message, as Copy did alone.
 
 use super::model::{Conversation, Item};
-use super::view::Talk;
-use crate::app::{glyphs::Style, icons::Icon};
+use super::view::{Talk, Want};
+use crate::app::{connection::Connection, glyphs::Style, icons::Icon};
 
 /// What a row of actions stands with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,5 +81,79 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
         COPY => talk.copy_item(item),
         REPLY => talk.reply(item),
         _ => super::takeback::press(talk, item, id),
+    }
+}
+
+/// What a message whose menu is open is (0.29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Of {
+    /// One the person sent.
+    Said,
+    /// What a turn came to.
+    Answer,
+    /// A note of the chat's program.
+    Note,
+}
+
+/// A message as its menu, a right click on it, offers it: what it is, its
+/// words and agent, and the actions its row has, in the row's order, by
+/// the message they act on. Each that cannot be done there is left out, as
+/// the row leaves it out.
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub of: Of,
+    /// The item the actions act on: of an answer its last words, as the
+    /// row under it.
+    pub item: String,
+    pub words: String,
+    pub agent: String,
+    pub actions: Vec<Action>,
+}
+
+impl Action {
+    /// What a menu calls it: its words, else its name.
+    pub fn title(&self) -> &str {
+        self.words.as_deref().unwrap_or(&self.tip)
+    }
+}
+
+/// The message at `item`, for its menu: none for what is no message.
+fn message(conv: &Conversation, item: &Item) -> Option<Message> {
+    let agent = conv.hello.str("agent").unwrap_or_default().to_owned();
+    let (of, item) = match item.kind.as_str() {
+        "user" => (Of::Said, item),
+        "note" => (Of::Note, item),
+        // Any words of a turn: the menu of what it came to, as its row.
+        "text" if item.inside.is_none() => {
+            let last = item.turn.as_ref().and_then(|turn| conv.items.iter().rfind(|i| i.kind == "text" && i.inside.is_none() && i.turn.as_ref() == Some(turn)));
+            (Of::Answer, last.unwrap_or(item))
+        }
+        _ => return None,
+    };
+    let words = super::feed::copied(item).to_owned();
+    let actions = match of {
+        Of::Said => actions(conv, item, Under::Said),
+        Of::Answer => actions(conv, item, Under::Answer),
+        Of::Note if words.trim().is_empty() => Vec::new(),
+        Of::Note => vec![Action { id: COPY.into(), icon: Icon::Copy, words: None, tip: "Copy".into() }],
+    };
+    Some(Message { of, item: item.id.clone(), words, agent, actions })
+}
+
+impl super::Talks {
+    /// The message `item` of the chat of `terminal`, for its menu.
+    pub fn message(&self, route: &Connection, terminal: u32, item: &str) -> Option<Message> {
+        let talks = self.talks.borrow();
+        let talk = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?;
+        message(&talk.conv, talk.conv.get(item)?)
+    }
+
+    /// Does action `id` of message `item` of the chat of `terminal`, as a
+    /// press on its row does: what it asks of the window.
+    pub fn press_on(&mut self, route: &Connection, terminal: u32, item: &str, id: &str) -> Vec<Want> {
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) else { return Vec::new() };
+        let before = talk.wants.len();
+        press(talk, item, id);
+        talk.wants.split_off(before.min(talk.wants.len()))
     }
 }

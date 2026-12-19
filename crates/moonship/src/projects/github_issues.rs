@@ -2,6 +2,8 @@
 //! requests' host makes them (`github.rs`). The account is `gh`'s own: no
 //! token is read here or shown anywhere.
 use super::github::{Github, Permit};
+// GitHub's times, read as the pull requests' host reads them.
+use super::host::seconds;
 use super::issues::{Act, BODY, COMMENTS, FIRST, Filter, Issue, Issues, Label, Listing, Note, TITLE, Viewed, pictures};
 use crate::chat::js::J;
 
@@ -51,21 +53,6 @@ impl GithubIssues {
     fn read(&self, number: u64) -> Result<J, String> {
         self.ask(VIEW, self.owner_name().with("n", number).with("c", COMMENTS))
     }
-}
-
-/// Seconds since 1970 of GitHub's time, `2026-12-17T10:00:00Z`; 0 for
-/// anything else. The `pr` part's `host::seconds` is the same; one goes at
-/// the join.
-pub(crate) fn seconds(iso: &str) -> u64 {
-    let digits = |from: usize, to: usize| iso.get(from..to).filter(|part| part.bytes().all(|b| b.is_ascii_digit())).and_then(|part| part.parse::<i64>().ok());
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (digits(0, 4), digits(5, 7), digits(8, 10), digits(11, 13), digits(14, 16), digits(17, 19)) else {
-        return 0;
-    };
-    if !(1970..10000).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
-        return 0;
-    }
-    let days = crate::tasks::schedule::days_from_civil(year, month as u8, day as u8);
-    u64::try_from(days * 86_400 + hour * 3_600 + minute * 60 + second).unwrap_or(0)
 }
 
 /// One line that a person reads, or nothing that could pass for another.
