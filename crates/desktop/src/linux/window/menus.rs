@@ -46,7 +46,7 @@ pub(super) const F11: &str = "\u{f70e}";
 const FULL_SCREEN: &str = "Enter Full Screen";
 
 /// Commands opened most often stay on the first page.
-const HEAD: &[&[&str]] = &[&["New Workspace…", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
+const HEAD: &[&[&str]] = &[&["New Workspace…", "New Temp Project", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
 
 /// The pages the first one leads to, each a group of related commands.
 const PAGES: &[(&str, &[&[&str]])] = &[
@@ -269,7 +269,9 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // Keep the terminal switcher's established key. Open a project file
         // by location, even when no browser is installed.
         ("o", COMMAND) => ("l", CS),
-        ("n", COMMAND_SHIFT) => ("n", CS),
+        // New Temp Project: Ctrl+Shift+N is New Workspace's here, and
+        // Ctrl+Shift+Alt+N New Tab…'s.
+        ("n", COMMAND_SHIFT) => ("n", CONTROL | OPTION),
         // The desktop has its own key to minimize a window.
         ("m", COMMAND) => return None,
         // The size of the text, as GNOME Terminal, Konsole and Ghostty change it.
@@ -1080,6 +1082,7 @@ pub(super) mod sample {
             "File",
             &[
                 Do("New Workspace…", 81, "n", COMMAND),
+                Do("New Temp Project", 344, "n", COMMAND | SHIFT),
                 Do("New Tab", 2, "t", COMMAND),
                 Do("Split Right", 19, "d", COMMAND),
                 Do("Split Down", 20, "d", COMMAND | SHIFT),
@@ -1241,7 +1244,7 @@ mod tests {
         assert_eq!(
             first,
             [
-                vec!["New Workspace…", "New Tab", "Split Right", "Split Down"],
+                vec!["New Workspace…", "New Temp Project", "New Tab", "Split Right", "Split Down"],
                 vec!["Search…", "Command Palette…", "Open Folder…"],
                 vec!["Edit >", "View >", "Go >", "Panes >", "Browser >"],
                 vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
@@ -1328,7 +1331,9 @@ mod tests {
         assert_eq!(accel("p", COMMAND | SHIFT), "<Control><Shift>p");
         assert_eq!(accel("p", COMMAND), "<Control><Shift>o");
         assert_eq!(accel("o", COMMAND), "<Control><Shift>l");
-        assert_eq!(accel("n", COMMAND | SHIFT), "<Control><Shift>n");
+        // New Temp Project, beside New Workspace's Ctrl+Shift+N.
+        assert_eq!(accel("n", COMMAND), "<Control><Shift>n");
+        assert_eq!(accel("n", COMMAND | SHIFT), "<Control><Alt>n");
         // The text's size and full screen, as on every Linux desktop.
         assert_eq!(accel("+", COMMAND), "<Control>plus");
         assert_eq!(accel("-", COMMAND), "<Control>minus");

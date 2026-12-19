@@ -130,6 +130,9 @@ pub enum Icon {
     SpeakerOff,
     /// A page that keeps nothing: a hat over glasses.
     Private,
+    /// A temp project's tile: a rounded frame in dashes, for what is not
+    /// saved. In a box of 22 points it is 20 across and its line one wide.
+    Dashed,
 }
 
 impl Icon {
@@ -304,6 +307,41 @@ fn round<const N: usize>(points: [Point; N], round: f64) -> Part {
 /// A rectangle with round corners.
 fn frame((x, y): Point, (width, height): Point, corner: f64) -> Part {
     round([(x, y), (x + width, y), (x + width, y + height), (x, y + height), (x, y)], corner)
+}
+
+/// A rounded frame in dashes with round ends: twelve round it, one at the
+/// middle of each side and two about each corner, so that it looks the same
+/// from every side. `inset` is where its line runs from the box's edge.
+fn dashed(inset: f64, corner: f64, pen: f64) -> Vec<Part> {
+    const DASHES: usize = 12;
+    let (near, far) = (inset, BOX - inset);
+    let mut path = vec![(BOX / 2.0, near)];
+    path.extend(arc((far - corner, near + corner), corner, -0.25, 0.0));
+    path.extend(arc((far - corner, far - corner), corner, 0.0, 0.25));
+    path.extend(arc((near + corner, far - corner), corner, 0.25, 0.5));
+    path.extend(arc((near + corner, near + corner), corner, 0.5, 0.75));
+    path.push((BOX / 2.0, near));
+    let lengths: Vec<f64> = path.windows(2).map(|ends| (ends[1].0 - ends[0].0).hypot(ends[1].1 - ends[0].1)).collect();
+    let whole: f64 = lengths.iter().sum();
+    // The point so far along the path, which comes round to its start.
+    let at = |along: f64| {
+        let mut left = along.rem_euclid(whole);
+        for (ends, &length) in path.windows(2).zip(&lengths) {
+            if left <= length && length > 0.0 {
+                let part = left / length;
+                return (ends[0].0 + (ends[1].0 - ends[0].0) * part, ends[0].1 + (ends[1].1 - ends[0].1) * part);
+            }
+            left -= length;
+        }
+        path[0]
+    };
+    let (step, on) = (whole / DASHES as f64, whole / DASHES as f64 * 0.36);
+    (0..DASHES)
+        .map(|dash| {
+            let from = dash as f64 * step - on / 2.0;
+            thick(stroke((0..=6).map(|n| at(from + on * f64::from(n) / 6.0)).collect()), pen)
+        })
+        .collect()
 }
 
 /// A gear: eight teeth round a wheel, a hole in its middle.
@@ -606,6 +644,10 @@ fn shape(icon: Icon) -> Vec<Part> {
             ring((11.0, 11.3), 2.1),
             line([(7.1, 11.0), (8.9, 11.0)]),
         ],
+        // Its line a point wide and half a point inside a tile of 20, where
+        // it is drawn in a box of 22: on whole pixels at one and at two to
+        // a point.
+        Icon::Dashed => dashed(1.5 * BOX / 22.0, 4.5 * BOX / 22.0, BOX / 22.0),
     }
 }
 
@@ -613,7 +655,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 79] = [
+    const ALL: [Icon; 80] = [
         Icon::Lock,
         Icon::LockOpen,
         Icon::Plus,
@@ -693,6 +735,7 @@ mod tests {
         Icon::Undo,
         Icon::User,
         Icon::Pin,
+        Icon::Dashed,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

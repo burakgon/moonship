@@ -869,7 +869,7 @@ impl Bar {
         let first = Rect { x: area.x + (area.width - 2 * width - gap) / 2, y: area.y + area.height / 2, width, height };
         let second = Rect { x: first.x + width + gap, ..first };
         // Where there is no project, a folder comes first.
-        if self.projects.workspaces.is_empty() {
+        if self.projects.saved().next().is_none() {
             vec![(Button::OpenFolder, first), (Button::NewWorkspace, second)]
         } else {
             vec![(Button::NewWorkspace, first), (Button::OpenFolder, second)]
@@ -1818,7 +1818,13 @@ impl Bar {
             return None;
         }
         let here = self.focus().and_then(|id| projects.workspace(self.sidebar.helpers.root(id)));
-        let ws = here.or_else(|| projects.latest()).or_else(|| projects.workspaces.first())?;
+        // With a temp project in front: the saved project its folder is
+        // in, and where it is in none, as with nothing in front.
+        let here = match here {
+            Some(temp) if temp.temp => temp.keep_in.as_ref().and_then(|id| projects.saved().find(|ws| ws.id == *id)),
+            here => here,
+        };
+        let ws = here.or_else(|| projects.latest()).or_else(|| projects.saved().next())?;
         projects.main(&ws.root)
     }
 
@@ -1851,6 +1857,7 @@ impl Bar {
         };
         let changed = self.projects.sync(route, view) || preview;
         if changed {
+            self.note_temps();
             self.number_matching_panes();
             self.list.reveal = true;
             self.lay_out(self.size, self.scale);
@@ -2278,7 +2285,7 @@ impl Bar {
         let c = &theme.chrome;
         let area = self.main_area();
         let mut p = Paint { marks, scale: self.scale };
-        let title = if self.projects.workspaces.is_empty() { "Open a project to start" } else { "Start something, or pick a workspace" };
+        let title = if self.projects.saved().next().is_none() { "Open a project to start" } else { "Start something, or pick a workspace" };
         p.text(Rect { y: first.y - p.px(44.), height: p.px(24.), ..area }, title, Style::Dialog, Align::Center, c.label);
         for (at, (button, r)) in buttons.into_iter().enumerate() {
             let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));

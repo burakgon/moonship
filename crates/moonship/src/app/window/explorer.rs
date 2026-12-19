@@ -94,6 +94,9 @@ pub(super) struct Explorer {
     /// The tab, and its file, revealed last: a tab showing another file,
     /// as a picture flipped to the next, is revealed again.
     revealed: Option<(u64, String)>,
+    /// The Terminal of a temp project whose folder was opened in the tree,
+    /// and that folder: once, so that closing it by hand holds.
+    temp_shown: Option<(u32, String)>,
     expanded: HashSet<String>,
     rows: Vec<Row>,
     offset: f64,
@@ -237,6 +240,36 @@ impl Explorer {
         }
         self.rows = rows;
         self.manage.place(&mut self.rows);
+    }
+
+    /// A temp project in a folder inside a repository: the tree is the
+    /// repository's, as for every Terminal there, and opens at that folder,
+    /// once for each time its Terminal comes in front.
+    fn show_temp_folder(&mut self, view: View, temp: Option<(u32, &str)>, panel: Rect, scale: f64) -> bool {
+        let Some((terminal, folder)) = temp else {
+            self.temp_shown = None;
+            return false;
+        };
+        let (Some(catalog), Some(source)) = (&self.catalog, &self.source) else { return false };
+        if source.terminal != terminal || self.pressed.is_some() || self.menu.is_some() || self.filter.is_some() || self.manage.busy() {
+            return false;
+        }
+        let Some(inside) = Path::new(folder).strip_prefix(&catalog.root).ok().and_then(Path::to_str).filter(|inside| !inside.is_empty()) else { return false };
+        let shown = (terminal, inside.to_owned());
+        if self.temp_shown.as_ref() == Some(&shown) {
+            return false;
+        }
+        let inside = shown.1.clone();
+        self.temp_shown = Some(shown);
+        self.reveal(&Layout::new(panel, scale, self), &inside);
+        let Some(at) = self.rows.iter().position(|row| row.folder && row.path == inside) else { return true };
+        if !self.expanded.contains(&inside) {
+            self.toggle(view, &inside, Some(true));
+        }
+        // The folder at the top, with what it holds under it.
+        self.hover = None;
+        self.offset = at as f64;
+        true
     }
 
     /// Reveal a document opened from a diff, search result or another tab
@@ -1023,6 +1056,10 @@ impl Viewer {
             if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
                 shown = true;
                 self.explorer.sync(bar, &self.connection, view);
+                let temp = bar.focus().and_then(|id| Some((id, bar.workspace_of(id).filter(|ws| ws.temp)?.folder.as_str())));
+                if self.explorer.show_temp_folder(view, temp, panel, self.glyphs.scale) {
+                    view.request_frame();
+                }
                 if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
                     if self.explorer.follow_document(file, panel, self.glyphs.scale) {
                         view.request_frame();

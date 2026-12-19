@@ -412,10 +412,13 @@ impl BrowserPage {
                 layout.spots.push((Spot::NewPrivate, Rect { x: control_x, y, width: button("New Private Page"), height: px(CONTROL) }));
                 y += px(CONTROL + 4.);
                 let open = facts.pages(id);
+                // Its key as it is now: ⌃⌘N since ⇧⌘N is New Temp Project's.
+                let key = crate::app::shortcuts::label(crate::app::menus::Command::PrivateBrowser);
+                let lead = if key.is_empty() { String::new() } else { format!("Or {key}, wherever you are. ") };
                 let said = match open {
-                    0 => "Or ⇧⌘N, wherever you are. No private page is open now.".to_owned(),
-                    1 => "Or ⇧⌘N, wherever you are. 1 private page is open now.".to_owned(),
-                    n => format!("Or ⇧⌘N, wherever you are. {n} private pages are open now; they share their sign-ins until the last closes."),
+                    0 => format!("{lead}No private page is open now."),
+                    1 => format!("{lead}1 private page is open now."),
+                    n => format!("{lead}{n} private pages are open now; they share their sign-ins until the last closes."),
                 };
                 note(layout, &mut y, said, 1, 11.);
             }

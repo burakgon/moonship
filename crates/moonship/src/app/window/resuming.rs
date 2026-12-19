@@ -19,7 +19,7 @@ impl Viewer {
     /// the project in front come first.
     pub(super) fn belongs(&self) -> Belongs {
         let Some(bar) = &self.bar else { return Belongs::default() };
-        let projects = bar.projects.workspaces.iter().map(|ws| (ws.folder.clone(), ws.project.clone())).collect();
+        let projects = bar.projects.saved().map(|ws| (ws.folder.clone(), ws.project.clone())).collect();
         let front = bar.focus().and_then(|id| bar.projects.workspace(bar.root(id)));
         let here = front.map(|front| {
             let mut folders: Vec<String> = bar.projects.workspaces.iter().filter(|ws| ws.root == front.root).map(|ws| ws.folder.clone()).collect();

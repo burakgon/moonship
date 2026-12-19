@@ -27,6 +27,13 @@ pub struct Workspace {
     /// What a new workspace of the project runs first, on the row of its
     /// own folder: since 0.19.
     pub setup: Option<Setup>,
+    /// A temp project: a shell in a folder as it is, never saved and there
+    /// while one of its Terminals is open. It is in no list of saved
+    /// projects or workspaces.
+    pub temp: bool,
+    /// Of a temp project whose folder is in a saved project: the id of
+    /// that project's own workspace, where keeping it makes a workspace.
+    pub keep_in: Option<String>,
 }
 
 /// A project's setup as its computer tells it: the command, whether a
@@ -94,7 +101,9 @@ pub fn read(body: &str) -> Option<Value> {
 }
 
 struct Directory {
+    /// The saved workspaces, then the temp projects.
     workspaces: Vec<Workspace>,
+    temps: bool,
     named_workspaces: bool,
     tasks: bool,
     agents: Vec<String>,
@@ -204,6 +213,10 @@ fn distinguish_projects(workspaces: &mut [Workspace]) {
     }
 }
 
+/// More temp projects than a computer holds open (64): what a list says
+/// beyond these is not read.
+const MAX_TEMPS: usize = 256;
+
 fn decode(body: &str) -> Option<Directory> {
     let root = read(body)?;
     let mut ids = HashSet::new();
@@ -214,16 +227,16 @@ fn decode(body: &str) -> Option<Directory> {
     }
     let mut marks = HashMap::new();
     let mut missing = HashSet::new();
-    let mut workspaces = list
-        .iter()
-        .map(|v| {
+    let mut row = |v: &Value, temp: bool| {
             // Since 0.29: a folder that is not there any more.
-            if v.get("missing").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true")
+            if !temp
+                && v.get("missing").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true")
                 && let Some(root) = text(v, "root")
             {
                 missing.insert(root);
             }
-            if let Some(root) = text(v, "root")
+            if !temp
+                && let Some(root) = text(v, "root")
                 && (v.get("color").is_some() || v.get("mark").is_some())
             {
                 let hue = text(v, "color").and_then(|color| crate::projects::settings::COLORS.iter().position(|known| *known == color));
@@ -260,11 +273,19 @@ fn decode(body: &str) -> Option<Directory> {
                 branch,
                 git,
                 own: true,
-                deletable: v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
-                setup: v.get("setup").and_then(|setup| Setup::read(body, setup)),
+                deletable: !temp && v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+                setup: v.get("setup").filter(|_| !temp).and_then(|setup| Setup::read(body, setup)),
+                temp,
+                keep_in: text(v, "keepIn").filter(|id| temp && !id.is_empty()),
             })
-        })
-        .collect::<Option<Vec<_>>>()?;
+        };
+    let mut workspaces = list.iter().map(|v| row(v, false)).collect::<Option<Vec<_>>>()?;
+    // Since 0.31: the temp projects, beside the saved list and never in
+    // it. One that cannot be read is left out; the saved list stands.
+    let mut temps: Vec<Workspace> = array(&root, "temps").unwrap_or_default().iter().take(MAX_TEMPS).filter_map(|v| row(v, true)).collect();
+    for temp in &mut temps {
+        temp.keep_in.take_if(|id| !workspaces.iter().any(|ws| ws.id == *id));
+    }
     // The Core lists what shares a folder after the folder's own.
     let mut folders = HashSet::new();
     let own: Vec<_> = workspaces.iter().map(|ws| folders.insert(ws.folder.as_str())).collect();
@@ -272,6 +293,7 @@ fn decode(body: &str) -> Option<Directory> {
         ws.own = own;
     }
     distinguish_projects(&mut workspaces);
+    workspaces.extend(temps);
     let names = |key: &str| {
         let name = |v: &Value| {
             let name = v.as_str()?;
@@ -283,6 +305,8 @@ fn decode(body: &str) -> Option<Directory> {
     let says = |key: &str| root.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
     Some(Directory {
         workspaces,
+        // Since 0.31: the computer opens temp projects.
+        temps: says("tempProjects"),
         named_workspaces: says("sharedWorkspaces"),
         tasks: says("workspaceTasks"),
         // Before 0.17 a computer did not tell which of them take a task.
@@ -319,7 +343,7 @@ pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
     let body = request(computer, &["add", path])?;
     let listed = decode(&body).map(|listing| listing.workspaces).unwrap_or_default();
     // Those that share a folder come after the one it belongs to.
-    let owner = listed.into_iter().rev().filter(|ws| std::path::Path::new(path).starts_with(&ws.folder));
+    let owner = listed.into_iter().rev().filter(|ws| !ws.temp && std::path::Path::new(path).starts_with(&ws.folder));
     owner.max_by_key(|ws| ws.folder.len()).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
 }
 
@@ -413,6 +437,8 @@ pub struct Projects {
     /// The computer shows its workspaces' pull requests, and has an agent
     /// write a commit message or a pull request: since 0.29.
     pub pulls: bool,
+    /// The computer opens temp projects, and lists them: since 0.31.
+    pub temps: bool,
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
     own: HashMap<u32, Own>,
@@ -485,6 +511,8 @@ impl Projects {
                     deletable: false,
                     terminals: vec![],
                     setup: None,
+                    temp: false,
+                    keep_in: None,
                 });
                 rows.len() - 1
             });
@@ -501,18 +529,25 @@ impl Projects {
     /// The workspace that stands for a project: its own folder, or else the
     /// first checkout Moonship knows of it.
     pub fn main(&self, root: &str) -> Option<&Workspace> {
-        self.workspaces.iter().filter(|ws| ws.root == root).min_by_key(|ws| !ws.main())
+        self.saved().filter(|ws| ws.root == root).min_by_key(|ws| !ws.main())
     }
 
-    /// Each project once, in the order of the list.
+    /// The saved workspaces: what a person chooses a project or a workspace
+    /// from holds these, and never a temp project.
+    pub fn saved(&self) -> impl Iterator<Item = &Workspace> {
+        self.workspaces.iter().filter(|ws| !ws.temp)
+    }
+
+    /// Each project once, in the order of the list. A temp project is none.
     pub fn mains(&self) -> impl Iterator<Item = &Workspace> {
         let mut seen = HashSet::new();
-        self.workspaces.iter().filter(move |ws| seen.insert(&ws.root)).filter_map(|ws| self.main(&ws.root))
+        self.saved().filter(move |ws| seen.insert(&ws.root)).filter_map(|ws| self.main(&ws.root))
     }
 
-    /// Where the user worked last, of the Terminals still open.
+    /// Where the user worked last, of the Terminals still open in what is
+    /// saved.
     pub fn latest(&self) -> Option<&Workspace> {
-        let listed = self.last_used.iter().filter(|(id, _)| self.by_terminal.contains_key(id));
+        let listed = self.last_used.iter().filter(|(id, _)| self.workspace(**id).is_some_and(|ws| !ws.temp));
         let (&id, _) = listed.max_by_key(|&(id, &used)| (used, *id))?;
         self.workspace(id)
     }
@@ -713,6 +748,7 @@ impl Projects {
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
                         self.pulls = rows.pulls;
+                        self.temps = rows.temps;
                         self.told_starts(rows.last_start);
                         self.actions = rows.actions;
                         self.agent_models = rows.agent_models;
@@ -774,6 +810,8 @@ mod tests {
             deletable: false,
             terminals: terminals.to_vec(),
             setup: None,
+            temp: false,
+            keep_in: None,
         };
         workspaces.iter().map(row).collect()
     }
@@ -928,6 +966,49 @@ mod tests {
         // Closed, it is forgotten.
         projects.showing(|id| id != 4);
         assert_eq!(projects.most_recent(&[3, 4]), Some(3));
+    }
+
+    #[test]
+    fn temp_projects_are_listed_beside_the_saved_ones_and_no_chooser_of_saved_projects_has_one() {
+        let saved = r#"{"id":"a","project":"orbit","root":"/code/orbit","name":"orbit","folder":"/code/orbit","git":true,"branch":"main","terminals":[1]}"#;
+        // A computer of before says nothing of them: its list is as it was.
+        let before = decode(&format!(r#"{{"version":1,"workspaces":[{saved}],"agents":[]}}"#)).unwrap();
+        assert!(!before.temps);
+        assert_eq!(before.workspaces.len(), 1);
+        assert!(!before.workspaces[0].temp && before.workspaces[0].keep_in.is_none());
+        // One in a saved project's folder, one elsewhere; then one with a
+        // saved row's id, one with a saved row's Terminal, and one that
+        // names a project to be kept in that is not listed.
+        let temp = |id: &str, name: &str, root: &str, folder: &str, terminal: u32, more: &str| {
+            format!(r#"{{"id":"{id}","project":"{name}","root":"{root}","name":"{name}","folder":"{folder}","git":false,"branch":"","stage":"","terminals":[{terminal}],"issue":"","temp":true{more}}}"#)
+        };
+        let temps = [
+            temp("t1", "api", "/code/orbit", "/code/orbit/crates/api", 2, r#","keepIn":"a""#),
+            temp("t2", "Downloads", "/home/Downloads", "/home/Downloads", 3, ""),
+            temp("a", "twice", "/x", "/x", 4, ""),
+            temp("t3", "taken", "/y", "/y", 1, ""),
+            temp("t4", "odd", "/z", "/z", 5, r#","keepIn":"gone""#),
+        ];
+        let body = format!(r#"{{"version":1,"workspaces":[{saved}],"agents":[],"pullRequests":true,"tempProjects":true,"temps":[{}]}}"#, temps.join(","));
+        let listing = decode(&body).unwrap();
+        assert!(listing.temps);
+        let rows: Vec<_> = listing.workspaces.iter().map(|ws| (ws.id.as_str(), ws.temp, ws.keep_in.as_deref())).collect();
+        // What cannot be read of them is left out, and the saved list stands.
+        assert_eq!(rows, [("a", false, None), ("t1", true, Some("a")), ("t2", true, None), ("t4", true, None)]);
+        assert_eq!((listing.workspaces[1].project.as_str(), listing.workspaces[1].folder.as_str()), ("api", "/code/orbit/crates/api"));
+        let mut projects = Projects { workspaces: listing.workspaces, ..Projects::default() };
+        projects.index();
+        // No temp project is a project to choose, by its folder either.
+        assert_eq!(projects.mains().map(|ws| ws.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(projects.saved().map(|ws| ws.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert!(projects.main("/home/Downloads").is_none());
+        assert_eq!(projects.main("/code/orbit").map(|ws| ws.id.as_str()), Some("a"));
+        // Its Terminals still find it, and where the person worked last is
+        // asked of what is saved.
+        assert_eq!(projects.workspace(2).map(|ws| ws.id.as_str()), Some("t1"));
+        projects.remember(1);
+        projects.remember(2);
+        assert_eq!(projects.latest().map(|ws| ws.id.as_str()), Some("a"));
     }
 
     #[test]
