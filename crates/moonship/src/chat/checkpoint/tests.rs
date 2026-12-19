@@ -432,6 +432,7 @@ fn no_filter_of_the_repository_runs_and_files_go_back_byte_for_byte() {
     repo.restore("c25", &then.tree, "back to i1").unwrap();
     assert_eq!(std::fs::read(lab.dir.join("notes.txt")).unwrap(), b"lower case\r\nand more\n");
     let side = lab.dir.with_extension("side");
+    let _ = std::fs::remove_dir_all(&side);
     let head = lab.git(&["rev-parse", "HEAD"]);
     repo.branch_at("c25", &side, "moonship/side", &head, &then.tree).unwrap();
     assert_eq!(std::fs::read(side.join("notes.txt")).unwrap(), b"lower case\r\nand more\n");

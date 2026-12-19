@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::chat::talk::{Back, Files, Mark};
-use crate::chat::turns::{Done, Turns};
+use crate::chat::turns::{Check, Done, Turns};
 use std::collections::VecDeque;
 
 /// Answers kept by their keys: the same request again gets the same.
@@ -136,13 +136,14 @@ impl Host {
     }
 
     /// `{"do":"rewind","id":MESSAGE,"files":true}`: back to before the
-    /// message, and the files back to the checkpoint of its turn as well.
+    /// message, and the files back to the checkpoint of its turn as well,
+    /// unless another agent works in the folder now.
     fn rewind(&mut self, fd: RawFd, key: &str, value: &J) -> Result<Option<J>, String> {
         let id = value.str("id").unwrap_or_default();
         let back = self.talk.back_to(id, self.driver.as_ref())?;
         if value.flag("files") {
             let to = back.before.clone().ok_or("This turn has no checkpoint of its files.")?;
-            let check = None;
+            let check = self.no_other_agent();
             let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
             turns.restore(key, &to, &format!("files as they were before going back to {id}"), check);
             self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, to) });
@@ -163,11 +164,24 @@ impl Host {
             return self.talk.undo_back(self.driver.as_mut(), None).map(|()| Some(J::obj()));
         };
         let to = record.str("to").ok_or("The files of this going back cannot be undone: go back from the message again instead.")?;
-        let check = None;
+        let check = self.no_other_agent();
         let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
         turns.undo(key, back, to, "files as they were before an undo", check);
         self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Undo });
         Ok(None)
+    }
+
+    /// What holds before files are written: that no agent but this
+    /// conversation's works in its folder now, in a Terminal of this
+    /// computer's Moonship, whether it is a chat or an agent typed into a
+    /// shell. Asked of the Core on the checkpoints' thread.
+    fn no_other_agent(&self) -> Option<Check> {
+        let folder = self.talk.head.str("folder").filter(|f| f.starts_with('/'))?.to_owned();
+        let own = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok());
+        Some(Check(Box::new(move || match others_working(&folder, own).first() {
+            None => Ok(()),
+            Some(who) => Err(format!("{who} works in this folder now: the files can be taken back once it stops.")),
+        })))
     }
 
     /// The answer line of request `key`, kept for the same request again.
@@ -271,4 +285,69 @@ impl Host {
             self.flush(fd);
         }
     }
+}
+
+/// The agents at work in `folder`, or in a folder in it or around it, in
+/// Terminals of this computer's Moonship other than `own`, as the Sidebar
+/// names them: none where its Core is not running or does not answer
+/// within two seconds.
+fn others_working(folder: &str, own: Option<u32>) -> Vec<String> {
+    use crate::wire::{Reply, Request};
+    let Ok(Some(mut stream)) = crate::cli::local_connection(false) else { return Vec::new() };
+    let until = Instant::now() + Duration::from_secs(2);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    if crate::wire::send(&mut stream, &Request::Sidebar.encode()).is_err() {
+        return Vec::new();
+    }
+    let mut all: Option<Vec<u32>> = None;
+    let mut facts: HashMap<u32, crate::wire::Facts> = HashMap::new();
+    while Instant::now() < until {
+        let Ok(frame) = crate::wire::receive(&mut stream, crate::wire::MAX_FRAME) else { break };
+        match Reply::decode(&frame) {
+            Some(Reply::Sidebar(sidebar)) => {
+                let mut roots = Vec::new();
+                for row in &sidebar.rows {
+                    row.terminals(&mut roots);
+                }
+                all = Some(sidebar.helpers.in_order(roots));
+            }
+            Some(Reply::Facts(told)) => {
+                facts.insert(told.id, told);
+            }
+            _ => {}
+        }
+        if all.as_ref().is_some_and(|all| all.iter().all(|id| facts.contains_key(id))) {
+            break;
+        }
+    }
+    // The folder as given and as the disk names it (`/tmp` is
+    // `/private/tmp` on a Mac): the Core tells the latter.
+    let real = std::fs::canonicalize(folder).ok().and_then(|p| p.to_str().map(str::to_owned));
+    let heres: Vec<&str> = [Some(folder), real.as_deref()].into_iter().flatten().map(|f| f.trim_end_matches('/')).filter(|f| !f.is_empty()).collect();
+    let within = |a: &str| {
+        let a = a.trim_end_matches('/');
+        !a.is_empty() && heres.iter().any(|here| a == *here || a.starts_with(&format!("{here}/")) || here.starts_with(&format!("{a}/")))
+    };
+    let mut ids: Vec<&u32> = facts.keys().collect();
+    ids.sort();
+    ids.into_iter()
+        .filter_map(|id| facts.get(id))
+        .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked") && within(&f.folder))
+        .map(|f| {
+            let agent = match f.app.as_str() {
+                "claude" => "Claude Code",
+                "codex" => "Codex",
+                "opencode" => "OpenCode",
+                "pi" => "Pi",
+                "antigravity" => "Antigravity",
+                _ => "Another agent",
+            }
+            .to_owned();
+            let label = [&f.name, &f.title].into_iter().find(|t| !t.trim().is_empty()).map(|t| t.trim().chars().take(40).collect::<String>());
+            match label {
+                Some(label) if label != agent => format!("{agent} in “{label}”"),
+                _ => format!("{agent} in Terminal {}", f.id),
+            }
+        })
+        .collect()
 }
