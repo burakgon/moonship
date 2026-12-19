@@ -6,6 +6,8 @@ mod checkout;
 mod creation;
 mod deletion;
 pub(crate) mod finding;
+pub(crate) mod pattern;
+mod replacing;
 mod github;
 pub(crate) mod issues;
 mod github_issues;
@@ -480,6 +482,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["find", id, query @ ..] = args {
         return finding::find(stream, id, query);
     }
+    if !remote && let ["replace", id, rest @ ..] = args {
+        return replacing::replace(stream, id, rest);
+    }
+    if !remote && let ["replace-undo", id, token] = args {
+        return replacing::undo(stream, id, token);
+    }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
     }
@@ -708,6 +716,8 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
+        // Replace writes up to some hundred files there (0.31).
+        (true, ["replace" | "replace-undo", ..]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
