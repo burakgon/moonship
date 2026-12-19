@@ -127,6 +127,63 @@ pub fn told(pid: Option<u32>) -> Who {
     answered(crate::cli::exchange(&mut core, &Request::Who { pid }).ok())
 }
 
+/// What this computer's Core tells of process `pid` (`told`), and who it
+/// is then: the Core's answer, or, from a Core of 0.28 alone, the judgement
+/// of 0.28 (`judgement_of_0_28`). A chat's program asks so, where a
+/// person's own window must never be locked out of an answer.
+pub fn told_and_judged(pid: Option<u32>) -> (Who, Who) {
+    let told = told(pid);
+    (told, or_judged(told, || judgement_of_0_28(pid)))
+}
+
+/// `told`, unless it is a Core of 0.28's answer: then what `judge` says.
+/// With any other answer `judge` is never asked.
+fn or_judged(told: Who, judge: impl FnOnce() -> Who) -> Who {
+    if told == Who::Older { judge() } else { told }
+}
+
+/// The judgement of Moonship 0.28 kept for Cores of 0.28, which answer
+/// Who as a request they do not know (`Who::Older`), and asked for those
+/// alone (`or_judged`): it goes when those are no longer met. Who process
+/// `pid` is by its processes, as the chat of 0.28 judged a client: a
+/// program where this computer's Keeper is among its parents (a
+/// Terminal's process, or one the Core started), where it runs any program
+/// but Moonship's own, or where its session or its terminal is one a
+/// Terminal's program began; a person otherwise, as Moonship's own program
+/// outside every Terminal is (the window, a command from a shell outside,
+/// the Bridge for a phone or another computer). One it cannot place (no
+/// pid, a process gone, a parent it cannot read) stays `Who::Older`. A
+/// program that leaves its session on purpose passes, as in 0.28.
+fn judgement_of_0_28(pid: Option<u32>) -> Who {
+    use crate::sys;
+    let runtime = crate::runtime::Runtime::locate();
+    let keeper = std::fs::read_to_string(runtime.keeper_pid_file()).ok().and_then(|text| text.trim().parse::<Pid>().ok());
+    let (Some(keeper), Some(pid)) = (keeper.filter(|keeper| *keeper > 1), pid.and_then(|pid| Pid::try_from(pid).ok()).filter(|pid| *pid > 1)) else {
+        return Who::Older;
+    };
+    let mut at = pid;
+    for _ in 0..64 {
+        if at == keeper {
+            return Who::Program(None);
+        }
+        match sys::process(at) {
+            Some(process) if process.parent <= 1 => {
+                if !crate::chat::moonship_peer(Some(pid as u32)) {
+                    return Who::Program(None);
+                }
+                let terminals = sys::children(keeper);
+                let tty = sys::process(pid).and_then(|process| process.tty);
+                let begun = sys::session(pid).is_some_and(|session| terminals.contains(&session))
+                    || tty.is_some_and(|tty| terminals.iter().any(|&terminal| sys::process(terminal).and_then(|process| process.tty) == Some(tty)));
+                return if begun { Who::Program(None) } else { Who::Person };
+            }
+            Some(process) if process.parent != at => at = process.parent,
+            _ => return Who::Older,
+        }
+    }
+    Who::Older
+}
+
 /// What the Core's answer to `Request::Who` tells; none where it did not
 /// answer.
 fn answered(reply: Option<crate::wire::Reply>) -> Who {
@@ -608,6 +665,15 @@ mod tests {
         assert_eq!(answered(Some(Reply::Failed { reason: "anything else".into() })), Who::Unseen);
         assert_eq!(answered(Some(Reply::Text { text: "terminal 4".into() })), Who::Program(Some(4)));
         assert_eq!(answered(None), Who::Silent);
+        // The judgement of 0.28 is asked of a Core of 0.28's answer alone:
+        // with any other the Core's answer stands, and it is never asked.
+        for told in [Who::Person, Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen, Who::Silent] {
+            assert_eq!(or_judged(told, || unreachable!("asked of {told:?}")), told);
+        }
+        assert_eq!(or_judged(Who::Older, || Who::Person), Who::Person);
+        assert_eq!(or_judged(Who::Older, || Who::Older), Who::Older);
+        // One it cannot place stays a Core of 0.28's.
+        assert_eq!(judgement_of_0_28(None), Who::Older);
         // Every request the table can name is held by the Bridge to be read:
         // each kind `read` takes, as it goes on the wire.
         let kinds = [

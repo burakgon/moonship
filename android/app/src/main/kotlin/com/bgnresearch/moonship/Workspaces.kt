@@ -47,11 +47,32 @@ import kotlinx.coroutines.launch
 /** What a row says of its agents, in the desktop's order: the one that asks
  * most speaks for the workspace. */
 internal enum class Signal(val label: Int) {
-    None(0), Done(R.string.space_done), Working(R.string.space_working),
+    None(0),
+    /** Its conversation waits for its plan, which goes on by itself or could once the person sets it to (0.29). */
+    Plan(R.string.space_plan),
+    Done(R.string.space_done), Working(R.string.space_working),
+    /** Its conversation waits for its plan, and nothing goes on without the person (0.29). */
+    PlanNeedsYou(R.string.space_plan_needs),
     Waiting(R.string.space_waiting), Failed(R.string.space_failed),
 }
 
-internal val Session.signal: Signal get() = signal(facts, latestTurn, id in host.sidebar.unseen, ended)
+/** What its computer told of its conversation waiting for its plan (0.29): only while its program runs with the Status
+ * `error`, which a computer or a phone of before shows as the failure. */
+internal val Session.plan: PlanStop?
+    get() = host.sidebar.list?.plans?.get(id)?.takeIf { facts.status == "error" && facts.exitStatus == null && !ended }
+
+/** What the list, the tabs and a pane's title show of its facts: a Status of `error` waits as it was before for the Sidebar
+ * answer that may name its plan's stop ([StatusHold]). */
+internal val Session.shownFacts: Facts get() = host.hold.shown(facts, android.os.SystemClock.elapsedRealtime())
+
+internal val Session.signal: Signal
+    get() {
+        val told = facts
+        val shown = host.hold.shown(told, android.os.SystemClock.elapsedRealtime())
+        // While it waits, no failure of its turn is told either.
+        val turn = latestTurn?.takeUnless { shown !== told && it.state == Turn.State.Failed }
+        return signal(shown, turn, id in host.sidebar.unseen, ended, plan, System.currentTimeMillis() / 1000)
+    }
 
 /** A wait status as a shell says it: the exit code, or 128 and the signal. */
 internal val Facts.exitCode: Int?
@@ -93,11 +114,19 @@ internal fun hues(all: List<WorkspaceInfo>): Map<String, Int> {
     val taken = mutableListOf<Int>()
     val roots = linkedMapOf<String, String>()
     for (row in all) roots.getOrPut(row.root) { row.project }
-    return roots.mapValues { (_, project) ->
+    val chosen = all.mapNotNull { row -> row.color?.let { row.root to it } }.toMap()
+    // As the window: each project's own by its name, the next free where two would look the same; the colour a project chose
+    // (0.29) in its place.
+    return roots.mapValues { (root, project) ->
         val first = ((fnv(project) shr 8) % 8u).toInt()
-        (0 until 8).map { (first + it) % 8 }.minBy { hue -> taken.count { it == hue } }.also(taken::add)
+        val own = (0 until 8).map { (first + it) % 8 }.minBy { hue -> taken.count { it == hue } }.also(taken::add)
+        chosen[root] ?: own
     }
 }
+
+/** The mark a project chose for its tile (0.29), "" where it goes by its name's letters. */
+internal fun marks(all: List<WorkspaceInfo>): Map<String, String> =
+    all.filter { it.mark.isNotEmpty() }.associate { it.root to it.mark }
 
 internal fun fnv(text: String): UInt = text.encodeToByteArray().fold(2166136261u) { hash, byte ->
     (hash xor byte.toUByte().toUInt()) * 16777619u
@@ -123,7 +152,7 @@ internal fun letters(name: String): String {
 }
 
 @Composable
-internal fun Tile(project: String, hue: Int, size: Dp = 38.dp) {
+internal fun Tile(project: String, hue: Int, size: Dp = 38.dp, mark: String = "") {
     val (dark, light, base) = hueColors[hue % hueColors.size]
     val text = Color(if (ink.dark) dark else light)
     val fill = Color(base).copy(alpha = if (ink.dark) 0x2b / 255f else 0x22 / 255f)
@@ -131,7 +160,7 @@ internal fun Tile(project: String, hue: Int, size: Dp = 38.dp) {
     val small = (size.value * 0.4f / LocalDensity.current.fontScale).sp
     Box(Modifier.size(size).background(fill, RoundedCornerShape(size * 0.29f)).clearAndSetSemantics {},
         contentAlignment = Alignment.Center) {
-        Text(letters(project), color = text, maxLines = 1, fontSize = small, lineHeight = small,
+        Text(mark.ifEmpty { letters(project) }, color = text, maxLines = 1, fontSize = small, lineHeight = small,
             fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp)
     }
 }
@@ -145,6 +174,8 @@ internal fun SignalMark(signal: Signal, size: Dp = 20.dp, quiet: Boolean = false
     val description = if (signal == Signal.None) null else t(signal.label)
     val mark = Modifier.semantics { if (description != null) contentDescription = description }
     when (signal) {
+        // A plan's stop is no failure: the clock, in the warning's ink, as the window marks it.
+        Signal.Plan, Signal.PlanNeedsYou -> Glyph(G.Clock3, mark, ink.warning, size)
         Signal.Failed -> Sign(S.Failed, mark, ink.danger, size)
         Signal.Working -> WorkSign(mark, size)
         Signal.Waiting -> AskSign(mark, size)
@@ -192,14 +223,26 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
     Column(Modifier.fillMaxSize().testTag("home")) {
         if (!compact) {
             // No large title: the rows have the height. The page's name and its buttons share one line.
-            Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(t(R.string.workspaces), Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                ListFilter(fleet)
-                Bell(fleet)
-                Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
-                    Round(S.Devices, t(R.string.computers), Modifier.testTag("computers")) { fleet.open(Panel.Computers) }
-                    Round(S.Gear, t(R.string.settings), Modifier.testTag("settings")) { fleet.open(Panel.Settings) }
+            // Issues and Scheduled Tasks beside Computers and Settings, in the window's order, where a computer of 0.29 is
+            // connected; where the line is narrow then, the page's name gives way to them and stays its heading for TalkBack.
+            val pages = fleet.saved.any { it.board.able }
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val title = t(R.string.workspaces)
+                val roomy = !pages || maxWidth >= 400.dp
+                Row(Modifier.fillMaxWidth().height(52.dp).padding(start = if (roomy) 20.dp else 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (roomy) Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else Spacer(Modifier.weight(1f).semantics { heading(); contentDescription = title })
+                    ListFilter(fleet)
+                    Bell(fleet)
+                    Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
+                        Round(S.Devices, t(R.string.computers), Modifier.testTag("computers")) { fleet.open(Panel.Computers) }
+                        if (pages) {
+                            Round(S.Issue, t(R.string.issues_title), Modifier.testTag("issues")) { fleet.open(IssuesPage(fleet)) }
+                            Round(S.Clock, t(R.string.tasks_title), Modifier.testTag("tasks")) { fleet.open(TasksPage(fleet)) }
+                        }
+                        Round(S.Gear, t(R.string.settings), Modifier.testTag("settings")) { fleet.open(Panel.Settings) }
+                    }
                 }
             }
         } else {
@@ -211,6 +254,10 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
         if (compact) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ColumnAction(S.Devices, t(R.string.computers), Modifier.weight(1f).testTag("computers")) { fleet.open(Panel.Computers) }
             ListFilter(fleet)
+            if (fleet.saved.any { it.board.able }) {
+                Round(S.Issue, t(R.string.issues_title), Modifier.testTag("issues"), tint = ink.muted) { fleet.open(IssuesPage(fleet)) }
+                Round(S.Clock, t(R.string.tasks_title), Modifier.testTag("tasks"), tint = ink.muted) { fleet.open(TasksPage(fleet)) }
+            }
             Bell(fleet)
             Round(S.Gear, t(R.string.settings), Modifier.testTag("settings"), tint = ink.muted) { fleet.open(Panel.Settings) }
         } else Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
@@ -360,12 +407,13 @@ private fun Computer.listed(tabs: Map<Int, Tab>, folded: Set<String>, query: Str
  * phone's words. */
 private fun Session.tab(say: (String) -> String): Tab {
     val turn = latestTurn
+    val facts = shownFacts
     val text = turn?.let { it.question.takeIf { _ -> it.waiting }.orEmpty().ifBlank { it.answer.ifBlank { it.question } } }
         .orEmpty().ifBlank { facts.message }
     val line = text.summaryLine()
     // A chat asks in the engine's own words.
     val said = visibleText(if (id in host.sidebar.chats) say(line) else line)
-    return Tab(facts, signal, visibleText(tabTitle), said, facts.exitStatus != null || ended, id in host.sidebar.unseen)
+    return Tab(facts, signal, visibleText(tabTitle), said, facts.exitStatus != null || ended, id in host.sidebar.unseen, plan)
 }
 
 /** The engine's fixed words as this phone says them. */
@@ -419,7 +467,11 @@ private fun spoken(since: Long?, clock: Long): String? {
 }
 
 @Composable
-private fun Said.words() = if (word != 0) t(word) else text
+private fun Said.words(clock: Long) = when {
+    plan != null -> planWords(plan, clock)
+    word != 0 -> t(word)
+    else -> text
+}
 
 /** A row read as one: its name, its agent, how it goes, what it says, since when. */
 @Composable
@@ -554,7 +606,7 @@ private fun RowScope.Words(name: String, shared: Int, apart: Boolean, signal: Si
 
 @Composable
 private fun lineInk(signal: Signal) = when (signal) {
-    Signal.Waiting -> ink.warning
+    Signal.Waiting, Signal.PlanNeedsYou -> ink.warning
     Signal.Failed -> ink.danger
     Signal.None -> ink.quiet
     else -> ink.muted
@@ -603,6 +655,7 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
         if (entry.own || !host.profile.isBridge) addAll(rowOffers(fleet, host, ws) { renaming = true })
         else if (host.projects.available && ws.id.isNotEmpty()) add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, ws) })
         if (folds) add(Offer(if (sum != null) R.string.list_show_project else R.string.list_fold_project, "row-fold", run = fold))
+        if (host.board.able && ws.git) add(Offer(R.string.issues_title, "row-issues", G.CircleDot) { fleet.open(IssuesPage(fleet, host, ws.root)) })
     }
     val labels = offers.map { t(it.text) }
     // The arrow is an action of the heading.
@@ -638,7 +691,7 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
                 }
                 .padding(start = 12.dp, end = if (folds) 0.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { Tile(ws.project, entry.hue, size.tile) }
+                Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { Tile(ws.project, entry.hue, size.tile, ws.mark) }
                 Spacer(Modifier.width(12.dp))
                 Beside(Modifier.weight(1f)) {
                     Text(visibleText(row.name), fontSize = size.title.sp, lineHeight = (size.title + 5).sp, fontWeight = FontWeight.SemiBold,
@@ -732,7 +785,7 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
     val one = entry.one
     val says = entry.says
     val signal = if (entry.spreads) Signal.None else entry.signal
-    val line = if (says) entry.line.words() else ""
+    val line = if (says) entry.line.words(clock) else ""
     val since = entry.since.takeIf { says }
     val allow = localNetwork()
     var renaming by remember { mutableStateOf(false) }
@@ -748,7 +801,7 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
             when {
                 term.isNotEmpty() && hit != null -> { fleet.show(host, hit.id); doc?.select() }
                 // An agent that waits: straight to its question.
-                entry.speaker != null && entry.signal == Signal.Waiting -> fleet.show(host, entry.speaker)
+                entry.speaker != null && (entry.signal == Signal.Waiting || entry.signal == Signal.PlanNeedsYou) -> fleet.show(host, entry.speaker)
                 else -> host.projects.activate(fleet, ws)
             }
             fleet.search = ""
@@ -771,7 +824,7 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
     val live = host.interactive
     val allow = localNetwork()
     var renaming by remember { mutableStateOf<Target?>(null) }
-    val line = agent.line.words()
+    val line = agent.line.words(clock)
     val two = agent.says
     Line(size, row.depth, if (two) size.two else size.one, lit, live, "agent-row-${agent.terminal}",
         told(agent.name, agent.made, agent.signal, line, agent.since, clock),
@@ -796,7 +849,7 @@ private fun HelperLine(fleet: Fleet, host: Computer, row: HelperRow, size: ListS
     val allow = localNetwork()
     var renaming by remember { mutableStateOf<Target?>(null) }
     val rests = helper.signal == Signal.None
-    val line = helper.line.words()
+    val line = helper.line.words(System.currentTimeMillis())
     Line(size, row.depth, size.helper, lit, live, "helper-${helper.terminal}",
         told(helper.name, helper.made, helper.signal, line, null, 0), listTabOffers(fleet, host, helper.terminal) { renaming = it },
         press = {

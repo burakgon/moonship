@@ -41,6 +41,18 @@ class ProjectDirectoryTest {
         Unit
     }
 
+    /** 0.29: the colour and the mark a project chose stand on each of its rows; one this phone does not know is left unread. */
+    @Test fun aProjectsChosenColourAndMarkAreReadAndOneUnknownLeavesItsOwn() = runBlocking {
+        val chosen = listing
+            .replace("\"stage\":\"doing\"", "\"color\":\"teal\",\"mark\":\"🚀\"")
+            .replace("\"stage\":\"review\"", "\"color\":\"mauve\",\"mark\":\"ABC\"")
+            .replace("\"stage\":\"todo\"", "\"color\":7,\"mark\":\"Or\"")
+        val rows = ProjectDirectory { Reply.Text(chosen) }.list()!!.workspaces
+        assertEquals(listOf(3, null, null), rows.map { it.color })
+        assertEquals(listOf("🚀", "", "Or"), rows.map { it.mark })
+        assertEquals(listOf("one", "two", "three"), rows.map { it.id })
+    }
+
     @Test fun anOldComputerCanSendRetiredValuesWithoutHidingAnyWorkspace() = runBlocking {
         val client = ProjectDirectory { Reply.Text(listing.replace("review", "archived").replace("team/isik#42", "old")) }
         assertEquals(listOf("one", "two", "three"), client.list()!!.workspaces.map { it.id })

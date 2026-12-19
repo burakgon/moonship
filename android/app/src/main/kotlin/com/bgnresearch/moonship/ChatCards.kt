@@ -385,9 +385,9 @@ internal fun Blocked(room: ChatRoom) {
             Line(t(R.string.chat_signin, name), t(R.string.chat_signin_action), "chat-signin") { room.showTerminal() }
         // The agent's own note says it, with its action, where there is one.
         // On 0.29 the line over the field says it (GoingOn), with what can be done.
-        limit != null && limit > System.currentTimeMillis() && "go-on" !in chat.can && "fork" !in chat.can &&
+        limit != null && limit > System.currentTimeMillis() && chat.planStop == null && "go-on" !in chat.can && "fork" !in chat.can &&
             room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "continue-at-reset" } -> {
-            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(limit))
+            val time = timeOfDay(limit)
             Line(t(R.string.chat_limit, said(chat.limitName ?: ""), time), null, "chat-limit") {}
         }
     }

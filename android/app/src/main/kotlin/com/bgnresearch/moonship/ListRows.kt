@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import androidx.annotation.StringRes
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
@@ -14,10 +15,12 @@ import com.bgnresearch.moonship.bridge.waiting
  * agent with the Helpers it has at work. Nothing here reads a clock or a word of the phone's: the page and the table of
  * cases (`docs/cases/list.txt`, `ListCasesTest`) draw the same rows. */
 
-/** What a Terminal's agent is doing, by how much it asks of the person. */
-internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean = false): Signal {
+/** What a Terminal's agent is doing, by how much it asks of the person. A conversation its plan stopped ([plan], 0.29) is
+ * no failure: it waits for its plan, and needs the person only where nothing goes on without them at [now]. */
+internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean = false, plan: PlanStop? = null, now: Long = 0): Signal {
     if (facts.exitStatus != null || ended) return Signal.None
     return when {
+        plan != null && facts.status == "error" -> if (plan.needsYou(now)) Signal.PlanNeedsYou else Signal.Plan
         facts.status == "error" || turn?.state == Turn.State.Failed -> Signal.Failed
         turn?.waiting == true || facts.status == "blocked" || facts.openAsyncQuestions > 0 -> Signal.Waiting
         turn?.pending == true || facts.status == "working" -> Signal.Working
@@ -26,9 +29,10 @@ internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean =
     }
 }
 
-/** A line of a row: the words its computer or its agent gave, or one of the app's own. */
-internal data class Said(val text: String = "", @param:StringRes val word: Int = 0) {
-    val isEmpty get() = text.isEmpty() && word == 0
+/** A line of a row: the words its computer or its agent gave, one of the app's own, or the way its plan's stop waits, which
+ * the row says by this phone's clock. */
+internal data class Said(val text: String = "", @param:StringRes val word: Int = 0, val plan: PlanStop? = null) {
+    val isEmpty get() = text.isEmpty() && word == 0 && plan == null
 }
 
 /** What the list knows of one Terminal: what its computer told of it, and what this phone saw of its conversation. */
@@ -42,6 +46,8 @@ internal class Tab(
     val ended: Boolean = facts.exitStatus != null,
     /** It holds an answer nobody looked at yet. */
     val unseen: Boolean = false,
+    /** Its conversation waits for its plan, as its computer told (0.29): only while its program runs with the Status `error`. */
+    val plan: PlanStop? = null,
 ) {
     val id get() = facts.id
     val maker get() = AgentProgram.told(facts.app, facts.program)
@@ -67,6 +73,8 @@ internal class Tab(
             return if (shell && f.program.substringAfterLast('/') in shells) Said(abbreviate(f.folder)) else Said(name)
         }
         if (ended) return Said(word = R.string.space_ended)
+        // Its plan's stop says the way it waits, whatever its agent said.
+        if (plan != null && f.status == "error") return Said(plan = plan)
         // What an agent asks is a sentence, however it writes it.
         if (said.isNotEmpty()) return Said(if (signal == Signal.Waiting) said.replaceFirstChar { it.uppercase() } else said)
         val blocked = f.status == "blocked" || f.openAsyncQuestions > 0
@@ -83,8 +91,9 @@ internal class Tab(
     }
 
     companion object {
-        /** As the computer's messages alone tell it, without a conversation read on the phone. */
-        fun of(facts: Facts, unseen: Boolean = false) = Tab(facts, signal(facts, null, unseen), unseen = unseen)
+        /** As the computer's messages alone tell it, without a conversation read on the phone; [plan] at [now]. */
+        fun of(facts: Facts, unseen: Boolean = false, plan: PlanStop? = null, now: Long = 0) =
+            Tab(facts, signal(facts, null, unseen, plan = plan, now = now), unseen = unseen, plan = plan)
     }
 }
 
@@ -247,12 +256,12 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
         var line = tab.says
         if (tab.ended) line = Said(word = R.string.space_ended)
         // One that said nothing is told of by its maker's name, if the row does not say that already.
-        if (line.isEmpty || line.word == 0 && (line.text == tab.name || line.text == name)) line = Said(made(tab)?.takeIf { it != name }.orEmpty())
+        if (line.isEmpty || line.word == 0 && line.plan == null && (line.text == tab.name || line.text == name)) line = Said(made(tab)?.takeIf { it != name }.orEmpty())
         Agent(tab.id, tab.maker, name, 0, line, sidebar.since[tab.id], tab.signal, made(tab))
     }
     val rows = agents.map { it.terminal }.toSet()
     val helpers = open.flatMap { sidebar.helpers(it) }.distinct().mapNotNull(tabs::get).filter { it.shows(front) }.map { tab ->
-        val line = tab.says.takeUnless { it.word == 0 && it.text == tab.name } ?: Said()
+        val line = tab.says.takeUnless { it.word == 0 && it.plan == null && it.text == tab.name } ?: Said()
         val under = generateSequence(sidebar.parents[tab.id]) { sidebar.parents[it] }.firstOrNull { it in rows }
         Helper(tab.id, tab.maker, under, name(tab), line, tab.signal, made(tab))
     }

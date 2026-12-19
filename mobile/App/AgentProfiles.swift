@@ -175,8 +175,15 @@ enum ResetWords {
         format.timeZone = zone
         format.calendar = calendar
         format.locale = turkish ? Locale(identifier: "tr_TR") : locale
-        format.setLocalizedDateFormatFromTemplate(days <= 0 ? "jjmm" : days <= 6 ? "EEEjjmm" : turkish ? "dMMMM" : "dMMM")
-        let words = format.string(from: date)
+        // A time of day as Moonship writes it, 14:30, whatever the phone's form.
+        let words: String
+        if days <= 6 {
+            format.setLocalizedDateFormatFromTemplate("EEE")
+            words = (days <= 0 ? "" : format.string(from: date) + " ") + Clock.time(date, zone: zone)
+        } else {
+            format.setLocalizedDateFormatFromTemplate(turkish ? "dMMMM" : "dMMM")
+            words = format.string(from: date)
+        }
         guard turkish, ending else { return words }
         let parts = calendar.dateComponents([.hour, .minute, .month], from: date)
         let ending =

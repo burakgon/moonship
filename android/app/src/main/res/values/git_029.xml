@@ -82,4 +82,8 @@
         <item quantity="one">1 file is in conflict. Resolve it here, or hand it to the agent.</item>
         <item quantity="other">%d files are in conflict. Resolve them here, or hand them to the agent.</item>
     </plurals>
+    <!-- Changes opened on one turn of a chat (0.29), as the window titles it. -->
+    <string name="review_turn">Turn %1$d of this chat</string>
+    <!-- The off step where there is none, as the window's button says it. -->
+    <string name="ship_commit_off">Commit</string>
 </resources>

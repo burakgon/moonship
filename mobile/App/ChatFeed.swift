@@ -239,6 +239,7 @@ final class ChatFeed {
         for item in all {
             if let step = item["in"]?.string { inside[step, default: []].append(item) } else { items.append(item) }
         }
+        items = inTheirTurns(items)
         let turns = Dictionary(items.filter { $0.kind == "turn" }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         // Of each turn its last words, what it left running, and whether it
         // did anything but answer.
@@ -335,10 +336,13 @@ final class ChatFeed {
                 }
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
             case _ where folded:
-                // Folded: only what the person decided, the turn's last words, its failure and its files.
+                // Folded: only what the person decided, the turn's last words, its failure and its files,
+                // and that it could not be recorded: what to know before taking it back.
                 if ChatAsk.decided(item) { rows.append(.ask(item)) }
                 if item.kind == "text", lastWords[turn?.id ?? ""] == item.id { rows.append(.text(item)) }
-                if item.kind == "note", turn?["end"]?.string == "failed" { rows.append(.note(item)) }
+                if item.kind == "note", turn?["end"]?.string == "failed" || Self.unrecorded(item) {
+                    rows.append(.note(item))
+                }
             case "text": rows.append(.text(item))
             case "thought":
                 // While a turn runs, a finished thought under five seconds is no line of its own.
@@ -360,6 +364,30 @@ final class ChatFeed {
         flushSteps(open: state?.phase == "working")
         if state?.phase == "compacting" { rows.append(.compacting) }
         return rows
+    }
+
+    /// A note that its turn could not be recorded, or its new files kept:
+    /// it stands in its turn, folded or not.
+    static func unrecorded(_ item: ChatItem) -> Bool {
+        item.kind == "note" && (item.id.hasPrefix("unrecorded-") || item.id.hasPrefix("unkept-"))
+    }
+
+    /// A note of a turn said once the next one began stands in its own
+    /// turn, after the last of what it holds.
+    static func inTheirTurns(_ items: [ChatItem]) -> [ChatItem] {
+        guard items.contains(where: unrecorded) else { return items }
+        var out = [ChatItem]()
+        out.reserveCapacity(items.count)
+        for item in items {
+            guard unrecorded(item), let turn = item.turn,
+                let last = out.lastIndex(where: { $0.turn == turn || $0.id == turn }), last + 1 < out.count
+            else {
+                out.append(item)
+                continue
+            }
+            out.insert(item, at: last + 1)
+        }
+        return out
     }
 
     /// A finished thought of under five seconds: no work of its own.

@@ -23,49 +23,6 @@ enum ChatVisible {
     }
 }
 
-/// The engine's own fixed sentences in the phone's language: whole ones,
-/// and those with one place (a command, a file, a name). What is not in the
-/// table, the agent's own words among them, is shown as it came.
-struct ChatWords: Sendable {
-    let whole: [String: String]
-    let patterns: [(prefix: String, suffix: String, local: String)]
-
-    init(_ entries: [String: String]) {
-        whole = entries.filter { !$0.key.contains("%@") }
-        patterns = entries.compactMap { key, local in
-            let parts = key.components(separatedBy: "%@")
-            return parts.count == 2 ? (parts[0], parts[1], local) : nil
-        }.sorted { $0.prefix.count + $0.suffix.count > $1.prefix.count + $1.suffix.count }
-    }
-
-    /// The table for the phone's language: tr.lproj/Engine.strings; none in English.
-    static let shared = ChatWords(
-        Bundle.main.path(forResource: "Engine", ofType: "strings").flatMap {
-            NSDictionary(contentsOfFile: $0) as? [String: String]
-        }
-            ?? [:])
-
-    func local(_ english: String) -> String {
-        if let local = whole[english] { return local }
-        for pattern in patterns
-        where english.count > pattern.prefix.count + pattern.suffix.count && english.hasPrefix(pattern.prefix)
-            && english.hasSuffix(pattern.suffix)
-        {
-            let place = String(english.dropFirst(pattern.prefix.count).dropLast(pattern.suffix.count))
-            return pattern.local.replacingOccurrences(of: "%@", with: place)
-        }
-        return english
-    }
-
-    /// Words of more than one line, each said on its own: one of the
-    /// engine's may stand under the agent's.
-    func lines(_ english: String) -> String {
-        english.components(separatedBy: "\n").map(local).joined(separator: "\n")
-    }
-
-    static func local(_ english: String) -> String { shared.local(english) }
-}
-
 /// A chat's mode in its short word, for where its whole words do not fit
 /// beside the model's chip: "Ask" for "Ask before edits", as the drawing
 /// has it. None where the mode is the agent's own or short already.
@@ -845,6 +802,91 @@ struct ChatQuestionCard: View {
     }
 }
 
+/// The words of a plan's stop, as every place of the window says them
+/// (`plan_stop.rs`): a row's line, the line over a chat's field, the fold of
+/// its turn and the bell's title. Never a failure's.
+enum PlanStopWords {
+    /// A time of the computer whose clock says `now`, as this phone's clock
+    /// reads it: "09:24" today, "Fri 09:24" within the week, "22 Dec" later.
+    static func when(_ at: UInt64, now: UInt64, phone: Date = .now) -> String {
+        // How far its clock is ahead of this one, in whole seconds as both count.
+        let ahead = Int64(clamping: now) - Int64(phone.timeIntervalSince1970.rounded(.down))
+        let date = Date(timeIntervalSince1970: Double(Int64(clamping: at) - ahead))
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: phone), to: calendar.startOfDay(for: date)).day ?? 0
+        switch days {
+        case ...0: return Clock.time(date, zone: calendar.timeZone)
+        case 1...6: return date.formatted(.dateTime.weekday(.abbreviated)) + " " + Clock.time(date, zone: calendar.timeZone)
+        default: return date.formatted(.dateTime.day().month(.abbreviated))
+        }
+    }
+
+    /// A row's line: "Goes on at 12:54", "Plan used up", "Plan started anew
+    /// at 09:34".
+    static func line(_ stop: PlanStop, now: UInt64, phone: Date = .now, words: ChatWords = .shared) -> String {
+        line(stop, now: now, clock: { when($0, now: now, phone: phone) }, words: words)
+    }
+
+    /// The Core's words (`PlanStop::line`), which the bell's entries say
+    /// too: in the phone's language by the engine's table.
+    static func line(_ stop: PlanStop, now: UInt64, clock: (UInt64) -> String, words: ChatWords = .shared) -> String {
+        let english =
+            switch (stop.caseAt(now), stop.until) {
+            case (.goesOn, let at?): "Goes on at \(clock(at))"
+            case (.goesOn, nil): "Goes on at the reset"
+            case (.usedUp, let until?): "Plan used up until \(clock(until))"
+            case (.usedUp, nil): "Plan used up"
+            case (.anew, let until?): "Plan started anew at \(clock(until))"
+            case (.anew, nil): "Plan started anew"
+            case (.passed, _): "Its reset time passed"
+            case (.willNotTerminal, let until?), (.willNotConversation, let until?):
+                until <= now ? "Did not go on at \(clock(until))" : "Will not go on at \(clock(until))"
+            case (.willNotTerminal, nil), (.willNotConversation, nil): "Will not go on at the reset"
+            }
+        return words.local(english)
+    }
+
+    /// The long words, over a chat's field: `whose` plan it is, "Work's
+    /// plan" or "Its plan".
+    static func long(_ stop: PlanStop, whose: String, now: UInt64, clock: (UInt64) -> String) -> String {
+        switch (stop.caseAt(now), stop.until) {
+        case (.willNotTerminal, _), (.willNotConversation, _):
+            let then =
+                switch stop.until {
+                case let until? where until <= now: String(localized: "Did not go on at the reset")
+                case let until?: String(localized: "Will not go on at \(clock(until))")
+                case nil: String(localized: "Will not go on at the reset")
+                }
+            let why =
+                stop.case == .willNotTerminal
+                ? String(localized: "Moonship could not read the Terminal")
+                : String(localized: "Moonship could not tell which conversation the chat holds")
+            return "\(then): \(why)."
+        case (.passed, _):
+            return String(
+                localized: "\(whose) stopped this turn. The reset time it gave has passed: send a message to go on.")
+        case (.goesOn, let at?): return String(localized: "Goes on at \(clock(at)) unless you write first.")
+        case (.anew, let until?): return String(localized: "\(whose) started anew at \(clock(until)).")
+        case (.usedUp, let until?): return String(localized: "\(whose) is used up until \(clock(until)).")
+        case (.goesOn, nil), (.anew, nil), (.usedUp, nil): return String(localized: "\(whose) is used up.")
+        }
+    }
+
+    /// What a notice of it is called: "Claude Code reached its 5-hour
+    /// limit".
+    /// limit", the Core's words (`PlanStop::title`), as the bell's entry
+    /// says them.
+    static func title(_ limit: String, agent: String, words: ChatWords = .shared) -> String {
+        words.local("\(agent) reached its \(limit)")
+    }
+
+    /// The fold of a turn its plan stopped: for how long it worked, where
+    /// that can be told (`plan_stop::fold`).
+    static func fold(_ ms: Int?, words: ChatWords = .shared) -> String {
+        words.local(ms.flatMap(ChatTime.duration).map { "Plan ran out after \($0)" } ?? "Plan ran out")
+    }
+}
+
 /// The agent can't go on: its limit, or it isn't signed in. Over the
 /// composer, unless the agent's own note already says it with its action.
 struct ChatBlocked: View {
@@ -875,6 +917,8 @@ struct ChatBlocked: View {
     var body: some View {
         let name = feed.hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent")
         let limit = feed.state?["limit"].flatMap { $0 == .null ? nil : $0 }
+        // Its plan stopped the last turn and nothing happened since (0.29).
+        let usedUp = feed.state?["usedUp"].flatMap { $0.object == nil ? nil : $0 }
         if feed.state?["signin"]?.bool == true, !noted("signin") {
             line(
                 String(localized: "\(name) is not signed in on this computer."),
@@ -884,13 +928,13 @@ struct ChatBlocked: View {
                 if feed.state?["follows"]?.bool == true { return feed.showTerminal() }
                 Task { try? await feed.session.request(["do": "form", "form": "terminal"]) }
             }
-        } else if feed.state?.can.contains("go-on") == true, quiet, limit != nil || feed.state?.goOn != nil {
-            goingOn(limit)
-        } else if let limit, let until = limit["until"]?.number,
+        } else if quiet, usedUp != nil || feed.state?.goOn != nil {
+            goingOn(usedUp)
+        } else if feed.state?.can.contains("move") != true, let limit, let until = limit["until"]?.number,
             until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
         {
             // A chat of before 0.29: what it says, as it was.
-            let time = Date(timeIntervalSince1970: until / 1000).formatted(date: .omitted, time: .shortened)
+            let time = Clock.time(Date(timeIntervalSince1970: until / 1000))
             let name = ChatWords.local(limit["name"]?.string ?? "")
             line(String(localized: "Your \(name) is used up until \(time)."), action: nil) {}
         }
@@ -898,26 +942,18 @@ struct ChatBlocked: View {
 
     /// The line while its plan is used up (0.29), as the window's: Go On at
     /// the reset, Don't Go On, Go On Now once it started anew, and Continue
-    /// with the profile that goes on in its place.
-    @ViewBuilder private func goingOn(_ limit: ChatValue?) -> some View {
+    /// with the profile that goes on in its place; where it could not go on,
+    /// or its reset had passed already, why.
+    @ViewBuilder private func goingOn(_ usedUp: ChatValue?) -> some View {
         let plan = profile.map { $0.name.isEmpty ? $0.agentTitle : $0.name }
-        let until = limit?["until"]?.number ?? feed.state?.goOn
-        let now = Date().timeIntervalSince1970 * 1000
-        let past = until.map { $0 <= now } ?? false
-        let clock = { (ms: Double) in
-            ProfileWords.when(UInt64(max(0, ms / 1000)), now: UInt64(now / 1000))
-        }
+        let stop = feed.state.flatMap { PlanStop(state: $0.fields) }
+        // Times by its computer's clock, shown by this phone's.
+        let now = host.clock() ?? UInt64(Date.now.timeIntervalSince1970)
+        let until = stop?.until
+        let can = feed.state?.can.contains("go-on") == true
+        let clock = { (at: UInt64) in PlanStopWords.when(at, now: now) }
         let whose = plan.map { String(localized: "\($0)'s plan") } ?? String(localized: "Its plan")
-        let words: String =
-            if let at = feed.state?.goOn {
-                String(localized: "Goes on at \(clock(at)) unless you write first.")
-            } else if let until, past {
-                String(localized: "\(whose) started anew at \(clock(until)).")
-            } else if let until {
-                String(localized: "\(whose) is used up until \(clock(until)).")
-            } else {
-                String(localized: "\(whose) is used up.")
-            }
+        let (words, presses) = stop.map { Self.going($0, whose: whose, now: now, can: can, clock: clock) } ?? ("", [.carry])
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 PlanRing(left: .share(0, .failed), size: 15)
@@ -925,34 +961,20 @@ struct ChatBlocked: View {
                     .accessibilityIdentifier("chat-going-on")
             }
             HStack(spacing: 8) {
-                if feed.state?.goOn != nil {
-                    button(String(localized: "Don't Go On"), id: "off") { feed.ask(["do": "go-on", "at": "off"]) }
-                } else if past {
-                    button(String(localized: "Go On Now"), id: "now", main: true) {
-                        feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
-                    }
-                } else if let until {
-                    button(String(localized: "Go On at \(clock(until))"), id: "at", main: true) {
-                        feed.ask(["do": "go-on", "at": "reset"])
-                    }
-                }
-                if !past || feed.state?.goOn != nil, feed.lastWholeTurn != nil {
-                    if let fallback {
-                        button(
-                            String(
-                                localized:
-                                    "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)"
-                            ), id: "carry"
-                        ) {
-                            if let at = feed.lastWholeTurn,
-                                let words = feed.goOnWords(
-                                    host: host, terminal: terminal, at: at, way: "continue", profile: fallback)
-                            {
-                                host.openAgent(words: words)
-                            }
+                ForEach(presses, id: \.self) { press in
+                    switch press {
+                    case .off:
+                        button(String(localized: "Don't Go On"), id: "off") { feed.ask(["do": "go-on", "at": "off"]) }
+                    case .now:
+                        button(String(localized: "Go On Now"), id: "now", main: true) {
+                            feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
                         }
-                    } else {
-                        button(String(localized: "Continue With…"), id: "carry") { feed.sheet = .continueWith }
+                    case .at:
+                        button(String(localized: "Go On at \(until.map(clock) ?? "")"), id: "at", main: true) {
+                            feed.ask(["do": "go-on", "at": "reset"])
+                        }
+                    case .carry:
+                        if feed.lastWholeTurn != nil { carry }
                     }
                 }
             }
@@ -961,6 +983,46 @@ struct ChatBlocked: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Ink.waiting.opacity(theme.isDark ? 0.12 : 0.09), in: .rect(cornerRadius: 12))
         .padding(.horizontal, 12).padding(.bottom, 6)
+    }
+
+    /// Continue with the profile that goes on in its place, or with one
+    /// the person chooses.
+    @ViewBuilder private var carry: some View {
+        if let fallback {
+            button(
+                String(
+                    localized:
+                        "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)"
+                ), id: "carry"
+            ) {
+                if let at = feed.lastWholeTurn,
+                    let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: "continue", profile: fallback)
+                {
+                    host.openAgent(words: words)
+                }
+            }
+        } else {
+            button(String(localized: "Continue With…"), id: "carry") { feed.sheet = .continueWith }
+        }
+    }
+
+    enum Press: Hashable { case off, now, at, carry }
+
+    /// What the line says and what it offers, case by case as the window's
+    /// (`talk/going_on.rs`), in the words of its plan's stop.
+    nonisolated static func going(
+        _ stop: PlanStop, whose: String, now: UInt64, can: Bool, clock: (UInt64) -> String
+    ) -> (String, [Press]) {
+        let long = PlanStopWords.long(stop, whose: whose, now: now, clock: clock)
+        switch stop.caseAt(now) {
+        // Where it cannot be known, it did not go on, and says why.
+        case .willNotTerminal, .willNotConversation:
+            return (long, stop.until.map { $0 <= now } == true ? [.now, .carry] : [.carry])
+        case .passed: return (long, [.carry])
+        case .goesOn: return (long, [.off, .carry])
+        case .anew: return (long, [.now])
+        case .usedUp: return (long, stop.until != nil && can ? [.at, .carry] : [.carry])
+        }
     }
 
     private func button(_ words: String, id: String, main: Bool = false, act: @escaping () -> Void) -> some View {

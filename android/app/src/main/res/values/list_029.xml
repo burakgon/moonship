@@ -52,4 +52,6 @@
     <string name="snooze_until">Until a Time…</string>
     <string name="snooze_at">Snooze</string>
     <string name="list_muted_mark">Notifications muted</string>
+    <string name="space_plan">Waits for its plan</string>
+    <string name="space_plan_needs">Its plan stopped it, needs you</string>
 </resources>

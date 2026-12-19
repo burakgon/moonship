@@ -297,8 +297,7 @@ enum ProfileInk {
         let date = Date(timeIntervalSince1970: TimeInterval(at))
         let today = Date(timeIntervalSince1970: TimeInterval(now))
         return Calendar.current.isDate(date, inSameDayAs: today)
-            ? date.formatted(date: .omitted, time: .shortened)
-            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+            ? Clock.time(date) : date.formatted(.dateTime.weekday(.abbreviated)) + " " + Clock.time(date)
     }
 }
 

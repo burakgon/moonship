@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,11 +29,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,19 +69,35 @@ internal fun WorkStrip(room: ChatRoom) {
     if (going.isEmpty() && plan == null) return
     var list by remember(room) { mutableStateOf(false) }
     var steps by remember(room) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val typing = WindowInsets.ime.getBottom(density) > 0
+    val measurer = rememberTextMeasurer()
+    val (words, asks) = goingWords(room, going)
+    val count = plan?.let { planCount(it) }
+    val asking = t(R.string.strip_asks)
     BoxWithConstraints(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
-        // Side by side only where each half keeps its words whole: a folding phone's cover (443 dp) stacks them.
+        // Side by side where each half keeps its words whole; in a narrower column (a folding phone's cover, 443 dp) one over
+        // the other. While one types there, each says less, "1 agent · 1 shell" and "2 of 4", and the two stand in one row
+        // where that fits.
         val narrow = maxWidth < 480.dp
+        val short = narrow && typing && going.isNotEmpty() && plan != null && with(density) {
+            fun wide(text: String, size: Float, strong: Boolean = false) = measurer.measure(text,
+                TextStyle(fontSize = size.sp, fontWeight = if (strong) FontWeight.Medium else null), maxLines = 1).size.width.toDp()
+            // Each half: its padding, its sign, its words and gaps, the arrow.
+            val left = 28.dp + 15.dp + 8.dp + wide(words, 14.5f) + (if (asks) 8.dp + wide(asking, 13f, true) else 0.dp) + 8.dp + 14.dp
+            val right = 28.dp + 15.dp + 8.dp + wide(count ?: "", 14.5f) + 8.dp + 14.dp
+            left + right + 1.dp <= maxWidth
+        }
         val shape = RoundedCornerShape(14.dp)
         val ground = ink.text.copy(alpha = .06f)
-        if (narrow || going.isEmpty() || plan == null) Column(Modifier.fillMaxWidth().clip(shape).background(ground)) {
+        if (!short && (narrow || going.isEmpty() || plan == null)) Column(Modifier.fillMaxWidth().clip(shape).background(ground)) {
             if (going.isNotEmpty()) GoingHalf(room, going, Modifier.fillMaxWidth()) { list = true }
             if (going.isNotEmpty() && plan != null) HorizontalDivider(color = ink.hairline)
             if (plan != null) PlanHalf(plan, Modifier.fillMaxWidth()) { steps = true }
-        } else Row(Modifier.fillMaxWidth().clip(shape).background(ground), verticalAlignment = Alignment.CenterVertically) {
-            GoingHalf(room, going, Modifier.weight(1f)) { list = true }
+        } else if (plan != null) Row(Modifier.fillMaxWidth().clip(shape).background(ground), verticalAlignment = Alignment.CenterVertically) {
+            GoingHalf(room, going, Modifier.weight(1f), short) { list = true }
             Box(Modifier.width(1.dp).height(24.dp).background(ink.hairline))
-            PlanHalf(plan, Modifier.weight(1f)) { steps = true }
+            PlanHalf(plan, if (short) Modifier else Modifier.weight(1f), short) { steps = true }
         }
     }
     if (list) GoingSheet(room) { list = false }
@@ -92,19 +113,36 @@ private fun since(room: ChatRoom, item: ChatItem): Long? {
     return if (began > 0) (now - began).coerceAtLeast(0) else room.running(item.id)
 }
 
+/** "1 agent · 2 shells", and whether a question of one of them waits. */
 @Composable
-private fun GoingHalf(room: ChatRoom, going: List<ChatItem>, modifier: Modifier, open: () -> Unit) {
+private fun goingWords(room: ChatRoom, going: List<ChatItem>): Pair<String, Boolean> {
     val agents = going.count { it.json.optString("verb") == "agent" }
     val shells = going.size - agents
     val words = listOfNotNull(
         agents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_agents, it, it) },
         shells.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_shells, it, it) },
     ).joinToString(" · ")
-    val oldest = going.minByOrNull { it.json.optLong("began", Long.MAX_VALUE) } ?: going.first()
-    val time = since(room, oldest)?.takeIf { it >= 1_000 }?.let { duration(it) }
-    // A question of one of them waits.
     val ids = going.mapTo(HashSet()) { it.id }
-    val asks = room.items.any { it.kind == "ask" && it.state == "open" && (it.within in ids || it.json.optString("step") in ids) }
+    return words to room.items.any { it.kind == "ask" && it.state == "open" && (it.within in ids || it.json.optString("step") in ids) }
+}
+
+/** "2 of 4", or "All done" once every step is. */
+@Composable
+private fun planCount(plan: ChatItem): String {
+    val steps = planSteps(plan)
+    val done = steps.count { it.optString("state") == "done" }
+    if (done == steps.size) return t(R.string.strip_all_done)
+    val now = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 }
+        ?: steps.indexOfFirst { it.optString("state") == "next" }.coerceAtLeast(0)
+    return t(R.string.chat_plan_of, now + 1, steps.size)
+}
+
+/** What goes on by itself; [short] while one types in a narrow column: without the time of the oldest. */
+@Composable
+private fun GoingHalf(room: ChatRoom, going: List<ChatItem>, modifier: Modifier, short: Boolean = false, open: () -> Unit) {
+    val (words, asks) = goingWords(room, going)
+    val oldest = going.minByOrNull { it.json.optLong("began", Long.MAX_VALUE) } ?: going.first()
+    val time = since(room, oldest)?.takeIf { it >= 1_000 && !short }?.let { duration(it) }
     Row(modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = open).padding(horizontal = 14.dp).testTag("chat-going"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         WorkSign(size = 15.dp)
@@ -118,8 +156,9 @@ private fun GoingHalf(room: ChatRoom, going: List<ChatItem>, modifier: Modifier,
     }
 }
 
+/** The plan's step on now and "2 of 4"; [short] while one types in a narrow column: "2 of 4" alone. */
 @Composable
-private fun PlanHalf(plan: ChatItem, modifier: Modifier, open: () -> Unit) {
+private fun PlanHalf(plan: ChatItem, modifier: Modifier, short: Boolean = false, open: () -> Unit) {
     val steps = planSteps(plan)
     val done = steps.count { it.optString("state") == "done" }
     val all = done == steps.size
@@ -128,9 +167,12 @@ private fun PlanHalf(plan: ChatItem, modifier: Modifier, open: () -> Unit) {
     Row(modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = open).padding(horizontal = 14.dp).testTag("chat-plan"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (all) Glyph(G.CircleCheck, tint = ink.good, size = 15.dp) else WorkSign(size = 15.dp)
-        Text(if (all) t(R.string.strip_all_done) else said(steps[now].optString("text")), Modifier.weight(1f), color = ink.text,
-            fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!all) Text(t(R.string.chat_plan_of, now + 1, steps.size), color = ink.quiet, fontSize = 13.sp, maxLines = 1)
+        if (short) Text(planCount(plan), color = ink.text, fontSize = 14.5.sp, maxLines = 1)
+        else {
+            Text(if (all) t(R.string.strip_all_done) else said(steps[now].optString("text")), Modifier.weight(1f), color = ink.text,
+                fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!all) Text(t(R.string.chat_plan_of, now + 1, steps.size), color = ink.quiet, fontSize = 13.sp, maxLines = 1)
+        }
         Glyph(G.ChevronUp, tint = ink.quiet, size = 14.dp)
     }
 }

@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -102,7 +101,7 @@ internal data class LimitLine(
         }
 
         /** [now] by the computer's clock, in seconds since 1970. */
-        fun of(window: PlanWindow, now: Long, words: Words, zone: TimeZone, locale: Locale, hours24: Boolean): LimitLine {
+        fun of(window: PlanWindow, now: Long, words: Words, zone: TimeZone, locale: Locale): LimitLine {
             val out = window.usedUp
             return LimitLine(
                 PlanWords.name(window, words),
@@ -110,7 +109,7 @@ internal data class LimitLine(
                 if (out) 0f else window.left.coerceIn(0, 100) / 100f,
                 PlanWords.ink(window),
                 pace(window, now),
-                window.resets?.let { ResetWords.at(it, now * 1000, zone, locale, hours24, ending = false) }.orEmpty(),
+                window.resets?.let { ResetWords.at(it, now * 1000, zone, locale, ending = false) }.orEmpty(),
             )
         }
     }
@@ -167,14 +166,14 @@ internal fun appWords(): Words {
     return { id, values -> resources.getString(id, *values) }
 }
 
-/** The computer's clock as the marks read it: when a window starts anew, in this phone's zone, words and hours. */
-internal class PlanClock(val now: Long, val zone: TimeZone, val locale: Locale, val hours24: Boolean)
+/** The computer's clock as the marks read it: when a window starts anew, in this phone's zone and words, its time by
+ * [CLOCK]. */
+internal class PlanClock(val now: Long, val zone: TimeZone, val locale: Locale)
 
 @Composable
 internal fun planClock(now: Long): PlanClock {
-    val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
-    return PlanClock(now, TimeZone.getDefault(), locale, android.text.format.DateFormat.is24HourFormat(context))
+    return PlanClock(now, TimeZone.getDefault(), locale)
 }
 
 /** The ink a plan's reading is said in. */
@@ -391,7 +390,7 @@ internal fun PlanSection(reading: PlanReading?, agent: AgentProgram, now: Long, 
     } else if (reading != null && reading.problem == null && reading.windows.isNotEmpty()) Column(modifier.fillMaxWidth()) {
         SheetLabel(PlanProblem.heading(reading.plan, words))
         val clock = planClock(now)
-        LimitRows(reading.windows.map { LimitLine.of(it, clock.now, words, clock.zone, clock.locale, clock.hours24) })
+        LimitRows(reading.windows.map { LimitLine.of(it, clock.now, words, clock.zone, clock.locale) })
     }
 }
 

@@ -21,7 +21,7 @@ class PlanMarksTest {
         """{"read":1,"plan":"Max","windows":[{"kind":"$kind","scope":"$scope","used":$used,"resets":null}],"show":0}""")!!
 
     private fun line(window: PlanWindow, words: Words, now: Long = 1, locale: Locale = Locale.ENGLISH) =
-        LimitLine.of(window, now, words, zone, locale, hours24 = true)
+        LimitLine.of(window, now, words, zone, locale)
 
     /** Every line of 0.25's table of words: the ring's share and ink, and the limit's row in both languages, in the same ink. */
     @Test fun aRingAndALimitsRowSayWhatIsLeftInTheInkOfTheWords() {
@@ -109,9 +109,11 @@ class PlanMarksTest {
         assertEquals("26 Dec", row(now + 8 * 86400 + 11 * 3600, english, Locale.ENGLISH))
         assertEquals("26 Aralık", row(now + 8 * 86400 + 11 * 3600, turkish, tr))
         assertEquals("", row(null, english, Locale.ENGLISH))
-        // Twelve hours where the phone says them so.
-        assertEquals("1:00 PM", LimitLine.of(PlanWindow(PlanWindow.Kind.FiveHours, "", 1.0, now + 3 * 3600, false), now, english, zone,
-            Locale.ENGLISH, hours24 = false).resets)
+        // One clock, as Moonship writes a time of day, whatever hours the phone is set to: the bell's "until 13:00" beside it.
+        assertEquals("13:00", LimitLine.of(PlanWindow(PlanWindow.Kind.FiveHours, "", 1.0, now + 3 * 3600, false), now, english, zone,
+            Locale.US).resets)
+        assertEquals("13:00", timeOfDay((now + 3 * 3600) * 1000, zone))
+        assertEquals("00:05", timeOfDay((now + 14 * 3600 + 300) * 1000, zone))
     }
 
     @Test fun howOldAReadingIsInBothLanguages() {

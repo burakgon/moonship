@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.window.layout.FoldingFeature
@@ -23,6 +24,12 @@ internal val LocalPanelRoom = androidx.compose.runtime.compositionLocalOf { fals
 /** Width from which the list stays at the left of the workspace: width decides, not the device (a folding phone held
  * wide, a tablet); one column below, and one where the window is too low for a list (a phone on its side). */
 internal val WIDE = 700.dp
+
+/** Whether a window of [width] by [height] has the list at the left of the workspace, [height] taken without the
+ * keyboard: its coming up never changes the columns. A change there would let the Terminal that holds the focus go
+ * while the window is measured, and Android hands the focus on with Compose searching for it in that pass, which
+ * throws and leaves a tree that can no longer be let go (an open folding phone, its keyboard up over a Terminal). */
+internal fun twoColumns(width: Dp, height: Dp): Boolean = width >= WIDE && height >= 500.dp
 
 /** A window lower than this gives its height to the work: one line at the top, a thinner key bar, a composer of one
  * row (a folding phone's cover, a phone on its side). The keyboard does not change it. */
@@ -47,12 +54,17 @@ internal fun crowdedWhileWriting(): Boolean {
 @Composable
 internal fun Window(fleet: Fleet, host: Computer?) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // A phone held sideways stays a phone: too low for the list beside a terminal.
-        if (maxWidth < WIDE || maxHeight < 500.dp || fleet.saved.isEmpty()) {
+        // A phone held sideways stays a phone: too low for the list beside a terminal. The height is the window's
+        // without the keyboard, which the safe area around this takes away while it is up.
+        val density = LocalDensity.current
+        val keyboard = with(density) {
+            (WindowInsets.safeDrawing.getBottom(this) - WindowInsets.systemBars.union(WindowInsets.displayCutout).getBottom(this))
+                .coerceAtLeast(0).toDp()
+        }
+        if (!twoColumns(maxWidth, maxHeight + keyboard) || fleet.saved.isEmpty()) {
             key(host) { if (host == null) Home(fleet) else Workspace(fleet, host) }
             return@BoxWithConstraints
         }
-        val density = LocalDensity.current
         val hinge = LocalFold.current?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL && it.isSeparating }?.bounds
         val list = hinge?.let { with(density) { it.left.toDp() } } ?: if (maxWidth >= 1100.dp) 320.dp else 296.dp
         val gap = hinge?.let { with(density) { it.width().toDp() } } ?: 0.dp

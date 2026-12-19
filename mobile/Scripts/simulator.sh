@@ -14,6 +14,7 @@ follow_chat="$PWD/mobile/Scripts/follow-chat.py"
 copy_chat="$PWD/mobile/Scripts/copy-chat.py"
 conversations="$PWD/mobile/Scripts/conversations.py"
 round_chat="$PWD/mobile/Scripts/round-chat.py"
+lab_gh="$PWD/mobile/Scripts/lab-gh"
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
 fi
@@ -249,6 +250,7 @@ fi
 if [[ "${MS_TEST_CHAT_PLAY:-}" == round ]]; then
     python3 -I "$round_chat" waiting "$MS_TEST_DIR/waiting.jsonl"
     python3 -I "$round_chat" limit "$MS_TEST_DIR/limit.jsonl"
+    python3 -I "$round_chat" behind "$MS_TEST_DIR/behind.jsonl"
     where="$MS_TEST_DIR/Projects"
     if [[ -n "${dev:-}" ]]; then
         where="$dev/orbit"
@@ -259,11 +261,116 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == round ]]; then
         fixture projects actions "$where" add Serve "npm run dev" --icon play >/dev/null
         # Its last conversations, for New Workspace with the keyboard up.
         python3 -I "$round_chat" transcripts "$MS_TEST_DIR" "$where"
+        # A colour and a mark of their own (0.29), as a person sets them in
+        # the window's project settings: for the list and New Workspace.
+        for setting in "$where color teal" "$where mark 🛰️" "$dev/atlas color orange" "$dev/atlas mark AT"; do
+            read -r folder key value <<<"$setting"
+            fixture projects settings "$folder" "$key" "$value" >/dev/null ||
+                echo "The lab could not set $key of $(basename "$folder")." >&2
+        done
+        # MS_TEST_GH=lab (2b): shop, a project at GitHub whose branch topic
+        # has pull request #128, with a failed check and a reviewer's
+        # question; its three issues. GitHub is the lab's printing stand-in
+        # (lab-gh), first in the Core's PATH: no network, nothing written.
+        if [[ "${MS_TEST_GH:-}" == lab && "${MS_TEST_STAND_INS:-}" == 1 ]]; then
+            install -m 700 "$lab_gh" "$MS_TEST_DIR/stand-ins/gh"
+            echo "gh -> $(command -v gh) (the lab's: it prints fixed answers)"
+            shop="$dev/shop"
+            git init -q -b main "$shop"
+            printf 'one\n' >"$shop/draw.rs"
+            git -C "$shop" add draw.rs
+            git -C "$shop" -c user.name=Test -c user.email=fixture@example.invalid commit -qm Start
+            base=$(git -C "$shop" rev-parse HEAD)
+            git -C "$shop" switch -q -c topic
+            printf 'two\n' >"$shop/draw.rs"
+            git -C "$shop" -c user.name=Test -c user.email=fixture@example.invalid commit -qam 'Draw less'
+            git -C "$shop" remote add origin git@github.com:shop-co/shop.git
+            git -C "$shop" update-ref refs/remotes/origin/topic HEAD
+            git -C "$shop" update-ref refs/remotes/origin/main "$base"
+            BASE=$base HEAD_OID=$(git -C "$shop" rev-parse HEAD) python3 -I - "$MS_TEST_DIR" <<'PULL'
+import json, os, sys
+base, head = os.environ["BASE"], os.environ["HEAD_OID"]
+url = "https://github.com/shop-co/shop/pull/128"
+row = {"number": 128, "url": url, "title": "Draw less", "isCrossRepository": False, "headRefName": "topic",
+       "headRefOid": head, "baseRefName": "main", "state": "OPEN", "isDraft": False,
+       "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"state": "FAILURE"}}}]}}
+reply = {"data": {"repository": {"id": "R_shop", "nameWithOwner": "shop-co/shop", "viewerPermission": "WRITE",
+    "defaultBranchRef": {"name": "main", "target": {"oid": base}}, "base": {"name": "main", "target": {"oid": base}},
+    "head": {"name": "topic", "target": {"oid": head}}, "pullRequestTemplates": [],
+    "pullRequests": {"nodes": [row], "pageInfo": {"hasNextPage": False}}}}}
+check = {"__typename": "CheckRun", "databaseId": 4711, "name": "test", "status": "COMPLETED", "conclusion": "FAILURE",
+         "startedAt": "2026-12-19T09:00:00Z", "completedAt": "2026-12-19T09:01:00Z",
+         "detailsUrl": "https://github.com/shop-co/shop/actions/runs/31/job/4711", "isRequired": True,
+         "checkSuite": {"workflowRun": {"databaseId": 31, "workflow": {"name": "CI"}}}}
+thread = {"id": "PRRT_1", "isResolved": False, "isOutdated": False, "path": "draw.rs", "line": 1, "originalLine": 1,
+          "comments": {"nodes": [{"id": "C_1", "author": {"login": "sam"}, "body": "Why two?",
+                                  "createdAt": "2026-12-19T09:30:00Z", "url": url + "#discussion_r1"}]}}
+page = {"data": {"viewer": {"login": "mira"}, "repository": {"nameWithOwner": "shop-co/shop", "viewerPermission": "WRITE",
+    "mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": False, "autoMergeAllowed": False,
+    "viewerDefaultMergeMethod": "SQUASH", "assignableUsers": {"nodes": []},
+    "pullRequest": {"id": "PR_1", "number": 128, "title": "Draw less", "url": url, "state": "OPEN", "isDraft": False,
+        "updatedAt": "2026-12-19T10:00:00Z", "body": "Draws only the rows that changed.", "author": {"login": "mira"},
+        "headRefName": "topic", "headRefOid": head, "baseRefName": "main", "mergeable": "MERGEABLE",
+        "mergeStateStatus": "UNSTABLE", "reviewDecision": "REVIEW_REQUIRED", "additions": 1, "deletions": 1,
+        "changedFiles": 1, "autoMergeRequest": None, "reviewRequests": {"nodes": []}, "latestReviews": {"nodes": []},
+        "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"state": "FAILURE",
+                                                                            "contexts": {"nodes": [check]}}}}]},
+        "reviewThreads": {"nodes": [thread]}, "comments": {"nodes": []}, "reviews": {"nodes": []}}}}}
+for name, value in (("gh-reply", reply), ("gh-page", page)):
+    with open(os.path.join(sys.argv[1], name), "w", encoding="utf-8") as out:
+        json.dump(value, out)
+PULL
+            # Its Terminal is a row of the list: an agent done in it.
+            talk "$shop" claude-code done "Draw less" "Draws only the rows that changed" "" "" >/dev/null
+        fi
     fi
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/waiting.jsonl")
     fixture rename "$played" "Waiting"
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/limit.jsonl")
     fixture rename "$played" "Plan ran out"
+    played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/behind.jsonl")
+    fixture rename "$played" "Waits to be written"
+    # A turn a message cut short (2b).
+    python3 -I "$round_chat" cut "$MS_TEST_DIR/cut.jsonl"
+    played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/cut.jsonl")
+    fixture rename "$played" "Cover notes"
+    # MS_TEST_TASKS=1 (2b): scheduled tasks of orbit and atlas, none due
+    # while the lab lives; one's history as its runs left it, a run its
+    # plan stopped among them, in the Core's own words.
+    if [[ "${MS_TEST_TASKS:-}" == 1 && -n "${dev:-}" ]]; then
+        made() { fixture tasks add "$@" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["task"]["id"])'; }
+        nightly=$(made "Nightly tests" --when "weekly mon,fri 09:30" --words "Run the tests and say what failed." \
+            --project "$dev/orbit" --limit 30) || echo "The lab could not make a task." >&2
+        made "Release notes" --when "once 2027-01-04 09:30" --words "Write the release notes from the merged pull requests." \
+            --project "$dev/atlas" --may plan >/dev/null || echo "The lab could not make a task." >&2
+        weekly=$(made "Dependency check" --when "monthly 15 08:00" --words "Check for new versions of the dependencies." \
+            --project "$dev/orbit") || echo "The lab could not make a task." >&2
+        [[ -z "${weekly:-}" ]] || fixture tasks pause "$weekly" >/dev/null || echo "The lab could not switch a task off." >&2
+        if [[ -n "${nightly:-}" ]]; then
+            mkdir -p "$MS_TEST_DIR/state/tasks/$nightly"
+            NOW=$(date +%s) python3 -I - "$MS_TEST_DIR/state/tasks/$nightly/history" <<'RUNS'
+import json, os, sys
+now = int(os.environ["NOW"])
+day = 86400
+def run(n, ago, took, end, why="", count=1, how="clock"):
+    began = now - ago
+    return {"run": f"r{n}", "slot": began, "how": how, "began": began if end != "skipped" else 0,
+            "ended": began + took if end != "skipped" else 0, "end": end, "why": why, "workspace": "", "terminal": 0,
+            "title": "", "pid": 0, "count": count, "chat": "", "agent": "claude", "session": "", "met": "",
+            "waits": False, "message": ""}
+runs = [
+    run(1, 14 * day, 380, "done"),
+    run(2, 11 * day, 0, "skipped", "The last run still went.", count=12),
+    run(3, 7 * day, 95, "stopped", "Stopped by you.", how="now"),
+    run(4, 4 * day, 2400, "stopped", "Its agent reached its 5-hour limit, which is no failure: Plan used up until 14:00."),
+    run(5, 1 * day, 410, "quiet", "It changed nothing, so its workspace was deleted."),
+]
+with open(sys.argv[1], "w", encoding="utf-8") as out:
+    out.write("".join(json.dumps(r) + "\n" for r in runs))
+os.chmod(sys.argv[1], 0o600)
+RUNS
+        fi
+    fi
 fi
 fixture focus "${scene_focus:-$first}"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then

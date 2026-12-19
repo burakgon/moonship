@@ -197,17 +197,18 @@ pub fn inside_as(pid: Option<sys::Pid>, who: crate::who::Who) -> bool {
     pid.is_none_or(|pid| !moonship(pid)) || !who.person()
 }
 
-/// What a client of `pid` is, as this computer's Core tells it: whether it
-/// speaks for a program, the name its words go by where it is a program,
-/// and the answer itself.
-fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>, crate::who::Who) {
-    let told = crate::who::told(pid.and_then(|pid| u32::try_from(pid).ok()));
-    let named = match told {
+/// What a client of `pid` is, as this computer's Core tells it, or, from a
+/// Core of 0.28, as that version judged it (`who::told_and_judged`): whether
+/// it speaks for a program, the name its words go by where it is a
+/// program, the Core's answer, and who it is then.
+fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>, crate::who::Who, crate::who::Who) {
+    let (told, who) = crate::who::told_and_judged(pid.and_then(|pid| u32::try_from(pid).ok()));
+    let named = match who {
         crate::who::Who::Person => None,
         crate::who::Who::Program(Some(terminal)) => Some(format!("Terminal {terminal}")),
         _ => Some("A program in a Terminal".to_owned()),
     };
-    (inside_as(pid, told), named, told)
+    (inside_as(pid, who), named, told, who)
 }
 
 /// Whether process `pid` is `ancestor` or below it.
@@ -792,15 +793,15 @@ impl Host {
             let fd = stream.as_raw_fd();
             // A peer that cannot be told is no person's window.
             let pid = sys::peer_pid(fd).map(|pid| pid as sys::Pid);
-            let (inside, named, told) = match self.keeper {
+            let (inside, named, told, judged) = match self.keeper {
                 Some(_) => peer(pid),
-                None => (false, None, crate::who::Who::Person),
+                None => (false, None, crate::who::Who::Person, crate::who::Who::Person),
             };
             if self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0).is_err() {
                 continue;
             }
             let who = Who { inside, by: named.clone().unwrap_or_default() };
-            let (unsure, older) = (!told.lasting(), told == crate::who::Who::Older);
+            let (unsure, older) = (!told.lasting(), judged == crate::who::Who::Older);
             self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, said: String::new(), peer: pid, unsure, older, declared: false, writing: false });
         }
     }
@@ -814,9 +815,9 @@ impl Host {
         if !client.unsure {
             return None;
         }
-        let (inside, named, told) = peer(client.peer);
+        let (inside, named, told, who) = peer(client.peer);
         client.unsure = !told.lasting();
-        client.older = told == crate::who::Who::Older;
+        client.older = who == crate::who::Who::Older;
         if !client.declared {
             client.who.inside = inside;
         }

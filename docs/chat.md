@@ -65,12 +65,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
   one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run by a
   program in a Terminal, as the Core tells it, `moonship chat give` says that Terminal ("Terminal 2") and refuses
-  `--by`, and the chat names the words of every such client so, whatever its hello says. `give` reaches the chat that holds
-  the Terminal, whatever its agent: one of OpenCode or an agent that speaks ACP takes them as Claude Code's does, and
-  reads them between turns. Only where no chat holds it is a follower started, which there is for Claude Code, Codex,
-  Antigravity and Pi going on in their own program; a Terminal with neither, as OpenCode or Gemini CLI run as their own
-  program in it, or a shell, is refused, and nothing is kept: the part shows why, and its words for the person to
-  copy. `give` waits for the chat, a few seconds: never on a window's
+  `--by`, and the chat names the words of every such client so, whatever its hello says. Every chat is reached, whatever its
+  agent, OpenCode's and an ACP agent's among them, which read the words between turns; only the follower of an agent in its own program is limited to Claude Code, Codex, Antigravity and Pi. A
+  Terminal that holds no chat and none of those, or no agent at all, is refused ("Terminal 3 holds no chat Moonship
+  can give words to. Open its agent as a chat to give it words: …"), and nothing is kept: the part shows why, and its
+  words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
   or the Core's own loop. Request `WriteFor` is the followers' own and no one else's. `moonship chat send ID TEXT|-`
   is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
   where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as

@@ -653,7 +653,7 @@ struct PaneView: View {
                         host.select(terminal.id)
                     } label: {
                         ViewThatFits(in: .horizontal) {
-                            Label(terminal.facts.displayName, systemImage: terminal.facts.glyph).fixedSize()
+                            Label(terminal.facts.displayName, systemImage: host.glyph(of: terminal.id)).fixedSize()
                             Text(verbatim: terminal.facts.displayName).minimumScaleFactor(0.8)
                         }.lineLimit(1)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

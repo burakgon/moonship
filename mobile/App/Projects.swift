@@ -227,6 +227,17 @@ final class Projects {
 
     func projectName(_ group: Group) -> String { labels[group.id] ?? group.name }
 
+    /// The letters and the hue of a project's tile: those it chose in its
+    /// settings (0.29), else those its name gives, as the list draws it.
+    func tile(root: String) -> (letters: String, hue: Int)? {
+        guard let group = groups.first(where: { $0.id == Data(root.utf8) }) else { return nil }
+        let items = group.workspaces.compactMap(\.workspace)
+        let hue =
+            items.lazy.compactMap(\.colour).first.flatMap(ProjectHue.index)
+            ?? Computer.hues(groups.map { (root: String(decoding: $0.id, as: UTF8.self), name: $0.name) })[root] ?? 0
+        return (items.lazy.compactMap(\.letters).first ?? Computer.letters(group.name), hue)
+    }
+
     func projectName(_ row: Row) -> String {
         labels[Data((row.workspace?.root ?? row.folder).utf8)] ?? row.project
     }

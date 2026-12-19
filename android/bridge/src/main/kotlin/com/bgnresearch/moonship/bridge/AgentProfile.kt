@@ -26,6 +26,9 @@ data class AgentProfile(
     val hidden: Boolean = false,
     /** Its colour in the pickers and on its rows (0.29): blue, orange, purple, teal, red, green, pink or yellow; none. */
     val colour: String = "",
+    /** The home and the program of its own, as written, where it has them: what they allow is theirs to decide (0.29). */
+    val ownHome: String = "",
+    val ownProgram: String = "",
 ) {
     val program get() = AgentProgram.named(agent)!!
     /** What follows the `@` of its id: none for the agent as it is. */
@@ -51,7 +54,8 @@ data class AgentProfile(
             // Any profile of the computer's, of another agent too; itself is none.
             val fallback = text("fallback").takeIf { it != id && it.safeLabel(256) && it.none { c -> c.isWhitespace() } }.orEmpty()
             return AgentProfile(id, agent, title, text("name"), text("arguments"), text("model"), text("effort"), named("signIn"), named("usageOf"),
-                fallback, json.opt("hidden") == true, text("colour").takeIf { it in COLOURS }.orEmpty())
+                fallback, json.opt("hidden") == true, text("colour").takeIf { it in COLOURS }.orEmpty(),
+                text("home").takeIf { it.safeLabel(4096) }.orEmpty(), text("program").takeIf { it.safeLabel(4096) }.orEmpty())
         }
 
         /** The profiles of a list, each read alone: one that cannot be read is left out, and so is a second of one id. */

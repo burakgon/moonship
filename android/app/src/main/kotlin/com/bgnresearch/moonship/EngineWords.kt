@@ -6,11 +6,27 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 
 /** The fixed words the engine sends in a chat ("Run this command?", "Allow", "Edited", "It was not sent."), in the
- * phone's language, from `engine-words.tsv`: English, a tab, the translation; `%s` a place filled in. Whole sentences
- * and those with one place; what is not in the table stays as it came. */
+ * phone's language, from `engine-words.tsv`: English, a tab, the translation; `%s` a place filled in, and where a key has
+ * two or more, `%1$s`, `%2$s`, … in the order the English says them, which the translation may turn round. What is not in
+ * the table stays as it came. */
 internal class EngineWords(table: String) {
+    /** A key with its places: its words with a place between each two, and the translation with its places marked. */
+    private class Placed(val key: Regex, val said: String, val places: Int, val words: Int = 0) {
+        /** The translation with each place filled by what [found] took there, as [told] says it. */
+        fun fill(found: MatchResult, told: (String) -> String = { it }): String {
+            if (places == 1) return said.replace("%s", told(found.groupValues[1]))
+            return PLACE.replace(said) { place -> found.groupValues.getOrNull(place.groupValues[1].toInt())?.let(told) ?: place.value }
+        }
+    }
+
     private val whole = HashMap<String, String>()
-    private val placed = ArrayList<Pair<Regex, String>>()
+    private val placed = ArrayList<Placed>()
+    /** The keys with a place that are more than one sentence: "%s was not started. Its folder is not trusted." */
+    private val across = ArrayList<Placed>()
+    /** Who made a task or drafted an issue, in the computer's three forms: said only where a maker stands, as a place of
+     * another key or by [maker], never as a sentence of its own ("Codex in Terminal 3 is working. …" is not a maker). */
+    private val makers = ArrayList<Placed>()
+    private var anyTerminal: String? = null
 
     init {
         for (line in table.lineSequence()) {
@@ -20,27 +36,70 @@ internal class EngineWords(table: String) {
             val english = line.substring(0, tab)
             val said = line.substring(tab + 1).trimEnd('\r')
             if (said.isEmpty()) continue
-            val parts = english.split("%s")
-            if (parts.size == 1) whole[english] = said
-            else if (parts.size == 2) placed += Regex(Regex.escape(parts[0]) + "(.+)" + Regex.escape(parts[1]), RegexOption.DOT_MATCHES_ALL) to said
+            val key = read(english, said) ?: continue
+            if (english in MAKERS) {
+                if (key.places == 0) anyTerminal = said else makers += key
+                continue
+            }
+            if (key.places == 0) whole[english] = said
+            else {
+                placed += key
+                if (BREAK.containsMatchIn(english)) across += key
+            }
         }
-        // The longest first: "Searching the web for %s" before "Searching %s".
-        placed.sortByDescending { it.first.pattern.length }
+        // The most words first: "Searching the web for %s" before "Searching %s", "It did not start (%s)." before
+        // "%1$s did not start (%2$s).".
+        placed.sortByDescending { it.words }
+        across.sortByDescending { it.words }
+        makers.sortByDescending { it.words }
+    }
+
+    /** A maker as the computer names it ("A program in Terminal 24", "Codex in Terminal 3", "A program in a Terminal",
+     * its first letter small as "Made by" goes on), in the table's language; null for anything else. Where [older], a
+     * Terminal alone, as a task's maker was named before 0.29, is a program in it. */
+    fun maker(by: String, older: Boolean = false): String? {
+        val named = by.replaceFirstChar { it.uppercase() }.let { if (older && it.startsWith("Terminal ")) "A program in $it" else it }
+        if (named == MAKERS[2]) return anyTerminal
+        for (key in makers) {
+            val found = key.key.matchEntire(named) ?: continue
+            val number = found.groupValues.last()
+            val agent = if (key.places == 2) found.groupValues[1] else "a"
+            if (number.isEmpty() || !number.all(Char::isDigit) || agent.length > 40 || agent.any { it == '.' || it.isISOControl() }) return null
+            return key.fill(found)
+        }
+        return null
     }
 
     /** [text] in the table's language, or as it came. */
     fun say(text: String): String {
         if (text.isEmpty()) return text
         whole[text]?.let { return it }
-        for ((english, said) in placed) {
-            val found = english.matchEntire(text) ?: continue
-            return said.replace("%s", found.groupValues[1])
+        for (key in placed) {
+            val found = key.key.matchEntire(text) ?: continue
+            return key.fill(found) { place -> maker(place) ?: place }
         }
         return text
     }
 
     /** Words of more than one line, each said on its own: one of the engine's may stand under the agent's. */
     fun lines(text: String): String = text.split('\n').joinToString("\n", transform = ::say)
+
+    /** A note of the engine's, made of several sentences ("Went back to before “Fix it”. The files were taken back too."):
+     * as the table says it whole where it can, else each sentence on its own, where a key of one sentence never takes in
+     * the next. What the table does not know stays as it came. */
+    fun sentences(text: String): String {
+        whole[text]?.let { return it }
+        val parts = text.split(BREAK)
+        if (parts.size == 1) return say(text)
+        for (key in across) {
+            val found = key.key.matchEntire(text) ?: continue
+            return key.fill(found)
+        }
+        return parts.joinToString("") { part ->
+            val lead = part.takeWhile { it == ' ' }
+            lead + say(part.substring(lead.length))
+        }
+    }
 
     /** A step's title: as the table says it, else by its verb and state, else as it came. */
     fun step(title: String, verb: String, state: String): String {
@@ -61,6 +120,39 @@ internal class EngineWords(table: String) {
     }
 
     companion object {
+        /** Where one sentence ends and the next begins: after its stop, before the spaces and a capital, a digit or a quote. */
+        private val BREAK = Regex("(?<=[.!?])(?= +[\\p{Lu}\\d“\"])")
+        /** A place of a key of two or more: `%1$s`. */
+        private val PLACE = Regex("%(\\d)\\\$s")
+        private val NONE = Regex("")
+        /** The computer's three forms of a maker (`tasks::caller`), as the table's keys. */
+        private val MAKERS = listOf("%1\$s in Terminal %2\$s", "A program in Terminal %s", "A program in a Terminal")
+
+        /** A row of the table as the reader takes it: none of no place, one `%s`, or `%1$s` … `%n$s` in order, each once in
+         * its translation; any other is not read, and its sentence stays as it came. */
+        private fun read(english: String, said: String): Placed? {
+            val plain = english.split("%s")
+            if (plain.size > 2) return null
+            if (plain.size == 2) {
+                if (PLACE.containsMatchIn(english) || said.split("%s").size != 2 || PLACE.containsMatchIn(said)) return null
+                return Placed(Regex(Regex.escape(plain[0]) + "(.+)" + Regex.escape(plain[1]), RegexOption.DOT_MATCHES_ALL), said, 1,
+                    plain[0].length + plain[1].length)
+            }
+            val places = PLACE.findAll(english).map { it.groupValues[1].toInt() }.toList()
+            if (places.isEmpty()) return if (PLACE.containsMatchIn(said) || "%s" in said) null else Placed(NONE, said, 0)
+            if (places.size < 2 || places != (1..places.size).toList() || "%s" in said) return null
+            val told = PLACE.findAll(said).map { it.groupValues[1].toInt() }.toList()
+            if (told.sorted() != places) return null
+            val words = PLACE.split(english)
+            val pattern = buildString {
+                for ((at, part) in words.withIndex()) {
+                    append(Regex.escape(part))
+                    if (at < places.size) append(if (at == places.size - 1) "(.+)" else "(.+?)")
+                }
+            }
+            return Placed(Regex(pattern, RegexOption.DOT_MATCHES_ALL), said, places.size, words.sumOf { it.length })
+        }
+
         @Volatile private var turkish: EngineWords? = null
 
         /** The table for the phone's language: Turkish has one, English needs none. */
@@ -88,6 +180,14 @@ internal fun said(text: String): String {
     val language = LocalConfiguration.current.locales[0].language
     if (language != "tr" || text.isEmpty()) return text
     return EngineWords.of(LocalContext.current, language)?.say(text) ?: text
+}
+
+/** A note of the engine's in the phone's language, sentence by sentence where the whole is not in the table. */
+@Composable
+internal fun saidSentences(text: String): String {
+    val language = LocalConfiguration.current.locales[0].language
+    if (language != "tr" || text.isEmpty()) return text
+    return EngineWords.of(LocalContext.current, language)?.sentences(text) ?: text
 }
 
 /** Why a card asks, line by line: the agent's own words, and the engine's under them. */

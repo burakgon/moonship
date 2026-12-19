@@ -193,7 +193,27 @@ private fun Reader.listMarks(terminals: Set<Int>): ListMarks? {
     }
     val notices = if (remaining >= 12) long() else 0
     val unread = if (remaining >= 4) int().coerceIn(0, 1_000_000) else 0
-    return ListMarks(workspaces, marks, muted, touched, notices, unread)
+    // What does not read leaves the rest of the list as it is.
+    val plans = try { plans(terminals) } catch (_: LinkException) { emptyMap() } catch (_: java.nio.BufferUnderflowException) { emptyMap() }
+    return ListMarks(workspaces, marks, muted, touched, notices, unread, plans)
+}
+
+/** Each Terminal whose conversation waits for its plan (`layout.rs`, `PlanStop::write`): its number, its way's word, the
+ * time (0 for none) and its limit's name. The awake flag ends the answer after them: a Core that tells none of them ends
+ * with that flag alone, four bytes that are no count. One of a way not known here is read past, as is one not listed. */
+private fun Reader.plans(terminals: Set<Int>): Map<Int, PlanStop> {
+    if (remaining < 8) return emptyMap()
+    // Each takes 24 bytes at least: its number, its way's word with its length, the time and its name's length.
+    val count = int().also { verify(it in 0..(remaining - 4) / 24) }
+    val plans = HashMap<Int, PlanStop>()
+    repeat(count) {
+        val terminal = int()
+        val case = PlanStop.Case.named(string(256))
+        val until = long()
+        val limit = string(256)
+        if (case != null && terminal in terminals) plans[terminal] = PlanStop(case, until.coerceAtLeast(0), PlanStop.called(limit))
+    }
+    return plans
 }
 
 /** After the revisions, 0.18 names the Terminals that hold a chat. Ids

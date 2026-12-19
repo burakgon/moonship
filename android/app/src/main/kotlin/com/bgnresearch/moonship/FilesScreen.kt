@@ -200,7 +200,8 @@ private fun FileList(
     }
     val list = rememberLazyListState()
     LaunchedEffect(folder?.path, page.query) { list.scrollToItem(0) }
-    val dates = remember(context) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    // The day in the phone's own words, the time of day as Moonship writes it.
+    val dates = remember(context) { DateFormat.getDateInstance(DateFormat.SHORT) }
 
     Column(Modifier.fillMaxSize()) {
         Top(t(R.string.files), page.host.profile.name, {
@@ -264,7 +265,7 @@ private fun FileList(
                 val summary = when {
                     entry.link -> t(R.string.file_link)
                     entry.directory -> null
-                    else -> listOfNotNull(byteSize(entry.size), entry.modified?.let { dates.format(Date(it * 1000)) })
+                    else -> listOfNotNull(byteSize(entry.size), entry.modified?.let { dates.format(Date(it * 1000)) + " " + timeOfDay(it * 1000) })
                         .joinToString("  ·  ")
                 }
                 Row(

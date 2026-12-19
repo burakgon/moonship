@@ -134,22 +134,36 @@ import Testing
         #expect(turn(1200, "stopped") == ["turn-t", "x", "foot-t"])
     }
 
-    @Test func stepsBeyondTheLastThreeOfARowFoldIntoOneLine() {
-        var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
-        for n in 0..<5 {
-            items.append(
-                item(["id": "s\(n)", "kind": "step", "at": 2 + n, "turn": "t2", "verb": "read", "state": "done"]))
+    /// What went well folds into one line, while the turn goes on too;
+    /// what failed stays in sight; opened, every step shows.
+    @Test func whatWentWellInARowFoldsIntoOneLine() {
+        func steps(failing: Int? = nil) -> [ChatItem] {
+            var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
+            for n in 0..<5 {
+                items.append(
+                    item([
+                        "id": "s\(n)", "kind": "step", "at": 2 + n, "turn": "t2", "verb": "read",
+                        "state": n == failing ? "failed" : "done",
+                    ]))
+            }
+            return items
         }
-        let rows = ChatFeed.rows(items, state: ChatState(json: ["phase": "asking"]), opened: [])
+        let rows = ChatFeed.rows(steps(), state: ChatState(json: ["phase": "asking"]), opened: [])
         guard case .steps(_, let folded, let shown) = rows.last else {
             Issue.record("no row of steps")
             return
         }
-        #expect(folded.map(\.id) == ["s0", "s1"] && shown.map(\.id) == ["s2", "s3", "s4"])
+        #expect(folded.map(\.id) == ["s0", "s1", "s2", "s3", "s4"] && shown.isEmpty)
         // In the simulator's own language, as the other tests read words.
-        let read = String(localized: "read \(2) files")
+        let read = String(localized: "read \(5) files")
         #expect(ChatTime.summary(folded) == read.prefix(1).uppercased() + read.dropFirst())
-        let open = ChatFeed.rows(items, state: nil, opened: ["fold-s0"])
+        let failed = ChatFeed.rows(steps(failing: 3), state: ChatState(json: ["phase": "asking"]), opened: [])
+        guard case .steps(_, let well, let left) = failed.last else {
+            Issue.record("no row of steps with one failed")
+            return
+        }
+        #expect(well.map(\.id) == ["s0", "s1", "s2", "s4"] && left.map(\.id) == ["s3"])
+        let open = ChatFeed.rows(steps(), state: nil, opened: ["fold-s0"])
         guard case .steps(_, let none, let all) = open.last else { return }
         #expect(none.isEmpty && all.count == 5)
     }
@@ -222,6 +236,10 @@ import Testing
         // No time under a second.
         #expect(ChatTime.duration(400) == nil)
         #expect(ChatTime.worked(444_000, end: "stopped") == String(localized: "Stopped after \("7 m 24 s")"))
+        // One a message sent into it cut short says so, as the window's fold.
+        #expect(ChatTime.worked(18_000, end: "stopped", by: "message") == String(localized: "Cut short after \("18 s")"))
+        #expect(ChatTime.worked(400, end: "stopped", by: "message") == String(localized: "Cut short"))
+        #expect(ChatTime.worked(18_000, end: "done", by: "message") == String(localized: "Worked for \("18 s")"))
     }
 
     @Test func aCardShowsWhatIsHiddenAsWhatItIs() {
@@ -259,26 +277,82 @@ import Testing
         }
     }
 
+    /// A row's words as the phone's table says them: `%s` is `%@`, `%2$s` is `%2$@`.
+    private static func phone(_ text: String) -> String {
+        text.replacingOccurrences(of: #"%(\d+\$)?s"#, with: "%$1@", options: .regularExpression)
+    }
+
+    /// A row's sentence with its places filled: each its own words, a line
+    /// break in one of them too, as the engine fills them.
+    private static func filled(_ text: String) -> String {
+        let fills = ["cargo bench", "src/main.rs", "two\nlines"]
+        var said = text.replacingOccurrences(of: "%s", with: fills[0])
+        for n in 1...3 { said = said.replacingOccurrences(of: "%\(n)$s", with: fills[n - 1]) }
+        return said
+    }
+
+    /// The form of `TURKISH-REVIEW.md`, "Rows of two places": places in the
+    /// English order, the Turkish in its own; each place as little as it
+    /// can but the last; a row whose places do not fit is not read.
+    @Test func aSentenceOfTwoPlacesIsSaidWithItsPlacesWhereTheTurkishPutsThem() {
+        let words = ChatWords([
+            "Pulled %1$@ from %2$@.": "%1$@, %2$@ kaynağından çekildi.",
+            "Took %1$@ as %2$@ has it.": "%2$@ tarafındaki gibi %1$@ alındı.",
+            "%1$@ did not start: %2$@": "%1$@ başlamadı: %2$@",
+            "Pulled 3 commits from origin.": "origin kaynağından 3 commit çekildi.",
+            "Moved %2$@ to %1$@.": "%1$@ %2$@",
+            "Copied %1$@ to %2$@.": "%1$@ → %1$@",
+            "Sent %1$@ to %2$@.": "%1$@ gönderildi.",
+            "Kept %1$@ and %@.": "%1$@ %@",
+            "Searching %@": "Aranıyor: %@",
+            "Searching the web for %@": "Web’de aranıyor: %@",
+            "It did not start (%@).": "Başlamadı (%@).",
+            "%1$@ did not start (%2$@).": "%1$@ başlamadı (%2$@).",
+        ])
+        #expect(words.local("Pulled main from origin.") == "main, origin kaynağından çekildi.")
+        // The Turkish turns them round.
+        #expect(words.local("Took notes.md as main has it.") == "main tarafındaki gibi notes.md alındı.")
+        // The first as little as it can, the last the rest, line breaks too.
+        #expect(
+            words.local("Codex did not start: its folder: is gone\nTry again.")
+                == "Codex başlamadı: its folder: is gone\nTry again.")
+        #expect(words.local("Pulled a from b from c.") == "a, b from c kaynağından çekildi.")
+        // A whole key before any with places.
+        #expect(words.local("Pulled 3 commits from origin.") == "origin kaynağından 3 commit çekildi.")
+        // Places out of order, one twice, one missing, both kinds: as it came.
+        for english in ["Moved a to b.", "Copied a to b.", "Sent a to b.", "Kept a and b."] {
+            #expect(words.local(english) == english)
+        }
+        // The longest first, as before.
+        #expect(words.local("Searching the web for cats") == "Web’de aranıyor: cats")
+        #expect(words.local("Searching src") == "Aranıyor: src")
+        // By the key's own words, its places left out, as Android's reader:
+        // "It did not start (%@)." before "%1$@ did not start (%2$@).".
+        #expect(words.local("It did not start (no such file).") == "Başlamadı (no such file).")
+        #expect(words.local("Codex did not start (no such file).") == "Codex başlamadı (no such file).")
+        // A place is at least one character.
+        #expect(words.local("Pulled  from origin.") == "Pulled  from origin.")
+        // What a place holds is never read as a place.
+        #expect(words.local("Pulled %2$@ from x.") == "%2$@, x kaynağından çekildi.")
+    }
+
     @Test func theEnginesOwnSentencesAreSaidInThePhonesLanguage() throws {
         let rows = engineWords
         #expect(rows.count > 200)
-        let words = ChatWords(
-            Dictionary(
-                rows.map {
-                    (
-                        $0.english.replacingOccurrences(of: "%s", with: "%@"),
-                        $0.turkish.replacingOccurrences(of: "%s", with: "%@")
-                    )
-                }
-            ) {
-                first, _ in first
-            })
+        let words = ChatWords(Dictionary(rows.map { (Self.phone($0.english), Self.phone($0.turkish)) }) { first, _ in first })
         for row in rows {
-            // Every sentence, its one place filled with a command.
-            let english = row.english.replacingOccurrences(of: "%s", with: "cargo bench")
-            #expect(
-                words.local(english) == row.turkish.replacingOccurrences(of: "%s", with: "cargo bench"),
-                "\(row.english)")
+            if ChatWords.makerKeys.contains(Self.phone(row.english)) {
+                // A maker is said where a maker stands, never as a sentence of its own.
+                let maker = { (text: String) in
+                    text.replacingOccurrences(of: "%1$s", with: "Codex").replacingOccurrences(of: "%2$s", with: "24")
+                        .replacingOccurrences(of: "%s", with: "24")
+                }
+                #expect(words.maker(maker(row.english)) == maker(row.turkish), "\(row.english)")
+                #expect(words.local(maker(row.english)) == maker(row.english), "\(row.english)")
+                continue
+            }
+            // Every sentence, its places filled.
+            #expect(words.local(Self.filled(row.english)) == Self.filled(row.turkish), "\(row.english)")
         }
         // What is not ours, the agent's own words, stays as it came.
         #expect(words.local("Which color?") == "Which color?")
@@ -294,9 +368,7 @@ import Testing
         #expect(table.count == rows.count)
         for row in rows {
             // Word for word Android's: a row missing or different on either side is red.
-            #expect(
-                table[row.english.replacingOccurrences(of: "%s", with: "%@")]
-                    == row.turkish.replacingOccurrences(of: "%s", with: "%@"), "\(row.english)")
+            #expect(table[Self.phone(row.english)] == Self.phone(row.turkish), "\(row.english)")
         }
     }
 

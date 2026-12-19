@@ -58,11 +58,16 @@ final class WorkspaceWork {
         }
     }
 
+    /// Allows a repository's action as the question showed it: one its
+    /// file changed since is refused, and shown again as it is now.
     func allow(_ host: Computer, folder: String, _ action: ProjectAction) {
         Task {
-            switch await host.projectAnswer(["actions", folder, "allow", action.id]) {
+            let shown = action.hash.isEmpty ? [] : ["--shown", action.hash]
+            switch await host.projectAnswer(["actions", folder, "allow", action.id] + shown) {
             case .success(let answer): actions = ProjectActions(answer) ?? actions
-            case .failure(let why): problem = why.words
+            case .failure(let why):
+                problem = why.words
+                await read(host, folder: folder)
             }
         }
     }
@@ -149,6 +154,10 @@ struct WorkMenuItems: View {
                     }
                 }
                 .accessibilityIdentifier("workspace-pull")
+            }
+            if let root = host.projects.row(for: terminal.id)?.workspace?.root, host.doesWork {
+                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, root) }
+                    .accessibilityIdentifier("workspace-issues")
             }
             Divider()
         }
@@ -246,6 +255,8 @@ struct PullRequestPage: View {
     @State private var merging: String?
     @State private var log: (check: PullPage.Check, text: String)?
     @State private var handed: String?
+    /// The eye as it was just turned, until the page is read again.
+    @State private var watching: Bool?
 
     private var id: String? { host.projects.row(for: terminal.id)?.workspace?.id.word }
     private var number: Int? {
@@ -264,6 +275,7 @@ struct PullRequestPage: View {
                 head(page)
                 checks(page)
                 threads(page)
+                said(page)
                 merge(page)
             } else if none {
                 Text("This workspace has no open pull request.").foregroundStyle(Ink.secondary)
@@ -341,6 +353,23 @@ struct PullRequestPage: View {
         }
     }
 
+    /// Opens or closes the eye: the computer tells the workspace's agent of
+    /// failed checks, new comments and a conflict by itself.
+    private func watch(_ on: Bool) {
+        guard let id else { return }
+        watching = on
+        Task {
+            switch await host.projectAnswer(["pull-watch", id, on ? "on" : "off"]) {
+            case .success:
+                await read()
+                watching = nil
+            case .failure(let why):
+                watching = nil
+                problem = why.words
+            }
+        }
+    }
+
     /// What the computer writes for the agent: into the field of the
     /// workspace's chat, to be read and sent; else copied.
     private func hand(_ what: [String]) {
@@ -379,7 +408,7 @@ struct PullRequestPage: View {
                 Text(verbatim: "\(PullWords.state(page.state)) · \(page.branch) → \(page.base)")
                     .font(.subheadline).foregroundStyle(Ink.secondary)
                 HStack(spacing: 8) {
-                    Text("\(page.files) files")
+                    Text(page.files == 1 ? "1 file" : "\(page.files) files")
                     Text(verbatim: "+\(page.added)").foregroundStyle(Ink.added)
                     Text(verbatim: "−\(page.removed)").foregroundStyle(Ink.removed)
                 }
@@ -387,6 +416,20 @@ struct PullRequestPage: View {
             }
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
+            if page.state == "open" || page.state == "draft" {
+                Toggle(isOn: Binding(get: { watching ?? page.watch }, set: watch)) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("Tell the Agent", systemImage: "eye")
+                        Text(
+                            "When a check fails or a comment comes, the agent hears of it without a press: once for each change, and never while it works or asks you something."
+                        )
+                        .font(.footnote).foregroundStyle(Ink.secondary)
+                    }
+                }
+                .toggleStyle(GreenSwitch())
+                .disabled(watching != nil)
+                .accessibilityIdentifier("pull-watch")
+            }
             if !page.untold.isEmpty || page.outside > 0 {
                 VStack(alignment: .leading, spacing: 8) {
                     if !page.untold.isEmpty { Text(verbatim: page.untold).font(.subheadline) }
@@ -474,6 +517,46 @@ struct PullRequestPage: View {
                     .padding(.vertical, 4)
                 }
             }
+        }
+    }
+
+    /// What was said of the whole: each review and comment with who wrote
+    /// it, as the window's page has them under "On the whole".
+    @ViewBuilder private func said(_ page: PullPage) -> some View {
+        let said = page.comments.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.kind != "comment" }
+        if !said.isEmpty {
+            Section("On the Whole") {
+                ForEach(said.suffix(30)) { comment in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(
+                                verbatim: comment.author == page.viewer && !page.viewer.isEmpty
+                                    ? String(localized: "\(comment.author) (you)") : comment.author
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            if let (word, ink) = Self.kind(comment.kind) {
+                                Text(word).font(.caption.weight(.medium)).foregroundStyle(ink)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(ink.opacity(0.14), in: .rect(cornerRadius: 5))
+                            }
+                        }
+                        if !comment.body.isEmpty {
+                            Text(verbatim: comment.body).font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(8)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    static func kind(_ kind: String) -> (LocalizedStringKey, Color)? {
+        switch kind {
+        case "approved": ("Approved", Ink.done)
+        case "changes": ("Asks for Changes", Ink.failed)
+        case "dismissed": ("Dismissed", Ink.tertiary)
+        default: nil
         }
     }
 

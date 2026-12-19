@@ -15,19 +15,87 @@ class EngineWordsTest {
 
     @Test fun everyLineOfTheTableIsSaidInTurkish() {
         assertTrue("the table has its lines", rows.size > 10)
+        val numbered = Regex("%(\\d)\\\$s")
         for ((english, turkish) in rows) {
+            if (english in MAKERS) {
+                // A maker is said where a maker stands, never as a sentence of its own.
+                val fill = { text: String -> numbered.replace(text.replace("%s", "24")) { if (it.groupValues[1] == "1") "Codex" else "24" } }
+                assertEquals(english, fill(turkish), words.maker(fill(english)))
+                assertEquals(english, fill(english), words.say(fill(english)))
+                continue
+            }
             val places = english.split("%s").size - 1
-            when (places) {
-                0 -> assertEquals(english, turkish, words.say(english))
-                1 -> {
+            val named = numbered.findAll(english).count()
+            when {
+                named > 0 -> {
+                    // Two places or more, named in the English's order; the Turkish says each once, in its own order.
+                    assertEquals(english, 0, places)
+                    assertTrue(english, named >= 2)
+                    assertEquals(english, (1..named).toList(), numbered.findAll(english).map { it.groupValues[1].toInt() }.toList())
+                    assertEquals(english, (1..named).toList(), numbered.findAll(turkish).map { it.groupValues[1].toInt() }.toList().sorted())
+                    for (filled in listOf(listOf("Codex", "exit 2", "x"), listOf("src/render.rs", "origin/main", "y"), listOf("İçerik.md", "3 commits", "z"))) {
+                        val fill = { text: String -> numbered.replace(text) { filled[it.groupValues[1].toInt() - 1] } }
+                        assertEquals(english, fill(turkish), words.say(fill(english)))
+                    }
+                }
+                places == 0 -> assertEquals(english, turkish, words.say(english))
+                places == 1 -> {
                     // A place filled in with words of its own, even ones that look like the table's.
                     for (filled in listOf("cargo bench idle_frames", "src/render.rs", "İçerik.md")) {
                         assertEquals(english, turkish.replace("%s", filled), words.say(english.replace("%s", filled)))
                     }
                 }
-                else -> Unit // More than one place is not taken: it stays as it came.
+                else -> throw AssertionError("$english: two places are named %1\$s and %2\$s")
             }
         }
+    }
+
+    /** The form of rows of two places (road-0290's TURKISH-REVIEW.md): the Turkish may turn the places round, and a row
+     * that does not hold each place once is not read. */
+    @Test fun aRowOfTwoPlacesTakesEachInItsOrder() {
+        assertEquals("Git dosya ağacında olması gereken 12 dosyanın yalnızca 9 tanesi vardı, bu yüzden tutulmadı.",
+            words.say("Git's tree of the files held 9 of the 12 it should, so it was not kept."))
+        assertEquals("3 commits, origin/main kaynağından çekildi.", words.say("Pulled 3 commits from origin/main."))
+        // The first place takes the least it can, the last the rest: a colon in what an agent said stays its own.
+        assertEquals("Codex başlamadı: exit 2: not found", words.say("Codex did not start: exit 2: not found"))
+        // A whole sentence goes before one with places.
+        assertEquals("Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: saati başlamadı. Çalıştırmak için Moonship’i yeniden başlatın.",
+            words.sentences("This computer's Moonship does not run scheduled tasks: its clock has not started. Restart Moonship to run them."))
+        val odd = EngineWords("Took %1\$s as %2\$s has it.\t%1\$s alındı.\nMoved %2\$s to %1\$s.\t%1\$s %2\$s.\nSaid %s and %1\$s.\t%s %1\$s.\n" +
+            "Kept %1\$s from %2\$s.\t%2\$s içinden %1\$s tutuldu.\n")
+        for (text in listOf("Took a.rs as main has it.", "Moved b to a.", "Said x and y.")) assertEquals(text, odd.say(text))
+        assertEquals("main içinden a.rs tutuldu.", odd.say("Kept a.rs from main."))
+    }
+
+    /** Who made a task or drafted an issue, in the computer's three forms (`tasks::caller`), said in Turkish wherever a
+     * phone shows one, and nowhere else. */
+    @Test fun aMakerIsSaidWhereAMakerStands() {
+        assertEquals("Terminal 24 içindeki bir program", words.maker("A program in Terminal 24"))
+        assertEquals("Terminal 24 içindeki bir program", words.maker("a program in Terminal 24"))
+        assertEquals("Terminal 3 içindeki Claude Code", words.maker("Claude Code in Terminal 3"))
+        assertEquals("Bir Terminal’deki bir program", words.maker("A program in a Terminal"))
+        // A Core before 0.29 named the Terminal alone.
+        assertEquals("Terminal 7 içindeki bir program", words.maker("Terminal 7", older = true))
+        for (other in listOf("Terminal 7", "Claude Code", "Codex in Terminal three", "It is on its way. Codex in Terminal 3", "")) {
+            assertEquals(other, null, words.maker(other))
+        }
+        // The list's row and a task's page, as the coordinator has them, and a draft's row.
+        val tr = File("src/main/res/values-tr/tasks_029.xml").readText()
+        fun string(name: String) = Regex("<string name=\"$name\">([^<]*)</string>").find(tr)!!.groupValues[1].replace("\\'", "'")
+        assertEquals("Oluşturan: Terminal 24 içindeki bir program. Çalışabilmesi için açın.",
+            String.format(string("task_made_waiting"), words.maker("A program in Terminal 24")))
+        assertEquals("Taslak: Terminal 24 içindeki bir program · gönderilmedi",
+            String.format(string("issue_draft_by"), words.maker("A program in Terminal 24")))
+        // The bell's entry the computer titles, its maker said too.
+        assertEquals("Oluşturan: Terminal 24 içindeki bir program", words.say("Made by a program in Terminal 24"))
+        assertEquals("Oluşturan: Terminal 3 içindeki Codex", words.say("Made by Codex in Terminal 3"))
+        assertEquals("Oluşturan: Bir Terminal’deki bir program", words.say("Made by a program in a Terminal"))
+        // A sentence that names an agent in a Terminal is not taken for a maker.
+        for (sentence in listOf("Codex in Terminal 3 is working. It is sent once it can take it.", "Stopped by Claude Code in Terminal 3.",
+            "Codex in Terminal 3")) {
+            assertEquals(sentence, sentence, words.say(sentence))
+        }
+        assertEquals("Terminal 3 içinde kuruluyor.", words.say("It is being installed in Terminal 3."))
     }
 
     @Test fun aStepIsTitledByItsVerbAndStateWhereItsTitleIsNotInTheTable() {
@@ -59,9 +127,28 @@ class EngineWordsTest {
         assertEquals("cargo bench ile başlayan komutlara her zaman izin ver", words.say("Always allow commands that begin with cargo bench"))
     }
 
+    /** A note of taking back (`chat/talk/back.rs`) is made of sentences the table holds one by one. */
+    @Test fun aNoteOfSeveralSentencesIsSaidSentenceBySentence() {
+        assertEquals("“Fix the parser.” öncesine dönüldü. Dosyalar da geri alındı. O kontrol noktasında bu klasörün içinde olan bir depo, " +
+            "vendor/lib/, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu.",
+            words.sentences("Went back to before “Fix the parser.”. The files were taken back too. A repository inside this folder at that " +
+                "checkpoint, vendor/lib/, is no longer there: files made since were kept, as some may be its own."))
+        // One the table does not know stays as it came beside those it does.
+        assertEquals("Mesajınızın öncesine dönüldü. 2 files could not be taken back and stay as they were: a.rs, b.rs.",
+            words.sentences("Went back to before your message. 2 files could not be taken back and stay as they were: a.rs, b.rs."))
+        // A key of more than one sentence is taken whole, and one sentence as the table says it.
+        assertEquals(words.say("Codex was not started. Its folder is not trusted."), words.sentences("Codex was not started. Its folder is not trusted."))
+        assertEquals("Claude Code 5 saatlik sınırına ulaştı", words.sentences("Claude Code reached its 5-hour limit"))
+        assertEquals("Measure the frames. Then stop.", words.sentences("Measure the frames. Then stop."))
+    }
+
     @Test fun whatIsNotInTheTableStaysAsItCame() {
         for (text in listOf("", "Measure the frames a hidden pane draws", "cargo test render", "Allow github › create_pull_request ")) {
             assertEquals(text, words.say(text))
         }
+    }
+
+    private companion object {
+        val MAKERS = setOf("%1\$s in Terminal %2\$s", "A program in Terminal %s", "A program in a Terminal")
     }
 }

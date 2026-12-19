@@ -28,6 +28,8 @@ data class ShipStatus(
     val rewritten: Boolean = false,
     /** The merge, rebase, cherry-pick or revert Git waits in. */
     val paused: GitPaused? = null,
+    /** The repository has no remote (0.29's last round): nowhere to push, so no step names a push or its count. */
+    val remoteless: Boolean = false,
 ) {
     /** The branch it started from, as a person calls it. */
     val baseName get() = base.ifEmpty { baseFrom.substringAfterLast('/') }
@@ -230,6 +232,7 @@ private fun JSONObject.ship(workspace: String): ShipStatus {
         baseFrom = (opt("baseFrom") as? String).orEmpty().take(512),
         rewritten = opt("rewritten") == true,
         paused = (opt("paused") as? JSONObject)?.paused(),
+        remoteless = opt("remoteless") == true,
     )
 }
 

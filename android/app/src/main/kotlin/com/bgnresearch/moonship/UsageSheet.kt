@@ -105,7 +105,7 @@ internal fun UsageSheet(host: Computer, close: () -> Unit) {
         // One set of columns for every plan: the bars of all of them start and end in one place.
         val clock = planClock(host.clockNow)
         val lines = shown.associate { profile ->
-            profile.id to host.reading(profile)?.windows.orEmpty().map { LimitLine.of(it, clock.now, say, clock.zone, clock.locale, clock.hours24) }
+            profile.id to host.reading(profile)?.windows.orEmpty().map { LimitLine.of(it, clock.now, say, clock.zone, clock.locale) }
         }
         val all = lines.values.flatten()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {

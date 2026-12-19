@@ -468,7 +468,8 @@ private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue,
             if (at != null) Glyph(G.FileText, tint = ink.quiet, size = 16.dp)
             Text(if (at != null) value.substringAfterLast('/') else value, color = ink.text, fontSize = 15.sp, maxLines = 1,
                 fontFamily = if (at == null) FontFamily.Monospace else null)
-            Text(about, color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // An agent's own command comes with the engine's line, said by its table; a file's line is its folder.
+            Text(if (at == null) said(about) else about, color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

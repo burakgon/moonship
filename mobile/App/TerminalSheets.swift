@@ -285,10 +285,10 @@ private struct ClosingTab: View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: facts.displayName).lineLimit(2)
-                Text(verbatim: facts.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(verbatim: host.subtitle(of: id)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         } icon: {
-            Image(systemName: facts.glyph).foregroundStyle(facts.accent)
+            Image(systemName: host.glyph(of: id)).foregroundStyle(host.waitsForPlan(id) ? Ink.waiting : facts.accent)
         }
     }
 }

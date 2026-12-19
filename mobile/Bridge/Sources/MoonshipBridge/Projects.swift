@@ -36,6 +36,34 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     /// On the row of a project's own folder (0.27): what the project was
     /// last started with.
     public let lastStart: LastStart?
+    /// On every row of a project that chose them in its settings (0.29).
+    private let color, mark: LooseWords?
+
+    /// The colour its project chose, one of `AgentProfile.colours`; nil
+    /// where it chose none, or a word this app does not know.
+    public var colour: String? {
+        color?.text.flatMap { AgentProfile.colours.contains($0) ? $0 : nil }
+    }
+
+    /// The letters or the emoji its project chose for its tile: up to two
+    /// characters, as the computer keeps them; nil for none.
+    public var letters: String? {
+        guard let mark = mark?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !mark.isEmpty,
+            mark.count <= 2, mark.utf8.count <= 64,
+            !mark.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format && $0.value != 0x200D && !(0xFE00...0xFE0F).contains($0.value) })
+        else { return nil }
+        return mark
+    }
+}
+
+/// Words a computer may also have written as something else: read where
+/// they are words, else left unread, never the whole answer.
+struct LooseWords: Decodable, Sendable, Equatable {
+    let text: String?
+
+    init(from decoder: any Decoder) throws {
+        text = try? decoder.singleValueContainer().decode(String.self)
+    }
 }
 
 /// What a project, or the whole computer, was last started with (0.27):
