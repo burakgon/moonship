@@ -99,7 +99,7 @@ A way to go through a Terminal's screen and scrollback and select text with the 
 _Avoid_: mark mode, visual mode
 
 **Theme**:
-The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, OLED) or one imported from a Ghostty or iTerm2 file. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
+The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, Slate, OLED) or one imported from a Ghostty or iTerm2 file. Dark is a neutral grey; Slate is the blue-grey dark that Moonship had before 0.29; OLED is true black. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
 _Avoid_: color scheme, palette (for the user's word)
 
 ### Agents
@@ -165,7 +165,7 @@ A **Chat** stopped by its plan sending "continue" once when the plan starts anew
 _Avoid_: auto-resume, retry
 
 **Project's own profile**:
-The **Profile** that every new piece of work in a **Project** starts with, in place of the one used last: Always Start With… in the project's menu.
+The **Profile** that every new piece of work in a **Project** starts with, in place of the one used last: Agent on the project's page, or Start New Work With… in its menu. Goes in, beside it, names where that work happens.
 _Avoid_: default agent
 
 **Hidden profile**:
@@ -446,8 +446,12 @@ _Avoid_: dictation (but for macOS's own setting), voice input, speech-to-text
 The user's list of names and words that **Talk** is told to expect.
 _Avoid_: vocabulary, dictionary
 
+**Section** (of Settings):
+A page of settings on one subject, listed at the left of Settings, the first six alone and the rest under Agents, Code or Devices.
+_Avoid_: tab; pane (a **Pane** is a Terminal)
+
 **Toast**:
-A short note at the window's bottom right of what was just done, with Undo where it can be undone, that goes by itself after six seconds.
+A short note at the window's bottom right of what was just done, its action such as Undo at its end, that goes by itself after five seconds while the pointer is not on it; three at most.
 _Avoid_: snackbar; banner (an **Alert**'s)
 
 **Short screen**:

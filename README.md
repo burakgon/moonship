@@ -73,7 +73,7 @@ Claude Code, Codex, Pi and Antigravity can be used both ways, and OpenCode and t
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, or the one it always starts with, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
+Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, or the one its page names, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
@@ -204,7 +204,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 - **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off.
 - **Updates you can read first.** **Check for Updates…** shows what is new before you install it. Your terminals keep running through it. Only a version signed by BGN Research is installed.
-- **Your look.** Light, dark and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it.
+- **Your look.** Light, dark, slate and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it, and Settings finds any setting by the words you would use for it.
 - **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. Chromium takes most of the space: about 300 MiB on disk.
 
 ## Build it yourself
