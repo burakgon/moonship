@@ -278,6 +278,32 @@ _Avoid_: permission (for the line), allowlist
 An agent that Claude Code hands part of the work to, set up in a file of its own. Not a **Helper**, which is a Terminal of Moonship's.
 _Avoid_: child agent, helper
 
+### Shipping the work
+
+**Update from main**:
+Bringing the new commits of the branch a **Workspace** started from into it, by a merge. Before the branch is pushed, Rebase onto main… puts its commits on top instead. The base's own name stands for main.
+_Avoid_: sync, rebase (for the merge)
+
+**Settled** (a conflict):
+A file whose conflict was given an answer while Git's merge or rebase still waits. Undo puts it back in conflict until the operation goes on.
+_Avoid_: resolved (until the operation goes on)
+
+**Pull request page**:
+A pull request's checks, conversation and **Next step** in the **Main area**, over its **Workspace**.
+_Avoid_: PR view, PR panel
+
+**Pull request mark**:
+The pull request's number and checks at the end of its **Workspace**'s row: a cross when checks fail, a dot while they run, a tick when they pass.
+_Avoid_: badge; status (a Status is an Agent's)
+
+**Writer**:
+The Agent that writes a commit message, or a pull request's title and description, when the sparkle beside the field is pressed.
+_Avoid_: generate, AI commit
+
+**Eye** (of a pull request):
+Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent, without a press, of failed checks, new comments and a conflict, once per change (ADR-0034).
+_Avoid_: autofix, autopilot
+
 ### What runs underneath
 
 **Core**:
