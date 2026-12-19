@@ -4,8 +4,8 @@
 //! closed, reopened, taken and labelled; and a workspace started from one
 //! with its words. Every request goes off the main thread to the project's
 //! computer, and what has not come yet says so.
-use super::agents::{Look, draw_button, scrim, sheet_frame};
-use super::card::{self, Paint, tint};
+use super::agents::{Look, draw_button};
+use super::card::{Paint, tint};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
@@ -16,7 +16,8 @@ use super::talk::pictures::{Pictures, Source};
 use super::talk::text::{self, Laid};
 use super::tasks_page::{fit, lines_of, px, wide};
 use super::text_field::TextField;
-use super::theme::Theme;
+use super::look::{self as the, State};
+use super::theme::{Theme, scale as the_scale};
 use crate::chat::js::J;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::cell::RefCell;
@@ -28,7 +29,6 @@ use std::time::{Duration, Instant};
 const WIDE: f64 = 1100.;
 const HIGH: f64 = 760.;
 const MARGIN: f64 = 24.;
-const RADIUS: f64 = 14.;
 const HEAD: f64 = 56.;
 const BAR: f64 = 52.;
 const ROW: f64 = 56.;
@@ -863,6 +863,22 @@ impl IssuesPage {
 }
 
 impl IssuesPage {
+    /// What the detail says with no issue to show, and whether it failed:
+    /// a project with no repository on GitHub, or none open, is no failure.
+    fn empty_words(&self) -> Option<(String, bool)> {
+        match &self.listing {
+            Listing::Failed(why) => {
+                let none = why == "This project has no GitHub repository among its remotes." || why.starts_with("Open a folder of a project on GitHub") || why.starts_with("No project open on ");
+                Some((why.clone(), !none))
+            }
+            Listing::Ready if self.issues.is_empty() && self.drafts.is_empty() && self.new.is_none() => {
+                let words = if self.searched.is_empty() && self.label.is_none() && self.milestone.is_none() && self.who == "all" { "No issues here." } else { "No issue fits these filters." };
+                Some((words.to_owned(), false))
+            }
+            _ => None,
+        }
+    }
+
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
         let (w, h) = (size.0 as i32, size.1 as i32);
@@ -870,7 +886,9 @@ impl IssuesPage {
         let sheet_h = (h - 2 * p(MARGIN)).min(p(HIGH)).max(p(300.));
         let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
         let title = Rect { x: sheet.x + p(PAD), y: sheet.y, width: p(400.), height: p(HEAD) };
-        let close = Rect { x: sheet.x + sheet.width - p(PAD) - p(30.), y: sheet.y + (p(HEAD) - p(24.)) / 2, width: p(30.), height: p(24.) };
+        // Esc in a cap, as Settings has it.
+        let close_w = the::close_wide(scale);
+        let close = Rect { x: sheet.x + sheet.width - p(PAD) + p(4.) - close_w, y: sheet.y + (p(HEAD) - p(24.)) / 2, width: close_w, height: p(24.) };
         let new_w = wide(Style::Tab, "New Issue", scale) + p(28.);
         let new = Rect { x: close.x - p(12.) - new_w, y: sheet.y + (p(HEAD) - p(BUTTON)) / 2, width: new_w, height: p(BUTTON) };
         // The filters, under the head.
@@ -1523,8 +1541,8 @@ impl IssuesPage {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>, waker: &Waker) -> Option<Rect> {
         let l = self.lay_out(size, scale);
         let c = &theme.chrome;
-        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim(theme)));
-        sheet_frame(l.sheet, RADIUS, scale, theme, marks);
+        // A page as Settings is.
+        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, l.sheet, theme);
         self.pictures.borrow_mut().begin();
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
@@ -1538,29 +1556,20 @@ impl IssuesPage {
             p.text(Rect { x, width: l.new.x - x - p.px(12.), ..l.title }, &format!("{} · {}", self.repo, self.computer), Style::Message, Align::Start, c.tertiary);
         }
         draw_button(&mut p, l.new, "New Issue", Look::Primary, lit(&Spot::New), focused(&Spot::New), theme);
-        p.fill(l.close, 5., c.rule);
-        p.fill(Rect { x: l.close.x + 1, y: l.close.y + 1, width: l.close.width - 2, height: l.close.height - 2 }, 4., tint(c.card, 0xff));
-        p.text(l.close, "esc", Style::Age, Align::Center, c.tertiary);
+        the::close(&mut p, l.close, lit(&Spot::Close), theme);
         let hair = p.px(1.).max(1);
-        p.fill(Rect { x: l.sheet.x, y: l.search.y - p.px(11.), width: l.sheet.width, height: hair }, 0., c.rule);
-        p.fill(Rect { x: l.sheet.x, y: l.list.y, width: l.sheet.width, height: hair }, 0., c.rule);
-        p.fill(Rect { x: l.list.x + l.list.width, y: l.list.y, width: hair, height: l.list.height }, 0., c.rule);
-        // The filters.
-        if focused(&Spot::Search) {
-            card::ring(&mut p, l.search, 8., theme);
-        }
-        p.fill(l.search, 8., c.tile);
-        p.sized(Rect { x: l.search.x + p.px(6.), width: p.px(18.), ..l.search }, Icon::Search, 13., c.tertiary);
-        let inner = Rect { x: l.search.x + p.px(28.), width: l.search.width - p.px(36.), ..l.search };
+        p.fill(Rect { x: l.sheet.x, y: l.search.y - p.px(11.), width: l.sheet.width, height: hair }, 0., theme.edge());
+        p.fill(Rect { x: l.sheet.x, y: l.list.y, width: l.sheet.width, height: hair }, 0., theme.edge());
+        p.fill(Rect { x: l.list.x + l.list.width, y: l.list.y, width: hair, height: l.list.height }, 0., theme.edge());
+        // The filters: the window's search field and selects.
+        the::search(&mut p, l.search, "", true, "", State::REST.focused(focused(&Spot::Search)), theme);
+        let inner = Rect { x: l.search.x + p.px(30.), width: l.search.width - p.px(38.), ..l.search };
         if let Some(at) = self.search.paint_in(Style::Quiet, &mut p, theme, inner, focused(&Spot::Search), "Search issues") {
             caret = Some(at);
         }
         p.marks.push(Mark::Clip(None));
         for (which, r, words) in &l.selects {
             let spot = Spot::Select(*which, *r);
-            if focused(&spot) {
-                card::ring(&mut p, *r, 8., theme);
-            }
             let set = match which {
                 Which::Label => self.label.is_some(),
                 Which::Milestone => self.milestone.is_some(),
@@ -1568,36 +1577,26 @@ impl IssuesPage {
                 Which::State => self.state != "open",
                 _ => false,
             };
-            p.fill(*r, 8., if lit(&spot) { c.tab } else { c.tile });
-            let x = r.x + p.px(10.);
-            p.text(Rect { x, width: r.width - p.px(30.), ..*r }, &fit(words, Style::Quiet, r.width - p.px(30.), scale), Style::Quiet, Align::Start, if set { theme.accent() } else { c.label });
-            p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..*r }, Icon::Down, 12., c.secondary);
+            // A filter that is set says so in the ink.
+            let shown = fit(words, Style::Quiet, r.width - p.px(37.), scale);
+            the::select(&mut p, *r, &shown, State::hover(lit(&spot)).focused(focused(&spot)), theme);
+            if set {
+                let dot = p.px(6.);
+                p.fill(Rect { x: r.x + r.width - p.px(30.), y: r.y + (r.height - dot) / 2, width: dot, height: dot }, 3., tint(theme.accent(), 0xff));
+            }
         }
         // The list.
         p.marks.push(Mark::Clip(Some(l.list)));
         match &self.listing {
             Listing::Asking if self.issues.is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.top - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Asking GitHub…", Style::Message, Align::Start, c.tertiary),
-            Listing::Failed(why) => {
-                let mut y = l.top - self.list_scroll + p.px(8.);
-                for line in lines_of(why, Style::Message, l.list.width - p.px(40.), 5, scale) {
-                    p.text(Rect { x: l.list.x + p.px(20.), y, width: l.list.width - p.px(40.), height: p.px(LINE) }, &line, Style::Message, Align::Start, theme.status_label("error"));
-                    y += p.px(LINE);
-                }
-            }
-            Listing::Ready if self.issues.is_empty() => {
-                let words = if self.searched.is_empty() && self.label.is_none() && self.milestone.is_none() && self.who == "all" { "No issues here." } else { "No issue fits these filters." };
-                p.text(Rect { x: l.list.x + p.px(20.), y: l.top - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, words, Style::Message, Align::Start, c.tertiary);
-            }
             _ => {}
         }
         for (id, r) in &l.drafts {
             let Some(draft) = self.drafts.iter().find(|d| d.str("id") == Some(id.as_str())) else { continue };
             let spot = Spot::Draft(id.clone());
             let held = self.new.as_ref().is_some_and(|f| f.draft.as_ref().is_some_and(|(held, _)| held == id));
-            if held {
-                p.fill(*r, 10., c.tab);
-            } else if lit(&spot) {
-                p.fill(*r, 10., c.hover);
+            if held || lit(&spot) {
+                p.fill(*r, the_scale::HIGHLIGHT, theme.over());
             }
             // A draft is an issue not yet on GitHub: its mark, in the faint ink.
             let mark = Rect { x: r.x + p.px(7.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
@@ -1611,10 +1610,8 @@ impl IssuesPage {
         for (n, r) in &l.rows {
             let Some(issue) = self.listed(*n) else { continue };
             let spot = Spot::Row(*n);
-            if self.chosen == Some(*n) && self.new.is_none() {
-                p.fill(*r, 10., c.tab);
-            } else if lit(&spot) {
-                p.fill(*r, 10., c.hover);
+            if self.chosen == Some(*n) && self.new.is_none() || lit(&spot) {
+                p.fill(*r, the_scale::HIGHLIGHT, theme.over());
             }
             let open = issue.str("state") == Some("open");
             // As GitHub marks one: open, a ring and its dot; closed, a ring and a tick.
@@ -1641,6 +1638,13 @@ impl IssuesPage {
             self.paint_pills(&mut p, strip, &pills, theme);
         }
         p.marks.push(Mark::Clip(None));
+        // None to show: the window's one empty state in the detail, red only
+        // where GitHub could not be asked.
+        if let Some((words, failed)) = self.empty_words().filter(|_| l.parts.is_empty()) {
+            p.marks.push(Mark::Clip(Some(l.detail)));
+            the::empty(&mut p, l.detail, if failed { Icon::Problem } else { Icon::Issue }, &words, failed, None, theme);
+            p.marks.push(Mark::Clip(None));
+        }
         // The issue read, or the form of a new one.
         p.marks.push(Mark::Clip(Some(l.detail)));
         let seen = |r: &Rect| r.y >= l.detail.y && r.y + r.height <= l.detail.y + l.detail.height;
@@ -1649,9 +1653,9 @@ impl IssuesPage {
             match part {
                 Part::Words(words, t, style) => p.text(r, words, *style, Align::Start, tone(*t, theme)),
                 Part::Title(words) => p.text(r, words, Style::Dialog, Align::Start, c.label),
-                Part::Caption(words) => p.text(r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+                Part::Caption(words) => p.text(r, words, Style::Caption, Align::Start, c.tertiary),
                 Part::Pills(pills) => self.paint_pills(&mut p, r, pills, theme),
-                Part::Rule => p.fill(r, 0., c.rule),
+                Part::Rule => p.fill(r, 0., theme.edge()),
                 Part::Button(spot, words, look) => {
                     let quiet = self.busy.is_some() && matches!(spot, Spot::Toggle | Spot::Take | Spot::Labels | Spot::Send);
                     draw_button(&mut p, r, words, if quiet { Look::Quiet } else { *look }, lit(spot), focused(spot), theme);
@@ -1692,10 +1696,7 @@ impl IssuesPage {
                 }
                 Part::Field(spot, hint) => {
                     let has = focused(spot);
-                    if has {
-                        card::ring(&mut p, r, 8., theme);
-                    }
-                    p.fill(r, 8., c.tile);
+                    the::field(&mut p, r, State::REST.focused(has), theme);
                     if !seen(&r) {
                         continue;
                     }

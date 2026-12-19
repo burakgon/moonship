@@ -38,7 +38,6 @@ const SET: f64 = 36.;
 const LIMIT: f64 = 30.;
 const CONTROL: f64 = 28.;
 const FIELD: f64 = 260.;
-const RADIUS: f64 = 13.;
 
 /// What can be pressed, or hold the keys, on the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2074,8 +2073,8 @@ impl Agents {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Rect {
         let layout = self.lay_out(size, scale);
         let c = &theme.chrome;
-        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim(theme)));
-        sheet_frame(layout.sheet, RADIUS, scale, theme, marks);
+        // A page as Settings is.
+        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, layout.sheet, theme);
         let mut p = Paint { marks, scale };
         let mut caret = Rect::default();
         let clock = (limits::now(), new_tab::offset());
@@ -2740,11 +2739,6 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
     }
 }
 
-/// What dims the window under the Agents page: the mock-up's scrim.
-pub(crate) fn scrim(theme: &Theme) -> [u8; 4] {
-    theme.scrim()
-}
-
 /// A tile, its colours halved where its agent is not installed.
 fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, theme: &Theme) {
     let from = p.marks.len();
@@ -2770,12 +2764,6 @@ pub(crate) fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Loo
         Look::Quiet => Kind::Quiet,
     };
     the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
-}
-
-/// The sheet: as anything that floats, `radius` round.
-pub(crate) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let mut p = Paint { marks, scale };
-    crate::app::look::surface(&mut p, sheet, radius, theme.plane(2), true, theme);
 }
 
 #[cfg(test)]

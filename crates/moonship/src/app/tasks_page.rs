@@ -4,17 +4,18 @@
 //! and the form a task is made and changed in. A computer answers for its
 //! own tasks, in its own clock's words: the page asks, off the main thread,
 //! and shows what it heard.
-use super::agents::{Look, draw_button, scrim, sheet_frame};
+use super::agents::{Look, draw_button};
 use super::card::{self, Paint, tint};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
+use super::look::{self as the, State as Face_};
 use super::multiline::Editor;
 use super::new_tab::Profile;
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::text_field::TextField;
-use super::theme::{Rgb, Theme};
+use super::theme::{Rgb, Theme, scale as the_scale};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::tasks::store::{May, Overlap};
@@ -25,7 +26,6 @@ use std::time::{Duration, Instant};
 const WIDE: f64 = 1000.;
 const HIGH: f64 = 720.;
 const MARGIN: f64 = 24.;
-const RADIUS: f64 = 14.;
 const HEAD: f64 = 56.;
 const LIST: f64 = 340.;
 const ROW: f64 = 52.;
@@ -478,7 +478,13 @@ enum Part {
     /// A change was kept: a tick and Saved.
     Saved,
     Rule,
+    /// No task yet: the window's one empty state, its button a part of
+    /// its own.
+    Empty,
 }
+
+/// What the page says with no task yet.
+const EMPTY: &str = "No scheduled tasks yet: each tells an agent the same words on a clock.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ink {
@@ -1142,7 +1148,9 @@ impl TasksPage {
         let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
         let head = Rect { height: p(HEAD), ..sheet };
         let title = Rect { x: sheet.x + p(PAD), y: head.y, width: p(260.), height: head.height };
-        let close = Rect { x: sheet.x + sheet.width - p(PAD) - p(30.), y: head.y + (head.height - p(24.)) / 2, width: p(30.), height: p(24.) };
+        // Esc in a cap, as Settings has it.
+        let close_w = the::close_wide(scale);
+        let close = Rect { x: sheet.x + sheet.width - p(PAD) + p(4.) - close_w, y: head.y + (head.height - p(24.)) / 2, width: close_w, height: p(24.) };
         let new_w = wide(Style::Tab, "New Task", scale) + p(28.);
         let new = Rect { x: close.x - p(12.) - new_w, y: head.y + (head.height - p(BUTTON)) / 2, width: new_w, height: p(BUTTON) };
         let body_y = head.y + head.height;
@@ -1155,7 +1163,7 @@ impl TasksPage {
         let many = self.sections.len() > 1;
         for (at, section) in self.sections.iter().enumerate() {
             if many {
-                parts.push((Part::Heading(section.title.to_uppercase()), Rect { x: list.x + p(18.), y, width: list.width - p(36.), height: p(24.) }));
+                parts.push((Part::Heading(section.title.clone()), Rect { x: list.x + p(18.), y, width: list.width - p(36.), height: p(24.) }));
                 y += p(26.);
             }
             match &section.state {
@@ -1216,18 +1224,15 @@ impl TasksPage {
                 }
                 y += p(10.);
             }
+            // The window's one empty state, under what says the clock is
+            // off, in the middle of the rest of the pane.
             if ready && none {
-                y = y.max(l.detail.y + l.detail.height / 2 - p(80.));
-                l.parts.push((Part::Title("No scheduled tasks yet".into()), Rect { x, y, width: room, height: p(28.) }));
-                y += p(36.);
-                let about = "A scheduled task tells an agent the same words on a clock: every morning, on weekdays, once a month or as a cron line says. Each run starts a new workspace, or goes on in one conversation, on the computer you choose, even with every window closed.";
-                for line in lines_of(about, Style::Message, room.min(p(520.)), 4, scale) {
-                    l.parts.push((Part::Words(line, Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
-                    y += p(LINE);
+                let rest = Rect { x: l.detail.x, y, width: l.detail.width, height: (l.detail.y + l.detail.height - y).max(0) };
+                let at = the::empty_at(rest, EMPTY, Some("New Task"), scale);
+                l.parts.push((Part::Empty, rest));
+                if let Some(button) = at.button {
+                    l.parts.push((Part::Button(Spot::New, "New Task".into(), Look::Plain), button));
                 }
-                y += p(16.);
-                let w = wide(Style::Tab, "New Task", scale) + p(28.);
-                l.parts.push((Part::Button(Spot::New, "New Task".into(), Look::Primary), Rect { x, y, width: w, height: p(BUTTON) }));
             }
             return;
         };
@@ -1330,7 +1335,7 @@ impl TasksPage {
         y += p(14.);
         l.parts.push((Part::Rule, Rect { x, y, width: room, height: p(1.).max(1) }));
         y += p(14.);
-        l.parts.push((Part::Caption("History".into()), Rect { x, y, width: room, height: p(18.) }));
+        l.parts.push((Part::Heading("History".into()), Rect { x, y, width: room, height: p(18.) }));
         y += p(24.);
         let runs = self.history();
         if runs.is_empty() {
@@ -2053,20 +2058,17 @@ impl TasksPage {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let layout = self.lay_out(size, scale);
         let c = &theme.chrome;
-        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim(theme)));
-        sheet_frame(layout.sheet, RADIUS, scale, theme, marks);
+        // A page as Settings is.
+        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, layout.sheet, theme);
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         p.text(layout.title, "Scheduled Tasks", Style::Dialog, Align::Start, c.label);
         draw_button(&mut p, layout.new, "New Task", Look::Primary, lit(&Spot::New), focused(&Spot::New), theme);
-        let close = layout.close;
-        p.fill(close, 5., c.rule);
-        p.fill(Rect { x: close.x + 1, y: close.y + 1, width: close.width - 2, height: close.height - 2 }, 4., tint(c.card, 0xff));
-        p.text(close, "esc", Style::Age, Align::Center, c.tertiary);
+        the::close(&mut p, layout.close, lit(&Spot::Close), theme);
         let hair = p.px(1.).max(1);
-        p.fill(Rect { x: layout.sheet.x, y: layout.list.y, width: layout.sheet.width, height: hair }, 0., c.rule);
-        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.list.y, width: hair, height: layout.list.height }, 0., c.rule);
+        p.fill(Rect { x: layout.sheet.x, y: layout.list.y, width: layout.sheet.width, height: hair }, 0., theme.edge());
+        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.list.y, width: hair, height: layout.list.height }, 0., theme.edge());
         let mut caret = None;
         let now = crate::tasks::run::now();
         let _ = now;
@@ -2083,10 +2085,8 @@ impl TasksPage {
                     let Some(task) = self.sections.get(*section).and_then(|s| s.task(id)) else { continue };
                     let chosen = self.chosen.as_ref().is_some_and(|(s, i)| s == section && i == id) && self.form.as_ref().is_none_or(|f| f.editing.as_deref() == Some(id.as_str()));
                     let spot = Spot::Row(*section, id.clone());
-                    if chosen {
-                        p.fill(r, 10., c.tab);
-                    } else if lit(&spot) {
-                        p.fill(r, 10., c.hover);
+                    if chosen || lit(&spot) {
+                        p.fill(r, the_scale::HIGHLIGHT, theme.over());
                     }
                     let dot = Rect { x: r.x + p.px(12.), y: r.y + p.px(13.), width: p.px(8.), height: p.px(8.) };
                     let last = task.get("last").and_then(|l| l.str("end")).unwrap_or_default();
@@ -2120,7 +2120,8 @@ impl TasksPage {
                 }
                 Part::Title(words) => p.text(r, words, Style::Dialog, Align::Start, c.label),
                 Part::Words(words, tone, style) => p.text(r, words, *style, Align::Start, ink(*tone, theme)),
-                Part::Caption(words) => p.text(r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+                // A field's label: as written, in the second ink.
+                Part::Caption(words) => p.text(r, words, Style::Caption, Align::Start, c.secondary),
                 Part::Button(spot, words, look) => {
                     let busy = matches!(spot, Spot::Save) && self.form.as_ref().is_some_and(|f| f.sending);
                     draw_button(&mut p, r, words, if busy { Look::Plain } else { *look }, lit(spot), focused(spot), theme);
@@ -2131,7 +2132,7 @@ impl TasksPage {
                     let spot = Spot::Run(*n);
                     let opens = run.num("terminal").is_some_and(|t| t >= 1.0) || run.str("session").is_some_and(|s| !s.is_empty());
                     if lit(&spot) && opens {
-                        p.fill(r, 8., c.hover);
+                        p.fill(r, the_scale::HIGHLIGHT, theme.over());
                     }
                     let end = run.str("end").unwrap_or_default();
                     let dot = Rect { x: r.x + p.px(10.), y: r.y + p.px(10.), width: p.px(8.), height: p.px(8.) };
@@ -2175,11 +2176,7 @@ impl TasksPage {
                     let Some(form) = &self.form else { continue };
                     let spot = Spot::Field(*f);
                     let has = focused(&spot);
-                    if has {
-                        card::ring(&mut p, r, 8., theme);
-                    }
-                    p.fill(r, 8., c.tile);
-                    let inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r };
+                    let inner = the::field(&mut p, r, Face_::REST.focused(has), theme);
                     // A field clips its words to itself: one half out of
                     // the page's view shows its box alone.
                     if r.y < clip.y || r.y + r.height > clip.y + clip.height {
@@ -2193,10 +2190,7 @@ impl TasksPage {
                 Part::Words_ => {
                     let Some(form) = &self.form else { continue };
                     let has = focused(&Spot::Words);
-                    if has {
-                        card::ring(&mut p, r, 8., theme);
-                    }
-                    p.fill(r, 8., c.tile);
+                    the::field(&mut p, r, Face_::REST.focused(has), theme);
                     if r.y < clip.y || r.y + r.height > clip.y + clip.height {
                         continue;
                     }
@@ -2216,56 +2210,46 @@ impl TasksPage {
                         p.text(Rect { x: row.x + p.px(22.), width: row.width - p.px(60.), ..row }, &name, Style::Entry, Align::Start, c.label);
                         let cross = Rect { x: row.x + row.width - p.px(28.), width: p.px(24.), ..row };
                         if lit(&spot) {
-                            p.fill(cross, 6., c.hover);
+                            p.fill(cross, the_scale::CONTROL, theme.over());
                         }
                         p.sized(cross, Icon::Close, 11., if lit(&spot) { c.label } else { c.tertiary });
                     }
                 }
                 Part::Select(s, words) => {
                     let spot = Spot::Select(*s);
-                    if focused(&spot) {
-                        card::ring(&mut p, r, 8., theme);
-                    }
-                    p.fill(r, 8., if lit(&spot) { c.tab } else { c.tile });
-                    let x = r.x + p.px(10.);
-                    p.text(Rect { x, width: r.x + r.width - p.px(27.) - x, ..r }, &fit(words, Style::Quiet, r.width - p.px(37.), scale), Style::Quiet, Align::Start, c.label);
-                    p.sized(Rect { x: r.x + r.width - p.px(21.), width: p.px(12.), ..r }, Icon::Down, 12., c.secondary);
+                    let shown = fit(words, Style::Quiet, r.width - p.px(37.), scale);
+                    the::select(&mut p, r, &shown, Face_::hover(lit(&spot)).focused(focused(&spot)), theme);
                 }
                 Part::Day(d, on) => {
                     let spot = Spot::Day(*d);
-                    if focused(&spot) {
-                        card::ring(&mut p, r, 8., theme);
-                    }
+                    // A day chosen in the ink, the others as the window's
+                    // buttons.
                     if *on {
-                        p.fill(r, 8., tint(theme.accent(), 0xff));
+                        p.fill(r, the_scale::CONTROL, tint(theme.accent(), 0xff));
+                        if focused(&spot) {
+                            the::ring(&mut p, r, the_scale::CONTROL, theme);
+                        }
                     } else {
-                        p.fill(r, 8., if lit(&spot) { c.tab } else { c.tile });
+                        the::button(&mut p, r, "", None, the::Kind::Plain, Face_::hover(lit(&spot)).focused(focused(&spot)), theme);
                     }
                     let words = SHORT_DAYS.get(usize::from(*d)).copied().unwrap_or_default();
                     p.text(r, words, Style::Entry, Align::Center, if *on { [0xff, 0xff, 0xff] } else { c.label });
                 }
                 Part::Check(spot, on, words) => {
-                    let mark = Rect { x: r.x, y: r.y + p.px(2.), width: p.px(18.), height: p.px(18.) };
-                    if focused(spot) {
-                        card::ring(&mut p, mark, 5., theme);
-                    }
-                    p.fill(mark, 5., if *on { tint(theme.accent(), 0xff) } else if lit(spot) { c.tab } else { c.tile });
-                    if *on {
-                        p.sized(mark, Icon::Check, 12., [0xff, 0xff, 0xff]);
-                    }
+                    let side = p.px(the_scale::CHECK);
+                    let mark = Rect { x: r.x + p.px(1.), y: r.y + (p.px(22.) - side) / 2, width: side, height: side };
+                    the::check(&mut p, mark, *on, Face_::hover(lit(spot)).focused(focused(spot)), theme);
                     let x = r.x + p.px(28.);
                     p.text(Rect { x, y: r.y, width: r.width - p.px(28.), height: p.px(22.) }, words, Style::Quiet, Align::Start, c.label);
                     p.text(Rect { x, y: r.y + p.px(22.), width: r.width - p.px(28.), height: p.px(18.) }, "A time missed while this computer slept or was off runs once when it wakes.", Style::Note, Align::Start, c.tertiary);
                 }
                 Part::Choice(may, on) => {
                     let spot = Spot::May(*may);
+                    if *on || lit(&spot) {
+                        p.fill(r, the_scale::HIGHLIGHT, theme.over());
+                    }
                     if focused(&spot) {
-                        card::ring(&mut p, r, 8., theme);
-                        p.fill(r, 8., c.tile);
-                    } else if *on {
-                        p.fill(r, 8., c.tile);
-                    } else if lit(&spot) {
-                        p.fill(r, 8., c.hover);
+                        the::ring(&mut p, r, the_scale::HIGHLIGHT, theme);
                     }
                     let mark = Rect { x: r.x + p.px(10.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
                     p.fill(mark, 8., tint(if *on { theme.accent() } else { c.tertiary }, 0xff));
@@ -2290,7 +2274,14 @@ impl TasksPage {
                     }
                 }
                 Part::Saved => p.saved(r, theme),
-                Part::Rule => p.fill(r, 0., c.rule),
+                Part::Rule => p.fill(r, 0., theme.edge()),
+                Part::Empty => {
+                    let at = the::empty_at(r, EMPTY, Some("New Task"), scale);
+                    p.sized(at.icon, Icon::Clock, 24., c.tertiary);
+                    for (line, words) in &at.lines {
+                        p.text(*line, words, Style::Quiet, Align::Center, c.secondary);
+                    }
+                }
             }
         }
         p.marks.push(Mark::Clip(None));
@@ -2349,6 +2340,9 @@ impl TasksPage {
                 Part::Saved => {
                     let _ = writeln!(out, "tasks saved {r}");
                 }
+                Part::Empty => {
+                    let _ = writeln!(out, "tasks says {r} {EMPTY}");
+                }
                 Part::Words_ => {
                     let value = self.form.as_ref().map(|form| form.words.field.value.replace('\n', "\\n")).unwrap_or_default();
                     let _ = writeln!(out, "tasks field Words {r} {value}");
@@ -2377,12 +2371,7 @@ impl TasksPage {
     }
 }
 
-/// An on and off switch, as Settings has one.
+/// An on and off switch: the window's.
 fn switch(p: &mut Paint<'_, '_>, r: Rect, on: bool, lit: bool, theme: &Theme) {
-    let c = &theme.chrome;
-    let ground = if on { tint(theme.accent(), if lit { 0xe0 } else { 0xff }) } else if lit { c.tab } else { c.rule };
-    p.fill(r, f64::from(r.height) / 2. / p.scale, ground);
-    let knob = r.height - p.px(4.);
-    let x = if on { r.x + r.width - knob - p.px(2.) } else { r.x + p.px(2.) };
-    p.fill(Rect { x, y: r.y + p.px(2.), width: knob, height: knob }, f64::from(knob) / 2. / p.scale, tint([0xff, 0xff, 0xff], 0xff));
+    the::switch(p, r, on, Face_::hover(lit), theme);
 }
