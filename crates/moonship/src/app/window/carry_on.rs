@@ -61,6 +61,11 @@ impl Viewer {
         Some(to)
     }
 
+    /// The profile a start of `id` falls to, if its plan is used up.
+    pub(super) fn falls_to(&self, connection: &Connection, id: &str) -> Option<Profile> {
+        self.fall_of(connection, &self.listed_profiles(connection), id).map(|(_, to)| to)
+    }
+
     /// Where a start of `id` falls to, as its computer's readings tell.
     fn fall_of(&self, connection: &Connection, profiles: &[Profile], id: &str) -> Option<(Fall, Profile)> {
         let fall = new_tab::fallen(profiles, id, |id| connection.reading(id), new_tab::now())?;

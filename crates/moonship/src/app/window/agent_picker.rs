@@ -264,6 +264,7 @@ impl Viewer {
     /// front, as an agent in a new tab is started: the picker goes, and
     /// what the computer refuses is said where the tab was to be.
     pub(super) fn start_from_picker(&mut self, view: View, start: Start) {
+        let start = self.continuation_falls_back(start);
         if self.start_continuation(view, &start) { return; }
         // A profile whose plan is used up starts its fallback, and says so.
         let start = self.fall_back(&self.connection.clone(), start);
