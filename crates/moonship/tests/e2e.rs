@@ -16550,3 +16550,26 @@ fn a_programs_post_says_where_it_came_from_on_its_banner_and_a_press_goes_to_it(
     assert_eq!(app.ask(&format!("notify-click {program}")), "ok");
     wait_for_layout(&ms, |layout| layout.contains(&format!("focus {program}\n")));
 }
+
+/// A kind of notification not In App (0.31) is not kept at all, so it
+/// rings in no way and reaches no phone; a settings file of 0.30, which
+/// knows no In App, keeps every kind.
+#[test]
+fn a_kind_not_in_app_is_not_kept_and_a_settings_file_of_before_keeps_every_kind() {
+    let ms = Moonship::new();
+    ms.open(&["cat"]);
+    // As 0.30 wrote it.
+    write_settings(&ms, "ring-checks = system\nring-tasks = system dock\n");
+    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", "0", "", "pr-1"]);
+    ms.ok(&["list", "notify", "tasks", "Nightly tests ran"]);
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert!(told.contains("Checks failed") && told.contains("Nightly tests ran"), "{told}");
+    // Checks not In App: the next is not kept; its ticks stay in the file.
+    write_settings(&ms, "ring-checks = unlisted system\nring-tasks = system dock\n");
+    // The Core reads the file as it changes.
+    std::thread::sleep(Duration::from_millis(800));
+    ms.ok(&["list", "notify", "checks", "Checks failed again", "", "", "0", "", "pr-2"]);
+    ms.ok(&["list", "notify", "tasks", "Nightly tests ran again"]);
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert!(!told.contains("Checks failed again") && told.contains("Nightly tests ran again"), "{told}");
+}

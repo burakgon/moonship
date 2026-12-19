@@ -23,13 +23,14 @@ fn lab_in(host: &Client, profiles: &str) {
 const PROFILES: &str = "[claude]\n\n[claude@second]\nname = second\nhome = ~/claude-second\n\n[claude@third]\nname = third\nhome = ~/claude-third\n";
 
 /// Lab settings: no sound and no ring of any kind.
-const QUIET: &str = "theme = oled\nsounds = off\nring-done = off\nring-asks = off\nring-failed = off\nring-checks = off\nring-tasks = off\nring-limit = off\nupdates = off\n";
+const QUIET: &str = "theme = oled\nsounds = off\nring-done = off\nring-asks = off\nring-failed = off\nring-checks = off\nring-tasks = off\nring-limit = off\nring-renewed = off\nring-resets = off\nupdates = off\n";
 
 /// A window on this computer, the key window, at `size`, with the session
 /// of `third` in front in Orbit.
 fn window(host: &Client, size: (u32, u32)) -> App {
     std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
-    let out = host.command(&["open", "--", "claude@third"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    // The Core's watch of limits looks soon, for the alerts' pictures.
+    let out = host.command(&["open", "--", "claude@third"]).env("MOONSHIP_USAGE_WATCH", "soon").current_dir(host.0.join("Orbit")).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.join(".local/bin").display())));
     app.ask(&format!("resize {} {}", size.0, size.1));
@@ -165,4 +166,44 @@ fn pictures_of_the_usage_card() {
     app.click("button usage-shows-used");
     holds(&mut app, "usage-window local.claude@third ", "used");
     picture(&mut app, &dir, "u-17-card-used-chosen");
+    app.click("button usage-shows-left");
+    send_key(&mut app, 0x35, 0);
+    // A session of studio in front: the bar shows studio's account.
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    holds(&mut app, "foot-account ", "studio.");
+    app.ask("mouse move 0 1700 300");
+    picture(&mut app, &dir, "u-19-bar-studio-in-front");
+}
+
+/// The two alerts the Core tells, in the bell's list, and Settings ›
+/// Notifications in its three groups.
+#[test]
+#[ignore]
+fn pictures_of_the_two_alerts() {
+    let dir = std::path::PathBuf::from(std::env::var("USAGE_PICTURES").expect("USAGE_PICTURES"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pair = Pair::new();
+    lab_in(&pair.here, PROFILES);
+    std::fs::write(pair.here.0.join("config/settings"), QUIET).unwrap();
+    // What the Core saw before: second's week run out, to reset a minute
+    // ago; now second's week reads anew, and a banked reset of Codex is in
+    // its last day.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    std::fs::create_dir_all(pair.here.0.join("state")).unwrap();
+    std::fs::write(pair.here.0.join("state/usage-alerts"), format!("a\tclaude@second\nw\tclaude@second\tWeek \t{}\t1\n", now - 60)).unwrap();
+    std::fs::write(pair.here.0.join("usage-variant"), "secondrenewed lastday").unwrap();
+    let mut app = window(&pair.here, (1736, 1100));
+    holds(&mut app, "button bell ", "Notifications 2");
+    app.click("button bell");
+    see(&mut app, "\nbell-row ");
+    app.ask("mouse move 0 1700 300");
+    picture(&mut app, &dir, "u-20-bell-with-the-two-alerts");
+    send_key(&mut app, 0x35, 0);
+    // The page as it comes: every kind as by default, but no sound here.
+    std::fs::write(pair.here.0.join("config/settings"), "theme = oled\nsounds = off\nupdates = off\n").unwrap();
+    app.ask("settings notifications");
+    see(&mut app, "\nsetting card ");
+    app.ask("mouse move 0 3000 300");
+    picture(&mut app, &dir, "u-21-settings-notifications");
 }

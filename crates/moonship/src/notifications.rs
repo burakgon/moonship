@@ -29,10 +29,14 @@ pub enum Kind {
     /// An agent's plan stopped its turn: the conversation waits for its
     /// plan, and is no failure (0.29).
     Limit,
+    /// A limit that had run out, or was under a tenth, started anew (0.31).
+    Renewed,
+    /// A banked reset is about to end unused (0.31).
+    Resets,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Done, Kind::Asks, Kind::Failed, Kind::Checks, Kind::Tasks, Kind::Limit];
+    pub const ALL: [Kind; 8] = [Kind::Done, Kind::Asks, Kind::Failed, Kind::Checks, Kind::Tasks, Kind::Limit, Kind::Renewed, Kind::Resets];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -42,6 +46,8 @@ impl Kind {
             Kind::Checks => "checks",
             Kind::Tasks => "tasks",
             Kind::Limit => "limit",
+            Kind::Renewed => "renewed",
+            Kind::Resets => "resets",
         }
     }
 
@@ -490,7 +496,8 @@ pub fn age(now: u64, then: u64) -> String {
 }
 
 /// The ways a notification rings: a sound, a notification of the system,
-/// and a number on the Dock's icon.
+/// and a number on the Dock's icon; and whether it enters the bell's list at
+/// all, In App (0.31), without which it rings in no way either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Ways(u8);
 
@@ -498,7 +505,10 @@ impl Ways {
     pub const SOUND: Ways = Ways(1);
     pub const SYSTEM: Ways = Ways(2);
     pub const DOCK: Ways = Ways(4);
+    pub const APP: Ways = Ways(8);
     const NAMED: [(Ways, &'static str); 3] = [(Ways::SOUND, "sound"), (Ways::SYSTEM, "system"), (Ways::DOCK, "dock")];
+    /// The word of a kind that is not kept in the list at all.
+    const UNLISTED: &'static str = "unlisted";
 
     pub fn has(self, way: Ways) -> bool {
         self.0 & way.0 != 0
@@ -508,21 +518,91 @@ impl Ways {
         if on { Ways(self.0 | way.0) } else { Ways(self.0 & !way.0) }
     }
 
+    /// As the settings file says them: `unlisted` where it is not In App,
+    /// which a file of before never says, so that it reads as In App.
     pub fn words(self) -> String {
-        let words: Vec<&str> = Ways::NAMED.iter().filter(|(way, _)| self.has(*way)).map(|(_, word)| *word).collect();
+        let mut words: Vec<&str> = Ways::NAMED.iter().filter(|(way, _)| self.has(*way)).map(|(_, word)| *word).collect();
+        // Its other ticks are kept as they were, for when it is In App again.
+        if !self.has(Ways::APP) {
+            words.insert(0, Ways::UNLISTED);
+        }
         if words.is_empty() { "off".into() } else { words.join(" ") }
+    }
+
+    /// The ways it rings in fact: none where it is not In App.
+    pub fn rung(self) -> Ways {
+        if self.has(Ways::APP) { self } else { Ways::default() }
     }
 }
 
 /// The settings of what rings and of the rows made Done by themselves, as
 /// the settings file names them.
-pub const NAMES: [&str; 11] = ["ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume", "quiet-hours", "done-when-merged", "done-after", "ring-limit"];
+pub const NAMES: [&str; 15] = [
+    "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume", "quiet-hours", "done-when-merged", "done-after", "ring-limit",
+    // A limit renewed, a banked reset about to end, and when each tells (0.31).
+    "ring-renewed", "ring-resets", "renewed-when", "resets-when",
+];
+
+/// Which renewed limits are told: one that had run out or was under a
+/// tenth, every weekly one, or every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RenewedWhen {
+    #[default]
+    RanOut,
+    Weekly,
+    Every,
+}
+
+/// When a banked reset about to end is told: on its last day, or three
+/// days before as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResetsWhen {
+    #[default]
+    LastDay,
+    ThreeDays,
+}
+
+impl RenewedWhen {
+    pub const ALL: [RenewedWhen; 3] = [RenewedWhen::RanOut, RenewedWhen::Weekly, RenewedWhen::Every];
+    pub fn word(self) -> &'static str {
+        match self {
+            RenewedWhen::RanOut => "ran-out",
+            RenewedWhen::Weekly => "weekly",
+            RenewedWhen::Every => "every",
+        }
+    }
+    pub fn words(self) -> &'static str {
+        match self {
+            RenewedWhen::RanOut => "Only One That Ran Out",
+            RenewedWhen::Weekly => "Every Weekly Limit",
+            RenewedWhen::Every => "Every Limit",
+        }
+    }
+}
+
+impl ResetsWhen {
+    pub const ALL: [ResetsWhen; 2] = [ResetsWhen::LastDay, ResetsWhen::ThreeDays];
+    pub fn word(self) -> &'static str {
+        match self {
+            ResetsWhen::LastDay => "last-day",
+            ResetsWhen::ThreeDays => "three-days",
+        }
+    }
+    pub fn words(self) -> &'static str {
+        match self {
+            ResetsWhen::LastDay => "On Its Last Day",
+            ResetsWhen::ThreeDays => "Three Days Before, and on Its Last Day",
+        }
+    }
+}
 
 /// What rings, and when a row is made Done by itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rings {
     /// The ways each kind rings, in the order of `Kind::ALL`.
-    pub ways: [Ways; 6],
+    pub ways: [Ways; 8],
+    pub renewed_when: RenewedWhen,
+    pub resets_when: ResetsWhen,
     /// A sound of one's own, as written: empty for Moonship's.
     pub sound_file: String,
     /// How loud, from 0 to 100.
@@ -538,12 +618,17 @@ pub struct Rings {
 
 impl Default for Rings {
     fn default() -> Self {
-        let all = Ways::SOUND.with(Ways::SYSTEM, true).with(Ways::DOCK, true);
+        let all = Ways::SOUND.with(Ways::SYSTEM, true).with(Ways::DOCK, true).with(Ways::APP, true);
+        let banner = Ways::SYSTEM.with(Ways::APP, true);
         Rings {
             // As before 0.29: every agent sounds, comes up and counts on the
             // Dock until it is seen, a plan's stop as the error it was told
-            // as then; what other parts post only comes up.
-            ways: [all, all, all, Ways::SYSTEM, Ways::SYSTEM, all],
+            // as then; what other parts post only comes up. A limit renewed
+            // comes up; a banked reset about to end rings as the limit's
+            // stop does, as a person must not miss it (0.31).
+            ways: [all, all, all, banner, banner, all, banner.with(Ways::SOUND, true), all],
+            renewed_when: RenewedWhen::RanOut,
+            resets_when: ResetsWhen::LastDay,
             sound_file: String::new(),
             volume: 100,
             quiet: None,
@@ -587,9 +672,13 @@ impl Rings {
             _ => Err(format!("{name} is on or off, not {value:?}")),
         };
         if let Some(kind) = name.strip_prefix("ring-").and_then(Kind::named) {
-            let mut ways = Ways::default();
-            for word in value.split([' ', ',']).filter(|word| !word.is_empty() && *word != "off") {
-                let way = Ways::NAMED.iter().find(|(_, named)| *named == word).ok_or_else(|| format!("{name} is off, or any of sound, system and dock, not {value:?}"))?;
+            // In App unless it says it is not: a file of before never does.
+            let mut ways = Ways::APP;
+            if value.split([' ', ',']).any(|word| word == Ways::UNLISTED) {
+                ways = Ways::default();
+            }
+            for word in value.split([' ', ',']).filter(|word| !word.is_empty() && *word != "off" && *word != Ways::UNLISTED) {
+                let way = Ways::NAMED.iter().find(|(_, named)| *named == word).ok_or_else(|| format!("{name} is off, unlisted, or any of sound, system and dock, not {value:?}"))?;
                 ways = ways.with(way.0, true);
             }
             let at = Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
@@ -620,6 +709,12 @@ impl Rings {
                 }
             }
             "done-when-merged" => self.done_when_merged = on_off(value)?,
+            "renewed-when" => {
+                self.renewed_when = RenewedWhen::ALL.into_iter().find(|when| when.word() == value).ok_or_else(|| format!("renewed-when is ran-out, weekly or every, not {value:?}"))?;
+            }
+            "resets-when" => {
+                self.resets_when = ResetsWhen::ALL.into_iter().find(|when| when.word() == value).ok_or_else(|| format!("resets-when is last-day or three-days, not {value:?}"))?;
+            }
             "done-after" => {
                 self.done_after = match value {
                     "off" => None,
@@ -644,6 +739,8 @@ impl Rings {
             "quiet-hours" => self.quiet = now.quiet,
             "done-when-merged" => self.done_when_merged = now.done_when_merged,
             "done-after" => self.done_after = now.done_after,
+            "renewed-when" => self.renewed_when = now.renewed_when,
+            "resets-when" => self.resets_when = now.resets_when,
             _ => {}
         }
     }
@@ -667,9 +764,11 @@ fn sound_path(value: &str) -> Option<PathBuf> {
 impl std::fmt::Display for Rings {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         // An agent's kinds together, as the page shows them.
-        for kind in [Kind::Done, Kind::Asks, Kind::Failed, Kind::Limit, Kind::Checks, Kind::Tasks] {
+        for kind in [Kind::Done, Kind::Asks, Kind::Failed, Kind::Limit, Kind::Renewed, Kind::Resets, Kind::Checks, Kind::Tasks] {
             writeln!(f, "ring-{} = {}", kind.word(), self.ways(kind).words())?;
         }
+        writeln!(f, "renewed-when = {}", self.renewed_when.word())?;
+        writeln!(f, "resets-when = {}", self.resets_when.word())?;
         // An empty value as the file writes one: no space after the sign.
         if self.sound_file.is_empty() {
             writeln!(f, "sound-file =")?;

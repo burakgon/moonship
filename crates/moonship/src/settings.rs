@@ -15,12 +15,13 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 56] = [
+pub const NAMES: [&str; 60] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
     "ring-limit", "chat-width", "sidebar-rows", "new-work-agent", "new-work-place",
+    "ring-renewed", "ring-resets", "renewed-when", "resets-when",
     // What the usage card and the bar say of a limit: what is left, or used (0.31).
     "usage-shows",
     "voice-hears", "voice-models", "voice-server", "voice-microphone", "voice-tidy",

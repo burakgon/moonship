@@ -104,6 +104,10 @@ pub enum Part {
     /// and after days untouched.
     Merged,
     After,
+    /// When a renewed limit and a banked reset about to end are told, on
+    /// their rows (0.31).
+    RenewedWhen,
+    ResetsWhen,
     /// Talking instead of typing (0.29), on or off; the language it hears,
     /// how its key works, whether Return is pressed after it, when it stops
     /// by itself, and the person's own words.
@@ -394,7 +398,10 @@ impl Section {
             Section::Profiles => &[("Agents", &[Row::Profiles])],
             Section::NewWork => &[("Defaults For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
             Section::Notifications => &[
-                (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2), Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
+                // Three groups (0.31), the columns named over the first.
+                (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2)]),
+                ("Plans", &[Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
+                ("Pull Requests and Tasks", &[Row::Ring(6), Row::Ring(7)]),
                 ("Sound", &[Row::Sounds, Row::SoundFile, Row::Volume]),
                 ("Quiet Hours", &[Row::Quiet]),
                 ("Marked Done by Itself", &[Row::Merged, Row::After]),
@@ -435,7 +442,7 @@ impl Section {
 }
 
 /// The group of what rings, headed by the ways' columns.
-const RINGING: &str = "When Something Happens";
+const RINGING: &str = "Agents";
 
 /// Every row this computer has, in the order of the page.
 fn every_row() -> impl Iterator<Item = Row> {
@@ -768,6 +775,8 @@ impl Row {
             Part::Quiet => Row::Quiet,
             Part::Merged => Row::Merged,
             Part::After => Row::After,
+            Part::RenewedWhen => Row::Ring(4),
+            Part::ResetsWhen => Row::Ring(5),
             Part::Voice => Row::Voice,
             Part::Language => Row::Language,
             Part::TalkKey => Row::TalkKey,
@@ -1122,7 +1131,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1573,6 +1582,8 @@ impl SettingsScreen {
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
                 .collect(),
             Part::After => AFTER.into_iter().map(|days| (after_words(days), days == settings.rings.done_after, "done-after", days.map_or("off".into(), |days| days.to_string()))).collect(),
+            Part::RenewedWhen => crate::notifications::RenewedWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.renewed_when, "renewed-when", when.word().to_owned())).collect(),
+            Part::ResetsWhen => crate::notifications::ResetsWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.resets_when, "resets-when", when.word().to_owned())).collect(),
             Part::Microphone => {
                 let held = &settings.voice.microphone;
                 let mut all = vec![("The system's own".to_owned(), held.is_empty(), "voice-microphone", String::new())];
@@ -1657,8 +1668,13 @@ impl SettingsScreen {
             Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words | Part::Pick(_) | Part::Model(_) | Part::ModelField(_) | Part::AddKey(_) | Part::KeyField(_) | Part::Forget(_) | Part::Server | Part::Microphone | Part::Test | Part::Tidy => {
                 now.settings.voice.on
             }
-            // Sounds off, what a sound is waits.
-            Part::Way(_, 0) | Part::SoundFile | Part::Play | Part::Quieter | Part::Louder => now.settings.sounds,
+            // Not In App, a kind's other ways wait; sounds off, its sound
+            // waits too (0.31).
+            Part::Way(at, way) if way != 0 => {
+                let listed = RINGS.get(usize::from(at)).is_some_and(|(kind, _)| now.settings.rings.ways(*kind).has(crate::notifications::Ways::APP));
+                listed && (WAYS.get(usize::from(way)).is_none_or(|(way, _)| *way != crate::notifications::Ways::SOUND) || now.settings.sounds)
+            }
+            Part::SoundFile | Part::Play | Part::Quieter | Part::Louder => now.settings.sounds,
             _ => true,
         }
     }
@@ -1700,6 +1716,8 @@ impl SettingsScreen {
             Part::Quiet => quiet_words(settings.rings.quiet),
             Part::Quieter | Part::Louder => format!("{}%", settings.rings.volume),
             Part::After => after_words(settings.rings.done_after),
+            Part::RenewedWhen => settings.rings.renewed_when.words().into(),
+            Part::ResetsWhen => settings.rings.resets_when.words().into(),
             Part::Language if settings.voice.hears != crate::app::voice::APPLE && settings.voice.language == crate::app::voice::KEYBOARD => "The model's own guess".into(),
             Part::Language => language_label(&settings.voice.language),
             Part::TalkKey => settings.voice.key.label().into(),
@@ -1856,7 +1874,7 @@ impl SettingsScreen {
         let cells = |at: u8| (0..WAYS.len()).map(move |way| (Part::Way(at, way as u8), Rect { x: right - (WAYS.len() - way) as i32 * cell, y: -px(CONTROL) / 2, width: cell, height: px(CONTROL) }));
         for (title, group) in &shown {
             heads.push((*title, Rect { x: cx + px(2.), y, width: column, height: px(20.) }));
-            if group.iter().any(|row| matches!(row, Row::Ring(_))) {
+            if group.iter().any(|row| matches!(row, Row::Ring(_))) && columns.is_empty() {
                 columns.extend(cells(0).zip(WAYS).map(|((_, r), (_, name))| (name, Rect { y, height: px(20.), ..r })));
             }
             y += px(28.);
@@ -1904,7 +1922,20 @@ impl SettingsScreen {
                     Row::Merged => controls.push((Part::Merged, the::switch_at(right, 0, scale))),
                     Row::Voice => controls.push((Part::Voice, the::switch_at(right, 0, scale))),
                     Row::Sends => controls.push((Part::Sends, the::switch_at(right, 0, scale))),
-                    Row::Ring(at) => controls.extend(cells(at)),
+                    Row::Ring(ring) => {
+                        controls.extend(cells(ring));
+                        // When it is told, at the row's right before its
+                        // ticks (0.31).
+                        let when = match RINGS.get(usize::from(ring)).map(|(kind, _)| *kind) {
+                            Some(crate::notifications::Kind::Renewed) => Some(Part::RenewedWhen),
+                            Some(crate::notifications::Kind::Resets) => Some(Part::ResetsWhen),
+                            _ => None,
+                        };
+                        if let Some(part) = when {
+                            let end = right - WAYS.len() as i32 * cell - px(8.);
+                            controls.push((part, at(end, the::select_wide(&Self::shows(part, now), scale), CONTROL)));
+                        }
+                    }
                     Row::Shortcuts => controls.push(button(Part::Shortcuts)),
                     Row::Browser => controls.push(button(Part::Browser)),
                     Row::Projects => controls.push(button(Part::Projects)),
@@ -2108,6 +2139,8 @@ impl SettingsScreen {
                     Row::GoOn => vec![Part::GoOn],
                     Row::Shortcuts => vec![Part::Shortcuts],
                     Row::Ghostty => vec![Part::Ghostty],
+                    Row::Ring(4) => std::iter::once(Part::RenewedWhen).chain((0..WAYS.len() as u8).map(|way| Part::Way(4, way))).collect(),
+                    Row::Ring(5) => std::iter::once(Part::ResetsWhen).chain((0..WAYS.len() as u8).map(|way| Part::Way(5, way))).collect(),
                     Row::Ring(at) => (0..WAYS.len() as u8).map(|way| Part::Way(at, way)).collect(),
                     Row::SoundFile => vec![Part::SoundFile, Part::Play],
                     Row::Volume => vec![Part::Quieter, Part::Louder],
@@ -3005,6 +3038,8 @@ impl SettingsScreen {
                 Part::Quiet => "quiet-hours".to_owned(),
                 Part::Merged => "done-when-merged".to_owned(),
                 Part::After => "done-after".to_owned(),
+                Part::RenewedWhen => "renewed-when".to_owned(),
+                Part::ResetsWhen => "resets-when".to_owned(),
                 Part::Voice => "voice".to_owned(),
                 Part::Language => "voice-language".to_owned(),
                 Part::TalkKey => "voice-key".to_owned(),

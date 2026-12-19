@@ -533,6 +533,21 @@ impl Popover {
         Outcome::Stay
     }
 
+    /// The columns of its rows: the names' as wide as the longest of the
+    /// computer shown needs.
+    fn columns(&self, card_width: i32, scale: f64, now: u64) -> limits::Columns {
+        let mut names = Vec::new();
+        for (_, usage) in self.shown() {
+            for line in lines(&usage, now) {
+                match line {
+                    Line::Limit(at) => names.push(limits::name(&usage.windows[at])),
+                    other => names.push(words(&usage, &other, now, self.used).0),
+                }
+            }
+        }
+        limits::fitted(limits::POPOVER, &names, f64::from(card_width) / scale - 32.)
+    }
+
     /// The words of a block's head at its right: the plan, or that what
     /// stands is the last reading, and when it is tried again.
     fn head_words(&self, id: &str, usage: &Usage, now: u64) -> (String, bool) {
@@ -579,6 +594,7 @@ impl Popover {
         let clock = (now, new_tab::offset());
         p.marks.push(Mark::Clip(Some(layout.view)));
         let shown = self.shown();
+        let columns = self.columns(layout.card.width, scale, now);
         for (n, ((profile, usage), (id, r))) in shown.iter().zip(&layout.blocks).enumerate() {
             if n > 0 {
                 p.fill(Rect { x: r.x, y: r.y - hair, width: r.width, height: hair }, 0., theme.edge());
@@ -605,10 +621,10 @@ impl Popover {
             for line in lines(usage, now) {
                 let row = Rect { x: inner.x, y, width: inner.width, height: p.px(LIMIT) };
                 match line {
-                    Line::Limit(at) => limits::draw_as(&mut p, row, &usage.windows[at], limits::POPOVER, clock, self.used, theme),
+                    Line::Limit(at) => limits::draw_as(&mut p, row, &usage.windows[at], columns, clock, self.used, theme),
                     _ => {
                         let (name, said, end, tone) = words(usage, &line, now, self.used);
-                        let [name_at, left_at, _, end_at] = limits::lay_out(row, limits::POPOVER, scale);
+                        let [name_at, left_at, _, end_at] = limits::lay_out(row, columns, scale);
                         let ink = tone.map_or(c.label, |tone| new_tab::ink(tone, theme));
                         if let Some(at) = name_at {
                             p.text(at, &name, Style::Entry, Align::Start, if tone == Some(Tone::Error) { ink } else { c.secondary });

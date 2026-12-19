@@ -4,6 +4,7 @@
 //! no message to a model and saves no session; what identifies an account
 //! in their answers (an address, an organisation, an id) is never kept.
 
+pub mod alerts;
 mod antigravity;
 mod claude;
 pub mod codex;

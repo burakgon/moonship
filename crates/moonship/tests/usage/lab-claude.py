@@ -28,6 +28,8 @@ extra = {"is_enabled": False}
 if who == "main":
     limits = [limit("weekly_all", "weekly", 100, next_thursday_22(), active=True), limit("weekly_scoped", "weekly", 82, next_thursday_22(), "Fable")]
     extra = {"is_enabled": True, "used_credits": 1840, "monthly_limit": 5000, "currency": "usd"}
+elif who == "second" and "secondrenewed" in variant.split():
+    limits = [limit("weekly_all", "weekly", 0, now + 7 * 86400, active=True), limit("weekly_scoped", "weekly", 0, now + 7 * 86400, "Fable")]
 elif who == "second":
     limits = [limit("weekly_all", "weekly", 100, now + 6 * 86400, active=True), limit("weekly_scoped", "weekly", 45, now + 6 * 86400, "Fable")]
 elif "low" in variant.split():
