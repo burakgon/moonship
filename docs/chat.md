@@ -340,9 +340,11 @@ has no `turn`; a message sent into a running turn has it.
             Every one with a `by` but "Terminal", and a scheduled task's, goes with a plain note over it, `ID-task`,
             put as it goes (0.29):
             "Scheduled task “Nightly review” sent this.", "Pull requests sent this.", "Terminal 2 sent this.",
-            "studio sent this.", "Moonship sent this at the plan's reset." While it waits, the window's row in the
-            queue and `moonship chat read` name the sender before its words ("Pull requests: …"). A chat before 0.29
-            puts no note. On a draft and on a card's answer, `by` is the client that wrote it, as its
+            "A program outside Moonship sent this.", "Moonship sent this at the plan's reset." While it waits, the
+            window's row in the queue and `moonship chat read` name the sender before its words ("Pull requests:
+            …"). A chat before 0.29 puts no note. What a part of Moonship gave (`chat::part_of`: "Pull requests"
+            alone so far) a window of 0.30 draws as Moonship's, under "Moonship · Pull requests" and folded to its
+            first lines, never as the person's, and draws no note over it. On a draft and on a card's answer, `by` is the client that wrote it, as its
             hello signs it, or "someone". On a `turn`, `by` says why it ended instead (below).
             A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
@@ -675,7 +677,11 @@ and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", 
 "review" where the agent has them); an older program answers that it does not know the request, and a client leaves the
 panel out. These answers may come after others: by their key, once the agent or a look at its files has answered, within
 20 seconds, else "Claude Code did not answer. Try again." (the agent's name) or "The files did not answer in time. Try
-again." A look is read anew each time; a change counts once for its key.
+again." A look is read anew each time; a change counts once for its key. A window of 0.30 names the panels on a line
+above the field, in this order and in these words: Status, Context (with how full, "Context 43%"), MCP (with how many
+servers, once they were named), Instructions ("memory"), Allowed commands ("rules"), Review…; Sub-agents
+("agents") and To-dos are on the line's left while some work. Until the chat has said what it can, the line says
+"Reading the conversation…", and a panel asked for meanwhile waits for it.
 
     {"key","do":"look","at":"status"}                                → {"re","agent","version"?,"email"?,"plan"?,"folder",
                                                                      "place","branch"?,"session"?,"model"?,"effort"?,
