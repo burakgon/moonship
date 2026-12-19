@@ -166,7 +166,7 @@
 - Search (⌘P) says what it finds: > commands and settings, @ conversations, #3 a tab, :3000 a server, ? the signs. Settings are found by name.
 - ⌘Z and ⇧⌘Z undo and redo typing in every field of one line.
 - From a shell: moonship projects find, and moonship projects conversations --with.
-- The keys in these notes are the Mac’s. On Linux the menus show each one as it is there.
+- The keys in these notes are the Mac’s. On Linux the menus show each one as it is there: Find in Project is Ctrl+Alt+Shift+F, Find and Replace Ctrl+Alt+Shift+H, and pasting words as they are Ctrl+Alt+V.
 
 ### A new look
 
