@@ -1044,7 +1044,7 @@ fn a_replace_takes_no_commit_that_came_while_it_was_asked_about() {
     ship.git(&["push", "-q", "-u", "origin", "topic"]);
     ship.git(&["commit", "--amend", "-qm", "Two, better"]);
     ship.stir();
-    ship.see(" Push (replaces the remote branch)…\n");
+    ship.see(" Push (Replaces the Remote Branch)…\n");
     ship.app.click("ship next");
     ship.see("\nship question ");
     // Somebody pushes meanwhile, and a fetch sees it before the press.

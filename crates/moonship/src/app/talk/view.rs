@@ -1640,7 +1640,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
                 let right = x + px(*width);
                 let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6.), width: px(a) + 2, height: px(16.) };
-                p.text(line, words, Style::Message, Align::Start, c.status[2]);
+                // The chat's own line, quiet; red only where it was not sent.
+                p.text(line, words, Style::Message, Align::Start, if *failed { t.danger() } else { c.secondary });
                 p.text(Rect { x: right - px(b), width: px(b) + 2, ..line }, again, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
             }
             // Why it waits where the agent is, and what may be done.
@@ -1808,8 +1809,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 let bw = note_button_width(name);
                 let b = Rect { x: x + px(at), y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
                 let lit = hovered.is_some_and(|h| matches!(h, Act::Note(item, action) if *item == row.id && action == id));
-                p.fill(b, 9., tint(c.label, if lit { 0x24 } else { 0x17 }));
-                p.text(b, name, Style::Heading, Align::Center, c.label);
+                crate::app::look::button(p, b, name, None, crate::app::look::Kind::Plain, crate::app::look::State::hover(lit), t);
                 at += bw + NOTE_GAP;
             }
         }
@@ -1823,8 +1823,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let r = Rect { x, y, width: w, height: h };
             p.sized(Rect { width: px(15.), ..r }, if *yes { Icon::Complete } else { Icon::Close }, 15., if *yes { c.status[3] } else { c.tertiary });
             let mut at = x + px(23.);
-            let sw = text::wide(Style::Entry, said);
-            p.text(Rect { x: at, width: px(sw) + 2, ..r }, said, Style::Entry, Align::Start, c.secondary);
+            let sw = text::wide(Style::Message, said);
+            p.text(Rect { x: at, width: px(sw) + 2, ..r }, said, Style::Message, Align::Start, c.secondary);
             at += px(sw + 6.);
             if !code.is_empty() {
                 let cw = text::wide(Style::Mono, code).min(f64::from(w) / scale * 0.5);
@@ -1833,7 +1833,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             if !by.is_empty() {
                 let words = format!("· {by}");
-                p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Entry, Align::Start, c.secondary);
+                p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Message, Align::Start, c.secondary);
             }
         }
         Body::Files { chips } => {

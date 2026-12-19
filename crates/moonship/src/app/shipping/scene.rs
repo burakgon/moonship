@@ -536,7 +536,7 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     d.p.marks.push(Mark::Clip(None));
     d.clip = None;
     // Over what scrolls under it.
-    d.p.fill(Rect { y: list.y, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
+    d.p.fill(Rect { y: list.y, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., d.theme.edge());
     if most > 0. {
         let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
         let at = list.y + (f64::from(list.height - height) * (work.scroll / most).clamp(0., 1.)) as i32;
@@ -544,7 +544,7 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     }
     // The foot.
     let top = list.y + list.height;
-    d.p.fill(Rect { y: top, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
+    d.p.fill(Rect { y: top, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., d.theme.edge());
     let mut y = top + d.px(4.);
     if let Some(reason) = reason {
         let at = y;
@@ -560,12 +560,12 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
         turning(d, allow, doing.says(), step, ink);
         d.say(format_args!("ship busy"), allow, doing.says());
     } else if d.away.is_some() {
-        d.p.fill(allow, 10., tint(c.label, 0x12));
-        d.p.text(allow, label, Style::Heading, Align::Center, c.tertiary);
+        // The window's button, its first, off while away.
+        crate::app::look::button(&mut d.p, allow, label, None, crate::app::look::Kind::Primary, crate::app::look::State::REST.off(true), d.theme);
         d.say(format_args!("ship allow"), allow, &format!("{label} off"));
     } else {
-        let ink = d.face(allow, 10., if d.over(Action::Allow) { 0xdd } else { 0xff });
-        d.p.text(allow, label, Style::Heading, Align::Center, ink);
+        let state = crate::app::look::State::hover(d.over(Action::Allow));
+        crate::app::look::button(&mut d.p, allow, label, None, crate::app::look::Kind::Primary, state, d.theme);
         d.say(format_args!("ship allow"), allow, label);
         d.hit(Action::Allow, allow);
     }
@@ -775,9 +775,10 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
 
 /// A small button that stands back, the width of its words, under a line.
 fn small(d: &mut Draft<'_>, area: Rect, y: i32, label: &str, action: Action, what: &str) -> i32 {
-    let rect = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width: d.wide(Style::Tab, label) + d.px(24.), height: d.px(28.) };
-    let ink = d.raised(rect, 8., d.over(action));
-    d.p.text(rect, label, Style::Tab, Align::Center, ink);
+    // The window's plain button.
+    let rect = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width: crate::app::look::button_wide(label, false, d.p.scale), height: d.px(crate::app::theme::scale::CONTROL_HIGH) };
+    let state = crate::app::look::State::hover(d.over(action));
+    crate::app::look::button(&mut d.p, rect, label, None, crate::app::look::Kind::Plain, state, d.theme);
     d.say(format_args!("ship {what}"), rect, label);
     d.hit(action, rect);
     rect.y + rect.height
@@ -1089,9 +1090,9 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     } else {
         let count = form.count(&state.files);
         let label = match (form.amend, form.push, count) {
-            (true, _, 0) => "Amend message".into(),
+            (true, _, 0) => "Amend Message".into(),
             (true, _, count) => format!("Amend with {}", files(count)),
-            (false, _, 0) => "Choose a file".into(),
+            (false, _, 0) => "Choose a File".into(),
             (false, true, count) => format!("Commit and push {}", files(count)),
             (false, false, count) => format!("Commit {}", files(count)),
         };

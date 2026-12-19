@@ -813,7 +813,7 @@ impl Agents {
         if let Some(adding) = &self.adding {
             let line = Rect { y: r.y + px(10.), height: px(CONTROL), ..r };
             // One of before signs in nothing once it is made.
-            let main = if adding.own && has_login(adding.agent) && section.setup { "Add and sign in…" } else { "Add profile" };
+            let main = if adding.own && has_login(adding.agent) && section.setup { "Add and Sign In…" } else { "Add Profile" };
             let (main_w, cancel_w) = (wide(Style::Tab, main, scale) + px(28.), wide(Style::Entry, "Cancel", scale) + px(22.));
             let main_at = Rect { x: line.x + line.width - main_w, width: main_w, ..line };
             let cancel_at = Rect { x: main_at.x - px(8.) - cancel_w, width: cancel_w, ..line };
@@ -1303,7 +1303,7 @@ impl Agents {
         let row = set(&mut parts, &mut y, "Sign-in");
         // Where its limits already ask it to sign in, that is the one way.
         let offered = parts.iter().any(|(part, _)| matches!(part, Part::Button(Spot::SignIn(_), ..)));
-        let again = (!offered).then_some("Sign in again…");
+        let again = (!offered).then_some("Sign In Again…");
         // As the computer holds it: a change on its way shows when it is
         // answered.
         let home = profile.home.clone();
@@ -1312,7 +1312,7 @@ impl Agents {
         // the usual one not where HOME would move it then.
         let second = match () {
             _ if !has_login(profile.agent) || moved_by.is_some_and(|name| name != "HOME") => None,
-            _ if home.is_empty() => (!alone).then(|| (Spot::OwnLogin(profile.id.clone()), "Sign in separately…".to_owned())),
+            _ if home.is_empty() => (!alone).then(|| (Spot::OwnLogin(profile.id.clone()), "Sign In Separately…".to_owned())),
             _ => (!named("HOME")).then(|| (Spot::SharedLogin(profile.id.clone()), format!("Share {usual}'s sign-in"))),
         };
         // The folder it signs in at: its home's, or what the variable that

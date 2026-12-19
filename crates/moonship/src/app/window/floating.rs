@@ -112,6 +112,19 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
     while matches!(lines.last(), Some(Line::Rule)) {
         lines.pop();
     }
+    // Every row of a menu has an icon, or none has: a menu where some have
+    // none shows none.
+    let rows = || lines.iter().filter_map(|line| match line {
+        Line::Row(row) => Some(row),
+        _ => None,
+    });
+    if rows().any(|row| row.icon.is_some()) && rows().any(|row| row.icon.is_none()) {
+        for line in &mut lines {
+            if let Line::Row(row) = line {
+                row.icon = None;
+            }
+        }
+    }
     lines
 }
 

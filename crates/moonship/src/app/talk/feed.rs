@@ -73,7 +73,8 @@ pub struct Held {
 impl Held {
     fn of(why: &str, most: f64, terminal: bool) -> Held {
         let mut lines = vec![];
-        let look = text::Look { style: Style::Message, line: 17., ink: Ink::Amber };
+        // The one quiet style of the lines the chat writes of itself.
+        let look = text::Look { style: Style::Message, line: 17., ink: Ink::Secondary };
         let height = text::paragraph(&text::plain(why), look, most, 0., 0., &mut lines);
         let end = |line: &Line| line.runs.last().map_or(0., |r| r.x + r.width);
         let widest = lines.iter().map(end).fold(0., f64::max);
