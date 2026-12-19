@@ -226,6 +226,9 @@ pub enum Outcome {
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
+    /// The Welcome page on its agents, where the computer has none:
+    /// "Set Up an Agent…".
+    SetUp,
 }
 
 /// A row of the agent column.
@@ -407,6 +410,9 @@ const EDIT: &str = "Edit profile…";
 const NEW: &str = "New profile…";
 /// What the right side says where no profile is lit, in place of its
 /// columns.
+/// The way out where the computer has no agent: the Welcome page on them.
+const SET_UP: &str = "Set Up an Agent…";
+
 const TERMINAL_SAYS: &str = "A Terminal in the workspace. No agent starts.";
 const RESUME_SAYS: &str = "Go on with an earlier conversation of this project.";
 const BROWSER_SAYS: &str = "A page in the built-in browser, beside your Terminals.";
@@ -443,6 +449,7 @@ enum Part {
     Agents,
     OpenAs(bool),
     Open,
+    SetUp,
 }
 
 /// What the agent column holds, top to bottom.
@@ -469,6 +476,8 @@ struct Layout {
     rows: Vec<(Row, Rect)>,
     rules: Vec<Rect>,
     missing: Option<Rect>,
+    /// "Set Up an Agent…" under it.
+    set_up: Option<Rect>,
     add: Option<Rect>,
     models: Vec<(Choice, Rect)>,
     efforts: Vec<(Choice, Rect)>,
@@ -506,7 +515,7 @@ impl Layout {
     /// Moves what stands between the head and the foot by `dy`.
     fn scroll_middle(&mut self, dy: i32) {
         let by = |r: &mut Rect| r.y += dy;
-        for r in [&mut self.agent].into_iter().chain(self.model.as_mut()).chain(self.effort.as_mut()).chain(self.missing.as_mut()).chain(self.add.as_mut()) {
+        for r in [&mut self.agent].into_iter().chain(self.model.as_mut()).chain(self.effort.as_mut()).chain(self.missing.as_mut()).chain(self.set_up.as_mut()).chain(self.add.as_mut()) {
             by(r);
         }
         self.rows.iter_mut().for_each(|(_, r)| by(r));
@@ -1210,7 +1219,9 @@ impl AgentPicker {
         let lines = self.lines();
         let heading = if columns && !opens { px(HEADING) } else { 0 };
         let tall = |line: &Line| match line {
-            Line::Row(_) | Line::Missing => px(ROW + GAP),
+            Line::Row(_) => px(ROW + GAP),
+            // What is missing, and the way to it.
+            Line::Missing => px(2. * ROW + GAP),
             Line::Rule => px(RULED),
         };
         let add = self.offers.profiles.is_some();
@@ -1292,7 +1303,10 @@ impl AgentPicker {
             match line {
                 Line::Row(at) => layout.rows.push((*at, row(y))),
                 Line::Rule => layout.rules.push(Rect { x: column.x + px(PAD + 8.), y: y + px(5.), width: column.width - px(2. * (PAD + 8.)), height: px(0.5).max(1) }),
-                Line::Missing => layout.missing = Some(row(y)),
+                Line::Missing => {
+                    layout.missing = Some(row(y));
+                    layout.set_up = Some(row(y + px(ROW)));
+                }
             }
             y += tall(line);
         }
@@ -1490,6 +1504,9 @@ impl AgentPicker {
         }
         if layout.add.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Add);
+        }
+        if layout.set_up.is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::SetUp);
         }
         if layout.edit.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Edit);
@@ -1852,6 +1869,7 @@ impl AgentPicker {
                     }
                     Some(Part::Add) => Outcome::AddAccount,
                     Some(Part::Agents) => Outcome::Agents,
+                    Some(Part::SetUp) => Outcome::SetUp,
                     Some(Part::OpenAs(chat)) => {
                         self.chat = chat;
                         Outcome::OpenAs(chat)
@@ -1981,6 +1999,13 @@ impl AgentPicker {
         }
         if let (Some(r), Some(missing)) = (layout.missing, self.missing()) {
             p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, &missing, Style::Quiet, Align::Start, c.secondary);
+        }
+        if let Some(r) = layout.set_up {
+            let lit = self.hover == Some(Part::SetUp);
+            if lit {
+                p.fill(r, 8., c.hover);
+            }
+            p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, SET_UP, Style::Quiet, Align::Start, theme.accent());
         }
         if let Some(r) = layout.add {
             let keys = self.door == Some(Door::New);
@@ -2343,6 +2368,9 @@ impl AgentPicker {
             }
             if let (Some(r), Some(missing)) = (layout.missing.filter(|r| layout.seen(*r)), self.missing()) {
                 out += &format!("picker-note {r} {missing}\n");
+            }
+            if let Some(r) = layout.set_up.filter(|r| layout.seen(*r)) {
+                out += &format!("button picker-set-up {r} {SET_UP}\n");
             }
             if let Some(r) = layout.add.filter(|r| layout.seen(*r)) {
                 out += &format!("button picker-add {r} {NEW}\n");

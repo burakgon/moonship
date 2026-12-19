@@ -952,8 +952,20 @@ impl Welcome {
         let end = self.detail(&mut pen, content, now);
         pen.mark(Mark::Clip(None));
         pen.layout.full = end - (view.y - px(self.top)) + px(24.);
-        // A rule over the foot where the detail goes on under it.
+        // A rule over the foot where the detail goes on under it, and what
+        // goes on fading into the sheet rather than cut.
         if pen.layout.full > view.height {
+            if px(self.top) < pen.layout.full - view.height
+                && let Some((theme, p)) = &mut pen.paint
+            {
+                const BANDS: i32 = 8;
+                let band = px(3.).max(1);
+                for at in 0..BANDS {
+                    let y = foot.y - (BANDS - at) * band;
+                    let alpha = ((at + 1) * 255 / (BANDS + 1)) as u8;
+                    p.fill(Rect { x: view.x, y, width: view.width, height: band }, 0., tint(theme.chrome.card, alpha));
+                }
+            }
             pen.fill(Rect { x: view.x, y: foot.y, width: view.width, height: px(0.5).max(1) }, 0., |t| t.chrome.rule);
         }
         let first = self.step.at() == 0;
@@ -1027,6 +1039,7 @@ impl Welcome {
             Step::Alerts => match now.alerts {
                 Alerts::Granted => Some("On".into()),
                 Alerts::Denied => Some("Off".into()),
+                Alerts::Unavailable => Some("Sounds only".into()),
                 _ => None,
             },
             Step::Command => self.done(step, now).then(|| "Installed".into()),
@@ -1054,7 +1067,7 @@ impl Welcome {
         pen.text(Rect { x: at.x, y, width: at.width, height: px(26.) }, heading(self.step, now), Style::Dialog, Align::Start, |t| t.chrome.label);
         pen.said(heading(self.step, now));
         y += px(32.);
-        y += pen.lines(Rect { y, ..at }, about(self.step), Style::Entry, |t| t.chrome.secondary, 3);
+        y += pen.lines(Rect { y, ..at }, &about(self.step, now), Style::Entry, |t| t.chrome.secondary, 3);
         y += px(20.);
         let at = Rect { y, ..at };
         match self.step {
@@ -1148,19 +1161,20 @@ impl Welcome {
         }
         y += px(4.);
         // What a line needs that not every computer has.
-        for found in now.agents.iter().filter(|found| found.is == Is::Missing) {
-            if let Some(needs) = catalogue::entry(found.agent).and_then(|entry| entry.needs) {
-                let words = format!("{} installs with {needs}, which comes with Node.js.", found.agent.title());
-                y += pen.lines(Rect { y, ..at }, &words, Style::Note, |t| t.chrome.tertiary, 2) + px(4.);
-            }
-        }
+        let needs: Vec<String> = now
+            .agents
+            .iter()
+            .filter(|found| found.is == Is::Missing)
+            .filter_map(|found| catalogue::entry(found.agent)?.needs.map(|needs| format!(" {}'s needs {needs}, which comes with Node.js.", found.agent.title())))
+            .collect();
         let note = if now.here {
-            "An install runs its makers' own line in a Terminal you watch, and you can stop it there. Moonship never installs anything by itself."
+            format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{}", needs.concat())
         } else {
-            "Installs run on this Mac only. On another computer, run an agent's line in its own terminal."
+            let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+            format!("Installs run on {here} only. On {}, run an agent's line in a terminal of its own.", now.place)
         };
-        y += pen.lines(Rect { y, ..at }, note, Style::Note, |t| t.chrome.tertiary, 3);
-        y += px(14.);
+        y += pen.lines(Rect { y, ..at }, &note, Style::Note, |t| t.chrome.tertiary, 3);
+        y += px(12.);
         let wide = pen.button_wide("Agents Page…");
         pen.button(Rect { x: at.x, y, width: wide, height: px(BUTTON) }, Part::AgentsPage, "Agents Page…", Face::Plain);
         let words = "Accounts, arguments and what each plan has left.";
@@ -1329,7 +1343,13 @@ impl Welcome {
             Alerts::Unavailable => ("This copy of Moonship cannot post alerts", "Moonship.app in Applications can. This one sounds them only.".into(), |t| t.chrome.secondary, None),
         };
         let end = if now.alerts == Alerts::Granted { Some(("✓ On", (|t: &Theme| t.status_label("done")) as fn(&Theme) -> Rgb)) } else { None };
-        let mut y = Self::row(pen, r, Lead::Icon(Icon::Question), title_words, (&line, Style::Note, ink), button, end) + px(14.);
+        let icon = match now.alerts {
+            Alerts::Granted => Icon::Complete,
+            Alerts::Denied => Icon::Warn,
+            Alerts::Unavailable => Icon::Problem,
+            Alerts::NotAsked | Alerts::Asking => Icon::Question,
+        };
+        let mut y = Self::row(pen, r, Lead::Icon(icon), title_words, (&line, Style::Note, ink), button, end) + px(14.);
         // The sound beside each alert.
         let tick = Rect { x: at.x + px(2.), y, width: px(18.), height: px(18.) };
         let part = Part::Sounds;
@@ -1354,7 +1374,7 @@ impl Welcome {
         let mut y = match command.map(|command| &command.link) {
             None => Self::row(pen, r, Lead::Icon(Icon::Prompt), "moonship in every terminal", ("Looking for it…", Style::Note, |t| t.chrome.tertiary), None, None),
             Some(command::Link::None) => Self::row(pen, r, Lead::Icon(Icon::Prompt), "moonship in every terminal", ("A link in ~/.local/bin to this Moonship.", Style::Note, |t| t.chrome.secondary), Some((Part::InstallCommand, "Install the Command", Face::Primary)), None),
-            Some(command::Link::Ours) => Self::row(pen, r, Lead::Icon(Icon::Prompt), "moonship in every terminal", ("Installed in ~/.local/bin.", Style::Note, |t| t.chrome.secondary), None, Some(("✓ Installed", |t: &Theme| t.status_label("done")))),
+            Some(command::Link::Ours) => Self::row(pen, r, Lead::Icon(Icon::Prompt), "moonship in every terminal", ("~/.local/bin/moonship, a link to this Moonship.", Style::Note, |t| t.chrome.secondary), None, Some(("✓ Installed", |t: &Theme| t.status_label("done")))),
             Some(command::Link::Other(_)) => Self::row(pen, r, Lead::Icon(Icon::Prompt), "moonship in every terminal", ("~/.local/bin/moonship is another program, which Moonship leaves as it is.", Style::Note, |t| t.status_label("blocked")), None, None),
         } + px(8.);
         if let Some(Err(why)) = &self.command_said {
@@ -1470,8 +1490,8 @@ impl Welcome {
     fn devices(&self, pen: &mut Pen<'_, '_, '_>, at: Rect) -> i32 {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
-        let mut y = Self::row(pen, Rect { y: at.y, ..at }, Lead::Icon(Icon::Computers), "Another computer", ("Its agents in this same list, reached by SSH.", Style::Note, |t| t.chrome.secondary), Some((Part::AddComputer, "Add a Computer…", Face::Plain)), None) + px(8.);
-        y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Monitor), "Your phone", ("Follow and answer your agents from an iPhone or an Android phone.", Style::Note, |t| t.chrome.secondary), Some((Part::ConnectPhone, "Connect a Phone…", Face::Plain)), None) + px(14.);
+        let mut y = Self::row(pen, Rect { y: at.y, ..at }, Lead::Icon(Icon::Monitor), "Another computer", ("Its agents in this same list, reached by SSH.", Style::Note, |t| t.chrome.secondary), Some((Part::AddComputer, "Add a Computer…", Face::Plain)), None) + px(8.);
+        y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Computers), "Your phone", ("Follow and answer your agents from an iPhone or an Android phone.", Style::Note, |t| t.chrome.secondary), Some((Part::ConnectPhone, "Connect a Phone…", Face::Plain)), None) + px(14.);
         y + pen.lines(Rect { y, ..at }, "Both stay in Computers… under the list, with the computers already added.", Style::Note, |t| t.chrome.tertiary, 2)
     }
 }
@@ -1498,6 +1518,7 @@ pub fn title(step: Step) -> &'static str {
 
 fn heading(step: Step, now: &Now) -> &'static str {
     match step {
+        Step::Agents if now.listing => "Your agents",
         Step::Agents if now.agents.iter().any(|found| found.is == Is::Ready) => "Your agents are here",
         Step::Agents => "Get an agent",
         Step::OpenAs => "How an agent opens",
@@ -1509,16 +1530,21 @@ fn heading(step: Step, now: &Now) -> &'static str {
     }
 }
 
-fn about(step: Step) -> &'static str {
-    match step {
-        Step::Agents => "Moonship runs the coding agents you have. Each one found here is listed with its version and whether it is signed in; one that is missing installs in a Terminal you watch.",
+fn about(step: Step, now: &Now) -> String {
+    let words = match step {
+        Step::Agents if now.listing => "Moonship runs the coding agents you have. It is looking for them now.",
+        Step::Agents if !now.agents.iter().any(|found| found.is != Is::Missing) => {
+            return format!("Moonship runs the coding agents you have, and none was found on {} yet. Install one in a Terminal you watch, then sign in to it.", now.place);
+        }
+        Step::Agents => "Moonship runs the coding agents you have. Each one found is listed with its version and whether it is signed in; one that is missing installs in a Terminal you watch.",
         Step::OpenAs => "A new agent opens as a chat or in its Terminal. Pick the one you would reach for first.",
         Step::Look => "The theme, the font and its size, or what your terminal has already. Each change shows at once.",
         Step::Alerts => "When an agent finishes or asks you something while Moonship is behind other windows, an alert tells you, and a click on it brings you there.",
         Step::Command => "Agents and scripts drive Moonship with it: they open Terminals, ask another agent, read what a Terminal shows. In Moonship's own Terminals it works already.",
         Step::Project => "A project is a folder Moonship starts agents in. Open one, or bring in the folders where your agents worked lately.",
         Step::Devices => "Moonship runs agents on your other computers and shows them on your phone, all from this one window.",
-    }
+    };
+    words.to_owned()
 }
 
 /// A path as a person reads it, the home folder as ~.

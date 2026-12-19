@@ -3818,6 +3818,10 @@ impl Viewer {
                     Err(reason) => reply(Err(reason)),
                 }
             }
+            ["welcome", words @ ..] if self.control => match self.obey_welcome(view, words) {
+                Ok(()) => reply(Ok(())),
+                Err(reason) => reply(Err(reason)),
+            },
             ["page", words @ ..] if self.control => match self.obey_pages(words) {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),

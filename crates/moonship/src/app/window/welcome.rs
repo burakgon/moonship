@@ -27,6 +27,9 @@ pub(super) struct WelcomeCard {
     asked: Vec<String>,
     /// The skill's question was asked from it.
     hooked: bool,
+    /// What a test's window shows of the system's alerts, which it never
+    /// asks: a copy of Moonship run from elsewhere than its bundle has none.
+    alerts: Option<Alerts>,
     fonts: Option<Vec<String>>,
 }
 
@@ -45,7 +48,7 @@ pub(super) fn at_first_start() -> Option<WelcomeCard> {
 impl WelcomeCard {
     pub(super) fn new(step: Step) -> WelcomeCard {
         let saved = state::path().map(|path| state::read(&path)).unwrap_or_default();
-        WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), aside: false, pending: None, asked: Vec::new(), hooked: false, fonts: None }
+        WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), aside: false, pending: None, asked: Vec::new(), hooked: false, alerts: None, fonts: None }
     }
 }
 
@@ -186,14 +189,18 @@ impl Viewer {
                 found
             })
             .collect();
-        let alerts = match self.notifications.auth() {
+        let alerts = self.welcome.as_ref().and_then(|card| card.alerts);
+        let alerts = alerts.unwrap_or(match self.notifications.auth() {
             None => Alerts::Unavailable,
             Some(Auth::NotAsked) => Alerts::NotAsked,
             Some(Auth::Asking) => Alerts::Asking,
             Some(Auth::Granted) => Alerts::Granted,
             Some(Auth::Denied) => Alerts::Denied,
-        };
-        let mut roots: Vec<&str> = bar.map(|bar| bar.projects.workspaces.iter().map(|ws| ws.root.as_str()).collect()).unwrap_or_default();
+        });
+        // The home folder, where a Terminal opens that was asked for no
+        // project (an install's too), is none.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut roots: Vec<&str> = bar.map(|bar| bar.projects.workspaces.iter().map(|ws| ws.root.as_str()).filter(|root| home.is_empty() || root.trim_end_matches('/') != home.trim_end_matches('/')).collect()).unwrap_or_default();
         roots.sort_unstable();
         roots.dedup();
         let place = match connection.name() {
@@ -373,6 +380,9 @@ impl Viewer {
             Outcome::AskAlerts => {
                 // Asked of the system only now, as the person pressed for
                 // it; a test's window only notes that it would be.
+                if let Some(card) = self.welcome.as_mut().filter(|card| card.alerts.is_some()) {
+                    card.alerts = Some(Alerts::Asking);
+                }
                 self.notifications.request_authorization();
                 view.request_frame();
             }
@@ -472,6 +482,27 @@ impl Viewer {
         }
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
+    }
+
+    /// The seam's `welcome alerts not-asked|asking|granted|denied|system`:
+    /// what the page shows of the system's alerts in a test's window.
+    pub(super) fn obey_welcome(&mut self, view: View, words: &[&str]) -> Result<(), String> {
+        let card = self.welcome.as_mut().ok_or("the Welcome page is not open")?;
+        match words {
+            ["alerts", state] => {
+                card.alerts = match *state {
+                    "not-asked" => Some(Alerts::NotAsked),
+                    "asking" => Some(Alerts::Asking),
+                    "granted" => Some(Alerts::Granted),
+                    "denied" => Some(Alerts::Denied),
+                    "system" => None,
+                    _ => return Err(format!("not a state of alerts: {state}")),
+                };
+            }
+            _ => return Err("welcome alerts not-asked|asking|granted|denied|system".into()),
+        }
+        view.request_frame();
+        Ok(())
     }
 
     pub(super) fn draw_welcome(&self, over: &mut Vec<Mark<'_>>) {
