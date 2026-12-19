@@ -1012,7 +1012,7 @@
 "Waits for the connection" = "Bağlantıyı bekliyor";
 "Worked" = "Çalıştı";
 "Worked for %@" = "%@ çalıştı";
-"Your %@ is used up until %@." = "%@ %@ saatine kadar doldu.";
+"Your %@ is used up until %@." = "%1$@ doldu; %2$@ olunca yenilenir.";
 "edited %lld files" = "%lld dosya düzenledi";
 "edited 1 file" = "1 dosya düzenledi";
 "fetched %lld pages" = "%lld sayfa getirdi";
@@ -1127,3 +1127,332 @@
 "Edit" = "Düzenle";
 "Auto" = "Otomatik";
 "Bypass" = "Atla";
+
+/* 0.29: Changes */
+"Pull" = "Çek";
+"Update from %@" = "%@ dalından güncelle";
+"Restore What You Kept" = "Saklananları Geri Getir";
+"Fetch from %@" = "%@ uzak deposundan getir";
+"Discard All Changes…" = "Tüm Değişiklikleri Sil…";
+"Replace %@?" = "%@ üzerine yazılsın mı?";
+"The push takes the place of 1 commit on %@ that this branch no longer has. It stays only where someone else has it." = "Gönderme, %@ üzerindeki ve bu dalda artık olmayan 1 commit’in yerini alır. O commit yalnızca başka birinde varsa kalır.";
+"The push takes the place of %lld commits on %@ that this branch no longer has. They stay only where someone else has them." = "Gönderme, %2$@ üzerindeki ve bu dalda artık olmayan %1$lld commit’in yerini alır. Bu commit’ler yalnızca başka birinde varsa kalır.";
+"Push and Replace" = "Gönder ve Üzerine Yaz";
+"Continue the %@?" = "%@ sürdürülsün mü?";
+"The repository's hooks run on %@ as it commits." = "Commit sırasında deponun kancaları %@ üzerinde çalışır.";
+"Continue" = "Sürdür";
+"Abort the %@?" = "%@ iptal edilsin mi?";
+"The branch goes back to before it began. The files settled meanwhile go back with it." = "Dal, işlem başlamadan önceki hâline döner. Bu arada çözülen dosyalar da onunla birlikte döner.";
+"Abort" = "İptal Et";
+"Discard 1 File?" = "1 Dosyadaki Değişiklikler Silinsin mi?";
+"Discard %lld Files?" = "%lld Dosyadaki Değişiklikler Silinsin mi?";
+"They are kept in Git's stash first, and Undo brings them back." = "Önce Git’in stash’ine konur; Geri Al onları geri getirir.";
+"Copied: this workspace has no chat to put it in." = "Kopyalandı: bu çalışma alanında onu koyacak bir sohbet yok.";
+
+/* 0.29: Changes: the next step, a paused merge, rebase or conflict */
+"Pull 1 commit" = "1 commit çek";
+"Pull %lld commits" = "%lld commit çek";
+"Continue %@" = "%@ işlemini sürdür";
+"Push (Replaces the Remote Branch)…" = "Gönder (Uzak Dalın Üzerine Yazar)…";
+"rebase" = "rebase";
+"cherry-pick" = "cherry-pick";
+"revert" = "revert";
+"merge" = "birleştirme";
+"Rebasing %@" = "%@ rebase ediliyor";
+"Rebasing %@ onto %@" = "%1$@, %2$@ üzerine rebase ediliyor";
+"Picking a commit onto %@" = "%@ üzerine bir commit alınıyor";
+"Reverting a commit on %@" = "%@ üzerinde bir commit geri alınıyor";
+"Merging into %@" = "%@ dalına birleştiriliyor";
+"Merging %@" = "%@ birleştiriliyor";
+"Incoming" = "Gelen";
+"Picked" = "Cherry-pick edilen";
+"Revert" = "Revert";
+"Use %@" = "%@ sürümünü kullan";
+"Keep Deleted" = "Silinmiş Kalsın";
+"Keep the File" = "Dosyayı Tut";
+"Kept deleted" = "Silinmiş kaldı";
+"Resolved" = "Çözüldü";
+"Took %@" = "%@ sürümü alındı";
+"Nothing is in conflict any more." = "Artık çakışma yok.";
+"1 file in conflict" = "1 dosyada çakışma var";
+"%lld files in conflict" = "%lld dosyada çakışma var";
+"Hand to the Agent" = "Ajana Ver";
+
+/* 0.29: chat: What It May Do, Chats Show, the slash list */
+"Ask First" = "Önce Sor";
+"Accept Edits" = "Düzenlemeleri Kabul Et";
+"Full Access" = "Tam Erişim";
+"It runs commands and changes files without asking first." = "Sormadan komut çalıştırır ve dosyaları değiştirir.";
+"What %@ may do unasked" = "%@ sormadan neler yapabilir";
+"Plan First" = "Önce Planla";
+"It plans and changes nothing until you agree." = "Plan yapar; siz onaylayana kadar hiçbir şeyi değiştirmez.";
+"What It May Do" = "İzinler";
+"Give %@ Full Access?" = "%@ tam erişim alsın mı?";
+"Give Full Access" = "Tam Erişim Ver";
+"For every chat on this phone." = "Bu telefondaki tüm sohbetlerde.";
+"Chats Show" = "Sohbetlerde Görünen";
+"Version, account, model, folder and what is left" = "Sürüm, hesap, model, klasör ve kalan kullanım";
+"What fills the conversation's room, by kind" = "Konuşmanın alanını dolduranlar, türüne göre";
+"MCP servers, their tools, and turning one off" = "MCP sunucuları, araçları ve birini kapatma";
+"The to-do list of this conversation" = "Bu konuşmanın yapılacaklar listesi";
+"What this conversation used, with its status" = "Bu konuşmanın harcadığı ve durumu";
+"How much of the plan is left, with its status" = "Planın ne kadarının kaldığı ve durumu";
+"Begin a new conversation in this chat" = "Bu sohbette yeni bir konuşma başlat";
+"Compact the conversation to free its room" = "Konuşmayı sıkıştırıp yer aç";
+"Plan first, and change nothing until you agree" = "Önce planla, onaylayana kadar hiçbir şeyi değiştirme";
+"Choose the model and effort" = "Modeli ve çaba düzeyini seç";
+"A new chat that goes on from the last answer" = "Son yanıttan süren yeni bir sohbet";
+"The changes in this workspace" = "Bu çalışma alanındaki değişiklikler";
+
+/* 0.29: chat: over the field, when a plan stopped the turn */
+"Did not go on at the reset" = "Sıfırlanınca devam etmedi";
+"Will not go on at %@" = "%@ olunca devam etmeyecek";
+"Will not go on at the reset" = "Sıfırlanınca devam etmeyecek";
+"Moonship could not read the Terminal" = "Moonship Terminal’i okuyamadı";
+"Moonship could not tell which conversation the chat holds" = "Moonship sohbetin hangi konuşmayı tuttuğunu anlayamadı";
+"%@ stopped this turn. The reset time it gave has passed: send a message to go on." = "%@ bu turu durdurdu. Verdiği sıfırlanma zamanı geçti: devam etmek için bir mesaj gönderin.";
+"Goes on at %@ unless you write first." = "Siz önce yazmazsanız %@ olunca devam eder.";
+"%@ started anew at %@." = "%1$@ yenilendi (%2$@).";
+"%@ is used up until %@." = "%1$@ doldu; %2$@ olunca yenilenir.";
+"%@ is used up." = "%@ doldu.";
+"%@'s plan" = "%@ planı";
+"Its plan" = "Planı";
+"Don't Go On" = "Devam Etme";
+"Go On Now" = "Şimdi Devam Et";
+"Go On at %@" = "%@ Olunca Devam Et";
+"Continue with %@" = "%@ ile Sürdür";
+"Continue With…" = "Başka Ajanla Sürdür…";
+
+/* 0.29: chat: the field */
+"What It May Do: %@…" = "İzinler: %@…";
+"What it may do" = "İzinler";
+"Available after the first answer." = "İlk yanıttan sonra kullanılabilir.";
+
+/* 0.29: chat: waiting messages */
+"%lld" = "%lld";
+"Send or put back the one being changed first." = "Önce değiştirilmekte olanı gönderin ya da geri koyun.";
+"1 waiting" = "1 bekliyor";
+"%lld waiting" = "%lld bekliyor";
+"Send All Now" = "Hepsini Şimdi Gönder";
+"Show Fewer" = "Daha Azını Göster";
+"%lld more wait · Show All" = "%lld tane daha bekliyor · Tümünü Göster";
+"Clear All" = "Tümünü Temizle";
+"Resume" = "Sürdür";
+"Being changed in the field. Send puts it back here." = "Alanda değiştiriliyor. Gönder, onu buraya geri koyar.";
+"A file" = "Bir dosya";
+"Changes it in the field" = "Alanda değiştirir";
+"Send Now" = "Şimdi Gönder";
+"Change" = "Değiştir";
+"Move Up" = "Yukarı Taşı";
+"Move Down" = "Aşağı Taşı";
+"Take Out" = "Çıkar";
+"Waiting message" = "Bekleyen mesaj";
+
+/* 0.29: chat: Chats Show */
+"Everything" = "Her Şey";
+"Hide What Worked" = "Sorunsuz Olanları Gizle";
+"Only Messages" = "Yalnızca Mesajlar";
+"Every step, thought and plan." = "Her adım, düşünce ve plan.";
+"Steps that went well fold into one line. What failed, runs or asks stays." = "Sorunsuz adımlar tek satırda toplanır. Başarısız olan, çalışan ya da soru soran görünür kalır.";
+"What you and the agent said. A finished turn has no line." = "Sizin ve ajanın söyledikleri. Biten bir turun satırı olmaz.";
+
+/* 0.29: chat: the panels (Status, Context, MCP Servers, To-dos) and the menu */
+"Context" = "Bağlam";
+"MCP Servers" = "MCP Sunucuları";
+"To-dos" = "Yapılacaklar";
+"Try Again" = "Tekrar Dene";
+"Asking %@…" = "%@ yanıtı bekleniyor…";
+"%@ did not answer. Try again." = "%@ yanıt vermedi. Tekrar deneyin.";
+"Version %@" = "Sürüm %@";
+"on %@" = "%@ dalında";
+"Conversation" = "Konuşma";
+"Now" = "Şu an";
+"Mode" = "Mod";
+"%@ of %@ used · %@ left" = "%1$@ / %2$@ kullanıldı · %3$@ kaldı";
+"Used" = "Kullanılan";
+"%@ has not said how much this conversation holds yet: send a message first." = "%@ bu konuşmanın ne kadar dolu olduğunu henüz söylemedi: önce bir mesaj gönderin.";
+"Compacts by itself at %@" = "Kendiliğinden sıkıştırma: %@";
+"Loaded when it is used" = "Kullanıldığında yüklenir";
+"Free" = "Boş";
+"Memory files in it" = "İçindeki bellek dosyaları";
+"Compact" = "Sıkıştır";
+"Compact sums the conversation up, to free its room for what comes." = "Sıkıştır, konuşmayı özetleyip sonrasına yer açar.";
+"No MCP servers are set up for this conversation." = "Bu konuşmada kurulu MCP sunucusu yok.";
+"Read Again" = "Yeniden Oku";
+"Reconnect" = "Yeniden Bağlan";
+"Sign in to %@ in the window: the browser it opens is on the computer." = "%@ girişini pencereden yapın: açtığı tarayıcı bilgisayardadır.";
+"1 tool" = "1 araç";
+"%lld tools" = "%lld araç";
+"Needs you to sign in" = "Giriş yapmanız gerekiyor";
+"Starting" = "Başlatılıyor";
+"Turned off" = "Kapalı";
+"Starts when it is used" = "Kullanıldığında başlar";
+"Yours" = "Sizin";
+"This project" = "Bu proje";
+"Yours, in this project" = "Sizin, bu projede";
+"A plugin" = "Bir eklenti";
+"Your organization" = "Kuruluşunuz";
+"Claude.ai" = "Claude.ai";
+"Given at start" = "Başlarken verildi";
+"About This Conversation" = "Bu Konuşma Hakkında";
+"Panels" = "Paneller";
+"Chats Show: %@…" = "Sohbetlerde Görünen: %@…";
+"Fork Conversation" = "Konuşmayı Fork’la";
+"Continue with Another Agent…" = "Başka Bir Ajanla Sürdür…";
+"Undo Going Back" = "Geri Dönüşü Geri Al";
+
+/* 0.29: chat: what it used, what runs, to-dos */
+"%@ in" = "%@ girdi";
+"%@ cached" = "%@ önbellekte";
+"%@ out" = "%@ çıktı";
+"Conversation compacted · %@ → %@ tokens" = "Konuşma sıkıştırıldı · %1$@ → %2$@ token";
+"Conversation compacted" = "Konuşma sıkıştırıldı";
+"Running for %@" = "Çalışma süresi: %@";
+"1 agent" = "1 ajan";
+"1 shell" = "1 kabuk";
+"%lld shells" = "%lld kabuk";
+"Asks you" = "Size soruyor";
+"All done" = "Hepsi bitti";
+"Nothing runs by itself now." = "Şu an kendi başına çalışan bir şey yok.";
+"Stop All" = "Tümünü Durdur";
+"No to-dos in this conversation yet: they show here once the agent makes a list of what it does." = "Bu konuşmada henüz yapılacak yok: ajan yapacaklarının listesini çıkarınca burada görünür.";
+"Under way" = "Sürüyor";
+"To-dos · %lld of %lld done" = "Yapılacaklar · %1$lld / %2$lld bitti";
+"Tokens used" = "Kullanılan token";
+"Cost, as the agent counts it" = "Maliyet, ajanın hesabıyla";
+"1 file changed" = "1 dosya değişti";
+"%lld files changed" = "%lld dosya değişti";
+"Review Changes" = "Değişiklikleri İncele";
+"All %lld done" = "Tümü bitti (%lld)";
+"%lld of %lld done" = "%1$lld / %2$lld bitti";
+
+/* 0.29: chat: Edit from Here, Continue with Another Agent */
+"Another chat works in this folder now: the files can be taken back once it stops." = "Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.";
+"The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository." = "Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı. Kontrol noktası için klasörün bir Git deposunda olması gerekir.";
+"Edit from Here?" = "Buradan Düzenlensin mi?";
+"Keep the Files" = "Dosyaları Koru";
+"Take the Files Back Too" = "Dosyaları da Geri Al";
+"The message" = "Mesaj";
+"Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are." = "Dosyaları da Geri Al, o zamandan beri dosyalarda değişenleri sizinkiler dahil geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.";
+"%@ returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back." = "%@ değiştirilip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner. Geri Al hepsini geri getirir.";
+"No other agent here has a chat yet." = "Burada henüz sohbeti olan başka bir ajan yok.";
+"A new chat begins with this conversation so far; this one stays as it is." = "Bu konuşmanın şimdiye kadarki hâliyle yeni bir sohbet başlar; bu sohbet olduğu gibi kalır.";
+"Continue with Another Agent" = "Başka Bir Ajanla Sürdür";
+"This chat's computer runs an older Moonship: update it first." = "Bu sohbetin bilgisayarında daha eski bir Moonship var: önce onu güncelleyin.";
+"until %@" = "%@ olana kadar";
+"Used up" = "Doldu";
+
+/* 0.29: chat */
+"Compacting the conversation" = "Konuşma sıkıştırılıyor";
+"Fork from Here" = "Buradan Fork’la";
+"Edit from Here" = "Buradan Düzenle";
+"1 step" = "1 adım";
+"%lld steps" = "%lld adım";
+"The conversation ended in its Terminal. Your message was not sent." = "Konuşma Terminal’inde sona erdi. Mesajınız gönderilmedi.";
+"The conversation ended in its Terminal. Your %lld messages were not sent." = "Konuşma Terminal’inde sona erdi. %lld mesajınız gönderilmedi.";
+"Copy It" = "Kopyala";
+"Copy Them" = "Hepsini Kopyala";
+
+/* 0.29: the phone's alert */
+"An agent" = "Bir ajan";
+
+/* 0.29: list: snooze, put away, mute; the bell */
+"The computer did not answer. Try again." = "Bilgisayar yanıt vermedi. Tekrar deneyin.";
+"In 1 Hour" = "1 Saat Sonra";
+"In 3 Hours" = "3 Saat Sonra";
+"This Evening" = "Bu Akşam";
+"Tomorrow" = "Yarın";
+"Next Week" = "Gelecek Hafta";
+"Marked Done." = "Bitti olarak işaretlendi.";
+"Snoozed until %@." = "%@ olana kadar ertelendi.";
+"Archived. Its folder and Terminals stay as they are." = "Arşivlendi. Klasörü ve Terminalleri olduğu gibi kalır.";
+"Its notifications are muted." = "Bildirimleri susturuldu.";
+"Its notifications ring again." = "Bildirimleri yeniden açıldı.";
+"Mark as Not Done" = "Bitmedi Olarak İşaretle";
+"Back in the list." = "Listeye geri döndü.";
+"Done when its pull request was merged" = "Çekme isteği birleştirilince bitti";
+"Done when it was left untouched" = "Dokunulmadan kalınca bitti";
+"Snoozed until %@" = "%@ olana kadar ertelendi";
+"Wake Now" = "Şimdi Uyandır";
+"Restored to the list." = "Listeye geri getirildi.";
+"Snooze" = "Ertele";
+"Archive (Deletes Nothing)" = "Arşivle (Hiçbir Şey Silinmez)";
+"Unmute Notifications" = "Bildirimlerin Sesini Aç";
+"Mute Notifications" = "Bildirimleri Sustur";
+"Archive" = "Arşivle";
+"Snooze until" = "Ne zamana kadar";
+"Notifications" = "Bildirimler";
+"%lld unread" = "%lld okunmamış";
+"Nothing yet: what finishes, asks or fails on this computer comes here." = "Henüz bir şey yok: bu bilgisayarda biten, soru soran ya da başarısız olan her şey buraya gelir.";
+"Unread" = "Okunmadı";
+"Read" = "Okundu";
+"Mark as Unread" = "Okunmadı Olarak İşaretle";
+"Mark as Read" = "Okundu Olarak İşaretle";
+"Mark All Read" = "Tümünü Okundu İşaretle";
+"pull request %lld" = "çekme isteği %lld";
+"conflicts" = "çakışıyor";
+
+/* 0.29: list: the filter */
+"All" = "Tümü";
+"Needs You" = "Sizi Bekleyen";
+"Archived" = "Arşivlenen";
+
+/* 0.29: New Workspace */
+"Waiting for the Computer…" = "Bilgisayar Bekleniyor…";
+"Go on with" = "Bir konuşmayı sürdür";
+"Goes on with this conversation" = "Bu konuşmayla sürer";
+
+/* 0.29: tabs */
+"Show list" = "Listeyi göster";
+
+/* 0.29: actions; the pull request page */
+"Connect to the computer first." = "Önce bilgisayara bağlanın.";
+"Actions" = "Eylemler";
+"Show Its Terminal" = "Terminalini Göster";
+"Asks to run by itself" = "Kendiliğinden çalışmak istiyor";
+"Pull Request #%lld" = "Çekme İsteği #%lld";
+"Let “%@” Run by Itself?" = "“%@” Kendiliğinden Çalışsın mı?";
+"Allow" = "İzin Ver";
+"in each new workspace" = "Her yeni çalışma alanında";
+"before a workspace is deleted" = "Bir çalışma alanı silinmeden önce";
+"From the repository: it runs by itself only once you allow it. It runs %@ in the workspace’s folder %@." = "Depodan geliyor: ancak siz izin verirseniz kendiliğinden çalışır. %2$@, çalışma alanının klasöründe %1$@ komutunu çalıştırır.";
+"The action did not run" = "Eylem çalışmadı";
+"Checks passed" = "Denetimler geçti";
+"No checks" = "Denetim yok";
+"Squash and Merge" = "Squash ile Birleştir";
+"Rebase and Merge" = "Rebase ile Birleştir";
+"Create a Merge Commit" = "Birleştirme Commit’i Oluştur";
+"This workspace has no open pull request." = "Bu çalışma alanının açık çekme isteği yok.";
+"Pull Request" = "Çekme İsteği";
+"Open on the Web" = "Web’de Aç";
+"#%lld goes into %@ on %@ as it stands now: %lld files, +%lld −%lld. This cannot be undone from here." = "#%1$lld şimdiki hâliyle %3$@ deposundaki %2$@ dalına girer: %4$lld dosya, +%5$lld −%6$lld. Bu, buradan geri alınamaz.";
+"This tab is in no workspace of a project." = "Bu sekme bir projenin çalışma alanında değil.";
+"Handed to the agent." = "Ajana verildi.";
+"Tell the Agent" = "Ajana Haber Ver";
+"When a check fails or a comment comes, the agent hears of it without a press: once for each change, and never while it works or asks you something." = "Bir denetim başarısız olduğunda ya da bir yorum geldiğinde ajan bunu siz bir şeye basmadan duyar: her değişiklikte bir kez, çalışırken ya da size bir şey sorarken asla.";
+"1 comment is from outside the repository: read it before your agent does." = "1 yorum depo dışından: ajanınızdan önce siz okuyun.";
+"%lld comments are from outside the repository: read them before your agent does." = "%lld yorum depo dışından: ajanınızdan önce siz okuyun.";
+"No checks ran." = "Hiç denetim çalışmadı.";
+"Required" = "Zorunlu";
+"Shows its log" = "Günlüğünü gösterir";
+"Hand the Failing Checks to the Agent" = "Başarısız Denetimleri Ajana Ver";
+"Run the Failed Checks Again" = "Başarısız Denetimleri Yeniden Çalıştır";
+"Waiting for an Answer" = "Yanıt Bekleniyor";
+"Resolve" = "Çözüldü İşaretle";
+"On the Whole" = "Genel";
+"%@ (you)" = "%@ (siz)";
+"Approved" = "Onayladı";
+"Asks for Changes" = "Değişiklik İstiyor";
+"Dismissed" = "Geçersiz Kılındı";
+"It conflicts with %@." = "%@ ile çakışıyor.";
+"Hand the Conflicts to the Agent" = "Çakışmaları Ajana Ver";
+"Merge" = "Birleştir";
+
+/* 0.29: list */
+"Waiting for its plan" = "Planını bekliyor";
+"Its plan stopped it" = "Planı durdurdu";
+"Show All" = "Tümünü Göster";
+"Hide Done" = "Bitenleri Gizle";
+"Filter" = "Filtrele";
+"Hide list" = "Listeyi gizle";
+"Snoozed" = "Ertelendi";
