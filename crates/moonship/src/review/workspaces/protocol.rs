@@ -377,6 +377,9 @@ pub(crate) struct Creation<'a> {
     pub incomplete: bool,
     /// The folders of the project that did not come along, by name.
     pub unbrought: Vec<String>,
+    /// Whether the copies it brings along were checked already, with
+    /// words the asker is told.
+    pub copies_checked: bool,
 }
 
 pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_>) -> Result<Answer> {
@@ -440,6 +443,14 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             launch(&mut core, &c.path, argv, env).map(Answer::Opened)
         }
         Target::New { base, name } => {
+            // Copies too large for the wait are refused before anything is
+            // made, from a phone of an older kind too. Its answer holds no
+            // words, only what kind of trouble it is: the project's page
+            // tells why.
+            let main = project.checkouts.iter().find(|c| c.main).map_or(root.as_str(), |c| &c.path);
+            if !creation.copies_checked && crate::projects::bring::ready(Path::new(main)).is_err() {
+                return Err(Issue::Broken);
+            }
             let choice = creation.choice.clone();
             let first = crate::projects::First {
                 agent: &plan.agent, executable: if plan.agent.is_empty() { "" } else { &argv[0] }, task, choice: &choice,
@@ -450,7 +461,6 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             }
             let created = create(&root, &project, &home, base, &name, creation)?;
             creation.head.clone_from(&created.head);
-            let main = project.checkouts.iter().find(|c| c.main).map_or(root.as_str(), |c| &c.path);
             creation.incomplete = include::setup(main, &created.path).is_err();
             // The folders the project brings along, as its settings say.
             creation.unbrought = crate::projects::bring::along(Path::new(main), Path::new(&created.path));
