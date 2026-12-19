@@ -174,14 +174,11 @@ impl Host {
     /// What holds before files are written: that no agent but this
     /// conversation's works in its folder now, in a Terminal of this
     /// computer's Moonship, whether it is a chat or an agent typed into a
-    /// shell. Asked of the Core on the checkpoints' thread.
+    /// shell. Asked of this computer's Core on the checkpoints' thread.
     fn no_other_agent(&self) -> Option<Check> {
-        let folder = self.talk.head.str("folder").filter(|f| f.starts_with('/'))?.to_owned();
+        let folder = self.talk.head.str("folder").map(str::to_owned);
         let own = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok());
-        Some(Check(Box::new(move || match others_working(&folder, own).first() {
-            None => Ok(()),
-            Some(who) => Err(format!("{who} works in this folder now: the files can be taken back once it stops.")),
-        })))
+        Some(other_agent_check(folder, own, || crate::cli::local_connection(false).ok().flatten()))
     }
 
     /// The answer line of request `key`, kept for the same request again.
@@ -287,22 +284,50 @@ impl Host {
     }
 }
 
+/// What a take-back with files is refused with where Moonship cannot tell
+/// whether another agent works in the folder.
+const UNSURE: &str = "Moonship could not tell whether another agent works in this folder now, so the files were not taken back. Try again in a moment.";
+
+/// The check that no agent but the conversation's own (in Terminal `own`)
+/// works in `folder` now, asked of the Core `connect` reaches: refused where
+/// that cannot be told, or the folder is not a path from the root.
+pub(crate) fn other_agent_check(folder: Option<String>, own: Option<u32>, connect: impl FnOnce() -> Option<std::os::unix::net::UnixStream> + Send + 'static) -> Check {
+    Check(Box::new(move || {
+        let folder = folder.filter(|f| f.starts_with('/')).ok_or(UNSURE)?;
+        match others_working(connect(), &folder, own) {
+            Ok(others) => match others.first() {
+                None => Ok(()),
+                Some(who) => Err(format!("{who} works in this folder now: the files can be taken back once it stops.")),
+            },
+            Err(()) => Err(UNSURE.into()),
+        }
+    }))
+}
+
 /// The agents at work in `folder`, or in a folder in it or around it, in
 /// Terminals of this computer's Moonship other than `own`, as the Sidebar
-/// names them: none where its Core is not running or does not answer
+/// names them, told by the Core at `stream`. Not known (an error) where
+/// there is no Core, or it does not tell what each of its Terminals does
 /// within two seconds.
-fn others_working(folder: &str, own: Option<u32>) -> Vec<String> {
+fn others_working(stream: Option<std::os::unix::net::UnixStream>, folder: &str, own: Option<u32>) -> Result<Vec<String>, ()> {
     use crate::wire::{Reply, Request};
-    let Ok(Some(mut stream)) = crate::cli::local_connection(false) else { return Vec::new() };
+    let mut stream = stream.ok_or(())?;
     let until = Instant::now() + Duration::from_secs(2);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    if crate::wire::send(&mut stream, &Request::Sidebar.encode()).is_err() {
-        return Vec::new();
-    }
+    stream.set_write_timeout(Some(Duration::from_secs(2))).map_err(drop)?;
+    crate::wire::send(&mut stream, &Request::Sidebar.encode()).map_err(drop)?;
     let mut all: Option<Vec<u32>> = None;
     let mut facts: HashMap<u32, crate::wire::Facts> = HashMap::new();
-    while Instant::now() < until {
-        let Ok(frame) = crate::wire::receive(&mut stream, crate::wire::MAX_FRAME) else { break };
+    loop {
+        if all.as_ref().is_some_and(|all| all.iter().all(|id| facts.contains_key(id))) {
+            break;
+        }
+        // Each read waits as long as is left: one that ends without a
+        // frame ends the two seconds.
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return Err(());
+        }
+        let frame = crate::wire::receive(&mut stream, crate::wire::MAX_FRAME).map_err(drop)?;
         match Reply::decode(&frame) {
             Some(Reply::Sidebar(sidebar)) => {
                 let mut roots = Vec::new();
@@ -316,9 +341,6 @@ fn others_working(folder: &str, own: Option<u32>) -> Vec<String> {
             }
             _ => {}
         }
-        if all.as_ref().is_some_and(|all| all.iter().all(|id| facts.contains_key(id))) {
-            break;
-        }
     }
     // The folder as given and as the disk names it (`/tmp` is
     // `/private/tmp` on a Mac): the Core tells the latter.
@@ -330,7 +352,8 @@ fn others_working(folder: &str, own: Option<u32>) -> Vec<String> {
     };
     let mut ids: Vec<&u32> = facts.keys().collect();
     ids.sort();
-    ids.into_iter()
+    Ok(ids
+        .into_iter()
         .filter_map(|id| facts.get(id))
         .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked") && within(&f.folder))
         .map(|f| {
@@ -349,5 +372,46 @@ fn others_working(folder: &str, own: Option<u32>) -> Vec<String> {
                 _ => format!("{agent} in Terminal {}", f.id),
             }
         })
-        .collect()
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::checkpoint::tests::Lab;
+
+    /// The next thing the checkpoints' thread did, within half a minute.
+    fn next(turns: &mut Turns) -> Done {
+        let until = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < until {
+            if let Some(done) = turns.take().into_iter().next() {
+                return done;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the checkpoints' thread did nothing");
+    }
+
+    #[test]
+    fn files_are_not_taken_back_while_moonship_cannot_tell_whether_another_agent_works_there() {
+        let lab = Lab::new("silent-core");
+        // A Core that takes the connection and never answers.
+        let socket = lab.dir.with_extension("sock");
+        let _core = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let mut turns = Turns::new("c31", lab.dir.to_str().unwrap());
+        turns.began("t1");
+        let Done::Turn { checkpoint, .. } = next(&mut turns) else { panic!("no checkpoint") };
+        let before = checkpoint.str("before").unwrap().to_owned();
+        lab.write("src/a.rs", "fn a() { by the turn }\n");
+        lab.write("src/new.rs", "fn new() {}\n");
+        let check = other_agent_check(Some(lab.dir.to_str().unwrap().to_owned()), None, move || std::os::unix::net::UnixStream::connect(&socket).ok());
+        turns.restore("k1", &before, "back", Some(check));
+        let Done::Restored { result, .. } = next(&mut turns) else { panic!("not answered") };
+        assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { by the turn }\n"));
+        assert_eq!(lab.read("src/new.rs").as_deref(), Some("fn new() {}\n"));
+        assert_eq!(result.err().as_deref(), Some(UNSURE));
+        // No Core, and a folder that is not a path from the root: the same.
+        assert_eq!((other_agent_check(Some(lab.dir.to_str().unwrap().to_owned()), None, || None).0)().err().as_deref(), Some(UNSURE));
+        assert_eq!((other_agent_check(Some("folder".into()), None, || None).0)().err().as_deref(), Some(UNSURE));
+    }
 }
