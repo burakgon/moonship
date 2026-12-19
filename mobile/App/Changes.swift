@@ -320,14 +320,19 @@ struct ChangesView: View {
     @ViewBuilder private var commitSection: some View {
         let commits = shown
         if !commits.isEmpty {
-            let base = Self.plain(ship?.base ?? "")
             let more = ship?.commits?.more == true
             header(
-                commits.count == 1 && !more
-                    ? String(localized: "1 commit since \(base)")
-                    : more
-                        ? String(localized: "More than \(commits.count) commits since \(base)")
-                        : String(localized: "\(commits.count) commits since \(base)"),
+                // On the branch they are counted from, or with none, the count alone.
+                ship?.since.map(Self.plain).map { base in
+                    commits.count == 1 && !more
+                        ? String(localized: "1 commit since \(base)")
+                        : more
+                            ? String(localized: "More than \(commits.count) commits since \(base)")
+                            : String(localized: "\(commits.count) commits since \(base)")
+                }
+                    ?? (commits.count == 1 && !more
+                        ? String(localized: "1 commit")
+                        : more ? String(localized: "More than \(commits.count) commits") : String(localized: "\(commits.count) commits")),
                 lines: ship?.commits.map { ($0.added, $0.removed) } ?? branchTotal)
             ForEach(commits) { commit in
                 NavigationLink {

@@ -132,7 +132,7 @@ final class ListMarking {
 
     func snooze(_ host: Computer, _ row: MarkedRow, _ choice: SnoozeChoice) {
         guard let seconds = choice.seconds() else { return }
-        let until = Date.now.addingTimeInterval(TimeInterval(seconds)).formatted(date: .omitted, time: .shortened)
+        let until = Clock.time(Date.now.addingTimeInterval(TimeInterval(seconds)))
         act(
             host, ["snooze", row.word, "+\(seconds)"], done: String(localized: "Snoozed until \(until)."),
             undo: ["restore", row.word])

@@ -106,7 +106,7 @@ struct IssuesPage: View {
                                         Text(verbatim: draft.title).lineLimit(2)
                                         Text(
                                             verbatim: String(
-                                                localized: "Draft by \(TaskWords.madeBy(draft.by.isEmpty ? "A program" : draft.by)) · not sent")
+                                                localized: "Draft by \(TaskWords.madeBy(draft.by)) · not sent")
                                         )
                                         .font(.subheadline).foregroundStyle(Ink.waitingText).lineLimit(1)
                                     }
@@ -507,7 +507,7 @@ private struct NewIssueForm: View {
                     Text(
                         verbatim: String(
                             localized:
-                                "Drafted by \(TaskWords.madeBy(draft.by.isEmpty ? "A program" : draft.by)). Nothing goes to GitHub until you press Make Issue."
+                                "Drafted by \(TaskWords.madeBy(draft.by)). Nothing goes to GitHub until you press Make Issue."
                         )
                     )
                     .font(.subheadline).foregroundStyle(Ink.waitingText)

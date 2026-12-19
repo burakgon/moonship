@@ -1610,3 +1610,7 @@
 "Sundays" = "Pazar";
 "Once, on %@ at %@" = "Bir kez: %1$@ %2$@";
 "task.pattern.date" = "d MMMM EEEE";
+"a program" = "Bir program";
+"1 commit" = "1 commit";
+"%lld commits" = "%lld commit";
+"More than %lld commits" = "%lld commit’ten fazla";

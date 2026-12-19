@@ -23,6 +23,15 @@ public struct ScheduledTasks: Equatable, Sendable {
 
 /// One scheduled task, with its times in words of its computer.
 public struct ScheduledTask: Equatable, Sendable, Identifiable {
+    /// Who made a task or drafted an issue, in the computer's whole words
+    /// ("Codex in Terminal 3", "A program in Terminal 3", "A program in a
+    /// Terminal"), as its table has them: a computer of before said
+    /// "Terminal 3", and none "A program".
+    public static func maker(_ by: String) -> String {
+        if by.isEmpty { return "A program" }
+        return by.hasPrefix("Terminal ") ? "A program in " + by : by
+    }
+
     /// As many as a computer keeps.
     static let most = 200
 

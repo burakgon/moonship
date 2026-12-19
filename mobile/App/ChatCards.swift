@@ -1045,8 +1045,8 @@ enum PlanStopWords {
         let calendar = Calendar.current
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: phone), to: calendar.startOfDay(for: date)).day ?? 0
         switch days {
-        case ...0: return date.formatted(date: .omitted, time: .shortened)
-        case 1...6: return date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        case ...0: return Clock.time(date, zone: calendar.timeZone)
+        case 1...6: return date.formatted(.dateTime.weekday(.abbreviated)) + " " + Clock.time(date, zone: calendar.timeZone)
         default: return date.formatted(.dateTime.day().month(.abbreviated))
         }
     }
@@ -1164,7 +1164,7 @@ struct ChatBlocked: View {
             until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
         {
             // A chat of before 0.29: what it says, as it was.
-            let time = Date(timeIntervalSince1970: until / 1000).formatted(date: .omitted, time: .shortened)
+            let time = Clock.time(Date(timeIntervalSince1970: until / 1000))
             let name = ChatWords.local(limit["name"]?.string ?? "")
             line(String(localized: "Your \(name) is used up until \(time)."), action: nil) {}
         }

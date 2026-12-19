@@ -486,3 +486,38 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(drafts.map(\.title) == ["Flaky test"])
     }
 }
+
+/// The words of 0.29 the phones say alike: one clock, the count of a
+/// branch's commits, who made a task.
+@Suite struct WordsOf029 {
+    @Test func aTimeOfDayIsWrittenAsMoonshipWritesItWhateverThePhonesForm() throws {
+        let utc = try #require(TimeZone(secondsFromGMT: 0)), istanbul = try #require(TimeZone(secondsFromGMT: 3 * 3600))
+        // 19 December 2026, 14:26:59 UTC.
+        let date = Date(timeIntervalSince1970: 1_797_690_419)
+        #expect(Clock.time(date, zone: utc) == "14:26")
+        #expect(Clock.time(date, zone: istanbul) == "17:26")
+        #expect(Clock.time(Date(timeIntervalSince1970: 1_797_638_700), zone: utc) == "00:05")
+    }
+
+    @Test func commitsOnTheBranchTheyAreCountedFromSayTheirCountAlone() throws {
+        func since(_ branch: String, _ base: String) throws -> String? {
+            try JSONDecoder().decode(
+                ShipStatus.self,
+                from: Data(#"{"version":1,"branch":"\#(branch)","base":"\#(base)","next":"none","files":0}"#.utf8)
+            ).since
+        }
+        #expect(try since("ms/search", "main") == "main")
+        #expect(try since("main", "origin/main") == "origin/main")
+        // main itself in a repository with no remote, and no base at all.
+        #expect(try since("main", "main") == nil)
+        #expect(try since("main", "") == nil)
+    }
+
+    @Test func aMakerIsSaidInTheComputersWholeWords() {
+        #expect(ScheduledTask.maker("Codex in Terminal 3") == "Codex in Terminal 3")
+        #expect(ScheduledTask.maker("A program in Terminal 3") == "A program in Terminal 3")
+        #expect(ScheduledTask.maker("A program in a Terminal") == "A program in a Terminal")
+        #expect(ScheduledTask.maker("Terminal 3") == "A program in Terminal 3")
+        #expect(ScheduledTask.maker("") == "A program")
+    }
+}

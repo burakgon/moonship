@@ -59,6 +59,11 @@ public struct ShipStatus: ProjectResponse, Equatable {
     public let pr: PullRequest?
     public let next: Next
 
+    /// The base the branch's commits are counted from, as the computer
+    /// names it; none where it is the branch itself, or there is none, as
+    /// on the main branch of a repository with no remote.
+    public var since: String? { base.isEmpty || base == branch ? nil : base }
+
     /// A Git operation that stopped at a conflict (0.29): what it is, onto
     /// what, the files in conflict and those settled meanwhile.
     public struct Paused: Equatable, Sendable {

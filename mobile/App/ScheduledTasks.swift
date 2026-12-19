@@ -226,11 +226,15 @@ enum TaskWords {
         return String(localized: "\(limit); \(overlap)")
     }
 
-    /// Who made it, as the window says it: "a program in Terminal 3".
-    static func madeBy(_ by: String) -> String {
-        if by.hasPrefix("Terminal ") { return "a program in " + by }
-        if by.hasPrefix("A program") { return "a" + by.dropFirst() }
-        return by
+    /// Who made it, as the window says it, "a program in Terminal 3"; in
+    /// Turkish as the table says the computer's whole words ("Terminal 3
+    /// içindeki bir program"). At the `start` of a line, as the computer says it.
+    static func madeBy(_ by: String, start: Bool = false, words: ChatWords = .shared, bundle: Bundle = .main) -> String {
+        let whole = ScheduledTask.maker(by)
+        let said = words.local(whole)
+        if said != whole || start { return said }
+        if whole == "A program" { return String(localized: "a program", bundle: bundle) }
+        return whole.hasPrefix("A program") ? "a" + whole.dropFirst() : whole
     }
 }
 
@@ -247,9 +251,7 @@ enum TaskTime {
     static func moment(_ at: Double, now: Double, zone: Int) -> String {
         let calendar = calendar(zone)
         let then = Date(timeIntervalSince1970: at)
-        var clock = Date.FormatStyle(date: .omitted, time: .shortened)
-        clock.timeZone = calendar.timeZone
-        let time = then.formatted(clock)
+        let time = Clock.time(then, zone: calendar.timeZone)
         let days =
             calendar.dateComponents(
                 [.day], from: calendar.startOfDay(for: Date(timeIntervalSince1970: now)), to: calendar.startOfDay(for: then)
@@ -261,7 +263,7 @@ enum TaskTime {
         default:
             let parts = calendar.dateComponents([.year, .month, .day], from: then)
             let day = (2...6).contains(days) ? weekday(then, zone: calendar.timeZone) : self.day(parts, now: now, zone: zone)
-            return String(localized: "\(day ?? then.formatted(.dateTime)) at \(time)")
+            return String(localized: "\(day ?? then.formatted(.dateTime.day().month().year())) at \(time)")
         }
     }
 
@@ -572,7 +574,7 @@ struct TaskPage: View {
                     ? String(localized: "A time missed while asleep runs once at wake")
                     : String(localized: "A time missed while asleep is noted, not run"))
             if !task.by.isEmpty && task.on {
-                pair("Made By", String(localized: "\(TaskWords.madeBy(task.by)): its agent asks first at most"), Ink.secondary)
+                pair("Made By", String(localized: "\(TaskWords.madeBy(task.by, start: true)): its agent asks first at most"), Ink.secondary)
             }
         }
     }
