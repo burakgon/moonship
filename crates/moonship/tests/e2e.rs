@@ -16408,6 +16408,7 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
 }
 
 mod awake;
+mod hangup;
 mod chat;
 mod consultations;
 #[path = "harness/sealed.rs"]

@@ -593,6 +593,43 @@ pub fn signal_process(pid: Pid, sig: c_int) -> io::Result<()> {
     check(unsafe { kill(pid, sig) }).map(drop)
 }
 
+/// The device of the terminal a pseudo-terminal's `master` drives: as
+/// `process` tells a process's controlling terminal (`tdev` on Darwin,
+/// `tty_nr` on Linux, the same number for a pts as `st_rdev`).
+pub fn pty_device(master: RawFd) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let mut name = [0 as c_char; 128];
+    // SAFETY: `name` has room for `name.len()` bytes, NUL included.
+    if unsafe { ptsname_r(master, name.as_mut_ptr(), name.len()) } != 0 {
+        return None;
+    }
+    // SAFETY: on success ptsname_r wrote a NUL-terminated string into `name`.
+    let path = unsafe { CStr::from_ptr(name.as_ptr()) };
+    let device = std::fs::metadata(Path::new(OsStr::from_bytes(path.to_bytes()))).ok()?.rdev();
+    (device != 0).then_some(device)
+}
+
+/// The process groups of every process whose controlling terminal is
+/// `tty`: a Terminal's session, all it started that did not leave it. One
+/// pass over every process: `proc_listallpids` once and `proc_pidinfo`
+/// (`PROC_PIDTBSDINFO`) for each on Darwin, `/proc/PID/stat` on Linux.
+/// This process is never among them, nor any group that holds a process
+/// `spared` says is to be left alone.
+pub fn session_groups(tty: u64, spared: impl Fn(Pid) -> bool) -> Vec<Pid> {
+    let me = std::process::id() as Pid;
+    let (mut groups, mut kept): (Vec<Pid>, Vec<Pid>) = (Vec::new(), Vec::new());
+    for pid in processes() {
+        let Some(process) = process(pid).filter(|p| p.tty == Some(tty)) else { continue };
+        if pid == me || spared(pid) {
+            kept.push(process.group);
+        } else if !groups.contains(&process.group) {
+            groups.push(process.group);
+        }
+    }
+    groups.retain(|group| !kept.contains(group) && *group > 1);
+    groups
+}
+
 pub fn signal_group(group: Pid, sig: c_int) -> io::Result<()> {
     // SAFETY: kill takes no pointer. A negative pid names a process group.
     check(unsafe { kill(-group, sig) }).map(drop)
