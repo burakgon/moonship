@@ -120,4 +120,16 @@ class ListRowsTest {
         assertEquals(listOf("Review"), listRows(listOf(orbit), sidebar, all, query = "home", titles = titles)
             .filterIsInstance<AgentRow>().map { it.agent.name })
     }
+
+    /** An agent its shell holds stopped with Ctrl-Z (0.29): at rest, ringing nothing, its line the computer's, said apart. */
+    @Test fun anAgentStoppedWithCtrlZRingsNothingAndSaysSo() {
+        val stopped = Facts(7, title = "Fix the list", program = "claude", app = "claude-code", status = "idle", message = Facts.STOPPED_JOB)
+        val tab = Tab.of(stopped, unseen = true)
+        assertEquals(Signal.None, tab.signal)
+        assertEquals(Said(Facts.STOPPED_JOB, stopped = true), tab.says)
+        // Brought back with fg, or ended, it is as any other.
+        assertEquals(false, stopped.copy(message = "Running cargo test").stopped)
+        assertEquals(false, stopped.copy(exitStatus = 0).stopped)
+        assertEquals(Signal.Failed, Tab.of(stopped.copy(status = "error", message = "It failed.")).signal)
+    }
 }

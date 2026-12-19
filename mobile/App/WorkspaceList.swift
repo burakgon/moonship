@@ -774,11 +774,13 @@ struct WorkspaceList: View {
         width - 2 * (size.outside + size.inside) - CGFloat(deep) * size.step - size.column - size.gap - size.sign - 8
     }
 
-    private func lineInk(_ state: WorkspaceState, failed: Bool = false) -> Color {
+    /// `stopped`: its agent's shell holds it stopped with Ctrl-Z, more than
+    /// at rest and no failure, as the window's list has it.
+    private func lineInk(_ state: WorkspaceState, failed: Bool = false, stopped: Bool = false) -> Color {
         switch state {
         case .waiting, .planNeedsYou: Ink.waitingText
         case .failed: Ink.failed
-        case .quiet: failed ? Ink.failed : Ink.tertiary
+        case .quiet: failed ? Ink.failed : stopped ? Ink.secondary : Ink.tertiary
         default: Ink.secondary
         }
     }
@@ -948,7 +950,8 @@ struct WorkspaceList: View {
             lines(
                 mark: ListMark(program: one?.mark, branch: one == nil, size: size.mark), name: entry.name, shared: 0,
                 apart: one != nil, line: line, age: age, state: state,
-                ink: lineInk(state, failed: entry.start?.failure != nil), deep: row.deep, online: host.online,
+                ink: lineInk(state, failed: entry.start?.failure != nil, stopped: says && one?.stopped == true),
+                deep: row.deep, online: host.online,
                 pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
             )
             .background(face(inFront(row, of: page, on: host)))
@@ -1006,7 +1009,8 @@ struct WorkspaceList: View {
         } label: {
             lines(
                 mark: ListMark(program: agent.mark, size: size.mark), name: agent.name, shared: agent.shared,
-                apart: false, line: agent.line, age: agent.ago, state: agent.state, ink: lineInk(agent.state),
+                apart: false, line: agent.line, age: agent.ago, state: agent.state,
+                ink: lineInk(agent.state, stopped: agent.stopped),
                 deep: row.deep, online: host.online
             )
             .background(face(inFront(row, of: page, on: host)))

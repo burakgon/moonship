@@ -260,8 +260,18 @@ private fun Said(room: ChatRoom, item: ChatItem) {
                 Text(t(R.string.chat_send_again), Modifier.clickable(role = Role.Button) { room.sendAgain(item) }.testTag("send-again"),
                     color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
-            "failed" -> Text(said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }, Modifier.padding(top = 6.dp),
-                color = ink.danger, fontSize = 14.sp)
+            // Why it was not sent, in the chat's quiet words, over "Not sent." and Send Again (0.29, the window's rule).
+            "failed" -> Column(Modifier.padding(top = 6.dp).fillMaxWidth(.84f), horizontalAlignment = Alignment.End) {
+                refusal(item.json.optString("why"))?.let { why ->
+                    Text(saidSentences(why), Modifier.padding(bottom = 4.dp).testTag("not-sent-why-${item.id}"), color = ink.muted, fontSize = 14.sp,
+                        lineHeight = 19.sp, textAlign = TextAlign.End)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(t(R.string.chat_not_sent), color = ink.danger, fontSize = 14.sp)
+                    Text(t(R.string.chat_send_again), Modifier.clickable(role = Role.Button) { room.sendAgain(item) }.testTag("send-again"),
+                        color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
             // Refused while the agent is not in front in its Terminal (0.29): it waits with the computer's words, tried again
             // once a second, and goes once the agent is in front; the Terminal is where to bring it there.
             "sending" -> item.json.optString("why").takeIf { it.isNotBlank() }?.let { why ->

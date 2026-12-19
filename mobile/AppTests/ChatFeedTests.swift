@@ -168,6 +168,37 @@ import Testing
         #expect(none.isEmpty && all.count == 5)
     }
 
+    /// What 0.29's last round added: in a folded turn, a step Codex refused
+    /// and the words that it began again; Codex's words of a plan used up,
+    /// of no turn, in sight after it; each line the person ran (`!`, of no
+    /// turn) a line of its own, never two folded as what went well.
+    @Test func whatStandsOutsideATurnOrWentWrongInItStaysInSight() {
+        let items = [
+            item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 9000, "end": "done"]),
+            item(["id": "r", "kind": "step", "at": 2, "turn": "t", "verb": "run", "state": "refused", "title": "Not run"]),
+            item(["id": "ok", "kind": "step", "at": 3, "turn": "t", "verb": "read", "state": "done"]),
+            item([
+                "id": "again", "kind": "note", "at": 4, "turn": "t", "of": "again", "tone": "plain",
+                "text": "Codex began its answer again after the message you sent.",
+            ]),
+            item(["id": "x", "kind": "text", "at": 5, "turn": "t", "text": "Done."]),
+            item(["id": "plan", "kind": "note", "at": 6, "turn": NSNull(), "tone": "plain", "text": "Plan used up."]),
+            item([
+                "id": "own1", "kind": "step", "at": 7, "turn": NSNull(), "in": NSNull(), "by": "you", "verb": "run",
+                "state": "done", "title": "You ran",
+            ]),
+            item([
+                "id": "own2", "kind": "step", "at": 8, "turn": NSNull(), "by": "you", "verb": "run", "state": "done",
+                "title": "You ran",
+            ]),
+        ]
+        #expect(items[5].turn == nil && items[6]["in"] == nil)
+        #expect(
+            ids(ChatFeed.rows(items, state: nil, opened: [])) == [
+                "turn-t", "steps-r", "again", "x", "foot-t", "plan", "steps-own1", "steps-own2",
+            ])
+    }
+
     @Test func aWaitingMessageStandsAboveTheComposerNotInTheFeed() {
         let items = [
             item(["id": "u1", "kind": "user", "at": 1, "text": "Now", "state": "sent"]),

@@ -260,6 +260,21 @@ import Testing
     }
 }
 
+/// An agent its shell holds stopped with Ctrl-Z (0.29): at rest, ringing
+/// nothing, its row saying so in the computer's words.
+@MainActor @Suite struct AnAgentStoppedWithCtrlZ {
+    @Test func itsRowSaysSoAndAsksNothing() {
+        var facts = Facts(id: 4)
+        facts.program = "claude"
+        facts.status = "idle"
+        facts.message = Facts.stoppedJob
+        var listing = ListComputer(rows: [], facts: [4: facts], layout: Sidebar())
+        listing.words = ChatWords([:])
+        #expect(listing.says(4) == "Stopped with Ctrl-Z · type fg")
+        #expect(ListComputer.state(facts, unseen: [4]) == .quiet && !facts.needsAttention)
+    }
+}
+
 @MainActor @Suite struct SettingsOfEarlierVersions {
     /// As build 94 (0.15.8) saved them on a phone in use, with a key bar
     /// that names the drawn shortcut key, which left.

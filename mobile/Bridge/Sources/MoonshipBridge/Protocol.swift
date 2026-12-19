@@ -109,6 +109,14 @@ public struct Facts: Sendable, Equatable, Identifiable {
         return questions > 0 && exitStatus == nil ? "question" : kind
     }
     public var needsAttention: Bool { exitStatus == nil && ["blocked", "done", "error"].contains(attentionStatus) }
+
+    /// What an agent's row says while its shell holds it stopped, as Ctrl-Z
+    /// leaves it (0.29, `core::STOPPED_JOB`).
+    public static let stoppedJob = "Stopped with Ctrl-Z · type fg"
+
+    /// Whether its agent is a job its shell holds stopped until `fg` brings
+    /// it back: it is there, takes no words, and nothing rings for it.
+    public var stopped: Bool { exitStatus == nil && status == "idle" && message == Self.stoppedJob }
 }
 
 public struct Turn: Sendable, Equatable, Identifiable {

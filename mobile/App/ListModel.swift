@@ -99,6 +99,8 @@ enum WorkspaceState: Int, Comparable {
         if let plan = plan(id) {
             return PlanStopWords.line(plan, now: now ?? UInt64(Date.now.timeIntervalSince1970), words: words)
         }
+        // Its shell holds it stopped with Ctrl-Z (0.29): the computer's own line, in the phone's language.
+        if facts.stopped { return words.local(Facts.stoppedJob) }
         let said =
             switch (facts.attentionKind, facts.questions) {
             case ("question", 1): String(localized: "There’s a question for you")
@@ -181,7 +183,7 @@ enum WorkspaceState: Int, Comparable {
         }
         return ListAgent(
             id: id, mark: mark(id), maker: maker, name: name, line: ReviewSource.visible(line), ago: ago(id, now: now),
-            state: state(of: id), inferred: facts[id]?.inferred == true)
+            state: state(of: id), inferred: facts[id]?.inferred == true, stopped: facts[id]?.stopped == true)
     }
 
     /// Those a Helper opened, and theirs, in the order of the list.
@@ -342,6 +344,9 @@ struct ListAgent: Identifiable {
     let ago: Int?
     let state: WorkspaceState
     let inferred: Bool
+    /// Whether its shell holds it stopped with Ctrl-Z until `fg` (0.29):
+    /// more than at rest and no failure; nothing rings for it.
+    var stopped = false
     /// Whether there is something for the second line of its row.
     var says: Bool { !line.isEmpty || ago != nil }
 }

@@ -470,6 +470,7 @@ private fun spoken(since: Long?, clock: Long): String? {
 private fun Said.words(clock: Long) = when {
     plan != null -> planWords(plan, clock)
     word != 0 -> t(word)
+    stopped -> said(text)
     else -> text
 }
 
@@ -572,7 +573,8 @@ private fun Swiped(swipe: ListSwipe?, radius: Dp, row: @Composable () -> Unit) {
 /** A name, and at the row's end how it goes; under it what it says, and at its end since when. One at rest steps back behind
  * those with news. */
 @Composable
-private fun RowScope.Words(name: String, shared: Int, apart: Boolean, signal: Signal, line: String, age: String, two: Boolean, size: ListSize) {
+private fun RowScope.Words(name: String, shared: Int, apart: Boolean, signal: Signal, line: String, age: String, two: Boolean, size: ListSize,
+    stopped: Boolean = false) {
     val rests = signal == Signal.None
     Column(Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -597,7 +599,8 @@ private fun RowScope.Words(name: String, shared: Int, apart: Boolean, signal: Si
             if (!rests) Box(Modifier.padding(start = 8.dp)) { SignalMark(signal, size.sign) }
         }
         if (two) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(line, Modifier.weight(1f), color = lineInk(signal), fontSize = size.line.sp, lineHeight = (size.line + 5).sp,
+            // Stopped with Ctrl-Z is more than at rest, and no failure, as the window's list has it.
+            Text(line, Modifier.weight(1f), color = if (stopped && rests) ink.muted else lineInk(signal), fontSize = size.line.sp, lineHeight = (size.line + 5).sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (age.isNotEmpty()) Text(age, Modifier.padding(start = 8.dp), color = ink.quiet, fontSize = size.age.sp, maxLines = 1)
         }
@@ -810,7 +813,7 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
     Line(size, 0, if (says) size.two else size.one, lit, live, "workspace-" + ws.id.ifBlank { ws.folder },
         told(visibleText(entry.name), one?.made, signal, line, since, clock), offers, press, swipe = host.swipe(mark),
         sign = { if (one != null) MakerMark(one.maker, size.mark, ink.muted) else Sign(S.Branch, tint = ink.muted, size = size.mark) }) {
-        Words(visibleText(entry.name), 0, one != null, signal, line, short(since, clock), says, size)
+        Words(visibleText(entry.name), 0, one != null, signal, line, short(since, clock), says, size, stopped = says && entry.line.stopped)
         MutedMark(host, mark)
         if (ws.id.isNotEmpty()) PullMark(host, ws.id) { fleet.open(PullPage(host, ws)) }
     }
@@ -835,7 +838,7 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
             else { fleet.show(host, agent.terminal); fleet.search = "" }
         },
         sign = { MakerMark(agent.maker, size.mark, ink.muted) }) {
-        Words(agent.name, agent.shared, false, agent.signal, line, short(agent.since, clock), two, size)
+        Words(agent.name, agent.shared, false, agent.signal, line, short(agent.since, clock), two, size, stopped = agent.line.stopped)
         if (row.entry.own) MutedMark(host, row.listRow())
     }
     renaming?.let { RenameTab(it) { renaming = null } }

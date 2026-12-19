@@ -52,6 +52,17 @@ order can change. Tell us in an
   Servers panel of its chat.
 - An OpenCode typed into a shell stays a Terminal: start it as a chat from
   the picker. Its chat takes no profile arguments.
+- A Pi typed into a shell shows its model’s id on the chip, not its name.
+- Where Codex begins an answer again with no message sent into its turn,
+  the chat says nothing of it.
+- If a chat ends in the middle of a turn of Plan First, its Codex
+  conversation stays where nothing can be written until an access choice is
+  made in it again.
+- An agent typed into a shell and stopped with Ctrl-Z while another program
+  runs in front in its Terminal has no row until the shell’s prompt is back.
+- `moonship status` gives a stopped agent the last status it told.
+- Changes is not read again for a chat’s turns while that chat was never
+  shown in this window.
 - A PDF opens in the window on a Mac alone.
 - A computer with a Moonship before 0.29 works as before: where it is asked
   for something of 0.29, the window says to update Moonship there.

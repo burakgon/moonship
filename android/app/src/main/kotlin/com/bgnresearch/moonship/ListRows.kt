@@ -18,7 +18,8 @@ import com.bgnresearch.moonship.bridge.waiting
 /** What a Terminal's agent is doing, by how much it asks of the person. A conversation its plan stopped ([plan], 0.29) is
  * no failure: it waits for its plan, and needs the person only where nothing goes on without them at [now]. */
 internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean = false, plan: PlanStop? = null, now: Long = 0): Signal {
-    if (facts.exitStatus != null || ended) return Signal.None
+    // One its shell holds stopped with Ctrl-Z (0.29) rings nothing until `fg`.
+    if (facts.exitStatus != null || ended || facts.stopped) return Signal.None
     return when {
         plan != null && facts.status == "error" -> if (plan.needsYou(now)) Signal.PlanNeedsYou else Signal.Plan
         facts.status == "error" || turn?.state == Turn.State.Failed -> Signal.Failed
@@ -30,8 +31,9 @@ internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean =
 }
 
 /** A line of a row: the words its computer or its agent gave, one of the app's own, or the way its plan's stop waits, which
- * the row says by this phone's clock. */
-internal data class Said(val text: String = "", @param:StringRes val word: Int = 0, val plan: PlanStop? = null) {
+ * the row says by this phone's clock. [stopped]: the computer's line of an agent its shell holds stopped with Ctrl-Z, more
+ * than at rest and no failure, in the secondary ink and the phone's language. */
+internal data class Said(val text: String = "", @param:StringRes val word: Int = 0, val plan: PlanStop? = null, val stopped: Boolean = false) {
     val isEmpty get() = text.isEmpty() && word == 0 && plan == null
 }
 
@@ -75,6 +77,7 @@ internal class Tab(
         if (ended) return Said(word = R.string.space_ended)
         // Its plan's stop says the way it waits, whatever its agent said.
         if (plan != null && f.status == "error") return Said(plan = plan)
+        if (f.stopped) return Said(Facts.STOPPED_JOB, stopped = true)
         // What an agent asks is a sentence, however it writes it.
         if (said.isNotEmpty()) return Said(if (signal == Signal.Waiting) said.replaceFirstChar { it.uppercase() } else said)
         val blocked = f.status == "blocked" || f.openAsyncQuestions > 0

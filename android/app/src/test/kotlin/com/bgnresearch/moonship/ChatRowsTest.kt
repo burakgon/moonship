@@ -154,4 +154,29 @@ class ChatRowsTest {
         assertEquals(listOf("fold", "words Both are back.", "foot Both are back."), turn(9000, "done"))
         assertEquals(listOf("fold", "words Both are back.", "foot Both are back."), turn(1200, "stopped"))
     }
+
+    /** What a Codex chat tells with no turn (0.29): a plain note of a plan used up stands in sight after its turn, and a line
+     * the person ran with `!` on its own line as theirs, by the path a Pi chat's line takes. */
+    @Test fun whatATurnDoesNotHoldStandsAfterIt() {
+        val set = """{"id":"t","kind":"turn","at":1,"began":0,"ms":9000,"end":"failed","by":"plan"},""" +
+            """{"id":"x","kind":"text","at":2,"text":"Halfway.","turn":"t"},""" +
+            """{"id":"note-plan","kind":"note","at":3,"tone":"plain","turn":null,"text":"Plan used up until 14:26"},""" +
+            """{"id":"you-1","kind":"step","at":4,"verb":"run","title":"You ran","what":"ls","by":"you","turn":null,"state":"done"}"""
+        val shown = rows(set)
+        assertEquals(listOf("fold", "words Halfway.", "foot Halfway.", "Note", "step you-1"), shown)
+        assertEquals(listOf(null, null), items(set).filter { it.id == "note-plan" || it.id == "you-1" }.map { it.turn })
+    }
+
+    /** Why a message was not sent, by the window's rule (`chat::refusal`). */
+    @Test fun aMessageNotSentSaysWhyByTheWindowsRule() {
+        assertEquals("Nobody had this chat open for a minute while it waited.",
+            refusal("It was not sent: nobody had this chat open for a minute while it waited."))
+        assertEquals("Codex was not in front again within ten minutes. Its words stand unsent in Codex's prompt.",
+            refusal(" It was not sent: Codex was not in front again within ten minutes. Its words stand unsent in Codex's prompt."))
+        assertEquals("Could not keep it on disk.", refusal("Could not keep it on disk."))
+        assertEquals("Its scheduled run ended before its turn came, so it was not sent.",
+            refusal("Its scheduled run ended before its turn came, so it was not sent."))
+        assertNull(refusal("It was not sent."))
+        assertNull(refusal(""))
+    }
 }
