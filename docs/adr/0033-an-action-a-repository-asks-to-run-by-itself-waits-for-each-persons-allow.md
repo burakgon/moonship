@@ -7,9 +7,9 @@ A file in a repository is written by whoever can push to it, and a clone, a pull
 From 0.29:
 
 - **Moonship proposes actions and keeps none by itself.** What it reads in `package.json`, a `Makefile`, a `justfile`, `Cargo.toml`, a `Procfile`, `t3.json` or `orca.yaml` is offered under Found in the Project; nothing runs until a person keeps it, and then only at their press.
-- **An action from the repository that runs at a moment waits for each person's Allow**: "From the repository: it runs by itself only once you allow it." The Allow is kept on that person's computer with the SHA-256 of the action's name, command and moment as the repository said them. When the repository says otherwise, the Allow is gone and it waits again.
+- **An action from the repository that runs at a moment waits for each person's Allow**: "From the repository: it runs by itself only once you allow it." The Allow is kept on that person's computer with the SHA-256 of the action's name, command and moment as the repository said them. When the repository says otherwise, the Allow is gone and it waits again. Allow takes the action exactly as the sheet showed it: if the file changed while the sheet was open, nothing is allowed, and the sheet shows it as it is now.
 - **Only a person sets what runs by itself.** A program in a Terminal, an agent too, can add and run actions that run when pressed; a moment, an Allow and a Deny are refused to it, as a setup's change is.
-- **A person's own action wins** over the repository's of the same name.
+- **A person's own action wins** over the repository's of the same name, and so does its key. A key the repository gives an action runs nothing until the person has seen that action.
 - **A file Moonship cannot read is left alone.** Where `.moonship/actions.json` does not parse, as when a merge left its marks in it, the sheet says so, offers none of its actions and writes nothing over it until it is put right.
 
 ## Considered options
