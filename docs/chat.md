@@ -56,8 +56,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   the agent could be steered: with a turn under way or others waiting they wait in the queue ("It waits in the
   conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
   in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
-  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run in a
-  Terminal, `moonship chat give` says that Terminal ("Terminal 2") and refuses `--by`. A Terminal whose agent has no
+  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run by a
+  program in a Terminal, as the Core tells it, `moonship chat give` says that Terminal ("Terminal 2") and refuses
+  `--by`, and the chat names the words of every such client so, whatever its hello says. A Terminal whose agent has no
   chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
   part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
   or the Core's own loop. Request `WriteFor` is the followers' own and no one else's.

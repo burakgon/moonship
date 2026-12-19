@@ -1307,13 +1307,14 @@ fn giving(key: &str, words: &str) -> J {
 /// where there is none.
 fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, String> {
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
-    // Who asked, as the environment tells it (the who-asked seam is to take
-    // it from the asking process instead).
-    let by = match (in_terminal(), by) {
-        (true, Some(_)) => return Err("A program in a Terminal gives words as its Terminal: --by is not its to choose.".into()),
-        (true, None) => crate::cli::terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
-        (false, Some(by)) => by.to_owned(),
-        (false, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
+    // Who asked, as this computer's Core places this very process: the
+    // chat names a program's words by its Terminal again, whatever it says.
+    let who = crate::who::told(Some(std::process::id()));
+    let by = match (who.person(), by) {
+        (false, Some(_)) => return Err("A program in a Terminal gives words as its Terminal: --by is not its to choose.".into()),
+        (false, None) => who.terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
+        (true, Some(by)) => by.to_owned(),
+        (true, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
     };
     let text = if text == "-" {
         let mut all = String::new();

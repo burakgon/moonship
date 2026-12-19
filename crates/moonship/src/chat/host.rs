@@ -99,6 +99,9 @@ struct Client {
     /// Past hello: told every line from now on.
     ready: bool,
     who: Who,
+    /// The name of a program in a Terminal, as this computer's Core told
+    /// who is at the other end: its words go by it, whatever its hello says.
+    named: Option<String>,
     writing: bool,
 }
 
@@ -181,6 +184,18 @@ fn moonship(pid: sys::Pid) -> bool {
 /// own, through which a person's windows, phones and commands speak.
 pub fn inside(pid: sys::Pid) -> bool {
     !moonship(pid) || !crate::who::told(u32::try_from(pid).ok()).person()
+}
+
+/// What a client of `pid` is: whether it speaks for a program, and the
+/// name its words go by where the Core says it is a program in a Terminal.
+fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>) {
+    let told = crate::who::told(pid.and_then(|pid| u32::try_from(pid).ok()));
+    let named = match told {
+        crate::who::Who::Person => None,
+        crate::who::Who::Program(Some(terminal)) => Some(format!("Terminal {terminal}")),
+        _ => Some("A program in a Terminal".to_owned()),
+    };
+    (pid.is_none_or(|pid| !moonship(pid)) || !told.person(), named)
 }
 
 /// Whether process `pid` is `ancestor` or below it.
@@ -733,17 +748,16 @@ impl Host {
                 continue;
             }
             let fd = stream.as_raw_fd();
-            let inside = match (self.keeper, sys::peer_pid(fd)) {
-                (Some(_), Some(pid)) => inside(pid as sys::Pid),
-                // A peer that cannot be told is no person's window.
-                (Some(_), None) => true,
-                (None, _) => false,
+            // A peer that cannot be told is no person's window.
+            let (inside, named) = match self.keeper {
+                Some(_) => peer(sys::peer_pid(fd).map(|pid| pid as sys::Pid)),
+                None => (false, None),
             };
             if self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0).is_err() {
                 continue;
             }
-            let who = Who { inside, by: String::new() };
-            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, writing: false });
+            let who = Who { inside, by: named.clone().unwrap_or_default() };
+            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, writing: false });
         }
     }
 
@@ -861,7 +875,8 @@ impl Host {
         let lines = self.talk.hello(since.as_ref().map(|(e, n)| (e.as_str(), *n)), last);
         self.settle();
         let Some(client) = self.clients.get_mut(&fd) else { return };
-        client.who.by = by;
+        // A program in a Terminal is named by its Terminal, never as it says.
+        client.who.by = client.named.clone().unwrap_or(by);
         for line in lines {
             client.outbox.extend_from_slice(line.as_bytes());
             client.outbox.push(b'\n');
