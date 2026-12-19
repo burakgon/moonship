@@ -35,7 +35,7 @@ pub(crate) const PROXY: &str = "This repository’s own setting core.gitProxy ru
 
 /// Where a repository's settings run programs that were not allowed.
 pub(crate) const UNALLOWED: &str =
-    "This repository’s own Git settings run programs. Moonship runs none of them until you allow it in the Moonship window on a computer.";
+    "This repository’s own Git settings run programs. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later.";
 /// Where a remote in a folder of this computer, which a push runs Git in,
 /// has settings of its own that run programs: there is no panel of it to
 /// allow them in.

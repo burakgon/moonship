@@ -156,7 +156,7 @@ pub(super) fn unallowed(folder: &str) -> String {
         return ship::UNALLOWED.into();
     }
     format!(
-        "{}: {}. Moonship runs none of them until you allow it in the Moonship window on a computer: Allow for This Repository, in the Changes panel.",
+        "{}: {}. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow for This Repository, in the Changes panel.",
         ship::programs::heading(listed.iter().any(|program| !program.hook), listed.iter().any(|program| program.hook)),
         unique.join(", "),
     )
