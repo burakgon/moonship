@@ -12742,7 +12742,7 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     let inner = bundle.join("Contents/MacOS/moonship");
     let mut app = AppWindow::attend(&mut ms.command_from(&inner, &["app", "--control"]));
     assert_eq!(app.ask("bundle"), "ok com.bgnresearch.moonship");
-    assert!(app.ask("browser state").contains(r#""started":false"#));
+    assert!(app.ask("browser testing-state").contains(r#""started":false"#));
     // Run anywhere else, it is no bundle's.
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("bundle"), "ok");

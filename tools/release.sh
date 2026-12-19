@@ -32,6 +32,9 @@ notes=${notes:-$out/release-notes.md}
 
 # The programs for the computers this Moonship puts itself on.
 SIGN=$identity sh tools/servers.sh "$out/servers"
+# The program that hears with a Whisper model, for the Linux package
+# (target/hear/linux-x86_64 there); the Mac's is built into the bundle.
+sh tools/hear.sh "$out/hear/linux-x86_64" linux-x86_64
 MOONSHIP_PROGRAMS=$(cat "$out/servers/servers.txt") cargo build --locked --release -p moonship
 sh tools/bundle.sh target/release/moonship "$out" "$identity"
 app=$out/Moonship.app
@@ -48,6 +51,8 @@ codesign --verify --deep --strict -R="$trust" "$app"
 # Exercise Chromium, its sandbox and V8 under the release signatures.
 python3 -I tools/test-chromium.py "$app"
 python3 -I tools/test-update-delta.py "$app"
+# Hear whisper.cpp's own sample with the signed helper and Whisper Tiny.
+python3 -I tools/test-hear.py "$app"
 
 ditto -c -k --keepParent "$app" "$out/notarize.zip"
 xcrun notarytool submit "$out/notarize.zip" --keychain-profile "$profile" --wait

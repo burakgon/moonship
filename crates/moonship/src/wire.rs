@@ -315,6 +315,15 @@ pub enum Request {
     /// NUMBER|all`, `unread NUMBER`, `rows`. Answered `Text`, JSON, or
     /// `Failed`; a Core before 0.29 does not read it and answers `Failed`.
     List(Vec<String>),
+    /// Speech heard with a Whisper model on the computer asked (0.30):
+    /// `models`, `download ID`, `stop ID`, `delete ID`, `unload`, answered
+    /// `Text` (JSON) or `Failed`; or `listen ID LANGUAGE TRANSLATE`, which
+    /// makes the stream a hearing (`HearSound`). Served by a bridge's host,
+    /// never by a Core; one before 0.30 answers `Failed`.
+    Hear(Vec<String>),
+    /// Sound for a hearing: float32 little-endian samples at 16 kHz, one
+    /// channel, at most 1 MiB; none is the stop.
+    HearSound(Vec<u8>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -527,6 +536,8 @@ impl Request {
     pub const WHO_TAG: u8 = 68;
     pub const CORE_VERSION_TAG: u8 = 69;
     pub const VOICE_TAG: u8 = 75;
+    pub const HEAR_TAG: u8 = 140;
+    pub const HEAR_SOUND_TAG: u8 = 141;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -589,6 +600,8 @@ impl Request {
             Request::Who { pid } => w.tag(Self::WHO_TAG).u32(*pid),
             Request::CoreVersion => w.tag(Self::CORE_VERSION_TAG),
             Request::Voice { words, payload } => w.tag(Self::VOICE_TAG).strs(words).bytes(payload),
+            Request::Hear(words) => w.tag(Self::HEAR_TAG).strs(words),
+            Request::HearSound(bytes) => w.tag(Self::HEAR_SOUND_TAG).bytes(bytes),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -744,6 +757,8 @@ impl Request {
             Self::WHO_TAG => Request::Who { pid: r.u32()? },
             Self::CORE_VERSION_TAG => Request::CoreVersion,
             Self::VOICE_TAG => Request::Voice { words: r.strs()?, payload: r.bytes()?.to_vec() },
+            Self::HEAR_TAG => Request::Hear(r.strs()?),
+            Self::HEAR_SOUND_TAG => Request::HearSound(r.bytes()?.to_vec()),
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1258,6 +1273,8 @@ mod tests {
             (67, Request::WriteFor { id: 7, pid: 4242, bytes: b"\x1b[200~hi\x1b[201~".to_vec() }),
             (69, Request::CoreVersion),
             (75, Request::Voice { words: vec!["hear".into(), "openai".into(), "gpt-transcribe".into(), "tr".into()], payload: b"RIFF".to_vec() }),
+            (140, Request::Hear(vec!["listen".into(), "large-v3-turbo".into(), "auto".into(), "0".into()])),
+            (141, Request::HearSound(vec![0, 0, 128, 63])),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),

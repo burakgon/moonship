@@ -4030,7 +4030,7 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
-            ["browser", action] if matches!(*action, "state" | "close") || action.starts_with("click-") => {
+            ["browser", action] if matches!(*action, "state" | "close" | "testing-state") || action.starts_with("click-") => {
                 let page = self.bar.as_ref().and_then(Bar::page_in_front).unwrap_or_default();
                 match self.browser(view, &format!("{action} {page}")) {
                     Ok(value) => reply_text(&value),

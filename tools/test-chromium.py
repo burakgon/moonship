@@ -254,10 +254,9 @@ def exercise(home, cli, httpd, listener, window_input=False):
 
     def state(action="state"):
         # "state" with a page in front is that page's own state, what its
-        # tab shows (page_state below). The window's and Chromium's comes
-        # with every click asked for here: this one names no control of
-        # Chromium's, and so presses nothing.
-        return json.loads(ask("browser " + ("click-chrome-nothing" if action == "state" and not LINUX else action)))
+        # tab shows (page_state below). The window's and Chromium's has a
+        # word of its own, and comes with every click asked for here.
+        return json.loads(ask("browser " + ("testing-state" if action == "state" else action)))
 
     def page_state():
         return json.loads(ask("browser state"))
@@ -798,7 +797,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             retry(lambda: "pane " + tid + " " in ask("describe"))
             assert not state()["started"]
-            result, _ = proc.communicate(b"command 55\nbrowser state\nquit\n", timeout=25)
+            result, _ = proc.communicate(b"command 55\nbrowser testing-state\nquit\n", timeout=25)
             assert proc.returncode == 0 and result.count(b"\nok") >= 1, (proc.returncode, result)
             print("Quit during first browser open passed", flush=True)
         # Cold start from the CLI as well, without a preceding user click.

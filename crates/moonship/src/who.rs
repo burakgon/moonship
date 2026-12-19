@@ -285,6 +285,10 @@ pub const TABLE: &[Line] = &[
     line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["start"], 1, Need::Person("start a Helper")),
     line(AGENT_TAB, &[], 0, Need::Person("open an agent tab")),
+    // Hearing is a person's: their microphone, and models that can fill a
+    // disk. Every word of it, listing too.
+    line(Request::HEAR_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
+    line(Request::HEAR_SOUND_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
 ];
 
 const fn line(tag: u8, words: &'static [&'static str], least: usize, need: Need) -> Line {
@@ -352,6 +356,8 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
             }],
         ),
         Request::AgentTab(_) => (AGENT_TAB, Vec::new()),
+        Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
+        Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
         _ => return None,
     })
 }
@@ -690,6 +696,19 @@ mod tests {
         }
         for line in TABLE {
             assert!(gated(line.tag));
+        }
+    }
+
+    // A program in a Terminal hears with no model and downloads none, over
+    // a bridge as here: only a person, from the window or a phone, does.
+    #[test]
+    fn a_program_is_refused_every_hearing_request() {
+        let hear = |w: &[&str]| Request::Hear(w.iter().map(|word| (*word).to_owned()).collect());
+        for request in [hear(&["models"]), hear(&["download", "large-v3"]), hear(&["listen", "tiny", "auto", "0"]), hear(&[]), Request::HearSound(vec![0; 4])] {
+            assert_eq!(need(&request), Need::Person(crate::hear::CANNOT));
+            let refused = for_program(&request, Who::Program(Some(3))).unwrap_err();
+            assert_eq!(refused, "Moonship cannot tell a person from a program inside a Terminal, so nothing there can hear speech with a model or download one. Use the App, or a shell outside Moonship.");
+            assert!(gated(Request::HEAR_TAG) && gated(Request::HEAR_SOUND_TAG));
         }
     }
 }

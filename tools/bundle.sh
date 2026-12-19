@@ -131,6 +131,15 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 PLIST
 sh "$(dirname "$0")/chromium.sh" "$made/Moonship.app" "${3:--}"
 sh "$(dirname "$0")/../mobile/Scripts/direct.sh" "$whole/Moonship.app" "${3:--}"
+# The program that hears speech with a Whisper model on this computer
+# (tools/hear.sh, ADR-0041), signed as the browser's helpers are.
+sh "$(dirname "$0")/hear.sh" "$whole/Moonship.app/Contents/Helpers" >/dev/null
+mv "$whole/Moonship.app/Contents/Helpers/LICENSE-whisper.cpp.txt" "$whole/Moonship.app/Contents/Resources/"
+if [ "${3:--}" = - ]; then
+	codesign --force --sign - "$whole/Moonship.app/Contents/Helpers/moonship-hear"
+else
+	codesign --force --options runtime --timestamp --sign "$3" "$whole/Moonship.app/Contents/Helpers/moonship-hear"
+fi
 codesign --force --sign - "$made/Moonship.app"
 if [ -e "$app" ]; then
 	mkdir -p "$gone"

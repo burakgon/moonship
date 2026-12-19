@@ -23,6 +23,13 @@ trap 'rm -rf "$scratch"' EXIT
 root=$scratch/moonship
 mkdir -p "$root/bin" "$root/share"
 install -m 755 target/release/moonship "$root/bin/moonship"
+# The program that hears with a Whisper model, built by tools/hear.sh on
+# the release Mac (tools/release.sh) and brought here as the servers' list
+# is. Without it the package hears with no model, and says so.
+if [ -x target/hear/linux-x86_64/moonship-hear ]; then
+    install -m 755 target/hear/linux-x86_64/moonship-hear "$root/bin/moonship-hear"
+    install -m 644 target/hear/linux-x86_64/LICENSE-whisper.cpp.txt "$root/"
+fi
 printf '%s\n' "$version" > "$root/VERSION"
 cp LICENSE LICENSE-UNICODE CHANGELOG.md "$root/"
 mkdir -p "$root/docs/adr" "$root/tools"
