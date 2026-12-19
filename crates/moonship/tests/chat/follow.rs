@@ -1204,6 +1204,42 @@ fn a_message_waiting_while_claude_code_asks_outlives_moonship_out_of_reach_and_g
     assert!(sent.contains(r#""text":"kept while away""#) && sent.contains(r#""state":"sent""#), "{sent}");
 }
 
+/// Moonship's own process, stopped for its test and let go on whatever came.
+struct Stopped(String);
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").args(["-CONT", &self.0]).status();
+    }
+}
+
+/// Moonship takes the follower's asks and answers none for a while, as a
+/// Moonship busy or starting again: each ask waits its two seconds. That is
+/// slow, not idle: the chat goes on, and types its message once it may.
+#[test]
+fn a_follower_whose_moonship_answers_nothing_for_a_while_goes_on_and_types_its_message_after() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    // Blocked for a sign-in: no card, and nothing read of the screen.
+    say(&ms, &id, "status blocked kind=auth", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let waiting = send(&mut client, "after the silence");
+    std::thread::sleep(Duration::from_millis(600));
+    let core = ms.core_pid().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+    let stopped = Stopped(core);
+    std::thread::sleep(Duration::from_secs(14));
+    drop(stopped);
+    say(&ms, &id, "status done", "told", 2);
+    client.until(|l| item(l, &waiting).is_some_and(|i| i.contains(r#""state":"sent""#)));
+    let (_, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    let sent = item(&first, &waiting).unwrap_or_else(|| panic!("{first}"));
+    assert!(sent.contains(r#""text":"after the silence""#) && sent.contains(r#""state":"sent""#), "{sent}");
+}
+
 #[test]
 fn a_follower_with_a_message_waiting_and_nobody_there_costs_no_processor_also_once_moonship_is_gone_and_ends_within_a_minute_and_a_half() {
     let ms = agents();
