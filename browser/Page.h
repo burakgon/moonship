@@ -82,6 +82,9 @@ typedef NS_ENUM(unsigned, PageNews) {
 // session Chromium attached for it.
 @property(nonatomic, copy) NSString *guardIdentifier;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *outsideFrames;
+// Frames of another process held at their start while pointing, until
+// their cover is on: Chromium starts them when they are let go.
+@property(nonatomic, strong) NSMutableSet<NSString *> *heldFrames;
 - (void)ensureObserver;
 - (void)perform:(NSString *)action;
 - (void)focus;

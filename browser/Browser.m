@@ -747,9 +747,11 @@ static void devToolsEvent(cef_dev_tools_message_observer_t *self, cef_browser_t 
                           const cef_string_t *method, const void *bytes, size_t length) {
   Page *page = pageFor(browser);
   releaseCEF(browser);
-  if (!page || !page->host || length > 256 * 1024 || !webDocument(page.address))
-    return;
   NSString *event = text(method);
+  // A frame held at its start is let go whatever the page shows now.
+  if (!page || !page->host || length > 256 * 1024 ||
+      (!webDocument(page.address) && ![event isEqual:@"Target.attachedToTarget"]))
+    return;
   if (![event isEqual:@"Overlay.inspectNodeRequested"] &&
       ![event isEqual:@"Overlay.inspectModeCanceled"] &&
       ![event isEqual:@"Runtime.consoleAPICalled"] && ![event isEqual:@"Runtime.exceptionThrown"] &&

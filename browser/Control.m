@@ -353,6 +353,17 @@ void forgetDeadElementFolders(void) {
   if (host && message)
     host->send_dev_tools_message(host, message.bytes, message.length);
 }
+// A frame of another process held at its start goes on; one never held,
+// or let go before, is left as it is.
+- (void)letGo:(NSString *)session {
+  if (![self.heldFrames containsObject:session])
+    return;
+  [self.heldFrames removeObject:session];
+  NSData *message = jsonData(
+      @{@"id" : @1000000000, @"sessionId" : session, @"method" : @"Runtime.runIfWaitingForDebugger", @"params" : @{}});
+  if (host && message)
+    host->send_dev_tools_message(host, message.bytes, message.length);
+}
 - (void)previewWidth:(int)width height:(int)height {
   if (!width) {
     [self inspection:@"Emulation.clearDeviceMetricsOverride" params:@{}];
@@ -419,6 +430,8 @@ void forgetDeadElementFolders(void) {
 - (void)startGuard {
   if (!self.outsideFrames)
     self.outsideFrames = [NSMutableDictionary dictionary];
+  if (!self.heldFrames)
+    self.heldFrames = [NSMutableSet set];
   // Chromium runs a script on new documents only while the Page domain is
   // on. It stays on: turned off, it would forget the window's other script
   // of new documents, and an agent's use of the domain.
@@ -437,8 +450,10 @@ void forgetDeadElementFolders(void) {
            else
              [self inspection:@"Page.removeScriptToEvaluateOnNewDocument" params:@{@"identifier" : identifier}];
          }];
+  // A frame of another process that starts while pointing waits until
+  // its cover is on: pressed at once, it would have the press itself.
   [self inspection:@"Target.setAutoAttach"
-            params:@{@"autoAttach" : @YES, @"waitForDebuggerOnStart" : @NO, @"flatten" : @YES}];
+            params:@{@"autoAttach" : @YES, @"waitForDebuggerOnStart" : @YES, @"flatten" : @YES}];
 }
 // Pointing over: no new document gets the guard, and each frame's guard
 // takes its listeners and covers away, so the page is as it had itself.
@@ -448,6 +463,8 @@ void forgetDeadElementFolders(void) {
     self.guardIdentifier = nil;
   }
   [self inspection:@"Target.setAutoAttach" params:@{@"autoAttach" : @NO, @"waitForDebuggerOnStart" : @NO}];
+  for (NSString *session in self.heldFrames.allObjects)
+    [self letGo:session];
   [self.outsideFrames removeAllObjects];
   [self frames:^(NSArray<NSString *> *frames) {
     for (NSString *frame in frames)
@@ -518,19 +535,24 @@ void forgetDeadElementFolders(void) {
 }
 // A frame of another process covered, or its cover taken away: its owner
 // in the page as Chromium names it, the guard's call made in its world.
-- (void)coverFrame:(NSString *)frame address:(NSString *)address cover:(BOOL)cover {
+// `then` runs once the call is made, or could not be.
+- (void)coverFrame:(NSString *)frame address:(NSString *)address cover:(BOOL)cover then:(void (^)(void))then {
   [self ask:@"DOM.getFrameOwner"
        params:@{@"frameId" : frame}
         limit:16 * 1024
          done:^(NSDictionary *owner, NSString *error) {
            id node = owner[@"backendNodeId"];
-           if (![node isKindOfClass:NSNumber.class] || (cover && !self.pickingMany))
+           if (![node isKindOfClass:NSNumber.class] || (cover && !self.pickingMany)) {
+             then();
              return;
+           }
            NSString *group = pressGroup();
            [self frames:^(NSArray<NSString *> *frames) {
              [self resolve:node frames:frames at:0 group:group done:^(NSString *object) {
-               if (!object)
+               if (!object) {
+                 then();
                  return;
+               }
                [self ask:@"Runtime.callFunctionOn"
                     params:@{
                       @"objectId" : object,
@@ -541,6 +563,7 @@ void forgetDeadElementFolders(void) {
                      limit:16 * 1024
                       done:^(NSDictionary *result, NSString *failed) {
                         [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : group}];
+                        then();
                       }];
              }];
            }];
@@ -923,18 +946,37 @@ void forgetDeadElementFolders(void) {
     NSString *session = pageText(info[@"sessionId"], 256);
     NSString *frame = pageText(target[@"targetId"], 256);
     NSString *address = pageText(target[@"url"], 8192) ?: @"";
-    if (!session.length || (attached && (![target[@"type"] isEqual:@"iframe"] || !frame.length)))
+    BOOL held = attached && [info[@"waitingForDebugger"] isEqual:@YES];
+    BOOL iframe = [target[@"type"] isEqual:@"iframe"] && frame.length;
+    if (!session.length)
       return;
     dispatch_async(dispatch_get_main_queue(), ^{
       guarded(self, ^{
+        if (!self.heldFrames)
+          self.heldFrames = [NSMutableSet set];
+        if (held)
+          [self.heldFrames addObject:session];
         NSString *known = self.outsideFrames[session];
-        if (attached && self.pickingMany) {
+        if (attached && iframe && self.pickingMany) {
           self.outsideFrames[session] = frame;
-          [self coverFrame:frame address:address cover:YES];
-        } else if (!attached && known) {
+          // Let go once covered, and in two seconds whatever happens: a
+          // parent that does not answer holds no frame of its for long.
+          __weak Page *weak = self;
+          [self coverFrame:frame address:address cover:YES then:^{
+            [weak letGo:session];
+          }];
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [weak letGo:session];
+          });
+        } else if (attached) {
+          [self letGo:session];
+        } else if (known) {
           [self.outsideFrames removeObjectForKey:session];
-          if (self.pickingMany)
-            [self coverFrame:known address:@"" cover:NO];
+          [self.heldFrames removeObject:session];
+          // A frame that went to another process is the same frame: its
+          // cover stays while a session of it is attached.
+          if (self.pickingMany && ![self.outsideFrames.allValues containsObject:known])
+            [self coverFrame:known address:@"" cover:NO then:^{}];
         }
       }, nil);
     });
