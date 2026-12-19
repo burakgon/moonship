@@ -305,6 +305,17 @@ fn three_failed_runs_in_a_row_switch_a_task_off() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(newest(&ms, &task).contains("It failed three times in a row, so it switched itself off."));
+    // The bell says so once, as a task's, beside each failure.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let told = loop {
+        let told = ms.ok(&["list", "notifications", "--json"]);
+        if told.contains("switched itself off") || Instant::now() > deadline {
+            break told;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(told.matches(r#"switched itself off","body""#).count(), 1, "{told}");
+    assert!(told.contains(r#""kind":"tasks""#) && told.matches(r#"failed","body""#).count() >= 3, "{told}");
 }
 
 #[test]
