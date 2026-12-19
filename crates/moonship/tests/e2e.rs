@@ -553,7 +553,38 @@ impl Drop for Moonship {
         for pid in pids.iter().filter(|pid| ours(pid)) {
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
+        let trips = guard_trips(&self.dir);
         let _ = std::fs::remove_dir_all(&self.dir);
+        fail_on_trips(&trips);
+    }
+}
+
+/// What a test build's chats wrote down under `dir` each time a chat's loop
+/// turned for nothing (`chat-guard.log` in a runtime folder).
+fn guard_trips(dir: &std::path::Path) -> String {
+    let mut folders = vec![dir.to_path_buf()];
+    let mut trips = String::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(entry.path());
+            } else if entry.file_name() == "chat-guard.log" {
+                trips.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+            }
+        }
+    }
+    trips
+}
+
+/// A test whose chats turned for nothing fails at its end, with the lines.
+fn fail_on_trips(trips: &str) {
+    if trips.is_empty() {
+        return;
+    }
+    if std::thread::panicking() {
+        eprintln!("a chat's loop turned for nothing in this test:\n{trips}");
+    } else {
+        panic!("a chat's loop turned for nothing in this test:\n{trips}");
     }
 }
 
