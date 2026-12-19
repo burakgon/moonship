@@ -422,3 +422,24 @@ fn a_program_inside_a_terminal_is_one_to_the_core_without_the_variable_that_says
     };
     assert!(said.contains(r#""on":false"#) && said.contains(r#""by":"A program in Terminal "#), "{said}");
 }
+
+#[test]
+fn an_agent_whose_mode_is_no_flag_of_its_start_is_sent_no_word_before_it_said_it_took_the_task_s() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/agy"), include_str!("acp.pl").as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let root = folder.to_str().unwrap();
+    ms.ok(&["projects", "add", root]);
+    let made = ms.ok(&["tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "Fix it", "--project", root, "--may", "edits", "--profile", "antigravity"]);
+    let task = field(&made, "id").unwrap();
+    let said = || std::fs::read_to_string(ms.dir.join("home/acp.log")).unwrap_or_default();
+    // It took the mode: the words went after.
+    let run = run_now(&ms, &task);
+    assert!(run.contains(r#""end":"done""#), "{run}\n{}", said());
+    assert!(said().find("mode accept-edits") < said().find("prompt Fix it"), "{}", said());
+    // It refused: no word went, and the run says why.
+    std::fs::write(ms.dir.join("home/refuse-modes"), "").unwrap();
+    let run = run_now(&ms, &task);
+    assert!(run.contains(r#""end":"failed""#) && run.contains("did not say it took the mode it was started in"), "{run}");
+    assert!(said().contains("mode refused accept-edits") && said().matches("prompt Fix it").count() == 1, "{}", said());
+}
