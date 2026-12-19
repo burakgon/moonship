@@ -38,6 +38,9 @@ enum Job {
 
 /// Elements on their way to an agent: its Terminal, what is written, the
 /// pictures, whether its chat takes them, and since when.
+/// A project's root and its name.
+type Named = (String, String);
+
 struct Delivery {
     terminal: u32,
     text: String,
@@ -298,7 +301,7 @@ impl Viewer {
 
     /// The projects of this computer, by their roots and names, and how
     /// many pages each profile has.
-    fn page_lists(&self) -> (Vec<(String, String)>, Vec<(String, usize)>) {
+    fn page_lists(&self) -> (Vec<Named>, Vec<(String, usize)>) {
         let mut projects: Vec<(String, String)> = Vec::new();
         let mut pages: Vec<(String, usize)> = Vec::new();
         if let (false, Some(bar)) = (self.connection.remote(), &self.bar) {
@@ -315,7 +318,7 @@ impl Viewer {
                 }
             }
         }
-        projects.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        projects.sort_by_key(|(_, name)| name.to_lowercase());
         (projects, pages)
     }
 
@@ -723,10 +726,10 @@ impl Viewer {
                 // imports still.
                 let Step::Importing { source, .. } = import.step else { return };
                 self.browser_more.skipped = (skipped, left);
-                if let Err(why) = self.browser(view, &format!("cookies {words}")) {
-                    if let Some(import) = self.browser_more.page.as_mut().and_then(|page| page.import.as_mut()) {
-                        import.step = Step::Failed { source: Some(source), failure: Failure::Unreadable(if why.is_empty() { "the browser did not start".into() } else { why }) };
-                    }
+                if let Err(why) = self.browser(view, &format!("cookies {words}"))
+                    && let Some(import) = self.browser_more.page.as_mut().and_then(|page| page.import.as_mut())
+                {
+                    import.step = Step::Failed { source: Some(source), failure: Failure::Unreadable(if why.is_empty() { "the browser did not start".into() } else { why }) };
                 }
             }
         }

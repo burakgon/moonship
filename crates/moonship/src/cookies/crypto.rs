@@ -64,8 +64,7 @@ fn hmac_sha1(key: &[u8], message: &[&[u8]]) -> [u8; 20] {
 /// PBKDF2 with HMAC-SHA1, as Chromium derives the key of its cookies:
 /// at most 20 bytes, which is all it ever asks.
 pub fn pbkdf2_sha1(password: &[u8], salt: &[u8], rounds: u32, out: &mut [u8]) {
-    let mut block = 1u32;
-    for chunk in out.chunks_mut(20) {
+    for (block, chunk) in (1u32..).zip(out.chunks_mut(20)) {
         let mut u = hmac_sha1(password, &[salt, &block.to_be_bytes()]);
         let mut t = u;
         for _ in 1..rounds.max(1) {
@@ -73,7 +72,6 @@ pub fn pbkdf2_sha1(password: &[u8], salt: &[u8], rounds: u32, out: &mut [u8]) {
             t.iter_mut().zip(u).for_each(|(a, b)| *a ^= b);
         }
         chunk.copy_from_slice(&t[..chunk.len()]);
-        block += 1;
     }
 }
 

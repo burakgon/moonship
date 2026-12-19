@@ -143,7 +143,7 @@ pub fn read(file: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<Cookie>, F
             name: row[c.name].text().to_owned(),
             value: row[c.value].text().to_owned(),
             path: row[c.path].text().to_owned(),
-            expires: (expiry > 0).then(|| if milliseconds { expiry / 1000 } else { expiry }),
+            expires: (expiry > 0).then_some(if milliseconds { expiry / 1000 } else { expiry }),
             secure: row[c.secure].int() != 0,
             http_only: row[c.http_only].int() != 0,
             same_site,
