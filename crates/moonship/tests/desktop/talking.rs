@@ -3308,10 +3308,10 @@ fn words_of_a_question_that_comes_and_goes_are_in_one_place_only() {
 
 /// What a press on the first words of the answer that ends with `end` did:
 /// what the window opened, what it shows large, and what the chat says.
-fn pressed_first(app: &mut App, end: &str) -> String {
+fn pressed_first(app: &mut App, id: &str) -> String {
     let before = app.ask("links");
     let scene = app.scene();
-    let Some(row) = scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(end)).map(str::to_owned) else { return format!("no answer ending {end:?}") };
+    let Some(row) = scene.lines().find(|l| l.starts_with(&format!("talk-text {id} "))).map(str::to_owned) else { return format!("no answer {id}") };
     let [x, y, _, h] = rect_of(&scene, &row);
     app.ask(&format!("click {} {}", x + 30, y + h.min(40) / 2));
     std::thread::sleep(std::time::Duration::from_millis(600));
@@ -3393,12 +3393,19 @@ fn a_picture_an_agent_made_is_shown_and_its_links_open_it() {
         ("a link to a file that is gone", format!("say [gone.jpg](file://{gone}) six."), "gone"),
         ("a link to a .jpg that is no picture", format!("say [fake.jpg](file://{fake}) seven."), "text"),
     ] {
-        let end = words.rsplit(' ').next().unwrap().to_owned();
+        // The answer is the newest: its words are cut in the scene where a
+        // long path makes them long, so it is known by its id alone.
+        let answers = |app: &mut App| app.scene().lines().filter(|l| l.starts_with("talk-text ")).filter_map(|l| l.split(' ').nth(1)).map(str::to_owned).collect::<Vec<_>>();
+        let had = answers(&mut app);
         app.ask(&format!("commit {words}"));
         press(&mut app, 0x24, 0, ["\r"; 3]);
-        see(&mut app, &format!(" {end}"));
+        let mut new = None;
+        until(|| {
+            new = answers(&mut app).into_iter().find(|id| !had.contains(id));
+            new.is_some()
+        });
         std::thread::sleep(std::time::Duration::from_millis(800));
-        let did = pressed_first(&mut app, &end);
+        let did = pressed_first(&mut app, &new.unwrap_or_default());
         let fine = match wanted {
             "large" => did.contains("large Some(") && did.contains("dashboard_alerts_preview"),
             "text" => did.contains("opened \"text /") || did.contains("opened \"editor "),
