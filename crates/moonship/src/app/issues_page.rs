@@ -126,6 +126,14 @@ pub struct NewIssue {
     body: Editor,
     sending: bool,
     refused: Option<String>,
+    /// Esc was pressed once on it with words in it.
+    leaving: bool,
+}
+
+impl NewIssue {
+    fn typed(&self) -> bool {
+        !self.title.value.trim().is_empty() || !self.body.field.value.trim().is_empty()
+    }
 }
 
 pub struct IssuesPage {
@@ -159,6 +167,9 @@ pub struct IssuesPage {
     shown: Option<(u64, Result<J, String>)>,
     comment: Editor,
     pub new: Option<NewIssue>,
+    /// A new issue left for another one with words in it: New Issue brings
+    /// it back.
+    kept: Option<NewIssue>,
     /// What is being done to the issue read, in words.
     busy: Option<String>,
     notice: Option<(String, Instant)>,
@@ -255,9 +266,12 @@ fn fetch(url: &str) -> Option<PathBuf> {
     let name: String = path_part.rsplit('/').next().unwrap_or("picture").chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(80).collect();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hash::hash(&path_part, &mut hasher);
-    let folder = picture_folder();
+    // A folder of its own for each address, so that it keeps its name
+    // where it goes with a workspace's first words.
+    let folder = picture_folder().join(format!("{:016x}", std::hash::Hasher::finish(&hasher)));
     std::fs::create_dir_all(&folder).ok()?;
-    let to = folder.join(format!("{:016x}-{name}", std::hash::Hasher::finish(&hasher)));
+    let name = if name.is_empty() || name.starts_with('.') { "picture.png".to_owned() } else { name };
+    let to = folder.join(&name);
     if to.is_file() {
         return Some(to);
     }
@@ -309,6 +323,7 @@ impl IssuesPage {
             shown: None,
             comment: Editor::chat(String::new()),
             new: None,
+            kept: None,
             busy: None,
             notice: None,
             focus: None,
@@ -469,9 +484,11 @@ impl IssuesPage {
                     }
                 }
                 Answer::Made(result) => {
-                    let Some(form) = &mut self.new else { continue };
-                    form.sending = false;
-                    match result.and_then(|text| J::parse(&text).and_then(|t| t.num("number")).map(|n| n as u64).ok_or_else(|| "Its answer could not be read.".into())) {
+                    // Taken in also where the form was left while it went.
+                    if let Some(form) = &mut self.new {
+                        form.sending = false;
+                    }
+                    match result.and_then(|text| J::parse(&text).and_then(|t| t.num("number")).filter(|n| *n >= 1.).map(|n| n as u64).ok_or_else(|| "Its answer could not be read.".into())) {
                         Ok(number) => {
                             self.new = None;
                             self.state = "open";
@@ -480,7 +497,10 @@ impl IssuesPage {
                             self.read(&waker, number);
                             self.ask(&waker);
                         }
-                        Err(why) => form.refused = Some(why),
+                        Err(why) => match &mut self.new {
+                            Some(form) => form.refused = Some(why),
+                            None => self.notice = Some((why, Instant::now())),
+                        },
                     }
                 }
                 Answer::Fetched(url, path) => {
@@ -615,7 +635,12 @@ impl IssuesPage {
 
     /// The form of a new issue, with words where something gave them.
     pub fn new_issue(&mut self, title: &str, body: &str) {
-        self.new = Some(NewIssue { title: TextField::new(title.to_owned(), false), body: Editor::chat(body.to_owned()), sending: false, refused: None });
+        if title.is_empty() && body.is_empty() && self.new.is_none() && self.kept.is_some() {
+            self.new = self.kept.take();
+            self.focus = Some(Spot::Title);
+            return;
+        }
+        self.new = Some(NewIssue { title: TextField::new(title.to_owned(), false), body: Editor::chat(body.to_owned()), sending: false, refused: None, leaving: false });
         self.focus = Some(if title.is_empty() { Spot::Title } else { Spot::Body });
         self.detail_scroll = 0;
     }
@@ -695,8 +720,6 @@ impl IssuesPage {
         let cy = bar_y + (p(BAR) - control) / 2;
         let mut x = sheet.x + p(PAD);
         let room = sheet.x + sheet.width - p(PAD);
-        let search = Rect { x, y: cy, width: p(260.).min(sheet.width / 3), height: control };
-        x += search.width + p(10.);
         let mut selects = Vec::new();
         let state = match self.state {
             "closed" => "Closed",
@@ -713,8 +736,12 @@ impl IssuesPage {
             let name = self.projects.get(self.project).map_or(String::new(), |p| p.name.clone());
             wanted.insert(0, (Which::Project, name));
         }
-        for (which, words) in wanted {
-            let w = (wide(Style::Quiet, &words, scale) + p(40.)).clamp(p(90.), p(200.));
+        // The search gives up room before a filter goes out of sight.
+        let widths: Vec<i32> = wanted.iter().map(|(_, words)| (wide(Style::Quiet, words, scale) + p(40.)).clamp(p(90.), p(200.))).collect();
+        let needed: i32 = widths.iter().map(|w| w + p(8.)).sum();
+        let search = Rect { x, y: cy, width: (room - x - p(10.) - needed).clamp(p(140.), p(260.)), height: control };
+        x += search.width + p(10.);
+        for ((which, words), w) in wanted.into_iter().zip(widths) {
             if x + w > room {
                 break;
             }
@@ -1068,8 +1095,13 @@ impl IssuesPage {
                         self.focus = None;
                         return Outcome::Stay;
                     }
-                    if self.new.is_some() {
-                        self.new = None;
+                    if let Some(form) = &mut self.new {
+                        if form.typed() && !form.leaving && !form.sending {
+                            form.leaving = true;
+                            form.refused = Some("Press Esc again to leave this issue unmade: what you wrote goes.".into());
+                        } else {
+                            self.new = None;
+                        }
                         return Outcome::Stay;
                     }
                     return Outcome::Close;
@@ -1131,6 +1163,10 @@ impl IssuesPage {
             }
             Event::Text(text) | Event::Paste(text) => {
                 let pasted = matches!(event, Event::Paste(_));
+                if let Some(form) = self.new.as_mut().filter(|f| f.leaving) {
+                    form.leaving = false;
+                    form.refused = None;
+                }
                 match self.focus {
                     Some(Spot::Search) => {
                         self.search.insert(text, pasted);
@@ -1225,7 +1261,8 @@ impl IssuesPage {
                 return Outcome::Menu(which, r);
             }
             Spot::Row(n) => {
-                self.new = None;
+                self.kept = self.new.take().filter(|form| form.typed() && !form.sending).or(self.kept.take());
+                self.focus = None;
                 self.chosen = Some(n);
                 self.read(&waker, n);
             }
