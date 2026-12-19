@@ -43,6 +43,7 @@ mod search;
 mod settings_screen;
 pub mod shortcuts;
 mod shortcuts_page;
+mod project_find;
 mod shipping;
 mod sidebar;
 pub mod sounds;

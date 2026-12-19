@@ -4,6 +4,7 @@ mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
+pub(crate) mod finding;
 mod github;
 mod names;
 mod resuming;
@@ -82,6 +83,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         keeps, then delete it with the key shown
   files ID [KEY]                        the project's files, one to a line: in its
                                         folder, or on the branch of KEY from bases
+  find ID WORDS [--case] [--word] [--files PATTERNS]
+                                        the lines of the project's files that hold
+                                        WORDS, by file; PATTERNS such as *.rs, !tests
   upload NAME BYTES                     begin a file for an agent here: its ID
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
   conversations                         the conversations of Claude Code, Codex and
@@ -223,6 +227,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     {
         return creation::files(stream, id, key.first().copied());
     }
+    if !remote && let ["find", id, query @ ..] = args {
+        return finding::find(stream, id, query);
+    }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
     }
@@ -281,12 +288,12 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;
