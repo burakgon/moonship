@@ -21,10 +21,15 @@ impl Viewer {
         // agent as it is installed.
         if !self.middle_open()
             && let Some(id) = bar.focus()
-            && let Some(agent) = bar.terminal_facts(id).and_then(|facts| crate::agents::Agent::named(facts.agent()))
         {
-            let profile = bar.profile_id(id).map(str::to_owned).or_else(|| profiles.iter().find(|profile| profile.agent == agent && !profile.id.contains('@')).map(|profile| profile.id.clone()))?;
-            return Some((reading_of(&profile), false));
+            // Started through a profile: that one, whatever its program.
+            if let Some(profile) = bar.profile_id(id) {
+                return Some((reading_of(profile), false));
+            }
+            if let Some(agent) = bar.terminal_facts(id).and_then(|facts| crate::agents::Agent::named(facts.agent())) {
+                let profile = profiles.iter().find(|profile| profile.agent == agent && !profile.id.contains('@')).map(|profile| profile.id.clone())?;
+                return Some((reading_of(&profile), false));
+            }
         }
         // No agent in front: the account new work starts with, for the
         // project in front, else for the computer.

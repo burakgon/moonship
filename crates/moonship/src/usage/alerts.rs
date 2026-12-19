@@ -200,15 +200,31 @@ pub fn next(state: &State, now: u64, resets: ResetsWhen) -> u64 {
     at.max(now + 60)
 }
 
-/// Starts the thread, in the Core: unless `MOONSHIP_USAGE_WATCH` is off,
-/// as a lab with its own stand-ins may say; `soon` looks after two seconds
-/// rather than half a minute, for a lab's pictures.
+/// Whether a Core watches, as the clock of scheduled tasks decides it:
+/// the person's own Core, whose runtime folder and restore file are the
+/// account's own, does unless `MOONSHIP_USAGE_WATCH` is `off`; one of a
+/// test or a lab, with folders of its own, only where it says `on` or
+/// `soon` (two seconds rather than half a minute, for pictures). So no
+/// test's Core ever rings by itself without asking to. How long it waits
+/// first, where it does.
+pub fn first_look(said: Option<&str>, own_folders: bool) -> Option<u64> {
+    match said {
+        Some("off") => None,
+        Some("soon") => Some(2),
+        Some("on") => Some(30),
+        _ if own_folders => None,
+        _ => Some(30),
+    }
+}
+
+/// Starts the thread, in the Core, where `first_look` says.
 pub fn start() {
-    let first = match std::env::var("MOONSHIP_USAGE_WATCH").ok().as_deref() {
-        Some("off") => return,
-        Some("soon") => 2,
-        _ => 30,
+    let runtime = crate::runtime::account_dir().is_none_or(|person| !crate::runtime::same_place(&crate::runtime::Runtime::locate().dir, &person));
+    let restore = match (crate::restore::path(), crate::restore::account_path()) {
+        (Some(path), Some(person)) => !crate::runtime::same_place(&path, &person),
+        _ => true,
     };
+    let Some(first) = first_look(std::env::var("MOONSHIP_USAGE_WATCH").ok().as_deref(), runtime || restore) else { return };
     let _ = std::thread::Builder::new().name("usage-alerts".into()).spawn(move || watch(first));
 }
 
@@ -324,6 +340,14 @@ mod tests {
         assert_eq!(news.len(), 1);
         let (news, _) = judge(Some(&seen), "codex", "Codex", &plain, later + 60, RenewedWhen::RanOut, ResetsWhen::ThreeDays);
         assert!(news.is_empty());
+    }
+
+    #[test]
+    fn only_the_persons_own_core_watches_unless_a_test_or_a_lab_asks() {
+        assert_eq!(first_look(None, false), Some(30));
+        assert_eq!(first_look(Some("off"), false), None);
+        assert_eq!(first_look(None, true), None, "a test's Core rings nothing by itself");
+        assert_eq!((first_look(Some("on"), true), first_look(Some("soon"), true)), (Some(30), Some(2)));
     }
 
     #[test]

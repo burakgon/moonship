@@ -683,6 +683,12 @@ impl Foot {
             let plan = &self.plans[front];
             let new_work = if laid.new_work.is_some() { " new-work" } else { "" };
             let _ = writeln!(out, "foot-account {}.{} {r}{new_work} {}", self.computer, plan.id, plan.called());
+            let room = match laid.room {
+                Room::All => "all",
+                Room::NoReset => "no-reset",
+                Room::Bare => "bare",
+            };
+            let _ = writeln!(out, "foot-room {room}{}", if laid.named { " named" } else { "" });
             let now = crate::core::seconds();
             for &(at, r) in &laid.limits {
                 let Some(window) = plan.windows().get(at) else { continue };

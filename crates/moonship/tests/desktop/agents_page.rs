@@ -170,14 +170,23 @@ fn open_page(app: &mut App) {
     see(app, "\nagents page ");
 }
 
-/// Waits for the lab to be read: its three chips on the bar.
+/// Waits for the lab to be read: the account on the bar with its limits.
 #[track_caller]
 fn read_lab(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while lines(app, "foot-plan ").len() < 3 {
+    while lines(app, "foot-account ").is_empty() || lines(app, "foot-limit ").is_empty() {
         assert!(std::time::Instant::now() < deadline, "{}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+/// Opens the usage card from the bar's account (0.31), and waits for every
+/// account's reading in it.
+#[track_caller]
+fn open_card(app: &mut App) {
+    let account = lines(app, "foot-account ").first().and_then(|line| line.split(' ').nth(1).map(str::to_owned)).unwrap_or_default();
+    app.click(&format!("foot-account {account}"));
+    see(app, "\nusage popover ");
 }
 
 /// Saves a frame and what the seam said of it, as `name`.
@@ -207,9 +216,8 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     read_lab(&mut app);
     let named = |name: &str| format!("{theme}-{name}");
     // The popover over the bar, from Claude Code's chip.
-    app.click("foot-plan local.claude");
-    see(&mut app, "\nusage popover ");
-    holds(&mut app, "usage-foot ", "Pi runs on its own key.");
+    open_card(&mut app);
+    holds(&mut app, "usage-out local.pi ", "runs on its own key");
     picture(&mut app, &dir, &named("usage"));
     // The page, from Work's block.
     app.click("usage-block local.claude@work");
@@ -428,18 +436,18 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
     lab(&host.0, now);
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
-    // From Work's chip: a block for each account that tells what is left,
-    // Work's apart; the others in a sentence under them.
-    app.click("foot-plan local.claude@work");
-    see(&mut app, "\nusage popover ");
+    // From the bar's account, the one new work starts with here: a block
+    // for each account that tells what is left, that one lit; a line for
+    // each with nothing to show (0.31).
+    open_card(&mut app);
     // The one signed out has a row of its own with Sign In… (0.30).
-    holds(&mut app, "usage-foot ", " | Pi runs on its own key.");
+    holds(&mut app, "usage-out local.pi ", " | runs on its own key");
     holds(&mut app, "button usage-sign-in local.agy ", " | Sign In…");
     let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| {
         let words: Vec<&str> = line.split(' ').collect();
         format!("{}{}", words[1], if line.contains(" pressed") { " pressed" } else { "" })
     }).collect();
-    assert_eq!(blocks, ["local.claude", "local.claude@work pressed", "local.codex"], "{}", app.scene());
+    assert_eq!(blocks, ["local.claude pressed", "local.claude@work", "local.codex"], "{}", app.scene());
     assert!(line(&mut app, "usage-block local.claude ").ends_with(" | Claude Code · Personal | Max"), "{}", app.scene());
     assert!(line(&mut app, "usage-block local.codex ").ends_with(" | Codex | Plus"), "{}", app.scene());
     // Each window as the page says it, with its pace by the clock.
@@ -464,17 +472,14 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents page "));
     // Esc closes the popover, and so does a press outside it.
-    app.click("foot-plan local.claude");
-    see(&mut app, "\nusage popover ");
+    open_card(&mut app);
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nusage popover "));
-    app.click("foot-plan local.claude");
-    see(&mut app, "\nusage popover ");
+    open_card(&mut app);
     app.ask("click 40 40");
     until(|| !app.scene().contains("\nusage popover "));
     // Agents… opens the page.
-    app.click("foot-plan local.codex");
-    see(&mut app, "\nusage popover ");
+    open_card(&mut app);
     app.click("button usage-agents");
     see(&mut app, "\nagents page ");
 }
@@ -491,11 +496,8 @@ fn a_reading_two_profiles_share_is_one_chip_and_one_block_and_each_keeps_its_row
     std::fs::write(host.0.join("config/profiles"), profiles).unwrap();
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
-    let chips: Vec<String> = lines(&mut app, "foot-plan ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();
-    assert_eq!(chips, ["local.claude", "local.claude@work", "local.codex"], "{}", app.scene());
-    reads(&mut app, "foot-plan local.claude@work ", " Work 81% left");
-    app.click("foot-plan local.claude@work");
-    see(&mut app, "\nusage popover ");
+    open_card(&mut app);
+    until(|| lines(&mut app, "usage-block ").len() == 3);
     let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();
     assert_eq!(blocks, ["local.claude", "local.claude@work", "local.codex"], "{}", app.scene());
     assert!(line(&mut app, "usage-block local.claude@work ").ends_with(" | Claude Code · Work | Max"), "{}", app.scene());
@@ -801,8 +803,7 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents page "));
-    app.click("foot-plan local.claude@work");
-    see(&mut app, "\nusage popover ");
+    open_card(&mut app);
     holds(&mut app, "usage-block local.claude@work ", " | Claude Code · Work | Max");
     assert!(!app.scene().contains("@example.com"), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
@@ -969,8 +970,7 @@ fn the_popovers_refresh_asks_again_and_shows_the_new_reading_and_when_it_was_rea
     let asks = || std::fs::read_to_string(host.0.join("plans-asked")).unwrap_or_default().lines().count();
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
-    app.click("foot-plan local.claude");
-    see(&mut app, "\nusage popover ");
+    open_card(&mut app);
     holds(&mut app, "button usage-refresh ", " | Checked 7 min ago");
     holds(&mut app, "usage-window local.claude ", " | Week | 12% left");
     // Personal has used half since.
@@ -984,7 +984,7 @@ fn the_popovers_refresh_asks_again_and_shows_the_new_reading_and_when_it_was_rea
 }
 
 #[test]
-fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_pressed_chips_block() {
+fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_block_of_the_session_in_front() {
     let host = Client::new();
     let now = clock();
     lab(&host.0, now);
@@ -993,17 +993,18 @@ fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_pressed_chips_bl
         file.push_str(&format!("\n[claude@{name}]\nname = {}\nenvironment = USED={used}\n", name.to_uppercase()));
     }
     std::fs::write(host.0.join("config/profiles"), file).unwrap();
+    // A session of E in front, whose block is far down.
+    let last = "local.claude@e".to_owned();
     let mut app = window(&host, now, (1360, 620));
+    let out = guarded(&mut host.command(&["open", "--tab", "--", "claude@e"])).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", String::from_utf8(out.stdout).unwrap().trim()]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while lines(&mut app, "foot-plan ").len() < 4 {
+    while !lines(&mut app, "foot-account local.claude@e ").iter().any(|_| true) {
         assert!(std::time::Instant::now() < deadline, "{}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    // The last chip the bar shows whole, whose block is far down.
-    let chips = lines(&mut app, "foot-plan ");
-    let last = chips.iter().rev().find(|chip| !chip.starts_with("foot-plan more")).unwrap().split(' ').nth(1).unwrap().to_owned();
-    app.click(&format!("foot-plan {last}"));
-    see(&mut app, "\nusage popover ");
+    open_card(&mut app);
     until(|| lines(&mut app, "usage-block ").len() == 8);
     // Its block in sight, once all are there: the first out of it.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
