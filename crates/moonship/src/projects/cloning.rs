@@ -55,6 +55,9 @@ pub(crate) struct Job {
     pub git: i32,
     pub git_started: u64,
     pub group: i32,
+    /// Git ended well: from then on the folder is the person's, whatever
+    /// becomes of the clone's process.
+    pub cloned: bool,
     /// The folder above the clone was made for it.
     pub made_parent: bool,
     /// The folder Git made, by its disk, number and birth: only that very
@@ -67,8 +70,8 @@ pub(crate) struct Job {
 impl Job {
     fn text(&self) -> String {
         format!(
-            r#"{{"id":{},"url":{},"shown":{},"folder":{},"chosen":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"pid":{},"pidStarted":{},"git":{},"gitStarted":{},"group":{},"madeParent":{},"device":{},"inode":{},"born":{}}}"#,
-            quoted(&self.id), quoted(&self.url), quoted(&self.shown), quoted(&self.folder), self.chosen, quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started, self.pid, self.pid_started, self.git, self.git_started, self.group, self.made_parent, self.device, self.inode, self.born
+            r#"{{"id":{},"url":{},"shown":{},"folder":{},"chosen":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"pid":{},"pidStarted":{},"git":{},"gitStarted":{},"group":{},"cloned":{},"madeParent":{},"device":{},"inode":{},"born":{}}}"#,
+            quoted(&self.id), quoted(&self.url), quoted(&self.shown), quoted(&self.folder), self.chosen, quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started, self.pid, self.pid_started, self.git, self.git_started, self.group, self.cloned, self.made_parent, self.device, self.inode, self.born
         )
     }
 
@@ -102,6 +105,7 @@ impl Job {
             git: number("git") as i32,
             git_started: number("gitStarted").max(0) as u64,
             group: number("group") as i32,
+            cloned: value.get("cloned").is_some_and(|v| &text[v.start..v.end] == "true"),
             made_parent: value.get("madeParent").is_some_and(|v| &text[v.start..v.end] == "true"),
             device: number("device").max(0) as u64,
             inode: number("inode").max(0) as u64,
@@ -271,6 +275,18 @@ fn settle(job: &mut Job) {
     if same(job.pid, job.pid_started) {
         return;
     }
+    let folder = PathBuf::from(&job.folder);
+    // Git ended well: the folder is the person's, a project perhaps with
+    // work in it already. It stays, whatever was left undone.
+    if job.cloned {
+        job.git = 0;
+        job.state = "done".into();
+        job.percent = 100;
+        job.url.clear();
+        job.said = if job.workspace.is_empty() { format!("The clone is at {}, but Moonship could not add it as a project: Add Project… takes it.", tilde(&folder)) } else { String::new() };
+        job.save();
+        return;
+    }
     if job.git > 0 && git_runs(job) {
         end(job.group, 15);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -282,7 +298,6 @@ fn settle(job: &mut Job) {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    let folder = PathBuf::from(&job.folder);
     let parent = folder.parent().map(Path::to_path_buf).filter(|_| job.made_parent);
     let stays = take_away(job, parent.as_deref());
     job.git = 0;
@@ -402,6 +417,7 @@ pub fn run(id: &str) -> Result<(), String> {
     let added = crate::cli::connect().map_err(|_| ()).and_then(|stream| super::run(stream, false, &["add", &job.folder]).map_err(|_| ()));
     if let Ok(listing) = added {
         job.workspace = workspace_of(&listing, &job.folder).unwrap_or_default();
+        job.save();
     }
     let identity = super::making::identity(&folder);
     if let Some(root) = folder.to_str()
@@ -470,11 +486,13 @@ fn born(meta: &fs::Metadata) -> u64 {
     meta.created().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |at| at.as_nanos() as u64)
 }
 
-/// Whether `meta` is of the very folder Git made for `job`: the same disk
-/// and number, and the same birth where the disk tells one.
+/// Whether `meta` is of the very folder Git made for `job`, and Git's
+/// still: Git has not ended well, and the folder has the same disk, number
+/// and birth. A disk that tells no birth may give a folder made there later
+/// the same number: its folder is never taken for Git's.
 fn gits(job: &Job, meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    job.inode != 0 && meta.is_dir() && meta.dev() == job.device && meta.ino() == job.inode && (job.born == 0 || born(meta) == job.born)
+    job.git > 0 && !job.cloned && job.inode != 0 && job.born != 0 && meta.is_dir() && meta.dev() == job.device && meta.ino() == job.inode && born(meta) == job.born
 }
 
 enum Outcome {
@@ -568,14 +586,17 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                // A clone Git finished is never taken for a half one: noted
+                // before anything else is done.
+                if status.success() {
+                    job.cloned = true;
+                    job.git = 0;
+                    job.save();
+                }
                 note_folder(job, folder);
                 std::thread::sleep(Duration::from_millis(30));
                 while let Ok(bytes) = receive.try_recv() {
                     said.push_str(&String::from_utf8_lossy(&bytes));
-                }
-                // A clone Git finished is never taken for a half one.
-                if status.success() {
-                    job.git = 0;
                 }
                 job.save();
                 return if status.success() { Outcome::Done } else { Outcome::Failed(super::tools::tail(&said)) };

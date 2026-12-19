@@ -87,3 +87,32 @@ fn a_folder_at_a_clone_s_place_that_git_did_not_make_is_never_taken_away() {
     assert_eq!(listed.matches("Moonship left it as it is.").count(), 2, "{listed}");
     assert!(listed.contains("A folder is at "), "{listed}");
 }
+
+#[test]
+fn a_clone_git_finished_stays_when_its_process_ended_before_it_was_added() {
+    let host = Host::new();
+    host.ok(&["projects", "clones"]);
+    // Git ended well: a repository on the disk stands for the remote.
+    let origin = host.repo();
+    let folder = host.0.join("clones/finished");
+    git(&host.0, &["clone", "--quiet", origin.to_str().unwrap(), folder.to_str().unwrap()]);
+    std::fs::write(folder.join("work.txt"), "a day's work").unwrap();
+    // The clone's process, the test's own, ended before it added the project.
+    let mut process = stand_in();
+    let pid = process.id();
+    let _ = process.kill();
+    let _ = process.wait();
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(&folder).unwrap();
+    let born = meta.created().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |at| at.as_nanos() as u64);
+    note(
+        &host,
+        "0123456789abcdef0123456789abcdef",
+        &format!(r#""folder":"{}","started":{},"pid":{pid},"git":0,"cloned":true,"device":{},"inode":{},"born":{born}"#, folder.display(), begun(), meta.dev(), meta.ino()),
+    );
+
+    let listed = host.ok(&["projects", "clones"]);
+    assert_eq!(std::fs::read_to_string(folder.join("work.txt")).ok().as_deref(), Some("a day's work"), "the finished clone was taken away: {listed}");
+    assert!(folder.join(".git/HEAD").exists(), "{listed}");
+    assert!(listed.contains(r#""state":"done""#) && listed.contains("but Moonship could not add it as a project: Add Project… takes it."), "{listed}");
+}
