@@ -76,7 +76,10 @@ impl Talk {
         let queue = self.queued().len();
         // The line over the queue: why it is held, or what all of it can do.
         let held = self.conv.state.get("held").is_some() && queue > 0;
-        let header = if super::queue::header(queue, held, &self.composer.queue) { super::queue::HEADER } else { 0. };
+        // From the chat as it is now, as the paint that follows reads it.
+        let shown = QueueShown { moves: self.can("move"), now: self.can("steer"), working: self.working(), ..QueueShown::default() };
+        let header = std::cell::Cell::new(if super::queue::header(queue, held, &shown) { super::queue::HEADER } else { 0. });
+        self.composer.queue_header.set(true);
         self.card_width.set(width);
         self.code_room.set(None);
         self.plan_hidden.set(false);
@@ -87,16 +90,16 @@ impl Talk {
             let cards = self.cards_height(width, scale);
             if question {
                 // A question takes the composer's place.
-                cards - cut - 8. + header
+                cards - cut - 8. + header.get()
             } else {
-                self.composer.height(width, queue, rows, scale) + header + cards - cut
+                self.composer.height(width, queue, rows, scale) + header.get() + cards - cut
             }
         };
         self.card_full.set(card);
         // A panel over the field takes what it needs of what the feed can
         // spare, after the field itself.
         let panel = self.panel.as_ref().filter(|_| !question).map_or(0., |o| {
-            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header).max(0.);
+            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header.get()).max(0.);
             o.panel.height(width, (spare - PANEL_GAP).max(0.)).min(spare).max(0.) + PANEL_GAP
         });
         let total = |rows: usize, cut: f64| total(rows, cut) + panel;
@@ -105,6 +108,14 @@ impl Talk {
         let mut height = total(rows, 0.);
         while height > most && !question && rows > 0 && queue > 0 && card > 0. {
             rows = rows.min(queue) - 1;
+            height = total(rows, 0.);
+        }
+        // Every card folded and still too high: the line that offers to send
+        // them all goes too ("N more wait" stays); one that says they are
+        // held, with Resume, does not.
+        if height > most && rows == 0 && !held && header.get() > 0. && !question {
+            header.set(0.);
+            self.composer.queue_header.set(false);
             height = total(rows, 0.);
         }
         self.queue_most.set(rows);
@@ -336,7 +347,7 @@ impl Talk {
                 Press::Field => continue,
             };
             let said = match press {
-                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| format!("{} | {}", i.0, i.1)),
+                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| if i.1.is_empty() { i.0.clone() } else { format!("{} | {}", i.0, i.1) }),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
                     let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();

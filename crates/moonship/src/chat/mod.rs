@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "moonship chat --agent claude|codex|antigravity [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
+       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | resume ID | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL";
 
 /// The agents a chat can be held with, by the names clients use. One comes
@@ -231,6 +231,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["read", id, "--json"] => read(id, true).map(|()| 0),
         ["send", id, text] => send(id, text),
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
+        // What waits after a stop, or a failed turn, goes on (0.29).
+        ["resume", id] => simple(id, J::obj().with("do", "go")),
         ["form", id, form @ ("terminal" | "chat")] => {
             person()?;
             simple(id, J::obj().with("do", "form").with("form", *form))
@@ -892,6 +894,10 @@ fn read(id: &str, as_json: bool) -> Result<(), String> {
             let text = if plain { strip(&text) } else { text };
             let _ = writeln!(out, "{text}");
         }
+    }
+    // Why what waits does not go by itself, and how it goes on.
+    if let Some(held) = line.state.str("held").filter(|_| !as_json && !line.state.arr("queue").is_empty()) {
+        let _ = writeln!(out, "\n{held} `moonship chat resume {id}` sends what waits.");
     }
     Ok(())
 }

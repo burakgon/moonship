@@ -71,7 +71,7 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
     let most = shown.queue_most;
     let showing = cards.len().min(most);
     let held = shown.held.is_some();
-    let header = header(shown.queued.len(), held, q);
+    let header = composer.queue_header.get() && header(shown.queued.len(), held, q);
     let total = height(cards.len(), most, composer.queue_open) + if header { HEADER } else { 0. };
     let top = bottom - px(total);
     let mut hits = vec![];

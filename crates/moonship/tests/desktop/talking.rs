@@ -498,13 +498,19 @@ fn the_menu_of_commands_lies_over_a_card_and_is_what_a_press_there_means() {
     app.ask("commit /");
     see(&mut app, "\ntalk-dock menu-4 ");
     let scene = app.scene();
-    let rows: Vec<[i32; 4]> = (0..5).map(|n| rect_of(&scene, &format!("talk-dock menu-{n} "))).collect();
+    // Moonship's own rows first, then the agent's: each says its name.
+    let rows: Vec<([i32; 4], String)> = (0..)
+        .map_while(|n| scene.lines().find(|l| l.starts_with(&format!("talk-dock menu-{n} "))).map(|l| (rect_of(&scene, &format!("talk-dock menu-{n} ")), l.split(' ').nth(6).unwrap_or_default().to_owned())))
+        .collect();
     let (x, y) = (allow[0] + allow[2] / 2, allow[1] + allow[3] / 2);
-    let under = rows.iter().position(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).expect("the menu lies over Allow");
+    let (_, name) = rows.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).expect("the menu lies over Allow");
     assert!(!scene.contains("\ntalk-card choice-allow "), "{scene}");
     app.ask(&format!("click {x} {y}"));
-    let name = ["/review", "/compact", "/init", "/bench", "/plan"][under];
-    until(|| composer(&mut app).contains(name));
+    // A command of the agent's that takes nothing runs as it is pressed.
+    if ["/review", "/compact", "/init", "/bench", "/plan"].contains(&name.as_str()) {
+        until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{name}""#)));
+    }
+    until(|| !app.scene().contains("\ntalk-dock menu-0 "));
     assert!(answer_of(&host, &id, "i3").is_none(), "allowed through the menu");
     see(&mut app, "\ntalk-card choice-allow ");
 }
@@ -2060,7 +2066,8 @@ fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
     until(|| !app.scene().contains("\ntalk-look "));
     app.click(last.rsplit_once(' ').unwrap().0.split(' ').take(2).collect::<Vec<_>>().join(" ").as_str());
     see(&mut app, &format!("\ntalk-look many/{} ", many - 1));
-    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button open ");
+    // Beside the buttons over it: Mark Up is the first of them.
+    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button mark-up ");
     app.ask(&format!("mouse down 0 {} {}", x - 60, y + 10));
     app.ask(&format!("mouse up 0 {} {}", x - 60, y + 10));
     until(|| !app.scene().contains("\ntalk-look "));

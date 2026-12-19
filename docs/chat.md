@@ -42,7 +42,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   none where two could be meant. An Antigravity is there with the conversation whose lock (`presence/ID.lock`) it keeps
   open, while it has written down where its own server is heard. A follower joins either's server as one more client
   (ADR-0023): nothing is typed into the Terminal.
-  `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
+  `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what waits after a stop goes on, `{"do":"go"}`;
+  `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered

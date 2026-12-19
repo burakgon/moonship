@@ -97,6 +97,9 @@ pub struct Composer {
     pub drag: Option<Drag>,
     /// What the queue's cards can do, as the chat says, for the dock.
     pub queue: QueueShown,
+    /// Whether the line over the queue has its room: a low window folds it
+    /// once every card is folded, unless it says why the queue is held.
+    pub queue_header: std::cell::Cell<bool>,
     /// Why the last send did not go.
     pub warning: Option<String>,
     /// What was sent and not yet answered, by its request's key: it comes
@@ -165,6 +168,7 @@ impl Composer {
             restore: vec![],
             drag: None,
             queue: QueueShown::default(),
+            queue_header: std::cell::Cell::new(true),
             warning: None,
             in_flight: vec![],
             project: None,
