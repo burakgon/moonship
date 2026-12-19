@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,7 @@ import java.util.UUID
  * pictures, "@" for a file, "/" for the agent's commands, the model and the
  * mode in a sheet; Stop while it works and the field is empty. */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom) {
     val chat = room.state
     val working = chat?.working == true
@@ -135,8 +137,35 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         }
     }
 
+    var clearing by remember(room) { mutableStateOf(false) }
+    /** One of Moonship's own commands, with the words after it. */
+    fun run(slash: Slash, rest: String) {
+        field = TextFieldValue("")
+        room.write("")
+        when (slash.run) {
+            Slash.Run.Clear -> clearing = true
+            Slash.Run.Compact -> room.compact(rest)
+            Slash.Run.Plan -> {
+                val access = Access.of(chat)
+                access?.plan?.let { (plan, on, back) -> room.option("mode", if (on && rest.isEmpty()) back else plan) }
+                if (rest.isNotEmpty()) room.sendWords(rest)
+            }
+            Slash.Run.Model -> { keyboard?.hide(); startsWith = true }
+            Slash.Run.Fork -> room.host.goOnFrom(room, null, GoOn.Fork)
+            Slash.Run.Side -> room.host.goOnFrom(room, null, GoOn.Side, first = rest.ifEmpty { null })
+            Slash.Run.Status -> room.panel = "status"
+            Slash.Run.Context -> room.panel = "context"
+            Slash.Run.Mcp -> room.panel = "mcp"
+            Slash.Run.Todos -> room.panel = "todos"
+            Slash.Run.Changes -> state.openChanges()
+        }
+    }
+
     fun send(now: Boolean) {
         if (empty) return
+        Slash.typed(field.text, room.hello?.agent.orEmpty(), chat)?.takeIf { room.files.isEmpty() && room.editing == null }?.let { (slash, rest) ->
+            return run(slash, rest)
+        }
         room.write(field.text)
         room.send(now)
         field = TextFieldValue("")
@@ -147,17 +176,16 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
 
     Column(Modifier.fillMaxWidth()) {
         Queue(room)
-        Suggestions(room, session, field) { value -> field = value; room.write(value.text) }
-        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).fillMaxWidth()
-            // In light, white with its edge and a soft shadow, as on the desktop.
-            .then(if (ink.dark) Modifier else Modifier.shadow(6.dp, RoundedCornerShape(26.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f)))
-            .clip(RoundedCornerShape(26.dp))
-            .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
-            .padding(start = 17.dp, end = 8.dp, top = 13.dp, bottom = 8.dp).testTag("chat-composer")) {
-            if (room.files.isNotEmpty()) Files(room)
+        Suggestions(room, session, field, ::run) { value -> field = value; room.write(value.text) }
+        // A short window keeps one row while it holds one line: "+", the field, the model as its mark with its ring, send.
+        // It grows to five lines; the mode is in "+".
+        val oneRow = shortWindow()
+        var typing by remember { mutableStateOf(false) }
+        val options = chat?.let { it.option("model") != null || it.option("mode") != null || it.option("effort") != null } == true
+        @Composable fun Field(modifier: Modifier) {
             BasicTextField(
                 field, { value -> field = value; room.write(value.text) },
-                Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 160.dp).testTag("chat-field")
+                modifier.heightIn(min = 24.dp, max = if (oneRow) 117.dp else 160.dp).testTag("chat-field")
                     .semantics { contentDescription = hint }
                     .onPreviewKeyEvent { key ->
                         // A keyboard's keys: Return sends, ⌘/Ctrl-Return queues, Shift-Return breaks the line,
@@ -189,52 +217,87 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                     inner()
                 }
             }
-            Row(Modifier.padding(top = 8.dp).offset(x = (-9).dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    val label = t(R.string.chat_add)
-                    Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { keyboard?.hide(); adding = true }
-                        .semantics { contentDescription = label }.testTag("chat-add"), contentAlignment = Alignment.Center) {
-                        Sign(S.Plus, tint = ink.muted, size = 19.dp)
+        }
+        @Composable fun Add() {
+            Box {
+                val label = t(R.string.chat_add)
+                Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { keyboard?.hide(); adding = true }
+                    .semantics { contentDescription = label }.testTag("chat-add"), contentAlignment = Alignment.Center) {
+                    Sign(S.Plus, tint = ink.muted, size = 19.dp)
+                }
+                Menu(adding, { adding = false }) {
+                    if (chat?.can?.contains("images") != false) {
+                        Choice(G.Image, R.string.key_photo, "chat-photo") {
+                            adding = false; pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        Choice(G.Camera, R.string.chat_camera, "chat-camera") { adding = false; photograph() }
                     }
-                    Menu(adding, { adding = false }) {
-                        if (chat?.can?.contains("images") != false) {
-                            Choice(G.Image, R.string.key_photo, "chat-photo") {
-                                adding = false; pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
-                            Choice(G.Camera, R.string.chat_camera, "chat-camera") { adding = false; photograph() }
-                        }
-                        Choice(G.File, R.string.key_file, "chat-file") { adding = false; pickFile.launch(arrayOf("*/*")) }
-                        Choice(G.ClipboardPaste, R.string.paste, "chat-paste") { adding = false; paste() }
-                        // Every option, also where the mode has no room beside the model's chip.
-                        if (chat?.option("mode") != null) Choice(G.SlidersHorizontal, R.string.chat_options, "chat-add-options") {
-                            adding = false; sheet = true
-                        }
+                    Choice(G.File, R.string.key_file, "chat-file") { adding = false; pickFile.launch(arrayOf("*/*")) }
+                    Choice(G.ClipboardPaste, R.string.paste, "chat-paste") { adding = false; paste() }
+                    // Every option, also where the mode has no room beside the model's chip, and in one row, which has only its mark.
+                    if (chat?.option("mode") != null || oneRow && options) Choice(G.SlidersHorizontal, R.string.chat_options, "chat-add-options") {
+                        adding = false; sheet = true
                     }
                 }
-                // The options give way to Send at the largest text, never the other way round.
-                Box(Modifier.weight(1f)) { Options(room, { keyboard?.hide(); startsWith = true }) { keyboard?.hide(); sheet = true } }
-                ChatFullness(chat)
-                val stop = working && empty
-                val label = t(if (stop) R.string.chat_stop else R.string.chat_send)
-                Box {
-                    Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
-                        .combinedClickable(enabled = stop || !empty, role = Role.Button,
-                            onLongClick = { if (!empty && working && queue) sendMenu = true }) {
-                            if (stop) room.stop() else send(!beforehand && (asking || !working || steer))
-                        }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
-                        contentAlignment = Alignment.Center) {
-                        if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
-                        else Glyph(G.ArrowUp, tint = ink.base, size = 18.dp)
+            }
+        }
+        @Composable fun Send() {
+            val stop = working && empty
+            val label = t(if (stop) R.string.chat_stop else R.string.chat_send)
+            Box {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
+                    .combinedClickable(enabled = stop || !empty, role = Role.Button,
+                        onLongClick = { if (!empty && working && queue) sendMenu = true }) {
+                        if (stop) room.stop() else send(!beforehand && (asking || !working || steer))
+                    }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
+                    contentAlignment = Alignment.Center) {
+                    if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
+                    else Glyph(G.ArrowUp, tint = ink.base, size = 18.dp)
+                }
+                Menu(sendMenu, { sendMenu = false }) {
+                    if (steer) Choice(G.Send, R.string.chat_send_now, "chat-send-now") { sendMenu = false; send(true) }
+                    Choice(G.ListOrdered, R.string.chat_queue, "chat-queue") { sendMenu = false; send(false) }
+                }
+            }
+        }
+        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).fillMaxWidth()
+            // In light, white with its edge and a soft shadow, as on the desktop.
+            .then(if (ink.dark) Modifier else Modifier.shadow(6.dp, RoundedCornerShape(26.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f)))
+            .clip(RoundedCornerShape(26.dp))
+            .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
+            .then(if (oneRow) Modifier.padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                else Modifier.padding(start = 17.dp, end = 8.dp, top = 13.dp, bottom = 8.dp))
+            .testTag("chat-composer")) {
+            if (room.files.isNotEmpty()) Box(Modifier.padding(start = if (oneRow) 13.dp else 0.dp, top = if (oneRow) 7.dp else 0.dp)) { Files(room) }
+            if (oneRow) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // The words have the row from "+" to Send: while the field has the keyboard and holds words the agent's mark
+                // folds away (Options in "+" has it), and in a pane under 340 dp it is never in the row.
+                val markAway = maxWidth < 340.dp || typing && WindowInsets.isImeVisible && field.text.isNotEmpty()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Add()
+                    Field(Modifier.weight(1f).padding(vertical = 7.dp).onFocusChanged { typing = it.isFocused })
+                    if (!markAway) chat?.option("model")?.let { model ->
+                        ChatModelChip(room, model, chat.option("effort"), mark = true) { keyboard?.hide(); startsWith = true }
                     }
-                    Menu(sendMenu, { sendMenu = false }) {
-                        if (steer) Choice(G.Send, R.string.chat_send_now, "chat-send-now") { sendMenu = false; send(true) }
-                        Choice(G.ListOrdered, R.string.chat_queue, "chat-queue") { sendMenu = false; send(false) }
-                    }
+                    Send()
+                }
+            } else {
+                Field(Modifier.fillMaxWidth())
+                Row(Modifier.padding(top = 8.dp).offset(x = (-9).dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Add()
+                    // The options give way to Send at the largest text, never the other way round.
+                    Box(Modifier.weight(1f)) { Options(room, { keyboard?.hide(); startsWith = true }) { keyboard?.hide(); sheet = true } }
+                    ChatFullness(chat, if ("context" in chat?.can.orEmpty()) { { keyboard?.hide(); room.panel = "context" } } else null)
+                    Send()
                 }
             }
         }
     }
     if (sheet) OptionsSheet(room) { sheet = false }
+    if (clearing) Confirm(t(R.string.slash_clear_title), t(R.string.slash_clear_body), t(R.string.slash_clear_go), { clearing = false }) {
+        clearing = false
+        room.clear()
+    }
     if (startsWith) ChatStartsWith(room) { startsWith = false }
 }
 
@@ -263,31 +326,38 @@ private fun Options(room: ChatRoom, startsWith: () -> Unit, open: () -> Unit) {
     if (model == null && mode == null && effort == null) return
     // Without a model to put it on, the effort stands before the mode.
     val rest = (if (model == null) effort else null)?.shown?.let { said(it) }.orEmpty()
-    val whole = mode?.shown?.let { said(it) }.orEmpty()
-    val short = mode?.shown?.let(ChatModeWord::short)?.let { t(it) }
+    // What the agent may do, in Moonship's words with its dot (0.29); else the mode as the agent says it.
+    val access = Access.of(chat)
+    val whole = access?.name() ?: mode?.shown?.let { said(it) }.orEmpty()
+    val short = if (access != null) null else mode?.shown?.let(ChatModeWord::short)?.let { t(it) }
     val measurer = rememberTextMeasurer()
     val modeStyle = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
     val restStyle = TextStyle(fontSize = 14.5.sp)
     SubcomposeLayout { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val chip = if (model == null) emptyList() else subcompose("chip") {
-            Box(Modifier.padding(start = 4.dp)) { ChatModelChip(room, model, effort, startsWith) }
+            Box(Modifier.padding(start = 4.dp)) { ChatModelChip(room, model, effort, open = startsWith) }
         }.map { it.measure(loose) }
         val chipWidth = chip.maxOfOrNull { it.width } ?: 0
         val gap = if (chip.isEmpty()) 0 else 4.dp.roundToPx()
         val left = (constraints.maxWidth - chipWidth - gap).coerceAtLeast(0)
         val pad = 18.dp.roundToPx()
         fun width(words: String, style: TextStyle) = if (words.isEmpty()) 0 else measurer.measure(words, style, softWrap = false).size.width + pad
-        val restWidth = width(rest, restStyle)
+        val dot = if (access != null) 17.dp.roundToPx() else 0
+        val restWidth = width(rest, restStyle) + dot
         val words = when {
             mode == null -> ""
             restWidth + width(whole, modeStyle) <= left -> whole
             short != null && restWidth + width(short, modeStyle) <= left -> short
+            // Where its words have no room, the dot alone says it, and opens it.
+            access != null -> ""
             else -> null
         }
-        val button = if (words == null || words.isEmpty() && rest.isEmpty()) emptyList() else subcompose("mode") {
+        val button = if (words == null || words.isEmpty() && rest.isEmpty() && access == null) emptyList() else subcompose("mode") {
             Row(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = open)
+                .then(if (access != null && words.isEmpty()) Modifier.semantics { contentDescription = whole } else Modifier)
                 .testTag("chat-options"), verticalAlignment = Alignment.CenterVertically) {
+                if (access != null) AccessDot(access.current, Modifier.padding(start = 9.dp, end = if (words.isEmpty()) 9.dp else 0.dp))
                 if (rest.isNotEmpty()) Text(rest, Modifier.padding(horizontal = 9.dp), color = ink.quiet, style = restStyle, maxLines = 1,
                     softWrap = false)
                 // Its short word is heard as its whole words.
@@ -310,7 +380,13 @@ private fun OptionsSheet(room: ChatRoom, close: () -> Unit) {
     val chat = room.state ?: return
     Sheet(t(R.string.chat_options), close) {
         Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
+            val access = Access.of(chat)
             for (option in chat.options) {
+                // The modes of what the agent may do, in Moonship's words with Plan First beside them.
+                if (option.id == "mode" && access != null) {
+                    AccessSection(room, access, close)
+                    continue
+                }
                 Text(said(option.name), Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp), color = ink.muted, fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold)
                 for (choice in option.choices) {
@@ -356,37 +432,12 @@ private fun Files(room: ChatRoom) {
     }
 }
 
-/** Waiting messages, in their order; and why they don't go by themselves. */
-@Composable
-private fun Queue(room: ChatRoom) {
-    val chat = room.state ?: return
-    val waiting = chat.queue.mapNotNull { room.items.firstOrNull { item -> item.id == it } }
-    if (waiting.isEmpty() && chat.held == null) return
-    Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .background(ink.text.copy(alpha = .06f)).padding(vertical = 4.dp).testTag("chat-queue-list")) {
-        chat.held?.let { held ->
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(held, Modifier.weight(1f), color = ink.warning, fontSize = 14.sp)
-                TextButton({ room.go() }, Modifier.testTag("chat-go")) { Text(t(R.string.chat_send_waiting), color = ink.text) }
-            }
-        }
-        for (item in waiting) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) {
-            room.editing = item.id
-            room.write(item.text)
-        }.padding(start = 14.dp, end = 4.dp).testTag("waiting-${item.id}"), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(G.Clock3, tint = ink.quiet, size = 15.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(item.text, Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Tool(G.X, t(R.string.chat_drop), color = ink.quiet) { room.drop(item.id) }
-        }
-    }
-}
-
 /** "@" finds a file of the workspace; "/" the agent's commands. */
 @Composable
-private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue, replace: (TextFieldValue) -> Unit) {
+private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue, run: (Slash, String) -> Unit, replace: (TextFieldValue) -> Unit) {
     val before = field.text.substring(0, field.selection.min.coerceIn(0, field.text.length))
     val at = before.lastIndexOf('@').takeIf { it >= 0 && (it == 0 || before[it - 1].isWhitespace()) && before.substring(it + 1).none(Char::isWhitespace) }
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val slash = field.text.startsWith("/") && field.text.none(Char::isWhitespace)
     LaunchedEffect(at != null) { if (at != null) room.readPaths(session) }
     LaunchedEffect(slash, room.ready) { if (slash) room.readCommands() }
@@ -397,14 +448,17 @@ private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue,
                 .sortedBy { val name = it.substringAfterLast('/').lowercase(); if (name.startsWith(word)) 0 else 1 }
                 .take(6).map { it to it.substringBeforeLast('/', "") }.toList()
         }
-        slash -> room.commands.orEmpty().filter { it.optString("name").startsWith(field.text) }.take(6)
-            .map { it.optString("name") to it.optString("about") }
+        slash -> Slash.offered(room.commands.orEmpty(), room.hello?.agent.orEmpty(), room.state, field.text) { resources.getString(it) }
+            .take(8).map { it.first to it.second }
         else -> emptyList()
     }
     if (rows.isEmpty()) return
     Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(16.dp)).padding(vertical = 4.dp).testTag("chat-suggestions")) {
-        for ((value, about) in rows) Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).clickable(role = Role.Button) {
+        for ((value, about) in rows) Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) {
+            // Moonship's own that takes nothing runs at once; the rest go into the field to go on.
+            val own = if (at == null) Slash.ALL.firstOrNull { it.name == value } else null
+            if (own != null && own.hint == null) return@clickable run(own, "")
             val text = if (at != null) field.text.substring(0, at) + "@" + value + " " + field.text.substring(field.selection.min)
                 else "$value "
             val cursor = if (at != null) at + value.length + 2 else text.length

@@ -515,6 +515,16 @@ impl Viewer {
         }
     }
 
+    /// Words for the chat on its way, in its field as if pasted there:
+    /// the person reads them and sends them.
+    pub(in super::super) fn hold_pasted(&mut self, view: View, text: String) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.bytes += text.len();
+            job.held.push(Input::Paste(text));
+            view.request_frame();
+        }
+    }
+
     pub(in super::super) fn waiting_for_prompt(&self) -> bool {
         self.project_actions.opening.as_ref().is_some_and(|job| job.blank_until.is_some())
     }
@@ -605,6 +615,7 @@ impl Viewer {
                         bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
+                    self.fall_opened(id);
                     self.leave_document();
                     // With no previous terminal the sidebar already displays
                     // the first row, but the Core still needs an explicit focus.
@@ -646,12 +657,15 @@ impl Viewer {
             }
             // A chat takes what was typed for it as it takes what is typed
             // now, in its field: the program in its Terminal reads none of
-            // it, and Return there sends what was written.
+            // it, and Return there sends what was written. Words handed to a
+            // new agent go there too, as a paste: a long text a file of its
+            // own where the chat can attach one (0.29, as `hand` gives them
+            // to a chat that is open).
             // One started here waits until its program said it is a chat;
             // one shown as its Terminal gets it as a Terminal does.
             let form = self.bar.as_ref().and_then(|bar| self.talks.shows(&self.connection, bar, target));
             let shows = form == Some(true);
-            if job.words.is_none() && (shows || job.chat && form.is_none()) {
+            if shows || job.chat && form.is_none() {
                 // Its view is made at the end of the turn it shows in.
                 if !shows || !self.talks.made(&self.connection, target) {
                     self.project_actions.opening = Some(job);
@@ -668,6 +682,14 @@ impl Viewer {
                     };
                     self.chat_input(view, &event);
                 }
+                let files = job.words.as_ref().and_then(|words| words.files.clone());
+                if let Some(origin) = job.words.and_then(|words| words.notes) {
+                    self.words_given(&origin);
+                }
+                // In its field: the notes on files went with it.
+                if let Some(place) = files {
+                    self.file_notes_sent(view, place);
+                }
                 view.request_frame();
                 return;
             }
@@ -675,15 +697,29 @@ impl Viewer {
                 self.project_actions.opening = Some(job);
                 return;
             }
+            let files = job.words.as_ref().and_then(|words| words.files.clone());
             let notes = job.words.and_then(|words| words.notes);
             if job.held.iter().any(Input::multiline_paste) {
-                self.paste_batch(view, self.focused, job.held, None);
+                let sent = self.paste_batch(view, self.focused, job.held, None);
                 if let Some(origin) = notes {
                     self.words_given(&origin);
+                }
+                // The notes on files go once the paste is in: now, or when
+                // the person lets the paste asked about go in.
+                if let Some(place) = files {
+                    if sent {
+                        self.file_notes_sent(view, place);
+                    } else if let Some(super::super::confirm::Asked { matter: super::super::confirm::Matter::Paste { notes, .. }, .. }) = &mut self.confirmation {
+                        *notes = Some(place);
+                    }
                 }
             } else {
                 for input in job.held {
                     self.panes[self.focused].queue(input);
+                }
+                // Typed into its Terminal: the notes on files went with it.
+                if let Some(place) = files {
+                    self.file_notes_sent(view, place);
                 }
             }
             view.request_frame();

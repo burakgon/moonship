@@ -20,8 +20,26 @@ import androidx.window.layout.FoldingFeature
 /** Whether a wide screen has room for the panel beside the card. */
 internal val LocalPanelRoom = androidx.compose.runtime.compositionLocalOf { false }
 
-/** Width from which the list stays at the left of the workspace. */
-internal val WIDE = 840.dp
+/** Width from which the list stays at the left of the workspace: width decides, not the device (a folding phone held
+ * wide, a tablet); one column below, and one where the window is too low for a list (a phone on its side). */
+internal val WIDE = 700.dp
+
+/** A window lower than this gives its height to the work: one line at the top, a thinner key bar, a composer of one
+ * row (a folding phone's cover, a phone on its side). The keyboard does not change it. */
+@Composable
+internal fun shortWindow(): Boolean = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 720
+
+/** The keyboard up in a window that leaves under 300 dp above it (a phone on its side): the conversation and the field have
+ * what little room there is, and what stands over the field (the strip, the plan's line, the waiting messages) waits under
+ * the keyboard until it goes down. An approval or a question stays. */
+@Composable
+internal fun crowdedWhileWriting(): Boolean {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val ime = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density)
+    if (ime <= 0) return false
+    val height = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
+    return with(density) { (height - ime).toDp() } < 300.dp
+}
 
 /** The phone's list, or a wide screen: the list at the left, the tabs and
  * terminal in one card, and Changes | Files at the right, which can be put
@@ -30,7 +48,7 @@ internal val WIDE = 840.dp
 internal fun Window(fleet: Fleet, host: Computer?) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // A phone held sideways stays a phone: too low for the list beside a terminal.
-        if (maxWidth < WIDE || maxHeight < 480.dp || fleet.saved.isEmpty()) {
+        if (maxWidth < WIDE || maxHeight < 500.dp || fleet.saved.isEmpty()) {
             key(host) { if (host == null) Home(fleet) else Workspace(fleet, host) }
             return@BoxWithConstraints
         }

@@ -13,10 +13,25 @@ struct MainArea: View {
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var size
 
+    /// A measuring session's other way: the line in the navigation bar.
+
+    /// Changes: the panel beside the card on a wide screen, else a sheet.
+    private func openChanges() {
+        guard let terminal = host.selectedTerminal else { return }
+        if wide {
+            host.inspectorTool = .changes
+            panel.wrappedValue = true
+        } else {
+            fleet.panel = .changes(host.id, terminal.id)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !desktop && !immersive && host.selectedTerminal != nil {
-                TabStrip(host: host)
+                // A short screen has no heading over the tabs: the line of
+                // tabs is the top, the work right under it.
+                TabStrip(host: host, short: fleet.short, ends: fleet.barHidden)
             }
             if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls {
                 ConnectionBar(host: host)
@@ -66,38 +81,50 @@ struct MainArea: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(.primary)
         .background {
-            if size == .compact { BackTitle(waiting: fleet.waiting(besides: host)).frame(width: 0, height: 0) }
+            if size == .compact {
+                BackTitle(waiting: fleet.waiting(besides: host), barHidden: fleet.barHidden).frame(width: 0, height: 0)
+            }
         }
 
-        .toolbar(immersive ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(immersive || fleet.barHidden ? .hidden : .automatic, for: .navigationBar)
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .toolbar {
             if let terminal = host.selectedTerminal {
-                ToolbarItem(placement: .principal) { WorkspaceHeading(host: host, terminal: terminal) }
-                ToolbarItem(placement: .topBarTrailing) {
-                    ChangesPill(host: host, terminal: terminal) {
-                        if wide {
-                            host.inspectorTool = .changes
-                            panel.wrappedValue = true
-                        } else {
-                            fleet.panel = .changes(host.id, terminal.id)
-                        }
+                if fleet.short {
+                    // The place is said in the list and in the menu; Changes
+                    // is a button with the count of changed files.
+                    ToolbarItem(placement: fleet.barHidden ? .bottomBar : .topBarTrailing) {
+                        ChangesButton(host: host, terminal: terminal, open: openChanges)
                     }
+                } else {
+                    ToolbarItem(placement: .principal) { WorkspaceHeading(host: host, terminal: terminal) }
+                    ToolbarItem(placement: .topBarTrailing) { ChangesPill(host: host, terminal: terminal, open: openChanges) }
                 }
                 if wide && host.profile.mode == .moonship {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: fleet.barHidden ? .bottomBar : .topBarTrailing) {
                         Button(panel.wrappedValue ? "Hide panel" : "Show panel", systemImage: "sidebar.right") {
                             panel.wrappedValue.toggle()
                         }
                         .accessibilityIdentifier("toggle-panel")
                     }
                 }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) { FormButton(host: host, terminal: terminal) }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu("Workspace", systemImage: "ellipsis") { TerminalMenu(host: host, id: terminal.id) }
-                        .tint(.primary).accessibilityIdentifier("workspace-menu")
+                if !fleet.barHidden {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    ToolbarItem(placement: .topBarTrailing) { WorkspaceMenu(host: host, terminal: terminal) }
+                }
+                // Where the bars' buttons stand in a column at the side, as on
+                // a Duo's cover, the ones a thumb uses most stand at its foot.
+                if fleet.sideBar {
+                    if fleet.waiting(besides: host) > 0 {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button("Next waiting agent", systemImage: "forward") { fleet.nextWaitingAgent() }
+                                .tint(.primary).accessibilityIdentifier("next-waiting")
+                        }
+                    }
+                    ToolbarItem(placement: .bottomBar) { FormButton(host: host, terminal: terminal) }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) { FormButton(host: host, terminal: terminal) }
                 }
             }
         }
@@ -141,14 +168,20 @@ struct WorkspaceHeading: View {
     let host: Computer
     let terminal: Terminal
 
-    var body: some View {
+    /// The workspace's name, and its branch or folder.
+    static func place(_ host: Computer, _ terminal: Terminal) -> (name: String, under: String) {
         let row = host.projects.row(for: terminal.id)
         let entry = row.flatMap { row in host.entries.first { $0.id == row.id } }
         let name = entry?.name ?? terminal.facts.displayName
         let under = row.map { $0.branch.isEmpty ? host.abbreviate($0.folder) : $0.branch } ?? host.profile.name
+        return (name, ReviewSource.visible(under))
+    }
+
+    var body: some View {
+        let (name, under) = Self.place(host, terminal)
         VStack(spacing: 0) {
             Text(verbatim: name).font(.callout.weight(.semibold)).lineLimit(1)
-            Text(verbatim: ReviewSource.visible(under)).font(.caption).foregroundStyle(Ink.secondary).lineLimit(1)
+            Text(verbatim: under).font(.caption).foregroundStyle(Ink.secondary).lineLimit(1)
                 .truncationMode(.middle)
         }
         .frame(maxWidth: 220)
@@ -167,25 +200,11 @@ struct ChangesPill: View {
     var body: some View {
         let item = host.projects.row(for: terminal.id)?.workspace
         let ship = item.flatMap { host.projects.ships[$0.id.key] }
-        if let ship, ship.files > 0 || ship.ahead > 0 || ship.pr != nil || ship.next != .none {
+        if let ship, ship.shown {
             Button {
                 open()
             } label: {
-                HStack(spacing: 5) {
-                    if ship.files > 0 && ship.linesComplete {
-                        if ship.added > 0 || ship.removed == 0 {
-                            Text(verbatim: "+\(ship.added)").foregroundStyle(Ink.added)
-                        }
-                        if ship.removed > 0 { Text(verbatim: "−\(ship.removed)").foregroundStyle(Ink.removed) }
-                    } else if ship.files > 0 {
-                        Text("\(ship.files) files")
-                    } else if let pr = ship.pr {
-                        Text(verbatim: "#\(pr.number)").foregroundStyle(.primary)
-                    } else {
-                        Image(systemName: "arrow.triangle.branch").foregroundStyle(.primary)
-                    }
-                }
-                .font(.subheadline.weight(.semibold)).monospacedDigit().padding(.horizontal, 4)
+                ChangesCount(ship: ship).font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
             }
             .accessibilityLabel("Changes")
             .accessibilityValue(Text(verbatim: "+\(ship.added) −\(ship.removed)"))
@@ -195,6 +214,85 @@ struct ChangesPill: View {
                 .tint(.primary).accessibilityIdentifier("changes-pill")
         }
     }
+}
+
+/// The workspace's menu, headed by where the work is: the workspace and its
+/// branch.
+struct WorkspaceMenu: View {
+    let host: Computer
+    let terminal: Terminal
+    @State private var work = WorkspaceWork()
+
+    var body: some View {
+        Menu {
+            WorkMenuItems(host: host, terminal: terminal, work: work)
+            Section {
+                TerminalMenu(host: host, id: terminal.id)
+            } header: {
+                let place = WorkspaceHeading.place(host, terminal)
+                Text(verbatim: place.name + " · " + place.under)
+            }
+        } label: {
+            Label("Workspace", systemImage: "ellipsis")
+        }
+        .tint(.primary).accessibilityIdentifier("workspace-menu")
+        // A project's actions, read as its workspace comes in front and
+        // again once the computer is reached anew.
+        .task(id: WorkReading(folder: terminal.workspaceFolder, online: host.canInteract)) {
+            await work.read(host, folder: terminal.workspaceFolder)
+        }
+        .modifier(ActionQuestion(host: host, folder: terminal.workspaceFolder, work: work))
+    }
+}
+
+private struct WorkReading: Equatable {
+    let folder: String
+    let online: Bool
+}
+
+/// Changes on a short screen: a button of the bar, with the count of
+/// changed files.
+struct ChangesButton: View {
+    let host: Computer
+    let terminal: Terminal
+    let open: () -> Void
+
+    var body: some View {
+        let ship = host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.ships[$0.id.key] }
+        Button("Changes", systemImage: "arrow.triangle.branch", action: open)
+            .badge(ship?.files ?? 0)
+            .tint(.primary)
+            .accessibilityValue(ship.map { Text(verbatim: "+\($0.added) −\($0.removed)") } ?? Text(verbatim: ""))
+            .accessibilityIdentifier("changes-pill")
+    }
+}
+
+/// "+42 −7", "3 files", "#12": what the workspace has to show in Changes.
+struct ChangesCount: View {
+    let ship: ShipStatus
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if ship.files > 0 && ship.linesComplete {
+                if ship.added > 0 || ship.removed == 0 {
+                    Text(verbatim: "+\(ship.added)").foregroundStyle(Ink.added)
+                }
+                if ship.removed > 0 { Text(verbatim: "−\(ship.removed)").foregroundStyle(Ink.removed) }
+            } else if ship.files > 0 {
+                Text("\(ship.files) files")
+            } else if let pr = ship.pr {
+                Text(verbatim: "#\(pr.number)").foregroundStyle(.primary)
+            } else {
+                Image(systemName: "arrow.triangle.branch").foregroundStyle(.primary)
+            }
+        }
+        .monospacedDigit()
+    }
+}
+
+extension ShipStatus {
+    /// Something to show: changed files, commits ahead, a pull request, a next step.
+    var shown: Bool { files > 0 || ahead > 0 || pr != nil || next != .none }
 }
 
 /// Keep a stable height through a short interruption. When the computer

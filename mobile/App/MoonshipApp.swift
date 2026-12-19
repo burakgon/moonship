@@ -279,12 +279,21 @@ private struct WorkspaceSheet: View {
                 }
             }
         }
-        .presentationBackground(fleet.panel?.isCard == true ? Ink.card : theme.sheet)
+        .modifier(Fit(fits: style == .sheet && fleet.panel?.fits == true))
+        .sheetGround(fleet.panel?.isCard == true && theme.background != 0 ? Ink.card : theme.raisedSheet)
         .tint(Color.primary)
         .preferredColorScheme(theme.isDark ? .dark : .light)
         .presentationDragIndicator(style == .sheet ? .visible : .hidden)
         .privacySensitive()
         .overlay { if phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
+    }
+}
+
+/// A list or page that is often short: as tall as it is.
+private struct Fit: ViewModifier {
+    let fits: Bool
+    func body(content: Content) -> some View {
+        if fits { content.fittedSheet() } else { content }
     }
 }
 
@@ -348,6 +357,12 @@ struct PanelContent: View {
             if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
         case .changes(let h, let id):
             if let c = host(h), let t = c.terminals[id] { ChangesView(host: c, terminal: t) } else { unavailable }
+        case .pull(let h, let id):
+            if let c = host(h), let t = c.terminals[id] {
+                PullRequestPage(host: c, terminal: t)
+            } else {
+                unavailable
+            }
         case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }
         case .browser(let h):
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }

@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- How much of the work a chat shows (0.29) -->
+    <string name="shows_title">Chats show</string>
+    <string name="shows_everything">Everything</string>
+    <string name="shows_hide">Hide What Worked</string>
+    <string name="shows_messages">Only Messages</string>
+    <plurals name="chat_steps">
+        <item quantity="one">%d step</item>
+        <item quantity="other">%d steps</item>
+    </plurals>
+
+    <!-- What goes on by itself, and the plan -->
+    <plurals name="strip_agents">
+        <item quantity="one">%d agent</item>
+        <item quantity="other">%d agents</item>
+    </plurals>
+    <plurals name="strip_shells">
+        <item quantity="one">%d shell</item>
+        <item quantity="other">%d shells</item>
+    </plurals>
+    <string name="strip_asks">Asks you</string>
+    <string name="strip_all_done">All done</string>
+    <string name="strip_title">Running by itself</string>
+    <string name="strip_stop_all">Stop All</string>
+    <string name="step_stop">Stop</string>
+    <string name="todos_title">To-dos · %1$d of %2$d done</string>
+    <string name="compacted">Conversation compacted</string>
+    <string name="compacted_from">Conversation compacted · %1$s → %2$s tokens</string>
+    <string name="compacting">Compacting the conversation</string>
+
+    <!-- Messages that wait -->
+    <plurals name="queue_waiting">
+        <item quantity="one">%d waiting</item>
+        <item quantity="other">%d waiting</item>
+    </plurals>
+    <plurals name="queue_more">
+        <item quantity="one">%d more waits · Show All</item>
+        <item quantity="other">%d more wait · Show All</item>
+    </plurals>
+    <plurals name="queue_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="queue_clear_body">
+        <item quantity="one">The message that waits is taken away. It does not go to the agent.</item>
+        <item quantity="other">The %d messages that wait are taken away. None of them goes to the agent.</item>
+    </plurals>
+    <string name="queue_paused">paused</string>
+    <string name="queue_fewer">Show Fewer</string>
+    <string name="queue_send_all">Send All Now</string>
+    <string name="queue_clear_all">Clear All</string>
+    <string name="queue_clear_title">Clear all that waits?</string>
+    <string name="queue_resume">Resume</string>
+    <string name="queue_changing">Changing it in the field</string>
+    <string name="queue_more_actions">More for this message</string>
+    <string name="queue_change">Change</string>
+    <string name="queue_up">Move Up</string>
+    <string name="queue_down">Move Down</string>
+    <string name="queue_remove">Remove</string>
+
+    <!-- What the agent may do -->
+    <string name="access_title">What it may do</string>
+    <string name="access_ask">Ask First</string>
+    <string name="access_edits">Accept Edits</string>
+    <string name="access_auto">Auto</string>
+    <string name="access_full">Full Access</string>
+    <string name="access_ask_line">Asks before it changes a file or runs a command.</string>
+    <string name="access_edits_line">Changes files without asking; asks before it runs a command.</string>
+    <string name="access_auto_line">Decides alone what is safe to do, and asks about the rest.</string>
+    <string name="access_full_line">Changes files and runs commands without asking.</string>
+    <string name="access_plan">Plan First</string>
+    <string name="access_plan_line">It plans and changes nothing until you agree.</string>
+    <string name="access_full_title">Give Full Access?</string>
+    <string name="access_full_body">%1$s then changes files and runs every command without asking you first, until you choose otherwise.</string>
+    <string name="access_full_give">Give Full Access</string>
+
+    <!-- Commands after "/" -->
+    <string name="slash_clear">Start this conversation anew</string>
+    <string name="slash_clear_title">Start this conversation anew?</string>
+    <string name="slash_clear_body">The agent forgets what was said here and begins again. What it changed in the files stays.</string>
+    <string name="slash_clear_go">Start Anew</string>
+    <string name="slash_compact">Sum the conversation up to free its room</string>
+    <string name="slash_plan">Plan first, or stop planning first</string>
+    <string name="slash_plan_hint">what to plan</string>
+    <string name="slash_model">Choose the model and its effort</string>
+    <string name="slash_fork">Go on from here in a new tab; this one stays as it is</string>
+    <string name="slash_side">Ask on the side, without adding to this conversation</string>
+    <string name="slash_side_hint">question</string>
+    <string name="slash_status">Version, account, model, folder and what is left</string>
+    <string name="slash_context">What fills the conversation\'s room, by kind</string>
+    <string name="slash_mcp">MCP servers and their tools</string>
+    <string name="slash_todos">The to-do list of this conversation</string>
+    <string name="slash_diff">The changes in this workspace</string>
+
+    <!-- Taking a turn back -->
+    <string name="rewind_edit">Edit from Here</string>
+    <string name="rewind_title">Edit from Here?</string>
+    <string name="rewind_the_message">The message</string>
+    <string name="rewind_line">%1$s returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back.</string>
+    <string name="rewind_files_line">Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are.</string>
+    <string name="rewind_no_checkpoint">The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository.</string>
+    <string name="rewind_keep">Keep the Files</string>
+    <string name="rewind_files">Take the Files Back Too</string>
+    <string name="takeback_more">Go on from here</string>
+    <string name="fork_here">Fork from Here</string>
+    <string name="fork_conversation">Fork Conversation</string>
+    <string name="continue_with">Continue with Another Agent…</string>
+    <string name="continue_title">Continue with…</string>
+    <string name="continue_none">No agent here has a chat.</string>
+    <string name="takeback_older">This chat\'s computer runs an older Moonship: update it first.</string>
+    <string name="takeback_after_answer">Available after the first answer.</string>
+    <string name="takeback_no_side_of_side">A side question cannot have a side question of its own.</string>
+
+    <!-- The line of a plan that ran out -->
+    <string name="going_used_named">%1$s\'s plan is used up until %2$s.</string>
+    <string name="going_used">Its plan is used up until %1$s.</string>
+    <string name="going_used_named_alone">%1$s\'s plan is used up.</string>
+    <string name="going_used_alone">Its plan is used up.</string>
+    <string name="going_used_short">Used up.</string>
+    <string name="going_used_until_short">Used up until %1$s.</string>
+    <string name="going_anew_named">%1$s\'s plan started anew at %2$s.</string>
+    <string name="going_anew">Its plan started anew at %1$s.</string>
+    <string name="going_anew_short">Started anew at %1$s.</string>
+    <string name="going_goes_on">Goes on at %1$s unless you write first.</string>
+    <string name="going_goes_on_short">Goes on at %1$s.</string>
+    <string name="going_at">Go On at %1$s</string>
+    <string name="going_now">Go On Now</string>
+    <string name="going_dont">Don\'t Go On</string>
+    <string name="going_continue_with">Continue with %1$s</string>
+    <string name="going_continue_any">Continue With…</string>
+    <string name="going_go_on_words">Go on with this work.</string>
+    <string name="picker_until">until %1$s</string>
+    <string name="picker_instead">%1$s starts instead</string>
+    <string name="picker_until_instead">until %1$s → %2$s</string>
+
+    <!-- The agent's panels -->
+    <string name="panel_status">%1$s Status</string>
+    <string name="panel_status_menu">Status</string>
+    <string name="panel_context">Context</string>
+    <string name="panel_mcp">MCP Servers</string>
+    <string name="panel_todos">To-dos</string>
+    <string name="panel_not_told">The agent has not answered yet. Open it again in a moment.</string>
+    <string name="panel_version">Version %1$s</string>
+    <string name="panel_account">Account</string>
+    <string name="panel_on_branch">on %1$s</string>
+    <string name="panel_conversation">Conversation</string>
+    <string name="panel_now">Now</string>
+    <string name="panel_model">Model</string>
+    <string name="panel_mode">Mode</string>
+    <string name="panel_thinking">Thinking</string>
+    <string name="panel_on">On</string>
+    <string name="panel_off">Off</string>
+    <string name="panel_context_value">%1$s of %2$s used · %3$s left</string>
+    <string name="panel_used">Used</string>
+    <string name="panel_in">%1$s in</string>
+    <string name="panel_out">%1$s out</string>
+    <string name="panel_plan_left">Plan left</string>
+    <string name="panel_context_none">%1$s has not said how much this conversation holds yet: send a message first.</string>
+    <string name="panel_context_used">%1$s of %2$s used · %3$d%%</string>
+    <string name="panel_compacts_at">Compacts by itself at %1$s</string>
+    <string name="panel_later">Loaded when it is used</string>
+    <string name="panel_free">Free</string>
+    <string name="panel_memory_files">Memory files in it</string>
+    <string name="panel_compact_line">Compact sums the conversation up, to free its room for what comes.</string>
+    <string name="panel_compact">Compact</string>
+    <string name="panel_todos_none">No to-dos in this conversation yet: they show here once the agent makes a list of what it does.</string>
+    <string name="panel_mcp_none">No MCP servers are set up for this conversation.</string>
+    <string name="panel_mcp_how">Add one with claude mcp add in a Terminal, or in the project\'s .mcp.json, then press Refresh.</string>
+    <string name="panel_mcp_how_codex">Add one under [mcp_servers] in Codex\'s config.toml, then press Refresh.</string>
+    <string name="panel_refresh">Refresh</string>
+    <string name="panel_mcp_connected">%1$d of %2$d connected</string>
+    <plurals name="mcp_tools">
+        <item quantity="one">%d tool</item>
+        <item quantity="other">%d tools</item>
+    </plurals>
+    <string name="mcp_on">Connected</string>
+    <string name="mcp_signin">Needs you to sign in</string>
+    <string name="mcp_starting">Starting</string>
+    <string name="mcp_off">Turned off</string>
+    <string name="mcp_ready">Starts when it is used</string>
+    <string name="mcp_failed">Failed</string>
+    <string name="mcp_turn_on">Turn On</string>
+    <string name="mcp_turn_off">Turn Off</string>
+    <string name="mcp_reconnect">Reconnect</string>
+    <string name="mcp_read_again">Read Again</string>
+    <string name="mcp_where_user">Yours</string>
+    <string name="mcp_where_project">This project</string>
+    <string name="mcp_where_local">Yours, in this project</string>
+    <string name="mcp_where_managed">Your organization</string>
+    <string name="mcp_where_dynamic">Given at start</string>
+</resources>

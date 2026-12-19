@@ -150,6 +150,8 @@ unsafe extern "C" {
     fn getpgrp() -> Pid;
     fn getpid() -> Pid;
     fn getsid(pid: Pid) -> Pid;
+    #[link_name = "getpgid"]
+    fn group_id(pid: Pid) -> Pid;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
@@ -160,6 +162,7 @@ unsafe extern "C" {
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
+    fn statvfs(path: *const c_char, buf: *mut u64) -> c_int;
 
 }
 
@@ -175,6 +178,20 @@ pub struct Process {
     pub started: u64,
     /// Its controlling terminal's device, if it has one.
     pub tty: Option<u64>,
+    /// Its own process group.
+    pub group: Pid,
+}
+
+/// The process group in front of the terminal of `program`, a Terminal's
+/// own program, as `tcgetpgrp` on its pty tells it: the kernel's own
+/// record of that terminal, read now. None where it has no terminal.
+pub fn front_group(program: Pid) -> Option<Pid> {
+    process(program).filter(|program| program.tty.is_some() && program.foreground > 0).map(|program| program.foreground)
+}
+
+/// Whether process `pid` is in group `group`.
+pub fn in_group(pid: Pid, group: Pid) -> bool {
+    process(pid).is_some_and(|process| process.group > 0 && process.group == group)
 }
 
 /// The session process `pid` is in: the pid of the one that began it.
@@ -182,6 +199,13 @@ pub fn session(pid: Pid) -> Option<Pid> {
     // SAFETY: getsid takes no pointer.
     let sid = unsafe { getsid(pid) };
     (sid > 0).then_some(sid)
+}
+
+/// The process group process `pid` is in.
+pub fn group_of(pid: Pid) -> Option<Pid> {
+    // SAFETY: getpgid takes no pointer.
+    let group = unsafe { group_id(pid) };
+    (pid > 0 && group > 0).then_some(group)
 }
 
 /// Fills `bytes` from the kernel's random source, at most 256 of them.
@@ -328,6 +352,22 @@ fn variable_in(environment: &[u8], name: &str) -> Option<Vec<u8>> {
 }
 
 /// The user this process runs as.
+/// The bytes this user may still write on the disk that holds `path`.
+pub fn free_bytes(path: &Path) -> io::Result<u64> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    // Larger than `struct statvfs` on either system (64 bytes on macOS, 112
+    // on Linux), and as aligned.
+    let mut buf = [0u64; 32];
+    // SAFETY: the path is NUL-terminated; statvfs writes one struct into
+    // the buffer, which holds it.
+    check(unsafe { statvfs(path.as_ptr(), buf.as_mut_ptr()) })?;
+    // `f_frsize`, then `f_bavail`: after three blocks counts of 32 bits on
+    // macOS, of 64 on Linux.
+    let size = buf.get(1).copied().unwrap_or(0);
+    let free = if cfg!(target_os = "macos") { buf.get(3).map_or(0, |pair| u64::from(pair.to_ne_bytes().first_chunk::<4>().map_or(0, |b| u32::from_ne_bytes(*b)))) } else { buf.get(4).copied().unwrap_or(0) };
+    Ok(size.saturating_mul(free))
+}
+
 pub fn uid() -> u32 {
     // SAFETY: getuid cannot fail.
     unsafe { getuid() }
@@ -384,6 +424,16 @@ pub fn writable(path: &Path) -> bool {
     let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
     // SAFETY: name is NUL-terminated and lives through the call.
     unsafe { access(name.as_ptr(), 2) == 0 }
+}
+
+/// File `path` opened to read where it is a regular file: a pipe, a socket
+/// or a device in its place is never waited on, and is an error.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let file = File::options().read(true).custom_flags(O_NONBLOCK | O_NOCTTY).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    Ok(file)
 }
 
 /// A short configuration file on a lookup path. A FIFO in its place
@@ -468,6 +518,40 @@ pub fn set_cloexec(fd: RawFd, on: bool) -> io::Result<()> {
     let flags = check(unsafe { fcntl(fd, F_GETFD) })?;
     let flags = if on { flags | FD_CLOEXEC } else { flags & !FD_CLOEXEC };
     check(unsafe { fcntl(fd, F_SETFD, flags) }).map(drop)
+}
+
+/// `struct pollfd`, the same on macOS and Linux.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PollFd {
+    pub fd: c_int,
+    pub events: i16,
+    pub revents: i16,
+}
+
+pub const POLLIN: i16 = 0x1;
+pub const POLLOUT: i16 = 0x4;
+
+/// Waits until one of `fds` can be read or written, or its other end is
+/// closed, for at most `timeout`; an interrupted wait finds none.
+pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
+    #[cfg(target_os = "macos")]
+    type Count = c_uint;
+    #[cfg(target_os = "linux")]
+    type Count = c_ulong;
+    unsafe extern "C" {
+        #[link_name = "poll"]
+        fn poll_fds(fds: *mut PollFd, count: Count, timeout: c_int) -> c_int;
+    }
+    // Rounded up, so that a wait never ends just before its time.
+    let ms = timeout.as_nanos().div_ceil(1_000_000).min(c_int::MAX as u128) as c_int;
+    let count = Count::try_from(fds.len()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: the kernel writes at most `count` entries, all within `fds`.
+    match check(unsafe { poll_fds(fds.as_mut_ptr(), count, ms) }) {
+        Ok(n) => Ok(n as usize),
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn set_nonblocking(fd: RawFd) -> io::Result<()> {
@@ -834,6 +918,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_process_s_parent_is_told_as_ps_tells_it_for_root_s_processes_too() {
+        let own = std::process::id() as Pid;
+        assert_eq!(parent(own), process(own).map(|process| process.parent));
+        let listed = std::process::Command::new("ps").args(["-axo", "pid=,ppid=,user="]).output().unwrap().stdout;
+        let rows: Vec<(Pid, Pid, String)> = String::from_utf8_lossy(&listed)
+            .lines()
+            .filter_map(|row| {
+                let mut words = row.split_whitespace();
+                Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?, words.next()?.to_owned()))
+            })
+            .collect();
+        // Root's first, where this computer shows them: a Mac always does.
+        let mut asked: Vec<_> = rows.iter().filter(|(pid, _, user)| user == "root" && *pid > 1).take(20).collect();
+        assert!(cfg!(not(target_os = "macos")) || !asked.is_empty());
+        asked.extend(rows.iter().filter(|(pid, _, user)| user != "root" && *pid > 1).take(20));
+        // A process may end between the two looks: most are still there.
+        let same = asked.iter().filter(|(pid, ppid, _)| parent(*pid) == Some(*ppid)).count();
+        assert!(asked.is_empty() || same * 2 > asked.len(), "{same} of {}", asked.len());
+    }
+
+    #[test]
     fn a_process_tells_the_files_it_holds_open_and_no_more_once_it_closed_them() {
         let path = std::env::temp_dir().join(format!("ms-open-{}", std::process::id()));
         let file = std::fs::File::create(&path).unwrap();
@@ -849,6 +954,16 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(!open_files(own).contains(&path));
         assert!(open_files(Pid::MAX).is_empty());
+    }
+
+    #[test]
+    fn the_free_bytes_of_a_disk_are_as_df_tells_them() {
+        let dir = std::env::temp_dir();
+        let told = std::process::Command::new("df").arg("-Pk").arg(&dir).output().unwrap();
+        let told = String::from_utf8(told.stdout).unwrap();
+        let kib: u64 = told.lines().nth(1).and_then(|line| line.split_whitespace().nth(3)).and_then(|n| n.parse().ok()).unwrap();
+        let free = free_bytes(&dir).unwrap();
+        assert!(free.abs_diff(kib * 1024) < 256 << 20, "{free} {kib} KiB");
     }
 
     #[test]

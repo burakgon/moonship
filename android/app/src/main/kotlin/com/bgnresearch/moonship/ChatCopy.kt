@@ -54,30 +54,32 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
 }
 
 /** How full a conversation is, in numbers: `84K` and `1M`, and the part in a hundred. */
-internal fun fullness(used: Long, of: Long, locale: Locale): Triple<String, String, Int> {
-    fun short(count: Long) = when {
-        count >= 999_500 -> {
-            val tenths = (count / 100_000.0).roundToLong()
-            if (tenths % 10 == 0L) "${tenths / 10}M" else String.format(locale, "%.1fM", tenths / 10.0)
-        }
-        count >= 1_000 -> "${(count / 1_000.0).roundToLong()}K"
-        else -> "$count"
+internal fun fullness(used: Long, of: Long, locale: Locale): Triple<String, String, Int> =
+    Triple(shortCount(used, locale), shortCount(of, locale), (used * 100.0 / of).roundToInt())
+
+/** A count of tokens in a few letters: `412K`, `1.2M`. */
+internal fun shortCount(count: Long, locale: Locale): String = when {
+    count >= 999_500 -> {
+        val tenths = (count / 100_000.0).roundToLong()
+        if (tenths % 10 == 0L) "${tenths / 10}M" else String.format(locale, "%.1fM", tenths / 10.0)
     }
-    return Triple(short(used), short(of), (used * 100.0 / of).roundToInt())
+    count >= 1_000 -> "${(count / 1_000.0).roundToLong()}K"
+    else -> "$count"
 }
 
 /** A ring that fills as the conversation does, where its agent tells it: amber once it is nearly full, its numbers on a press. */
 @Composable
-internal fun ChatFullness(state: ChatState?) {
+internal fun ChatFullness(state: ChatState?, open: (() -> Unit)? = null) {
     val used = state?.used?.takeIf { it > 0 } ?: return
     val of = state.of?.takeIf { it > 0 } ?: return
-    val locale = LocalContext.current.resources.configuration.locales[0]
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val (held, most, part) = remember(used, of, locale) { fullness(used, of, locale) }
     val words = t(R.string.chat_fullness, held, most, part)
     val name = t(R.string.chat_fullness_name)
     var told by remember { mutableStateOf(false) }
     Box {
-        Box(Modifier.size(38.dp).clip(CircleShape).clickable(role = Role.Button) { told = true }
+        // Where the agent tells what fills it, a press opens the Context panel (0.29); else the numbers.
+        Box(Modifier.size(38.dp).clip(CircleShape).clickable(role = Role.Button) { if (open != null) open() else told = true }
             .semantics { contentDescription = name; stateDescription = words }.testTag("chat-fullness"), contentAlignment = Alignment.Center) {
             val track = ink.text.copy(alpha = .18f)
             val arc = if (part >= 80) ink.warning else ink.muted

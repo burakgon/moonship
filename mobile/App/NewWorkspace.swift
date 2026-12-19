@@ -198,7 +198,13 @@ extension Fleet {
     }
 
     private func make(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
-        let named = host.projects.catalog?.named == true
+        // The road of before 0.16 only for a computer known to be that old:
+        // a catalog still on its way is waited for, a few seconds at most.
+        if host.projects.awaited {
+            host.projects.readIfAwaited(on: host)
+            for _ in 0..<50 where host.projects.awaited { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        let named = !host.projects.older
         var key: Data?
         var listing: WorkspaceProject?
         if order.place != .folder && order.source.isGit {
@@ -292,6 +298,17 @@ struct NewWorkspaceSheet: View {
     @State private var unborn = false
     @State private var choosingBranch = false
     @State private var picking = false
+    /// What the card holds, measured: its height, and the height it stands at.
+    @State private var height: CGFloat = 0
+    @State private var detent: PresentationDetent = .large
+    /// The form's own height, without the conversations over it, and where
+    /// the keyboard's top stands on the screen: the band between them and
+    /// the screen's top holds the project's last conversations.
+    @State private var formHeight: CGFloat = 0
+    @State private var keyboardTop: CGFloat?
+    /// Where the card's content begins on the screen.
+    @State private var contentTop: CGFloat?
+    @State private var refusal: String?
 
     private var draft: StartDraft { fleet.startDraft }
     private var computer: Computer {
@@ -326,17 +343,116 @@ struct NewWorkspaceSheet: View {
         }
     }
 
+    /// The last conversations of the project it starts in, newest first,
+    /// as many as the band above the card holds while the keyboard is up.
+    private var resumable: [Conversation] {
+        guard focused, computer.resumes, let root = source?.root, let top = keyboardTop, formHeight > 0 else { return [] }
+        let folders = Set(computer.projects.catalog?.workspaces.filter { $0.root == root }.map(\.folder) ?? []).union([root])
+        let found = (computer.conversations.rows ?? []).filter { talk in
+            folders.contains { talk.folder == $0 || talk.folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
+        }
+        .sorted { $0.used > $1.used }
+        // What stands between the card's top and the keyboard, less the
+        // form, the card's margins, the heading and the line under the
+        // band: rows of 50 points each.
+        let band = top - (contentTop ?? 70) - 16 - formHeight - 12 - 28 - 13
+        return Array(found.prefix(max(0, min(3, Int(band / 50)))))
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            let resumable = resumable
+            if !resumable.isEmpty {
+                ResumeBand(host: computer, talks: resumable) { talk in
+                    fleet.resume(talk, on: computer) { refusal = $0 }
+                }
+            }
+            form
+        }
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { contentTop = $0 }
+        // As tall as what it holds, its words growing it line by line; the
+        // card in the middle of a wide screen likewise.
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            let fitted = ceil($0)
+            guard abs(fitted - height) >= 1 else { return }
+            // Kept where the person pulled it; else it follows its words.
+            let following = detent != .large || height == 0
+            height = fitted
+            if following { detent = .height(fitted + 16) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let screen = (note.object as? UIScreen)?.bounds.height ?? end.maxY
+            keyboardTop = end.minY < screen - 1 ? end.minY : nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardTop = nil
+        }
+        .task(id: computer.resumes && focused) {
+            if computer.resumes, focused, computer.conversations.rows == nil { computer.conversations.read(on: computer) }
+        }
+        .alert(
+            "Resume a conversation", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
+        ) {
+            Button("OK") {}
+        } message: {
+            Text(verbatim: refusal ?? "")
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(idealHeight: height > 0 ? height + 16 : nil)
+        .tint(.primary)
+        .presentationDetents(height > 0 ? [.height(height + 16), .large] : [.large], selection: $detent)
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        .presentationDragIndicator(.visible)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            if draft.computer != host.id || draft.source == nil
+                || workspace != nil && draft.source?.id != workspace?.id
+            {
+                let moved = draft.source != nil
+                draft.computer = host.id
+                draft.source = workspace ?? host.projects.start()
+                draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
+                if moved { draft.place = nil }
+            }
+            focused = true
+        }
+        .task(id: BranchReading(source: source?.id.key, awaited: computer.projects.awaited)) { await readBranches() }
+        .task(id: computer.projects.awaited) {
+            computer.projects.readIfAwaited(on: computer)
+        }
+        .task(id: program) {
+            guard computer.agentProfiles != nil else { return }
+            async let plans: Void = computer.readPlans()
+            if !program.isEmpty { await computer.readModels(program) }
+            await plans
+        }
+        .sheet(isPresented: $picking, onDismiss: { focused = true }) {
+            StartPicker(computer: computer)
+        }
+        .sheet(isPresented: $choosingBranch) {
+            NavigationStack {
+                BranchPicker(bases: listing?.bases ?? []) { name in
+                    draft.place = .from(name)
+                    choosingBranch = false
+                }
+            }
+        }
+    }
+
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             TextField(
                 agent.isEmpty || !tasks
                     ? "Name this workspace" : "What should \(agentTitle) do?",
                 text: Binding(get: { draft.words }, set: { draft.words = $0 }), axis: .vertical
             )
-            .font(.title3).lineLimit(3...8).focused($focused)
-            .padding(.horizontal, 4).padding(.top, 6)
+            .font(.title3).lineLimit(1...8).focused($focused)
+            .padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 16)
             .accessibilityIdentifier("new-workspace-task")
-            Spacer(minLength: 16)
             if !tasks, computer.projects.catalog != nil {
                 Text("Update Moonship on \(fleet.computerName(computer)) to start its agents with a task.")
                     .font(.footnote).foregroundStyle(Ink.secondary).padding(.bottom, 10)
@@ -362,60 +478,33 @@ struct NewWorkspaceSheet: View {
                 .pickerStyle(.segmented).padding(.top, 12)
                 .accessibilityIdentifier("new-workspace-form")
             }
+            // Until the computer's catalog has come, the button says it waits.
+            let waits = computer.projects.awaited
             Button(action: start) {
-                Text("Start").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
+                HStack(spacing: 8) {
+                    if waits { ProgressView().tint(Ink.buttonLabel) }
+                    Text(waits ? "Waiting for the Computer…" : "Start")
+                }
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
             }
             .buttonStyle(.plain).padding(.top, 14)
-            .disabled(source == nil || !computer.canInteract)
+            .disabled(source == nil || !computer.canInteract || waits)
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("start-workspace")
         }
-        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
-        .tint(.primary)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .toolbar(.hidden, for: .navigationBar)
-        .onAppear {
-            if draft.computer != host.id || draft.source == nil
-                || workspace != nil && draft.source?.id != workspace?.id
-            {
-                let moved = draft.source != nil
-                draft.computer = host.id
-                draft.source = workspace ?? host.projects.start()
-                draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
-                if moved { draft.place = nil }
-            }
-            focused = true
-        }
-        .task(id: source?.id.key) { await readBranches() }
-        .task(id: program) {
-            guard computer.agentProfiles != nil else { return }
-            async let plans: Void = computer.readPlans()
-            if !program.isEmpty { await computer.readModels(program) }
-            await plans
-        }
-        .sheet(isPresented: $picking, onDismiss: { focused = true }) {
-            StartPicker(computer: computer)
-        }
-        .sheet(isPresented: $choosingBranch) {
-            NavigationStack {
-                BranchPicker(bases: listing?.bases ?? []) { name in
-                    draft.place = .from(name)
-                    choosingBranch = false
-                }
-            }
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = ceil($0) }
     }
 
     private func readBranches() async {
         listing = nil
         unborn = false
-        guard let source, source.isGit, let bridge = computer.bridge else { return }
+        // Read once the computer's catalog says which road it takes.
+        guard let source, source.isGit, let bridge = computer.bridge, !computer.projects.awaited else { return }
         reading = true
         defer { reading = false }
         do {
-            let project = try await bridge.workspaces(in: source, named: computer.projects.catalog?.named == true)
+            let project = try await bridge.workspaces(in: source, named: !computer.projects.older)
             guard self.source?.id == source.id else { return }
             listing = project
             unborn = project.bases.isEmpty
@@ -661,4 +750,49 @@ private struct BranchPicker: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
         }
     }
+}
+
+/// The project's last conversations over the New Workspace card while the
+/// keyboard is up: one press goes on with one, as Resume a Conversation
+/// does, where the band would stand empty.
+private struct ResumeBand: View {
+    let host: Computer
+    let talks: [Conversation]
+    let resume: (Conversation) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Go on with").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+                .frame(height: 28, alignment: .bottom).padding(.horizontal, 4)
+            ForEach(talks, id: \.key) { talk in
+                Button {
+                    resume(talk)
+                } label: {
+                    HStack(spacing: 10) {
+                        ListMark(program: talk.agent == "antigravity" ? "agy" : talk.agent, size: 18)
+                            .foregroundStyle(Ink.secondary).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: talk.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                            Text(verbatim: AgentName.title(talk.agent) + " · " + ConversationAge.words(used: talk.used))
+                                .font(.caption).foregroundStyle(Ink.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.uturn.forward").font(.footnote).foregroundStyle(Ink.tertiary)
+                    }
+                    .frame(minHeight: 50).padding(.horizontal, 4).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(Text("Goes on with this conversation"))
+                .accessibilityIdentifier("new-workspace-resume")
+            }
+            Divider().padding(.top, 4).padding(.bottom, 8)
+        }
+    }
+}
+
+/// What the branches are read anew for: another project, or the catalog
+/// that came.
+private struct BranchReading: Equatable {
+    let source: Data?
+    let awaited: Bool
 }

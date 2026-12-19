@@ -7,8 +7,11 @@ use crate::app::renderer;
 use crate::chat::js::J;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 /// The most pixels of a picture read for a thumbnail.
 const MOST: usize = 64 << 20;
@@ -19,6 +22,12 @@ const CAME_MOST: usize = 48 << 20;
 /// How many are asked of the chat at once, and the largest taken.
 const AT_ONCE: usize = 3;
 const LARGEST: usize = 64 << 20;
+/// The largest file read for a thumbnail; how long its read may take
+/// before the thumbnails after it go on without it; how many such reads
+/// may hang at once before no file is read until one of them ends.
+const FILE_MOST: u64 = 50 << 20;
+const FILE_WAIT: Duration = Duration::from_secs(3);
+const HUNG_MOST: usize = 4;
 
 /// Which picture: the file at a path on this computer, or one of an item of
 /// the chat by its number there, whose bytes the chat's program has.
@@ -96,10 +105,11 @@ impl Pictures {
             let (answer, done) = mpsc::channel();
             let waker = waker.clone();
             std::thread::spawn(move || {
+                let hung = Arc::new(AtomicUsize::new(0));
                 for job in asked {
                     let made = match &job.bytes {
                         Ok(bytes) => thumbnail(bytes, job.width, job.height, job.radius),
-                        Err(path) => std::fs::read(path).ok().and_then(|bytes| thumbnail(&bytes, job.width, job.height, job.radius)),
+                        Err(path) => read_in_time(path, &hung).and_then(|bytes| thumbnail(&bytes, job.width, job.height, job.radius)),
                     };
                     let ok = made.is_some();
                     if let Some(pixels) = made {
@@ -265,7 +275,7 @@ impl Drop for Pictures {
 }
 
 /// A picture's pixels as they are seen, where they lie another `way`.
-pub(super) fn upright(width: usize, height: usize, pixels: Vec<u8>, way: u32) -> (usize, usize, Vec<u8>) {
+pub(crate) fn upright(width: usize, height: usize, pixels: Vec<u8>, way: u32) -> (usize, usize, Vec<u8>) {
     if !(2..=8).contains(&way) || pixels.len() != width * height * 4 {
         return (width, height, pixels);
     }
@@ -354,9 +364,94 @@ fn round(pixels: &mut [u8], width: usize, height: usize, radius: f64) {
     }
 }
 
+/// The bytes of a picture's file, read on a thread of their own and waited
+/// for `FILE_WAIT` at most, so that a file that hangs (on a network that
+/// went away) holds up no other thumbnail. Reads still hanging are counted
+/// in `hung`; while there are `HUNG_MOST` of them, no file is read.
+fn read_in_time(path: &Path, hung: &Arc<AtomicUsize>) -> Option<Vec<u8>> {
+    if hung.load(Ordering::Acquire) >= HUNG_MOST {
+        return None;
+    }
+    let (give, take) = mpsc::channel();
+    let (path, reading) = (path.to_owned(), hung.clone());
+    hung.fetch_add(1, Ordering::AcqRel);
+    let started = std::thread::Builder::new().name("moonship-picture-file".into()).spawn(move || {
+        let bytes = file_bytes(&path);
+        reading.fetch_sub(1, Ordering::AcqRel);
+        let _ = give.send(bytes);
+    });
+    if started.is_err() {
+        hung.fetch_sub(1, Ordering::AcqRel);
+        return None;
+    }
+    take.recv_timeout(FILE_WAIT).ok().flatten()
+}
+
+/// The bytes of a picture's file: only a regular file of at most
+/// `FILE_MOST`, or a link followed once to one. A pipe, a device, a folder,
+/// a link to a link or a larger file is not read.
+fn file_bytes(path: &Path) -> Option<Vec<u8>> {
+    let mut path = path.to_owned();
+    let mut meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() {
+        let to = std::fs::read_link(&path).ok()?;
+        path = match path.parent() {
+            Some(folder) => folder.join(to),
+            None => to,
+        };
+        meta = std::fs::symlink_metadata(&path).ok()?;
+    }
+    if !meta.file_type().is_file() || meta.len() > FILE_MOST {
+        return None;
+    }
+    let file = std::fs::File::open(&path).ok()?;
+    // What was opened is asked again, should the path have changed since.
+    let opened = file.metadata().ok()?;
+    if !opened.is_file() || opened.len() > FILE_MOST {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_MOST + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= FILE_MOST).then_some(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_file_is_read_only_when_it_is_a_regular_file_of_at_most_50_mb() {
+        let folder = std::env::temp_dir().join(format!("ms-picture-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.png");
+        std::fs::write(&file, b"picture").unwrap();
+        assert_eq!(file_bytes(&file).as_deref(), Some(&b"picture"[..]));
+        // A link is followed once, and only to a regular file.
+        std::os::unix::fs::symlink("a.png", folder.join("link.png")).unwrap();
+        assert_eq!(file_bytes(&folder.join("link.png")).as_deref(), Some(&b"picture"[..]));
+        std::os::unix::fs::symlink("link.png", folder.join("twice.png")).unwrap();
+        assert_eq!(file_bytes(&folder.join("twice.png")), None);
+        std::os::unix::fs::symlink(&folder, folder.join("folder.png")).unwrap();
+        assert_eq!(file_bytes(&folder.join("folder.png")), None);
+        // Larger than 50 MB: not read, however little of it is written.
+        let large = folder.join("large.png");
+        std::fs::File::create(&large).unwrap().set_len(FILE_MOST + 1).unwrap();
+        assert_eq!(file_bytes(&large), None);
+        // A pipe is never opened, so nothing waits for its writer.
+        let pipe = folder.join("pipe.png");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let hung = Arc::new(AtomicUsize::new(0));
+        let began = std::time::Instant::now();
+        assert_eq!(read_in_time(&pipe, &hung), None);
+        assert!(began.elapsed() < FILE_WAIT, "{:?}", began.elapsed());
+        assert_eq!(read_in_time(&file, &hung).as_deref(), Some(&b"picture"[..]));
+        assert_eq!(hung.load(Ordering::Acquire), 0);
+        // While reads hang, the files after them are not read at all.
+        hung.store(HUNG_MOST, Ordering::Release);
+        assert_eq!(read_in_time(&file, &hung), None);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_photograph_is_turned_the_way_it_was_held() {

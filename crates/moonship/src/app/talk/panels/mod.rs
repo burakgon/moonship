@@ -132,18 +132,25 @@ impl Place {
         path.strip_prefix(&self.folder)?.strip_prefix('/').filter(|_| !self.folder.is_empty())
     }
 
-    /// What opens `path`: Files for one of the folder's, else the program
-    /// this computer opens it with.
+    /// What opens `path`: Files for one of the folder's, else this
+    /// computer's text editor, never what the system would run it with.
     pub fn open(&self, path: &str) -> Do {
         let want = self.inside(path).map(str::to_owned);
         let path = path.to_owned();
         let remote = self.remote;
         Do::Then(Box::new(move |talk| match want {
             Some(inside) => talk.wants.push(Want::File(talk.terminal, inside, 0)),
-            None if !remote => talk.wants.push(Want::Read(path)),
+            None if !remote => talk.wants.push(Want::Text(path)),
             None => talk.composer.warning = Some("That file is on the other computer: open it there.".into()),
         }))
     }
+}
+
+/// What a listed file says of itself where it is a link out of the
+/// folder it is listed from; such a file is not opened by a press.
+pub fn link_words(file: &J) -> Option<String> {
+    let to = file.str("link")?;
+    Some(if to.is_empty() { "A link that leads nowhere".to_owned() } else { format!("A link to {to}") })
 }
 
 /// A count of tokens as a person reads it: 812, 84.2k, 1.2M.
@@ -175,6 +182,11 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
     let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
     let can = |talk: &Talk, what: &str| talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what));
     match (key.code, held) {
+        // Esc makes a line to run words again.
+        (0x35, 0) if talk.composer.bang && talk.composer.menu.is_none() => {
+            talk.composer.bang = false;
+            true
+        }
         (_, modifiers::OPTION) if key.base.eq_ignore_ascii_case("t") && thinking_key(key) => {
             let Some(thinking) = option(talk, "thinking") else { return false };
             let on = thinking.str("value") == Some("off");
@@ -232,21 +244,79 @@ fn shell_runs(talk: &Talk) -> bool {
     talk.conv.items.iter().rev().take(40).any(|i| i.kind == "step" && i.str("by") == "you" && i.str("state") == "doing")
 }
 
-/// A line that begins with `!`: run in the workspace where the chat's
-/// program can, as its agent's own program runs it. Whether it was taken,
-/// and then whether it went; none where it is a message.
-pub fn bang(talk: &mut Talk, text: &str) -> Option<bool> {
-    let line = text.trim().strip_prefix('!')?;
-    if !talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("shell")) {
+/// Whether the chat's program runs lines in the workspace.
+fn can_shell(state: &J) -> bool {
+    state.arr("can").iter().any(|c| c.as_str() == Some("shell"))
+}
+
+/// Whether a key press begins a line to run: a `!` typed on the keyboard
+/// into the empty field, as the agent's own program goes into its shell
+/// mode then. Text that comes in any other way (a paste, a drop, dictation,
+/// the Character Viewer, an input method's commit, a draft, a quote, a
+/// waiting message) never does: a run is only ever what a person typed as
+/// that line. A key that composes, as a dead key does, neither.
+pub fn begins(talk: &Talk, key: &Key) -> bool {
+    let c = &talk.composer;
+    key.text == "!" && !key.composing && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 && c.text().is_empty() && c.quotes.is_empty() && c.files.is_empty() && c.editing.is_none() && !talk.writing_own() && can_shell(&talk.conv.state)
+}
+
+/// After a key that `begins` one: the field holds its `!`, a line to run.
+pub fn began(talk: &mut Talk) {
+    if talk.composer.text() == "!" {
+        talk.composer.bang = true;
+    }
+}
+
+/// Whether Return runs what the field holds: a `!` typed first, one line,
+/// with nothing else to send, in a chat that runs lines (`state`).
+pub fn runs(composer: &super::composer::Composer, state: &J) -> bool {
+    let text = composer.text();
+    composer.bang && text.starts_with('!') && !text.contains('\n') && composer.quotes.is_empty() && composer.files.is_empty() && composer.editing.is_none() && can_shell(state)
+}
+
+/// The field changed: with its `!` deleted, or a second line, it holds
+/// words again.
+pub fn edited(talk: &mut Talk) {
+    if talk.composer.bang && !runs(&talk.composer, &talk.conv.state) {
+        talk.composer.bang = false;
+    }
+}
+
+/// A line that begins with a typed `!`, alone in the field: run in the
+/// workspace where the chat's program can, as its agent's own program runs
+/// it. Whether it was taken, and then whether it went; none where it is a
+/// message, as every other text that begins with `!` is.
+pub fn bang(talk: &mut Talk, _text: &str) -> Option<bool> {
+    if !runs(&talk.composer, &talk.conv.state) {
         return None;
     }
-    let line = line.trim();
+    let line = talk.composer.text().strip_prefix('!')?.trim().to_owned();
     if line.is_empty() {
         talk.composer.warning = Some("Write the command after the !.".into());
         return Some(false);
     }
-    talk.ask(J::obj().with("do", "shell").with("command", line));
+    let draft = talk.composer.draft();
+    let key = talk.ask(J::obj().with("do", "shell").with("command", line));
+    // It comes back into the field if it does not run.
+    if talk.composer.in_flight.len() >= 20 {
+        talk.composer.in_flight.remove(0);
+    }
+    talk.composer.in_flight.push((key, draft));
     Some(true)
+}
+
+/// The answer to a line run with `!`: where it did not run, why, and the
+/// line back in the field, as a line to run still, where the field is
+/// empty. Whether to draw.
+pub fn shell_refused(talk: &mut Talk, given: Option<J>, error: Option<String>) -> bool {
+    let Some(error) = error else { return false };
+    if let Some(given) = given.filter(|_| talk.composer.empty() && talk.composer.editing.is_none()) {
+        talk.composer.take(&given);
+        talk.composer.bang = given.str("text").is_some_and(|t| t.starts_with('!'));
+        talk.composer.keep();
+    }
+    talk.composer.warning = Some(error);
+    true
 }
 
 impl crate::app::talk::Talks {

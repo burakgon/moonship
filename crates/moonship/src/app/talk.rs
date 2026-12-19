@@ -11,6 +11,7 @@ pub(crate) mod composer;
 mod feed;
 mod find;
 mod forms;
+mod going_on;
 pub(crate) mod pictures;
 mod line;
 mod looking;
@@ -24,6 +25,7 @@ mod reading;
 mod under;
 mod queue;
 pub(crate) mod slash;
+pub(crate) mod takeback;
 pub(super) mod text;
 mod view;
 mod writing;
@@ -43,6 +45,7 @@ use view::{Frame, Hit, Talk};
 pub(crate) use reading::Read;
 pub(crate) use view::Want;
 pub(crate) use chips::{Fill, Quote};
+pub(crate) use drafts::let_go_pending;
 
 /// Who holds the conversation of Terminal `id`, as its computer tells:
 /// the account it runs in and what that has left where its computer lists
@@ -257,6 +260,14 @@ impl Talks {
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
             }
+            // A panel's question no answer came to says so in time.
+            if let Some(open) = &mut talk.panel {
+                let (changed, next) = open.panel.tick();
+                redraw |= changed && visible;
+                if visible && let Some(next) = next {
+                    view.waker().wake_after(next.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
+                }
+            }
             if !visible && talk.seen.elapsed() > REST && !talk.resting() {
                 talk.rest();
             }
@@ -272,6 +283,12 @@ impl Talks {
     }
 
     /// Whether the chat in front has the keys for its text.
+    /// The field of the chat of Terminal `terminal`, on a computer: talking
+    /// writes in it (voice, 0.29).
+    pub fn composer(&mut self, route: &Connection, terminal: u32) -> Option<&mut composer::Composer> {
+        self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| &mut t.composer)
+    }
+
     pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
         bar.selection().is_some_and(|id| self.shows(route, bar, id) == Some(true))
     }
@@ -331,6 +348,11 @@ impl Talks {
                 if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
                     focus = Some(shown.id);
                 }
+                // The line over the field of a chat its plan stopped.
+                if talk.going_input(view, m) {
+                    self.wants.append(&mut talk.wants);
+                    return Some(focus);
+                }
                 let in_dock = talk.dock_at(m.x, m.y).is_some() || talk.card_at(m.x, m.y).is_some() || talk.dock.card.contains(m.x, m.y) || talk.panel_at(m.x, m.y);
                 if m.kind == MouseKind::Moved {
                     // A panel lights what the pointer is over.
@@ -373,6 +395,9 @@ impl Talks {
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
+                            // The first to go has a key of its own.
+                            (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
+                            (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;
@@ -652,6 +677,7 @@ impl Talks {
                 if talk.reading.title != name {
                     talk.reading.title = name.into_owned();
                 }
+                talk.going.plan = going_on::plan_of(route, bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
                 talk.paint(&frame, p, theme, spin);
                 talk.older(&frame);

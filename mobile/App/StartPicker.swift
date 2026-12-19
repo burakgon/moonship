@@ -66,11 +66,15 @@ struct StartPicker: View {
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     private var draft: StartDraft { fleet.startDraft }
-    private var profiles: [AgentProfile] { computer.agentProfiles ?? [] }
+    /// Every profile but those hidden from pickers; the one chosen stays.
+    private var profiles: [AgentProfile] {
+        let chosen = fleet.startAgent(on: computer, in: draft.source?.root)
+        return (computer.agentProfiles ?? []).filter { !$0.hidden || $0.id == chosen }
+    }
     /// The account chosen; none for a Terminal alone.
     private var profile: AgentProfile? {
         let chosen = fleet.startAgent(on: computer, in: draft.source?.root)
-        return profiles.first { $0.id == chosen }
+        return computer.agentProfiles?.first { $0.id == chosen }
     }
     private var choices: ProfileChoices? {
         profile.map { ProfileChoices(profile: $0, list: computer.models(of: $0.agent)) }
@@ -108,9 +112,10 @@ struct StartPicker: View {
                 }
             }
         }
-        .presentationDetents([.large])
+        // As tall as its rows; the choices of a model grow it.
+        .fittedSheet()
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.raisedSheet)
+        .sheetGround(theme.raisedSheet)
         .tint(.primary)
         .task(id: profile?.agent) {
             if let agent = profile?.agent { await computer.readModels(agent) }
@@ -132,7 +137,7 @@ struct StartPicker: View {
             draft.agent = profile.id
         } label: {
             HStack(spacing: 12) {
-                AgentTile(agent: profile.agent, size: 26 * min(scale, 1.5)).opacity(off ? 0.5 : 1)
+                ProfileTile(profile: profile, size: 26 * min(scale, 1.5)).opacity(off ? 0.5 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .firstTextBaseline, spacing: 7) { names(profile) }
@@ -145,10 +150,10 @@ struct StartPicker: View {
                         Text(verbatim: arguments).font(.system(size: 14 * min(scale, 1.5), design: .monospaced))
                             .foregroundStyle(Ink.secondary).lineLimit(1)
                     }
-                    if tall { PlanShare(left: left) }
+                    if tall { share(profile, left) }
                 }
                 Spacer(minLength: 8)
-                if !tall { PlanShare(left: left) }
+                if !tall { share(profile, left) }
                 check(chosen)
             }
             .padding(.vertical, tall ? 6 : 0)
@@ -159,7 +164,10 @@ struct StartPicker: View {
         .accessibilityLabel(Text(verbatim: profile.title))
         .accessibilityValue(
             Text(
-                verbatim: [PlanWords.row(computer.plans[profile.id])?.words ?? left.spoken, arguments]
+                verbatim: [
+                    ProfileWords.usedUp(computer, profile) ?? PlanWords.row(computer.plans[profile.id])?.words
+                        ?? left.spoken, arguments,
+                ]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("picker-account-" + profile.id)
@@ -187,10 +195,20 @@ struct StartPicker: View {
     @ViewBuilder private func names(_ profile: AgentProfile) -> some View {
         // Whole at the largest sizes, on two lines where one is not enough.
         let lines = type.isAccessibilitySize ? 2 : 1
-        Text(verbatim: AgentName.title(profile.agent)).font(.system(size: 17 * scale, weight: .medium))
+        Text(verbatim: profile.agentTitle).font(.system(size: 17 * scale, weight: .medium))
             .foregroundStyle(.primary).lineLimit(lines)
         if !profile.account.isEmpty {
             Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(lines)
+        }
+    }
+
+    /// What its plan has left; used up, until when and what starts instead.
+    @ViewBuilder private func share(_ profile: AgentProfile, _ left: PlanLeft) -> some View {
+        if let out = ProfileWords.usedUp(computer, profile) {
+            Text(verbatim: out).font(.subheadline).foregroundStyle(Ink.failed).lineLimit(2)
+                .multilineTextAlignment(.trailing)
+        } else {
+            PlanShare(left: left)
         }
     }
 

@@ -254,9 +254,25 @@ impl Origin {
 #[derive(Default)]
 pub struct Notebooks(Vec<(Origin, Review)>);
 
+/// The notes kept at `path`, as their file has them: none where there is
+/// no file; why not where a file is there that cannot be read whole, or
+/// holds no notes this Moonship reads. Such a file is never written over:
+/// the notes in it may be all someone has.
+fn kept_at(path: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
+    let Some(path) = path else { return Ok(Vec::new()) };
+    let bytes = kept::read(path)?.unwrap_or_default();
+    if !bytes.is_empty() && Review::decode(&bytes).is_none() {
+        return Err("they are not notes this Moonship reads".into());
+    }
+    Ok(bytes)
+}
+
 impl Notebooks {
     pub fn restore(&mut self, changes: &mut Changes) {
-        changes.kept = changes.origin().path().and_then(|path| kept::get(&path)).unwrap_or_default();
+        (changes.kept, changes.unread) = match kept_at(changes.origin().path().as_deref()) {
+            Ok(bytes) => (bytes, None),
+            Err(why) => (Vec::new(), Some(why)),
+        };
         if let Some(i) = self.0.iter().position(|(origin, _)| origin.is(changes)) {
             changes.review = self.0.remove(i).1;
         } else if let Some(review) = Review::decode(&changes.kept) {
@@ -284,7 +300,8 @@ impl Notebooks {
     }
 
     pub fn given(&mut self, target: &Origin) {
-        if let Some(path) = target.path() {
+        // Notes that could not be read were not given: they stay.
+        if let Some(path) = target.path().filter(|path| kept_at(Some(path)).is_ok()) {
             let _ = kept::put(&path, &[]);
         }
         for (origin, review) in &mut self.0 {
@@ -298,12 +315,43 @@ impl Notebooks {
     pub fn prune(&mut self, connection: &Connection, there: impl Fn(&str) -> bool) {
         self.0.retain(|(origin, _)| {
             let gone = origin.connection.same(connection) && !origin.connection.retired() && !there(&origin.workspace);
-            if let Some(path) = origin.path().filter(|_| gone) {
+            if let Some(path) = origin.path().filter(|path| gone && kept_at(Some(path)).is_ok()) {
                 let _ = kept::put(&path, &[]);
             }
             !gone && !origin.connection.retired()
         });
     }
+}
+
+impl Origin {
+    /// Of the workspace of Terminal `terminal`, for the notes on lines of
+    /// its files to go along with those of its diff.
+    pub fn of(workspace: String, terminal: u32, connection: Connection) -> Origin {
+        Origin { workspace, terminal, connection }
+    }
+}
+
+/// The diff's notes of a workspace, wherever they wait: in a review open,
+/// in one closed, or in the file kept of them.
+fn review_of<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> Option<std::borrow::Cow<'a, [Note]>> {
+    let open = open.into_iter().find(|changes| origin.is(changes)).map(|changes| &changes.review);
+    let closed = || books.0.iter().find(|(o, _)| o.connection.same(&origin.connection) && o.workspace == origin.workspace).map(|(_, review)| review);
+    match open.or_else(closed) {
+        Some(review) => Some(std::borrow::Cow::Borrowed(&review.notes[..])),
+        None => Review::decode(&kept::get(&origin.path()?)?).map(|review| std::borrow::Cow::Owned(review.notes)),
+    }
+}
+
+/// How many notes the diff of a workspace has, for the count beside a
+/// file of it.
+pub fn waiting_count<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> usize {
+    review_of(origin, open, books).map_or(0, |notes| notes.len())
+}
+
+/// The diff's notes of a workspace as words for an Agent, if it has any:
+/// the notes on lines of its files go along in the same message.
+pub fn waiting<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> Option<Result<String, &'static str>> {
+    review_of(origin, open, books).filter(|notes| !notes.is_empty()).map(|notes| batch(&notes))
 }
 
 const INTRO: &str = "Please review these notes against the current files. The quoted lines are the changes as I saw them.\n";
@@ -325,8 +373,12 @@ impl Changes {
         Origin { workspace: self.home.workspace.clone(), terminal: self.home.terminal, connection: self.connection.clone() }
     }
 
-    /// Writes down what changed of the notes, for when the window is gone.
+    /// Writes down what changed of the notes, for when the window is gone;
+    /// never over a file of notes that could not be read.
     pub fn keep_notes(&mut self) {
+        if self.unread.is_some() {
+            return;
+        }
         let bytes = self.review.encode();
         if bytes != self.kept && self.origin().path().is_some_and(|path| kept::put(&path, &bytes).is_ok()) {
             self.kept = bytes;
@@ -389,6 +441,22 @@ impl Changes {
         self.review.clear();
     }
 
+    /// Where the notes on lines of this project's files are kept.
+    pub fn files_place(&self) -> Option<PathBuf> {
+        crate::app::files::notes::place(self.connection.name(), &self.list.as_ref()?.root)
+    }
+
+    /// How many notes wait: on the diff, and on lines of the project's
+    /// files, which go with them.
+    pub fn notes_waiting(&self) -> usize {
+        self.review.notes.len() + self.files_place().map_or(0, |place| crate::app::files::notes::count(&place))
+    }
+
+    /// Whether the diff itself has notes.
+    pub fn has_notes(&self) -> bool {
+        !self.review.notes.is_empty()
+    }
+
     pub(super) fn notes_here(&self) -> impl Iterator<Item = (usize, &super::notes::Note)> {
         let place = self.place();
         self.review.notes.iter().enumerate().filter(move |(_, note)| Some(&note.place) == place.as_ref())
@@ -439,5 +507,33 @@ impl Changes {
     /// Leaves the note as it was. What was typed stays for these lines.
     pub(super) fn leave_note(&mut self) {
         self.review.leave();
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::{Review, kept_at};
+
+    #[test]
+    fn a_file_of_notes_that_cannot_be_read_is_told_apart_from_none() {
+        let folder = std::env::temp_dir().join(format!("ms-notes-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("notes");
+        // None there: no notes, and they may be written.
+        assert_eq!(kept_at(Some(&path)), Ok(Vec::new()));
+        // More than is ever read back, or what this version cannot read:
+        // never taken for none, so nothing writes over it.
+        std::fs::write(&path, vec![b'x'; 5 << 20]).unwrap();
+        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("larger than")));
+        std::fs::write(&path, b"notes of another version").unwrap();
+        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("not notes")));
+        // Notes as they are kept are read.
+        let mut review = Review::default();
+        review.drafts.push(super::Note { lines: vec![(true, "new".into())], body: "Why?".into(), ..Default::default() });
+        let bytes = review.encode();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(kept_at(Some(&path)), Ok(bytes));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

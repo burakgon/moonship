@@ -25,6 +25,7 @@ mod finding;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
+mod projects_page;
 mod usage_popover;
 mod resuming;
 mod upkeep;
@@ -44,6 +45,15 @@ mod pull_page;
 mod writer;
 mod slash;
 mod parity;
+mod takeback;
+mod shortcut_card;
+mod project_finding;
+mod carry_on;
+mod tidying;
+mod welcome;
+mod voice;
+mod browser_more;
+mod sent_notes;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -288,7 +298,9 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
     }
-    // Before a Core leaves the first files of a new user.
+    // Before a Core leaves the first files of a new user: whether this is
+    // a person's first start, which shows the Welcome page.
+    welcome::first_start(super::welcome::state::at_start(control, remote));
     super::releases::begin();
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be.
@@ -424,6 +436,9 @@ fn open(
     for kind in ["notes", "forms"] {
         super::kept::tidy(kind);
     }
+    // What was typed in files and the notes on them go by age only where
+    // their file is gone.
+    super::files::tidy_kept();
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -439,6 +454,7 @@ fn open(
     let (updater, worker) =
         (with_bar && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
     let option = settings.option;
+    let keybinds = settings.clone();
     // Decided once at launch from NSBundle.mainBundle: only a real Moonship.app
     // bundle uses UserNotifications, and control mode records without touching it.
     let in_bundle = with_bar && notify::is_app_bundle(BUNDLE_ID);
@@ -494,19 +510,25 @@ fn open(
         told: false,
         upkeep: Default::default(),
         confirmation: None,
+        takeback: Default::default(),
         notes: None,
         finding: None,
+        project_find: None,
         agent_picker: None,
         agents_card: None,
+        projects_page: None,
         usage_popover: None,
         desk: Default::default(),
+        tidying: Default::default(),
         started_last: HashMap::new(),
+        carry: Default::default(),
         linked: None,
         secure_previews: false,
         renaming: None,
         trail: Trail::default(),
         context: None,
         stand_in: Default::default(),
+        browser_more: Default::default(),
         offers: Default::default(),
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
@@ -528,6 +550,7 @@ fn open(
         stopping: None,
         chats: Default::default(),
         talks: Default::default(),
+        voice: Default::default(),
         notebooks: Notebooks::default(),
         review_split: !control && native::remembered(REVIEW_SPLIT),
         pull_request: None,
@@ -546,6 +569,7 @@ fn open(
         capture: None,
         marked: (String::new(), 0),
         copy_wanted: false,
+        sent_notes: None,
         stats: Stats::default(),
         // Tests see it still, as they see each frame they ask for.
         turning: !control,
@@ -560,6 +584,7 @@ fn open(
         look: None,
         updates: Default::default(),
         writing: Default::default(),
+        welcome: welcome::at_first_start(),
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -567,7 +592,9 @@ fn open(
     #[cfg(target_os = "linux")]
     window.view().set_desktop_commands(commands.0, commands.1);
     window.set_appearance(fixed)?;
-    window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
+    let keymap = super::shortcuts::of_settings(&keybinds);
+    window.view().set_menus(&keymap.menus(if with_bar { &menus::APP } else { &menus::ONE }))?;
+    super::shortcuts::set(keymap);
     window.view().set_option(option);
     if hidden {
         window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
@@ -1022,15 +1049,8 @@ const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
     modifiers::COMMAND
 };
 
-/// Tab's key, the brackets' and the equals sign's, in their places on a
-/// U.S. keyboard.
+/// Tab's key.
 const TAB: u16 = 0x30;
-const RIGHT_BRACKET: u16 = 0x1e;
-const LEFT_BRACKET: u16 = 0x21;
-const EQUAL: u16 = 0x18;
-
-/// The keys of the digits 1 to 9, in their places on a U.S. keyboard.
-const DIGITS: [u16; 9] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
 
 /// The arrow keys' codes (`kVK_LeftArrow`..`kVK_UpArrow`).
 const LEFT: u16 = 0x7b;
@@ -1129,18 +1149,27 @@ struct Viewer {
     /// what the Core tells of the programs in Terminals to close.
     upkeep: upkeep::Upkeep,
     confirmation: Option<confirm::Asked>,
+    takeback: takeback::Taking,
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
+    /// Find in Project: shown, or put away with its words.
+    project_find: Option<Box<super::project_find::ProjectFind>>,
     /// The agent picker, while it shows; and the profile started last
     /// from this window, by its computer.
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    /// Each computer's projects, what each is set to, and what can go.
+    projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
     /// A project's actions and Open In: what they found and asked.
     desk: actions::Desk,
+    /// What is done to keep the list tidy, and the bell's list.
+    tidying: tidying::Tidying,
     started_last: HashMap<String, String>,
+    /// What the window says of starts that went to a fallback.
+    carry: carry_on::Carry,
     linked: Option<previews::Link>,
     secure_previews: bool,
     /// The Terminal being named, while the card that names it shows.
@@ -1179,6 +1208,8 @@ struct Viewer {
     chats: super::chat::Chats,
     /// The chats of `moonship chat`, drawn in place of their Terminals.
     talks: super::talk::Talks,
+    /// Talking instead of typing (0.29).
+    voice: super::voice::Voice,
     notebooks: Notebooks,
     /// Diffs are read in two columns.
     review_split: bool,
@@ -1201,6 +1232,8 @@ struct Viewer {
     control: bool,
     /// Pages kept as words where there is no browser to test with.
     stand_in: pages::StandIn,
+    /// The browser's profiles, imports, elements and pages' marks.
+    browser_more: browser_more::BrowserMore,
     controls: Controls,
     /// Where to write the next frame drawn, for the control channel.
     capture: Option<PathBuf>,
@@ -1208,6 +1241,8 @@ struct Viewer {
     marked: (String, usize),
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
+    /// The notes on files an agent was just given, with Undo for a while.
+    sent_notes: Option<sent_notes::Sent>,
     /// What the App measures of itself, with `--control` only.
     stats: Stats,
     /// A working Agent's arc: whether it turns, as it does unless the
@@ -1238,6 +1273,8 @@ struct Viewer {
     updates: super::foot::Updates,
     /// What a chat's field waits for from elsewhere (0.29).
     writing: slash::Writing,
+    /// The Welcome page, where it is open.
+    welcome: Option<welcome::WelcomeCard>,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1384,6 +1421,7 @@ impl Viewer {
         }
         self.tend_foot_end(view, became_key);
         self.tend_usage();
+        self.tend_tidy(view);
         let now = Instant::now();
         let section = self.updatable_section(view, now);
         let Some(bar) = &mut self.bar else { return };
@@ -1497,6 +1535,7 @@ impl Viewer {
         self.leave_document();
         if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
             self.park_editor();
+            super::changes::recall_shape(self.control);
             let mut changes = Changes::new(home, self.connection.clone(), looks);
             changes.split = self.review_split;
             self.notebooks.restore(&mut changes);
@@ -1584,9 +1623,21 @@ impl Viewer {
             Outcome::File(path, line) => self.open_file(view, id, path, line),
             Outcome::Ask(text, notes) => {
                 let notes = notes.then(|| changes.origin());
-                self.ask_agent(view, id, handing::Words { text, notes });
+                // The notes on lines of the project's files go with the
+                // diff's, in one message.
+                let files = notes.as_ref().and_then(|_| changes.files_place()).filter(|place| crate::app::files::notes::count(place) > 0);
+                let text = match &files {
+                    Some(place) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &crate::app::files::notes::waiting(place)),
+                    None => Ok(text),
+                };
+                match text {
+                    Ok(text) => self.ask_agent(view, id, handing::Words { text, notes: notes.filter(|_| changes.has_notes()), files }),
+                    Err(reason) => self.opening_failed(view, reason),
+                }
             }
             Outcome::Menu(under) => self.review_menu(view, under),
+            Outcome::Sources(under) => self.sources_menu(view, under),
+            Outcome::Discard(files) => self.discard_changes(view, files),
         }
     }
 
@@ -1638,6 +1689,9 @@ impl Viewer {
                     super::talk::Want::Slash(id, name, words) => self.slash(view, id, &name, &words),
                     super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
                     super::talk::Want::Read(path) => self.read_kept(&path),
+                    super::talk::Want::Takeback(ask) => self.takeback(view, ask),
+                    super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
+                    super::talk::Want::Text(path) => self.read_as_text(&path),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1650,6 +1704,10 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        self.tree_pointed(view, &event);
+        if self.voice_input(view, &event) {
+            return;
+        }
         // A field out of sight, as its tab can go behind the dots, would
         // still take the keys: what is written by now is the name.
         if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
@@ -1660,7 +1718,10 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+            return;
+        }
+        if self.sent_notes_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1838,6 +1899,9 @@ impl Viewer {
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
+                        Command::AddProject => self.open_projects(view, super::projects_page::Pick::Add, None),
+                        Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
+                        Command::CleanUpWorkspaces => self.open_projects(view, super::projects_page::Pick::Cleanup(None), None),
                         Command::Review => self.toggle_changes(view),
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
@@ -1847,6 +1911,30 @@ impl Viewer {
                         Command::NewTabCard => self.open_agent_picker(view),
                         // A chat's own: nothing where none is in front.
                         Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
+                        Command::ForkConversation | Command::AskOnTheSide | Command::ContinueConversation => self.takeback_command(view, command),
+                        Command::Shortcuts => self.open_shortcuts(view, false),
+                        Command::FindInProject => self.find_in_project(view),
+                        Command::MarkDone
+                        | Command::Snooze
+                        | Command::Archive
+                        | Command::Notifications
+                        | Command::ArchivedWorkspaces
+                        | Command::MuteWorkspace
+                        | Command::NotificationSettings => {
+                            self.tidy_command(view, command);
+                        }
+                        Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders => {
+                            self.tree_command(view, command);
+                        }
+                        // Of a file in front, which has them before: none is.
+                        Command::GoToLine
+                        | Command::FindAndReplace
+                        | Command::BlameLine
+                        | Command::NextChange
+                        | Command::PreviousChange
+                        | Command::GoToSymbol => {}
+                        Command::AddNote => {}
+                        Command::WordWrap => {}
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -1894,7 +1982,9 @@ impl Viewer {
                         Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenBrowser => {
                             self.browser_command(view, command);
                         }
+                        Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements => self.browser_more_command(view, command),
                         Command::Help => self.open(HELP),
+                        Command::Welcome => self.open_welcome(view, None),
                         Command::SetUpAgents => self.ask_about_agents(view),
                         Command::RunAction | Command::ActionsMenu | Command::EditActions | Command::StopAction | Command::HandFailure
                         | Command::Action1 | Command::Action2 | Command::Action3 | Command::Action4 | Command::Action5
@@ -1948,6 +2038,8 @@ impl Viewer {
                                 pane.page(view, pages);
                             }
                         }
+                        // Talking took it, where it can be.
+                        Command::Talk => {}
                         Command::Bigger => self.zoom(view, 1.0),
                         Command::Smaller => self.zoom(view, -1.0),
                         Command::ActualSize => self.zoom(view, 0.0),
@@ -2341,7 +2433,7 @@ impl Viewer {
     /// Shows on the Dock how many Agents wait for the user, after each
     /// event, as it changes; in control mode, only for the control channel.
     fn count_waiting(&mut self) {
-        let count = self.bar.as_ref().map_or(0, Bar::waiting) + self.fleet.waiting();
+        let count = self.dock_count();
         if count == self.badge {
             return;
         }
@@ -2428,7 +2520,11 @@ impl Viewer {
             bar.foot.on = settings.bar;
         }
         let updates = settings.agent_updates != self.settings.agent_updates;
+        let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
         self.settings = settings;
+        if keys {
+            self.install_keys(view);
+        }
         // The bar's count of this computer's updates goes at once where
         // they are turned off, and is asked for where they are turned on.
         if updates {
@@ -2552,6 +2648,7 @@ impl Viewer {
         }
         // A window onto one Terminal closes with it; the App shows another.
         if gone && !self.control && self.bar.is_none() {
+            super::talk::let_go_pending();
             self.app.terminate();
         }
     }
@@ -2566,10 +2663,17 @@ impl Viewer {
     /// authorization on the first one); otherwise, or if authorization is
     /// denied or unanswered, plays the sound itself as before.
     fn deliver_alert(&mut self, view: View, route: &Connection, alert: Alert) {
-        if !self.in_front(view) && self.notifications.available() {
+        // What rings is as the settings say of its kind and its workspace.
+        let Some((alert, ways)) = self.alert_ways(route, &alert) else { return };
+        let sound = self.settings.sounds && ways.has(crate::notifications::Ways::SOUND);
+        let own = sound && self.settings.rings.sound().is_some();
+        if ways.has(crate::notifications::Ways::SYSTEM) && !self.in_front(view) && self.notifications.available() {
             match self.notifications.auth() {
                 Some(Auth::Granted) => {
-                    self.post_notifications(route, &alert);
+                    self.post_notifications(route, &alert, sound && !own);
+                    if own {
+                        self.sound_alert(alert);
+                    }
                     return;
                 }
                 Some(Auth::NotAsked) => {
@@ -2578,19 +2682,15 @@ impl Viewer {
                 Some(Auth::Asking | Auth::Denied) | None => {}
             }
         }
-        if self.settings.sounds {
-            if self.control {
-                self.sounded.push((alert, SystemTime::now()));
-            } else {
-                self.player.play(alert.sound);
-            }
+        if sound {
+            self.sound_alert(alert);
         }
     }
 
     /// Posts one notification per waiting Terminal in `alert`, carrying
     /// Moonship's alert sound on the single most urgent Terminal when sounds
     /// are enabled.
-    fn post_notifications(&mut self, route: &Connection, alert: &Alert) {
+    fn post_notifications(&mut self, route: &Connection, alert: &Alert, sounds: bool) {
         let origin = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
         let Some(bar) = origin else { return };
         let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| bar.needs(id)).collect();
@@ -2599,7 +2699,7 @@ impl Viewer {
         }
         let sound_carrier = ids.iter().copied().find(|&id| bar.alert_sound(id) == Some(alert.sound)).or_else(|| ids.first().copied());
         let sound_file = format!("{}.wav", alert.sound.name());
-        let resolved_sound = if !self.settings.sounds {
+        let resolved_sound = if !sounds {
             notify::Sound::None
         } else if notify::bundle_has_resource(&sound_file) {
             notify::Sound::Named(&sound_file)
@@ -2640,6 +2740,7 @@ impl Viewer {
             self.agent_picker = None;
             self.agents_card = None;
             self.desk.page = None;
+            self.projects_page = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3272,12 +3373,14 @@ impl Viewer {
         }
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
+        self.describe_sent_notes(&mut rows);
         self.describe_link(&mut rows);
         self.describe_drops(&mut rows);
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
         }
+        self.describe_voice(&mut rows);
         if let Some(key) = self.behind() {
             let name = self.editors.file(key).and_then(|f| f.path()).unwrap_or("Changes");
             rows.push_str(&format!("behind {name} {}\n", self.review_area()));
@@ -3328,12 +3431,19 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
+        rows.push_str(&self.describe_project_find());
+        rows.push_str(&self.describe_switcher());
         rows.push_str(&self.describe_agent_picker());
+        rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
         rows.push_str(&self.describe_pull_marks());
+        rows.push_str(&self.describe_welcome());
+        rows.push_str(&self.describe_browser_more());
+        rows.push_str(&self.describe_projects_page());
         rows.push_str(&self.describe_usage());
+        rows.push_str(&self.describe_tidy());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
@@ -3423,6 +3533,7 @@ impl Viewer {
     }
 
     fn draw(&mut self, view: View) {
+        self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();
         // The window is called after the Terminal with keys, as Terminal.app's,
@@ -3549,6 +3660,7 @@ impl Viewer {
         if fading {
             view.request_frame();
         }
+        self.draw_voice(&mut over);
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()
             && let Some(caret) = bar.draw(says, (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)
@@ -3579,7 +3691,9 @@ impl Viewer {
             changes.draw(view, page, self.glyphs.scale, &self.theme, reads, &mut over);
         }
         let file_area = self.file_area();
+        let open_in = self.editor_for(false).map(|(_, name, more)| (name, more));
         if let Some(f) = &mut self.files && self.renaming.is_none() {
+            f.open_in = open_in;
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
         self.draw_new_work(view, &mut over);
@@ -3587,20 +3701,29 @@ impl Viewer {
             bar.panel_ground(&self.theme, &mut over);
             self.draw_panel(view, behind, &mut over);
         }
+        self.draw_welcome(&mut over);
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
+        self.draw_fall(&mut over);
+        self.draw_sent_notes(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         self.draw_request(view, &mut over);
+        self.draw_switcher(view, &mut over);
         if let Some(finder) = &self.finding {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
+        self.draw_project_find(view, &mut over);
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_actions_page(view, &mut over);
         self.draw_pull_page(view, &mut over);
+        self.draw_agent_picker_over_page(view, &mut over);
+        self.draw_browser_more(view, &mut over);
+        self.draw_projects_page(view, &mut over);
         self.draw_usage(&mut over);
+        self.draw_tidy(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
@@ -3716,6 +3839,9 @@ impl Viewer {
     /// Quits, installing first an update that is ready: the next launch
     /// is of it, and the Terminals run on in it.
     fn quit(&self, view: View) {
+        // Drafts let go in a list still open go now: an App that quits, also
+        // for an update, closes its lists (0.29).
+        super::talk::let_go_pending();
         if let Some(updater) = &self.updater {
             updater.install_ready();
         }
@@ -3862,6 +3988,10 @@ impl Viewer {
                     Err(reason) => reply(Err(reason)),
                 }
             }
+            ["welcome", words @ ..] if self.control => match self.obey_welcome(view, words) {
+                Ok(()) => reply(Ok(())),
+                Err(reason) => reply(Err(reason)),
+            },
             ["page", words @ ..] if self.control => match self.obey_pages(words) {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),
@@ -3930,6 +4060,8 @@ impl Viewer {
                 view.copy();
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
+            // A move sideways: pixels of a trackpad, or lines of a wheel.
+            ["wheel-sideways", x, y, dx, how @ ("pixels" | "lines")] => reply(number(x).and_then(|x| Ok((x, number(y)?, number(dx)?))).and_then(|(x, y, dx)| view.scroll(dx, 0, *how == "pixels", x, y))),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
             // Lines pasted at once, each `\n` a line's end.
             ["paste-lines", ..] => reply(view.paste(&line.split_once(' ').map_or("", |(_, text)| text).replace("\\n", "\n"))),
@@ -4085,6 +4217,7 @@ impl Viewer {
             ["dock-menu"] => reply_text(&native::dock_titles().join("\n")),
             ["dock-choose", title @ ..] => reply(native::choose_in_dock(&title.join(" "))),
             ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),
+            ["menu-checked", "word-wrap"] => reply_text(&view.checked(Command::WordWrap as isize).to_string()),
             ["option-key"] => reply_text(settings::option_name(view.option())),
             ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
             ["menu-title", "close"] => reply_text(&view.menu_title(Command::CloseTerminal as isize).unwrap_or_default()),
@@ -4281,40 +4414,12 @@ fn shown_title(title: &str) -> String {
     title.replace(desktop::window::MENU_DETAIL, " · ")
 }
 
-/// The command a key is the shortcut of, by its place on the keyboard: the
-/// menu misses some where a layout types another character there.
+/// The command a key is the shortcut of, where the menus did not take it:
+/// keys a person gave a command that the menus cannot match on their
+/// keyboard, and keys told by their place on it, where a layout types
+/// another character there.
 fn shortcut_of(key: &native::Key) -> Option<Command> {
-    use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
-    const TERMINALS: [Command; 9] = [
-        Command::Terminal1, Command::Terminal2, Command::Terminal3,
-        Command::Terminal4, Command::Terminal5, Command::Terminal6,
-        Command::Terminal7, Command::Terminal8, Command::LastTerminal,
-    ];
-    Some(match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
-        (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
-        (COMMAND, 0x1f) => Command::OpenFolder,
-        (held, 0x05) if held == COMMAND | OPTION => Command::Review,
-        (held, 0x11) if held == COMMAND | OPTION => Command::SwitchForm,
-        (CONTROL, TAB) => Command::NextTerminal,
-        (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
-        (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
-        (held, LEFT_BRACKET) if held == COMMAND | SHIFT => Command::PreviousTerminal,
-        (COMMAND, RIGHT_BRACKET) => Command::NextPane,
-        (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
-        (held, LEFT) if held == COMMAND | OPTION => Command::PaneLeft,
-        (held, RIGHT) if held == COMMAND | OPTION => Command::PaneRight,
-        (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
-        (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
-        (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
-        (held, LEFT_BRACKET) if held == COMMAND | OPTION => Command::NavigateBack,
-        (held, LEFT) if held == CONTROL | COMMAND => Command::DividerLeft,
-        (held, RIGHT) if held == CONTROL | COMMAND => Command::DividerRight,
-        (held, UP) if held == CONTROL | COMMAND => Command::DividerUp,
-        (held, DOWN) if held == CONTROL | COMMAND => Command::DividerDown,
-        (held, EQUAL) if held == CONTROL | COMMAND => Command::BalanceSplit,
-        (held, RIGHT_BRACKET) if held == COMMAND | OPTION => Command::NavigateForward,
-        _ => return None,
-    })
+    super::shortcuts::now().pressed(key)
 }
 
 /// A key as AppKit would hand it to the view: `down`, `repeat`, `up`, or

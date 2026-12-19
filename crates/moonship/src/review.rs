@@ -16,13 +16,13 @@ pub(crate) use changed::{Changed, Changes, changes};
 pub mod files;
 mod history;
 pub use history::{Catalog, Revision};
-pub(crate) use history::{Own, own};
+pub(crate) use history::{Own, own, recent};
 pub mod ship;
 pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
-pub use transport::{Answer, Call, in_words, run, serve};
+pub use transport::{Answer, Call, HIDE_SPACE, OURS, THEIRS, Trees, WHOLE, in_words, older, run, serve};
 #[cfg(test)]
 mod tests;
 
@@ -37,6 +37,11 @@ const BUSY: &str = "Git took too long. Refresh to check the current state.";
 pub(crate) const NOT_REPO: &str = "No Git repository in this terminal’s folder.";
 const APPLY_FAILED: &str = "Could not update the index. Refresh and check the change.";
 const CONFLICT: &str = "Resolve the merge conflict before staging this file.";
+/// Since 0.29: what a diff without whitespace leaves of a file.
+const SPACES: &str = "Only whitespace changed in this file.";
+const NO_SIDE: &str = "Both sides added this file: there is no common version to compare with.";
+const SIDE_GONE: &str = "This side deleted the file.";
+const SIDE_SAME: &str = "This side did not change the file.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
@@ -144,8 +149,13 @@ pub(crate) fn capture(
             sys::set_nonblocking(pipe.as_raw_fd()).map_err(|_| FAILED)?;
         }
         let deadline = Instant::now() + timeout;
-        let mut block = [0; 16384];
-        while Instant::now() < deadline {
+        let mut block = vec![0; 1 << 16];
+        let mut open = true;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(BUSY);
+            }
             if let Some(pipe) = &mut stdin {
                 match pipe.write(bytes) {
                     Ok(0) => return Err(failure),
@@ -160,35 +170,82 @@ pub(crate) fn capture(
                     Err(_) => return Err(failure),
                 }
             }
-            match out.read(&mut block) {
-                Ok(0) => {
-                    if let Some(status) = child.try_wait().map_err(|_| failure)? {
-                        return if status.success() || (allow_one && status.code() == Some(1)) {
-                            Ok(())
-                        } else {
-                            Err(failure)
-                        };
+            if open {
+                match out.read(&mut block) {
+                    Ok(0) => open = false,
+                    Ok(n) => {
+                        if output.len() + n > cap {
+                            return Err(LARGE);
+                        }
+                        output.extend_from_slice(&block[..n]);
+                        continue;
                     }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(_) => return Err(failure),
                 }
-                Ok(n) => {
-                    if output.len() + n > cap {
-                        return Err(LARGE);
-                    }
-                    output.extend_from_slice(&block[..n]);
-                    continue;
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => return Err(failure),
             }
-            std::thread::sleep(Duration::from_millis(3));
+            if !open && stdin.is_none() {
+                // All it wrote is read: what is left is its end.
+                return match ended(&mut child, deadline).map_err(|_| failure)? {
+                    Some(status) if status.success() || (allow_one && status.code() == Some(1)) => Ok(()),
+                    Some(_) => Err(failure),
+                    None => Err(BUSY),
+                };
+            }
+            // Nothing to read or to write now: wait on the pipes themselves
+            // until either moves, or the time is up.
+            let mut pipes = Vec::with_capacity(2);
+            if open {
+                pipes.push(sys::PollFd { fd: out.as_raw_fd(), events: sys::POLLIN, revents: 0 });
+            }
+            if let Some(pipe) = &stdin {
+                pipes.push(sys::PollFd { fd: pipe.as_raw_fd(), events: sys::POLLOUT, revents: 0 });
+            }
+            sys::poll(&mut pipes, left).map_err(|_| failure)?;
         }
-        Err(BUSY)
     };
     let result = receive();
     if result.is_err() && matches!(child.try_wait(), Ok(None)) {
         end(&mut child);
     }
     result.map(|_| output)
+}
+
+/// Waits for a child that closed its output to end, until `deadline`: its
+/// status, or `None` while it still runs then. Its end is watched by the
+/// system, so it is told the moment it comes.
+fn ended(child: &mut Child, deadline: Instant) -> io::Result<Option<std::process::ExitStatus>> {
+    if let Some(status) = child.try_wait()? {
+        return Ok(Some(status));
+    }
+    let queue = sys::Kqueue::new()?;
+    // An end that came before the watch began is not told by it; nor can a
+    // process be watched that is already ending. Both are looked for below.
+    let mut watched = match queue.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT) {
+        Ok(()) => true,
+        Err(e) if e.raw_os_error() == Some(sys::ESRCH) => false,
+        Err(e) => return Err(e),
+    };
+    let mut events = [sys::Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 2];
+    let mut pause = Duration::from_micros(20);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        if watched {
+            watched = queue.wait(&mut events, Some(left))? == 0;
+        } else {
+            // Told once, or ending when the watch began: its status comes a
+            // moment after its end, so this is looked for again at once,
+            // then less and less often.
+            std::thread::sleep(pause.min(left));
+            pause = (pause * 2).min(Duration::from_millis(50));
+        }
+    }
 }
 
 /// Git takes its lock files along when it is asked to stop. Killed, it
@@ -344,6 +401,28 @@ const PATCH: &[&str] = &[
     "--submodule=short",
     "--ignore-submodules=all",
 ];
+
+/// A diff as the window asked to see it: without whitespace, or with the
+/// whole file around the changes.
+fn shape(args: &mut Vec<&str>, options: u8) {
+    if options & WHOLE != 0 {
+        for arg in args.iter_mut().filter(|arg| **arg == "--unified=3") {
+            *arg = "--unified=100000000";
+        }
+    }
+    if options & HIDE_SPACE != 0 {
+        args.push("--ignore-all-space");
+    }
+}
+
+/// What is left of a diff once whitespace is hidden: nothing is no change
+/// that moved on.
+fn shaped(root: &Path, file: &File, data: Vec<u8>, options: u8) -> Result<Patch> {
+    if data.is_empty() && options & HIDE_SPACE != 0 {
+        return Err(SPACES);
+    }
+    finish_patch(root, file, data)
+}
 
 // Reject links, special files and unmerged entries. The two paths of
 // an index rename never become pathspecs for unrelated worktree edits.

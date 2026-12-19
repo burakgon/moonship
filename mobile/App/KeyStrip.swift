@@ -30,6 +30,9 @@ struct KeyStrip: View {
     @Environment(Preferences.self) private var preferences
     @ScaledMetric(relativeTo: .subheadline) private var scaledHeight: CGFloat = 44
     private var keyHeight: CGFloat { min(74, scaledHeight) }
+    /// The band's height: on a short screen as little room around the keys
+    /// as a press needs, for one more row of the terminal.
+    private var band: CGFloat { fleet.short ? keyHeight : max(52, keyHeight + 8) }
     @State private var lastModifier: (UInt8, ContinuousClock.Instant)?
 
     var body: some View {
@@ -44,7 +47,7 @@ struct KeyStrip: View {
             if reading { terminal.showsArrowKeys = false }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 5).padding(.vertical, 3)
+        .padding(.horizontal, 5).padding(.vertical, fleet.short ? 0 : 3)
         .background(theme.sheet)
         .overlay(alignment: .top) { Rectangle().fill(theme.onGround).frame(height: 0.5) }
         .onChange(of: preferences.keyBar) {
@@ -59,7 +62,7 @@ struct KeyStrip: View {
             if let position = terminal.historyPosition, terminal.canType {
                 HistoryControls(terminal: terminal, position: position)
                     .id(ObjectIdentifier(terminal))
-                    .frame(height: max(52, keyHeight + 8))
+                    .frame(height: band)
             } else {
                 ScrollViewReader { scroll in
                     GeometryReader { proxy in
@@ -77,7 +80,7 @@ struct KeyStrip: View {
                                 secondary(width)
                             }
                         }
-                    }.frame(height: max(52, keyHeight + 8))
+                    }.frame(height: band)
                         .onChange(of: preferences.keyBar) { previous, layout in
                             if let key = layout.reveal(after: previous) { scroll.scrollTo(key) }
                         }
@@ -123,7 +126,7 @@ struct KeyStrip: View {
                 }
                 .frame(maxWidth: 560).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }.frame(height: max(52, keyHeight + 8))
+        }.frame(height: band)
     }
 
     private var closeArrows: some View {

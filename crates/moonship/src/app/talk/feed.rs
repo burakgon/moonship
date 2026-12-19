@@ -1104,6 +1104,9 @@ impl<'a> Builder<'a> {
                 if actions.is_empty() {
                     actions.extend(item.j.get("action").and_then(button));
                 }
+                // Going on at the reset is the line over the field's: the
+                // note stays a record of when the plan ran out.
+                actions.retain(|(id, _)| id != "continue-at-reset");
                 let height = laid.height.max(20.) + 8. + if actions.is_empty() { 0. } else { 40. };
                 let act = actions.first().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
                 self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: item.str("tone").to_owned(), actions }, act);
@@ -1446,7 +1449,7 @@ pub fn words(row: &Row) -> String {
         Body::Divider { label, .. } => label.clone(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
-        Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
+        Body::Summary { files, add, del } => format!("{} +{add} −{del}", of_files(*files)),
         Body::Foot { .. } => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }

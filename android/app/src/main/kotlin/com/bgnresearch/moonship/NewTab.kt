@@ -58,10 +58,10 @@ internal fun NewTabSheet(fleet: Fleet, sheet: NewTab) {
     // How agents open from here, remembered on this phone; a chat to begin with.
     var chat by remember { mutableStateOf(prefs.getBoolean(FORM, true)) }
     val page = sheet.options
-    ModalBottomSheet(onDismissRequest = { if (fleet.panel === sheet) fleet.back() }, sheetState = state, containerColor = ink.card,
+    ModalBottomSheet(onDismissRequest = { if (fleet.panel === sheet) fleet.back() }, sheetState = state, containerColor = ink.sheet,
         contentColor = ink.text, sheetMaxWidth = 560.dp,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = page == null),
-        modifier = Modifier.testTag("new-tab-sheet").semantics { paneTitle = fleet.app.getString(R.string.new_tab_here) }) {
+        modifier = Modifier.sheetEdge().testTag("new-tab-sheet").semantics { paneTitle = fleet.app.getString(R.string.new_tab_here) }) {
         // Asked while it is seen: a file changed by hand, what each plan has left, and what each profile's model is called.
         LaunchedEffect(sheet) {
             launch { host.readProfiles() }
@@ -80,7 +80,7 @@ internal fun NewTabSheet(fleet: Fleet, sheet: NewTab) {
 @Composable
 private fun NewTabList(fleet: Fleet, sheet: NewTab, chat: Boolean, form: (Boolean) -> Unit) {
     val host = sheet.host
-    val profiles = host.agentProfiles
+    val profiles = host.agentProfiles?.filter { !it.hidden }
     val say = appWords()
     fun go(then: () -> Unit) {
         if (fleet.panel === sheet) fleet.back()
@@ -135,7 +135,7 @@ private fun AgentsHeading(chats: Boolean, chat: Boolean, form: (Boolean) -> Unit
     FlowRow(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically) {
-        Text(t(R.string.new_tab_agents).uppercase(LocalConfiguration.current.locales[0] ?: Locale.getDefault()),
+        Text(t(R.string.new_tab_agents).uppercase(LocalConfiguration.current.locales[0] ?: Locale.ROOT),
             Modifier.padding(end = 12.dp).semantics { heading() }, color = ink.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             letterSpacing = .5.sp)
         if (chats) FormControl(t(R.string.new_tab_open_agents_as), "new-tab-form", chat, choose = form)

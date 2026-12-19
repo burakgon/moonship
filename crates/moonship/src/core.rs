@@ -7,6 +7,8 @@ mod agent_tab;
 mod conversations;
 mod line_editor;
 mod projects;
+mod list;
+mod held;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::claude;
@@ -312,10 +314,18 @@ struct Core {
     /// its agent tells which one it has: a second resume in that moment
     /// would start it twice.
     resuming: BTreeMap<u32, (&'static str, String, Instant)>,
+    /// parity (0.29): what the agent a chat runs in its Terminal form told,
+    /// by Terminal, kept for the chat and taken for nothing else.
+    held: BTreeMap<u32, held::Kept>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
     keeping: crate::awake::Keeping,
+    /// The rows a person put away, and the notifications.
+    list: list::List,
+    /// The agent each Terminal opened as `install:NAME` installs: a second
+    /// install of one waits until its first ended.
+    installs: BTreeMap<u32, String>,
 }
 
 impl Core {
@@ -482,6 +492,10 @@ impl Core {
             return;
         }
         let top = t.pid;
+        // The agent a chat runs in its Terminal form: the chat's (parity).
+        if self.held_report(id, &heard, body) {
+            return;
+        }
         let (chats, talks) = (self.layout.chats(), self.layout.talks());
         let changed = match heard.report {
             // A report that is no good takes back whatever its program
@@ -855,6 +869,7 @@ impl Core {
             }
         }
         self.layout.restore(saved, &opened);
+        self.list_restored(&opened);
         self.keep_layout_now();
         Reply::Restored { ids }
     }
@@ -914,11 +929,15 @@ impl Core {
             antigravities: BTreeMap::new(),
             finds: Vec::new(),
             resuming: BTreeMap::new(),
+            held: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
+            list: list::List::default(),
+            installs: BTreeMap::new(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
+        core.list = list::List::load(core.owner);
         // A file of this Keeper's is this Core's to keep; one of another's
         // waits to be restored.
         core.kept = match core.restore_path.as_deref().and_then(restore::read) {
@@ -953,6 +972,7 @@ impl Core {
                 }
             }
             self.stamp();
+            self.tend_list();
             // Any agent at work keeps the computer awake, as the list shows
             // it: one that waits for the person or rests does not.
             self.keeping.works(self.layout.works());
@@ -1004,6 +1024,8 @@ impl Core {
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
+            // The list is tended as the turn ends.
+            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -1095,6 +1117,13 @@ impl Core {
     fn respond(&mut self, client: RawFd, request: Request) -> Reply {
         match request {
             Request::Open { argv, cwd, env } => {
+                // An agent's install while its first still runs: that one,
+                // in front, rather than two installs of it at once.
+                if let Some(id) = crate::app::welcome::catalogue::installs(&argv).and_then(|agent| self.install_running(agent)) {
+                    let _ = self.layout.focus(id);
+                    self.keep_layout_now();
+                    return Reply::Opened { id };
+                }
                 // A shell or a newly launched Agent can open Helpers even
                 // before a first Status. A stale inherited id opens a Tab.
                 let parent = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL="))
@@ -1131,6 +1160,22 @@ impl Core {
                 Some(t) => Reply::Screen { rows: t.screen.rows() },
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            // Words for an agent go in only while it has its Terminal in
+            // front: the pty's foreground group is read here, in the turn
+            // that hands the bytes on.
+            Request::WriteFor { id, pid, bytes } => {
+                let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
+                    return Reply::Failed { reason: format!("no terminal {id}") };
+                };
+                let Some(conversation) = self.layout.conversation(id).filter(|conversation| conversation.pid == pid) else {
+                    return Reply::Failed { reason: wire::ELSEWHERE.into() };
+                };
+                let title = crate::conversations::title(conversation.agent);
+                if !agent_in_front(t.pid, pid, title) {
+                    return Reply::Failed { reason: wire::behind(if title.is_empty() { "The agent" } else { title }, id) };
+                }
+                self.respond(client, Request::Write { id, bytes })
+            }
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
                 if self.layout.consultations.latest(id).is_some()
                     && sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid)).is_some() {
@@ -1325,10 +1370,15 @@ impl Core {
             Request::Usage { .. } => Reply::Failed { reason: "Ask what a plan has left with `moonship usage`.".into() },
             // A version is asked of the agent's program and the network:
             // the same.
+            Request::Held { id, pid, mark } => self.held_told(client, id, pid, mark),
             Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();
+                // What a project always starts with is told in its row.
+                if words.first().is_some_and(|word| word == "always") && words.len() > 2 {
+                    self.projects.changed();
+                }
                 match told {
                     Ok(text) => Reply::Text { text },
                     Err(reason) => Reply::Failed { reason },
@@ -1479,6 +1529,7 @@ impl Core {
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
+            Request::List(words) => self.list_request(client, &words),
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
@@ -2181,7 +2232,7 @@ impl Core {
 
     /// What the Sidebar shows, told by this computer's clock.
     fn sidebar(&self) -> layout::Sidebar {
-        layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) }
+        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
     }
 
     /// Notes since when the Agents that changed are as they are now.
@@ -2231,6 +2282,7 @@ impl Core {
         self.layout.remove(id);
         self.codexes.remove(&id);
         self.antigravities.remove(&id);
+        self.held.remove(&id);
         // Followers forget it.
         self.changed.insert(id);
         self.send_keeper(&ToKeeper::Close { id });
@@ -2300,6 +2352,11 @@ impl Core {
     /// Opens a Terminal that runs `argv`. `through` is the profile of the
     /// Terminal this one stands in for, where it does.
     fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, through: Option<crate::profiles::Through>) -> io::Result<u32> {
+        // An agent's install, never a second one while its first runs.
+        let installs = crate::app::welcome::catalogue::installs(argv).map(str::to_owned);
+        if let Some(running) = installs.as_deref().and_then(|agent| self.install_running(agent)) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("It is being installed in Terminal {running}.")));
+        }
         // `claude@work`, from any client and over a Bridge: the agent as
         // it was set up on this computer, the one place its file is read.
         let opener = parent.map_or("", |parent| self.layout.profile(parent));
@@ -2317,11 +2374,21 @@ impl Core {
         // Terminal named after it and known by the word.
         let action = crate::projects::actions::program_of(exe, argv, cwd).transpose().map_err(io::Error::other)?;
         let argv = action.as_ref().map_or(argv, |(argv, ..)| &argv[..]);
+        // `install:claude`: an agent installed by its makers' line in a
+        // Terminal the person sees, named for it.
+        let install = crate::app::welcome::catalogue::program_of(exe, argv).transpose().map_err(io::Error::other)?;
+        let argv = install.as_ref().map_or(argv, |(argv, _)| &argv[..]);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
         let mut env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
+        // The variables of the project the folder is in, before the
+        // profile's: what an agent was set up with wins.
+        for (name, value) in crate::projects::settings::variables_for(cwd) {
+            env.retain(|(known, _)| *known != name);
+            env.push((name, value));
+        }
         for (name, value) in profile.iter().flat_map(|start| &start.env) {
             env.retain(|(known, _)| known != name);
             env.push((name.clone(), value.clone()));
@@ -2427,7 +2494,22 @@ impl Core {
             let _ = self.layout.rename(id, &name);
             self.layout.set_program(id, word);
         }
+        if let Some((_, name)) = &install {
+            let _ = self.layout.rename(id, name);
+        }
+        if let Some(agent) = installs {
+            self.installs.insert(id, agent);
+        }
         Ok(id)
+    }
+
+    /// The Terminal that runs the install of `agent`, found as it was
+    /// opened, `install:NAME`, whatever it is called now; until its install
+    /// said it ended, as it does before it waits for Return.
+    fn install_running(&mut self, agent: &str) -> Option<u32> {
+        let terminals = &self.terminals;
+        self.installs.retain(|id, _| terminals.get(id).is_some_and(|t| !t.ended && t.exit_status.is_none()));
+        self.installs.iter().find(|(id, name)| name.as_str() == agent && terminals.get(id).is_some_and(|t| t.screen.title() != crate::app::welcome::catalogue::ENDED)).map(|(id, _)| *id)
     }
 
     /// Changes the layout as a client asked, answering whether it could.
@@ -3013,6 +3095,19 @@ pub const SETTLE_OWED: u64 = 64 << 10;
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.
 pub const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+
+/// Whether what is typed in the Terminal whose own program is `program`
+/// reaches the agent whose conversation goes on in process `pid`, titled
+/// `title`: the group its pty has in front is that process's, or the one
+/// the agent's own program there leads, which shows a conversation that
+/// goes on in another process (Claude Code's background sessions). Not so
+/// while the agent is stopped, as Ctrl-Z stops it and gives its shell the
+/// Terminal, nor while another program has it: words then land on a
+/// shell's command line, or in that program.
+fn agent_in_front(program: Pid, pid: Pid, title: &str) -> bool {
+    let Some(front) = sys::front_group(program) else { return false };
+    sys::in_group(pid, front) || sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
+}
 
 /// The program in the foreground of a Terminal whose program is `pid`, and
 /// whether closing the Terminal would end work: whatever runs there but the

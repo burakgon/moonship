@@ -20,6 +20,14 @@ pub mod pictures;
 mod play;
 mod show;
 mod talk;
+pub mod checkpoint;
+mod turns;
+mod unsent;
+mod brief;
+mod copy;
+/// What a message, and a draft's words or quotes, may say (0.29: the
+/// window holds quotes to it).
+pub use talk::TEXT_MAX;
 pub mod trust;
 
 use js::J;
@@ -28,11 +36,12 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|gemini|… [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
+const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|gemini|… [--model M] [--effort E] [--mode M] [--resume SESSION] [--from CHAT --at ITEM [--as side|own|continue] [--draft TEXT]] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | resume ID | answer ID ASK CHOICE
-       moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL";
+       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
+       moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL
+       moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID";
 
 /// The agents a chat can be held with, by the names clients use: those of
 /// before 0.29 in their order, then Pi, then every one that speaks ACP
@@ -162,15 +171,72 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         program.extend([flag.clone(), id.clone()]);
         rest = more;
     }
+    // A copy of a chat of this computer up to an answer: a fork, or a side
+    // question (0.29).
+    if let [from, chat, at, item, more @ ..] = rest
+        && from == "--from"
+        && at == "--at"
+    {
+        let continues = matches!(more, [flag, what, ..] if flag == "--as" && what == "continue");
+        if !(forks(agent) || continues) || !journal::valid(chat) || !item_id(item) {
+            return wrong();
+        }
+        program.extend([from.clone(), chat.clone(), at.clone(), item.clone()]);
+        rest = more;
+        if let [flag, what, more @ ..] = rest
+            && flag == "--as"
+        {
+            // Whether the chat is kept here, its program finds: the Core
+            // may keep its state elsewhere than the programs it starts.
+            if !COPIES.contains(&what.as_str()) {
+                return wrong();
+            }
+            program.extend([flag.clone(), what.clone()]);
+            rest = more;
+        }
+    }
     match rest {
         [] => {}
         // The words as they are, even "-".
         [flag, text] if flag == "--first" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
             program.extend([flag.clone(), text.clone()]);
         }
+        // Words for the field of a copy, unsent: a side question's quote.
+        [flag, text] if flag == "--draft" && program.iter().any(|word| word == "--from") && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
+            program.extend([flag.clone(), text.clone()]);
+        }
         _ => return wrong(),
     }
     Some(Ok(program))
+}
+
+/// Whether a chat with `agent` can begin as a copy of another up to an
+/// answer: the one place this is decided. Any agent continues another's.
+pub fn forks(agent: &str) -> bool {
+    matches!(agent, "claude" | "codex")
+}
+
+/// The copy of another chat a new one begins as, if it does.
+fn copy_of(new: &New, chat: &str, folder: &mut String) -> Result<Option<copy::Copy>, String> {
+    let Some((from, at, how)) = new.from.as_deref() else { return Ok(None) };
+    if from.is_empty() || at.is_empty() {
+        return Err("--from names a chat and --at an item of it.".into());
+    }
+    let mut copy = copy::of(from, at, how.as_deref(), new.agent, chat, folder)?;
+    if let Some(copy) = &mut copy {
+        copy.draft = new.draft.clone().filter(|draft| !draft.trim().is_empty() && draft.len() <= talk::TEXT_MAX);
+    }
+    Ok(copy)
+}
+
+/// How a chat begins as a copy of another: a side question beside it, a
+/// fork in a workspace of its own, another agent continuing it. A plain
+/// fork says none.
+const COPIES: [&str; 3] = ["side", "own", "continue"];
+
+/// An item's id as a chat makes them: letters, digits, `.`, `_`, `-`.
+fn item_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 /// Lets go of conversations whose tab closed more than 30 days ago, once
@@ -255,9 +321,14 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--effort" => new.effort = Some(value),
                     "--mode" => new.mode = Some(value),
                     "--resume" if session_id(agent, &value) => new.resume = Some(value),
+                    "--from" if journal::valid(&value) => new.from.get_or_insert_default().0 = value,
+                    "--at" if item_id(&value) => new.from.get_or_insert_default().1 = value,
+                    "--as" if COPIES.contains(&value.as_str()) => new.from.get_or_insert_default().2 = Some(value),
                     "--after" => new.after = Some(value.parse().map_err(|_| "--after takes a process")?),
                     // The first words, as they are: also "-".
                     "--first" => new.message = Some(value),
+                    // Words for the field of a copy, unsent (0.29).
+                    "--draft" => new.draft = Some(value),
                     // A new workspace's setup, run first.
                     "--setup" => new.setup.get_or_insert_with(Default::default).command = value,
                     "--setup-root" => new.setup.get_or_insert_with(Default::default).root = value,
@@ -275,11 +346,28 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
         // What waits after a stop, or a failed turn, goes on (0.29).
         ["resume", id] => simple(id, J::obj().with("do", "go")),
+        // Going on once its plan starts anew, or not.
+        ["go-on", id] => simple(id, J::obj().with("do", "go-on").with("at", "reset")),
+        ["go-on", id, "off"] => simple(id, J::obj().with("do", "go-on").with("at", "off")),
         ["form", id, form @ ("terminal" | "chat")] => {
             person()?;
             simple(id, J::obj().with("do", "form").with("form", *form))
         }
         ["continue", id] => continue_as_chat(id),
+        ["rewind", id, message] => {
+            person()?;
+            simple(id, J::obj().with("do", "rewind").with("id", *message))
+        }
+        ["rewind", id, message, "--files"] => {
+            person()?;
+            simple(id, J::obj().with("do", "rewind").with("id", *message).with("files", true))
+        }
+        ["undo", id] => {
+            person()?;
+            simple(id, J::obj().with("do", "undo"))
+        }
+        ["turns", id] => turns(id).map(|()| 0),
+        ["brief", id] => print_brief(id).map(|()| 0),
         ["connect", id] => relay(id).map(|()| 0),
         ["follow", terminal] => follow(terminal).map(|()| 0),
         ["answer", id, ask, choice] => {
@@ -309,11 +397,17 @@ struct New<'a> {
     message: Option<String>,
     /// What runs before the agent's first process.
     setup: Option<Box<drive::setup::Plan>>,
+    /// A chat of this computer it begins as a copy of, up to the end of the
+    /// turn of an item of it; and whether that is a side question.
+    /// The chat, the item, and how (`--as`).
+    from: Option<Box<(String, String, Option<String>)>>,
+    /// Words its field begins with, unsent: a copy's alone.
+    draft: Option<String>,
 }
 
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
-    let folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let mut folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let mut first = None;
     // A new workspace's setup: kept in the head, run before the agent.
     let setup = match &start {
@@ -338,7 +432,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("agent", agent)
                 .with("name", name)
                 .with("folder", head.str("folder").unwrap_or(&folder))
-                .with("session", "")
+                .with("session", head.str("session").unwrap_or_default())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms())
                 .with("play", true);
@@ -384,6 +478,7 @@ fn program(start: Start) -> Result<(), String> {
                     if let Some(thinking) = chosen("thinking") {
                         let _ = drive::Driver::option(&mut claude, "thinking", &js::J::from(thinking));
                     }
+                    claude.forked(drive::back::Fork::of(talk.head.get("fork")));
                     Box::new(claude)
                 }
                 Some("codex") => {
@@ -391,6 +486,7 @@ fn program(start: Start) -> Result<(), String> {
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
                     let chosen = drive::codex::own::Chosen { model: chosen("model"), effort: chosen("effort"), mode };
                     let mut joined = drive::codex::joined::Joined::own(&talk.chat, &place, &session, chosen, &known);
+                    joined.forked(drive::back::Fork::of(talk.head.get("fork")), talk.head.get("from").and_then(|f| f.str("as")) == Some("side"));
                     // A turn may go on at the server, and Codex may ask:
                     // joined at once, unless a setup is to run first.
                     if !session.is_empty() || talk.head.get("setup").is_none() {
@@ -420,6 +516,7 @@ fn program(start: Start) -> Result<(), String> {
             let chat = journal::new_id()?;
             // A conversation of Codex's found again goes on here.
             let session = new.resume.clone().unwrap_or_default();
+            let copy = copy_of(&new, &chat, &mut folder)?;
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", "codex")
@@ -433,9 +530,16 @@ fn program(start: Start) -> Result<(), String> {
                     head.set(id, chosen.as_str());
                 }
             }
-            let talk = talk::Talk::create(&chat, with_setup(head))?;
+            if let Some(copy) = &copy {
+                copy.mark(&mut head);
+            }
+            let mut talk = talk::Talk::create(&chat, with_setup(head))?;
             let chosen = drive::codex::own::Chosen { model: new.model.clone(), effort: new.effort.clone(), mode: new.mode.clone() };
             let mut joined = drive::codex::joined::Joined::own(&chat, &folder, &session, chosen, &[]);
+            if let Some(copy) = copy {
+                joined.forked(copy.fork.clone(), copy.side());
+                copy.into(&mut talk);
+            }
             first = new.message.filter(|m| !m.trim().is_empty());
             // Begun empty, it finds the server at once, for what can be
             // chosen, and one found again for what was said; first words
@@ -487,6 +591,7 @@ fn program(start: Start) -> Result<(), String> {
         Start::New(new) if drive::acp::Acp::agent(new.agent).is_some() => {
             let chat = journal::new_id()?;
             let session = new.resume.clone().unwrap_or_default();
+            let copy = copy_of(&new, &chat, &mut folder)?;
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", new.agent)
@@ -500,7 +605,13 @@ fn program(start: Start) -> Result<(), String> {
                     head.set(id, chosen.as_str());
                 }
             }
-            let talk = talk::Talk::create(&chat, with_setup(head))?;
+            if let Some(copy) = &copy {
+                copy.mark(&mut head);
+            }
+            let mut talk = talk::Talk::create(&chat, with_setup(head))?;
+            if let Some(copy) = copy {
+                copy.into(&mut talk);
+            }
             let mut acp = drive::acp::Acp::new(new.agent, &chat, &folder, &session, new.model.clone(), new.mode.clone());
             acp.effort(new.effort.clone());
             // One found again tells what was said as it loads it.
@@ -530,6 +641,9 @@ fn program(start: Start) -> Result<(), String> {
                 Some(session) => session.clone(),
                 None => drive::claude::uuid_of(&journal::new_id()?),
             };
+            // A copy of another chat up to an answer: what was said there,
+            // and Claude's own copy of its conversation up to that answer.
+            let copy = copy_of(&new, &chat, &mut folder)?;
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", "claude")
@@ -543,9 +657,16 @@ fn program(start: Start) -> Result<(), String> {
                     head.set(id, chosen.as_str());
                 }
             }
+            if let Some(copy) = &copy {
+                copy.mark(&mut head);
+            }
             let mut talk = talk::Talk::create(&chat, with_setup(head))?;
             let mut claude = drive::claude::Claude::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
             claude.after(new.after);
+            if let Some(copy) = copy {
+                claude.forked(copy.fork.clone());
+                copy.into(&mut talk);
+            }
             if new.resume.is_some() {
                 // A conversation begun in a Terminal: what was said there,
                 // from Claude's own transcript. Its agent starts with the
@@ -973,8 +1094,33 @@ fn list() -> Result<(), String> {
     Ok(())
 }
 
-/// The whole conversation, as plain lines or as its items in JSON.
-fn read(id: &str, as_json: bool) -> Result<(), String> {
+/// Each turn of the conversation, a line each: its item, how many files it
+/// changed, lines added and removed, and the checkpoints of its files
+/// before and after it (0.29).
+fn turns(id: &str) -> Result<(), String> {
+    let (_, items) = everything(id)?;
+    let mut out = std::io::stdout().lock();
+    for (n, turn) in items.iter().filter(|i| i.str("kind") == Some("turn")).enumerate() {
+        let number = |key: &str| turn.num(key).filter(|n| n.is_finite() && *n >= 0.0).map_or_else(|| "-".to_owned(), |n| format!("{}", n as u64));
+        let checkpoint = turn.get(talk::CHECKPOINT);
+        let tree = |key: &str| checkpoint.and_then(|c| c.str(key)).unwrap_or("-").to_owned();
+        let _ = writeln!(out, "{}\t{}\t{}\t+{}\t-{}\t{}\t{}", n + 1, turn.str("id").unwrap_or_default(), number("files"), number("add"), number("del"), tree("before"), tree("after"));
+    }
+    Ok(())
+}
+
+/// What another agent continuing the conversation would be told of it.
+fn print_brief(id: &str) -> Result<(), String> {
+    let (line, items) = everything(id)?;
+    let hello = &line.hello;
+    let name = hello.str("name").unwrap_or("the agent");
+    print!("{}", brief::brief(name, hello.str("folder").unwrap_or_default(), &items));
+    Ok(())
+}
+
+/// The chat as it was read, with its hello and state, and all its items,
+/// in order.
+fn everything(id: &str) -> Result<(Line, Vec<J>), String> {
     let mut line = connect(id, talk::PAGE_MAX)?;
     let mut items = std::mem::take(&mut line.items);
     let mut more = items.len() >= talk::PAGE_MAX;
@@ -990,6 +1136,12 @@ fn read(id: &str, as_json: bool) -> Result<(), String> {
         items = older;
     }
     items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
+    Ok((line, items))
+}
+
+/// The whole conversation, as plain lines or as its items in JSON.
+fn read(id: &str, as_json: bool) -> Result<(), String> {
+    let (line, items) = everything(id)?;
     use std::io::IsTerminal;
     let plain = !std::io::stdout().is_terminal();
     let mut out = std::io::stdout().lock();

@@ -108,6 +108,7 @@ impl Viewer {
             Event::Wake => {
                 // Versions and plans come with a wake too: drawn as they do.
                 card.poll(&view.waker());
+                card.take_typed(view);
                 card.look(&view.waker());
                 view.request_frame();
                 if let Some((section, ids)) = card.pressed() {
@@ -173,6 +174,17 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::SignIn(section, profile) => self.sign_in(view, section, *profile),
+            // The one picker, for what starts in the chosen profile's place.
+            Outcome::Fallback(under) => {
+                let picked = card.chosen_id().map(str::to_owned).and_then(|id| {
+                    let section = card.section()?;
+                    let now = section.profile(&id)?.fallback.clone();
+                    Some((section.connection.clone(), id, now))
+                });
+                if let Some((connection, id, now)) = picked {
+                    self.pick_fallback(view, &connection, under, &id, &now);
+                }
+            }
             // The system's panel; under the seam, whose `agents-folder`
             // answers as it would.
             Outcome::ChooseFolder => {

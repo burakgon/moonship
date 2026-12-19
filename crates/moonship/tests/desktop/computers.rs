@@ -95,7 +95,7 @@ fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() 
     let agent = agent_in(&pair.there, "Orbit", &[("working", "Reading", "Fix the list"), ("blocked:kind=question", "Which port?", "Fix the list")]);
     let name = format!("studio.{agent}");
     agent_reads(&mut app, &name, "working back now Fix the list | Reading");
-    assert_eq!(app.menu_of(&format!("agent {name}")), ["Open"]);
+    assert_eq!(app.menu_of(&format!("agent {name}")), ["Open", "Mark as Done", "Snooze…", "Mute Notifications"]);
     pair.there.ok(&["write", &agent, "\r"]);
     agent_reads(&mut app, &name, "waiting back now Fix the list | Which port?");
     app.click("workspace local.Atlas");

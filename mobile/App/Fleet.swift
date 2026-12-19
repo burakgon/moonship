@@ -34,6 +34,8 @@ enum Panel: Identifiable {
     /// The workspace's project files, to open one in a tab.
     case project(UUID, TerminalID)
     case keyBar
+    /// A workspace's pull request (0.29).
+    case pull(UUID, TerminalID)
 
     enum Presentation { case sheet, fullScreen }
 
@@ -47,6 +49,17 @@ enum Panel: Identifiable {
     var ownsNavigation: Bool {
         switch self {
         case .compose, .live, .changes: true
+        default: false
+        }
+    }
+
+    /// A list or page that is often short: the sheet is as tall as it is,
+    /// a card in the middle of a wide screen.
+    var fits: Bool {
+        switch self {
+        case .connections, .changes, .sessions, .resume, .addProject, .project, .computer, .discover, .keyBar,
+            .login:
+            true
         default: false
         }
     }
@@ -112,6 +125,20 @@ final class Fleet {
     var visibility: NavigationSplitViewVisibility = .all
     var locked = Preferences.shared.lock
     var expanded = false
+    /// The window is short: one thin line at the top of the work.
+    var short = false
+    /// The bars' buttons stand in a column at the side, as on a Duo's
+    /// cover: the ones a thumb uses most go to its foot.
+    var sideBar = false
+
+    /// The work's navigation bar goes where the window is short and the
+    /// bars' buttons stand at its side (a Duo's cover, an open Duo): back and
+    /// the menu stand at the two ends of the line of tabs, Changes and the
+    /// chat's switch at the foot of the side bar. Kept in the bar, they left a
+    /// band of 24 points over the tabs: one terminal row and one chat line.
+    var barHidden: Bool { short && sideBar }
+    /// The list's buttons stand in its first heading, with no bar over it.
+    var listBarHidden: Bool { short && sideBar }
     var roomForPanes = false {
         didSet {
             guard oldValue != roomForPanes else { return }

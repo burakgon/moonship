@@ -39,7 +39,7 @@ internal fun Sheet(title: String, dismiss: () -> Unit, content: @Composable Colu
         onDismissRequest = dismiss, sheetState = rememberBottomSheetState(
             SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
-        containerColor = ink.card, contentColor = ink.text,
+        containerColor = ink.sheet, contentColor = ink.text, modifier = Modifier.sheetEdge(),
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 26.dp),
@@ -60,6 +60,7 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     val host = state.host
     val context = LocalContext.current
     state.rename?.let { RenameTab(it) { state.rename = null } }
+    state.actions?.let { ws -> ActionsSheet(state.fleet, host, ws) { state.actions = null } }
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
     state.asChat?.let { intent ->
         val facts = intent.target.session.facts

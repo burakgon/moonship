@@ -110,6 +110,9 @@ pub struct Claude {
     working: bool,
     stopping: bool,
     result: bool,
+    /// This turn said its plan is used up: its result, which says it too,
+    /// says it not twice.
+    limit_said: bool,
     /// Claude said it runs since this turn's message went: an idle before
     /// that belongs to the turn before.
     running: bool,
@@ -179,6 +182,9 @@ pub struct Claude {
     called: String,
     /// What the chat's panels asked and what they show (0.29).
     parity: parity::Parity,
+    /// The conversation this one begins as a copy of, up to an answer:
+    /// Claude Code makes the copy as it takes the next message.
+    fork: Option<super::back::Fork>,
 }
 
 impl Claude {
@@ -224,6 +230,7 @@ impl Claude {
             begun: false,
             fresh: false,
             limit_until: None,
+            limit_said: false,
             after: None,
             after_since: None,
             background: false,
@@ -239,6 +246,7 @@ impl Claude {
             said_inside: HashMap::new(),
             called: String::new(),
             parity: Default::default(),
+            fork: None,
         };
         // One taken up again has its name already.
         claude.called();
@@ -252,11 +260,21 @@ impl Claude {
     }
 
     /// The conversation has begun at Claude's: kept in the journal's head.
+    /// A copy it began as is made by now.
     fn taken(&mut self) {
         if !self.begun {
             self.begun = true;
             self.events.push(Event::Chosen("begun", "yes".into()));
         }
+        if self.fork.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
+    }
+
+    /// Begins as a copy of another conversation, up to an answer of it,
+    /// as the head says.
+    pub fn forked(&mut self, fork: Option<super::back::Fork>) {
+        self.fork = fork;
     }
 
     /// Starts the agent only once process `pid` is gone.
@@ -268,7 +286,7 @@ impl Claude {
     /// What every chat with Claude can do.
     pub fn can() -> J {
         // From 0.29 also: begin anew, and what its panels ask (`asked`).
-        J::Arr(["images", "steer", "queue", "compact", "stop", "clear", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
+        J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
     }
 
     /// Starts `claude` without its interface, and asks it what it is.
@@ -328,7 +346,16 @@ impl Claude {
         if let Some(mode) = &self.mode {
             command.args(["--permission-mode", mode]);
         }
-        if self.resume {
+        if let Some(fork) = self.fork.clone().filter(|_| !self.begun) {
+            // A copy of another conversation up to an answer, made under
+            // this one's id as Claude takes the next message; the other
+            // stays as it is. Begun before anything was said: anew.
+            match &fork.at {
+                Some(at) => command.args(["--resume", &fork.from, "--fork-session", "--session-id", &self.session, "--resume-session-at", at]),
+                None => command.args(["--session-id", &self.session]),
+            };
+            command.env_remove("CLAUDE_CODE_RESUME_INTERRUPTED_TURN").env_remove("CLAUDE_CODE_RESUME_REASON");
+        } else if self.resume {
             // Without CLAUDE_CODE_RESUME_INTERRUPTED_TURN: with it, a turn
             // that was lost is taken up again by itself before the next
             // message (tried on 2.1.348): nothing is to run twice unasked.
@@ -1170,6 +1197,11 @@ impl Claude {
     fn failure(&mut self, error: &str, text: &str) {
         match error {
             "rate_limit" => {
+                // Its plan stops this turn: the chat may go on at the reset.
+                self.events.push(Event::State(J::obj().with("usedUp", true)));
+                if std::mem::replace(&mut self.limit_said, true) {
+                    return;
+                }
                 let until = self.limit_until;
                 let words = match until {
                     Some(until) => format!("Your usage limit is used up until {}.", clock(until)),
@@ -1191,12 +1223,13 @@ impl Claude {
 
     fn limit(&mut self, frame: &J) {
         let info = frame.get("rate_limit_info").cloned().unwrap_or_default();
-        let name = match info.str("rateLimitType") {
-            Some("five_hour") => "5-hour limit",
-            Some("seven_day") => "weekly limit",
-            Some("seven_day_opus") => "weekly Opus limit",
-            Some("seven_day_sonnet") => "weekly Sonnet limit",
-            _ => "usage limit",
+        const HOUR: f64 = 3_600_000.0;
+        let (name, span) = match info.str("rateLimitType") {
+            Some("five_hour") => ("5-hour limit", Some(5.0 * HOUR)),
+            Some("seven_day") => ("weekly limit", Some(168.0 * HOUR)),
+            Some("seven_day_opus") => ("weekly Opus limit", Some(168.0 * HOUR)),
+            Some("seven_day_sonnet") => ("weekly Sonnet limit", Some(168.0 * HOUR)),
+            _ => ("usage limit", None),
         };
         match info.str("status") {
             Some("allowed" | "allowed_warning") | None => {
@@ -1207,7 +1240,11 @@ impl Claude {
             Some(_) => {
                 if let Some(resets) = info.num("resetsAt") {
                     self.limit_until = Some(resets * 1000.0);
-                    self.events.push(Event::State(J::obj().with("limit", J::obj().with("until", resets * 1000.0).with("name", name))));
+                    let mut limit = J::obj().with("until", resets * 1000.0).with("name", name);
+                    if let Some(span) = span {
+                        limit.set("span", span);
+                    }
+                    self.events.push(Event::State(J::obj().with("limit", limit)));
                 }
             }
         }
@@ -1260,6 +1297,7 @@ impl Claude {
         self.stopping = false;
         self.result = false;
         self.own = false;
+        self.limit_said = false;
         let open: Vec<String> = self.tools.iter().filter(|(_, t)| !self.inside_behind(t.inside.as_deref())).map(|(id, _)| id.clone()).collect();
         for id in open {
             let Some(tool) = self.tools.remove(&id) else { continue };
@@ -1307,6 +1345,9 @@ impl Claude {
             self.tried_fresh = true;
             self.fresh = true;
             self.begun = false;
+            if self.fork.take().is_some() {
+                self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+            }
             self.note("warn", "Claude Code has no record of this conversation on this computer: it goes on without what was said before.", None);
             true
         } else if last.contains("is already in use") && !self.tried_resume {
@@ -1411,18 +1452,12 @@ impl Driver for Claude {
         self.start()?;
         let uuid = uuid_of(message.key);
         let mut content: Vec<J> = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") && bytes.len() <= 5 << 20 => {
-                    let data = crate::resume::encoded(&bytes);
-                    content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
-                }
-                _ => text += &format!("\n\n[Attached file: {path}]"),
-            }
+        let (pictures, words) = super::given(message.files, true);
+        for (kind, bytes) in pictures {
+            let data = crate::resume::encoded(&bytes);
+            content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
         }
+        let text = format!("{}{words}", message.text);
         // What lines run with ! printed meanwhile, as Claude Code gives it.
         let text = self.with_ran(text);
         // Claude reads only the last text block: images first, then all the
@@ -1667,6 +1702,10 @@ impl Driver for Claude {
         if self.working {
             return Err("Claude Code is working: stop it first.".into());
         }
+        // Its own program cannot begin a copy up to an answer.
+        if self.fork.is_some() && !self.begun {
+            return Err("Claude Code goes on from there with the next message: send it, then show the Terminal.".into());
+        }
         // Only once this agent is proven gone does the other start.
         if let Some(mut process) = self.process.take() {
             process.rest();
@@ -1687,8 +1726,22 @@ impl Driver for Claude {
                 command.args([flag, chosen]);
             }
         }
-        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CLAUDECODE");
+        // It tells which conversation it holds, through Moonship's hook: the
+        // Core keeps that for the chat alone (parity).
+        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("CLAUDECODE");
         Ok(command)
+    }
+
+    fn tells(&self) -> Option<&'static str> {
+        Some("claude")
+    }
+
+    fn says(&self, pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::Said> {
+        parity::own_record(pid, begun)
+    }
+
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        self.take_up_session(session)
     }
 
     fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
@@ -1701,7 +1754,13 @@ impl Driver for Claude {
         self.name_model();
         self.called();
         let (session, after, folder) = (self.session.clone(), after.map(uuid_of), self.folder.clone());
-        Box::new(move || said_since(&session, after.as_deref(), &folder))
+        Box::new(move || {
+            read_since(&session, after.as_deref(), &folder).unwrap_or_else(|| {
+                // A conversation where nothing was said yet has no record:
+                // there is nothing to read (parity).
+                if after.is_none() && transcript(&session).is_none() { Vec::new() } else { vec![J::obj().with("unread", true)] }
+            })
+        })
     }
 
     fn blocked(&self) -> bool {
@@ -1714,6 +1773,51 @@ impl Driver for Claude {
         if let Some(card) = self.gate.ask() {
             self.events.push(Event::Set(card));
         }
+    }
+
+    fn can_go_back(&self) -> bool {
+        true
+    }
+
+    fn go_back(&mut self, message: &J, _before: Option<&str>) -> Result<(), String> {
+        let key = message.str("key").unwrap_or_default();
+        if self.working {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        // A copy not made yet is cut in the conversation it copies.
+        let source = match &self.fork {
+            Some(fork) if !self.begun => fork.from.clone(),
+            _ => self.session.clone(),
+        };
+        let at = super::back::claude_before(&source, &uuid_of(key)).ok_or("Claude Code has no record of that message on this computer, so it cannot go back to it.")?;
+        // The next message starts Claude anew, as a copy up to there under
+        // an id of its own: the conversation it had stays whole.
+        self.rest();
+        let fork = super::back::Fork { from: source, at };
+        self.session = uuid_of(&crate::chat::journal_id());
+        self.begun = false;
+        self.resume = false;
+        self.fresh = false;
+        self.tried_fresh = false;
+        self.tried_resume = false;
+        self.events.push(Event::Session(self.session.clone()));
+        self.events.push(Event::Chosen("begun", "no".into()));
+        self.events.push(Event::Head(J::obj().with("fork", fork.json())));
+        self.fork = Some(fork);
+        Ok(())
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        if self.working {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        let session = was.str("session").filter(|s| crate::resume::uuid(s)).ok_or("The conversation before is not known.")?;
+        self.rest();
+        self.session = session.to_owned();
+        self.begun = was.str("begun") == Some("yes");
+        self.fork = super::back::Fork::of(was.get("fork"));
+        self.resume = self.begun || transcript(&self.session).is_some();
+        Ok(())
     }
 
     fn rest(&mut self) -> bool {
@@ -2250,16 +2354,22 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
 /// Claude said and did in it, as items. For a conversation that went on
 /// in a Terminal, or began there.
 pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
+    read_since(session, after, folder).unwrap_or_default()
+}
+
+/// As `said_since`; none where it cannot be read: no transcript, or one
+/// without the message `after`.
+fn read_since(session: &str, after: Option<&str>, folder: &str) -> Option<Vec<J>> {
     use std::io::BufRead;
-    let Some((path, file)) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file))) else { return Vec::new() };
+    let (path, file) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file)))?;
     let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(&path, &meta));
     let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
     let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines);
-    let Some(after) = after else { return items };
+    let Some(after) = after else { return Some(items) };
     // What follows the turn of that message: it is known already.
     let (user, turn) = (format!("u-{after}"), format!("t-{after}"));
-    let Some(at) = items.iter().position(|item| item.str("id") == Some(user.as_str())) else { return Vec::new() };
-    items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect()
+    let at = items.iter().position(|item| item.str("id") == Some(user.as_str()))?;
+    Some(items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect())
 }
 
 /// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in
