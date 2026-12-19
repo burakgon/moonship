@@ -65,7 +65,8 @@ internal fun WorkStrip(room: ChatRoom) {
     var list by remember(room) { mutableStateOf(false) }
     var steps by remember(room) { mutableStateOf(false) }
     BoxWithConstraints(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
-        val narrow = maxWidth < 420.dp
+        // Side by side only where each half keeps its words whole: a folding phone's cover (443 dp) stacks them.
+        val narrow = maxWidth < 480.dp
         val shape = RoundedCornerShape(14.dp)
         val ground = ink.text.copy(alpha = .06f)
         if (narrow || going.isEmpty() || plan == null) Column(Modifier.fillMaxWidth().clip(shape).background(ground)) {
