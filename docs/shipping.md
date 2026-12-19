@@ -339,7 +339,10 @@ repository's own and are told as they are. Control and format characters
 (Unicode's Cc and Cf, such as an escape or a turn of the writing's
 direction) other than line breaks and tabs are dropped from every comment,
 review and check note as GitHub's answer is read, and every other way of
-breaking a line becomes a line break, so that each line is quoted. `pulls` lists what was seen of each workspace's pull
+breaking a line becomes a line break, so that each line is quoted. A
+comment is quoted up to about 4 KB, with a line that says how many KB more
+are on the pull request; what is told stays within about 24 KB, and the
+threads and comments left out are counted in it. `pulls` lists what was seen of each workspace's pull
 request: `number`, `state`, `checks`, `conflict`, `event`, `what` and
 `news`, the last thing that changed. The watcher looks only at
 workspaces with a terminal open, and the token stays with GitHub CLI.

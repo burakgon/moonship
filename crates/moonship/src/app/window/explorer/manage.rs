@@ -669,7 +669,9 @@ impl Viewer {
                 view.request_frame();
             }
             _ if command && base == "z" && !shift => self.undo_in_tree(view),
-            _ if command && base == "d" => self.duplicate_chosen(view),
+            // Duplicate on Linux alone: ⌘D is Split Right's on a Mac,
+            // whose menus have it first.
+            _ if cfg!(target_os = "linux") && command && base == "d" => self.duplicate_chosen(view),
             // Other keys with Command are the menus'.
             _ if command || k.modifiers & modifiers::CONTROL != 0 => {
                 self.explorer.focused = false;

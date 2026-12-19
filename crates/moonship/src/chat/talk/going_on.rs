@@ -53,6 +53,8 @@ struct Stopped {
     /// lasts, in ms: where its agent told them.
     until: Option<f64>,
     span: Option<f64>,
+    /// What its agent called the limit (0.29): "5-hour limit".
+    name: Option<String>,
     /// The setting armed it once, or a person took that off: the setting
     /// arms it no more.
     offered: bool,
@@ -102,6 +104,9 @@ impl Stopped {
         if let Some(span) = self.span {
             kept.set("span", span);
         }
+        if let Some(name) = &self.name {
+            kept.set("name", name.as_str());
+        }
         for (key, on) in [("offered", self.offered), ("unread", self.unread)] {
             if on {
                 kept.set(key, true);
@@ -121,6 +126,7 @@ impl Stopped {
             user: kept.str("user").map(str::to_owned),
             until: kept.num("until"),
             span: kept.num("span"),
+            name: kept.str("name").map(str::to_owned),
             offered: kept.flag("offered"),
             unread: kept.flag("unread"),
             missed: kept.str("missed").map(str::to_owned),
@@ -254,6 +260,7 @@ impl Talk {
         }
         let limit = self.told.get("limit").filter(|limit| **limit != J::Null);
         let (until, span) = (limit.and_then(|l| l.num("until")), limit.and_then(|l| l.num("span")));
+        let name = limit.and_then(|l| l.str("name")).map(str::to_owned);
         let Some(mut stopped) = self.standing().cloned() else { return };
         // A limit taken back keeps the reset it told: the plan started anew.
         if until.is_none() || (stopped.until == until && (span.is_none() || stopped.span == span)) {
@@ -261,6 +268,7 @@ impl Talk {
         }
         stopped.until = until;
         stopped.span = span.or(stopped.span);
+        stopped.name = name.or(stopped.name);
         self.keep_stopped(Some(stopped));
         // Told a later reset, it goes on at that one.
         if self.going.armed.is_some() {
@@ -286,6 +294,7 @@ impl Talk {
             user: self.last_of("user").map(str::to_owned),
             until: limit.and_then(|l| l.num("until")),
             span: limit.and_then(|l| l.num("span")),
+            name: limit.and_then(|l| l.str("name")).map(str::to_owned),
             offered: false,
             unread: false,
             missed: None,
@@ -293,6 +302,12 @@ impl Talk {
         self.arm(None);
         self.keep_stopped(Some(stopped));
         self.offer_going();
+        // Its fold says that its plan ran out: a field a reader of before
+        // passes by, which sees it failed as it did.
+        if let Some(mut item) = self.item(turn).filter(|item| item.str("by").is_none()) {
+            item.set("by", "plan");
+            self.put(item);
+        }
     }
 
     /// A person stopped it: it does not go on by itself after that, and
@@ -388,7 +403,7 @@ impl Talk {
         if now < armed.at + AFTER {
             return;
         }
-        if driver.blocked() || self.holds(driver) {
+        if driver.blocked() || self.holds() {
             if !std::mem::replace(&mut self.going.asked, true) {
                 driver.waiting();
             }
@@ -422,9 +437,15 @@ impl Talk {
         if self.armable().is_ok() {
             can.push(J::from("go-on"));
         }
-        if let Some(armed) = &self.going.armed {
-            state.set("goOn", J::obj().with("at", armed.at));
+        let going_at = self.going.armed.as_ref().map(|armed| armed.at);
+        if let Some(at) = going_at {
+            state.set("goOn", J::obj().with("at", at));
         }
+        // The one fact, of all that: that it waits for its plan, which way
+        // and until when (0.29).
+        let limit = crate::plan_stop::called(stopped.name.as_deref(), stopped.span);
+        let stop = crate::plan_stop::PlanStop::made(state.get("usedUp"), going_at, limit);
+        state.set("planStop", stop.json());
     }
 }
 

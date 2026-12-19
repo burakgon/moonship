@@ -87,6 +87,12 @@ pub fn behind(agent: &str, id: u32) -> String {
     format!("{agent} in Terminal {id}{BEHIND}")
 }
 
+/// What a message that waits for the agent in Terminal `id` to be in front
+/// again says: it is tried again by itself, so the person is not asked to.
+pub fn held(agent: &str, id: u32) -> String {
+    format!("{agent} in Terminal {id} is stopped or behind another program. It is typed once {agent} is in front again.")
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Request {
     /// The App checks the kernel-reported peer of its browser socket

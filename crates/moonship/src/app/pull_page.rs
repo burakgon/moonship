@@ -414,6 +414,11 @@ impl PullPage {
         if number != self.number {
             self.number = number;
             self.page = None;
+            // A read still under way is of the pull request before: its
+            // answer is older than what is shown now, and one is asked anew.
+            self.asked += 1;
+            self.shown = self.asked;
+            self.reading = None;
         }
         (self.hover, self.held, self.armed, self.says) = (None, None, None, None);
         self.refresh(view);
@@ -769,7 +774,7 @@ impl PullPage {
                             return Outcome::Stay;
                         }
                         // R reads it again, where no field has the keys.
-                        _ if !self.typing() && key.base.eq_ignore_ascii_case("r") && (primary || key.modifiers == 0) => {
+                        _ if !self.typing() && key.base.eq_ignore_ascii_case("r") && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 => {
                             self.refresh(view);
                             return Outcome::Stay;
                         }

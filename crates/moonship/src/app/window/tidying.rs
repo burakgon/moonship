@@ -749,6 +749,7 @@ impl Viewer {
             alerts::Sound::Done => Kind::Done,
             alerts::Sound::Blocked => Kind::Asks,
             alerts::Sound::Error => Kind::Failed,
+            alerts::Sound::Limit => Kind::Limit,
         };
         let origin = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
         let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| !origin.is_some_and(|bar| bar.terminal_muted(id))).collect();

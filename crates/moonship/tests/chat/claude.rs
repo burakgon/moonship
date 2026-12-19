@@ -293,6 +293,40 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
 }
 
 #[test]
+fn a_turn_its_plan_stopped_waits_for_it_in_the_list_and_the_bell_and_rings_no_error() {
+    let (ms, id, mut client) = claude_chat();
+    let mut app = AppWindow::open_app(&ms);
+    send(&mut client, "limit");
+    let limit = quiet(&mut client);
+    // Its turn ended by its plan, and the chat tells the way it waits.
+    assert!(limit.contains(r#""end":"failed""#) && limit.contains(r#""by":"plan""#), "{limit}");
+    assert!(limit.contains(r#""planStop":{"case":"used-up","until":"#) && limit.contains(r#""limit":"5-hour limit""#), "{limit}");
+    // A reader of before reads the error it read.
+    wait_for_status(&ms, &id, "error");
+    // The Sidebar answer tells its stop beside it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).lines().any(|line| line.starts_with(&format!("plan {id} used-up ")) && line.ends_with(" 5-hour limit")) {
+        assert!(Instant::now() < deadline, "no plan's stop in the layout: {}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The bell holds one of its own kind, and none of an error.
+    let bell = ms.ok(&["list", "notifications", "--json"]);
+    assert!(bell.contains(r#""kind":"limit""#) && bell.contains(r#""title":"Claude Code reached its 5-hour limit""#), "{bell}");
+    assert!(bell.contains("Plan used up until ") && !bell.contains(r#""kind":"failed""#) && !bell.contains("stopped with an error"), "{bell}");
+    // Its row waits for its plan, which goes on once the person sets it
+    // to: in the warning colour, with no need of the person.
+    let row = format!("local.{id}");
+    let mut said = String::new();
+    while !said.contains(" plan ") || !said.contains("| Plan used up until ") {
+        assert!(Instant::now() < deadline + Duration::from_secs(5), "the row never waited for its plan: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+        let shown = app.ask("describe").replace("\\n", "\n");
+        said = shown.lines().find(|line| line.split(' ').nth(1) == Some(row.as_str())).unwrap_or_default().to_owned();
+    }
+    assert!(!alerts(&mut app).iter().any(|alert| alert.starts_with("error")), "{:?}", alerts(&mut app));
+}
+
+#[test]
 fn long_lines_broken_bytes_frames_it_never_heard_of_and_sub_agents_go_through() {
     let (ms, id, mut client) = claude_chat();
     send(&mut client, "big");

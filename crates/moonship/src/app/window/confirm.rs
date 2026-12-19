@@ -13,9 +13,10 @@ pub(super) enum Matter {
         pane: usize,
         subscription: Subscription,
         inputs: Vec<Input>,
-        /// Where the notes on lines of files these hold are kept: given to
-        /// the agent once the paste goes in, kept if it does not.
-        notes: Option<std::path::PathBuf>,
+        /// Words for an Agent are these, and what they hold leaves once the
+        /// paste goes in: the diff's notes and notes on lines of files. A
+        /// paste cancelled leaves them.
+        given: Option<super::handing::Given>,
     },
     /// The Terminals of a tab, with work in them, or with Helpers the user
     /// saw counted.
@@ -57,14 +58,15 @@ impl Viewer {
         let Some(pane) = self.panes.get_mut(index) else { return };
         pane.leave_history(view);
         if text.contains(['\r', '\n']) {
-            self.paste_batch(view, index, vec![Input::Paste(text)], None);
+            self.paste_batch(view, index, vec![Input::Paste(text)], None, None);
         } else {
             pane.paste(text);
         }
     }
 
-    /// Whether the paste went in at once.
-    pub(super) fn paste_batch(&mut self, view: View, index: usize, inputs: Vec<Input>, approved: Option<Subscription>) -> bool {
+    /// Whether the paste went in at once. Asked about first, the question
+    /// keeps what words for an Agent hold (`given`) until it is answered.
+    pub(super) fn paste_batch(&mut self, view: View, index: usize, inputs: Vec<Input>, approved: Option<Subscription>, given: Option<super::handing::Given>) -> bool {
         let Some(pane) = self.panes.get_mut(index) else { return false };
         match pane.paste_batch(inputs, approved) {
             PasteResult::Review(subscription, inputs) => {
@@ -79,7 +81,7 @@ impl Viewer {
                 let mut question = Question::new(words, "Paste several lines?".into(), lines, "Paste");
                 // A Return that was meant for the Terminal pastes nothing.
                 question.hesitate();
-                let matter = Matter::Paste { terminal, focused: self.focused, pane: index, subscription, inputs, notes: None };
+                let matter = Matter::Paste { terminal, focused: self.focused, pane: index, subscription, inputs, given };
                 self.ask(view, matter, question);
                 false
             }
@@ -250,12 +252,14 @@ impl Viewer {
         match matter {
             Matter::Quit if !self.unsaved_files() => self.quit(view),
             Matter::Quit => {}
-            Matter::Paste { pane, terminal, focused, subscription, inputs, notes } => {
-                if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal)
-                    && self.paste_batch(view, pane, inputs, Some(subscription))
-                    && let Some(place) = notes
-                {
-                    self.file_notes_sent(view, place);
+            Matter::Paste { pane, terminal, focused, subscription, inputs, given } => {
+                if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal) {
+                    match given {
+                        Some(given) => self.write_words_for_agent(view, pane, inputs, Some(subscription), given),
+                        None => {
+                            self.paste_batch(view, pane, inputs, Some(subscription), None);
+                        }
+                    }
                 }
             }
             Matter::Close { ids, helpers } => {

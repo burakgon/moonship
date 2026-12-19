@@ -270,8 +270,8 @@ impl Driver for Setup {
         self.inner.tells()
     }
 
-    fn says(&self, pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::Said> {
-        self.inner.says(pid, begun)
+    fn recorder(&self) -> Option<super::Recorder> {
+        self.inner.recorder()
     }
 
     fn take_up(&mut self, session: &str) -> Result<(), String> {
