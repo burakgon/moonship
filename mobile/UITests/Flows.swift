@@ -5693,9 +5693,11 @@ final class Flows: XCTestCase {
     /// Puts away the sheet or pop-over in front: by its Close, Cancel or
     /// Done, else by a swipe down from its top, else by a tap beside it.
     private func putAway() {
+        // A Duo's cover keeps a bar's buttons in its side bar, outside the
+        // navigation bar.
         for name in ["Close", "Cancel", "Done"] {
-            let close = app.navigationBars.buttons[name].firstMatch
-            if close.exists && close.isHittable {
+            let found = app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
+            if let close = found.last(where: { $0.isHittable }) {
                 close.tap()
                 sleep(1)
                 return
