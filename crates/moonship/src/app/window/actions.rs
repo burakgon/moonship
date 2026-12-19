@@ -667,7 +667,8 @@ impl Viewer {
             for action in actions.runnable() {
                 runs.push(crate::app::finder::Run {
                     workspace: ws.id.clone(),
-                    place: ws.name.clone(),
+                    // A project's own folder goes by the project's name.
+                    place: if ws.main() { ws.project.clone() } else { ws.name.clone() },
                     id: action.id.clone(),
                     name: action.name.clone(),
                     icon: action.glyph(),

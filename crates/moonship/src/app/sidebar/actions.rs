@@ -13,8 +13,8 @@ const CARET: f64 = 18.0;
 const PAD: f64 = 8.0;
 /// What the tabs keep before the controls say their names, and before they
 /// show at all.
-const NAMED: f64 = 420.0;
-const SHOWN: f64 = 300.0;
+const NAMED: f64 = 560.0;
+const SHOWN: f64 = 460.0;
 
 impl Bar {
     /// The workspace in front, and its project's actions where its

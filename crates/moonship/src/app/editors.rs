@@ -173,8 +173,8 @@ fn find_in(folder: &Path) -> Found {
         .filter_map(|kind| match kind.style {
             Style::Folder | Style::System => has_opener.then(|| editor(kind, opener.to_string_lossy().into_owned(), false)),
             _ => {
-                let program = folder.join(kind.commands.first()?);
-                program.is_file().then(|| editor(kind, program.to_string_lossy().into_owned(), false))
+                let program = kind.commands.iter().map(|c| folder.join(c)).find(|p| p.is_file())?;
+                Some(editor(kind, program.to_string_lossy().into_owned(), false))
             }
         })
         .collect();

@@ -133,6 +133,8 @@ enum Ink {
     Secondary,
     Tertiary,
     Blocked,
+    /// A ticked box: filled, with a white check, as Ship's files are.
+    Ticked,
 }
 
 impl Page {
@@ -180,10 +182,12 @@ impl Page {
             None => false,
         };
         if !still {
-            self.chosen = told.actions.list.iter().find(|a| !a.setup()).or(told.actions.list.first()).map(|a| Chosen::Action(a.id.clone()));
-            if self.chosen.is_none() && told.proposed.is_empty() {
-                self.chosen = Some(Chosen::New);
-            }
+            // The first of its own; else the first the project proposes;
+            // else its setup; else a new one.
+            let own = told.actions.list.iter().find(|a| !a.setup()).map(|a| Chosen::Action(a.id.clone()));
+            let proposed = told.proposed.first().map(|p| Chosen::Proposal(p.id.clone()));
+            let setup = told.actions.list.first().map(|a| Chosen::Action(a.id.clone()));
+            self.chosen = Some(own.or(proposed).or(setup).unwrap_or(Chosen::New));
         }
         if let Some(spot) = self.keeping.take() {
             self.saved = Some((spot, Instant::now()));
@@ -622,7 +626,7 @@ impl Page {
         if let Some(told) = self.told.as_ref().filter(|t| t.broken) {
             let file = if told.file.is_empty() { ".moonship/actions.json" } else { told.file.as_str() };
             let line = Rect { x: sheet.x + p(MARGIN), y: top - p(14.), width: sheet.width - p(2. * MARGIN), height: p(16.) };
-            l.words.push((format!("{file} cannot be read, so its actions are left out. Moonship writes nothing over it until it is corrected."), line, Style::Note, Ink::Blocked));
+            l.words.push((format!("{file} cannot be read: its actions are left out, and nothing is written over it."), line, Style::Note, Ink::Blocked));
             top += p(14.);
         }
         let list_w = (sheet.width * 34 / 100).clamp(p(180.), p(280.));
@@ -668,7 +672,7 @@ impl Page {
                     let tick = Rect { x: r.x + p(6.), y: r.y + p(11.), width: p(24.), height: p(24.) };
                     l.spots.push((Spot::Tick(proposal.id.clone()), tick));
                     let on = self.ticks.contains(&proposal.id);
-                    l.icons.push((if on { Icon::Check } else { Icon::Unchecked }, tick, if on { Ink::Label } else { Ink::Secondary }));
+                    l.icons.push((if on { Icon::Check } else { Icon::Unchecked }, tick, if on { Ink::Ticked } else { Ink::Secondary }));
                     let x = r.x + p(36.);
                     let room = r.x + r.width - p(8.) - x;
                     l.words.push((proposal.name.clone(), Rect { x, y: r.y + p(6.), width: room, height: p(18.) }, Style::Message, Ink::Label));
@@ -787,21 +791,23 @@ impl Page {
         }
         let opens = Rect { x: r.x, y, width: r.width, height: p(24.) };
         l.spots.push((Spot::Opens, opens));
-        l.icons.push((if action.opens { Icon::Check } else { Icon::Unchecked }, Rect { x: r.x, width: p(20.), ..opens }, if action.opens { Ink::Label } else { Ink::Secondary }));
+        l.icons.push((if action.opens { Icon::Check } else { Icon::Unchecked }, Rect { x: r.x, width: p(20.), ..opens }, if action.opens { Ink::Ticked } else { Ink::Secondary }));
         l.words.push(("Open its address in the browser when it is up".into(), Rect { x: r.x + p(28.), width: r.width - p(28.), ..opens }, Style::Message, Ink::Label));
         y += p(24.);
         note(l, &mut y, r.x + p(28.), r.width - p(28.), "Moonship watches what it prints for a local address, as a dev server says it.");
         let at = (r.y + r.height - p(56.)).max(y);
         if self.removing {
-            let asks = if action.shared() { format!("Remove {} from the repository’s file? Everyone who works on it loses it with the change.", action.name) } else { format!("Remove {}? Its key goes with it.", action.name) };
+            let asks = if action.shared() { format!("Remove {} from the repository for everyone?", action.name) } else { format!("Remove {}? Its key goes with it.", action.name) };
             let (yes_w, no_w) = (p(96.), p(86.));
             let yes = Rect { x: r.x + r.width - yes_w, y: at, width: yes_w, height: p(28.) };
-            l.words.push((asks, Rect { x: r.x, y: at - p(22.), width: r.width, height: p(16.) }, Style::Note, Ink::Label));
+            l.words.push((asks, Rect { x: r.x, y: at + p(6.), width: r.width - yes_w - no_w - p(24.), height: p(16.) }, Style::Note, Ink::Label));
             l.spots.push((Spot::RemoveNo, Rect { x: yes.x - p(8.) - no_w, width: no_w, ..yes }));
             l.spots.push((Spot::RemoveYes, yes));
         } else {
-            let remove = Rect { x: r.x, y: at, width: p(if action.shared() { 200. } else { 140. }), height: p(28.) };
-            l.spots.push((Spot::Remove, remove));
+            // A quiet button whose words stand in line with the form's.
+            let words = if action.shared() { "Remove from Repository" } else { "Remove Action" };
+            let wide = (Style::Entry.wide(words) * scale).ceil() as i32 + p(24.);
+            l.spots.push((Spot::Remove, Rect { x: r.x - p(12.), y: at, width: wide, height: p(28.) }));
         }
     }
 
@@ -906,7 +912,14 @@ impl Page {
             }
         }
         for (icon, r, ink) in &l.icons {
-            p.sized(*r, *icon, 15., ink_of(*ink, theme));
+            if *ink == Ink::Ticked {
+                let side = (15. * scale).round() as i32;
+                let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+                p.fill(square, 4.5, tint(c.status[1], 255));
+                p.sized(square, *icon, 11., [0xff; 3]);
+            } else {
+                p.sized(*r, *icon, 15., ink_of(*ink, theme));
+            }
         }
         for (words, r, style, ink) in &l.words {
             p.text(*r, &visible(words), *style, Align::Start, ink_of(*ink, theme));
@@ -980,8 +993,8 @@ impl Page {
 
 const NAME_SAYS: &str = "What the button, its menu and Search call it.";
 const COMMAND_SAYS: &str = "Runs in the workspace’s folder in your shell, as you would type it.";
-const WHEN_SAYS: &str = "Each workspace of this project runs it then by itself.";
-const KEPT_SAYS: &str = "In the repository, everyone who works on it has it.";
+const WHEN_SAYS: &str = "Or by itself, in each workspace.";
+const KEPT_SAYS: &str = "In the repository, your team has it too.";
 
 /// The moments, as the file says them, as the form names them, and as a
 /// sentence ends with them.
@@ -1017,7 +1030,7 @@ fn px(n: f64, scale: f64) -> i32 {
 fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
     let c = &theme.chrome;
     match ink {
-        Ink::Label => c.label,
+        Ink::Label | Ink::Ticked => c.label,
         Ink::Secondary => c.secondary,
         Ink::Tertiary => c.tertiary,
         Ink::Blocked => theme.status_label("blocked"),
