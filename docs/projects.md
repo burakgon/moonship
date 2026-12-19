@@ -328,7 +328,8 @@ moonship projects remove FOLDER
   terminals of their own: a shell inside tmux or screen counts as a
   program here, so use the App, or a shell outside it. A change, a setup
   or a file asked of another computer is checked by this computer's
-  Moonship, and refused where none runs here. This keeps an agent's own
+  Moonship, which is started for it where none runs, and refused where it
+  cannot start. This keeps an agent's own
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.

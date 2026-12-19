@@ -296,11 +296,13 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
 
 /// Whether a person asks, as this computer's Core tells by `word`, which
 /// knows its Terminals: also for another computer's project, whose Core
-/// sees only its Bridge. Where no Core runs here to tell, refused.
+/// sees only its Bridge. Never left unasked: where no Core runs here, as
+/// for a window of another computer alone, one is started to tell, as any
+/// command starts it; where none can be, refused.
 pub(super) fn person_asks(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
-    let local = if remote { crate::cli::local_connection(false).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
+    let local = if remote { crate::cli::local_connection(true).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
     let Some(mut local) = local else {
-        return Err("Moonship is not running on this computer, so it cannot tell that a person asks. Open Moonship, and do it there.".into());
+        return Err("Moonship could not start on this computer, so it cannot tell that a person asks. Open Moonship, and do it there.".into());
     };
     exchange(&mut local, false, &[word]).map(drop)
 }
