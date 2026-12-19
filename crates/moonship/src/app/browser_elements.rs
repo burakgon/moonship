@@ -484,8 +484,8 @@ impl ElementsCard {
         }
         match self.dropped {
             0 => {}
-            1 => said.push("1 element pressed was left out: the page did not answer for it in time, went away, or sent more than 64 KB.".into()),
-            n => said.push(format!("{n} elements pressed were left out: the page did not answer for them in time, went away, or sent more than 64 KB.")),
+            1 => said.push("1 press was left out: the page went away, did not answer in time, or sent over 64 KB.".into()),
+            n => said.push(format!("{n} presses were left out: the page went away, did not answer in time, or sent over 64 KB.")),
         }
         said
     }
@@ -683,7 +683,8 @@ impl ElementsCard {
         p.marks.push(Mark::Clip(Some(layout.list)));
         if count == 0 {
             let empty = if self.dropped > 0 { "Nothing pressed could be kept: what was left out is said below." } else { "Point at elements of the page: each one pressed comes here." };
-            p.text(Rect { height: (24. * scale) as i32, ..layout.list }, empty, Style::Message, Align::Start, c.tertiary);
+            let line = Rect { x: layout.list.x + p.px(8.), width: layout.list.width - p.px(16.), height: (24. * scale) as i32, ..layout.list };
+            p.text(line, empty, Style::Message, Align::Start, c.tertiary);
         }
         for (at, (element, r)) in self.elements.iter().zip(&layout.rows).enumerate() {
             if at > 0 {
