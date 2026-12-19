@@ -423,6 +423,9 @@ pub struct Bar {
     pub panel_width: f64,
     /// What is told of the changes while the panel is closed.
     pub pill: Option<super::shipping::Pill>,
+    /// The workspace in front whose Git waits in the middle of a merge, a
+    /// rebase or a conflict, and the word its row says that in.
+    pub held: Option<(String, String)>,
     pub projects: super::projects::Projects,
     tabs: tabs::Strip,
     documents: Vec<documents::Document>,
@@ -521,6 +524,7 @@ impl Bar {
             panel_peeking: false,
             panel_width: panel::WIDTH,
             pill: None,
+            held: None,
             projects: Default::default(),
             tabs: Default::default(),
             documents: Vec::new(),

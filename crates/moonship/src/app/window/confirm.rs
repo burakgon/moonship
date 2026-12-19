@@ -30,6 +30,8 @@ pub(super) enum Matter {
     /// A chat that goes back to before message `item`, the files too where
     /// the other answer is chosen (0.29).
     Rewind { route: Connection, terminal: u32, item: String, files: bool },
+    /// A step of the panel's Changes that throws away or rewrites.
+    Ship(crate::app::shipping::Asking),
 }
 
 pub(super) struct Asked {
@@ -256,6 +258,7 @@ impl Viewer {
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
+            Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
         }
     }
 }

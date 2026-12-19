@@ -63,6 +63,7 @@ mod text_keys;
 mod undo;
 mod tidy;
 mod rings;
+pub(crate) mod welcome;
 pub mod window;
 mod actions;
 mod editors;

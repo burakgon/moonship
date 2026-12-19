@@ -248,6 +248,10 @@ impl Viewer {
             Outcome::Agents => self.agents_from_picker(view, super::agents_card::Door::Agents),
             Outcome::AddAccount => self.agents_from_picker(view, super::agents_card::Door::Add),
             Outcome::Arguments => self.agents_from_picker(view, super::agents_card::Door::Arguments),
+            Outcome::SetUp => {
+                self.close_agent_picker(view);
+                self.open_welcome(view, Some(crate::app::welcome::state::Step::Agents));
+            }
             Outcome::Talk(option, value, last) => {
                 if let Some(id) = self.agent_picker.as_ref().and_then(AgentPicker::held_terminal) {
                     self.talks.choose(&self.connection, id, &option, &value);
@@ -264,6 +268,7 @@ impl Viewer {
     /// front, as an agent in a new tab is started: the picker goes, and
     /// what the computer refuses is said where the tab was to be.
     pub(super) fn start_from_picker(&mut self, view: View, start: Start) {
+        let start = self.continuation_falls_back(start);
         if self.start_continuation(view, &start) { return; }
         // A profile whose plan is used up starts its fallback, and says so.
         let start = self.fall_back(&self.connection.clone(), start);

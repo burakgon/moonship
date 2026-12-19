@@ -666,6 +666,8 @@ pub fn run() -> Result<bool, String> {
             (Settings::default(), Vec::new())
         }
     };
+    // Where its Core is reached: what a program it started finds too.
+    println!("# Moonship's runtime folder is {}", crate::runtime::Runtime::locate().dir.display());
     print!("{settings}");
     for problem in &problems {
         eprintln!("{}", told(&path, problem));
