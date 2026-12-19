@@ -244,3 +244,53 @@ fn what_has_no_lines_is_said_in_words() {
     assert!(said.contains(" R src/new.rs was src/old.rs\n"), "{said}");
     assert!(said.contains(" This file has no lines to show.\n"), "{said}");
 }
+
+#[test]
+fn two_views_of_one_store_never_take_away_a_note_the_other_added() {
+    let folder = own_store("two-views");
+    let (mut a, mut b) = (sample(), sample());
+    note(&mut a, 2, "One");
+    b.keep_notes();
+    note(&mut b, 1, "Two, from the other view");
+    // The first view, idle since before the second's note, writes one of
+    // its own: all three are kept.
+    note(&mut a, 3, "Three");
+    let place = a.notes_store().unwrap();
+    let bodies = |place: &std::path::Path| {
+        let mut all = crate::app::line_notes::with(place, |book| book.notes.iter().map(|note| note.body.clone()).collect::<Vec<_>>());
+        all.sort();
+        all
+    };
+    assert_eq!(bodies(&place), ["One", "Three", "Two, from the other view"]);
+    // One deleted in a view goes; the other view does not give it back,
+    // nor takes away what it did not see.
+    let at = b.review.notes.iter().position(|note| note.body == "One").unwrap();
+    b.review.remove(at);
+    b.keep_notes();
+    a.keep_notes();
+    note(&mut a, 2, "Four");
+    assert_eq!(bodies(&place), ["Four", "Three", "Two, from the other view"]);
+    b.keep_notes();
+    let mut seen: Vec<String> = b.review.notes.iter().map(|note| note.body.clone()).collect();
+    seen.sort();
+    assert_eq!(seen, ["Four", "Three", "Two, from the other view"]);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_note_on_a_pull_requests_diff_comes_back_with_it() {
+    let folder = own_store("pull-request");
+    let text = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,2 @@\n one\n+two\n";
+    let page = || {
+        let home = Home { terminal: 0, workspace: "orbit-pr".into(), project: String::new(), folder: String::new(), call: Call::list(0, "") };
+        let given = Given { title: "9f3c1a2 Skip frames".into(), patches: split(text), viewed: None, comments: false, filler: None };
+        Changes::given(home, Connection::default(), given)
+    };
+    let mut ui = page();
+    note(&mut ui, 1, "Kept with the pull request");
+    drop(ui);
+    let mut again = page();
+    again.keep_notes();
+    assert_eq!(again.review.notes.iter().map(|note| note.body.as_str()).collect::<Vec<_>>(), ["Kept with the pull request"]);
+    let _ = std::fs::remove_dir_all(folder);
+}

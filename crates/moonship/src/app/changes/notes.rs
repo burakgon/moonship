@@ -137,6 +137,12 @@ pub(super) struct Review {
     seen: u64,
     /// The resolved notes shown whole, by their ids; the others folded.
     pub unfolded: std::collections::HashSet<u64>,
+    /// Notes and drafts this view read from the store, and those it took
+    /// away since: what it gives the store is its own changes alone, so
+    /// that a note another view added is never removed by it (0.31).
+    taken: std::collections::HashSet<u64>,
+    taken_drafts: std::collections::HashSet<u64>,
+    gone: std::collections::HashSet<u64>,
 }
 
 impl Review {
@@ -160,6 +166,7 @@ impl Review {
     /// They can still be brought back.
     pub fn clear(&mut self) {
         if !self.notes.is_empty() {
+            self.gone.extend(self.notes.iter().map(|note| note.id));
             self.removed = self.notes.drain(..).enumerate().collect();
             self.edition += 1;
         }
@@ -167,6 +174,7 @@ impl Review {
 
     pub fn remove(&mut self, at: usize) {
         if at < self.notes.len() {
+            self.gone.insert(self.notes[at].id);
             self.removed = vec![(at, self.notes.remove(at))];
             self.edition += 1;
         }
@@ -174,6 +182,10 @@ impl Review {
 
     pub fn bring_back(&mut self) {
         for (at, note) in std::mem::take(&mut self.removed) {
+            // Back as this view's own, whatever the store did meanwhile.
+            self.gone.remove(&note.id);
+            self.taken.remove(&note.id);
+            self.taken_drafts.remove(&note.id);
             self.notes.insert(at.min(self.notes.len()), note);
         }
         self.edition += 1;
@@ -184,7 +196,11 @@ impl Review {
         let Some(editor) = self.editor.take() else { return };
         let body = editor.body.field.value;
         if editor.index.is_none() && !body.trim().is_empty() {
+            self.gone.remove(&editor.note.id);
             self.drafts.push(Note { body, ..editor.note });
+        } else if editor.index.is_none() {
+            // Its words taken away: the draft of them goes too.
+            self.gone.insert(editor.note.id);
         }
     }
 
@@ -202,6 +218,9 @@ impl Review {
         let Some(editor) = &mut self.editor else { return true };
         let body = editor.body.field.value.trim();
         if body.is_empty() {
+            if editor.index.is_none() {
+                self.gone.insert(editor.note.id);
+            }
             self.editor = None;
             return true;
         }
@@ -305,6 +324,12 @@ impl Changes {
     /// of this workspace's diff kept before 0.31 come into it the first
     /// time.
     pub fn notes_store(&self) -> Option<PathBuf> {
+        // A pull request's diff has no folder here: its notes are kept by
+        // its workspace and what it shows (all commits, or one), and come
+        // back with it (0.31).
+        if let Some(given) = &self.given {
+            return line_notes::place(self.connection.name(), &format!("pull request\0{}\0{}", self.home.workspace, given.title));
+        }
         line_notes::place_of_workspace(self.connection.name(), &self.list.as_ref()?.root, &self.home.workspace)
     }
 
@@ -342,32 +367,48 @@ impl Changes {
         }
     }
 
-    /// The store has the review's notes as they are: those changed changed,
-    /// those new added, those deleted here gone; resolved notes and notes
-    /// on files as they were.
+    /// This view's own changes go to the store, made to what the store holds
+    /// now: a note changed here is changed, one written here is added, one
+    /// deleted here goes; a note another view added, or deleted, stays as
+    /// the store has it. Notes on files are not this view's.
     fn give_store(&mut self, place: &std::path::Path) {
         let review = &mut self.review;
         let typed: Vec<Note> = review.editor.iter().filter(|editor| editor.index.is_none() && !editor.body.field.value.trim().is_empty()).map(|editor| Note { body: editor.body.field.value.clone(), ..editor.note.clone() }).collect();
+        let now = crate::core::seconds();
+        let made = |id: u64, at: line_notes::At, body: &str| line_notes::Note { id, at, body: body.to_owned(), resolved: false, sent: 0, written: now };
         review.seen = line_notes::with(place, |book| {
-            let mut kept = Vec::with_capacity(book.notes.len() + review.notes.len());
-            for old in std::mem::take(&mut book.notes) {
-                let ours = matches!(old.at, line_notes::At::Diff(_));
-                if !ours {
-                    kept.push(old);
-                } else if let Some(note) = review.notes.iter().find(|note| note.id == old.id) {
-                    let changed = note.body != old.body;
-                    kept.push(line_notes::Note { at: note.at(), body: note.body.clone(), sent: if changed { 0 } else { old.sent }, ..old });
+            let diff = |note: &line_notes::Note| matches!(note.at, line_notes::At::Diff(_));
+            // Taken away here: gone from the store.
+            book.notes.retain(|old| !(diff(old) && review.gone.contains(&old.id)));
+            for note in &mut review.notes {
+                if let Some(old) = book.notes.iter_mut().find(|old| old.id == note.id) {
+                    if old.body != note.body {
+                        (old.body, old.sent) = (note.body.clone(), 0);
+                    }
+                    old.at = note.at();
+                } else if note.id == 0 || !review.taken.contains(&note.id) || book.drafts.iter().any(|draft| draft.id == note.id) {
+                    // Written here: added, by the id it has.
+                    if note.id == 0 {
+                        note.id = line_notes::fresh();
+                    }
+                    book.notes.push(made(note.id, note.at(), &note.body));
+                }
+                // Read from the store and gone from it since: another view
+                // took it away, and it is not given back.
+            }
+            // What was typed and left: as the notes, each by its id; one
+            // that became a note is a draft no longer.
+            book.drafts.retain(|old| !(diff(old) && (review.gone.contains(&old.id) || review.notes.iter().any(|note| note.id == old.id))));
+            for draft in review.drafts.iter().chain(&typed) {
+                match book.drafts.iter_mut().find(|old| old.id == draft.id) {
+                    Some(old) => (old.body, old.at) = (draft.body.clone(), draft.at()),
+                    None if draft.id != 0 && review.taken_drafts.contains(&draft.id) => {}
+                    None => book.drafts.push(made(if draft.id == 0 { line_notes::fresh() } else { draft.id }, draft.at(), &draft.body)),
                 }
             }
-            let known: Vec<u64> = kept.iter().map(|old| old.id).collect();
-            for note in review.notes.iter_mut().filter(|note| note.id == 0 || !known.contains(&note.id)) {
-                let new = line_notes::Note::new(note.at(), note.body.clone());
-                note.id = new.id;
-                kept.push(new);
-            }
-            book.notes = kept;
-            book.drafts.retain(|draft| !matches!(draft.at, line_notes::At::Diff(_)));
-            book.drafts.extend(review.drafts.iter().chain(&typed).map(|draft| line_notes::Note::new(draft.at(), draft.body.clone())));
+            review.gone.clear();
+            review.taken.extend(book.notes.iter().filter(|note| diff(note)).map(|note| note.id));
+            review.taken_drafts.extend(book.drafts.iter().filter(|note| diff(note)).map(|note| note.id));
             book.touch();
             book.edition
         });
@@ -383,6 +424,8 @@ impl Changes {
             (notes, drafts, book.edition)
         });
         let editing = review.editor.as_ref().and_then(|editor| editor.index.and_then(|at| review.notes.get(at))).map(|note| note.id);
+        review.taken = notes.iter().map(|note| note.id).collect();
+        review.taken_drafts = drafts.iter().map(|note| note.id).collect();
         review.notes = notes;
         review.drafts = drafts;
         review.seen = edition;
@@ -491,6 +534,9 @@ impl Changes {
                     let same = |other: &Note| other.place == note.place && !other.lost && (other.start, other.end) == (note.start, note.end);
                     let index = self.review.notes.iter().position(same);
                     let draft = self.review.drafts.iter().position(same).map(|at| self.review.drafts.remove(at));
+                    // A new note has its id from the first: its words
+                    // typed are kept by it until it is added.
+                    let note = Note { id: line_notes::fresh(), ..note };
                     (index.map(|at| self.review.notes[at].clone()).or(draft).unwrap_or(note), index)
                 }
                 Err(reason) => return self.say(reason),
