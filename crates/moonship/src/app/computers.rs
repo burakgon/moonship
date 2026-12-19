@@ -1279,7 +1279,7 @@ impl Computers {
         if let Some(r) = layout.title {
             p.text(r, &title, Style::Dialog, Align::Start, c.label);
             if matches!(self.face, Face::List) {
-                p.text(r, "Esc", Style::Message, Align::End, c.tertiary);
+                super::look::caps(&mut p, r.x + r.width, r.y + r.height / 2, &["Esc"], theme);
             }
         }
         let mut caret = None;

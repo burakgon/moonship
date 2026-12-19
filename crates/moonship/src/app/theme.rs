@@ -229,7 +229,9 @@ const DARK_PALETTE: [Rgb; 16] = [
 pub const THEMES: [Theme; 4] = [LIGHT, DARK, SLATE, OLED];
 
 /// The one scale everything that floats and every control is measured by:
-/// gaps, type, radii and heights, in points.
+/// gaps, type, radii and heights, in points. A vocabulary for every screen:
+/// not every step is used by every one.
+#[allow(dead_code)]
 pub mod scale {
     use super::super::glyphs::Style;
 

@@ -520,7 +520,7 @@ impl Agents {
         // The head, from its end back: esc, Update N agents, Checked.
         let mid = |high: f64| head.y + (head.height - px(high)) / 2;
         let mut end = sheet.x + sheet.width - px(18.);
-        let esc_w = wide(Style::Age, "esc", scale) + px(10.);
+        let esc_w = crate::app::look::caps_wide(&["Esc"], crate::app::look::Cap::Small, scale);
         let esc = (sheet.width >= px(420.)).then(|| {
             let r = Rect { x: end - esc_w, y: mid(18.), width: esc_w, height: px(18.) };
             end = r.x - px(12.);
@@ -1896,10 +1896,9 @@ impl Agents {
         if let Some((r, words)) = &layout.update_all {
             draw_button(&mut p, *r, words, self.update_look(), lit(&Spot::UpdateAll), focused(&Spot::UpdateAll), theme);
         }
+        // The one key cap, as every card has it.
         if let Some(r) = layout.esc {
-            p.fill(r, 5., c.rule);
-            p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 4., tint(c.card, 0xff));
-            p.text(r, "esc", Style::Age, Align::Center, c.tertiary);
+            crate::app::look::caps(&mut p, r.x + r.width, r.y + r.height / 2, &["Esc"], theme);
         }
         let hair = p.px(1.).max(1);
         p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., c.rule);

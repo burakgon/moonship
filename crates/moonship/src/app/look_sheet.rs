@@ -67,6 +67,11 @@ fn place_menu() -> Vec<Line> {
     ]
 }
 
+/// What the sheet lists under a caption, which the first may lack.
+type Captioned<'a, T> = (Option<&'a str>, &'a [T]);
+/// A group of the sheet: its title, and its rows.
+type Titled<'a, T> = (&'a str, &'a [T]);
+
 /// What a page of settings shows in the sheet.
 enum Control {
     Segments(&'static [&'static str], usize),
@@ -155,7 +160,7 @@ fn settings(p: &mut Paint<'_, '_>, page: Rect, theme: &Theme) {
     look::edge(p, page, scale::GROUP, theme.edge());
     let search = Rect { x: nav.x + px(12.), y: nav.y + px(12.), width: nav.width - px(24.), height: px(30.) };
     look::search(p, search, "Search settings", false, "/", State::REST, theme);
-    let sections: [(Option<&str>, &[(Icon, &str)]); 4] = [
+    let sections: [Captioned<'_, (Icon, &str)>; 4] = [
         (None, &[(Icon::Gear, "General"), (Icon::Palette, "Appearance"), (Icon::Prompt, "Terminal"), (Icon::Chat, "Chat")]),
         (Some("Agents"), &[(Icon::User, "Profiles"), (Icon::Keyboard, "Shortcuts"), (Icon::Bell, "Notifications"), (Icon::Mic, "Voice")]),
         (Some("Code"), &[(Icon::Folder, "Projects"), (Icon::Branch, "Git and Pull Requests"), (Icon::Browser, "Browser"), (Icon::Clock, "Scheduled Tasks")]),
@@ -190,7 +195,7 @@ fn settings(p: &mut Paint<'_, '_>, page: Rect, theme: &Theme) {
     look::caps(p, crumb.x + crumb.width - px(22.), crumb.y + crumb.height / 2, &["Esc"], theme);
     p.fill(Rect { x: right.x, y: crumb.y + crumb.height, width: right.width, height: px(1.).max(1) }, 0., theme.edge());
     let column = Rect { x: right.x + px(22.), y: crumb.y + crumb.height + px(22.), width: (right.width - px(44.)).min(px(720.)), height: 0 };
-    let groups: [(&str, &[(&str, &str, Control)]); 3] = [
+    let groups: [Titled<'_, (&str, &str, Control)>; 3] = [
         (
             "Theme",
             &[

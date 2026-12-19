@@ -83,10 +83,8 @@ pub enum Took {
     Pass,
 }
 
-/// How long the pointer rests on a row before its sub-menu opens, and
-/// how long a menu takes to come.
+/// How long the pointer rests on a row before its sub-menu opens.
 const REST: Duration = Duration::from_millis(220);
-pub const COMING: Duration = Duration::from_millis(140);
 /// Typed letters jump together for this long.
 const TYPING: Duration = Duration::from_millis(900);
 
@@ -160,11 +158,6 @@ impl Popup {
         Self { lines, anchor, on: None, sub: None, keys_in_sub: false, resting: None, typed: (String::new(), None), top: 0, opened: Instant::now(), pressed: false }
     }
 
-    /// Opened from the keys: on its first row.
-    pub fn on_first(mut self) -> Self {
-        self.on = self.step_from(None, 1);
-        self
-    }
 
     /// Where it lies in a window of `size` pixels: under its button and
     /// flipped over it where there is no room below; moved in from the
@@ -478,10 +471,6 @@ impl Popup {
         }
     }
 
-    /// Whether a pixel is over it or its sub-menu.
-    pub fn covers(&self, size: (usize, usize), scale_: f64, x: f64, y: f64) -> bool {
-        self.lay_out(size, scale_).rect.contains(x, y) || self.sub.as_ref().is_some_and(|sub| sub.covers(size, scale_, x, y))
-    }
 
     /// Draws it and its sub-menu.
     pub fn draw(&self, size: (usize, usize), scale_: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -627,13 +616,6 @@ pub fn key_text(key: &str, held: usize) -> String {
     out + &name
 }
 
-/// How far a menu has come, from 0 as it opens to 1 once it is there.
-pub fn coming(opened: Instant, still: bool) -> f64 {
-    if still {
-        return 1.;
-    }
-    (opened.elapsed().as_secs_f64() / COMING.as_secs_f64()).clamp(0., 1.)
-}
 
 /// The ink of a row's icon by its words, for the rows of the window's own
 /// menus that come without one.
@@ -705,7 +687,8 @@ mod tests {
         let mut lines = vec![Line::Caption("Here".into()), row("Alpha"), Line::Rule];
         lines.push(Line::Row(Row { title: "Beta".into(), off: true, ..Row::default() }));
         lines.push(row("Gamma"));
-        let mut popup = Popup::new(lines, Anchor::At(0, 0)).on_first();
+        let mut popup = Popup::new(lines, Anchor::At(0, 0));
+        popup.on = popup.step_from(None, 1);
         assert_eq!(popup.on, Some(1));
         assert_eq!(popup.step_from(popup.on, 1), Some(4));
         popup.on = Some(4);

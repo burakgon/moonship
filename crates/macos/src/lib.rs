@@ -24,6 +24,7 @@ pub mod objc;
 pub mod plist;
 pub mod png;
 pub mod sound;
+mod tip;
 
 pub use frameworks::os;
 

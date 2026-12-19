@@ -376,7 +376,6 @@ const WIDE: f64 = 682.;
 const FIXED: f64 = 404.;
 /// How high the columns of *fixed* are at the least.
 const HELD_HIGH: f64 = 182.;
-const RADIUS: f64 = 13.;
 /// How high the fade is at an edge the list goes on past, in points.
 const MORE: f64 = 36.;
 /// The air between the card and the edges it keeps to.
@@ -2613,7 +2612,7 @@ fn draw_meters(p: &mut Paint<'_, '_>, theme: &Theme, room: Rect, told: Option<&T
 /// The card it is drawn on: a popover's, as anything that floats.
 fn frame(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let mut p = Paint { marks, scale };
-    super::look::surface(&mut p, card, RADIUS, theme.plane(2), true, theme);
+    super::look::float(&mut p, card, super::look::Float::Popover, theme);
 }
 
 #[cfg(test)]

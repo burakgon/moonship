@@ -30,6 +30,8 @@ impl Viewer {
         let path = row.path(catalog).to_owned();
         let directory = row.directory;
         let mut items = vec![];
+        // What the menu is of, over its items.
+        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
         if directory {
             items.push(MenuItem::Choice("Find in Folder".into(), ENTER));
         } else {
@@ -59,10 +61,14 @@ impl Viewer {
             directory,
         });
         self.explorer.pressed = None;
+        // The one menu, as every other.
+        let mut lines = super::super::floating::lines(&items, &[]);
+        if !name.is_empty() {
+            lines.insert(0, crate::app::popup::Line::Caption(name));
+        }
+        self.show_menu(view, lines, None);
         if self.control {
             self.context = Some(items);
-        } else {
-            view.pop_up_menu(items);
         }
     }
 
@@ -88,12 +94,10 @@ impl Viewer {
         let id = target.source.terminal;
         let full = Path::new(&target.catalog.root).join(&target.path);
         match *n {
-            RELATIVE => {
-                let _ = view.set_pasteboard_text(&target.path);
-            }
+            RELATIVE => self.copy_and_say(view, &target.path),
             FULL => {
                 if let Some(s) = full.to_str() {
-                    let _ = view.set_pasteboard_text(s);
+                    self.copy_and_say(view, s);
                 }
             }
             ENTER if target.directory => self.find_in_tree(view, Some(format!("{}/", target.path))),

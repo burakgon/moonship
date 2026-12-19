@@ -188,7 +188,7 @@ impl Viewer {
     pub(super) fn copy_changed_path(&mut self, view: View, path: &str) {
         let Some(folder) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.folder.clone()) else { return };
         if let Some(path) = Path::new(&folder).join(path).to_str() {
-            let _ = view.set_pasteboard_text(path);
+            self.copy_and_say(view, path);
         }
     }
 

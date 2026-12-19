@@ -91,6 +91,8 @@ pub enum Icon {
     Clock,
     External,
     PaneDown,
+    /// For a toast's or a menu's Undo.
+    #[allow(dead_code)]
     Undo,
     /// A gear, a person, a pin, a bell struck through, and a box things
     /// are kept in.

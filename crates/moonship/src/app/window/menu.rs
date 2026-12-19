@@ -90,6 +90,8 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// A link in a Terminal, opened as a ⌘-click opens it.
+    Link(u32, String),
 }
 
 /// What a chat's menu does.
@@ -112,11 +114,23 @@ pub(super) struct Menu {
     offers: Vec<Offer>,
     /// How items look beyond their words, by their place among the items.
     looks: Vec<(usize, floating::Look)>,
+    /// What it is the menu of, over its items: drawn alone, not an item.
+    caption: Option<String>,
 }
 
+/// How a menu's items look beyond their words is told by the methods after
+/// `caption`: what each kind of menu needs, though not every menu yet uses
+/// each.
 impl Menu {
     pub(super) fn new() -> Self {
-        Self { items: Vec::new(), offers: Vec::new(), looks: Vec::new() }
+        Self { items: Vec::new(), offers: Vec::new(), looks: Vec::new(), caption: None }
+    }
+
+    /// What the menu is of, as a row's or a tab's name, in small dim type
+    /// over its items.
+    pub(super) fn caption(&mut self, name: &str) {
+        let name = name.trim();
+        self.caption = (!name.is_empty()).then(|| name.to_owned());
     }
 
     /// How the last item looks, to be told more.
@@ -129,6 +143,7 @@ impl Menu {
     }
 
     /// The last item's icon, in the column before the words.
+    #[allow(dead_code)]
     pub(super) fn icon(&mut self, icon: crate::app::icons::Icon) {
         if let Some(look) = self.last_look() {
             look.icon = Some(icon);
@@ -136,6 +151,7 @@ impl Menu {
     }
 
     /// The last item's key or value, dim at its right, as "⌘D" or "19:00".
+    #[allow(dead_code)]
     pub(super) fn key(&mut self, key: &str) {
         if let Some(look) = self.last_look() {
             look.key = Some(key.to_owned());
@@ -143,6 +159,7 @@ impl Menu {
     }
 
     /// The last item destroys something: in red.
+    #[allow(dead_code)]
     pub(super) fn danger(&mut self) {
         if let Some(look) = self.last_look() {
             look.danger = true;
@@ -151,6 +168,7 @@ impl Menu {
 
     /// The last item, a choice that needs saying, says what it does under
     /// its name.
+    #[allow(dead_code)]
     pub(super) fn line(&mut self, line: &str) {
         if let Some(look) = self.last_look() {
             look.line = line.to_owned();
@@ -158,6 +176,7 @@ impl Menu {
     }
 
     /// The last item is shown, not to be chosen now.
+    #[allow(dead_code)]
     pub(super) fn off(&mut self) {
         if let Some(look) = self.last_look() {
             look.off = true;
@@ -165,11 +184,13 @@ impl Menu {
     }
 
     /// What the items under it have in common, in small dim type.
+    #[allow(dead_code)]
     pub(super) fn heading(&mut self, title: impl Into<String>) {
         self.items.push(MenuItem::Heading(title.into()));
     }
 
     /// An item that opens `sub` beside it.
+    #[allow(dead_code)]
     pub(super) fn sub(&mut self, title: impl Into<String>, sub: Menu) {
         let offset = self.offers.len() as isize;
         let mut items = sub.items;
@@ -231,7 +252,10 @@ impl Viewer {
         self.offers = Offers { computer: Some(self.connection.clone()), offers: menu.offers };
         // Every menu is the one menu, drawn: under its button, or where the
         // pointer is.
-        let lines = floating::lines(&menu.items, &menu.looks);
+        let mut lines = floating::lines(&menu.items, &menu.looks);
+        if let Some(caption) = menu.caption.take() {
+            lines.insert(0, crate::app::popup::Line::Caption(caption));
+        }
         self.show_menu(view, lines, under);
         if self.control {
             let mut items = menu.items;
@@ -340,6 +364,7 @@ impl Viewer {
     /// What a right click on a changed file offers.
     pub(super) fn change_menu(&mut self, view: View, path: String, gone: bool) {
         let mut menu = Menu::new();
+        menu.caption(path.rsplit('/').next().unwrap_or(&path));
         menu.add("Open Diff", Offer::Diff(path.clone()));
         if !gone {
             menu.add("Open File", Offer::Changed(path.clone()));
@@ -471,8 +496,16 @@ impl Viewer {
                     return false;
                 }
                 let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
+                let link = pane.link_at(x, y).map(|(_, uri)| uri).filter(|uri| !uri.starts_with("moonship-helper:"));
                 if i != self.focused {
                     self.look_at(view, id);
+                }
+                // A link under the pointer: opened as a ⌘-click opens it, or
+                // its address copied.
+                if let Some(uri) = link {
+                    menu.add("Open Link", Offer::Link(id, uri.clone()));
+                    menu.add("Copy Link", Offer::Copy(uri));
+                    menu.rule();
                 }
                 if selected {
                     menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
@@ -526,6 +559,7 @@ impl Viewer {
         if bar.browsers.page(id).is_some() {
             return self.page_tab_menu(id);
         }
+        menu.caption(&bar.name(id));
         // A conversation that has two forms shows in the other.
         let shows = self.talks.shows(&self.connection, bar, id);
         match shows {
@@ -571,6 +605,9 @@ impl Viewer {
         let Some(bar) = &self.bar else { return menu };
         let front = self.files.as_deref().filter(|file| file.tab == key);
         if let Some(file) = front.or_else(|| self.editors.file(key)) {
+            if let Some((path, _)) = file.places() {
+                menu.caption(path.rsplit('/').next().unwrap_or(&path));
+            }
             let beside = front.is_some() && bar.file_dock().is_some();
             if beside {
                 menu.add("Move to Its Own Tab", Offer::Dock(key, false));
@@ -611,6 +648,10 @@ impl Viewer {
                     return menu;
                 }
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
+                // The project's folder for its own workspace, as the row
+                // names it; a task's name for the others.
+                let folder = ws.folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+                menu.caption(if ws.main() && !folder.is_empty() { folder } else { &ws.name });
                 menu.add("New Tab", Offer::Shell(workspace.clone()));
                 if bar.projects.ready {
                     menu.add("New Workspace from Here…", Offer::From(workspace.clone()));
@@ -664,6 +705,7 @@ impl Viewer {
                 }
             }
             Action::Computer(name) => {
+                menu.caption(&name);
                 let connected = self.fleet.connected(&name);
                 if connected != Some(false) {
                     menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
@@ -789,11 +831,8 @@ impl Viewer {
                 }
             }
             Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
-            Offer::Copy(text) => {
-                if let Err(reason) = view.set_pasteboard_text(&text) {
-                    eprintln!("moonship: cannot copy: {reason}");
-                }
-            }
+            Offer::Copy(text) => self.copy_and_say(view, &text),
+            Offer::Link(id, uri) => self.open_link(view, id, &uri),
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),
@@ -855,7 +894,7 @@ impl Viewer {
             }
             TalkDo::CopyLast => {
                 if let Some(text) = self.talks.last_answer(&self.connection, id) {
-                    let _ = view.set_pasteboard_text(&text);
+                    self.copy_and_say(view, &text);
                 }
             }
             TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),

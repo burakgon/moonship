@@ -647,11 +647,19 @@ impl View {
     pub fn window_title(self) -> String {
         state().title.borrow().clone()
     }
+    /// The tip of what the pointer is on. Moonship draws its own tips, in
+    /// its look: the view keeps the words and wakes the window when they
+    /// have been held long enough to be shown.
     pub fn tool_tip(self, tip: Option<&str>) {
-        let tip = tip.map(name);
-        unsafe {
-            gtk_widget_set_tooltip_text(state().area, tip.as_ref().map_or(ptr::null(), |t| t.as_ptr()));
+        if let Some(after) = super::tip::hold(tip) {
+            self.waker().wake_after(after);
         }
+    }
+
+    /// Puts the tip away until the pointer is on something else, as a
+    /// press does: whether one showed.
+    pub fn put_tip_away(self) -> bool {
+        super::tip::put_away()
     }
     pub fn on_screen(self) -> bool {
         state().visible.get()
@@ -926,6 +934,12 @@ extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, _: Ptr) {
     if let (true, Some(path)) = (saved, path) {
         emit(Event::Picture(path.display().to_string()));
     }
+}
+
+/// The tip of what the pointer is on, held long enough to be shown, unless
+/// a press put it away: Moonship draws it.
+pub fn held_tip() -> Option<String> {
+    super::tip::held()
 }
 
 pub fn set_pointer(pointer: Pointer) {

@@ -465,17 +465,22 @@ pub fn check(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &The
 /// Never out of the window.
 pub fn tooltip(p: &mut Paint<'_, '_>, size: (usize, usize), anchor: Rect, name: &str, key: &str, theme: &Theme) -> Rect {
     let c = &theme.chrome;
-    let words = (Style::Message.wide(name) * p.scale).ceil() as i32;
+    // A tip of several lines has them one under the other.
+    let lines: Vec<&str> = name.lines().collect();
+    let words = lines.iter().map(|line| (Style::Message.wide(line) * p.scale).ceil() as i32).max().unwrap_or(0);
     let keys = if key.is_empty() { 0 } else { cap_wide(key, Cap::Small, p.scale) + p.px(8.) };
-    let width = words + keys + p.px(16.);
-    let high = p.px(26.);
     let (w, h) = (size.0 as i32, size.1 as i32);
+    let width = (words + keys + p.px(16.)).min(w - p.px(8.)).max(0);
+    let high = p.px(26.) + p.px(16.) * (lines.len().max(1) as i32 - 1);
     let below = anchor.y + anchor.height + p.px(6.);
     let y = if below + high <= h - p.px(4.) { below } else { (anchor.y - p.px(6.) - high).max(p.px(4.)) };
     let x = (anchor.x + anchor.width / 2 - width / 2).clamp(p.px(4.), (w - width - p.px(4.)).max(p.px(4.)));
     let r = Rect { x, y, width, height: high };
     float(p, r, Float::Tooltip, theme);
-    p.text(Rect { x: r.x + p.px(8.), width: words + 1, ..r }, name, Style::Message, Align::Start, c.label);
+    for (i, line) in lines.iter().enumerate() {
+        let at = Rect { x: r.x + p.px(8.), y: r.y + p.px(5.) + p.px(16.) * i as i32, width: (words + 1).min(r.width - p.px(16.) - keys), height: p.px(16.) };
+        p.text(at, line, Style::Message, Align::Start, c.label);
+    }
     if !key.is_empty() {
         caps(p, r.x + r.width - p.px(5.), r.y + r.height / 2, &[key], theme);
     }
