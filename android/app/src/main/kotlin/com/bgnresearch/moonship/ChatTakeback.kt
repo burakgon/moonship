@@ -140,9 +140,12 @@ internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatI
     var picking by remember(answer.id) { mutableStateOf(false) }
     val label = t(R.string.takeback_more)
     Box {
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { open = true }
-            .semantics { contentDescription = label }.testTag("answer-more-${answer.id}"), contentAlignment = Alignment.Center) {
-            Glyph(G.GitBranch, tint = ink.quiet, size = 16.dp)
+        // "Fork" in words (0.31): the branch's sign stands for this alone now.
+        Row(Modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { open = true }
+            .semantics(mergeDescendants = true) { contentDescription = label }.testTag("answer-more-${answer.id}").padding(horizontal = 11.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Glyph(G.GitBranch, tint = ink.muted, size = 16.dp)
+            Text(t(R.string.chat_fork_word), color = ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
         Menu(open, { open = false }) {
             if (room.forks) Choice(G.GitBranch, R.string.fork_here, "fork-here") {

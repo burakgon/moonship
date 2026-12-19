@@ -2,6 +2,8 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,7 +106,9 @@ private fun QueueButton(words: String, tag: String, strong: Boolean = false, pre
     }
 }
 
-/** One waiting message: its words and the marks of its files; Send Now, and "…" for Change, Move Up, Move Down, Remove. */
+/** One waiting message (0.31): what it is, "Waits for the turn's end", its words and the marks of its files, then Send now,
+ * Edit and Remove in words; a long press moves it up or down among the others. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Card(room: ChatRoom, item: ChatItem, place: Int, count: Int, cards: Boolean) {
     var menu by remember(item.id) { mutableStateOf(false) }
@@ -115,35 +119,34 @@ private fun Card(room: ChatRoom, item: ChatItem, place: Int, count: Int, cards: 
         room.editing = item.id
         room.write(item.text)
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
-        .background(if (editing) ink.tint.copy(alpha = .12f) else ink.text.copy(alpha = .06f))
-        .clickable(role = Role.Button, onClick = ::change).padding(start = 14.dp, end = 2.dp).testTag("waiting-${item.id}"),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+    Box {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(if (editing) ink.tint.copy(alpha = .12f) else ink.text.copy(alpha = .06f))
+            .combinedClickable(role = Role.Button, onLongClick = { if (cards && count > 1) menu = true }, onClick = ::change)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp).testTag("waiting-${item.id}")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Glyph(G.Clock3, tint = if (unsent) ink.danger else ink.quiet, size = 13.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(when {
+                    editing -> t(R.string.queue_changing)
+                    unsent -> said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }
+                    else -> t(R.string.queue_waits_end)
+                }, color = when { editing -> ink.tint; unsent -> ink.danger; else -> ink.quiet }, fontSize = 13.sp, lineHeight = 17.sp)
+            }
             // One the person did not write says who sent it before its words, as the window's queue does (0.29).
             val who = sender(item)?.let { saidSender(it) }
-            Text(if (who != null) "$who: ${item.text}" else item.text.ifEmpty { " " }, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (editing) Text(t(R.string.queue_changing), color = ink.tint, fontSize = 13.sp)
-            // One whose chat's follower ended stays to be read, as not sent.
-            else if (unsent) Text(said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }, color = ink.danger, fontSize = 13.sp,
-                lineHeight = 17.sp)
-            else if (files > 0) Text(pluralStringResource(R.plurals.queue_files, files, files), color = ink.quiet, fontSize = 13.sp)
+            Text(if (who != null) "$who: ${item.text}" else item.text.ifEmpty { " " }, Modifier.padding(top = 4.dp, end = 8.dp), color = ink.text,
+                fontSize = 14.5.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (files > 0) Text(pluralStringResource(R.plurals.queue_files, files, files), color = ink.quiet, fontSize = 13.sp)
+            Row(Modifier.fillMaxWidth().offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
+                if (cards && !unsent) QueueButton(t(R.string.chat_send_now), "waiting-now-${item.id}", strong = true) { room.now(item.id) }
+                if (!unsent) QueueButton(t(R.string.queue_edit), "waiting-change-${item.id}") { change() }
+                QueueButton(t(R.string.queue_remove), "waiting-remove-${item.id}") { room.drop(item.id) }
+            }
         }
-        if (cards && !unsent) QueueButton(t(R.string.chat_send_now), "waiting-now-${item.id}", strong = true) { room.now(item.id) }
-        else Tool(G.X, t(R.string.chat_drop), color = ink.quiet) { room.drop(item.id) }
-        if (cards) Box {
-            val label = t(R.string.queue_more_actions)
-            Box(Modifier.heightIn(min = 44.dp).width(40.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { menu = true }
-                .semantics { contentDescription = label }.testTag("waiting-menu-${item.id}"), contentAlignment = Alignment.Center) {
-                Glyph(G.Ellipsis, tint = ink.muted, size = 18.dp)
-            }
-            Menu(menu, { menu = false }) {
-                Choice(G.Pencil, R.string.queue_change, "waiting-change") { menu = false; change() }
-                if (place > 0) Choice(G.MoveUp, R.string.queue_up, "waiting-up") { menu = false; room.move(item.id, place - 1) }
-                if (place < count - 1) Choice(G.MoveDown, R.string.queue_down, "waiting-down") { menu = false; room.move(item.id, place + 1) }
-                Choice(G.Trash, R.string.queue_remove, "waiting-remove", danger = true) { menu = false; room.drop(item.id) }
-            }
+        Menu(menu, { menu = false }) {
+            if (place > 0) Choice(G.MoveUp, R.string.queue_up, "waiting-up") { menu = false; room.move(item.id, place - 1) }
+            if (place < count - 1) Choice(G.MoveDown, R.string.queue_down, "waiting-down") { menu = false; room.move(item.id, place + 1) }
         }
     }
 }

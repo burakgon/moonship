@@ -215,7 +215,7 @@ private fun ChatRowView(
                     FilesButton(row.turn) { state.fleet.open(ReviewPage(session, turn = room.turnOf(row.turn, words))) }
                 }
                 // As far in as the words it copies.
-                row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}")) }
+                row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}"), named = true) }
                 // Fork from Here and Continue with Another Agent (0.29), beside Copy.
                 row.words?.let { AnswerTakeback(state, room, it) }
             }
@@ -571,7 +571,7 @@ private fun FilesButton(turn: ChatItem, open: () -> Unit) {
     Row(Modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f))
         .clickable(role = Role.Button, onClick = open).padding(horizontal = 13.dp).testTag("files-${turn.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Sign(S.Branch, tint = ink.text, size = 15.dp)
+        Glyph(G.FileText, tint = ink.text, size = 15.dp)
         Text(pluralStringResource(R.plurals.chat_files, files, files), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (add > 0) Text("+$add", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (del > 0) Text("−$del", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)
