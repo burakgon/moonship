@@ -215,11 +215,12 @@ fn the_private_list_is_read_and_written_as_before() {
     let core = core_of_before(&host);
     let bots = format!(r#"{{"id":"{SCOUT}","name":"Scout","workspace":"{main}","agent":"local"}}"#);
     let old = titles(rows("review", "team/Orbit#5").s(&bots));
-    let asked = asked(&core, vec![Frame::new(4).s("Unknown Projects command."), old]);
+    // It knows neither the temp projects nor a task: twice it says so.
+    let asked = asked(&core, vec![Frame::new(4).s("Unknown Projects command."), Frame::new(4).s("Unknown Projects command."), old]);
     let seen = host.ok(&["projects", "list"]);
-    assert_eq!(asked.join().unwrap(), [request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
+    assert_eq!(asked.join().unwrap(), [request(&["with-temps", "list"]), request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
     std::fs::remove_file(host.0.join("r/core.sock")).unwrap();
-    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{},"actions":true,"pullRequests":true"#, ""));
+    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"lastStart":{},"actions":true,"pullRequests":true,"tempProjects":true,"temps":[]"#, ""));
 }
 
 #[test]

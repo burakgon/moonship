@@ -88,8 +88,12 @@ pub(crate) fn valid_title(s: &str) -> bool {
 
 const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 
-  list                                  show saved workspaces and agents
+  list                                  show saved workspaces, temp projects and agents
   add PATH                              remember a folder on this computer
+  temp [FOLDER]                         start a shell in a folder as it is, as a temp
+                                        project: never saved, gone with its last tab
+  keep ID                               save a temp project: as a project, or as a
+                                        workspace of the project its folder is in
   open ID                               start a shell in this workspace
   share ID NAME [--agent PROGRAM] [--task TEXT]
                                         start a separate workspace using the same files
@@ -285,6 +289,19 @@ fn typed(args: &[&str]) -> Result<(), String> {
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| println!("{text}"));
         }
+        // A temp project in the folder this was typed in, or in one named
+        // from here; on another computer, with no folder, in its home.
+        ["temp"] if !remote => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            return run(stream, false, &["temp", &absolute]).map(|text| println!("{text}"));
+        }
+        ["temp"] => return run(stream, true, &["temp", "~"]).map(|text| println!("{text}")),
+        ["temp", folder] if !remote && !folder.starts_with(['/', '~']) => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            return run(stream, false, &["temp", absolute.trim_end_matches("/.")]).map(|text| println!("{text}"));
+        }
         // Where a clone or a new project goes, named from here.
         [word @ ("clone" | "new"), first, folder, rest @ ..] if !remote && !folder.starts_with(['/', '~']) => {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
@@ -325,7 +342,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -670,10 +687,10 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
 fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
     // Only the worker and its own Core use the binary snapshot. A Bridge
     // continues to exchange ordinary commands and version-one JSON.
-    if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget", ..]) {
+    if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget" | "keep", ..]) {
         // Only an explicit refusal identifies an older Core. Never
         // repeat a change on a timeout or a lost answer.
-        for version in ["with-tasks", "with-titles"] {
+        for version in ["with-temps", "with-tasks", "with-titles"] {
             match send(stream, route, &[&[version], args].concat()) {
                 Err(reason) if reason == UNKNOWN => {}
                 answer => return answer,
@@ -694,7 +711,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -718,7 +735,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| fail)?;
     match Reply::decode(&frame) {
         Some(Reply::ProjectSnapshot(snapshot)) if !remote => {
-            Ok(snapshot.json(route == Route::ServingBridge, args.first() == Some(&"with-tasks")))
+            Ok(snapshot.json(route == Route::ServingBridge, matches!(args.first(), Some(&("with-temps" | "with-tasks")))))
         }
         Some(Reply::Text { text }) if remote && text.contains(r#""workspaceCatalog":"#) => {
             let value = crate::json::parse(&text).ok_or(fail)?;

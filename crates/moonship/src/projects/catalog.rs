@@ -25,6 +25,15 @@ const STAGE: &str = "doing";
 const ISSUE: &str = "";
 const DIRECTORY: &str = "Choose an existing folder on this computer.";
 const LEAVING: &str = "This workspace is being deleted.";
+/// Of the file in the runtime folder that holds the temp projects, and of
+/// their part of a private reply.
+const TEMPS: u8 = 1;
+/// More than a person keeps open at once; each is a row of the list.
+const MAX_TEMPS: usize = 64;
+const TEMPS_FULL: &str = "Too many temp projects are open. Close one first.";
+const TEMP_STORAGE: &str = "Cannot start a temp project. Check Moonship’s runtime folder on this computer.";
+pub(crate) const TEMP_FIRST: &str = "Keep this temp project first.";
+const NOT_TEMP: &str = "This is not a temp project. Refresh Projects.";
 
 #[derive(Clone, PartialEq)]
 struct Workspace {
@@ -34,6 +43,9 @@ struct Workspace {
     title: String,
     /// Shares the folder of another, which gets the shells opened there.
     additional: bool,
+    /// Never saved: a project of its own in a folder as it is, there while
+    /// one of its Terminals is open. Its name is its title.
+    temp: bool,
 }
 
 impl Workspace {
@@ -45,7 +57,7 @@ impl Workspace {
         let (id, folder) = (r.str()?, r.str()?);
         // Whatever an earlier version wrote there.
         let (_stage, _issue) = (r.str()?, r.str()?);
-        (super::valid_id(&id) && path_ok(&folder)).then(|| Self { id, folder, title: String::new(), additional: false })
+        (super::valid_id(&id) && path_ok(&folder)).then(|| Self { id, folder, title: String::new(), additional: false, temp: false })
     }
 
     fn write_title(&self, w: &mut Writer) {
@@ -101,8 +113,12 @@ impl Workspace {
 /// before returning ordinary versioned JSON to a Bridge or local client.
 #[derive(PartialEq)]
 pub(crate) struct Snapshot {
+    /// The saved workspaces, then the temp projects.
     rows: Vec<(Workspace, Vec<u32>)>,
     pub(crate) titles: bool,
+    /// Whether whoever asked reads temp projects: one that does not is
+    /// told of none, and its list is the saved one as it always was.
+    pub(crate) temps: bool,
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -124,9 +140,25 @@ impl Snapshot {
         all
     }
 
+    fn saved(&self) -> impl Iterator<Item = &(Workspace, Vec<u32>)> + Clone {
+        self.rows.iter().filter(|(w, _)| !w.temp)
+    }
+
+    fn temp(&self) -> impl Iterator<Item = &(Workspace, Vec<u32>)> + Clone {
+        self.rows.iter().filter(|(w, _)| w.temp)
+    }
+
+    /// What nobody saved: for one who did not ask for it, and for whoever
+    /// reads the saved list alone.
+    pub(crate) fn without_temps(mut self) -> Self {
+        self.rows.retain(|(w, _)| !w.temp);
+        self.temps = false;
+        self
+    }
+
     pub fn write(&self, w: &mut Writer) {
-        w.u32(self.rows.len() as u32);
-        for (workspace, terminals) in &self.rows {
+        w.u32(self.saved().count() as u32);
+        for (workspace, terminals) in self.saved() {
             workspace.write(w);
             w.u32(terminals.len() as u32);
             for id in terminals {
@@ -138,8 +170,20 @@ impl Snapshot {
         // A window of before reads nothing after them.
         if self.titles {
             w.u32(NAMES.into());
-            for (workspace, _) in &self.rows {
+            for (workspace, _) in self.saved() {
                 workspace.write_title(w);
+            }
+            // Nor does a worker of before read anything after the names:
+            // the temp projects go only to one that asked for them.
+            if self.temps {
+                w.u32(TEMPS.into()).u32(self.temp().count() as u32);
+                for (workspace, terminals) in self.temp() {
+                    w.str(&workspace.id).str(&workspace.folder).str(&workspace.title);
+                    w.u32(terminals.len() as u32);
+                    for id in terminals {
+                        w.u32(*id);
+                    }
+                }
             }
         }
     }
@@ -169,7 +213,29 @@ impl Snapshot {
                 workspace.read_title(r)?;
             }
         }
-        Some(Self { rows, titles })
+        let temps = titles && !r.0.is_empty();
+        if temps {
+            if r.u32()? != u32::from(TEMPS) {
+                return None;
+            }
+            let n = r.u32()? as usize;
+            if n > MAX_TEMPS {
+                return None;
+            }
+            for _ in 0..n {
+                let (id, folder, title) = (r.str()?, r.str()?, r.str()?);
+                if !super::valid_id(&id) || !path_ok(&folder) || !super::valid_title(&title) {
+                    return None;
+                }
+                let count = r.u32()? as usize;
+                if count > r.0.len() / 4 {
+                    return None;
+                }
+                let terminals = (0..count).map(|_| r.u32()).collect::<Option<_>>()?;
+                rows.push((Workspace { id, folder, title, additional: false, temp: true }, terminals));
+            }
+        }
+        Some(Self { rows, titles, temps })
     }
 
     /// Each folder once, with the Terminals of every workspace in it. That
@@ -177,7 +243,7 @@ impl Snapshot {
     pub fn folded(&self) -> Self {
         let mut rows = Vec::<(Workspace, Vec<u32>)>::new();
         let mut places = BTreeMap::new();
-        for (w, ids) in &self.rows {
+        for (w, ids) in self.saved() {
             // What shares a folder comes after the one it shares it with.
             let at = *places.entry(w.folder.as_str()).or_insert(rows.len());
             if at == rows.len() {
@@ -187,7 +253,7 @@ impl Snapshot {
                 rows[at].1.sort_unstable();
             }
         }
-        Self { rows, titles: false }
+        Self { rows, titles: false, temps: false }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
@@ -197,7 +263,7 @@ impl Snapshot {
         // Read each folder once, so that a HEAD that moves meanwhile cannot
         // tell two branches for one folder.
         let mut folders = BTreeMap::new();
-        for (w, _) in &self.rows {
+        for (w, _) in self.saved() {
             folders.entry(w.folder.as_str()).or_insert_with(|| (super::checkout::describe(&w.folder), 0)).1 += 1;
         }
         let available = crate::directory::available();
@@ -212,7 +278,7 @@ impl Snapshot {
         // What each project is called and marked with, where it says.
         let marks = super::settings::marks();
         let list = |of: &Self| {
-            let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
+            let rows: Vec<_> = of.saved().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
                 let mut flags = String::new();
                 if of.titles && *sharing > 1 {
@@ -278,10 +344,27 @@ impl Snapshot {
                 // Since 0.29 its workspaces' pull requests, and an agent
                 // that writes a commit message or a pull request.
                 whole += r#","pullRequests":true"#;
+                // Temp projects, beside the saved list and never in it: a
+                // window, a phone or a script that reads `workspaces` goes
+                // on reading what a person saved. `keepIn` names the own
+                // workspace of the saved project a temp project's folder
+                // belongs to, where keeping it makes a workspace there.
+                if self.temps {
+                    let rows: Vec<_> = self.temp().map(|(w, ids)| {
+                        let checkout = super::checkout::describe(&w.folder);
+                        let own = super::checkout::folder(Path::new(&w.folder));
+                        let mut flags = String::from(r#","temp":true"#);
+                        if let Some((project, _)) = self.saved().find(|(saved, _)| !saved.additional && Path::new(&saved.folder) == own) {
+                            flags += &format!(r#","keepIn":{}"#, quoted(&project.id));
+                        }
+                        w.json(ids, &flags, checkout.as_ref(), Some(&w.title))
+                    }).collect();
+                    whole += &format!(r#","tempProjects":true,"temps":[{}]"#, rows.join(","));
+                }
             }
         }
         whole.push('}');
-        if !bridge || folders.len() == self.rows.len() {
+        if !bridge || folders.len() == self.saved().count() {
             return whole;
         }
         format!(r#"{},"workspaceCatalog":{whole}}}"#, list(&self.folded()))
@@ -300,7 +383,7 @@ impl Data {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        Snapshot { rows, titles: false }
+        Snapshot { rows, titles: false, temps: false }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
@@ -402,6 +485,37 @@ impl Data {
     }
 }
 
+/// The temp projects as the runtime folder holds them between two Cores.
+fn encode_temps(temps: &[Workspace]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.tag(TEMPS).u32(temps.len() as u32);
+    for temp in temps {
+        w.str(&temp.id).str(&temp.folder).str(&temp.title);
+    }
+    w.finish()
+}
+
+fn decode_temps(bytes: &[u8]) -> Option<Vec<Workspace>> {
+    let mut r = Reader(bytes);
+    if r.u32()? as usize != r.0.len() || r.u8()? != TEMPS {
+        return None;
+    }
+    let n = r.u32()? as usize;
+    if n > MAX_TEMPS {
+        return None;
+    }
+    let mut temps = Vec::with_capacity(n);
+    let mut ids = BTreeSet::new();
+    for _ in 0..n {
+        let (id, folder, title) = (r.str()?, r.str()?, r.str()?);
+        if !super::valid_id(&id) || !path_ok(&folder) || !super::valid_title(&title) || !ids.insert(id.clone()) {
+            return None;
+        }
+        temps.push(Workspace { id, folder, title, additional: false, temp: true });
+    }
+    r.0.is_empty().then_some(temps)
+}
+
 /// Up to 0.16 bots follow the workspaces. Nothing there is read any more.
 fn holds_bots(mut rest: Reader<'_>) -> bool {
     rest.u32().is_some_and(|n| n != 0)
@@ -439,6 +553,12 @@ struct Names {
 pub(crate) struct Catalog {
     path: Option<PathBuf>,
     data: Data,
+    /// The temp projects, in the order they were made. Never in `data`,
+    /// which is what the catalog's files hold.
+    temps: Vec<Workspace>,
+    /// Where they are kept for the next Core of this boot: in the runtime
+    /// folder, beside the socket, and nowhere a reboot leaves standing.
+    held: PathBuf,
     /// Workspaces being deleted, each by the client that asked for it.
     leaving: Vec<(String, RawFd)>,
     /// A worker choosing a task name can still be busy creating its checkout.
@@ -487,7 +607,7 @@ impl Catalog {
         }
         // Prefer open workspaces, then the most recently saved cards.
         let active = opened.values().collect::<BTreeSet<_>>();
-        let folders = self.data.workspaces.iter().rev();
+        let folders = self.data.workspaces.iter().chain(&self.temps).rev();
         let priority = folders.clone().filter(|w| active.contains(&w.id)).map(|w| (w.folder.as_str(), true));
         let saved = folders.filter(|w| !active.contains(&w.id)).map(|w| (w.folder.as_str(), false));
         let mut seen = BTreeSet::new();
@@ -525,9 +645,17 @@ impl Catalog {
             Some((path, data))
         });
         let (path, data) = loaded.unzip();
+        let data: Data = data.unwrap_or_default();
+        let held = crate::runtime::Runtime::locate().dir.join("temps");
+        // What an earlier Core of this boot held. One whose Terminals are
+        // gone leaves at the first sweep, as after a reboot all of them do.
+        let mut temps = read_private(&held, MAX_BYTES).ok().flatten().and_then(|bytes| decode_temps(&bytes)).unwrap_or_default();
+        temps.retain(|temp| !data.workspaces.iter().any(|w| w.id == temp.id));
         Self {
             path,
-            data: data.unwrap_or_default(),
+            data,
+            temps,
+            held,
             leaving: Vec::new(),
             starting: BTreeMap::new(),
             heads: Default::default(),
@@ -588,13 +716,155 @@ impl Catalog {
                 data.workspaces.remove(at);
                 self.save(data)?;
             }
+            ["keep", id] => self.keep(id)?,
             _ => return Err(super::UNKNOWN.into()),
         }
-        Ok(self.data.list(opened))
+        Ok(self.list(opened))
     }
 
+    /// The saved workspaces and then the temp projects, each with its
+    /// Terminals. Who did not ask for temp projects gets it without them.
+    fn list(&self, opened: &BTreeMap<u32, String>) -> Snapshot {
+        let mut snapshot = self.data.list(opened);
+        for temp in &self.temps {
+            let terminals = opened.iter().filter(|(_, workspace)| **workspace == temp.id).map(|(&terminal, _)| terminal).collect();
+            snapshot.rows.push((temp.clone(), terminals));
+        }
+        snapshot
+    }
+
+    /// A workspace a Terminal can be of: a saved one, or a temp project.
     pub fn contains(&self, id: &str) -> bool {
-        self.data.workspaces.iter().any(|w| w.id == id)
+        self.data.workspaces.iter().any(|w| w.id == id) || self.is_temp(id)
+    }
+
+    pub fn is_temp(&self, id: &str) -> bool {
+        self.temps.iter().any(|w| w.id == id)
+    }
+
+    /// A project of its own in `folder` as it is, a subfolder of a
+    /// repository too, that no file of the catalog ever holds. It is named
+    /// after the folder, with a number where a temp project has that name.
+    pub fn temp(&mut self, folder: &str) -> Result<String, String> {
+        let home = std::env::var("HOME").ok().filter(|s| path_ok(s));
+        // Only the host user's home, as for a project that is added.
+        let folder = match (folder, &home) {
+            ("~", Some(home)) => home.clone(),
+            (folder, Some(home)) if folder.starts_with("~/") => format!("{home}{}", &folder[1..]),
+            _ => folder.to_owned(),
+        };
+        if !path_ok(&folder) {
+            return Err(DIRECTORY.into());
+        }
+        let path = Path::new(&folder).canonicalize().map_err(|_| DIRECTORY)?;
+        let folder = path.to_str().filter(|s| path.is_dir() && path_ok(s)).ok_or(DIRECTORY)?;
+        if self.temps.len() >= MAX_TEMPS {
+            return Err(TEMPS_FULL.into());
+        }
+        if self.data.workspaces.len() + self.temps.len() >= MAX_WORKSPACES {
+            return Err(FULL.into());
+        }
+        let at_home = home.is_some_and(|home| Path::new(&home).canonicalize().is_ok_and(|home| home == path));
+        let base = if at_home { "Home" } else { path.file_name().and_then(|name| name.to_str()).unwrap_or("/") };
+        let base = if super::valid_title(base) { base } else { "Temp" };
+        let taken: BTreeSet<String> = self.temps.iter().map(|w| w.title.to_lowercase()).collect();
+        let title = std::iter::once(base.to_owned())
+            .chain((2..).map(|n| format!("{base} {n}")))
+            .find(|name| !taken.contains(&name.to_lowercase()))
+            .filter(|name| super::valid_title(name))
+            .ok_or(DIRECTORY)?;
+        let id = crate::consult::receipt().map_err(|_| TEMP_STORAGE)?;
+        self.temps.push(Workspace { id: id.clone(), folder: folder.into(), title, additional: false, temp: true });
+        // One that the next Core would not know would be saved by it, as
+        // a Terminal of no known workspace is: none starts unkept.
+        if self.keep_temps().is_err() {
+            self.temps.pop();
+            return Err(TEMP_STORAGE.into());
+        }
+        self.changed();
+        Ok(id)
+    }
+
+    /// Takes back a temp project whose shell did not start.
+    pub fn drop_temp(&mut self, id: &str) {
+        self.temps.retain(|w| w.id != id);
+        let _ = self.keep_temps();
+        self.changed();
+    }
+
+    /// A temp project lasts as long as a Terminal of it: those without one
+    /// leave. Tells whether any did.
+    pub fn sweep(&mut self, opened: &BTreeMap<u32, String>) -> bool {
+        let before = self.temps.len();
+        self.temps.retain(|temp| opened.values().any(|workspace| *workspace == temp.id));
+        if self.temps.len() == before {
+            return false;
+        }
+        let _ = self.keep_temps();
+        self.changed();
+        true
+    }
+
+    /// Writes the temp projects for the next Core of this boot, or takes
+    /// the file away with the last of them.
+    fn keep_temps(&self) -> io::Result<()> {
+        if self.temps.is_empty() {
+            return match std::fs::remove_file(&self.held) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        restore::write(&self.held, &encode_temps(&self.temps))
+    }
+
+    /// Saves a temp project, with the id its Terminals know it by: as a
+    /// project where its folder is of none that is saved, and otherwise as
+    /// a workspace of that project, which shares the project's folder.
+    fn keep(&mut self, id: &str) -> Result<(), String> {
+        let at = self.temps.iter().position(|w| w.id == id).ok_or(NOT_TEMP)?;
+        let temp = self.temps[at].clone();
+        let path = Path::new(&temp.folder);
+        if !path.is_dir() || path.canonicalize().as_deref().ok() != Some(path) {
+            return Err(DIRECTORY.into());
+        }
+        // Where its project is: the repository it is in, or itself.
+        let own = super::checkout::folder(path).to_str().filter(|s| path_ok(s)).ok_or(DIRECTORY)?.to_owned();
+        let basename = Path::new(&own).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();
+        let mut data = self.data.clone();
+        if let Some(project) = data.workspaces.iter().find(|w| w.folder == own && !w.additional) {
+            self.stands(&project.id)?;
+            // As a shared workspace is named: unlike the others there.
+            let mut taken: BTreeSet<String> = data.workspaces.iter().filter(|w| w.folder == own).map(|w| w.title.to_lowercase()).collect();
+            taken.insert(basename.to_lowercase());
+            if let Some((_, branch)) = super::checkout::describe(&own) {
+                taken.insert(branch.to_lowercase());
+            }
+            let title = std::iter::once(temp.title.clone())
+                .chain((2..).map(|n| format!("{} {n}", temp.title)))
+                .find(|name| !taken.contains(&name.to_lowercase()))
+                .filter(|name| super::valid_title(name))
+                .ok_or(super::NAME_USED)?;
+            data.workspaces.push(Workspace { id: temp.id.clone(), folder: own, title, additional: true, temp: false });
+        } else {
+            // The name it got by itself goes: a project is called after
+            // its folder anyway. Only a name a person gave it is kept, and
+            // only where the project's folder is the temp project's own.
+            let numbered = temp.title.strip_prefix(basename.as_str()).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|n| n.parse::<u32>().is_ok());
+            let by_itself = temp.title == basename || numbered || temp.title == "Home";
+            let title = if by_itself || own != temp.folder { String::new() } else { temp.title.clone() };
+            data.workspaces.push(Workspace { id: temp.id.clone(), folder: own, title, additional: false, temp: false });
+        }
+        self.save(data)?;
+        self.temps.remove(at);
+        let _ = self.keep_temps();
+        self.changed();
+        Ok(())
+    }
+
+    /// The saved workspace `id` is: a temp project is none, and nothing
+    /// branches from it or shares its folder before a person keeps it.
+    fn saved(&self, id: &str) -> Result<(), String> {
+        if self.is_temp(id) { Err(TEMP_FIRST.into()) } else { Ok(()) }
     }
 
     pub fn remember(&mut self, cwd: &str) -> Result<String, String> {
@@ -612,6 +882,7 @@ impl Catalog {
     pub fn creation_slot(
         &mut self, source: &str, folder: &str, title: &str, task: Option<RawFd>,
     ) -> Result<bool, String> {
+        self.saved(source)?;
         let origin = self.folder(source)?;
         if !path_ok(folder) || !title.is_empty() && !super::valid_title(title) {
             return Err(DIRECTORY.into());
@@ -642,6 +913,7 @@ impl Catalog {
 
     /// Never replaces a pre-existing card.
     pub fn remember_created(&mut self, source: &str, folder: &str, title: &str) -> Result<String, String> {
+        self.saved(source)?;
         let origin = self.folder(source)?;
         let path = Path::new(folder);
         if !path_ok(folder) || path.canonicalize().as_deref().ok() != Some(path) {
@@ -702,6 +974,18 @@ impl Catalog {
         if title.is_empty() || !super::valid_label(name, 512) {
             return Err("Enter a workspace name on one line, up to 512 bytes.".into());
         }
+        if let Some(at) = self.temps.iter().position(|w| w.id == id) {
+            if self.temps.iter().any(|w| w.id != id && w.title.to_lowercase() == title.to_lowercase()) {
+                return Err(super::NAME_USED.into());
+            }
+            let before = std::mem::replace(&mut self.temps[at].title, title.into());
+            if self.keep_temps().is_err() {
+                self.temps[at].title = before;
+                return Err(TEMP_STORAGE.into());
+            }
+            self.changed();
+            return Ok(());
+        }
         let mut data = self.data.clone();
         let entry = data.workspaces.iter_mut().find(|w| w.id == id).ok_or(STALE)?;
         if self.names_in(&entry.folder, Some(id)).taken.contains(&title.to_lowercase()) {
@@ -714,6 +998,7 @@ impl Catalog {
     /// Sharing is always an explicit request. Ordinary shell opens and
     /// unlinked splits must never steal another group's terminals.
     pub fn share(&mut self, source: &str, title: &str, task: Option<&str>) -> Result<(String, String), String> {
+        self.saved(source)?;
         let folder = self.folder(source)?;
         let mut taken = if task.is_some() {
             self.names_in(&folder, None).taken
@@ -740,7 +1025,7 @@ impl Catalog {
     fn add(&mut self, folder: &str, title: &str, additional: bool) -> Result<String, String> {
         let id = crate::consult::receipt().map_err(|_| STORAGE)?;
         let mut data = self.data.clone();
-        data.workspaces.push(Workspace { id: id.clone(), folder: folder.into(), title: title.into(), additional });
+        data.workspaces.push(Workspace { id: id.clone(), folder: folder.into(), title: title.into(), additional, temp: false });
         self.save(data)?;
         Ok(id)
     }
@@ -788,11 +1073,11 @@ impl Catalog {
 
     pub fn workspace_title(&self, id: &str) -> Result<String, String> {
         self.stands(id)?;
-        self.data.workspaces.iter().find(|w| w.id == id).map(|w| w.title.clone()).ok_or(STALE.into())
+        self.data.workspaces.iter().chain(&self.temps).find(|w| w.id == id).map(|w| w.title.clone()).ok_or(STALE.into())
     }
 
     pub fn folder(&self, id: &str) -> Result<String, String> {
-        let entry = self.data.workspaces.iter().find(|w| w.id == id).ok_or(STALE)?;
+        let entry = self.data.workspaces.iter().chain(&self.temps).find(|w| w.id == id).ok_or(STALE)?;
         self.stands(id)?;
         let folder = Path::new(&entry.folder);
         if !folder.is_dir() || folder.canonicalize().as_deref().ok() != Some(folder) {

@@ -34,9 +34,12 @@ impl Core {
             return Reply::Failed { reason: "Open Projects in the App or a shell.".into() };
         }
         let args: Vec<_> = call.0.iter().map(String::as_str).collect();
-        let (titles, args) = match args.as_slice() {
-            ["with-titles" | "with-tasks", rest @ ..] => (true, rest),
-            args => (false, args),
+        // What the worker that asks can read of a list: the names people
+        // gave, and since temp projects those too.
+        let (titles, temps, args) = match args.as_slice() {
+            ["with-temps", rest @ ..] => (true, true, rest),
+            ["with-titles" | "with-tasks", rest @ ..] => (true, false, rest),
+            args => (false, false, args),
         };
         if let Err(reason) = crate::projects::check_removed(args) {
             return Reply::Failed { reason };
@@ -102,6 +105,7 @@ impl Core {
                 let through = how.last().filter(|_| how.len() >= 2).copied();
                 self.resume_conversation(agent, id, folder, how.first() == Some(&"chat"), through)
             }
+            ["temp", folder] => self.temp_project(folder),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 self.share_folder(source, title, agent, executable, task, &choice)
@@ -130,12 +134,28 @@ impl Core {
         match result {
             Ok(Reply::ProjectSnapshot(mut snapshot)) if titles => {
                 snapshot.titles = true;
-                Reply::ProjectSnapshot(snapshot)
+                snapshot.temps = temps;
+                Reply::ProjectSnapshot(if temps { snapshot } else { snapshot.without_temps() })
             }
             // A window from before an update, still open.
             Ok(Reply::ProjectSnapshot(snapshot)) => Reply::ProjectSnapshot(snapshot.folded()),
             Ok(reply) => reply,
             Err(reason) => Reply::Failed { reason },
+        }
+    }
+
+    /// A temp project in `folder` as it is, with a shell of its own there:
+    /// nothing of it is saved, and it is gone with its last Terminal. One
+    /// whose shell cannot start is not left standing.
+    fn temp_project(&mut self, folder: &str) -> Result<Reply, String> {
+        let program = startup("", "", None, &Default::default())?;
+        let id = self.projects.temp(folder)?;
+        match self.open_workspace(&id, program) {
+            Ok(terminal) => Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal},"id":{}}}"#, crate::json::quoted(&id)) }),
+            Err(reason) => {
+                self.projects.drop_temp(&id);
+                Err(reason)
+            }
         }
     }
 
@@ -155,7 +175,8 @@ impl Core {
     /// A tab a person opened that runs an agent: its profile is noted for
     /// the project of its workspace. A shell or another program, nothing.
     pub(super) fn note_tab(&mut self, id: u32, profile: Option<String>) {
-        let Some(folder) = self.layout.workspaces.get(&id).and_then(|workspace| self.projects.folder(workspace).ok()) else { return };
+        // What a temp project starts is noted nowhere that lasts.
+        let Some(folder) = self.layout.workspaces.get(&id).filter(|workspace| !self.projects.is_temp(workspace)).and_then(|workspace| self.projects.folder(workspace).ok()) else { return };
         if profile.is_some() {
             self.note_start(&folder, profile, None);
         }
