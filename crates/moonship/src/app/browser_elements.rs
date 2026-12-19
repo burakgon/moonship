@@ -97,11 +97,15 @@ impl Element {
     /// of, then the rest that a Terminal is given; its picture goes along
     /// as a file.
     pub fn quoted(&self, note: &str) -> String {
+        // The note first: the chip shows the quote's first line.
         let mut out = String::new();
+        if !note.trim().is_empty() {
+            let _ = writeln!(out, "Note: {}", note.trim());
+        }
         if !self.url.is_empty() {
             let _ = writeln!(out, "Page: {}{}", if self.title.is_empty() { String::new() } else { format!("{} ", visible(&self.title)) }, self.url);
         }
-        out.push_str(&self.facts(note, false));
+        out.push_str(&self.facts("", false));
         out.trim_end().to_owned()
     }
 
@@ -287,7 +291,11 @@ impl ElementsCard {
         let more = Rect { x: card.x + px(20.), y: foot, width: button("Point at More"), height: px(30.) };
         let clear = Rect { x: more.x + more.width + px(8.), y: foot, width: button("Clear"), height: px(30.) };
         let to_words = self.to_words();
-        let to = Rect { x: (send.x - px(8.) - button(&to_words) - px(14.)).max(clear.x + clear.width + px(8.)), y: foot, width: button(&to_words) + px(14.), height: px(30.) };
+        // Where it goes, as wide as its name up to a limit: a long name is
+        // cut short, never under Send.
+        let room = (send.x - px(8.) - (clear.x + clear.width + px(16.))).max(0);
+        let to_width = (button(&to_words) + px(14.)).min(px(240.)).min(room);
+        let to = Rect { x: send.x - px(8.) - to_width, y: foot, width: to_width, height: px(30.) };
         spots.extend([(Spot::More, more), (Spot::Clear, clear), (Spot::To, to), (Spot::Send, send)]);
         let most = (self.elements.len() as i32 * px(ROW) - list.height).max(0);
         Layout { card, title, list, rows: laid, spots, most }
@@ -575,6 +583,12 @@ mod tests {
         assert!(said.starts_with("## Elements of Log in\nURL: https://example.com/login\n\n### 1. button \"Sign in\"\nNote: Make it blue\nSelector: `main > button.primary`\n"), "{said}");
         assert!(said.contains("Styles: color: rgb(255, 255, 255); display: flex\n") && said.contains("```html\n<button class=\"primary\">Sign in</button>\n```\nPicture: /tmp/e.png\n"), "{said}");
         // What is not JSON, or not a list, holds no element.
+        // A chat's quote: the note first, the page, the rest; the picture
+        // goes as a file and is not named.
+        let quoted = elements[0].quoted(" Make it blue ");
+        assert!(quoted.starts_with("Note: Make it blue\nPage: Log in https://example.com/login\nSelector: `main > button.primary`\n"), "{quoted}");
+        assert!(!quoted.contains("Picture") && !quoted.contains("Note: Make it blue\nNote"), "{quoted}");
+        assert_eq!(elements[0].from(), "button \"Sign in\" on example.com");
         assert!(read("{").is_empty() && read("{}").is_empty());
     }
 }
