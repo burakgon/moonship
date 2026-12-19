@@ -22,6 +22,11 @@ fn orbit(host: &Client) {
 }
 
 fn window(host: &Client) -> App {
+    window_on(host, 1)
+}
+
+/// The window, with Terminal `pane` in front.
+fn window_on(host: &Client, pane: u32) -> App {
     let mut app = App::launch(
         host.command(&["app", "--control"])
             .env("PATH", format!("{}:/usr/bin:/bin", host.0.display()))
@@ -29,7 +34,7 @@ fn window(host: &Client) -> App {
             .env("MOONSHIP_ISSUE_PICTURES", host.0.join("pictures")),
     );
     app.ask("resize 1360 850");
-    until(|| app.scene().contains("\npane 1 "));
+    until(|| app.scene().contains(&format!("\npane {pane} ")));
     app.ask("focus in");
     app
 }
@@ -159,7 +164,7 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     host.ok(&["focus", "2"]);
     std::fs::create_dir_all(host.0.join("state")).unwrap();
     std::fs::write(host.0.join("state/claude-hook"), "no\n").unwrap();
-    let mut app = window(&host);
+    let mut app = window_on(&host, 2);
     // Its menu has what its row has, then Repeat This….
     let menu = app.menu_of("talk-said i1");
     let at = |item: &str| menu.iter().position(|said| said == item);
