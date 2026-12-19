@@ -516,7 +516,7 @@ fn a_repository_of_the_whole_home_folder_keeps_no_checkpoints() {
     assert!(repo.keeps(Some(&lab.dir)).is_err());
     assert!(repo.keeps(Some(&lab.dir.join("src"))).is_ok() && repo.keeps(None).is_ok());
     let mut turns = crate::chat::turns::Turns::at("c24", lab.dir.join("src").to_str().unwrap(), Some(lab.dir.clone()));
-    turns.began("t1");
+    turns.began("t1", false);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut done = Vec::new();
     while done.is_empty() && std::time::Instant::now() < until {
