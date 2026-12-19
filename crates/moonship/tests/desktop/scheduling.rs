@@ -64,6 +64,16 @@ fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
         assert!(listed.contains(said), "{said} {listed}");
     }
     assert_eq!(listed.matches(r#""id":"#).count(), 1, "{listed}");
+    // A new one left for another goes aside, and New Task brings it back.
+    app.ask("command 401");
+    see(&mut app, "\ntasks field Name ");
+    app.ask("commit Weekly notes");
+    see(&mut app, "Weekly notes\n");
+    app.click("tasks row Nightly review");
+    see(&mut app, "What you wrote for the new task is kept: New Task brings it back.");
+    app.ask("command 401");
+    see(&mut app, "What you wrote before is back, as you left it.");
+    assert!(app.scene().contains(" Weekly notes\n"), "{}", app.scene());
 }
 
 #[test]

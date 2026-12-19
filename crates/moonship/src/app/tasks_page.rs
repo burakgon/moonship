@@ -32,6 +32,8 @@ const ROW: f64 = 52.;
 const PAD: f64 = 24.;
 const BUTTON: f64 = 30.;
 const LINE: f64 = 20.;
+/// Said where a new task's form went aside.
+const KEPT: &str = "What you wrote for the new task is kept: New Task brings it back.";
 const RUN_ROW: f64 = 44.;
 /// How often the page asks again while it is open: the next run and the
 /// last result change by themselves.
@@ -212,6 +214,8 @@ pub struct Form {
     /// Esc was pressed once on a new task with words in it: once more
     /// leaves them.
     leaving: bool,
+    /// It was left with words in it, and New Task brought it back.
+    back: bool,
 }
 
 impl Form {
@@ -251,6 +255,7 @@ impl Form {
             sending: false,
             scroll: 0,
             leaving: false,
+            back: false,
         }
     }
 
@@ -515,6 +520,19 @@ fn end_ink(end: &str) -> Ink {
     }
 }
 
+thread_local! {
+    /// A new task's form that was left with words in it, by its
+    /// computer's name: New Task brings it back, also after the page
+    /// closed.
+    static UNMADE: std::cell::RefCell<Option<(String, Form)>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for TasksPage {
+    fn drop(&mut self) {
+        self.set_aside();
+    }
+}
+
 /// Today on this computer, as the form's date starts.
 fn today() -> String {
     let wall = crate::tasks::schedule::wall(&crate::tasks::schedule::Local, crate::tasks::run::now());
@@ -723,7 +741,39 @@ impl TasksPage {
 
     /// Opens the form for a new task, on the computer of the task chosen
     /// or the first.
+    /// A new task's form with words in it goes aside, not away, for New
+    /// Task to bring back; true if it did.
+    fn set_aside(&mut self) -> bool {
+        let Some(form) = self.form.take() else { return false };
+        let typed = !form.name.value.trim().is_empty() || !form.words.field.value.trim().is_empty() || !form.added.is_empty();
+        if form.editing.is_some() || !typed {
+            return false;
+        }
+        let computer = self.sections.get(form.section).map(|s| s.computer.clone()).unwrap_or_default();
+        UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form)));
+        true
+    }
+
     pub fn new_task(&mut self, waker: &Waker, words: Option<(String, String, String)>) {
+        // What was written for one before and left comes back first.
+        self.set_aside();
+        if words.is_none() && let Some((computer, mut form)) = UNMADE.with(|kept| kept.borrow_mut().take()) {
+            match self.sections.iter().position(|s| s.computer == computer) {
+                Some(at) => {
+                    form.section = at;
+                    form.leaving = false;
+                    form.back = true;
+                    form.scroll = 0;
+                    self.form = Some(form);
+                    self.focus = Some(Spot::Field(F::Name));
+                    self.deleting = false;
+                    self.ask_conversations(at, waker);
+                    return;
+                }
+                // Its computer is not in the list now: it waits for it.
+                None => UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form))),
+            }
+        }
         let at = self.chosen.as_ref().map_or(0, |(at, _)| *at).min(self.sections.len().saturating_sub(1));
         let mut form = Form::new(at, &today());
         if let Some(section) = self.sections.get(at) {
@@ -1182,6 +1232,9 @@ impl TasksPage {
         }
         if form.leaving {
             l.parts.push((Part::Words("Press Esc again to leave this task unmade: what you wrote goes.".into(), Ink::Blocked, Style::Message), Rect { x, y: y - p(8.), width: room, height: p(LINE) }));
+            y += p(LINE + 6.);
+        } else if form.back {
+            l.parts.push((Part::Words("What you wrote before is back, as you left it. Cancel lets it go.".into(), Ink::Tertiary, Style::Message), Rect { x, y: y - p(8.), width: room, height: p(LINE) }));
             y += p(LINE + 6.);
         }
         let section = self.sections.get(form.section);
@@ -1701,7 +1754,9 @@ impl TasksPage {
             Spot::Close => return Outcome::Close,
             Spot::New => self.new_task(&waker, None),
             Spot::Row(at, id) => {
-                self.form = None;
+                if self.set_aside() {
+                    self.say(KEPT);
+                }
                 self.deleting = false;
                 self.chosen = Some((at, id));
                 self.detail_scroll = 0;
@@ -1732,6 +1787,9 @@ impl TasksPage {
             Spot::Edit => {
                 if let Some((at, task)) = self.chosen_task() {
                     let form = Form::of(at, task, &today());
+                    if self.set_aside() {
+                        self.say(KEPT);
+                    }
                     self.form = Some(form);
                     self.ask_conversations(at, &waker);
                 }
