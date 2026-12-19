@@ -129,6 +129,10 @@ pub(crate) fn rewritten(root: &str, branch: &str, head: &str, tip: &str) -> bool
             .is_ok_and(|count| count.trim() == "0")
 }
 
+/// The commits a pull request takes in, by short hash and subject, and
+/// its files with their lines added and removed.
+pub(crate) type Going = (Vec<(String, String)>, Vec<(String, u64, u64)>);
+
 impl Progress {
     /// Where no branch can be told, as in the middle of a rebase: what
     /// changed is still there to read.
@@ -190,6 +194,35 @@ impl Progress {
     /// Summarize only the commits in this proposal. If GitHub knows a
     /// newer base than this clone, offer just the tip instead of including
     /// unrelated history or fetching objects for a preview.
+    /// What a pull request from `start` takes in (0.31, the form that opens
+    /// one): its commits, newest first, by short hash and subject, and its
+    /// files with their lines added and removed. Read with no program of
+    /// the repository's: no external diff, no text conversion.
+    pub(crate) fn going(&self, root: &str, start: &str) -> Result<Going> {
+        let range = format!("{start}..{}", self.head);
+        let log = read(root, &["log", "--no-show-signature", "-z", "--format=%h%x1f%s", "-50", &range, "--"])?;
+        let commits = log
+            .split_terminator('\0')
+            .filter_map(|entry| entry.trim_start_matches('\n').split_once('\x1f'))
+            .filter(|(short, subject)| short.bytes().all(|b| b.is_ascii_hexdigit()) && safe(subject))
+            .map(|(short, subject)| (short.to_owned(), subject.to_owned()))
+            .collect();
+        let three = format!("{start}...{}", self.head);
+        let stat = read(root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", &three, "--"])?;
+        let files = stat
+            .split_terminator('\0')
+            .take(500)
+            .filter_map(|entry| {
+                let mut parts = entry.trim_start_matches('\n').splitn(3, '\t');
+                let added = parts.next()?.parse().unwrap_or(0);
+                let removed = parts.next()?.parse().unwrap_or(0);
+                let path = parts.next()?;
+                (!path.is_empty() && safe(path)).then(|| (path.to_owned(), added, removed))
+            })
+            .collect();
+        Ok((commits, files))
+    }
+
     pub(crate) fn subjects(&self, root: &str, start: &str) -> Result<Vec<String>> {
         let range = format!("{start}..{}", self.head);
         let log = |limit, revision: &str| read(root, &[

@@ -52,7 +52,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
 fn run_in(mut core: UnixStream, action: &str, id: &str, rest: &[&str], folder: &str) -> Result<String, String> {
     let folder = folder.to_owned();
     match (action, rest) {
-        ("pr", [] | [_, "ready" | "draft", _, _]) => form::run(&mut core, id, &folder, rest),
+        ("pr", [] | [_, "ready" | "draft", _, _, ..]) => form::run(&mut core, id, &folder, rest),
         ("ship", [] | ["--refresh"]) => status::report(&mut core, id, &folder, !rest.is_empty()),
         ("commit", []) => {
             let p = ship::choice(&folder)?;

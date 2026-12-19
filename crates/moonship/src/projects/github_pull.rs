@@ -341,6 +341,21 @@ fn node_id(id: &str) -> Result<&str, String> {
     if fine { Ok(id) } else { Err(ODD.into()) }
 }
 
+impl Github {
+    /// The reader's pending review of pull request `pull`, where there is
+    /// one: GitHub shows it to its writer alone.
+    fn pending(&self, pull: &str) -> Result<Option<String>, String> {
+        let request = J::obj()
+            .with("query", "query($id:ID!){ node(id:$id){ ... on PullRequest{ reviews(states:PENDING,first:1){ nodes{ id } } } } }")
+            .with("variables", J::obj().with("id", pull))
+            .text();
+        let text = self.graphql(&request, UNREAD)?;
+        let root = J::parse(&text).ok_or(ODD)?;
+        let found = root.get("data").and_then(|d| d.get("node")).and_then(|n| n.get("reviews")).map_or(&[][..], |r| r.arr("nodes")).first().and_then(|r| r.str("id")).map(str::to_owned);
+        Ok(found)
+    }
+}
+
 impl Host for Github {
     fn page(&self, branch: &str, number: Option<u64>) -> Result<Option<Page>, String> {
         let (owner, name) = self.repo.split_once('/').ok_or(ODD)?;
@@ -409,6 +424,67 @@ impl Host for Github {
                     rest("POST", format!("repos/{}/check-runs/{check}/rerequest", self.repo), None)?;
                 }
                 return Ok(());
+            }
+            Act::Label { id, on } => {
+                let query = if *on {
+                    "mutation($input:AddLabelsToLabelableInput!){ addLabelsToLabelable(input:$input){ clientMutationId } }"
+                } else {
+                    "mutation($input:RemoveLabelsFromLabelableInput!){ removeLabelsFromLabelable(input:$input){ clientMutationId } }"
+                };
+                (query, J::obj().with("labelableId", pull).with("labelIds", J::Arr(vec![J::from(node_id(id)?)])))
+            }
+            Act::React { subject, content, on } => {
+                let query = if *on {
+                    "mutation($input:AddReactionInput!){ addReaction(input:$input){ clientMutationId } }"
+                } else {
+                    "mutation($input:RemoveReactionInput!){ removeReaction(input:$input){ clientMutationId } }"
+                };
+                (query, J::obj().with("subjectId", node_id(subject)?).with("content", content.as_str()))
+            }
+            Act::Viewed { path, on } => {
+                let query = if *on {
+                    "mutation($input:MarkFileAsViewedInput!){ markFileAsViewed(input:$input){ clientMutationId } }"
+                } else {
+                    "mutation($input:UnmarkFileAsViewedInput!){ unmarkFileAsViewed(input:$input){ clientMutationId } }"
+                };
+                (query, J::obj().with("pullRequestId", pull).with("path", path.as_str()))
+            }
+            // By the kind of its id: a comment on the conversation, a
+            // comment on a line, or a review's own words.
+            Act::EditComment { id, text } => match node_id(id)? {
+                id if id.starts_with("PRRC_") => ("mutation($input:UpdatePullRequestReviewCommentInput!){ updatePullRequestReviewComment(input:$input){ clientMutationId } }", J::obj().with("pullRequestReviewCommentId", id).with("body", text.as_str())),
+                id if id.starts_with("PRR_") => ("mutation($input:UpdatePullRequestReviewInput!){ updatePullRequestReview(input:$input){ clientMutationId } }", J::obj().with("pullRequestReviewId", id).with("body", text.as_str())),
+                id => ("mutation($input:UpdateIssueCommentInput!){ updateIssueComment(input:$input){ clientMutationId } }", J::obj().with("id", id).with("body", text.as_str())),
+            },
+            Act::DeleteComment(id) => match node_id(id)? {
+                id if id.starts_with("PRRC_") => ("mutation($input:DeletePullRequestReviewCommentInput!){ deletePullRequestReviewComment(input:$input){ clientMutationId } }", J::obj().with("id", id)),
+                id => ("mutation($input:DeleteIssueCommentInput!){ deleteIssueComment(input:$input){ clientMutationId } }", J::obj().with("id", id)),
+            },
+            // The pending review goes with its line comments, else a review
+            // of its own words alone.
+            Act::Review { event, text } => match self.pending(pull)? {
+                Some(review) => (
+                    "mutation($input:SubmitPullRequestReviewInput!){ submitPullRequestReview(input:$input){ clientMutationId } }",
+                    J::obj().with("pullRequestReviewId", review.as_str()).with("event", event.as_str()).with("body", text.as_str()),
+                ),
+                None => ("mutation($input:AddPullRequestReviewInput!){ addPullRequestReview(input:$input){ clientMutationId } }", J::obj().with("pullRequestId", pull).with("event", event.as_str()).with("body", text.as_str())),
+            },
+            Act::Line { path, line, side, text, now: true, number, head: h } => {
+                let body = J::obj().with("body", text.as_str()).with("commit_id", head(h)?).with("path", path.as_str()).with("line", *line).with("side", side.as_str()).text();
+                return rest("POST", format!("repos/{}/pulls/{number}/comments", self.repo), Some(body));
+            }
+            Act::Line { path, line, side, text, now: false, .. } => {
+                let review = match self.pending(pull)? {
+                    Some(review) => review,
+                    None => {
+                        let made = mutation(self, "mutation($input:AddPullRequestReviewInput!){ addPullRequestReview(input:$input){ pullRequestReview{ id } } }", J::obj().with("pullRequestId", pull))?;
+                        made.get("addPullRequestReview").and_then(|a| a.get("pullRequestReview")).and_then(|r| r.str("id")).map(str::to_owned).ok_or(UNDONE)?
+                    }
+                };
+                (
+                    "mutation($input:AddPullRequestReviewThreadInput!){ addPullRequestReviewThread(input:$input){ clientMutationId } }",
+                    J::obj().with("pullRequestReviewId", node_id(&review)?).with("path", path.as_str()).with("line", *line).with("side", side.as_str()).with("body", text.as_str()),
+                )
             }
             Act::Edit { title, body } => (
                 "mutation($input:UpdatePullRequestInput!){ updatePullRequest(input:$input){ clientMutationId } }",

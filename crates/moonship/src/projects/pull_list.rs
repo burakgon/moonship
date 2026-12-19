@@ -17,9 +17,10 @@ const UNREAD: &str = "GitHub gave an answer about its pull requests that could n
 /// The most open pull requests a project lists; the rest are on GitHub.
 const FIRST: usize = 50;
 
-const QUERY: &str = "query($owner:String!,$name:String!,$n:Int!){viewer{login}\
-repository(owner:$owner,name:$name){nameWithOwner pullRequests(states:OPEN,first:$n,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount \
-nodes{number title url isDraft createdAt updatedAt headRefName baseRefName isCrossRepository author{login} reviewDecision \
+const QUERY: &str = "query($owner:String!,$name:String!,$n:Int!,$states:[PullRequestState!],$after:String){viewer{login}\
+repository(owner:$owner,name:$name){nameWithOwner pullRequests(states:$states,first:$n,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor} \
+nodes{number title url state isDraft createdAt updatedAt mergedAt closedAt additions deletions headRefName baseRefName isCrossRepository headRepositoryOwner{login} \
+labels(first:10){nodes{name color}} author{login} reviewDecision \
 reviewRequests(first:20){nodes{requestedReviewer{__typename ...on User{login}}}} \
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}";
 
@@ -28,14 +29,38 @@ fn line(text: &str, most: usize) -> String {
     text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).take(most).collect()
 }
 
-/// What `issues pulls FOLDER` answers: the repository, who reads, how many
-/// are open, and the first of them.
-pub(super) fn list(folder: &str) -> Result<String, String> {
+/// What `issues pulls FOLDER [--state open|closed|merged] [--after CURSOR]`
+/// answers: the repository, who reads, how many there are in that state,
+/// the first of them (or those after a cursor), and the cursor of the next
+/// where there are more (0.31: the state and the cursor).
+pub(super) fn list(folder: &str, options: &[&str]) -> Result<String, String> {
+    let (mut state, mut after) = ("OPEN", None::<String>);
+    let mut rest = options;
+    loop {
+        match rest {
+            [] => break,
+            ["--state", which, more @ ..] => {
+                state = match *which {
+                    "open" => "OPEN",
+                    "closed" => "CLOSED",
+                    "merged" => "MERGED",
+                    _ => return Err("A list is of open, closed or merged pull requests.".into()),
+                };
+                rest = more;
+            }
+            ["--after", cursor, more @ ..] if !cursor.is_empty() && cursor.len() <= 200 && cursor.bytes().all(|b| b.is_ascii_alphanumeric() || b"=+/_-".contains(&b)) => {
+                after = Some((*cursor).to_owned());
+                rest = more;
+            }
+            _ => return Err(super::UNKNOWN.into()),
+        }
+    }
     let repo = super::issues::repository_of(folder)?;
     let _permit = Permit::acquire()?;
     let gh = Github::connect(repo)?;
     let (owner, name) = gh.repo.split_once('/').unwrap_or_default();
-    let request = J::obj().with("query", QUERY).with("variables", J::obj().with("owner", owner).with("name", name).with("n", FIRST)).text();
+    let variables = J::obj().with("owner", owner).with("name", name).with("n", FIRST).with("states", J::Arr(vec![J::from(state)])).with("after", after.map_or(J::Null, |a| J::from(a.as_str())));
+    let request = J::obj().with("query", QUERY).with("variables", variables).text();
     let text = gh.graphql_long(&request, FAILED)?;
     Ok(read(&text, &gh.repo)?.text())
 }
@@ -52,7 +77,9 @@ fn read(text: &str, repo: &str) -> Result<J, String> {
     let pulls = data.get("repository").and_then(|r| r.get("pullRequests")).ok_or(UNREAD)?;
     let total = pulls.num("totalCount").filter(|n| *n >= 0. && *n < 9e15).unwrap_or(0.) as u64;
     let rows: Vec<J> = pulls.arr("nodes").iter().filter_map(|node| row(node, &viewer)).collect();
-    Ok(J::obj().with("version", 1u64).with("repo", repo).with("viewer", viewer).with("total", total).with("pulls", J::Arr(rows)))
+    let page = pulls.get("pageInfo");
+    let next = page.filter(|p| p.flag("hasNextPage")).and_then(|p| p.str("endCursor")).filter(|c| c.len() <= 200 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"=+/_-".contains(&b)));
+    Ok(J::obj().with("version", 1u64).with("repo", repo).with("viewer", viewer).with("total", total).with("pulls", J::Arr(rows)).with("next", next.map_or(J::Null, J::from)))
 }
 
 fn row(node: &J, viewer: &str) -> Option<J> {
@@ -92,7 +119,23 @@ fn row(node: &J, viewer: &str) -> Option<J> {
             .with("updated", seconds(node.str("updatedAt").unwrap_or_default()))
             .with("checks", checks)
             .with("review", review)
-            .with("asked", asked),
+            .with("asked", asked)
+            // 0.31: its state, its size, its labels, whose fork, and when
+            // it was merged or closed.
+            .with("state", match node.str("state") {
+                Some("MERGED") => "merged",
+                Some("CLOSED") => "closed",
+                _ if node.flag("isDraft") => "draft",
+                _ => "open",
+            })
+            .with("added", node.num("additions").filter(|n| *n >= 0. && *n < 1e9).unwrap_or(0.) as u64)
+            .with("removed", node.num("deletions").filter(|n| *n >= 0. && *n < 1e9).unwrap_or(0.) as u64)
+            .with("labels", J::Arr(node.get("labels").map_or(&[][..], |l| l.arr("nodes")).iter().filter_map(|l| {
+                let color: String = l.str("color").unwrap_or_default().chars().filter(char::is_ascii_hexdigit).take(6).collect();
+                Some(J::obj().with("name", line(l.str("name")?, 100)).with("color", if color.len() == 6 { color } else { "888888".into() }))
+            }).collect()))
+            .with("owner", if node.flag("isCrossRepository") { line(node.get("headRepositoryOwner").and_then(|o| o.str("login")).unwrap_or_default(), 40) } else { String::new() })
+            .with("ended", seconds(node.str("mergedAt").or_else(|| node.str("closedAt")).unwrap_or_default())),
     )
 }
 
