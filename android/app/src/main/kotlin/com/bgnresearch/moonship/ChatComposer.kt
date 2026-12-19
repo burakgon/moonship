@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,7 @@ import java.util.UUID
  * pictures, "@" for a file, "/" for the agent's commands, the model and the
  * mode in a sheet; Stop while it works and the field is empty. */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom) {
     val chat = room.state
     val working = chat?.working == true
@@ -178,6 +180,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         // A short window keeps one row while it holds one line: "+", the field, the model as its mark with its ring, send.
         // It grows to five lines; the mode is in "+".
         val oneRow = shortWindow()
+        var typing by remember { mutableStateOf(false) }
         val options = chat?.let { it.option("model") != null || it.option("mode") != null || it.option("effort") != null } == true
         @Composable fun Field(modifier: Modifier) {
             BasicTextField(
@@ -266,13 +269,18 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                 else Modifier.padding(start = 17.dp, end = 8.dp, top = 13.dp, bottom = 8.dp))
             .testTag("chat-composer")) {
             if (room.files.isNotEmpty()) Box(Modifier.padding(start = if (oneRow) 13.dp else 0.dp, top = if (oneRow) 7.dp else 0.dp)) { Files(room) }
-            if (oneRow) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Add()
-                Field(Modifier.weight(1f).padding(vertical = 7.dp))
-                chat?.option("model")?.let { model ->
-                    ChatModelChip(room, model, chat.option("effort"), mark = true) { keyboard?.hide(); startsWith = true }
+            if (oneRow) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // The words have the row from "+" to Send: while the field has the keyboard and holds words the agent's mark
+                // folds away (Options in "+" has it), and in a pane under 340 dp it is never in the row.
+                val markAway = maxWidth < 340.dp || typing && WindowInsets.isImeVisible && field.text.isNotEmpty()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Add()
+                    Field(Modifier.weight(1f).padding(vertical = 7.dp).onFocusChanged { typing = it.isFocused })
+                    if (!markAway) chat?.option("model")?.let { model ->
+                        ChatModelChip(room, model, chat.option("effort"), mark = true) { keyboard?.hide(); startsWith = true }
+                    }
+                    Send()
                 }
-                Send()
             } else {
                 Field(Modifier.fillMaxWidth())
                 Row(Modifier.padding(top = 8.dp).offset(x = (-9).dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
