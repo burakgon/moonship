@@ -9,19 +9,24 @@ use super::card::Paint;
 use super::glyphs::Style;
 use super::icons::Icon;
 use super::look::{self, State};
+use super::theme::scale as look_scale;
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::theme::Theme;
 use crate::settings::Awake;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer};
 
-/// Sizes, in points.
+/// Sizes, in points: the least width, and the Usage card's head and row.
 const WIDE: f64 = 330.;
 const HEAD: f64 = 42.;
-const SEGMENTS: f64 = 34.;
 const ROW: f64 = 44.;
-/// How the segments share the width: the drawing's 1.9 : 1 : 1.
-const SHARES: [f64; 3] = [1.9, 1., 1.];
+/// Where everything starts from the card's edge, and ends.
+const EDGE: f64 = 14.;
+/// The air on each side of a segment's words, and the chosen one's inset
+/// from the control's edge on all four sides; the control's corner.
+const AIR: f64 = 14.;
+const INSET: f64 = 3.;
+const CORNER: f64 = 8.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -84,30 +89,37 @@ impl AwakeCard {
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
         let px = |n: f64| (n * scale).round() as i32;
         let w = size.0 as i32;
-        let width = px(WIDE).min(w - px(24.)).max(0);
-        let height = px(HEAD + SEGMENTS + ROW + 8.);
+        // Each segment its words' measured width and the same air on both
+        // sides; the control as wide as they need, and the card as the
+        // control needs, 330 points at least.
+        let widths: Vec<i32> = Awake::ALL.iter().map(|a| (Style::Quiet.wide(a.title()) * scale).ceil() as i32 + 2 * px(AIR)).collect();
+        let whole_w = widths.iter().sum::<i32>() + 2 * px(INSET);
+        let width = (whole_w + 2 * px(EDGE)).max(px(WIDE)).min(w - px(24.)).max(0);
+        let seg_high = px(look_scale::SEGMENT_HIGH) + 2 * px(INSET);
+        let height = px(HEAD) + seg_high + px(ROW);
         let bottom = self.bar_top - px(10.);
         // Its right edge over the cup's, inside the window.
         let x = (self.anchor.x + self.anchor.width - width).clamp(px(12.), (w - px(12.) - width).max(px(12.)));
         let card = Rect { x, y: bottom - height, width, height };
         let head = Rect { height: px(HEAD), ..card };
-        let whole = Rect { x: card.x + px(12.), y: head.y + head.height, width: card.width - px(24.), height: px(SEGMENTS) };
-        let pad = px(3.);
-        let inner = whole.width - 2 * pad;
-        let total: f64 = SHARES.iter().sum();
-        let mut x = whole.x + pad;
-        let each: Vec<Rect> = SHARES
+        // The control starts where the cup does and ends where the switch
+        // does; where the card is wider than it needs, the air goes into
+        // each segment alike.
+        let whole = Rect { x: card.x + px(EDGE), y: head.y + head.height, width: card.width - 2 * px(EDGE), height: seg_high };
+        let spare = (whole.width - whole_w).max(0);
+        let mut x = whole.x + px(INSET);
+        let each: Vec<Rect> = widths
             .iter()
             .enumerate()
-            .map(|(n, share)| {
-                let width = if n + 1 == SHARES.len() { whole.x + whole.width - pad - x } else { (f64::from(inner) * share / total).round() as i32 };
-                let r = Rect { x, y: whole.y + pad, width, height: whole.height - 2 * pad };
+            .map(|(n, w)| {
+                let width = if n + 1 == widths.len() { whole.x + whole.width - px(INSET) - x } else { w + spare / widths.len() as i32 };
+                let r = Rect { x, y: whole.y + px(INSET), width, height: whole.height - 2 * px(INSET) };
                 x += width;
                 r
             })
             .collect();
-        let row = Rect { x: card.x, y: whole.y + whole.height + px(4.), width: card.width, height: px(ROW) };
-        let switch = look::switch_at(row.x + row.width - px(14.), row.y + row.height / 2, scale);
+        let row = Rect { x: card.x, y: whole.y + whole.height, width: card.width, height: px(ROW) };
+        let switch = look::switch_at(whole.x + whole.width, row.y + row.height / 2, scale);
         Layout { card, head, whole, each, row, switch }
     }
 
@@ -207,9 +219,9 @@ impl AwakeCard {
         look::float(&mut p, l.card, look::Float::Popover, theme);
         // The head: the cup and its words, nothing else.
         let head = l.head;
-        let cup = Rect { x: head.x + p.px(14.), width: p.px(15.), ..head };
+        let cup = Rect { x: head.x + p.px(EDGE), width: p.px(15.), ..head };
         p.sized(cup, Icon::Cup, 15., c.label);
-        p.text(Rect { x: cup.x + cup.width + p.px(9.), width: head.width - p.px(14. + 15. + 9. + 14.), ..head }, &self.title, Style::Title, Align::Start, c.label);
+        p.text(Rect { x: cup.x + cup.width + p.px(9.), width: head.width - p.px(EDGE + 15. + 9. + EDGE), ..head }, &self.title, Style::Title, Align::Start, c.label);
         let Some((awake, screen)) = self.mode else {
             // Another computer, still asked, or one that cannot say.
             let said = self.refused.as_deref().unwrap_or("…");
@@ -223,10 +235,26 @@ impl AwakeCard {
             _ => None,
         };
         let focused = matches!(self.focus, Some(Spot::Mode(_)));
-        look::segmented(&mut p, l.whole, &l.each, &words, chosen, hover, State::REST.focused(focused), theme);
+        // As the window's segmented control, its chosen one's corner the
+        // control's less the inset, the same inset on all four sides.
+        p.fill(l.whole, CORNER, super::card::tint(theme.plane(2), 0xff));
+        look::edge(&mut p, l.whole, CORNER, theme.edge());
+        for (at, (r, word)) in l.each.iter().zip(words).enumerate() {
+            let on = chosen == Some(at);
+            if on || hover == Some(at) {
+                p.fill(*r, CORNER - INSET, theme.over());
+            }
+            if on {
+                look::edge(&mut p, *r, CORNER - INSET, theme.edge());
+            }
+            p.text(*r, word, Style::Quiet, Align::Center, if on || hover == Some(at) { c.label } else { c.secondary });
+        }
+        if focused {
+            look::ring(&mut p, l.whole, CORNER, theme);
+        }
         // The screen's row: its words and the switch Settings has.
         let row = l.row;
-        p.text(Rect { x: row.x + p.px(16.), width: l.switch.x - row.x - p.px(24.), ..row }, "Let the screen sleep", Style::Quiet, Align::Start, c.label);
+        p.text(Rect { x: l.whole.x, width: l.switch.x - l.whole.x - p.px(8.), ..row }, "Let the screen sleep", Style::Quiet, Align::Start, c.label);
         look::switch(&mut p, l.switch, !screen, State::hover(self.hover == Some(Spot::Screen)).focused(self.focus == Some(Spot::Screen)), theme);
     }
 
@@ -248,5 +276,33 @@ impl AwakeCard {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_segment_holds_its_words_with_the_same_air_and_all_start_on_one_line() {
+        for scale in [1., 2.] {
+            let px = |n: f64| (n * scale).round() as i32;
+            let anchor = Rect { x: px(1600.), y: px(1070.), width: px(40.), height: px(26.) };
+            let card = AwakeCard::new("local".into(), true, "", Some((Awake::Agents, false)), anchor, px(1068.));
+            let l = card.lay_out((px(1736.) as usize, px(1100.) as usize), scale);
+            for (r, awake) in l.each.iter().zip(Awake::ALL) {
+                let words = (Style::Quiet.wide(awake.title()) * scale).ceil() as i32;
+                assert!(r.width >= words + 2 * px(AIR), "{} at {scale}: {} < {}", awake.title(), r.width, words + 2 * px(AIR));
+            }
+            // The chosen one's ground: the same inset on all four sides.
+            let first = l.each[0];
+            let last = l.each[l.each.len() - 1];
+            assert_eq!((first.x - l.whole.x, first.y - l.whole.y, l.whole.x + l.whole.width - (last.x + last.width), l.whole.y + l.whole.height - (first.y + first.height)), (px(INSET), px(INSET), px(INSET), px(INSET)));
+            // Cup, control and row start on one line; the switch ends where
+            // the control does; the card is as wide as it needs, 330 at least.
+            assert_eq!(l.whole.x - l.card.x, px(EDGE));
+            assert_eq!(l.switch.x + l.switch.width, l.whole.x + l.whole.width);
+            assert!(l.card.width >= px(WIDE) && l.card.width - l.whole.width == 2 * px(EDGE));
+        }
     }
 }
