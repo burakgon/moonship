@@ -37,6 +37,10 @@ fn a_temp_project_is_a_shell_in_the_folder_as_it_is_and_nothing_of_it_is_saved()
     assert_eq!(field(row, "root"), repo.to_str().unwrap());
     assert_eq!(field(row, "name"), "api");
     assert!(row.contains(r#""terminals":[1]"#) && row.contains(r#""temp":true"#) && !row.contains("keepIn"), "{list}");
+    assert!(row.contains(r#""git":true,"branch":"main""#) && !row.contains("named"), "{list}");
+    // Changes reads the repository the folder is in, not the folder alone.
+    let ship = host.ok(&["projects", "ship", id]);
+    assert!(ship.contains(r#""git":true"#), "{ship}");
     // Nothing branches from it or shares its folder before it is kept.
     assert_eq!(host.fails(&["projects", "share", id, "Review"]).trim_end(), "moonship: Keep this temp project first.");
     assert!(!host.0.join("state/restore.projects").exists() && !host.0.join("state/restore.projects.names").exists());
@@ -142,6 +146,9 @@ fn temp_projects_of_one_folder_are_told_apart_by_a_number_and_take_a_name() {
     assert!(list.contains(r#""workspaces":[]"#), "{list}");
     let renamed = host.ok(&["projects", "rename", field(&second, "id"), "load test"]);
     assert!(temps(&renamed).contains(r#""name":"load test","#) && !renamed.contains("Orbit 2"), "{renamed}");
+    // Only the one a person named says so: whoever keeps it can give the
+    // project that name.
+    assert_eq!(temps(&renamed).matches(r#""named":true"#).count(), 1, "{renamed}");
     assert!(host.fails(&["projects", "rename", field(&second, "id"), "orbit"]).contains("already in use"));
     // The name is kept for the next Core as the project is.
     host.ok(&["handoff"]);

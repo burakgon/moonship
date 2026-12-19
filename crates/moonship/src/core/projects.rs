@@ -84,7 +84,7 @@ impl Core {
             },
             // Whether this Core runs the scheduled tasks, and why not.
             ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
-            ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
+            ["folder", id] => self.projects.work_folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {
                 [] | [_] => Ok(()),

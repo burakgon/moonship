@@ -60,6 +60,15 @@ impl Workspace {
         (super::valid_id(&id) && path_ok(&folder)).then(|| Self { id, folder, title: String::new(), additional: false, temp: false })
     }
 
+    /// Whether a temp project still has the name it got by itself: its
+    /// folder's, "Home" for the home folder, or one of these with a number.
+    fn named_by_itself(&self) -> bool {
+        let folder = self.basename();
+        [folder, "Home", "Temp"].into_iter().any(|base| {
+            self.title == base || self.title.strip_prefix(base).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|n| n.parse::<u32>().is_ok())
+        })
+    }
+
     fn write_title(&self, w: &mut Writer) {
         w.u32(self.additional as u32).str(&self.title);
     }
@@ -358,6 +367,11 @@ impl Snapshot {
                         let mut flags = String::from(r#","temp":true"#);
                         if let Some((project, _)) = self.saved().find(|(saved, _)| !saved.additional && Path::new(&saved.folder) == own) {
                             flags += &format!(r#","keepIn":{}"#, quoted(&project.id));
+                        }
+                        // A name a person gave it: whoever keeps it as a
+                        // project can give the project that name.
+                        if !w.named_by_itself() {
+                            flags += r#","named":true"#;
                         }
                         w.json(ids, &flags, checkout.as_ref(), Some(&w.title))
                     }).collect();
@@ -854,13 +868,11 @@ impl Catalog {
                 .ok_or(super::NAME_USED)?;
             data.workspaces.push(Workspace { id: temp.id.clone(), folder: own, title, additional: true, temp: false });
         } else {
-            // The name it got by itself goes: a project is called after
-            // its folder anyway. Only a name a person gave it is kept, and
-            // only where the project's folder is the temp project's own.
-            let numbered = temp.title.strip_prefix(basename.as_str()).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|n| n.parse::<u32>().is_ok());
-            let by_itself = temp.title == basename || numbered || temp.title == "Home";
-            let title = if by_itself || own != temp.folder { String::new() } else { temp.title.clone() };
-            data.workspaces.push(Workspace { id: temp.id.clone(), folder: own, title, additional: false, temp: false });
+            // A project is called after its folder, or by the name its
+            // settings give it: the saved row has none of its own. A name
+            // a person gave the temp project is the list's to carry there
+            // (`named`), by the person who keeps it.
+            data.workspaces.push(Workspace { id: temp.id.clone(), folder: own, title: String::new(), additional: false, temp: false });
         }
         self.save(data)?;
         self.temps.remove(at);
@@ -1082,6 +1094,17 @@ impl Catalog {
     pub fn workspace_title(&self, id: &str) -> Result<String, String> {
         self.stands(id)?;
         self.data.workspaces.iter().chain(&self.temps).find(|w| w.id == id).map(|w| w.title.clone()).ok_or(STALE.into())
+    }
+
+    /// Where the work of a workspace is, as Changes and a pull request
+    /// read it: its folder, and for a temp project the repository its
+    /// folder is in. Its Terminals open in `folder`.
+    pub fn work_folder(&self, id: &str) -> Result<String, String> {
+        let folder = self.folder(id)?;
+        if !self.is_temp(id) {
+            return Ok(folder);
+        }
+        Ok(super::checkout::folder(Path::new(&folder)).to_str().filter(|root| path_ok(root)).map_or(folder.clone(), str::to_owned))
     }
 
     pub fn folder(&self, id: &str) -> Result<String, String> {
