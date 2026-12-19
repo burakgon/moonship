@@ -311,8 +311,8 @@ has no `turn`; a message sent into a running turn has it.
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
-            ("Pull requests", "Scheduled task"), and "Moonship at the reset" for the "continue" of a plan's reset; a
-            person's message has none. On a draft and on a card's answer, `by` is the client that wrote it, as its
+            ("Pull requests"), and "Moonship at the reset" for the "continue" of a plan's reset; a person's message
+            has none, nor has a scheduled task's, which a note over it names. On a draft and on a card's answer, `by` is the client that wrote it, as its
             hello signs it, or "someone". On a `turn`, `by` says why it ended instead (below).
             A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
