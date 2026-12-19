@@ -417,6 +417,35 @@ fn a_conversation_begun_anew_in_its_terminal_is_the_chats_once_it_comes_back() {
     assert!(held, "no chat holds {after}");
 }
 
+/// Back from its Terminal, which began another conversation while the
+/// chat's turn still ran there: the chat goes on in that one once the turn
+/// is over, and what is sent meanwhile waits for it, then goes there.
+#[test]
+fn a_conversation_begun_in_its_terminal_while_codex_works_is_the_chats_once_the_turn_is_over() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, first) = chat(&ms, &[]);
+    state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    send(&mut client, "slow words");
+    client.until(|l| l.contains("word3"));
+    let before = thread(&ms);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {before}"))));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("a new conversation")));
+    ms.ok(&["write", &id, "typed in the new one\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("typed: typed in the new one")));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    let waiting = send(&mut client, "after the return");
+    let held = state(&mut client, &[], "They go once the chat goes on in the conversation the Terminal began.");
+    assert!(held.contains(&format!(r#""queue":["{waiting}"]"#)), "{held}");
+    // The turn before ends with nothing else to come.
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    let back = client.until(|l| l.contains("You said: after the return")).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal.") && back.contains("You said: typed in the new one"), "{back}");
+    assert_ne!(thread(&ms), before);
+}
+
 /// Taken back in its Terminal, a message is gone from the chat with all that
 /// came of it, also after the chat was closed and opened again, and the
 /// chat goes on in the same conversation.
