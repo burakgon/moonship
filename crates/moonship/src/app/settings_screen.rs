@@ -3079,7 +3079,7 @@ impl SettingsScreen {
                 Part::Shortcuts => "shortcuts".to_owned(),
                 Part::Ghostty => "ghostty-keys".to_owned(),
                 Part::Way(at, way) => match (RINGS.get(usize::from(at)), WAYS.get(usize::from(way))) {
-                    (Some((kind, _)), Some((_, name))) => format!("{}.{}", ring_name(*kind), name.to_lowercase()),
+                    (Some((kind, _)), Some((_, name))) => format!("{}.{}", ring_name(*kind), name.to_lowercase().replace(' ', "-")),
                     _ => "ring".to_owned(),
                 },
                 Part::SoundFile => "sound-file".to_owned(),

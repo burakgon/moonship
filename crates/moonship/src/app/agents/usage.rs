@@ -361,7 +361,12 @@ impl Popover {
         let mut quiet = icon_only + checked.as_ref().map_or(0, |words| px(7.) + wide(Style::Entry, words));
         let (seg_whole, _) = look::segments(&["Left", "Used"], 0, 0, scale);
         let free = |quiet: i32| head.x + head.width - px(8.) - quiet - px(8.) - seg_whole.width - px(10.) - (picker.x + picker.width);
+        // Where the words do not fit, "Checked" goes first, then all.
         let mut checked = checked;
+        if free(quiet) < 0 {
+            checked = checked.map(|words| words.strip_prefix("Checked ").map_or(words.clone(), str::to_owned));
+            quiet = icon_only + checked.as_ref().map_or(0, |words| px(7.) + wide(Style::Entry, words));
+        }
         if free(quiet) < 0 {
             quiet = icon_only;
             checked = None;
@@ -833,5 +838,14 @@ mod tests {
         let later = now + 19 * 3600;
         assert_eq!(words(&all, &Line::Resets, later, false), ("Resets".into(), "2 banked".into(), "next ends in 4d 5h".into(), None));
         assert_eq!(last_day(&all, later), None);
+    }
+
+    #[test]
+    fn the_head_has_room_for_when_it_was_checked() {
+        let scale = 1.;
+        let wide = |style: Style, words: &str| (style.wide(words) * scale).ceil();
+        let (seg, _) = look::segments(&["Left", "Used"], 0, 0, scale);
+        let need = 16. + wide(Style::Title, "Usage") + 10. + f64::from(look::select_wide("This Mac", scale)) + 10. + f64::from(seg.width) + 8. + 36. + 7. + wide(Style::Entry, "Checked 12 min ago") + 8.;
+        assert!(need <= WIDE, "{need}");
     }
 }

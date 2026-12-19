@@ -1559,7 +1559,8 @@ mod tests {
     fn a_word_a_command_is_found_by_and_does_not_show_counts_from_where_a_word_of_it_begins() {
         let has = |typed: &str, name: &str| names(&finder(typed)).contains(&name.to_owned());
         assert!(has("pref", "Settings") && has("font", "Settings"));
-        assert!(!has("ren", "Settings"), "{:?}", names(&finder("ren")));
+        // "renc" begins no word ("ren" begins "A limit renewed" since 0.31).
+        assert!(!has("renc", "Settings"), "{:?}", names(&finder("renc")));
         assert!(!has("eferences", "Settings"));
         // Each of its words, as they are written: "notes" of "release
         // notes", and "what's" with the quote a keyboard types.

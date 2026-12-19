@@ -9,6 +9,8 @@ use crate::made_up::{agent, claude};
 /// each time it is asked. Asked its version, it says it.
 const PLAN: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo '2.1.352 (Claude Code)'; exit 0; }
+# Run in a Terminal, as a session: an agent at rest, asked nothing.
+[ "$1" = -p ] || exec cat
 echo "${USED-none}" >> "$HOME/plans-asked"
 # Two days on, as the date program of a Mac and as that of Linux are asked.
 resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00' 2>/dev/null || /bin/date -u -d '+2 days' '+%Y-%m-%dT06:00:00+00:00')
@@ -47,7 +49,7 @@ fn four(home: &Client) -> String {
 fn window(host: &Client, key: bool) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane "));
     if key {
         app.ask("focus in");
     }

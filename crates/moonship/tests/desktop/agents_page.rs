@@ -217,7 +217,7 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     let named = |name: &str| format!("{theme}-{name}");
     // The popover over the bar, from Claude Code's chip.
     open_card(&mut app);
-    holds(&mut app, "usage-out local.pi ", "runs on its own key");
+    holds(&mut app, "usage-out local.pi ", "tells no limits");
     picture(&mut app, &dir, &named("usage"));
     // The page, from Work's block.
     app.click("usage-block local.claude@work");
@@ -441,7 +441,7 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
     // each with nothing to show (0.31).
     open_card(&mut app);
     // The one signed out has a row of its own with Sign In… (0.30).
-    holds(&mut app, "usage-out local.pi ", " | runs on its own key");
+    holds(&mut app, "usage-out local.pi ", " | tells no limits");
     holds(&mut app, "button usage-sign-in local.agy ", " | Sign In…");
     let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| {
         let words: Vec<&str> = line.split(' ').collect();
@@ -971,14 +971,14 @@ fn the_popovers_refresh_asks_again_and_shows_the_new_reading_and_when_it_was_rea
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
     open_card(&mut app);
-    holds(&mut app, "button usage-refresh ", " | Checked 7 min ago");
+    holds(&mut app, "button usage-refresh ", "7 min ago");
     holds(&mut app, "usage-window local.claude ", " | Week | 12% left");
     // Personal has used half since.
     std::fs::write(host.0.join("used-now"), "50").unwrap();
     let asked = asks();
     app.click("button usage-refresh");
     holds(&mut app, "usage-window local.claude ", " | Week | 50% left");
-    holds(&mut app, "button usage-refresh ", " | Checked 4 min ago");
+    holds(&mut app, "button usage-refresh ", "4 min ago");
     assert!(asks() > asked, "{asked}");
     see(&mut app, "\nusage popover ");
 }
