@@ -215,10 +215,11 @@ impl Canvas<'_> {
         group.x
     }
     pub(super) fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
-        if self.hover == Some(a) {
-            self.p.fill(r, 8., tint(self.theme.chrome.label, 0x12))
+        let over = self.hover == Some(a);
+        if over {
+            self.p.fill(r, crate::app::theme::scale::CONTROL, self.theme.over())
         }
-        self.p.sized(r, ico, side, self.theme.chrome.secondary);
+        self.p.sized(r, ico, side, if over { self.theme.chrome.label } else { self.theme.chrome.secondary });
         self.hit(a, r)
     }
     pub fn scroll(&mut self, b: Bounds, top: f64, rows: usize) {

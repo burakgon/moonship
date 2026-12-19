@@ -946,7 +946,7 @@ impl Finder {
         let c = &theme.chrome;
         let card = layout.card;
         let foot = Rect { x: card.x, y: card.y + card.height - p.px(super::picker::FOOT), width: card.width, height: p.px(super::picker::FOOT) };
-        p.fill(Rect { height: p.px(0.5).max(1), ..foot }, 0., c.rule);
+        p.fill(Rect { height: p.px(0.5).max(1), ..foot }, 0., theme.edge());
         let right = foot.x + foot.width - p.px(16.);
         let mut x = foot.x + p.px(16.);
         let row = Rect { y: foot.y + p.px(10.), height: p.px(26.), ..foot };
@@ -954,8 +954,15 @@ impl Finder {
             let here_off = self.belongs.here.is_empty();
             for (here, r) in self.chip_rects(layout, p.scale) {
                 let on = here == self.only_here() ;
-                let face = if on { tint(c.label, 0x22) } else { tint(c.label, 0x08) };
-                p.fill(r, 13., face);
+                // The window's chip: the one chosen lifted with its edge.
+                let radius = f64::from(r.height) / p.scale / 2.;
+                if on {
+                    p.fill(r, radius, theme.over());
+                    p.fill(r, radius, theme.over());
+                    super::look::edge(p, r, radius, theme.strong_edge());
+                } else {
+                    super::look::edge(p, r, radius, theme.edge());
+                }
                 let ink = if here && here_off { c.tertiary } else if on { c.label } else { c.secondary };
                 p.text(r, if here { "This Project" } else { "Everything" }, Style::Note, Align::Center, ink);
                 x = r.x + r.width + p.px(14.);
@@ -969,14 +976,13 @@ impl Finder {
         } else {
             // What each sign keeps Search to, as many as fit.
             for (sign, word) in [(">", "Commands"), ("@", "Conversations"), ("#", "Tab"), (":", "Server"), ("?", "Help")] {
-                let cap = p.px(20.).max((Style::Chip.wide(sign) * p.scale).ceil() as i32 + p.px(10.));
+                // The window's key cap.
+                let cap = super::look::caps_wide(&[sign], super::look::Cap::Row, p.scale);
                 let w = (Style::Note.wide(word) * p.scale).ceil() as i32;
                 if x + cap + p.px(6.) + w > right - p.px(130.) {
                     break;
                 }
-                let r = Rect { x, y: row.y + (row.height - p.px(20.)) / 2, width: cap, height: p.px(20.) };
-                p.fill(r, 5., tint(c.label, 0x14));
-                p.text(r, sign, Style::Chip, Align::Center, c.label);
+                super::look::caps_in(p, x + cap, row.y + row.height / 2, &[sign], super::look::Cap::Row, theme);
                 p.text(Rect { x: x + cap + p.px(6.), width: w, ..row }, word, Style::Note, Align::Start, c.secondary);
                 x += cap + p.px(6.) + w + p.px(14.);
             }

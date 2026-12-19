@@ -5,7 +5,7 @@
 //! HTML, the styles it has that are not defaults, its selector, its size and
 //! place, its text, and a picture cut from the page as it was seen.
 use super::{
-    card::{self, Paint, tint},
+    card::{self, Paint},
     glyphs::Style,
     icons::Icon,
     picker,
@@ -688,10 +688,10 @@ impl ElementsCard {
         }
         for (at, (element, r)) in self.elements.iter().zip(&layout.rows).enumerate() {
             if at > 0 {
-                p.fill(Rect { x: r.x + p.px(8.), y: r.y, width: r.width - p.px(16.), height: p.px(1.).max(1) }, 0., c.rule);
+                p.fill(Rect { x: r.x + p.px(8.), y: r.y, width: r.width - p.px(16.), height: p.px(1.).max(1) }, 0., theme.edge());
             }
             let picture = Rect { x: r.x + p.px(8.), y: r.y + p.px(10.), width: p.px(THUMB), height: p.px(THUMB) };
-            p.fill(picture, 8., c.tile);
+            p.fill(picture, crate::app::theme::scale::CONTROL, theme.over());
             match self.thumbs.get(at).copied().flatten() {
                 Some(key) => {
                     let inset = p.px(INSET);
@@ -718,10 +718,8 @@ impl ElementsCard {
             let note_spot = Spot::Note(at);
             if let Some((_, f)) = layout.spots.iter().find(|(s, _)| *s == note_spot) {
                 let focused = self.focus.as_ref() == Some(&note_spot);
-                if focused {
-                    card::ring(&mut p, *f, 7., theme);
-                }
-                p.fill(*f, 7., c.tile);
+                // The window's field.
+                crate::app::look::field(&mut p, *f, crate::app::look::State::REST.focused(focused), theme);
                 // A field clips its own words and then ends all clipping:
                 // its words are drawn only where the whole field is in the
                 // list, and the list's clip comes back after them, so that
@@ -739,16 +737,17 @@ impl ElementsCard {
             }
             let forget = Spot::Forget(at);
             if let Some((_, f)) = layout.spots.iter().find(|(s, _)| *s == forget) {
-                if self.hover.as_ref() == Some(&forget) {
-                    p.fill(*f, 6., c.hover);
+                let over = self.hover.as_ref() == Some(&forget);
+                if over {
+                    p.fill(*f, crate::app::theme::scale::CONTROL, theme.over());
                 }
-                p.sized(*f, Icon::Close, 12., c.secondary);
+                p.sized(*f, Icon::Close, 12., if over { c.label } else { c.secondary });
             }
         }
         p.marks.push(Mark::Clip(None));
         // Where the list scrolls, a rule between it and the foot.
         if layout.most > 0 {
-            p.fill(Rect { x: layout.list.x + p.px(8.), y: layout.list.y + layout.list.height, width: layout.list.width - p.px(16.), height: p.px(1.).max(1) }, 0., c.rule);
+            p.fill(Rect { x: layout.list.x + p.px(8.), y: layout.list.y + layout.list.height, width: layout.list.width - p.px(16.), height: p.px(1.).max(1) }, 0., theme.edge());
         }
         for (r, words) in &layout.says {
             p.text(*r, words, Style::Message, Align::Start, c.tertiary);
@@ -762,21 +761,14 @@ impl ElementsCard {
                 _ => continue,
             };
             let over = self.hover.as_ref() == Some(spot);
-            if self.focus.as_ref() == Some(spot) {
-                card::ring(&mut p, *r, 8., theme);
-            }
+            let focus = self.focus.as_ref() == Some(spot);
             let off = *spot == Spot::Send && (count == 0 || self.to.is_none());
-            let (under, ink) = match spot {
-                Spot::Send if off => (tint(c.label, 0x14), c.tertiary),
-                Spot::Send => (tint(theme.accent(), if over { 0xe0 } else { 0xff }), [0xff; 3]),
-                _ => (if over { c.hover } else { c.tile }, c.label),
-            };
-            p.fill(*r, 8., under);
-            if *spot == Spot::To {
-                p.text(Rect { x: r.x + p.px(12.), width: r.width - p.px(30.), ..*r }, &text, Style::Tab, Align::Start, ink);
-                p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..*r }, Icon::Down, 12., c.tertiary);
-            } else {
-                p.text(*r, &text, Style::Tab, Align::Center, ink);
+            // The window's select and buttons, Send its first.
+            let state = crate::app::look::State::hover(over).focused(focus).off(off);
+            match spot {
+                Spot::To => crate::app::look::select(&mut p, *r, &text, state, theme),
+                Spot::Send => crate::app::look::button(&mut p, *r, &text, None, crate::app::look::Kind::Primary, state, theme),
+                _ => crate::app::look::button(&mut p, *r, &text, None, crate::app::look::Kind::Plain, state, theme),
             }
         }
         caret

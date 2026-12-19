@@ -6,7 +6,7 @@
 use super::{
     agent_picker::Chosen,
     attached::{self, File},
-    card::{self, Paint, tint},
+    card::{Paint, tint},
     connection::Connection,
     conversations::{Conversation, Conversations},
     glyphs::Style,
