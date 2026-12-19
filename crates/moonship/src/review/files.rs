@@ -9,8 +9,10 @@ use std::io::{self, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 
+mod large;
 mod manage;
 mod protocol;
+pub use large::{FIND_LONGEST, FIND_MOST, Found, Lines, MOST_SIZE, Mark};
 pub use manage::{Act, Blame, Info, Kind, Lazy, PIECE, Piece, wide};
 pub use protocol::{Call, REQUEST_LIMIT, run, serve};
 #[cfg(test)]
@@ -47,10 +49,12 @@ pub enum Issue {
     Inside,
     /// The folder has no Git.
     NotGit,
+    /// Reading it took longer than is waited for.
+    Slow,
 }
 impl Issue {
     /// Every one, in the order of their numbers.
-    pub const ALL: [Issue; 17] = [
+    pub const ALL: [Issue; 18] = [
         Self::Changed,
         Self::Unsupported,
         Self::Large,
@@ -68,6 +72,7 @@ impl Issue {
         Self::NoTrash,
         Self::Inside,
         Self::NotGit,
+        Self::Slow,
     ];
     pub fn short(self) -> &'static str {
         match self {
@@ -88,6 +93,7 @@ impl Issue {
             Self::NoTrash => "No trash here",
             Self::Inside => "Not into itself",
             Self::NotGit => "No Git here",
+            Self::Slow => "Took too long",
         }
     }
     pub fn message(self) -> &'static str {
@@ -117,6 +123,7 @@ impl Issue {
             Self::NoTrash => "It can’t go to the trash on that computer, so nothing was deleted.",
             Self::Inside => "A folder can’t go into itself.",
             Self::NotGit => "This folder has no Git history.",
+            Self::Slow => "Reading it took too long. Try again.",
         }
     }
 }
@@ -163,6 +170,10 @@ pub enum Answer {
     /// The file at the last commit, unless it was not there or no text.
     Base(Option<String>),
     Blame(Blame),
+    /// Where the lines of a file too large to edit are.
+    Lines(Lines),
+    /// Where a word is in such a file.
+    Found(Found),
 }
 
 fn name(path: &str) -> bool {

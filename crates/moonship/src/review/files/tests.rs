@@ -398,3 +398,25 @@ fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
     assert_eq!(protocol::decode(&gone[4..], &list), Some(Err(Issue::Gone)));
     assert!(protocol::decode(&gone[4..], &Call::list(1, "/x")).is_none());
 }
+
+#[test]
+fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
+    let repo = Repo::new();
+    repo.save("big.log", &"a line of the log\n".repeat(1000));
+    let read = |from: u64| act(&repo, Act::Read { path: "big.log".into(), from, most: 4096 });
+    let Ok(Answer::Piece(first)) = read(0) else { panic!() };
+    assert_eq!((first.data.len(), first.info.size), (4096, 18_000));
+    let Ok(Answer::Lines(lines)) = act(&repo, Act::Lines { path: "big.log".into() }) else { panic!() };
+    assert_eq!((lines.count, lines.info.stamp), (1001, first.info.stamp));
+    // Shorter now: a piece past its end is empty, and its stamp is new.
+    repo.save("big.log", "short\n");
+    let Ok(Answer::Piece(after)) = read(8192) else { panic!() };
+    assert!(after.data.is_empty() && after.info.size == 6 && after.info.stamp != first.info.stamp);
+    let Ok(Answer::Found(found)) = act(&repo, Act::Find { path: "big.log".into(), query: "SHORT".into(), from: 0, most: 10 }) else { panic!() };
+    assert_eq!((found.hits, found.done), (vec![0], true));
+    // Gone: every call says so, and nothing else.
+    fs::remove_file(repo.0.join("big.log")).unwrap();
+    assert_eq!(read(0), Err(Issue::Gone));
+    assert_eq!(act(&repo, Act::Lines { path: "big.log".into() }), Err(Issue::Gone));
+    assert_eq!(act(&repo, Act::Find { path: "big.log".into(), query: "a".into(), from: 0, most: 10 }), Err(Issue::Gone));
+}
