@@ -93,9 +93,14 @@ public struct ProjectCatalog: ProjectResponse {
     /// The profile last started on the computer at all (0.27); nil from a
     /// computer that does not note starts.
     public private(set) var lastStart: LastStart?
+    /// The computer lists and runs a project's actions (0.29).
+    public private(set) var actions = false
+    /// The computer reads its workspaces' pull requests (0.29).
+    public private(set) var pullRequests = false
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
+        case actions, pullRequests
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -120,6 +125,8 @@ public struct ProjectCatalog: ProjectResponse {
             profiles = (try? list.decode(Lossy<AgentProfile>.self, forKey: .profiles))?.items ?? []
         }
         lastStart = (try? list.decodeIfPresent(LastStart.self, forKey: .lastStart)) ?? nil
+        actions = (try? list.decodeIfPresent(Bool.self, forKey: .actions)) == true
+        pullRequests = (try? list.decodeIfPresent(Bool.self, forKey: .pullRequests)) == true
     }
 
     /// A catalog as a computer writes it, read for a connection of its own:
@@ -275,7 +282,8 @@ public struct ProjectRequest: Sendable {
 
     var readOnly: Bool {
         switch args.first {
-        case "list", "ship", "bases", "conversations": true
+        case "list", "ship", "bases", "conversations", "pulls", "pull-page", "pull-log": true
+        case "actions": args.count == 2
         default: false
         }
     }

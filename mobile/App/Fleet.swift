@@ -34,6 +34,8 @@ enum Panel: Identifiable {
     /// The workspace's project files, to open one in a tab.
     case project(UUID, TerminalID)
     case keyBar
+    /// A workspace's pull request (0.29).
+    case pull(UUID, TerminalID)
 
     enum Presentation { case sheet, fullScreen }
 

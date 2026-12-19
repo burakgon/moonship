@@ -88,6 +88,8 @@ enum SnoozeChoice: CaseIterable, Identifiable {
 /// What a row of the list can be put as, and what was done, with Undo.
 @MainActor @Observable
 final class ListMarking {
+    /// Each computer's pull requests by their workspaces (0.29).
+    var pulls: [UUID: [String: PullNote]] = [:]
     /// What was done last, said at the list's foot for a moment, with Undo.
     struct Said: Identifiable {
         let id = UUID()
@@ -506,5 +508,51 @@ struct NoticesSheet: View {
         let seconds = at > 1e11 ? at / 1000 : at
         let ago = max(0, Double(now) - seconds)
         return ConversationAge.words(seconds: Int(ago))
+    }
+}
+
+
+extension ListMarking {
+    /// What the watcher knows of each workspace's pull request on `host`:
+    /// read from its notes, never from GitHub.
+    func readPulls(_ host: Computer) async {
+        if case .success(let answer) = await host.projectAnswer(["pulls"]) {
+            pulls[host.id] = PullNote.list(answer)
+        }
+    }
+}
+
+/// A pull request's state on its workspace's row: its number, in the ink
+/// of its checks or of how it ended.
+struct PullMark: View {
+    let note: PullNote
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: note.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
+            Text(verbatim: "\(note.number)")
+        }
+        .font(.system(size: 12 * size, weight: .medium)).monospacedDigit()
+        .foregroundStyle(Self.ink(note))
+        .padding(.trailing, 6)
+        .accessibilityHidden(true)
+    }
+
+    static func ink(_ note: PullNote) -> Color {
+        switch note.state {
+        case "merged": .purple
+        case "closed": Ink.tertiary
+        default:
+            note.conflict || note.checks == "failing"
+                ? Ink.failed : note.checks == "running" ? Ink.waitingText : note.checks == "passing" ? Ink.done : Ink.secondary
+        }
+    }
+
+    static func spoken(_ note: PullNote) -> String {
+        var words = [String(localized: "pull request \(note.number)"), PullWords.state(note.state)]
+        if note.conflict { words.append(String(localized: "conflicts")) }
+        if note.state == "open" || note.state == "draft" { words.append(PullWords.checks(note.checks)) }
+        return words.joined(separator: ", ")
     }
 }

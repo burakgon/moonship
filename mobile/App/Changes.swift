@@ -164,7 +164,12 @@ struct ChangesView: View {
     @ViewBuilder private var pullRequestLine: some View {
         if let pr = ship?.pr {
             Button {
-                if let url = URL(string: pr.url) { openURL(url) }
+                // A computer that reads pull requests shows its page here.
+                if host.readsPulls {
+                    fleet.panel = .pull(host.id, terminal.id)
+                } else if let url = URL(string: pr.url) {
+                    openURL(url)
+                }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.pull").font(.system(size: 13))
@@ -347,7 +352,11 @@ struct ChangesView: View {
         guard let item, let bridge = host.bridge, !busy else { return }
         switch step {
         case .view:
-            if let url = (ship?.pr?.url).flatMap(URL.init(string:)) { openURL(url) }
+            if host.readsPulls {
+                fleet.panel = .pull(host.id, terminal.id)
+            } else if let url = (ship?.pr?.url).flatMap(URL.init(string:)) {
+                openURL(url)
+            }
         case .delete:
             fleet.panel = .delete(host.id, item)
         case .commit, .push, .open:

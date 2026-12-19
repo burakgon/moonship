@@ -377,6 +377,9 @@ struct WorkspaceList: View {
                         group.addTask { await host.readPlans() }
                     }
                 }
+                for host in fleet.computers where host.canInteract && host.readsPulls {
+                    await marking.readPulls(host)
+                }
                 try? await Task.sleep(for: .seconds(300))
             }
         }
@@ -823,7 +826,7 @@ struct WorkspaceList: View {
     /// at rest steps back behind those with news.
     private func lines(
         mark: ListMark, name: String, shared: Int, apart: Bool, line: String, age: Int?, state: WorkspaceState,
-        ink: Color, deep: Int, online: Bool
+        ink: Color, deep: Int, online: Bool, pull: PullNote? = nil
     ) -> some View {
         let rests = state == .quiet
         let room = room(deep) - (apart ? 18 : 0)
@@ -842,6 +845,7 @@ struct WorkspaceList: View {
                 }
                 .lineLimit(limit).padding(.leading, size.gap)
                 Spacer(minLength: 8)
+                if let pull { PullMark(note: pull, size: size.signs) }
                 if online { WorkspaceSignal(state: state, size: size.sign) }
             }
             if !line.isEmpty || age != nil {
@@ -887,14 +891,18 @@ struct WorkspaceList: View {
             lines(
                 mark: ListMark(program: one?.mark, branch: one == nil, size: size.mark), name: entry.name, shared: 0,
                 apart: one != nil, line: line, age: age, state: state,
-                ink: lineInk(state, failed: entry.start?.failure != nil), deep: row.deep, online: host.online
+                ink: lineInk(state, failed: entry.start?.failure != nil), deep: row.deep, online: host.online,
+                pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
             )
             .background(face(inFront(row, of: page, on: host)))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
-        .accessibilityLabel(Text(verbatim: [entry.name, one?.maker ?? ""]
-            .filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: [
+            entry.name, one?.maker ?? "",
+            entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }.map(PullMark.spoken) ?? "",
+        ]
+        .filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(told(state, line, age))
         .accessibilityIdentifier("workspace-row-" + entry.name)
         .accessibilityActions { menu(entry, host) }
@@ -906,6 +914,20 @@ struct WorkspaceList: View {
     @ViewBuilder private func menu(_ entry: ListEntry, _ host: Computer) -> some View {
         if entry.start == nil, host.online, let row = marked(entry) {
             RowMarkItems(host: host, row: row, marking: marking)
+        }
+        if entry.start == nil, host.online, host.readsPulls, let workspace = entry.row.workspace,
+            let pull = marking.pulls[host.id]?[workspace.id.word], let tab = workspace.terminals.first
+        {
+            Button {
+                fleet.panel = .pull(host.id, tab)
+            } label: {
+                Label {
+                    Text("Pull Request #\(pull.number)")
+                    Text(verbatim: PullMark.spoken(pull))
+                } icon: {
+                    Image(systemName: "arrow.triangle.pull")
+                }
+            }
         }
         if let start = entry.start {
             if start.failure != nil {
