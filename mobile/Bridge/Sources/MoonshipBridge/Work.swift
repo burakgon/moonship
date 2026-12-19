@@ -38,6 +38,10 @@ public struct ProjectAction: Equatable, Sendable, Identifiable {
     public let on: Bool
     /// Its address opens in the browser once it is up.
     public let opens: Bool
+    /// What the question shows of a repository's action, as its computer
+    /// counts it: an allow names it, and one the file changed since is
+    /// refused. Empty from a computer of before.
+    public let hash: String
 
     init?(_ value: ChatValue) {
         guard let name = value["name"]?.string, !name.isEmpty, name.utf8.count <= 200,
@@ -51,6 +55,7 @@ public struct ProjectAction: Equatable, Sendable, Identifiable {
         when = ["made", "deleting"].contains(value["when"]?.string ?? "") ? value["when"]?.string ?? "" : ""
         on = value["on"]?.bool ?? false
         opens = value["opens"]?.bool ?? false
+        hash = value["hash"]?.string.flatMap { $0.utf8.count <= 128 && !$0.contains(where: \.isWhitespace) ? $0 : nil } ?? ""
     }
 
     /// A repository's that would run by itself and was not allowed: a person
@@ -107,6 +112,10 @@ public struct PullPage: Equatable, Sendable {
     public let added, removed, files: Int
     public let checks: [Check]
     public let threads: [Thread]
+    /// What was said of the whole: reviews and comments, oldest first.
+    public let comments: [Comment]
+    /// Who reads it on GitHub: their own comments say "(you)".
+    public let viewer: String
     public let host: String
     /// What the watcher did not tell the agent yet (0.29's repair), in words.
     public let untold: String
@@ -161,6 +170,8 @@ public struct PullPage: Equatable, Sendable {
                 resolved: thread["resolved"]?.bool ?? false, outdated: thread["outdated"]?.bool ?? false,
                 comments: comments(thread["comments"]?.array))
         }
+        self.comments = comments(page["comments"]?.array)
+        viewer = text("viewer", 100)
         untold = String((answer["untold"]?.string ?? page["untold"]?.string ?? "").prefix(4000))
         watch = answer["watch"]?.bool ?? false
         outside = max(0, min(answer["outside"]?.int ?? 0, 10000))

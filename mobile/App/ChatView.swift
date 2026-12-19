@@ -154,12 +154,17 @@ struct ChatRowView: View {
                     Button {
                         toggle(item.id)
                     } label: {
+                        // One its plan stopped did not fail: it waits for its plan.
+                        let plan = item["end"]?.string == "failed" && item["by"]?.string == "plan"
                         HStack(spacing: 4) {
-                            Text(ChatTime.worked(ms, end: item["end"]?.string, steps: steps))
+                            Text(
+                                plan
+                                    ? ChatTime.steps(PlanStopWords.fold(ms), steps)
+                                    : ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps))
                             Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                         }
-                        .chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+                        .chatFont(size: 14.5).foregroundStyle(plan ? Ink.waitingText : Ink.secondary)
                         .frame(minHeight: 34)
                     }
                     .buttonStyle(.plain)
@@ -337,7 +342,29 @@ struct ChatBubble: View {
                 .accessibilityIdentifier("chat-edit-from-here")
             }
             switch item.state {
-            case "sending": Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
+            case "sending":
+                if let why = item["why"]?.string.map({ String($0.prefix(400)) }), !why.isEmpty {
+                    // It waits to be written (0.29): why, not a spinner for ever;
+                    // it goes by itself once its agent is in front again.
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Label {
+                            Text(verbatim: ChatWords.local(why)).multilineTextAlignment(.trailing)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "pause.circle")
+                        }
+                        .foregroundStyle(Ink.waitingText)
+                        .accessibilityIdentifier("chat-message-waits")
+                        if feed.state?["follows"]?.bool == true {
+                            Button("Show Terminal") { feed.showTerminal() }.fontWeight(.semibold)
+                                .accessibilityIdentifier("chat-message-waits-terminal")
+                        }
+                    }
+                    .font(.caption)
+                    .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
+                } else {
+                    Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
+                }
             case _ where item.state == "unsure" || item.state == "failed" || item.state == "waiting" && feed.over:
                 // "It may have arrived." or "It was not sent.", and the message once more
                 // while the conversation goes on.
@@ -362,7 +389,8 @@ struct ChatBubble: View {
             }
             // Who wrote it, where it was someone else: a followed conversation is written to in its Terminal.
             if let by = item["by"]?.string, by != UIDevice.current.name, by != "Terminal" || terminal.chatID != nil {
-                Text(verbatim: by).font(.caption).foregroundStyle(Ink.tertiary)
+                // A device's name, or the Core's: "Moonship at the reset".
+                Text(verbatim: ChatWords.local(by)).font(.caption).foregroundStyle(Ink.tertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -381,13 +409,21 @@ enum ChatTime {
     }
 
     /// "Worked for 1 m 12 s · 5 steps".
-    static func worked(_ ms: Int, end: String?, steps: Int) -> String {
-        let head = worked(ms, end: end)
+    static func worked(_ ms: Int, end: String?, by: String? = nil, steps: Int) -> String {
+        Self.steps(worked(ms, end: end, by: by), steps)
+    }
+
+    /// A turn's head with how many steps it folds.
+    static func steps(_ head: String, _ steps: Int) -> String {
         guard steps > 0 else { return head }
         return head + " · " + (steps == 1 ? String(localized: "1 step") : String(localized: "\(steps) steps"))
     }
 
-    static func worked(_ ms: Int, end: String?) -> String {
+    /// `by` "message": a message sent into the turn cut it short (0.29).
+    static func worked(_ ms: Int, end: String?, by: String? = nil) -> String {
+        if end == "stopped" && by == "message" {
+            return duration(ms).map { String(localized: "Cut short after \($0)") } ?? String(localized: "Cut short")
+        }
         guard let time = duration(ms), end != "unknown" else {
             return end == "stopped"
                 ? String(localized: "Stopped")
@@ -615,13 +651,13 @@ struct ChatNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: ChatWords.local(item.text)).chatFont(size: 15)
+            Text(verbatim: ChatWords.sentences(item.text)).chatFont(size: 15)
                 .foregroundStyle(
                     item["tone"]?.string == "bad"
                         ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)
             // What more there is to say: the end of what failed, say.
             if let more = item["more"]?.string, !more.isEmpty {
-                Text(verbatim: ChatWords.local(more)).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+                Text(verbatim: ChatWords.sentences(more)).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !Self.actions(item).isEmpty {

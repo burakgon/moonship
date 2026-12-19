@@ -35,8 +35,13 @@ private func line(_ json: String) -> [String: ChatValue] {
 
     private let workspace = "0123456789abcdef0123456789abcdef"
 
-    /// The list's part after the awake flag, as `Sidebar::write` puts it.
-    private func tail(_ w: inout Writer, put: UInt32 = 1, kind: UInt32 = 1) {
+    /// The list's part after the awake flag, as `Sidebar::write` puts it;
+    /// `plans`, where given, between the unread count and the flag that
+    /// closes it, as a Core with plans' stops writes them.
+    private func tail(
+        _ w: inout Writer, put: UInt32 = 1, kind: UInt32 = 1,
+        plans: [(UInt32, String, UInt64, String)]? = nil
+    ) {
         w.u32(2)
         w.u32(7)
         w.string(workspace)
@@ -63,6 +68,15 @@ private func line(_ json: String) -> [String: ChatValue] {
         w.u64(5050)
         w.u64(44)
         w.u32(3)
+        if let plans {
+            w.u32(UInt32(plans.count))
+            for (id, word, until, limit) in plans {
+                w.u32(id)
+                w.string(word)
+                w.u64(until)
+                w.string(limit)
+            }
+        }
         w.u32(0)
     }
 
@@ -101,6 +115,81 @@ private func line(_ json: String) -> [String: ChatValue] {
             let read = try sidebar(torn)
             #expect(read.list == nil && read.ordered == before.ordered)
         }
+    }
+
+    @Test func aSidebarTellsEachConversationThatWaitsForItsPlanOrNoneAsAComputerOfBeforeDoes() throws {
+        // With the field: of a Terminal it lists, in a case this app knows.
+        var w = head()
+        tail(
+            &w,
+            plans: [
+                (7, "goes-on", 6000, "5-hour limit"), (8, "passed", 0, "not listed"), (9, "a-later-case", 0, "x"),
+                (9, "used-up", 0, ""),
+            ])
+        let told = try sidebar(w)
+        let list = try #require(told.list)
+        #expect(list.plans == [7: PlanStop(case: .goesOn, until: 6000, limit: "5-hour limit"), 9: PlanStop(case: .usedUp, until: nil, limit: "usage limit")])
+        #expect(list.revision == 44 && list.unread == 3 && list.marks.count == 2 && !told.awake)
+        // With an empty list, and without the field as a Core of 0.29
+        // without plans' stops tells it: none, and the rest as it was.
+        for plans in [[], nil] as [[(UInt32, String, UInt64, String)]?] {
+            var w = head()
+            tail(&w, plans: plans)
+            let read = try sidebar(w)
+            #expect(read.list?.plans.isEmpty == true && read.list?.unread == 3 && !read.awake)
+        }
+        // As 0.28 tells it: no list at all.
+        #expect(try sidebar(head()).list == nil)
+        // A part that does not read: none, and the flag read where it ends
+        // the answer.
+        for broken in [[(7, String(repeating: "c", count: 65), 1, "x")], [(7, "goes-on", 1, String(repeating: "n", count: 300))]]
+            as [[(UInt32, String, UInt64, String)]]
+        {
+            var w = head()
+            tail(&w, plans: broken)
+            let read = try sidebar(w)
+            #expect(read.list?.plans.isEmpty == true && read.list?.revision == 44 && !read.awake)
+        }
+        var counted = head()
+        tail(&counted, plans: [])
+        var torn = Writer()
+        torn.data = counted.data.dropLast(8) + Data(little: UInt32(3)) + Data(little: UInt32(1))
+        let read = try sidebar(torn)
+        #expect(read.list?.plans.isEmpty == true && read.awake)
+    }
+
+    @Test func aPlansStopIsReadFromTheChatAsEveryPlaceSaysIt() throws {
+        let now: UInt64 = 1_800_000_000
+        let told = try #require(PlanStop(state: line(#"{"planStop":{"case":"used-up","until":1800003600000,"limit":"weekly limit"}}"#)))
+        #expect(told == PlanStop(case: .usedUp, until: 1_800_003_600, limit: "weekly limit"))
+        #expect(told.caseAt(now) == .usedUp && !told.needsYou(now))
+        // Once its reset passed it started anew, and needs the person.
+        #expect(told.caseAt(now + 3600) == .anew && told.needsYou(now + 3600))
+        #expect(PlanStop(case: .usedUp, until: nil, limit: "").needsYou(now))
+        #expect(!PlanStop(case: .goesOn, until: 0, limit: "").needsYou(now))
+        for word in ["passed", "will-not-terminal", "will-not-conversation"] {
+            #expect(PlanStop(case: try #require(PlanStop.Case(rawValue: word)), until: now + 60, limit: "").needsYou(now))
+        }
+        #expect(PlanStop(state: line(#"{"planStop":{"case":"later"}}"#)) == nil)
+        // A chat's program of before: made of what it told.
+        let made: [(String, PlanStop.Case, UInt64)] = [
+            (#"{"usedUp":{"until":1800003600000},"goOn":{"at":1800003660000}}"#, .goesOn, 1_800_003_660),
+            (#"{"usedUp":{"until":1800003600000}}"#, .usedUp, 1_800_003_600),
+            (#"{"usedUp":{"until":1800003600000,"passed":true}}"#, .passed, 1_800_003_600),
+            (#"{"usedUp":{"missed":"terminal"},"goOn":{"at":1800003660000}}"#, .willNotTerminal, 1_800_003_660),
+            (#"{"usedUp":{"missed":"conversation"}}"#, .willNotConversation, 0),
+        ]
+        for (json, known, until) in made {
+            let stop = try #require(PlanStop(state: line(json)), "\(json)")
+            #expect(stop.case == known && stop.until == (until == 0 ? nil : until) && stop.limit == "usage limit", "\(json)")
+        }
+        #expect(PlanStop(state: line(#"{"usedUp":null,"limit":{"until":1}}"#)) == nil)
+        // A name is cut at 48 bytes, never inside a letter.
+        #expect(PlanStop(case: .usedUp, until: nil, limit: String(repeating: "é", count: 30)).limit.utf8.count == 48)
+        #expect(PlanStop(case: .usedUp, until: nil, limit: "a\u{7}b").limit == "usage limit")
+        // The bell's kind of it.
+        let bell = try #require(ListNotices.reading(#"{"notifications":[{"number":1,"kind":"limit","title":"Claude Code reached its 5-hour limit"}]}"#))
+        #expect(bell.notifications.first?.kind == .limit)
     }
 
     @Test func theListIsAskedByTag130AndNeverPastEightKilobytes() throws {
@@ -214,7 +303,8 @@ private func line(_ json: String) -> [String: ChatValue] {
                         {"name":"lint","state":"passing","seconds":"slow"}],
               "threads":[{"id":"T1","path":"a.rs","line":3,"resolved":false,"comments":[{"id":"c","author":"ada","body":"Why?"}]},
                          {"path":"b.rs"},{"id":"T2","resolved":true}],
-              "unknown":{"deep":[1,2]}}}
+              "comments":[{"id":"R1","author":"sam","body":"Looks close.","kind":"approved"},{"author":"eve"},7],
+              "viewer":"ada","unknown":{"deep":[1,2]}}}
             """#))
         let page = try #require(PullPage(answer: answer))
         #expect(page.number == 12 && page.head == "abc" && page.methods == ["squash"] && page.write)
@@ -223,6 +313,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(page.checks[1].seconds == 0)
         #expect(page.threads.map(\.id) == ["T1", "T2"] && page.openThreads.map(\.id) == ["T1"])
         #expect(page.threads[0].comments.first?.author == "ada")
+        #expect(page.comments.map(\.id) == ["R1"] && page.comments[0].kind == "approved" && page.viewer == "ada")
         #expect(page.untold.hasPrefix("Two checks") && page.outside == 2 && page.page?.host == "example.com")
         // None, or one without a number or head, is no page.
         #expect(PullPage(answer: .object(line(#"{"version":1,"pull":null,"watch":false}"#))) == nil)
@@ -239,6 +330,23 @@ private func line(_ json: String) -> [String: ChatValue] {
             """#)))
         #expect(notes.keys.sorted() == ["w1", "w3"] && notes["w1"]?.conflict == true && notes["w3"]?.state == "open")
         #expect(PullNote.list(.object(line(#"{"version":1}"#))).isEmpty)
+    }
+
+    @Test func aProjectsColourAndMarkAreReadOrLeftOut() throws {
+        // Each row of a project says them; one this app cannot read is
+        // left out alone, never the list.
+        let list = try ProjectCatalog(reading: Data(#"""
+            {"version":1,"workspaces":[
+            {"id":"a","project":"Orbit","root":"/o","name":"Orbit","folder":"/o","branch":"","terminals":[],"color":"teal","mark":"🛰️"},
+            {"id":"b","project":"Ledger","root":"/l","name":"Ledger","folder":"/l","branch":"","terminals":[],"color":"mauve","mark":"LDG"},
+            {"id":"c","project":"Kiln","root":"/k","name":"Kiln","folder":"/k","branch":"","terminals":[],"color":4,"mark":{"x":1}},
+            {"id":"d","project":"Sky","root":"/s","name":"Sky","folder":"/s","branch":"","terminals":[],"mark":" Sk "},
+            {"id":"e","project":"Ink","root":"/i","name":"Ink","folder":"/i","branch":"","terminals":[],"mark":"a\u0007"},
+            {"id":"f","project":"Old","root":"/x","name":"Old","folder":"/x","branch":"","terminals":[]}
+            ],"agents":[]}
+            """#.utf8))
+        #expect(list.workspaces.map(\.colour) == ["teal", nil, nil, nil, nil, nil])
+        #expect(list.workspaces.map(\.letters) == ["🛰️", nil, nil, "Sk", nil, nil])
     }
 
     @Test func aProjectAnswerIsTheComputersWordsOrItsObject() throws {
@@ -284,5 +392,168 @@ private func line(_ json: String) -> [String: ChatValue] {
         // A step, an operation or a kept stash it does not know is none.
         let later = try status(#","step":"teleport","paused":{"operation":"octopus"},"kept":{"to":"x"}"#)
         #expect(later.step == "" && later.paused == nil && later.keptStash == nil && later.next == .commit)
+    }
+
+    @Test func aRepositoryWithNoRemoteIsSaidSoAndOneOfBeforeHasARemote() throws {
+        func status(_ more: String) throws -> ShipStatus {
+            let json = #"{"version":1,"workspace":"w","branch":"main","next":"none","ahead":3,"step":"none","why":"Nothing to commit. This repository has no remote.","recent":[]"# + more + "}"
+            return try JSONDecoder().decode(ShipStatus.self, from: Data(json.utf8))
+        }
+        #expect(try status(#","remoteless":true"#).remoteless)
+        #expect(try !status("").remoteless)
+        #expect(try !status(#","remoteless":"yes""#).remoteless)
+    }
+
+    @Test func aComputersScheduledTasksAndARunsHistoryAreReadMemberByMember() throws {
+        let book = try #require(ScheduledTasks(.object(line(#"""
+            {"version":1,"now":1797000000,"zone":10800,"clock":false,"clockWhy":"This computer's Moonship does not run scheduled tasks: it is off.",
+             "tasks":[
+              {"id":"0123456789abcdef0123456789abcdef","name":"Nightly","words":"Run the tests","profile":"claude","place":{"kind":"new","folder":"/w","branch":""},
+               "when":"daily 02:00","whenWords":"Every day at 02:00","shape":{"kind":"weekly","days":4130,"at":"02:00","date":"2026-02-31x"},"next":1797040800,"nextWords":"Tomorrow 02:00 (in 11 hours)","on":true,
+               "may":"root","overlap":"sometimes","limit":-5,"by":"",
+               "last":{"run":"r1","end":"stopped","why":"Its agent reached its 5-hour limit, which is no failure: Plan used up until 15:00.","began":1796990000,"ended":1796990600}},
+              {"id":"fedcba9876543210fedcba9876543210","name":"Ask","place":{"kind":"conversation","agent":"codex","id":"s-1","title":"Review"},"on":false,"by":"Terminal 3",
+               "shape":{"kind":"once","date":"2027-01-04","at":"9:30"}},
+              {"id":"has space","name":"Odd","place":{"kind":"new","folder":"/w"}},
+              {"id":"00000000000000000000000000000001","name":"Nowhere","place":{"kind":"teleport"}},
+              {"name":"No id","place":{"kind":"new","folder":"/w"}}]}
+            """#))))
+        #expect(book.tasks.map(\.name) == ["Nightly", "Ask"])
+        #expect(book.warning.hasPrefix("This computer's Moonship does not run"))
+        let nightly = book.tasks[0]
+        // What it does not know reads as the least it may.
+        #expect(nightly.may == "ask" && nightly.overlap == "skip" && nightly.limit == 0 && nightly.next == 1_797_040_800)
+        #expect(nightly.place == .workspace(folder: "/w", branch: "") && !nightly.waits)
+        let last = try #require(nightly.last)
+        #expect(last.byPlan && last.end == "stopped" && last.began == 1_796_990_000 && last.ended == 1_796_990_600)
+        // A schedule's parts: its days to seven, a time and a date only as written.
+        let weekly = try #require(nightly.shape)
+        #expect(weekly.kind == "weekly" && weekly.days == 0x22 && weekly.at == "02:00" && weekly.date == nil)
+        let once = try #require(book.tasks[1].shape)
+        #expect(once.kind == "once" && once.at == "" && once.date == DateComponents(year: 2027, month: 1, day: 4))
+        // One a program made waits for a person to switch it on.
+        #expect(book.tasks[1].waits && book.tasks[1].place == .conversation(agent: "codex", id: "s-1", title: "Review"))
+        // An unreadable file comes first; a clock that runs says nothing.
+        let unreadable = try #require(ScheduledTasks(.object(line(#"{"version":1,"tasks":[],"clock":false,"clockWhy":"off","unreadable":"The tasks file could not be read."}"#))))
+        #expect(unreadable.warning == "The tasks file could not be read.")
+        #expect(try #require(ScheduledTasks(.object(line(#"{"version":1,"tasks":[],"clock":true,"clockWhy":"x"}"#)))).warning == "")
+        #expect(ScheduledTasks(.object(line(#"{"version":2,"tasks":[]}"#))) == nil)
+
+        let runs = try #require(TaskRun.history(.object(line(#"""
+            {"version":1,"runs":[
+              {"run":"r3","end":"stopped","why":"Its agent's plan stopped it, which is no failure."},
+              {"run":"r2","end":"stopped","why":"Stopped by you."},
+              {"run":"r1","end":"skipped","count":12,"how":"clock","terminal":7,"agent":"claude","session":"abc"},
+              {"run":"r0","end":"exploded"},{"end":"done"}]}
+            """#))))
+        #expect(runs.map(\.id) == ["r3", "r2", "r1"])
+        // A plan's stop is no failure; a person's is no plan's.
+        #expect(runs[0].byPlan && !runs[1].byPlan && runs[2].count == 12 && runs[2].terminal == 7 && runs[2].session == "abc")
+    }
+
+    @Test func aProjectsIssuesAndAnIssueReadAreReadMemberByMember() throws {
+        let listing = try #require(IssueListing(.object(line(#"""
+            {"version":1,"repo":"dana/orbit","viewer":"dana","count":2,"issues":[
+              {"number":41,"title":"Crash on start","state":"open","url":"https://github.com/dana/orbit/issues/41","author":"lee",
+               "created":1796900000,"labels":[{"name":"bug","color":"d73a4a"},{"name":"odd","color":"zz"},{"color":"fff"}],"assignees":["dana",3],"comments":4},
+              {"number":0,"title":"No number"},{"number":7}],
+             "labels":[{"name":"bug","color":"d73a4a"}],"milestones":["1.0"]}
+            """#))))
+        #expect(listing.issues.map(\.number) == [41] && listing.count == 2 && listing.milestones == ["1.0"])
+        let row = listing.issues[0]
+        #expect(row.open && row.commentCount == 4 && row.labels.map(\.color) == ["d73a4a", ""] && row.assignees == ["dana"])
+
+        let view = try #require(IssueView(.object(line(#"""
+            {"version":1,"repo":"dana/orbit","viewer":"dana","issue":{"number":41,"title":"Crash on start","state":"closed","reason":"not_planned",
+              "url":"https://github.com/dana/orbit/issues/41","body":"It crashes.\n","pictures":["https://x/1.png"],"earlier":2,
+              "comments":[{"author":"lee","created":1796900100,"body":"Same here.","pictures":[]}]}}
+            """#))))
+        #expect(!view.issue.open && view.issue.reason == "not_planned" && view.issue.commentCount == 2 && view.issue.pictures == 1)
+        #expect(view.issue.comments.map(\.body) == ["Same here."])
+        // The first words of a workspace started from it, as the window's.
+        #expect(
+            view.issue.firstWords
+                == "Issue #41: Crash on start\n\nIt crashes.\n\nhttps://github.com/dana/orbit/issues/41\n\nCloses #41")
+        // A workspace works on it by its branch or its name.
+        #expect(IssueOfWorkspace.number(name: "Fix", branch: "moon/issue-41-crash") == 41)
+        #expect(IssueOfWorkspace.number(name: "Issue #41: Crash", branch: "main") == 41)
+        #expect(IssueOfWorkspace.number(name: "Issue #x", branch: "issue-0-x") == nil)
+
+        let drafts = IssueDraft.list(.object(line(#"""
+            {"version":1,"drafts":[{"id":"0123456789abcdef0123456789abcdef","root":"/w","title":"Flaky test","body":"b","by":"Claude Code in Terminal 3"},
+              {"id":"../x","root":"/w","title":"t"},{"id":"abc","title":"no root"}]}
+            """#)))
+        #expect(drafts.map(\.title) == ["Flaky test"])
+    }
+}
+
+/// The words of 0.29 the phones say alike: one clock, the count of a
+/// branch's commits, who made a task.
+@Suite struct WordsOf029 {
+    @Test func aTimeOfDayIsWrittenAsMoonshipWritesItWhateverThePhonesForm() throws {
+        let utc = try #require(TimeZone(secondsFromGMT: 0)), istanbul = try #require(TimeZone(secondsFromGMT: 3 * 3600))
+        // 19 December 2026, 14:26:59 UTC.
+        let date = Date(timeIntervalSince1970: 1_797_690_419)
+        #expect(Clock.time(date, zone: utc) == "14:26")
+        #expect(Clock.time(date, zone: istanbul) == "17:26")
+        #expect(Clock.time(Date(timeIntervalSince1970: 1_797_638_700), zone: utc) == "00:05")
+    }
+
+    @Test func commitsOnTheBranchTheyAreCountedFromSayTheirCountAlone() throws {
+        func since(_ branch: String, _ base: String) throws -> String? {
+            try JSONDecoder().decode(
+                ShipStatus.self,
+                from: Data(#"{"version":1,"branch":"\#(branch)","base":"\#(base)","next":"none","files":0}"#.utf8)
+            ).since
+        }
+        #expect(try since("ms/search", "main") == "main")
+        #expect(try since("main", "origin/main") == "origin/main")
+        // main itself in a repository with no remote, and no base at all.
+        #expect(try since("main", "main") == nil)
+        #expect(try since("main", "") == nil)
+    }
+
+    /// The table the phone carries (App/tr.lproj/Engine.strings, word for
+    /// word Android's), read where it lies in the repository.
+    private var turkish: ChatWords {
+        get throws {
+            let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/tr.lproj/Engine.strings")
+            return ChatWords(try #require(NSDictionary(contentsOf: file) as? [String: String]))
+        }
+    }
+
+    /// Who made a task or drafted an issue, in the computer's three forms,
+    /// said in Turkish wherever a phone shows one, and nowhere else.
+    @Test func aMakerIsSaidWhereAMakerStands() throws {
+        let words = try turkish
+        #expect(words.maker("A program in Terminal 24") == "Terminal 24 içindeki bir program")
+        #expect(words.maker("a program in Terminal 24") == "Terminal 24 içindeki bir program")
+        #expect(words.maker("Claude Code in Terminal 3") == "Terminal 3 içindeki Claude Code")
+        #expect(words.maker("A program in a Terminal") == "Bir Terminal’deki bir program")
+        // A Core before 0.29 named the Terminal alone.
+        #expect(words.maker("Terminal 7", older: true) == "Terminal 7 içindeki bir program")
+        for other in ["Terminal 7", "Claude Code", "Codex in Terminal three", "It is on its way. Codex in Terminal 3", ""] {
+            #expect(words.maker(other) == nil, "\(other)")
+        }
+        // The bell's entry the computer titles, its maker said too.
+        #expect(words.local("Made by a program in Terminal 24") == "Oluşturan: Terminal 24 içindeki bir program")
+        #expect(words.local("Made by Codex in Terminal 3") == "Oluşturan: Terminal 3 içindeki Codex")
+        #expect(words.local("Made by a program in a Terminal") == "Oluşturan: Bir Terminal’deki bir program")
+        // A sentence that names an agent in a Terminal is no maker.
+        for sentence in ["Codex in Terminal 3 is working. It is sent once it can take it.", "Stopped by Claude Code in Terminal 3.", "Codex in Terminal 3"] {
+            #expect(words.sentences(sentence) == sentence)
+        }
+        #expect(words.local("It is being installed in Terminal 3.") == "Terminal 3 içinde kuruluyor.")
+        // In English there is no table: the maker as the computer wrote it.
+        #expect(ChatWords([:]).maker("Codex in Terminal 3") == nil)
+    }
+
+    @Test func aMakerIsSaidInTheComputersWholeWords() {
+        #expect(ScheduledTask.maker("Codex in Terminal 3") == "Codex in Terminal 3")
+        #expect(ScheduledTask.maker("A program in Terminal 3") == "A program in Terminal 3")
+        #expect(ScheduledTask.maker("A program in a Terminal") == "A program in a Terminal")
+        #expect(ScheduledTask.maker("Terminal 3") == "A program in Terminal 3")
+        #expect(ScheduledTask.maker("") == "A program")
     }
 }

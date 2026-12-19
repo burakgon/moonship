@@ -7,6 +7,78 @@ import Testing
 /// The marks of 0.27: the ring and its percentage beside an account, a
 /// limit's row with its bar, tick and time, how old a reading is.
 @MainActor @Suite struct PlanMarkRules {
+    /// What the table cannot say of a task's schedule is said from its parts
+    /// in the computer's own English, as Android says it; a plan's stop names
+    /// its limit and the plan's line, each said on its own.
+    @Test func aScheduleAndAPlansStopAreSaidFromTheirParts() throws {
+        // 1 December 2026, 12:00 on a computer at UTC.
+        let now = 1_796_126_400.0
+        // In English: no table, the words as the keys say them.
+        let plain = ChatWords([:])
+        func task(_ shape: ChatValue, _ words: String) throws -> ScheduledTask {
+            let value = ChatValue.object([
+                "version": .number(1),
+                "tasks": .array([
+                    .object([
+                        "id": .string("t1"), "name": .string("Nightly"), "whenWords": .string(words), "shape": shape,
+                        "place": .object(["kind": .string("new"), "folder": .string("/w")]),
+                    ])
+                ]),
+            ])
+            return try #require(ScheduledTasks(value)?.tasks.first)
+        }
+        func weekly(_ days: Int) -> ChatValue { .object(["kind": .string("weekly"), "days": .number(Double(days)), "at": .string("09:30")]) }
+        func once(_ date: String) -> ChatValue { .object(["kind": .string("once"), "date": .string(date), "at": .string("09:30")]) }
+        let lines: [(ChatValue, String, String)] = [
+            (weekly(0x22), "Mondays and Fridays at 09:30", "Mondays and Fridays at 09:30"),
+            (weekly(0x2a), "Mondays, Wednesdays and Fridays at 09:30", "Mondays, Wednesdays and Fridays at 09:30"),
+            // The table's own rows say these; as they came where it does not.
+            (weekly(0x02), "Mondays at 09:30", "Mondays at 09:30"),
+            (weekly(0x3e), "Weekdays at 09:30", "Weekdays at 09:30"),
+            (once("2026-12-03"), "Once, on Thursday at 09:30", "Once, on Thursday at 09:30"),
+            (once("2026-12-21"), "Once, on Monday 21 December at 09:30", "Once, on Monday 21 December at 09:30"),
+            (once("2027-01-04"), "Once, on 4 January 2027 at 09:30", "Once, on 4 January 2027 at 09:30"),
+            (.object(["kind": .string("cron")]), "As the cron line 0 9 * * 1 says", "As the cron line 0 9 * * 1 says"),
+        ]
+        for (shape, words, said) in lines {
+            #expect(TaskWords.when(try task(shape, words), now: now, zone: 0, words: plain, bundle: english) == said, "\(words)")
+        }
+        // A day the computer's clock is on already: its zone counts.
+        #expect(TaskWords.when(try task(once("2026-12-08"), "x"), now: now, zone: 13 * 3600, words: plain, bundle: english) == "x")
+        #expect(
+            TaskWords.when(try task(once("2026-12-09"), "x"), now: now, zone: 13 * 3600, words: plain, bundle: english)
+                == "Once, on Wednesday 9 December at 09:30")
+
+        func run(_ why: String) throws -> TaskRun {
+            let value = ChatValue.object([
+                "version": .number(1),
+                "runs": .array([.object(["run": .string("r1"), "end": .string("stopped"), "why": .string(why)])]),
+            ])
+            return try #require(TaskRun.history(value)?.first)
+        }
+        let reached = "Its agent reached its 5-hour limit, which is no failure: Goes on at 14:00."
+        #expect(TaskWords.why(try run(reached), words: plain, bundle: english) == reached)
+        for why in ["Its agent's plan stopped it, which is no failure.", "Its agent reached its , which is no failure: x.", "Stopped by you."] {
+            #expect(TaskWords.why(try run(why), words: plain, bundle: english) == why)
+        }
+
+        // In Turkish, with the engine's table the phone carries.
+        let table = try #require(
+            Bundle.main.path(forResource: "Engine", ofType: "strings", inDirectory: nil, forLocalization: "tr")
+                .flatMap { NSDictionary(contentsOfFile: $0) as? [String: String] })
+        let engine = ChatWords(table), tr = try turkish
+        func inTurkish(_ shape: ChatValue, _ english: String) throws -> String {
+            TaskWords.when(try task(shape, english), now: now, zone: 0, words: engine, bundle: tr)
+        }
+        #expect(try inTurkish(weekly(0x22), "Mondays and Fridays at 09:30") == "Pazartesi ve Cuma günleri 09:30")
+        #expect(try inTurkish(once("2026-12-21"), "Once, on Monday 21 December at 09:30") == "Bir kez: 21 Aralık Pazartesi 09:30")
+        #expect(try inTurkish(once("2027-01-04"), "Once, on 4 January 2027 at 09:30") == "Bir kez: 4 Ocak 2027 09:30")
+        #expect(try inTurkish(once("2026-12-03"), "Once, on Thursday at 09:30") == "Bir kez: Perşembe 09:30")
+        #expect(
+            TaskWords.why(try run("Its agent reached its 5-hour limit, which is no failure: Plan used up until 14:00."), words: engine, bundle: tr)
+                == "Ajanı sınırına ulaştı (5 saatlik sınır); bu bir başarısızlık değil: Plan doldu; 14:00 olunca yenilenir.")
+    }
+
     private let english = Bundle(for: PlanMarksMarker.self)
     private var turkish: Bundle {
         get throws { try #require(Bundle.main.path(forResource: "tr", ofType: "lproj").flatMap(Bundle.init(path:))) }

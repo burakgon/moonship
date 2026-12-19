@@ -160,7 +160,7 @@ struct ChangesView: View {
         .alert("Changes", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(verbatim: issue ?? "")
+            Text(verbatim: ChatWords.sentences(issue ?? ""))
         }
     }
 
@@ -252,6 +252,15 @@ struct ChangesView: View {
                 quiet(ship.why)
             }
         } else if let line = result ?? ship.flatMap({ ($0.step.isEmpty ? $0.reason : $0.why).nilIfEmpty }) {
+            if ship?.remoteless == true, ship?.paused == nil, result == nil {
+                // As the window's dim step: what would come, and why not now.
+                Button {} label: {
+                    Text("Commit").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(true).foregroundStyle(Ink.secondary).background(Ink.chip, in: .rect(cornerRadius: 12))
+                .buttonStyle(.plain).padding(.horizontal, 4).padding(.bottom, 4)
+                .accessibilityIdentifier("next-step-off")
+            }
             said(line)
             if let ship, !onwardSteps(ship).isEmpty, result == nil {
                 HStack(spacing: 14) {
@@ -277,7 +286,9 @@ struct ChangesView: View {
     }
 
     private func quiet(_ text: String) -> some View {
-        Text(verbatim: text).font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 10).padding(.top, 6)
+        // The computer's words: in the phone's language by the engine's table.
+        Text(verbatim: ChatWords.sentences(text)).font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 10)
+            .padding(.top, 6)
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .accessibilityIdentifier("changes-result")
     }
@@ -309,14 +320,19 @@ struct ChangesView: View {
     @ViewBuilder private var commitSection: some View {
         let commits = shown
         if !commits.isEmpty {
-            let base = Self.plain(ship?.base ?? "")
             let more = ship?.commits?.more == true
             header(
-                commits.count == 1 && !more
-                    ? String(localized: "1 commit since \(base)")
-                    : more
-                        ? String(localized: "More than \(commits.count) commits since \(base)")
-                        : String(localized: "\(commits.count) commits since \(base)"),
+                // On the branch they are counted from, or with none, the count alone.
+                ship?.since.map(Self.plain).map { base in
+                    commits.count == 1 && !more
+                        ? String(localized: "1 commit since \(base)")
+                        : more
+                            ? String(localized: "More than \(commits.count) commits since \(base)")
+                            : String(localized: "\(commits.count) commits since \(base)")
+                }
+                    ?? (commits.count == 1 && !more
+                        ? String(localized: "1 commit")
+                        : more ? String(localized: "More than \(commits.count) commits") : String(localized: "\(commits.count) commits")),
                 lines: ship?.commits.map { ($0.added, $0.removed) } ?? branchTotal)
             ForEach(commits) { commit in
                 NavigationLink {
@@ -378,7 +394,8 @@ struct ChangesView: View {
     private func steps(_ ship: ShipStatus) -> [ShipStatus.Next] {
         var steps = [ShipStatus.Next]()
         if ship.files > 0 { steps.append(.commit) }
-        if ship.ahead > 0 { steps.append(.push) }
+        // Nowhere to push: no step pushes.
+        if ship.ahead > 0 && !ship.remoteless { steps.append(.push) }
         if ship.pr == nil && ship.published && ship.ahead == 0 && !ship.repo.isEmpty { steps.append(.open) }
         if ship.pr != nil { steps.append(.view) }
         if item?.canDelete == true { steps.append(.delete) }

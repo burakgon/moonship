@@ -91,6 +91,119 @@ import Testing
         #expect(host.says(9, words: words) == "Running the migration")
     }
 
+    /// A plan's stop, as `sidebar/list.rs` tells it: no failure; under
+    /// Working while it goes on by itself, under Needs You where it waits
+    /// for the person; its words, by the computer's clock.
+    @Test func aConversationItsPlanStoppedWaitsForItAndNeedsThePersonOnlyWhereNothingGoesOnWithoutThem() {
+        let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        let now = UInt64(Date.now.timeIntervalSince1970)
+        var stopped = Facts(id: 2)
+        stopped.status = "error"
+        stopped.message = "Claude Code reached its usage limit"
+        stopped.app = "claude"
+        stopped.program = "claude"
+        host.facts[2] = stopped
+        // Told nothing of a plan: a failure, as a computer of before tells it.
+        #expect(host.state(of: 2) == .failed && host.says(2) == "Claude Code reached its usage limit")
+        var list = ListState()
+        let clock = { (at: UInt64) in PlanStopWords.when(at, now: now, phone: Date(timeIntervalSince1970: Double(now))) }
+        for (stop, state) in [
+            (PlanStop(case: .goesOn, until: now + 600, limit: "5-hour limit"), WorkspaceState.plan),
+            (PlanStop(case: .usedUp, until: now + 600, limit: "5-hour limit"), .plan),
+            (PlanStop(case: .usedUp, until: now - 60, limit: "5-hour limit"), .planNeedsYou),
+            (PlanStop(case: .usedUp, until: nil, limit: "5-hour limit"), .planNeedsYou),
+            (PlanStop(case: .passed, until: now - 60, limit: "5-hour limit"), .planNeedsYou),
+            (PlanStop(case: .willNotTerminal, until: now + 600, limit: "5-hour limit"), .planNeedsYou),
+        ] {
+            list.plans = [2: stop]
+            host.layout.list = list
+            #expect(host.state(of: 2) == state, "\(stop)")
+            #expect(host.says(2) == PlanStopWords.line(stop, now: now, clock: clock), "\(stop)")
+            #expect(ListShows.working.shows(state) == (state == .plan) && ListShows.needsYou.shows(state) == (state == .planNeedsYou))
+            #expect(state.spoken != WorkspaceState.failed.spoken)
+        }
+        list.plans = [2: PlanStop(case: .goesOn, until: now + 600, limit: "5-hour limit")]
+        host.layout.list = list
+        #expect(host.says(2) == "Goes on at \(clock(now + 600))")
+        // In the phone's language by the engine's table, as the bell's entry says it.
+        let words = ChatWords(["Goes on at %@": "%@ saatinde sürer"])
+        #expect(host.says(2, words: words) == "\(clock(now + 600)) saatinde sürer")
+        #expect(host.glyph(of: 2) == "clock" && host.subtitle(of: 2) == host.says(2))
+        // Once it works again its plan's stop is no more: the Core tells it
+        // only beside the error.
+        stopped.status = "working"
+        host.facts[2] = stopped
+        #expect(host.state(of: 2) == .working)
+    }
+
+    /// The phone's own alert: an error waits for the Sidebar answer that
+    /// tells the plans, so a plan's stop sent its status first is said in
+    /// the plan's words, never as an error; any other goes at once.
+    @Test func anAlertOfAnErrorWaitsForThePlansAndSaysAPlansStopInItsWords() async throws {
+        let now: UInt64 = 1_800_000_000
+        var plans = [TerminalID: PlanStop]()
+        var told = [String]()
+        let alerts = HeldAlerts(wait: .milliseconds(200))
+        alerts.tell = { facts in told.append(Fleet.alerted(facts, plan: plans[facts.id], now: now)) }
+        func agent(_ id: TerminalID, _ status: String) -> Facts {
+            var facts = Facts(id: id)
+            facts.status = status
+            facts.program = "claude"
+            return facts
+        }
+        // The status first, the plans after.
+        alerts.status(agent(3, "error"))
+        #expect(told.isEmpty && alerts.holds(3))
+        plans[3] = PlanStop(case: .goesOn, until: now + 3630, limit: "5-hour limit")
+        alerts.release()
+        let words = PlanStopWords.line(plans[3]!, now: now)
+        #expect(told == ["Claude Code reached its 5-hour limit. \(words)."])
+        #expect(!told[0].contains("error") && !alerts.holds(3))
+        // No Sidebar answer comes: after its wait, an error is an error.
+        told = []
+        alerts.status(agent(4, "error"))
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(told == [String(localized: "An agent reported an error.")])
+        // One that went on before its answer is alerted no more; any other
+        // status goes at once.
+        told = []
+        alerts.status(agent(5, "error"))
+        alerts.drop(5)
+        alerts.status(agent(6, "blocked"))
+        #expect(told == [String(localized: "An agent is waiting for you.")])
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(told.count == 1)
+    }
+
+    /// A note of taking back is made of sentences the table holds one by
+    /// one, as Android's `EngineWords.sentences` says them.
+    @Test func aNoteOfSeveralSentencesIsSaidSentenceBySentence() {
+        let words = ChatWords([
+            "Went back to before %@.": "%@ öncesine dönüldü.",
+            "Went back to before your message.": "Mesajınızın öncesine dönüldü.",
+            "The files were taken back too.": "Dosyalar da geri alındı.",
+            "A repository inside this folder at that checkpoint, %@, is no longer there: files made since were kept, as some may be its own.":
+                "O kontrol noktasında bu klasörün içinde olan bir depo, %@, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu.",
+            "%@ was not started. Its folder is not trusted.": "%@ başlatılmadı. Klasörüne güvenilmiyor.",
+            "%@ reached its 5-hour limit": "%@ 5 saatlik sınırına ulaştı",
+        ])
+        #expect(
+            words.sentences(
+                "Went back to before “Fix the parser.”. The files were taken back too. A repository inside this folder at that checkpoint, vendor/lib/, is no longer there: files made since were kept, as some may be its own."
+            )
+                == "“Fix the parser.” öncesine dönüldü. Dosyalar da geri alındı. O kontrol noktasında bu klasörün içinde olan bir depo, vendor/lib/, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu."
+        )
+        // One the table does not know stays as it came beside those it does.
+        #expect(
+            words.sentences("Went back to before your message. 2 files could not be taken back and stay as they were: a.rs, b.rs.")
+                == "Mesajınızın öncesine dönüldü. 2 files could not be taken back and stay as they were: a.rs, b.rs.")
+        // A key of more than one sentence is taken whole, and one sentence as the table says it.
+        #expect(words.sentences("Codex was not started. Its folder is not trusted.") == "Codex başlatılmadı. Klasörüne güvenilmiyor.")
+        #expect(words.sentences("Claude Code reached its 5-hour limit") == "Claude Code 5 saatlik sınırına ulaştı")
+        #expect(words.sentences("Measure the frames. Then stop.") == "Measure the frames. Then stop.")
+        #expect(ChatWords.sentences(of: "One. Two!  “Three” 4 four. e.g. five").map(String.init) == ["One.", " Two!", "  “Three” 4 four. e.g. five"])
+    }
+
     @Test func anAgentIsKnownByWhatItTellsOfItself() {
         func facts(_ app: String, _ program: String) -> Facts {
             var facts = Facts(id: 1)

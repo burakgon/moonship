@@ -4,7 +4,10 @@ import MoonshipBridge
 /// What goes on in a workspace or a Terminal, by how much it asks of the
 /// person. The same order as the desktop's.
 enum WorkspaceState: Int, Comparable {
-    case quiet, done, working, waiting, failed
+    /// `plan`: its conversation waits for its plan, which goes on by itself
+    /// or could; `planNeedsYou`: nothing goes on without the person (0.29).
+    /// Neither is a failure. In the window's order of what asks most.
+    case quiet, plan, done, working, planNeedsYou, waiting, failed
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 }
 
@@ -35,23 +38,40 @@ enum WorkspaceState: Int, Comparable {
     /// would be.
     var profiles: [TerminalID: String] = [:]
     var words = ChatWords.shared
+    /// The computer's clock now, where it told one: whether a plan's reset
+    /// passed is told by it.
+    var now: UInt64?
 
     private static let shells: Set<String> = [
         "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh",
     ]
 
-    static func state(_ facts: Facts?, unseen: Set<TerminalID>) -> WorkspaceState {
+    static func state(_ facts: Facts?, unseen: Set<TerminalID>, plan: PlanStop? = nil, now: UInt64? = nil)
+        -> WorkspaceState
+    {
         guard let facts, facts.exitStatus == nil, !facts.status.isEmpty || facts.questions > 0 else { return .quiet }
         switch facts.attentionStatus {
         case "working": return .working
         case "blocked": return .waiting
+        // A plan's stop is no failure: it waits for its plan.
+        case "error" where plan != nil:
+            return plan?.needsYou(now ?? UInt64(Date.now.timeIntervalSince1970)) == true ? .planNeedsYou : .plan
         case "error": return .failed
         case "done" where unseen.contains(facts.id): return .done
         default: return .quiet
         }
     }
 
-    func state(of id: TerminalID) -> WorkspaceState { Self.state(facts[id], unseen: layout.unseen) }
+    func state(of id: TerminalID) -> WorkspaceState {
+        Self.state(facts[id], unseen: layout.unseen, plan: plan(id), now: now)
+    }
+
+    /// What its computer told of a Terminal's conversation waiting for its
+    /// plan, while its Status is the error a reader of before shows.
+    func plan(_ id: TerminalID) -> PlanStop? {
+        guard let facts = facts[id], facts.exitStatus == nil, facts.attentionStatus == "error" else { return nil }
+        return layout.list?.plans[id]
+    }
 
     /// The home folder of the account as `~`, where it can be told.
     func abbreviate(_ path: String) -> String {
@@ -75,6 +95,10 @@ enum WorkspaceState: Int, Comparable {
             return shell && Self.shells.contains(facts.program) ? folder : facts.displayName
         }
         if facts.exitStatus != nil { return String(localized: "Ended") }
+        // Its plan's stop says the way it waits, whatever its agent said.
+        if let plan = plan(id) {
+            return PlanStopWords.line(plan, now: now ?? UInt64(Date.now.timeIntervalSince1970), words: words)
+        }
         let said =
             switch (facts.attentionKind, facts.questions) {
             case ("question", 1): String(localized: "There’s a question for you")
@@ -186,7 +210,15 @@ enum WorkspaceState: Int, Comparable {
                 roots.append((root(row), [row]))
             }
         }
-        let hues = Computer.hues(roots.map { ($0.root, $0.rows[0].project) })
+        var hues = Computer.hues(roots.map { ($0.root, $0.rows[0].project) })
+        // The colour and the mark a project chose (0.29) stand in for those
+        // its name gives.
+        var marks = [String: String]()
+        for (root, rows) in roots {
+            let items = rows.compactMap(\.workspace)
+            if let hue = items.lazy.compactMap(\.colour).first.flatMap(ProjectHue.index) { hues[root] = hue }
+            if let mark = items.lazy.compactMap(\.letters).first { marks[root] = mark }
+        }
         let order = Dictionary(layout.ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let pinned = { (row: Projects.Row) in
             row.terminals.filter(layout.pins.contains).compactMap { order[$0] }.min() ?? Int.max
@@ -206,7 +238,8 @@ enum WorkspaceState: Int, Comparable {
         for (_, rows) in roots {
             for (at, row) in rows.enumerated() {
                 // One folder stands for its project: any other is a row under it.
-                entries.append(entry(row, hue: hues[root(row)] ?? 0, own: at == 0 && Self.own(row), now: now))
+                entries.append(
+                    entry(row, hue: hues[root(row)] ?? 0, letters: marks[root(row)], own: at == 0 && Self.own(row), now: now))
             }
         }
         // Two names under one project that begin alike keep their ends.
@@ -230,7 +263,8 @@ enum WorkspaceState: Int, Comparable {
                 row: Projects.Row(workspace: nil, folder: source.root, terminals: []), start: start,
                 root: source.root, project: ReviewSource.visible(names[source.root] ?? source.project),
                 name: ReviewSource.visible(start.order.name), aside: ReviewSource.visible(source.project),
-                letters: Computer.letters(source.project), hue: hues[source.root] ?? 0, own: false, closed: false,
+                letters: marks[source.root] ?? Computer.letters(source.project), hue: hues[source.root] ?? 0, own: false,
+                closed: false,
                 pinned: false, agents: [], helpers: [], line: start.failure ?? String(localized: "Starting…"), ago: nil,
                 state: start.failure == nil ? .working : .failed, inferred: false, last: nil)
             let last = entries.lastIndex { $0.root == source.root }
@@ -250,7 +284,7 @@ enum WorkspaceState: Int, Comparable {
         zip(a, b).prefix { $0 == $1 }.count
     }
 
-    private func entry(_ row: Projects.Row, hue: Int, own: Bool, now: UInt64?) -> ListEntry {
+    private func entry(_ row: Projects.Row, hue: Int, letters: String?, own: Bool, now: UInt64?) -> ListEntry {
         let listed = Set(layout.ordered)
         let open = row.terminals.filter { listed.contains($0) || facts[$0] != nil }
         let tabs = open.filter { layout.parents[$0].map { !open.contains($0) } ?? true }
@@ -283,7 +317,7 @@ enum WorkspaceState: Int, Comparable {
         let line = speaks.map(says).flatMap { $0.isEmpty ? nil : $0 } ?? abbreviate(row.folder)
         return ListEntry(
             row: row, root: item?.root ?? row.folder, project: plain?.name ?? project, name: name, aside: aside,
-            letters: Computer.letters(row.project), hue: hue, own: own, closed: tabs.isEmpty,
+            letters: letters ?? Computer.letters(row.project), hue: hue, own: own, closed: tabs.isEmpty,
             pinned: row.terminals.contains(where: layout.pins.contains), agents: agents, helpers: helpers,
             line: ReviewSource.visible(line), ago: speaks.flatMap { followed($0) ? ago($0, now: now) : nil },
             state: speaks.map(state(of:)) ?? .quiet, inferred: speaks.flatMap { facts[$0]?.inferred } == true,
@@ -424,8 +458,8 @@ enum ListShows: String, CaseIterable, Identifiable {
     func shows(_ state: WorkspaceState) -> Bool {
         switch self {
         case .all, .archived: true
-        case .needsYou: state == .waiting || state == .failed
-        case .working: state == .working
+        case .needsYou: state == .waiting || state == .failed || state == .planNeedsYou
+        case .working: state == .working || state == .plan
         }
     }
 }

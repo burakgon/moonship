@@ -28,6 +28,22 @@ final class StartDraft {
     /// branch from its default one.
     var place: StartPlace?
     var problem: String?
+    /// The words typed before an issue's came in (0.29): given back once
+    /// this start is made or left.
+    var kept: String?
+
+    /// The field with words to start from, the earlier ones kept aside.
+    func put(_ words: String) {
+        if kept == nil { kept = self.words }
+        self.words = words
+    }
+
+    /// Back to the words typed before, where some were kept aside.
+    func giveBack() {
+        guard let kept else { return }
+        words = kept
+        self.kept = nil
+    }
 }
 
 /// One start, as it was asked for.
@@ -291,6 +307,7 @@ struct NewWorkspaceSheet: View {
     let workspace: ProjectWorkspace?
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @FocusState private var focused: Bool
     @State private var listing: WorkspaceProject?
     @State private var listed: Data?
@@ -393,6 +410,8 @@ struct NewWorkspaceSheet: View {
         .task(id: computer.resumes && focused) {
             if computer.resumes, focused, computer.conversations.rows == nil { computer.conversations.read(on: computer) }
         }
+        // Left without a start: the words typed before an issue's come back.
+        .onDisappear { draft.giveBack() }
         .alert(
             "Resume a conversation", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
         ) {
@@ -533,6 +552,7 @@ struct NewWorkspaceSheet: View {
             order.selection = draft.model
         }
         draft.words = ""
+        draft.giveBack()
         draft.problem = nil
         draft.model = nil
         // Where the computer notes its starts, the next one opens with what
@@ -553,11 +573,22 @@ struct NewWorkspaceSheet: View {
                 Section(fleet.workspaceComputers.count > 1 ? fleet.computerName(other) : "") {
                     ForEach(other.projects.groups) { group in
                         if let primary = group.primary {
-                            Button(other.projects.projectName(group)) {
+                            Button {
                                 draft.computer = other.id
                                 draft.source = primary
                                 draft.row = nil
                                 draft.place = nil
+                            } label: {
+                                // Each project with its tile, as the list shows it.
+                                let tile = other.projects.tile(root: primary.root)
+                                Label {
+                                    Text(verbatim: other.projects.projectName(group))
+                                } icon: {
+                                    Image(
+                                        uiImage: ProjectHue.picture(
+                                            letters: tile?.letters ?? Computer.letters(group.name), hue: tile?.hue ?? 0,
+                                            dark: scheme == .dark))
+                                }
                             }
                         }
                     }
@@ -568,16 +599,12 @@ struct NewWorkspaceSheet: View {
         } label: {
             Chip {
                 let name = source.map { computer.projects.projectName(for: $0) } ?? String(localized: "Project")
-                ProjectTile(letters: Computer.letters(name), hue: hue, edge: 20)
+                let tile = source.flatMap { computer.projects.tile(root: $0.root) }
+                ProjectTile(letters: tile?.letters ?? Computer.letters(name), hue: tile?.hue ?? 0, edge: 20)
                 Text(verbatim: fleet.workspaceComputers.count > 1 ? name + " · " + fleet.computerName(computer) : name)
             }
         }
         .accessibilityIdentifier("new-workspace-project")
-    }
-
-    private var hue: Int {
-        let roots = computer.projects.groups.map { (root: String(decoding: $0.id, as: UTF8.self), name: $0.name) }
-        return Computer.hues(roots)[source?.root ?? ""] ?? 0
     }
 
     /// Who does it: on a computer with profiles one chip that opens the
