@@ -351,10 +351,10 @@ fn a_draft_stays_with_its_chat_when_the_window_closes() {
     }
 }
 
-/// A phone that reaches the chat of `terminal` and asks `request` of it, if
-/// any, with the key "phone": the last draft the chat's program told it,
-/// and the answer.
-fn phone(host: &Client, terminal: &str, request: Option<&str>) -> (Option<String>, Option<String>) {
+/// A phone that reaches the chat of `terminal` and tells it a draft, if
+/// any, by a key of its own (the program answers a key it had again as it
+/// did): the last draft the chat's program told it, and the answer.
+fn phone(host: &Client, terminal: &str, draft: Option<(&str, &str)>) -> (Option<String>, Option<String>) {
     use std::io::{BufRead, Write};
     let mut relay = host.command(&["chat", "connect", terminal]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
     let out = std::io::BufReader::new(relay.stdout.take().unwrap());
@@ -362,17 +362,18 @@ fn phone(host: &Client, terminal: &str, request: Option<&str>) -> (Option<String
     std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
     let mut input = relay.stdin.take().unwrap();
     let _ = writeln!(input, r#"{{"hello":1,"app":"test","last":1}}"#);
-    if let Some(request) = request {
-        let _ = writeln!(input, "{request}");
+    if let Some((key, text)) = draft {
+        let _ = writeln!(input, r#"{{"key":"{key}","do":"draft","text":"{text}"}}"#);
     }
+    let re = draft.map(|(key, _)| format!(r#""re":"{key}""#));
     let (mut draft, mut answer) = (None, None);
     while let Ok(line) = lines.recv_timeout(std::time::Duration::from_secs(5)) {
         if line.contains(r#""draft":{"#) {
             draft = Some(line);
-        } else if line.contains(r#""re":"phone""#) {
+        } else if re.as_ref().is_some_and(|re| line.contains(re.as_str())) {
             answer = Some(line);
             break;
-        } else if line.starts_with(r#"{"ready":true"#) && request.is_none() {
+        } else if line.starts_with(r#"{"ready":true"#) && draft.is_none() {
             break;
         }
     }
@@ -397,11 +398,18 @@ fn phones_told(host: &Client, terminal: &str, words: &str) {
     }
 }
 
-/// The chat a Terminal shows, by its id.
+/// The chat a Terminal shows, by its id, once the Terminal says it holds
+/// one.
 fn chat_of(host: &Client, terminal: &str) -> String {
-    let layout = host.ok(&["layout"]);
-    let prefix = format!("chat {terminal} ");
-    layout.lines().find_map(|l| l.strip_prefix(prefix.as_str())).unwrap_or_else(|| panic!("no chat of {terminal} in {layout}")).trim().to_owned()
+    let (prefix, deadline) = (format!("chat {terminal} "), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    loop {
+        let layout = host.ok(&["layout"]);
+        if let Some(chat) = layout.lines().find_map(|l| l.strip_prefix(prefix.as_str())) {
+            return chat.trim().to_owned();
+        }
+        assert!(std::time::Instant::now() < deadline, "no chat of {terminal} in {layout}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// A step back to 0.28 and on to this version again. 0.28 keeps the words
@@ -464,11 +472,11 @@ fn a_draft_the_chat_would_not_keep_stays_in_the_field_over_a_phones_until_it_is_
     app.ask("commit kept here alone");
     see(&mut app, "This draft is kept on this computer only, not with your other windows and phones: ");
     std::fs::remove_dir(&kept).unwrap();
-    let (_, answer) = phone(&host, &id, Some(r#"{"key":"phone","do":"draft","text":"a phone's words"}"#));
+    let (_, answer) = phone(&host, &id, Some(("phone-1", "a phone's words")));
     assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
     phones_told(&host, &id, "kept here alone");
     assert_eq!(composer(&mut app), "kept here alone");
-    let (_, answer) = phone(&host, &id, Some(r#"{"key":"phone","do":"draft","text":"a phone's later words"}"#));
+    let (_, answer) = phone(&host, &id, Some(("phone-2", "a phone's later words")));
     assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while composer(&mut app) != "a phone's later words" {
