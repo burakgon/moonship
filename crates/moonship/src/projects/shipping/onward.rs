@@ -88,6 +88,11 @@ fn held_by(action: &str, p: &ship::Resume, folder: &str) -> Result<(), String> {
             return Err(format!("Git will not go on while these files have changes that are not staged: {}. Stage or stash them, then Continue.", named(&p.unstaged)));
         }
     }
+    // A file Git is told to take as unchanged is named first: a stash, the
+    // way out below, would write over it.
+    if action == "abort" && !p.hidden.is_empty() {
+        return Err(hidden(folder));
+    }
     if action == "abort" && !p.lost.is_empty() {
         // Each way out is one Git takes there: it keeps no stash while a
         // file is in conflict, and a merge, a cherry-pick or a revert
@@ -100,9 +105,6 @@ fn held_by(action: &str, p: &ship::Resume, folder: &str) -> Result<(), String> {
             "Git keeps no stash while a file is in conflict: settle each conflict here first, then stash them in Terminal (git stash push --include-untracked) and Abort. git stash pop brings them back after."
         };
         return Err(format!("Aborting the {} would throw away these files, which are not saved anywhere: {}. {then}", p.operation.word(), named(&p.lost)));
-    }
-    if action == "abort" && !p.hidden.is_empty() {
-        return Err(hidden(folder));
     }
     Ok(())
 }

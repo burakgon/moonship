@@ -1062,11 +1062,11 @@ pub(crate) fn abort(preview: Resume) -> Result<String> {
     }
     // A rebase is aborted by setting every file back by force: never over
     // what is the person's. The others set back only what is theirs.
-    if !preview.lost.is_empty() {
-        return Err(IN_THE_WAY);
-    }
     if !preview.hidden.is_empty() {
         return Err(super::HIDDEN);
+    }
+    if !preview.lost.is_empty() {
+        return Err(IN_THE_WAY);
     }
     let verb = preview.operation.word();
     update(onward(&root)?.args(["-c", "core.hooksPath=/dev/null", verb, "--abort"]), None, 60, BACK_FAILED)?;
