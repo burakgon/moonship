@@ -884,6 +884,19 @@ impl Driver for Follow {
 
     /// One Esc into the Terminal, as a person stops Claude Code there; never
     /// a second in the same turn.
+    /// A message not typed yet at all goes back: none of its words, nor a
+    /// Ctrl-S for what stood in the prompt, was written.
+    fn withdraw(&mut self, id: &str) -> bool {
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && out.step == Step::Waits) else { return false };
+        self.out.remove(at);
+        if at == 0
+            && let Some(next) = self.out.front_mut()
+        {
+            next.at = Instant::now();
+        }
+        true
+    }
+
     fn stop(&mut self, hard: bool) -> Result<(), String> {
         if hard {
             return Err("Claude Code in a Terminal is stopped with Esc only.".into());

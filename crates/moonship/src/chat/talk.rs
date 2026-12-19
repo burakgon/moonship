@@ -1323,7 +1323,7 @@ impl Talk {
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
                 "edit" => self.edit(who, request),
-                "drop" => self.drop_queued(request),
+                "drop" => self.drop_queued(request, driver),
                 "move" => self.move_queued(request),
                 "now" => self.send_now(request, driver),
                 "draft" => self.draft(who, request),
@@ -1738,8 +1738,15 @@ impl Talk {
         Ok(J::obj())
     }
 
-    fn drop_queued(&mut self, request: &J) -> Result<J, String> {
-        let item = self.waiting(request)?;
+    fn drop_queued(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        // One given to the agent already and waiting there, as for an agent
+        // stopped in its shell, goes back if nothing of it was written.
+        let given = self.memory(request.str("id").unwrap_or_default()).filter(|i| i.str("kind") == Some("user") && i.str("state") == Some("sending")).cloned();
+        let item = match given {
+            Some(item) if driver.withdraw(item.str("id").unwrap_or_default()) => item,
+            Some(_) => return Err("It is on its way to the agent already.".into()),
+            None => self.waiting(request)?,
+        };
         if let Some(key) = item.str("key") {
             self.sends.remove(key);
         }

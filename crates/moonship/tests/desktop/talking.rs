@@ -1282,6 +1282,65 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     see(&mut app, "Terminal answer to: and back");
 }
 
+/// Words for Claude Code stopped behind its shell wait there, and say why
+/// under their bubble with Don't Send and Show Terminal: Don't Send gives
+/// them back to the field, and nothing of them reaches the Terminal.
+#[test]
+fn words_for_claude_code_stopped_behind_its_shell_say_why_and_dont_send_gives_them_back_to_the_field() {
+    let host = Client::new();
+    install_in(&host, "claude", include_str!("../chat/claude.pl"));
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    let out = host.command(&["open", "--", "bash", "--noprofile", "--norc", "-i"]).env("PATH", path).env("PS1", "$ ").current_dir(&folder).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let say = |words: &str, shown: &str| {
+        host.ok(&["write", &id, &format!("{words}\r")]);
+        until(|| host.ok(&["read", &id]).contains(shown));
+    };
+    say("claude", "Stand-in Claude Code in a terminal");
+    say("begun in a terminal", "answered");
+    say("box", "boxed");
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "Terminal answer to: begun in a terminal");
+    // Ctrl-Z: the shell has the Terminal now.
+    host.ok(&["write", &id, "\u{1a}"]);
+    until(|| host.ok(&["read", &id]).contains("Stopped"));
+    app.ask("commit for the one stopped");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "\ntalk-held ");
+    if let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        app.ask("resize 1360 850");
+        app.ask("appearance dark");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        app.ask("theme dark");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        see(&mut app, "\ntalk-held ");
+        let path = std::path::Path::new(&folder).join("dark-chat-held");
+        app.ask(&format!("frame {}.png", path.display()));
+        std::fs::write(path.with_extension("txt"), app.scene()).unwrap();
+    }
+    let scene = app.scene();
+    let said = scene.lines().find(|l| l.starts_with("talk-said ") && l.ends_with("for the one stopped")).unwrap_or_else(|| panic!("{scene}")).split(' ').nth(1).unwrap().to_owned();
+    let why = scene.lines().find_map(|l| l.strip_prefix(&format!("talk-held {said} "))).map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" "));
+    assert_eq!(why.as_deref(), Some(format!("Claude Code in Terminal {id} is stopped or behind another program. It is typed once Claude Code is in front again.").as_str()), "{scene}");
+    assert!(scene.contains(&format!("\ntalk-held {said}/dont-send ")) && scene.contains(&format!("\ntalk-held {said}/terminal ")), "{scene}");
+    assert!(!host.ok(&["read", &id]).contains("for the one stopped"));
+    // Taken back: in the field, and out of the conversation.
+    app.click(&format!("talk-held {said}/dont-send"));
+    until(|| written(&app.scene()).as_deref() == Some("for the one stopped"));
+    until(|| !app.scene().contains(&format!("\ntalk-said {said} ")));
+    // Nothing of it was typed: not into the shell, nor into Claude Code
+    // once it is in front again.
+    assert!(!host.ok(&["read", &id]).contains("for the one stopped"));
+    host.ok(&["write", &id, "fg\r"]);
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let screen = host.ok(&["read", &id]);
+    assert!(!screen.contains("for the one stopped"), "{screen}");
+}
+
 #[test]
 fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
     let pair = Pair::new();

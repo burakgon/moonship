@@ -18,7 +18,8 @@ use std::rc::Rc;
 pub enum Body {
     /// What the person said; and a word under it when it may not have
     /// arrived; and the actions beside it, shown while the pointer is over.
-    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action> },
+    /// And why it waits where the agent is, where it does.
+    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action>, held: Option<Held> },
     /// The agent's words.
     Text { laid: Rc<Laid> },
     /// A finished turn folded, or a run of steps: its words, open or not.
@@ -57,6 +58,35 @@ pub enum Body {
     /// each picture, or the pictures of steps, where each is from the row's
     /// left and top.
     Files { chips: Vec<Chip> },
+}
+
+/// Why a message given to the agent waits there, as the chat tells it, laid
+/// out against its bubble's right; whether Show Terminal stands beside
+/// Don't Send under it.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub laid: Rc<Laid>,
+    pub terminal: bool,
+}
+
+impl Held {
+    fn of(why: &str, most: f64, terminal: bool) -> Held {
+        let mut lines = vec![];
+        let look = text::Look { style: Style::Message, line: 17., ink: Ink::Amber };
+        let height = text::paragraph(&text::plain(why), look, most, 0., 0., &mut lines);
+        let end = |line: &Line| line.runs.last().map_or(0., |r| r.x + r.width);
+        let widest = lines.iter().map(end).fold(0., f64::max);
+        for line in &mut lines {
+            line.x = widest - end(line);
+        }
+        Held { laid: Rc::new(Laid { lines, height, widest, ..Laid::default() }), terminal }
+    }
+
+    /// How much higher the bubble's row is for it: the words, and its
+    /// buttons' line under them.
+    pub fn high(&self) -> f64 {
+        self.laid.height + 32.
+    }
 }
 
 /// A file sent with a message, as a chip; or a picture, as itself.
@@ -361,6 +391,8 @@ pub enum Act {
     More(String),
     Note(String, String),
     SendAgain(String),
+    /// A message that waits where the agent is taken back into the field.
+    DontSend(String),
     /// A step's command into the clipboard.
     Copy(String),
     /// A step that goes on by itself stopped, and nothing else.
@@ -940,12 +972,15 @@ impl<'a> Builder<'a> {
                 let bubble = (laid.widest + 28.).min(width * 0.8);
                 let state = item.str("state");
                 let (unsure, failed) = (state == "unsure", state == "failed");
-                let extra = if unsure || failed { 24. } else { 0. };
+                // One the agent has and holds says why, where the chat says.
+                let why = item.j.str("why").filter(|why| state == "sending" && !why.trim().is_empty());
+                let held = why.map(|why| Held::of(why, most, self.c.state.flag("follows")));
+                let extra = if unsure || failed { 24. } else { held.as_ref().map_or(0., Held::high) };
                 // A long message of one's own folds, with Show All.
                 let long = laid.height > LONG_SAID;
                 let whole = self.opened.whole.contains(&item.id);
                 let high = if long && !whole { FOLDED_SAID } else { laid.height };
-                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said) }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said), held }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
                 self.laid_by(Lay::Said(most));
                 if long {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();

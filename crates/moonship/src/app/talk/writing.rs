@@ -466,6 +466,11 @@ impl Talk {
                 true
             }
             "drop" => {
+                // One that waited where the agent is and was taken back
+                // goes into the field.
+                if let (None, Some(back)) = (&error, request.get("back")) {
+                    self.take_back(back);
+                }
                 // The one taken back to change had gone to the agent first:
                 // it is not sent again from the field.
                 if let Some(error) = error {
@@ -783,6 +788,29 @@ impl Talk {
         self.composer.set(&words);
         self.composer.recall = Some((next, draft));
         true
+    }
+
+    /// A message that waits where the agent is, as for an agent stopped in
+    /// its shell, is taken back: once the chat's program says that nothing
+    /// of it was typed, its words go into the field.
+    pub(super) fn dont_send(&mut self, id: &str) {
+        let Some(item) = self.conv.get(id) else { return };
+        let back = J::obj().with("text", item.str("text")).with("files", J::Arr(item.j.arr("files").to_vec()));
+        self.ask(J::obj().with("do", "drop").with("id", id).with("back", back));
+    }
+
+    /// Words taken back, before what stands in the field: nothing of
+    /// either is lost.
+    fn take_back(&mut self, back: &J) {
+        let draft = self.composer.draft();
+        let text: Vec<&str> = [back.str("text").unwrap_or_default(), draft.str("text").unwrap_or_default()].into_iter().map(str::trim_end).filter(|t| !t.trim().is_empty()).collect();
+        let files: Vec<J> = back.arr("files").iter().chain(draft.arr("files")).cloned().collect();
+        let mut merged = J::obj().with("text", text.join("\n\n")).with("files", J::Arr(files));
+        if let Some(quotes) = draft.get("quotes") {
+            merged.set("quotes", quotes.clone());
+        }
+        self.composer.take(&merged);
+        self.composer.keep();
     }
 
     /// A waiting message goes back into the field to be changed: out of
