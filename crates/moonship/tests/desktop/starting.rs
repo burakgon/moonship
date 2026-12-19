@@ -227,7 +227,7 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let head = git(&host, &["rev-parse", "HEAD"]);
     new_card(&mut app);
     // The empty field says what to write, and that "@" names a file.
-    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code. @ names a file")), "{}", app.scene());
+    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code. @ names a file, # an issue")), "{}", app.scene());
     until(|| chip(&mut app, "place") == "New branch from main");
     maybe_save_frame(&mut app, &host.0, "new-workspace");
     app.ask("commit Make the retry test wait for the server instead of sleeping");

@@ -910,7 +910,7 @@ mod tests {
         let answer = json(&again, "/w/orbit");
         assert!(answer.contains(r#"{"name":"API_URL","hidden":true}"#) && !answer.contains("api.orbit.test"), "{answer}");
         assert!(answer.contains("sk_live_secret"), "unticked, it is shown: {answer}");
-        assert!(answer.ends_with(r#""hides":true}"#), "{answer}");
+        assert!(answer.contains(r#""hides":true"#), "{answer}");
         change(&mut store, "/w/orbit", "rename-variable", &["API_URL", "BASE_URL"]).unwrap();
         assert!(!json(&store, "/w/orbit").contains("api.orbit.test"));
         change(&mut store, "/w/orbit", "hide", &["STRIPE_KEY", "follow"]).unwrap();

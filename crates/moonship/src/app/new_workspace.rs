@@ -1419,7 +1419,10 @@ impl NewWorkspace {
             }
             Part::From => {
                 self.held = None;
-                let under = form.chips.iter().find(|(chip, _)| *chip == Part::From).map(|(_, r)| *r);
+                // It hangs under its select where six rows fit there, else
+                // it stands in the middle of the window.
+                let bottom = form.area.y + form.area.height;
+                let under = form.chips.iter().find(|(chip, _)| *chip == Part::From).map(|(_, r)| *r).filter(|r| r.y + r.height + r.height * 12 <= bottom);
                 self.open_from_under(under);
                 Outcome::Stay
             }
