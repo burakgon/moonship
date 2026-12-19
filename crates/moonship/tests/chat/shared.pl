@@ -4,7 +4,8 @@
 # 0.178 answered in the lab; in the Terminal its own keys, words and reports. What a message begins with says
 # what it does; lines that begin with a slash drive the stand-in itself. `app-server daemon start` starts the
 # server alone in the background, as a chat of its own does; files in HOME make it a Codex nobody signed in
-# to (codex-signed-out), one older than the daemon (codex-old), or one whose server does not come (codex-down).
+# to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
+# one whose server comes late (codex-slow).
 use strict;
 use warnings;
 use Cwd;
@@ -362,6 +363,8 @@ sub serve {
     if (-e "$ENV{HOME}/codex-old") { print STDERR "error: unrecognized subcommand 'daemon'\n\nUsage: codex app-server [OPTIONS]\n"; exit 2 }
     if (IO::Socket::UNIX->new(Peer => $socket)) { print $json->encode({ status => 'alreadyRunning', backend => 'pid', socketPath => $socket }), "\n"; exit 0 }
     if (-e "$ENV{HOME}/codex-down") { print STDERR "Error: the app server did not become ready\n"; exit 1 }
+    # One whose server takes its time to come (codex-slow).
+    Time::HiRes::sleep(3) if -e "$ENV{HOME}/codex-slow";
     print STDERR "WARNING: a stand-in\n";
     my $pid = fork // die "no fork: $!";
     if ($pid) {

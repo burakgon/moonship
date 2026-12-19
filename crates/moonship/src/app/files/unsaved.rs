@@ -103,6 +103,9 @@ fn held_elsewhere(file: &Path, holder: &Arc<()>) -> bool {
     HELD.lock().is_ok_and(|held| held.iter().any(|(f, h)| f == file && h.strong_count() > 0 && !h.ptr_eq(&Arc::downgrade(holder))))
 }
 
+/// Said once where what is typed cannot be written down.
+const UNKEPT: &str = "These edits can’t be kept in case Moonship quits. Save them to keep them.";
+
 /// The most often what is typed is written down.
 const EVERY: Duration = Duration::from_secs(1);
 /// How often the file in front is looked at on its computer.
@@ -207,10 +210,11 @@ fn decode(bytes: &[u8]) -> Read {
     }
 }
 
-/// Whether the file edits were typed in is gone from this computer; of
-/// another computer that is never told here.
+/// Whether the file edits were typed in is gone from this computer: its
+/// project's folder is there and it is not (`kept::gone`). Of another
+/// computer that is never told here.
 fn gone([computer, root, path]: &[String; 3]) -> bool {
-    computer == "local" && !root.is_empty() && matches!(fs::symlink_metadata(Path::new(root).join(path)), Err(e) if e.kind() == io::ErrorKind::NotFound)
+    computer == "local" && kept::gone(root, path)
 }
 
 /// Once, as a window opens: edits nobody came back to for ninety days go
@@ -230,7 +234,11 @@ pub fn tidy() {
             continue;
         }
         for entry in fs::read_dir(&path).into_iter().flatten().flatten() {
-            if !entry.metadata().is_ok_and(|meta| meta.is_file() && kept::old(&meta)) {
+            if kept::left_partial(&entry) {
+                let _ = fs::remove_file(entry.path());
+                continue;
+            }
+            if kept::partial(&entry.file_name()) || !entry.metadata().is_ok_and(|meta| meta.is_file() && kept::old(&meta)) {
                 continue;
             }
             if let Ok(Some(bytes)) = kept::read(&entry.path())
@@ -313,7 +321,13 @@ impl Files {
             }
             return;
         }
-        let (Some(file), Some(owner)) = (self.kept_file(&e.doc.path), self.owner()) else { return };
+        let (Some(file), Some(owner)) = (self.kept_file(&e.doc.path), self.owner()) else {
+            // Where edits are kept, this run could not be told apart.
+            if hash != 0 && kept::place(KIND).is_some() && !std::mem::replace(&mut self.unkept, true) {
+                self.notice = Some((UNKEPT, Instant::now()));
+            }
+            return;
+        };
         // What a gone view kept and this one could not take yet goes once
         // this one has kept, or no longer has, what was typed.
         let from = |unsaved: &mut Option<Kept>| unsaved.take().and_then(|k| k.from).filter(|from| *from != file);
@@ -329,6 +343,9 @@ impl Files {
                 let _ = fs::remove_file(from);
             }
             self.unsaved = Some(Kept { hash, at: Instant::now(), revision, created, from: None });
+        } else if !std::mem::replace(&mut self.unkept, true) {
+            // Said once; tried again as more is typed.
+            self.notice = Some((UNKEPT, Instant::now()));
         }
     }
 
@@ -355,6 +372,10 @@ impl Files {
         let mut found = Vec::new();
         let (mut elsewhere, mut newer) = (false, false);
         for entry in fs::read_dir(self.kept_place(&e.doc.path)?).ok()?.flatten() {
+            // One being written, or left half written: not what was kept.
+            if kept::partial(&entry.file_name()) {
+                continue;
+            }
             let file = entry.path();
             let edits = match kept::read(&file) {
                 Ok(Some(bytes)) => match decode(&bytes) {
@@ -416,6 +437,11 @@ impl Files {
             if let Some(from) = kept.from.as_ref().filter(|from| **from != file) {
                 let _ = fs::remove_file(from);
             }
+        }
+        // Not taken, as on a full disk: the gone view's file is this view's
+        // to take later, and another window does not bring it back again.
+        if !taken && let Some(from) = &kept.from {
+            hold(from, &self.holder, true);
         }
         self.unsaved = Some(Kept { from: if taken { None } else { kept.from.clone() }, ..kept });
     }
@@ -556,26 +582,98 @@ mod tests {
     #[test]
     fn edits_typed_over_a_file_since_replaced_by_a_rename_are_offered_after_a_restart() {
         use crate::{app::{connection::Connection, files::editor::Editor}, review::files::Document};
-        let folder = std::env::temp_dir().join(format!("ms-replaced-{}", std::process::id()));
-        crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        use std::process::{Command, Stdio};
+        const NAME: &str = "app::files::unsaved::tests::edits_typed_over_a_file_since_replaced_by_a_rename_are_offered_after_a_restart";
         let doc = |created| Document { path: "notes.md".into(), text: "saved\n".into(), revision: [1; 32], crlf: false, editable: true, created };
-        // Typed and not saved.
-        let mut before = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
-        let mut editor = Editor::new(doc(100), 1);
-        editor.field.value = "saved, and a paragraph typed since\n".into();
-        before.editor = Some(editor);
-        before.keep_edits(None, true);
-        // The App ends, and a tool that saves by renaming puts another file
-        // of the same words in its place.
-        drop(before);
+        // The run of the App before: another process, which keeps what was
+        // typed and not saved, and goes on until it is told to end.
+        if let Some(folder) = std::env::var_os("MS_KEPT_RUN_BEFORE") {
+            crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(PathBuf::from(folder)));
+            let mut before = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
+            let mut editor = Editor::new(doc(100), 1);
+            editor.field.value = "saved, and a paragraph typed since\n".into();
+            before.editor = Some(editor);
+            before.keep_edits(None, true);
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("ms-restart-{}", std::process::id()));
+        crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        let mut before = Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--test-threads=1"])
+            .env("MS_KEPT_RUN_BEFORE", &folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let kept = || fs::read_dir(folder.join(KIND)).into_iter().flatten().flatten().filter(|e| e.file_name() != RUNS).flat_map(|e| fs::read_dir(e.path()).into_iter().flatten().flatten()).count();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while kept() == 0 {
+            assert!(Instant::now() < deadline, "the run before kept nothing");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // While it goes, its edits are its own: not brought back here.
         let mut after = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
         let mut next = Editor::new(doc(200), 1);
+        assert!(after.bring_back_edits(&mut next).is_none());
+        assert_eq!(after.kept_words, Some("This file has unsaved edits open in another window."));
+        assert_eq!(next.field.value, "saved\n");
+        // It ends, as a quit or a crash ends it, and its lock with it; a tool
+        // that saves by renaming put another file of the same words in place.
+        drop(before.stdin.take());
+        assert!(before.wait().unwrap().success());
         let back = after.bring_back_edits(&mut next);
-        let _ = std::fs::remove_dir_all(&folder);
+        let _ = fs::remove_dir_all(&folder);
         let (_, disk) = back.expect("the edits are offered");
         assert_eq!(next.field.value, "saved, and a paragraph typed since\n");
         // With the bar that says the file is another now.
         assert!(disk.is_some());
+    }
+
+    #[test]
+    fn what_was_written_on_a_project_whose_folder_is_not_there_is_never_tidied() {
+        use crate::{app::{connection::Connection, files::{editor::Editor, notes::Writing}, multiline}, review::files::Document};
+        let folder = std::env::temp_dir().join(format!("ms-away-{}", std::process::id()));
+        crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        // A project on a disk that is away now, as one unplugged is.
+        let root = folder.join("Volumes/Away/orbit");
+        let mut file = Files::empty(1, root.to_string_lossy().into_owned(), Connection::new(None, false));
+        let mut editor = Editor::new(Document { path: "notes.md".into(), text: "saved\n".into(), revision: [3; 32], crlf: false, editable: true, created: 0 }, 1);
+        editor.field.value = "saved, and typed since\n".into();
+        file.editor = Some(editor);
+        file.keep_edits(None, true);
+        file.writing = Some(Writing { start: 0, end: 0, body: multiline::Editor::new("Why?".into()), index: None, problem: None });
+        file.save_note();
+        // Nobody came back to either for a hundred days.
+        let kept = || {
+            let mut all = Vec::new();
+            for kind in [KIND, "file-notes"] {
+                for entry in fs::read_dir(folder.join(kind)).into_iter().flatten().flatten().filter(|e| e.file_name() != RUNS) {
+                    match fs::read_dir(entry.path()) {
+                        Ok(inside) => all.extend(inside.flatten().map(|e| e.path())),
+                        Err(_) => all.push(entry.path()),
+                    }
+                }
+            }
+            all
+        };
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(100 * 24 * 60 * 60);
+        let age = |all: &[PathBuf]| all.iter().for_each(|path| File::options().write(true).open(path).unwrap().set_modified(long_ago).unwrap());
+        let written = kept();
+        assert_eq!(written.len(), 2, "{written:?}");
+        age(&written);
+        super::super::tidy_kept();
+        assert_eq!(kept(), written);
+        // Once its disk is back without the file, they go.
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("other.md"), "").unwrap();
+        age(&written);
+        super::super::tidy_kept();
+        let left = kept();
+        let _ = fs::remove_dir_all(&folder);
+        assert_eq!(left, Vec::<PathBuf>::new());
     }
 
     #[test]
