@@ -402,10 +402,10 @@ fn serving(host: &Host) -> String {
     // (`super::GATES`); one before 0.30 knows no such word and ignores it.
     let gates = format!("{}={}", super::GATES_VAR, super::GATES);
     if let Some(bin) = &host.binary {
-        return format!("exec /bin/sh -c '{bin} --version >&2; {gates} exec {bin} bridge serve'");
+        return format!("exec /bin/sh -c '{bin} --version >&2; exec env {gates} {bin} bridge serve'");
     }
     format!(
-        r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then "$p" --version >&2; {gates} exec "$p" bridge serve; fi; done; if command -v moonship > /dev/null; then {gates} exec moonship bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#
+        r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then "$p" --version >&2; exec env {gates} "$p" bridge serve; fi; done; if command -v moonship > /dev/null; then exec env {gates} moonship bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#
     )
 }
 

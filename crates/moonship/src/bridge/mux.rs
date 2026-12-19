@@ -297,6 +297,23 @@ fn told_gates() -> Option<&'static str> {
     TOLD.get_or_init(|| std::env::var(super::GATES_VAR).ok()).as_deref()
 }
 
+/// Who started this far end, as this computer's Core tells it: asked once,
+/// on the first of a person's requests. sshd and Direct are a person's; a
+/// Terminal's program is not, whatever it sets.
+fn started_by() -> crate::who::Who {
+    static WHO: std::sync::Mutex<Option<crate::who::Who>> = std::sync::Mutex::new(None);
+    let mut kept = WHO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(who) = *kept {
+        return who;
+    }
+    let who = crate::who::told(Some(std::process::id()));
+    // One the Core did not answer is asked again next time.
+    if who.lasting() {
+        *kept = Some(who);
+    }
+    who
+}
+
 /// The most of a held request about talking: a recording, and its words.
 const HELD_VOICE: usize = crate::hearing::MOST + (64 << 10);
 
@@ -1054,7 +1071,8 @@ impl Link<'_> {
                                 // A person's request from a sender that does not
                                 // judge it: refused, whatever it is.
                                 if let Some(&tag) = frame.first()
-                                    && let Err(reason) = super::served(tag, told_gates())
+                                    && super::PERSONS.iter().any(|(of, _)| *of == tag)
+                                    && let Err(reason) = super::served(tag, told_gates(), started_by())
                                 {
                                     self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
                                     self.remove(id, false);
