@@ -455,7 +455,8 @@ impl Pi {
                         self.first = None;
                         self.events.push(Event::NotSent(item));
                     }
-                    self.note("bad", &file::failed(&error));
+                    let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
+                    self.note("bad", &file::failed(&error, provider.as_deref()));
                     if file::signed_out(&error) {
                         self.events.push(Event::State(J::obj().with("signin", true)));
                     }
@@ -624,7 +625,7 @@ impl Pi {
                     "error" => {
                         let said = message.str("errorMessage").unwrap_or("The turn failed.");
                         let signin = file::signed_out(said);
-                        self.note("bad", &file::failed(said));
+                        self.note("bad", &file::failed(said, message.str("provider")));
                         if signin {
                             self.events.push(Event::State(J::obj().with("signin", true)));
                         }
@@ -729,11 +730,13 @@ impl Pi {
                     (Some(n), Some(of)) => format!(" ({n} of {of})"),
                     _ => String::new(),
                 };
-                self.note("plain", &format!("It tries again{tries}: {said}"));
+                let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
+                self.note("plain", &format!("It tries again{tries}: {}", file::sentence(said, provider.as_deref())));
             }
             "auto_retry_end" if !record.flag("success") => {
                 let said = record.str("finalError").unwrap_or("It gave up trying again.");
-                self.note("bad", &file::failed(said));
+                let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
+                self.note("bad", &file::failed(said, provider.as_deref()));
             }
             "extension_error" => {
                 let error = record.str("error").unwrap_or_default();
