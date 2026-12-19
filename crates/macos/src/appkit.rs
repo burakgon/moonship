@@ -2869,25 +2869,31 @@ const PLAIN_TEXT: &str = "public.utf8-plain-text";
 /// A CGEvent-backed NSEvent for menu matching when the host keyboard layout
 /// maps `key.code` to `unmodified` (or `key.base`), so `NSMenu` enforces Shift
 /// as on a real keyboard while tests simulating another layout keep the
-/// synthetic event.
+/// synthetic event. Where the host types the character on another key (an
+/// AZERTY "ç" on a Turkish Q Mac), the menus are handed that key with the same
+/// modifiers, as this Mac's keyboard sends the character: on the synthetic
+/// event AppKit would ignore Shift, and ⌘ç would be taken for ⇧⌘. there.
 ///
 /// # Safety
 /// `class` is `NSEvent`; called within an autorelease pool.
 unsafe fn cg_menu_event(class: Id, key: &Key, unmodified: &str) -> Option<Id> {
     let os = os().ok()?;
-    // SAFETY: a keyboard CGEvent this side owns, wrapped in an autoreleased
-    // NSEvent within the caller's pool.
-    unsafe {
-        let cg = Cf::take((os.cg.CGEventCreateKeyboardEvent)(std::ptr::null(), key.code, true))?;
+    // SAFETY: keyboard CGEvents this side owns, wrapped in autoreleased
+    // NSEvents within the caller's pool.
+    let typed_by = |code: u16| unsafe {
+        let cg = Cf::take((os.cg.CGEventCreateKeyboardEvent)(std::ptr::null(), code, true))?;
         (os.cg.CGEventSetFlags)(cg.as_ptr(), key.modifiers as u64);
         let event = event_with_cg_event(class, cg.as_ptr());
-        if event.is_null() {
+        // A modifier key's code makes a flagsChanged event, which has no
+        // characters to ask for (AppKit raises).
+        if event.is_null() || event_type(event) != KEY_DOWN {
             return None;
         }
         let unmod = cf::text(characters_ignoring_modifiers(event));
         let base = cf::text(characters_by_applying_modifiers(event, 0));
         (unmod == unmodified || base == key.base).then_some(event)
-    }
+    };
+    typed_by(key.code).or_else(|| (0..0x80).filter(|&code| code != key.code).find_map(typed_by))
 }
 
 /// Formats a menu item's key equivalent without raw control or function

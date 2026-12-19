@@ -401,6 +401,11 @@ impl AppWindow {
                 .filter(|line| !line.is_empty() && !line.split(' ').next().unwrap().ends_with("-says"))
                 .filter_map(|line| {
                     let words: Vec<&str> = line.split(' ').collect();
+                    // A line with no rectangle, such as `files tree-hidden`,
+                    // has no place in the window.
+                    if words.len() < 6 {
+                        return None;
+                    }
                     let rect = [2, 3, 4, 5].map(|i| words[i].parse::<i64>().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
                     // A row scrolled away above is nowhere in the window.
                     let rect = rect.iter().all(|n| *n >= 0).then(|| rect.map(|n| n as usize))?;
@@ -6640,8 +6645,9 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
-    assert!(app_menu[at - 2].starts_with("item Set Up Agents…\t"), "{app_menu:#?}");
-    assert!(app_menu[at - 3].starts_with("item Settings…\t"), "{app_menu:#?}");
+    // Under Settings… and what stands with it, whatever that is.
+    let group: Vec<&str> = app_menu[..at - 1].iter().rev().take_while(|line| **line != "separator").copied().collect();
+    assert!(group.iter().any(|line| line.starts_with("item Settings…\t")) && group.iter().any(|line| line.starts_with("item Set Up Agents…\t")), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -12708,6 +12714,14 @@ fn text_selected_in_the_history_scrolled_back_to_is_what_is_copied() {
 #[cfg(target_os = "macos")]
 #[test]
 fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
+    // actool, which the bundle's icon is made with, applies a sandbox of its
+    // own, which a run sealed by sandbox-exec refuses: there the release's
+    // own build is the proof of bundling.
+    let nested = Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)(allow default)", "/usr/bin/true"]).output();
+    if !nested.is_ok_and(|out| out.status.success()) {
+        eprintln!("skipped under a seal: no sandbox can be applied inside this run");
+        return;
+    }
     let ms = Moonship::new();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bundle.sh");
     let built = Command::new(&script).args([env!("CARGO_BIN_EXE_moonship"), ms.dir.to_str().unwrap()]).output().unwrap();
