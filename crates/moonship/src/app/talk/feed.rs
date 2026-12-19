@@ -49,6 +49,10 @@ pub enum Body {
     Foot { actions: Vec<Action> },
     /// An item of a kind this window does not know, by its title.
     Other { title: String },
+    /// A break in the conversation, as Orca's NativeChatCompactionRow draws
+    /// one: its words between two short rules, and the sizes it went
+    /// between; turning while it is under way.
+    Divider { label: String, sizes: String, running: bool },
     /// What was sent with a message, a chip for each file and a tile for
     /// each picture, or the pictures of steps, where each is from the row's
     /// left and top.
@@ -262,6 +266,45 @@ fn worked(item: &Item) -> bool {
 /// command ended with another code than 0.
 fn went_wrong(item: &Item) -> bool {
     item.kind == "step" && (matches!(item.str("state"), "failed" | "stopped" | "refused") || item.j.num("exit").is_some_and(|e| e != 0.))
+}
+
+/// The pictures written into an answer as `![words](path)`, which this
+/// computer has: whole paths, or paths in the chat's folder, of a kind that
+/// can be shown.
+fn shown_pictures(text: &str, folder: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("![") {
+        rest = &rest[at + 2..];
+        let Some(close) = rest.find("](") else { break };
+        let after = &rest[close + 2..];
+        let Some(end) = after.find(')') else { break };
+        let target = after[..end].split_whitespace().next().unwrap_or_default().trim_matches(['<', '>']);
+        rest = &after[end..];
+        let path = target.strip_prefix("file://").unwrap_or(target);
+        let kind = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+        if !matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") || path.contains("://") || path.split('/').any(|p| p == "..") {
+            continue;
+        }
+        let whole = if path.starts_with('/') { path.to_owned() } else if !folder.is_empty() { format!("{}/{}", folder.trim_end_matches('/'), path.trim_start_matches("./")) } else { continue };
+        if !found.contains(&whole) {
+            found.push(whole);
+        }
+    }
+    found
+}
+
+/// How tall a break in the conversation is, in points.
+pub const DIVIDER: f64 = 36.;
+
+/// "152K", "9.8K", "1.2M": a count of tokens, short.
+pub fn tokens(n: f64) -> String {
+    match n {
+        n if n >= 999_500. => format!("{}M", (n / 100_000.).round() / 10.),
+        n if n >= 9_950. => format!("{}K", (n / 1000.).round()),
+        n if n >= 1000. => format!("{}K", (n / 100.).round() / 10.),
+        n => format!("{}", n.round()),
+    }
 }
 
 /// How many steps, in words.
@@ -495,6 +538,7 @@ enum Kind {
     Note,
     Files,
     Pictures,
+    Divider,
 }
 
 pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, now: f64) -> Built {
@@ -536,6 +580,14 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
         // Items of a turn whose own item is not held: as they come.
         b.item(item, 0);
     }
+    // While the agent compacts the conversation, it says so at the end.
+    if c.phase() == "compacting" {
+        b.y += b.space(Kind::Divider);
+        let row = Row { id: "compacting".into(), part: 0, y: b.y, height: DIVIDER, x: 0., width, body: Body::Divider { label: "Compacting the conversation".into(), sizes: String::new(), running: true }, act: None, lay: None };
+        b.rows.push(row);
+        b.y += DIVIDER;
+        b.last = Some(Kind::Divider);
+    }
     let used = std::mem::take(&mut b.used);
     let (rows, height) = (b.rows, b.y);
     cache.keep(&used);
@@ -547,6 +599,7 @@ impl<'a> Builder<'a> {
         use Kind::*;
         let Some(last) = self.last else { return 0. };
         match (last, kind) {
+            (_, Divider) | (Divider, _) => 10.,
             (Files, Bubble) => 6.,
             (Foot, Bubble | Files) => 8.,
             (_, Bubble | Files) => 22.,
@@ -642,7 +695,7 @@ impl<'a> Builder<'a> {
                         "user" => true,
                         "ask" => decided(item),
                         "text" => Some(k) == last,
-                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last,
+                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || item.str("of") == "compact",
                         "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
                     };
@@ -653,7 +706,9 @@ impl<'a> Builder<'a> {
                 // What the turn left running in the background is in sight
                 // until it ends, and what went wrong after its last words.
                 let after = |k: usize, i: &Item| wrong && went_wrong(i) && !doing(i) && Some(k) > last;
-                for (_, item) in inside.iter().enumerate().filter(|(k, i)| i.kind == "step" && i.inside.is_none() && (doing(i) && !messages || after(*k, i))) {
+                let steps = &self.opened.steps;
+                let left: Vec<&'a Item> = inside.iter().enumerate().filter(|(k, i)| i.kind == "step" && i.inside.is_none() && (doing(i) && (!messages || steps.contains(&i.id)) || after(*k, i))).map(|(_, i)| *i).collect();
+                for item in left {
                     self.item(item, 0);
                 }
             }
@@ -698,9 +753,12 @@ impl<'a> Builder<'a> {
         };
         match self.opened.shows {
             Steps::Everything => {}
-            // Only what was said: no step, no thought, no plan.
+            // Only what was said: no step, no thought, no plan; but a step
+            // the person opened, from the strip of what goes on by itself.
             Steps::Messages => {
-                for item in inside.iter().copied().filter(|i| i.inside.is_none() && !is_step(i) && i.kind != "plan") {
+                let steps = &self.opened.steps;
+                let shown: Vec<&'a Item> = inside.iter().copied().filter(|i| i.inside.is_none() && (!is_step(i) && i.kind != "plan" || i.kind == "step" && steps.contains(&i.id))).collect();
+                for item in shown {
                     self.item(item, 0);
                 }
                 return;
@@ -912,6 +970,26 @@ impl<'a> Builder<'a> {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
                     self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole }, Some(Act::Whole(item.id.clone())));
                 }
+                // The pictures an answer shows, of this computer: as tiles.
+                if self.cache.thumbs && !item.open() {
+                    let folder = self.c.hello.str("folder").unwrap_or_default();
+                    let shown = shown_pictures(item.str("text"), folder);
+                    if !shown.is_empty() {
+                        let mut chips = Vec::new();
+                        let mut x = 0.;
+                        for path in shown.into_iter().take(4) {
+                            let w = THUMB.0.min(room - x);
+                            if w < 60. {
+                                break;
+                            }
+                            let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                            chips.push(Chip { name, picture: true, path, x, y: 0., width: w, height: THUMB.1, thumb: true, ..Chip::default() });
+                            x += w + CHIP_GAP;
+                        }
+                        self.y += 4.;
+                        self.push(item, 9, Kind::Pictures, THUMB.1, indent, (x - CHIP_GAP).max(0.), Body::Files { chips }, None);
+                    }
+                }
             }
             "thought" => {
                 let open = item.open() || self.opened.thoughts.contains(&item.id);
@@ -1007,6 +1085,15 @@ impl<'a> Builder<'a> {
                     let body = Body::Plan { text: step.str("text").unwrap_or_default().to_owned(), state: step.str("state").unwrap_or_default().to_owned() };
                     self.push(item, n.min(250) as u8, Kind::Step, 26., indent, width - indent, body, None);
                 }
+            }
+            // A compaction (0.29): a break, with the sizes it went between.
+            "note" if item.str("of") == "compact" && depth == 0 => {
+                let n = |k: &str| item.j.num(k).filter(|n| n.is_finite() && *n > 0.);
+                let sizes = match (n("from"), n("to")) {
+                    (Some(from), Some(to)) => format!("{} → {} tokens", tokens(from), tokens(to)),
+                    _ => String::new(),
+                };
+                self.push(item, 0, Kind::Divider, DIVIDER, 0., width, Body::Divider { label: "Conversation compacted".into(), sizes, running: false }, None);
             }
             "note" => {
                 let room = width - indent - 24.;
@@ -1355,6 +1442,8 @@ pub fn words(row: &Row) -> String {
         }
         Body::Box { lines, .. } => lines.iter().map(|l| if l.number.is_empty() { l.text.clone() } else { format!("{} {}", l.number, l.text) }).collect::<Vec<_>>().join("\n"),
         Body::Plan { text, .. } | Body::Other { title: text } => text.clone(),
+        Body::Divider { label, sizes, .. } if !sizes.is_empty() => format!("{label} · {sizes}"),
+        Body::Divider { label, .. } => label.clone(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
@@ -1658,5 +1747,15 @@ mod tests {
         assert_eq!(took(72_000.), "1 m 12 s");
         assert_eq!(took(48_000.), "48 s");
         assert_eq!(took(3_720_000.), "1 h 2 m");
+    }
+
+    #[test]
+    fn a_compaction_is_a_break_with_its_sizes_and_pictures_of_an_answer_are_its_folders() {
+        let c = conversation(&[r#"{"n":1,"set":[{"id":"n","kind":"note","at":1,"tone":"plain","text":"Context compacted.","of":"compact","from":152000,"to":9800}]}"#]);
+        let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
+        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Conversation compacted · 152K → 9.8K tokens"]);
+        let text = "![shot](shots/a.png) ![b](/w/b.JPG) ![c](../c.png) ![d](https://x/d.png) ![e](notes.txt) ![a again](./shots/a.png)";
+        assert_eq!(shown_pictures(text, "/w/orbit/"), ["/w/orbit/shots/a.png", "/w/b.JPG"]);
+        assert!(shown_pictures(text.split(' ').next().unwrap(), "").is_empty());
     }
 }

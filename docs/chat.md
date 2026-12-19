@@ -269,6 +269,9 @@ has no `turn`; a message sent into a running turn has it.
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
             clients that know only that.
+            `"of":"compact"` (0.29): the conversation was compacted here, `from` and `to` the tokens it held
+            before and after where the agent tells them (Claude Code). While it compacts, the state's `phase`
+            is `compacting`.
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer

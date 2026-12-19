@@ -986,7 +986,11 @@ impl Talk {
             let near = Near {
                 lit,
                 act: if let Some(Hit::Act(act)) = &hover { Some(act) } else { None },
-                code: if let Some(Hit::Copy(text)) = &hover { Some(text) } else { None },
+                code: match &hover {
+                    Some(Hit::Copy(text)) => Some(text),
+                    Some(Hit::Read(super::reading::Spot::Table(copies))) => Some(&copies[0]),
+                    _ => None,
+                },
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
                 copied,
             };
@@ -1084,6 +1088,7 @@ impl Talk {
                 Body::Summary { .. } => "changes",
                 Body::Foot { .. } => "foot",
                 Body::Other { .. } => "other",
+                Body::Divider { .. } => "divider",
                 Body::Files { .. } => "files",
             };
             let words = feed::words(row).replace('\n', "⏎");
@@ -1103,6 +1108,18 @@ impl Talk {
                     let (id, n) = chip.of.as_ref().unwrap();
                     let name = if chip.more > 0 { format!("+{}", chip.more) } else { chip.name.clone() };
                     let _ = writeln!(out, "talk-picture {id}/{n} {} {} {} {} {name}", x + px(chip.x), y + px(chip.y), px(chip.width), px(chip.height));
+                }
+                // A picture an answer shows, by its path.
+                for chip in chips.iter().filter(|chip| chip.of.is_none() && chip.picture && !chip.path.is_empty()) {
+                    let _ = writeln!(out, "talk-picture-file {} {} {} {} {} {}", row.id, x + px(chip.x), y + px(chip.y), px(chip.width), px(chip.height), chip.path);
+                }
+            }
+            if let Some(laid) = laid_of(row) {
+                let px = |v: f64| (v * scale).round() as i32;
+                for deco in &laid.decos {
+                    if let text::Deco::Table { x: dx, y: dy, width, height, .. } = deco {
+                        let _ = writeln!(out, "talk-table-copy {} {} {} {} {}", row.id, x + px(text_left(row) + dx), y + px(text_top(row) + dy), px(*width), px(*height));
+                    }
                 }
             }
         }
@@ -1350,6 +1367,15 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
                 && ty <= dy + height
             {
                 return Some(Hit::Copy(text.clone()));
+            }
+            // A table's Copy offers it as Markdown, CSV or for a spreadsheet.
+            if let text::Deco::Table { x: dx, y: dy, width, height, copies } = deco
+                && tx >= *dx
+                && tx <= dx + width
+                && ty >= *dy
+                && ty <= dy + height
+            {
+                return Some(Hit::Read(super::reading::Spot::Table(copies.clone())));
             }
             // The file a code block is of opens.
             if let text::Deco::Named { x: dx, y: dy, width, height, path } = deco
@@ -1714,6 +1740,26 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Other { title } => {
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
+        }
+        // Centred: the ring (turning while under way), the words and the
+        // sizes, and a short rule on each side that fades toward them.
+        Body::Divider { label, sizes, running } => {
+            let words = if sizes.is_empty() { label.clone() } else { format!("{label} · {sizes}") };
+            let wide = (px(Style::Note.wide(&words)) + px(22.)).min(w - px(80.)).max(0);
+            let left = x + (w - wide) / 2;
+            let mid = y + h / 2;
+            let ink = c.tertiary;
+            let icon = Rect { x: left, y: mid - px(8.), width: px(16.), height: px(16.) };
+            p.sized(icon, if *running { Icon::Spinner(spin) } else { Icon::Room(crate::app::icons::TURN / 5) }, 13., if *running { t.accent() } else { ink });
+            p.text(Rect { x: left + px(22.), y, width: wide - px(22.), height: h }, &words, Style::Note, Align::Start, if *running { c.secondary } else { ink });
+            let rule = px(28.);
+            for (k, from) in [(0, left - px(10.) - rule), (1, left + wide + px(10.))] {
+                for s in 0..7 {
+                    let part = rule / 7;
+                    let alpha = (0x40 * (if k == 0 { s + 1 } else { 7 - s }) / 7) as u8;
+                    p.fill(Rect { x: from + s * part, y: mid, width: part + 1, height: px(1.).max(1) }, 0., tint(c.label, alpha));
+                }
+            }
         }
     }
     shown

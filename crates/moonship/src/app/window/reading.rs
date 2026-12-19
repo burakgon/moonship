@@ -14,6 +14,15 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
+            // As T3 Code's MarkdownTable offers a table: words to paste
+            // into a message, a file of values, cells of a spreadsheet.
+            Read::Table(copies) => {
+                let mut menu = Menu::new();
+                for (name, text) in ["Copy as Markdown", "Copy as CSV", "Copy for a Spreadsheet"].into_iter().zip(copies.iter()) {
+                    menu.add(name, Offer::Copy(text.clone()));
+                }
+                self.offer_at(view, menu, None);
+            }
             // The name is its Terminal's: the tab, the list and the phones
             // show it too.
             Read::Rename(id, name) => {

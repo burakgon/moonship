@@ -244,7 +244,7 @@ pub fn item(item: &J, done: bool, folder: &str) -> Option<J> {
         "sleep" => step("run", ("Waiting", "Waited"), &format!("{} s", (item.num("durationMs").unwrap_or(0.0) / 1000.0).round()), if done { "done" } else { "doing" }),
         "enteredReviewMode" => J::obj().with("kind", "note").with("tone", "plain").with("text", format!("Review: {}", line(item.str("review").unwrap_or_default()))),
         "exitedReviewMode" if done => J::obj().with("kind", "text").with("text", words("review")),
-        "contextCompaction" if done => J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted."),
+        "contextCompaction" if done => J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact"),
         _ => return None,
     };
     if !done && matches!(out.str("kind"), Some("text" | "thought")) {

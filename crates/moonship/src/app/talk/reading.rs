@@ -41,6 +41,8 @@ pub enum Read {
     Steps(Rect),
     /// A new name for the conversation: its Terminal's.
     Rename(u32, String),
+    /// The ways of copying a table: as Markdown, CSV, tab-separated.
+    Table(std::rc::Rc<[String; 3]>),
 }
 
 /// A part of the head, the rail, the strip or the card.
@@ -58,6 +60,10 @@ pub enum Spot {
     Work(String),
     /// The Stop of a step that can be stopped alone.
     Halt(String),
+    /// Stop All, under the list, where two or more can be stopped.
+    HaltAll,
+    /// The Copy under a table, in an answer.
+    Table(std::rc::Rc<[String; 3]>),
     /// In the card: a new name, an address or a pull request, a file, all
     /// changes; and the rest of it, which does nothing.
     Rename,
@@ -70,7 +76,7 @@ pub enum Spot {
 impl Spot {
     /// Whether it belongs to a card that is open.
     fn in_card(&self) -> bool {
-        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::Rename | Spot::Open(_) | Spot::File(_) | Spot::Changes | Spot::Card)
+        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Open(_) | Spot::File(_) | Spot::Changes | Spot::Card)
     }
 }
 
@@ -284,6 +290,33 @@ impl Line {
     }
 }
 
+/// A folder with the home folder as ~, where it is this computer's.
+fn homely(folder: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && folder.starts_with(&home) && folder[home.len()..].starts_with('/') => format!("~{}", &folder[home.len()..]),
+        _ => folder.to_owned(),
+    }
+}
+
+/// How far the agent's plan is: "2 of 5 done · Write the tests", the step
+/// on now after it, or "All 5 done".
+fn plan(conv: &Conversation) -> Option<String> {
+    let plan = conv.items.iter().rfind(|i| i.kind == "plan")?;
+    let steps = plan.j.arr("steps");
+    if steps.is_empty() {
+        return None;
+    }
+    let done = steps.iter().filter(|s| s.str("state") == Some("done")).count();
+    if done == steps.len() {
+        return Some(format!("All {done} done"));
+    }
+    let now = steps.iter().find(|s| s.str("state") == Some("doing")).and_then(|s| s.str("text")).map(|t| t.lines().next().unwrap_or_default().trim());
+    Some(match now.filter(|t| !t.is_empty()) {
+        Some(now) => format!("{done} of {} done · {now}", steps.len()),
+        None => format!("{done} of {} done", steps.len()),
+    })
+}
+
 /// "1.2M", "45K": a count of tokens, short.
 fn short(n: f64) -> String {
     match n {
@@ -367,6 +400,12 @@ impl Talk {
         if let Some(model) = model {
             lines.push(Line::Pair("Model", model));
         }
+        if let Some(folder) = self.conv.hello.str("folder").filter(|f| !f.is_empty()) {
+            lines.push(Line::Pair("Folder", homely(folder)));
+        }
+        if let Some(plan) = plan(&self.conv) {
+            lines.push(Line::Pair("Plan", plan));
+        }
         if let Some(context) = state.get("context")
             && let (Some(used), Some(of)) = (context.num("used"), context.num("of"))
             && used > 0.
@@ -447,13 +486,14 @@ impl Talk {
     }
 
     /// The strip's list: its card, and each row with its Stop.
-    fn list_place(&self, frame: &Frame) -> Option<(Rect, WorkRows)> {
+    fn list_place(&self, frame: &Frame) -> Option<(Rect, WorkRows, Option<Rect>)> {
         if !self.reading.listed || frame.strip.height == 0 {
             return None;
         }
         let n = self.reading.works.len().min(8);
         let pad = frame.px(6.);
-        let height = frame.px(WORK_ROW) * n as i32 + 2 * pad;
+        let all = self.reading.works.iter().filter(|w| w.stop).count() >= 2;
+        let height = frame.px(WORK_ROW) * (n + usize::from(all)) as i32 + 2 * pad;
         let card = Rect { x: frame.column.x, y: frame.strip.y - height - frame.px(6.), width: frame.column.width, height };
         let rows = (0..n)
             .map(|k| {
@@ -462,7 +502,11 @@ impl Talk {
                 (row, stop)
             })
             .collect();
-        Some((card, rows))
+        let all = all.then(|| {
+            let y = card.y + pad + frame.px(WORK_ROW) * n as i32 + (frame.px(WORK_ROW) - frame.px(24.)) / 2;
+            Rect { x: card.x + card.width - pad - frame.px(78.), y, width: frame.px(70.), height: frame.px(24.) }
+        });
+        Some((card, rows, all))
     }
 
     /// The head's parts: the name, and how much shows.
@@ -515,9 +559,12 @@ impl Talk {
                 return Some(Spot::Card);
             }
         }
-        if let Some((card, rows)) = self.list_place(frame)
+        if let Some((card, rows, all)) = self.list_place(frame)
             && has(card)
         {
+            if all.is_some_and(has) {
+                return Some(Spot::HaltAll);
+            }
             for (k, (row, stop)) in rows.iter().enumerate() {
                 let Some(work) = self.reading.works.get(k) else { break };
                 if stop.is_some_and(has) {
@@ -581,6 +628,12 @@ impl Talk {
             Spot::Halt(id) => {
                 self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
             }
+            Spot::HaltAll => {
+                let ids: Vec<String> = self.reading.works.iter().filter(|w| w.stop).map(|w| w.id.clone()).collect();
+                for id in ids {
+                    self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
+                }
+            }
             Spot::Rename => self.start_renaming(),
             Spot::Open(url) => self.wants.push(Want::Open(url.clone())),
             Spot::File(path) => {
@@ -591,6 +644,7 @@ impl Talk {
                 self.reading.about = None;
                 self.wants.push(Want::Changes);
             }
+            Spot::Table(copies) => self.wants.push(Want::Reading(Read::Table(copies.clone()))),
             Spot::Card => {}
         }
     }
@@ -630,7 +684,8 @@ impl Talk {
     pub(super) fn keep_renaming(&mut self) {
         let Some(field) = self.reading.renaming.take() else { return };
         let name = field.value.trim().to_owned();
-        if name != self.reading.title {
+        // An emptied name leaves the name as it was.
+        if !name.is_empty() && name != self.reading.title {
             self.reading.title = name.clone();
             self.wants.push(Want::Reading(Read::Rename(self.terminal, name)));
         }
@@ -806,8 +861,13 @@ impl Talk {
                 p.text(line(1), &reply, Style::Note, Align::Start, if said.asked { c.status[2] } else { c.secondary });
             }
         }
-        if let Some((card, rows)) = self.list_place(frame) {
+        if let Some((card, rows, all)) = self.list_place(frame) {
             card::small(card, 12., scale, t, p.marks);
+            if let Some(all) = all {
+                let lit = self.reading.hover == Some(Spot::HaltAll);
+                p.fill(all, 12., tint(c.label, if lit { 0x26 } else { 0x14 }));
+                p.text(all, "Stop All", Style::Note, Align::Center, c.label);
+            }
             let now = crate::chat::js::now_ms();
             for ((row, stop), work) in rows.iter().zip(&self.reading.works) {
                 if self.reading.hover == Some(Spot::Work(work.id.clone())) {
@@ -997,7 +1057,10 @@ impl Talk {
             let r = frame.strip;
             let _ = writeln!(out, "talk-strip {id} {} {} {} {} {}{}", r.x, r.y, r.width, frame.px(STRIP_ROW), counted(&self.reading.works), if self.reading.listed { " open" } else { "" });
         }
-        if let Some((_, rows)) = self.list_place(frame) {
+        if let Some((_, rows, all)) = self.list_place(frame) {
+            if let Some(a) = all {
+                let _ = writeln!(out, "talk-work-stop-all {id} {} {} {} {}", a.x, a.y, a.width, a.height);
+            }
             for ((row, stop), work) in rows.iter().zip(&self.reading.works) {
                 let _ = writeln!(out, "talk-work {} {} {} {} {} {} {}{}", work.id, row.x, row.y, row.width, row.height, work.title, work.what, if work.asks { " asks" } else { "" });
                 if let Some(s) = stop {

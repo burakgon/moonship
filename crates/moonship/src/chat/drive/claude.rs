@@ -540,11 +540,23 @@ impl Claude {
             },
             "compact_boundary" => {
                 let meta = frame.get("compact_metadata").cloned().unwrap_or_default();
-                let text = match (meta.num("pre_tokens"), meta.num("post_tokens")) {
+                let (pre, post) = (meta.num("pre_tokens"), meta.num("post_tokens"));
+                let text = match (pre, post) {
                     (Some(pre), Some(post)) => format!("Context compacted: {} → {} tokens.", thousands(pre), thousands(post)),
                     _ => "Context compacted.".to_owned(),
                 };
                 self.note("plain", &text, None);
+                // Told as a compaction, with its sizes, for a client that
+                // draws it as one (0.29).
+                if let Some(Event::Set(note)) = self.events.last_mut() {
+                    note.set("of", "compact");
+                    if let Some(pre) = pre.filter(|n| *n > 0.) {
+                        note.set("from", pre);
+                    }
+                    if let Some(post) = post.filter(|n| *n > 0.) {
+                        note.set("to", post);
+                    }
+                }
             }
             "api_retry" => {
                 let doing = match (frame.num("attempt"), frame.num("max_retries")) {
