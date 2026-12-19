@@ -88,6 +88,9 @@ pub enum Spot {
     Make,
     Cancel,
     Retry,
+    /// An issue a program drafted, by its id.
+    Draft(String),
+    Discard,
 }
 
 impl Spot {
@@ -111,8 +114,10 @@ enum Answer {
     Listed(u64, Result<String, String>),
     Viewed(u64, Result<String, String>),
     Did(u64, String, Result<String, String>),
-    Made(Result<String, String>),
+    /// A new issue's, with the draft it was made of.
+    Made(Option<String>, Result<String, String>),
     Fetched(String, Option<PathBuf>),
+    Drafts(Result<String, String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,6 +135,8 @@ pub struct NewIssue {
     refused: Option<String>,
     /// Esc was pressed once on it with words in it.
     leaving: bool,
+    /// The draft of a program it holds: its id, and who made it.
+    draft: Option<(String, String)>,
 }
 
 impl NewIssue {
@@ -172,6 +179,9 @@ pub struct IssuesPage {
     /// A new issue left for another one with words in it: New Issue brings
     /// it back.
     kept: Option<NewIssue>,
+    /// The issues programs in Terminals drafted, for the person to read
+    /// and send.
+    drafts: Vec<J>,
     /// What is being done to the issue read, in words.
     busy: Option<String>,
     notice: Option<(String, Instant)>,
@@ -198,6 +208,10 @@ struct Layout {
     list: Rect,
     detail: Rect,
     rows: Vec<(u64, Rect)>,
+    /// The drafts of programs, over the issues, by their ids.
+    drafts: Vec<(String, Rect)>,
+    /// Where the issues begin in the list.
+    top: i32,
     parts: Vec<(Part, Rect)>,
     scale: f64,
 }
@@ -326,6 +340,7 @@ impl IssuesPage {
             comment: Editor::chat(String::new()),
             new: None,
             kept: None,
+            drafts: Vec::new(),
             busy: None,
             notice: None,
             focus: None,
@@ -398,6 +413,30 @@ impl IssuesPage {
         }
         let stamp = self.asked;
         self.send(waker, args, move |result| Answer::Listed(stamp, result));
+        self.send(waker, vec!["issues".into(), "drafts".into()], Answer::Drafts);
+    }
+
+    /// The drafts of this project's issues that programs left.
+    fn drafts_here(&self) -> impl Iterator<Item = &J> {
+        let root = self.root().unwrap_or_default().to_owned();
+        self.drafts.iter().filter(move |d| d.str("root") == Some(root.as_str()))
+    }
+
+    /// The form of a new issue with a program's draft in it, to be read
+    /// and sent, or discarded.
+    fn open_draft(&mut self, id: &str) {
+        let Some(draft) = self.drafts.iter().find(|d| d.str("id") == Some(id)).cloned() else { return };
+        self.new_issue(draft.str("title").unwrap_or_default(), draft.str("body").unwrap_or_default());
+        if let Some(form) = &mut self.new {
+            form.draft = Some((id.to_owned(), draft.str("by").unwrap_or("A program").to_owned()));
+        }
+        self.focus = Some(Spot::Title);
+    }
+
+    /// Lets a draft go, sent or discarded.
+    fn drop_draft(&mut self, waker: &Waker, id: String) {
+        self.drafts.retain(|d| d.str("id") != Some(id.as_str()));
+        self.send(waker, vec!["issues".into(), "drop-draft".into(), id], |_| Answer::Drafts(Err(String::new())));
     }
 
     fn read(&mut self, waker: &Waker, number: u64) {
@@ -502,13 +541,16 @@ impl IssuesPage {
                         Err(why) => self.notice = Some((why, Instant::now())),
                     }
                 }
-                Answer::Made(result) => {
+                Answer::Made(draft, result) => {
                     // Taken in also where the form was left while it went.
                     if let Some(form) = &mut self.new {
                         form.sending = false;
                     }
                     match result.and_then(|text| J::parse(&text).and_then(|t| t.num("number")).filter(|n| *n >= 1.).map(|n| n as u64).ok_or_else(|| "Its answer could not be read.".into())) {
                         Ok(number) => {
+                            if let Some(id) = draft {
+                                self.drop_draft(&waker, id);
+                            }
                             self.new = None;
                             self.state = "open";
                             self.chosen = Some(number);
@@ -525,6 +567,11 @@ impl IssuesPage {
                 Answer::Fetched(url, path) => {
                     self.fetched.insert(url, Some(path));
                 }
+                // A computer of before 0.29 keeps none.
+                Answer::Drafts(Ok(text)) => {
+                    self.drafts = J::parse(&text).map(|t| t.arr("drafts").iter().filter(|d| d.str("id").is_some_and(crate::projects::valid_id)).take(20).cloned().collect()).unwrap_or_default();
+                }
+                Answer::Drafts(Err(_)) => {}
             }
         }
         if self.pictures.borrow_mut().poll() {
@@ -665,7 +712,7 @@ impl IssuesPage {
             self.focus = Some(Spot::Title);
             return;
         }
-        self.new = Some(NewIssue { title: TextField::new(title.to_owned(), false), body: Editor::chat(body.to_owned()), sending: false, refused: None, leaving: false });
+        self.new = Some(NewIssue { title: TextField::new(title.to_owned(), false), body: Editor::chat(body.to_owned()), sending: false, refused: None, leaving: false, draft: None });
         self.focus = Some(if title.is_empty() { Spot::Title } else { Spot::Body });
         self.detail_scroll = 0;
     }
@@ -684,7 +731,8 @@ impl IssuesPage {
         form.sending = true;
         form.refused = None;
         let body = form.body.field.value.clone();
-        self.send(waker, vec!["issues".into(), "new".into(), root, title, body], Answer::Made);
+        let draft = form.draft.as_ref().map(|(id, _)| id.clone());
+        self.send(waker, vec!["issues".into(), "new".into(), root, title, body], move |result| Answer::Made(draft, result));
     }
 
     /// The words a workspace started from the issue read begins with: its
@@ -779,12 +827,19 @@ impl IssuesPage {
         let detail = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height: list.height };
         let mut rows = Vec::new();
         let mut y = list.y + p(8.) - self.list_scroll;
+        let mut drafts = Vec::new();
+        for draft in self.drafts_here() {
+            let id = draft.str("id").unwrap_or_default().to_owned();
+            drafts.push((id, Rect { x: list.x + p(10.), y, width: list.width - p(20.), height: p(ROW) }));
+            y += p(ROW + 2.);
+        }
+        let top = y + self.list_scroll;
         for issue in &self.issues {
             let Some(n) = issue.num("number") else { continue };
             rows.push((n as u64, Rect { x: list.x + p(10.), y, width: list.width - p(20.), height: p(ROW) }));
             y += p(ROW + 2.);
         }
-        let mut layout = Layout { sheet, title, new, close, search, selects, list, detail, rows, parts: Vec::new(), scale };
+        let mut layout = Layout { sheet, title, new, close, search, selects, list, detail, rows, drafts, top, parts: Vec::new(), scale };
         match &self.new {
             Some(form) => self.lay_out_new(form, &mut layout),
             None => self.lay_out_issue(&mut layout),
@@ -972,6 +1027,14 @@ impl IssuesPage {
         let mut y = l.detail.y + p(18.) - self.detail_scroll;
         l.parts.push((Part::Title(format!("New Issue in {}", if self.repo.is_empty() { "the project" } else { &self.repo })), Rect { x, y, width: room, height: p(28.) }));
         y += p(42.);
+        if let Some((_, by)) = &form.draft {
+            let words = format!("Drafted by {}. Nothing goes to GitHub until you press Make Issue.", crate::tasks::made_by(by));
+            for said in lines_of(&words, Style::Message, room, 3, scale) {
+                l.parts.push((Part::Words(said, Tone::Secondary, Style::Message), Rect { x, y: y - p(8.), width: room, height: p(LINE) }));
+                y += p(LINE);
+            }
+            y += p(12.);
+        }
         l.parts.push((Part::Caption("Title".into()), Rect { x, y, width: room, height: p(18.) }));
         y += p(19.);
         l.parts.push((Part::Words("What is wrong or wanted, in a line.".into(), Tone::Tertiary, Style::Note), Rect { x, y, width: room, height: p(16.) }));
@@ -993,7 +1056,11 @@ impl IssuesPage {
             y += p(8.);
         }
         let mut bx = x;
-        for (spot, words, look) in [(Spot::Make, if form.sending { "Making…" } else { "Make Issue" }, Look::Primary), (Spot::Cancel, "Cancel", Look::Plain)] {
+        let mut buttons = vec![(Spot::Make, if form.sending { "Making…" } else { "Make Issue" }, Look::Primary), (Spot::Cancel, "Cancel", Look::Plain)];
+        if form.draft.is_some() {
+            buttons.push((Spot::Discard, "Discard Draft", Look::Plain));
+        }
+        for (spot, words, look) in buttons {
             let w = wide(Style::Tab, words, scale) + p(28.);
             l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(BUTTON) }));
             bx += w + p(8.);
@@ -1014,6 +1081,9 @@ impl IssuesPage {
             return Some(Spot::Select(*which, *r));
         }
         if l.list.contains(x, y) {
+            if let Some((id, _)) = l.drafts.iter().find(|(_, r)| r.contains(x, y)) {
+                return Some(Spot::Draft(id.clone()));
+            }
             return l.rows.iter().find(|(_, r)| r.contains(x, y)).map(|(n, _)| Spot::Row(*n));
         }
         if !l.detail.contains(x, y) {
@@ -1100,7 +1170,7 @@ impl IssuesPage {
                 let step = (if s.precise { s.dy * scale } else { s.dy * 40. * scale }) as i32;
                 let end = |list: bool| {
                     let parts = l.parts.iter().map(|(_, r)| r.y + r.height).max().unwrap_or(0);
-                    let rows = l.rows.iter().map(|(_, r)| r.y + r.height).max().unwrap_or(0);
+                    let rows = l.rows.iter().chain(l.drafts.iter().map(|(_, r)| (0, *r)).collect::<Vec<_>>().iter()).map(|(_, r)| r.y + r.height).max().unwrap_or(0);
                     let (bottom, view) = if list { (rows, l.list) } else { (parts, l.detail) };
                     (bottom + px(24., scale) - (view.y + view.height)).max(0)
                 };
@@ -1336,6 +1406,12 @@ impl IssuesPage {
             }
             Spot::Make => self.make(&waker),
             Spot::Cancel => self.new = None,
+            Spot::Draft(id) => self.open_draft(&id),
+            Spot::Discard => {
+                if let Some((id, _)) = self.new.take().and_then(|form| form.draft) {
+                    self.drop_draft(&waker, id);
+                }
+            }
         }
         Outcome::Stay
     }
@@ -1398,9 +1474,9 @@ impl IssuesPage {
         // The list.
         p.marks.push(Mark::Clip(Some(l.list)));
         match &self.listing {
-            Listing::Asking if self.issues.is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.list.y + p.px(16.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Asking GitHub…", Style::Message, Align::Start, c.tertiary),
+            Listing::Asking if self.issues.is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.top - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Asking GitHub…", Style::Message, Align::Start, c.tertiary),
             Listing::Failed(why) => {
-                let mut y = l.list.y + p.px(16.);
+                let mut y = l.top - self.list_scroll + p.px(8.);
                 for line in lines_of(why, Style::Message, l.list.width - p.px(40.), 5, scale) {
                     p.text(Rect { x: l.list.x + p.px(20.), y, width: l.list.width - p.px(40.), height: p.px(LINE) }, &line, Style::Message, Align::Start, theme.status_label("error"));
                     y += p.px(LINE);
@@ -1408,9 +1484,26 @@ impl IssuesPage {
             }
             Listing::Ready if self.issues.is_empty() => {
                 let words = if self.searched.is_empty() && self.label.is_none() && self.milestone.is_none() && self.who == "all" { "No issues here." } else { "No issue fits these filters." };
-                p.text(Rect { x: l.list.x + p.px(20.), y: l.list.y + p.px(16.), width: l.list.width - p.px(40.), height: p.px(LINE) }, words, Style::Message, Align::Start, c.tertiary);
+                p.text(Rect { x: l.list.x + p.px(20.), y: l.top - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, words, Style::Message, Align::Start, c.tertiary);
             }
             _ => {}
+        }
+        for (id, r) in &l.drafts {
+            let Some(draft) = self.drafts.iter().find(|d| d.str("id") == Some(id.as_str())) else { continue };
+            let spot = Spot::Draft(id.clone());
+            let held = self.new.as_ref().is_some_and(|f| f.draft.as_ref().is_some_and(|(held, _)| held == id));
+            if held {
+                p.fill(*r, 10., c.tab);
+            } else if lit(&spot) {
+                p.fill(*r, 10., c.hover);
+            }
+            let dot = Rect { x: r.x + p.px(10.), y: r.y + p.px(12.), width: p.px(10.), height: p.px(10.) };
+            p.fill(dot, 5., c.rule);
+            let tx = r.x + p.px(28.);
+            let room = r.width - p.px(36.);
+            p.text(Rect { x: tx, y: r.y + p.px(6.), width: room, height: p.px(20.) }, &fit(draft.str("title").unwrap_or_default(), Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);
+            let second = format!("Draft by {} · not sent", crate::tasks::made_by(draft.str("by").unwrap_or("A program")));
+            p.text(Rect { x: tx, y: r.y + p.px(28.), width: room, height: p.px(18.) }, &fit(&second, Style::Message, room, scale), Style::Message, Align::Start, theme.status_label("blocked"));
         }
         for (n, r) in &l.rows {
             let Some(issue) = self.listed(*n) else { continue };
@@ -1570,6 +1663,10 @@ impl IssuesPage {
             Listing::Ready => {
                 let _ = writeln!(out, "issues listing ready {}", self.issues.len());
             }
+        }
+        for (id, r) in l.drafts.iter().filter(|(_, r)| r.y >= l.list.y && r.y + r.height <= l.list.y + l.list.height) {
+            let draft = self.drafts.iter().find(|d| d.str("id") == Some(id.as_str()));
+            let _ = writeln!(out, "issues draft {r} {}", draft.and_then(|d| d.str("title")).unwrap_or_default());
         }
         for (n, r) in l.rows.iter().filter(|(_, r)| r.y >= l.list.y && r.y + r.height <= l.list.y + l.list.height) {
             let issue = self.listed(*n);

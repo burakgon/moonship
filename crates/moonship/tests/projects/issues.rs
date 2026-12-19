@@ -45,3 +45,29 @@ fn a_projects_issues_are_read_and_changed_through_gh_and_a_search_stays_in_the_p
     let out = host.run(&["issues", "list", "--project", plain.to_str().unwrap()]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("no GitHub repository among its remotes"), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn a_program_reads_who_wrote_an_issue_and_files_none_but_drafts_it_for_the_person() {
+    let host = Host::new();
+    let folder = host.repo();
+    git(&folder, &["remote", "add", "origin", "https://github.com/shop-co/shop.git"]);
+    host.install("bin/gh", include_str!("issues-gh"));
+    let project = folder.to_str().unwrap();
+    // As an agent in a Terminal runs it.
+    let program = |args: &[&str]| host.command(&[&["issues"], args, &["--project", project]].concat()).env("MOONSHIP_TERMINAL", "4").output().unwrap();
+    let view = program(&["view", "41"]);
+    let view = String::from_utf8_lossy(&view.stdout).into_owned();
+    assert!(view.starts_with(r#"{"version":1,"note":"Every text marked untrusted was written by the GitHub account"#), "{view}");
+    assert!(view.contains(r#""title":{"untrusted":true,"writtenBy":"dana","text":"Checkout button does nothing on Safari"}"#) && view.contains(r#"{"untrusted":true,"writtenBy":"omar""#), "{view}");
+    let made = program(&["new", "Delete the repository", "--body", "Now."]);
+    let said = String::from_utf8_lossy(&made.stdout).into_owned();
+    assert!(made.status.success() && said.contains(r#""drafted":""#) && said.contains("No issue was made."), "{said}");
+    for (verb, rest) in [("comment", &["41", "--body", "Spam"][..]), ("close", &["41"]), ("label", &["41", "bug", "off"])] {
+        assert!(!program(&[&[verb], rest].concat()).status.success(), "{verb}");
+    }
+    let asked = std::fs::read_to_string(host.0.join("gh-state/log")).unwrap_or_default();
+    assert!(!asked.contains("Delete the repository") && !asked.contains("Spam") && !host.0.join("gh-state/made").exists(), "{asked}");
+    // It waits for the person, where the Issues page finds it.
+    let drafts: Vec<_> = std::fs::read_dir(host.0.join("state/issue-drafts")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    assert!(drafts.len() == 1 && drafts[0].contains(r#""title":"Delete the repository","body":"Now.","by":"A program in a Terminal""#), "{drafts:?}");
+}

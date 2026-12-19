@@ -105,26 +105,31 @@ pub enum Caller {
     Program(String),
 }
 
+/// Who asks over `core`: its Core tells whether the caller is in one of its
+/// Terminals, and which agent is at work there. `program` is a caller's
+/// own word that it speaks for one, as a Bridge passes it on.
+pub fn caller(core: &mut UnixStream, program: bool) -> Caller {
+    let told = crate::projects::access(core, "tasks-access").ok().and_then(|text| J::parse(&text));
+    if !program && told.as_ref().is_some_and(|t| t.flag("person")) {
+        return Caller::Person;
+    }
+    // A Core that cannot tell is taken to speak for a program.
+    let terminal = told.as_ref().and_then(|t| t.num("terminal")).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
+    let agent = told.as_ref().and_then(|t| t.str("agent")).filter(|a| !a.is_empty() && a.len() <= 40 && !a.chars().any(char::is_control)).map(str::to_owned);
+    Caller::Program(match (agent, terminal) {
+        (Some(agent), Some(terminal)) => format!("{agent} in Terminal {terminal}"),
+        (None, Some(terminal)) => format!("A program in Terminal {terminal}"),
+        _ => "A program in a Terminal".into(),
+    })
+}
+
 /// A `["tasks", …]` request on the computer the tasks are on: from its
 /// command line, its window, or another computer over a Bridge, whose own
 /// check of its caller came with it as `--by-program`.
 pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
     let program = args.contains(&"--by-program");
     let args: Vec<&str> = args.iter().copied().filter(|a| *a != "--by-program").collect();
-    let caller = |core: &mut UnixStream| -> Caller {
-        let told = crate::projects::access(core, "tasks-access").ok().and_then(|text| J::parse(&text));
-        if !program && told.as_ref().is_some_and(|t| t.flag("person")) {
-            return Caller::Person;
-        }
-        // A Core that cannot tell is taken to speak for a program.
-        let terminal = told.as_ref().and_then(|t| t.num("terminal")).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
-        let agent = told.as_ref().and_then(|t| t.str("agent")).filter(|a| !a.is_empty() && a.len() <= 40 && !a.chars().any(char::is_control)).map(str::to_owned);
-        Caller::Program(match (agent, terminal) {
-            (Some(agent), Some(terminal)) => format!("{agent} in Terminal {terminal}"),
-            (None, Some(terminal)) => format!("A program in Terminal {terminal}"),
-            _ => "A program in a Terminal".into(),
-        })
-    };
+    let caller = |core: &mut UnixStream| caller(core, program);
     let now = run::now();
     match args.as_slice() {
         ["list"] => Ok(list(now)),

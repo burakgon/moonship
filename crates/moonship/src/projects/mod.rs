@@ -224,11 +224,30 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { crate::tasks::OLDER.into() } else { e });
     }
     // A project's GitHub issues are asked of the computer it is on.
+    // What goes to GitHub for all to read is a person's to send: a program
+    // in a Terminal drafts an issue for them and does nothing else there.
     if let ["issues", rest @ ..] = args {
+        let program = rest.contains(&"--by-program");
+        let rest: Vec<&str> = rest.iter().copied().filter(|a| *a != "--by-program").collect();
+        let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label")));
+        // An issue a program reads comes with who wrote each of its words.
+        let viewed = rest.first() == Some(&"view");
         if !remote {
-            return issues::serve(rest);
+            if (public || viewed) && let crate::tasks::Caller::Program(by) = crate::tasks::caller(&mut stream, program) {
+                return if viewed { issues::serve(&rest).map(|text| issues::marked(&text)) } else { issues::by_program(&mut stream, &rest, &by) };
+            }
+            return issues::serve(&rest);
         }
-        return transact(&mut stream, route, args).map_err(|e| if e == UNKNOWN { ISSUES_OLDER.into() } else { e });
+        let mut owned = args.to_vec();
+        // The other end sees its Bridge as the caller: this one tells who.
+        let program = program
+            || (public || viewed) && !crate::cli::local_connection(false).ok().flatten().is_some_and(|mut local| access(&mut local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+        if public && program && !owned.contains(&"--by-program") {
+            owned.push("--by-program");
+        }
+        owned.retain(|a| public || *a != "--by-program");
+        let text = transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { ISSUES_OLDER.into() } else { e })?;
+        return Ok(if viewed && program { issues::marked(&text) } else { text });
     }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);

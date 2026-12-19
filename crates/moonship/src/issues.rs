@@ -17,7 +17,9 @@ moonship issues: the GitHub issues of a project, through gh on its computer
 
 Each takes --project FOLDER, a folder of the project: this one where none is
 given. With --on COMPUTER the folder is that computer's. A body of - is read
-from standard input. Every answer is JSON.";
+from standard input. Every answer is JSON. Run by a program in a Terminal, new
+leaves a draft that the person reads and sends on the Issues page, and the
+others that would show on GitHub are refused.";
 
 /// The longest body read from standard input: GitHub's own limit.
 const BODY: u64 = 65_536 * 4;
@@ -75,6 +77,10 @@ pub fn command(args: &[&str]) -> Result<(), String> {
             owned.push(body.unwrap_or_default());
         }
         verb => return Err(format!("{verb} is not something moonship issues does. Run moonship issues help.")),
+    }
+    // Run below an agent, it speaks for a program whatever the Core sees.
+    if [&"MOONSHIP_TERMINAL", &crate::codex::THREAD].into_iter().any(|name| std::env::var_os(name).is_some()) {
+        owned.push("--by-program".into());
     }
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
     let stream = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
