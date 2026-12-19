@@ -625,7 +625,7 @@ pub fn ghostty_lines() -> Vec<String> {
     let mut lines = Vec::new();
     for folder in folders {
         for file in ["config", "config.ghostty"] {
-            let Ok(text) = std::fs::read(folder.join(file)) else { continue };
+            let Some(text) = ghostty_file(&folder.join(file)) else { continue };
             for line in String::from_utf8_lossy(&text).lines() {
                 if let Some((name, value)) = line.split_once('=')
                     && name.trim() == "keybind"
@@ -636,6 +636,23 @@ pub fn ghostty_lines() -> Vec<String> {
         }
     }
     lines
+}
+
+/// The most of Ghostty's file read: far more than any has.
+const GHOSTTY_BYTES: u64 = 1 << 20;
+
+/// A file of Ghostty's settings, read only where it is a file of its own
+/// (a link to one counts) and not over `GHOSTTY_BYTES`: the window reads
+/// it, and a pipe or a huge file there must not hold it.
+fn ghostty_file(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > GHOSTTY_BYTES {
+        return None;
+    }
+    let mut text = Vec::new();
+    std::fs::File::open(path).ok()?.take(GHOSTTY_BYTES).read_to_end(&mut text).ok()?;
+    Some(text)
 }
 
 /// Every command's keys now.
@@ -1183,6 +1200,20 @@ mod tests {
         // A file's lines of keys that say nothing are told by their number.
         assert_eq!(problems("theme = dark\nkeybind = super+k=new_tab\nkeybind = super+k=nothing # mine\n").len(), 1);
         assert_eq!(problems("keybind = super+k=nothing\n")[0].0, 1);
+    }
+
+    #[test]
+    fn ghosttys_file_is_read_only_where_it_is_a_file_of_a_sane_size() {
+        let dir = std::env::temp_dir().join(format!("ms-ghostty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        std::fs::write(dir.join("config"), "keybind = super+d=new_tab\n").unwrap();
+        std::fs::write(dir.join("huge"), vec![b'#'; GHOSTTY_BYTES as usize + 1]).unwrap();
+        assert_eq!(ghostty_file(&dir.join("config")).as_deref(), Some(&b"keybind = super+d=new_tab\n"[..]));
+        assert_eq!(ghostty_file(&dir.join("folder")), None);
+        assert_eq!(ghostty_file(&dir.join("huge")), None);
+        assert_eq!(ghostty_file(&dir.join("none")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
