@@ -371,6 +371,32 @@ _Avoid_: grep, global search
 A character typed first in **Search** that keeps it to one kind of thing: `>` commands and settings, `@` conversations, `#` a tab, `:` a Development server, `?` the signs.
 _Avoid_: prefix, mode
 
+### The list and what rings
+
+**Marked Done**:
+A row the user, or a rule they chose, has finished with. It waits folded at its Project's foot and comes back by itself when its Agent works, asks or fails. Not the **Done** Status.
+_Avoid_: resolved, closed, archived
+
+**Snoozed**:
+A row put away until a time. It comes back then, or when its Agent asks or fails.
+_Avoid_: hidden, later
+
+**Archived**:
+A **Workspace** taken out of the list and kept whole on the Archived Workspaces page until it is restored or deleted. One whose Agent asks something comes back by itself. Not **Forget**, which keeps nothing of it in the list.
+_Avoid_: forgotten, hidden
+
+**Muted**:
+A **Workspace** or Agent whose **Notifications** ring no **Alert** and count nowhere; they still come into the bell's list. A struck bell beside its name says so.
+_Avoid_: silenced, do not disturb
+
+**Notification**:
+An entry of the bell's list: what finished, asked or failed, a pull request's checks, a **Scheduled task**'s run. It is kept by the **Core** of the computer where it happened, the same in every window and phone, and rings as an **Alert**.
+_Avoid_: alert (for the entry), inbox, event
+
+**Quiet hours**:
+A span of the day when no **Alert** sounds or comes up. **Notifications** still come into the list.
+_Avoid_: do not disturb, focus
+
 ### What runs underneath
 
 **Core**:
