@@ -386,7 +386,7 @@ fn checksum(data: &[u8], big: bool, (mut s0, mut s1): (u32, u32)) -> (u32, u32) 
 }
 
 /// The names of the columns a `CREATE TABLE` gives, in order: constraints
-/// of the table are no columns.
+/// of the table are no columns. None for more columns than SQLite keeps.
 fn columns(sql: &str) -> Vec<String> {
     let (Some(open), Some(close)) = (sql.find('('), sql.rfind(')')) else { return Vec::new() };
     if close <= open {
@@ -404,6 +404,11 @@ fn columns(sql: &str) -> Vec<String> {
             (None, '(') => depth += 1,
             (None, ')') => depth -= 1,
             (None, ',') if depth == 0 => {
+                // More than SQLite keeps is no table of a browser's: none
+                // is read, rather than rows padded to its width.
+                if parts.len() >= MOST_COLUMNS {
+                    return Vec::new();
+                }
                 parts.push(&body[start..i]);
                 start = i + 1;
             }

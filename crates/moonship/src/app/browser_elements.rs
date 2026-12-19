@@ -35,26 +35,34 @@ pub struct Element {
     pub picture: String,
 }
 
+/// The folder of pictures handed to agents, beside the browser's folders of
+/// each run: not of one App, as an agent's Terminal outlives the App that
+/// handed it a picture, through its Keeper.
+pub const HANDED: &str = "moonship-handed";
+
 /// A picture handed to an agent, by a name its page does not hold: a link
-/// in `handed` of the browser's folder, which the page's closing leaves and
-/// Moonship's quitting takes with the folder, as the next start takes that
-/// of an App that died. A picture of no such folder, or one no link or
-/// copy can be made of, is handed as it is.
+/// in the folder of handed pictures beside the browser's own, which neither
+/// the page's closing nor Moonship's quitting takes; a start a day later
+/// does. A picture of no browser's folder, or one no link or copy can be
+/// made of, is handed as it is.
 pub fn hand_off(picture: &str) -> String {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
     let path = std::path::Path::new(picture);
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return picture.to_owned() };
+    let Some(folder) = path.parent() else { return picture.to_owned() };
+    let Some(temporary) = folder.parent() else { return picture.to_owned() };
     if !folder.file_name().is_some_and(|folder| folder.to_string_lossy().starts_with("moonship-elements-")) || !path.is_file() {
         return picture.to_owned();
     }
-    let handed = folder.join("handed");
-    if std::fs::DirBuilder::new().mode(0o700).create(&handed).is_err() && !handed.is_dir() {
+    // Only a folder of this user's own, and never one a link leads to.
+    let handed = temporary.join(HANDED);
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(&handed);
+    if !std::fs::symlink_metadata(&handed).is_ok_and(|meta| meta.is_dir() && meta.mode() & 0o077 == 0) {
         return picture.to_owned();
     }
     for _ in 0..64 {
-        let to = handed.join(format!("{}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), name.to_string_lossy()));
-        if to.exists() {
+        let to = handed.join(format!("handed-{}-{}.png", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        if std::fs::symlink_metadata(&to).is_ok() {
             continue;
         }
         if std::fs::hard_link(path, &to).is_ok() || std::fs::copy(path, &to).is_ok() {
@@ -65,15 +73,66 @@ pub fn hand_off(picture: &str) -> String {
     picture.to_owned()
 }
 
+/// Removes the pictures handed to agents more than a day ago, in the
+/// temporary folder given: only files of the names `hand_off` gives, never
+/// through a link, and nothing else there.
+pub fn forget_old_handed(temporary: &std::path::Path) {
+    let handed = temporary.join(HANDED);
+    if !std::fs::symlink_metadata(&handed).is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
+    let ours = |name: &str| {
+        let Some(rest) = name.strip_prefix("handed-").and_then(|rest| rest.strip_suffix(".png")) else { return false };
+        let mut numbers = rest.split('-');
+        let mut number = || numbers.next().is_some_and(|n| !n.is_empty() && n.len() <= 20 && n.bytes().all(|b| b.is_ascii_digit()));
+        number() && number() && numbers.next().is_none()
+    };
+    for entry in std::fs::read_dir(&handed).into_iter().flatten().flatten() {
+        let old = entry.metadata().ok().filter(std::fs::Metadata::is_file).and_then(|meta| meta.modified().ok()).and_then(|at| at.elapsed().ok());
+        if ours(&entry.file_name().to_string_lossy()) && old.is_some_and(|age| age > std::time::Duration::from_secs(24 * 3600)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// What cannot be seen in a page's words: control characters and those of
+/// format, Unicode's Cc and Cf, as the browser's own reading takes them.
+fn unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{600}'..='\u{605}'
+                | '\u{61c}'
+                | '\u{6dd}'
+                | '\u{70f}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8e2}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{110bd}'
+                | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0001}'
+                | '\u{e0020}'..='\u{e007f}'
+        )
+}
+
 /// A page's words on one line: each run of line breaks, other space and
-/// control or format characters is one space, and it is cut to `most`
+/// what cannot be seen is one space, and it is cut to `most`
 /// characters. What a page wrote can then never stand on a line of its
 /// own, as if Moonship or the person had written it.
 pub fn one_line(words: &str, most: usize) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in words.chars() {
-        if c.is_whitespace() || c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}') {
+        if c.is_whitespace() || unseen(c) {
             space = !out.is_empty();
         } else {
             if space {
@@ -110,7 +169,8 @@ pub fn read(words: &str) -> Vec<Element> {
                 tag: text(item, "tag", 64),
                 selector: text(item, "selector", 701),
                 text: text(item, "text", 201),
-                html: item.get("html").and_then(Value::as_str).unwrap_or_default().chars().take(4097).collect(),
+                // Its lines and tabs stay; what cannot be seen goes.
+                html: item.get("html").and_then(Value::as_str).unwrap_or_default().chars().filter(|&c| matches!(c, '\n' | '\t' | '\r') || !unseen(c)).take(4097).collect(),
                 role: text(item, "role", 64),
                 name: text(item, "name", 121),
                 styles,
@@ -669,6 +729,19 @@ impl ElementsCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a page hides in an element's words reaches no agent: tag
+    /// characters, bidi overrides and zero-width ones go from its HTML,
+    /// which keeps its line breaks and tabs, and are a space in a field of
+    /// one line.
+    #[test]
+    fn an_agent_is_given_no_character_of_a_page_that_cannot_be_seen() {
+        let elements = read(r#"[{"tag":"p","role":"x\udb40\udc41y","html":"<p>a\u200bb\u202ec\u2066d\udb40\udc41e\u00adf\u0007\n\tg\r\n</p>","url":"https://example.com/"}]"#);
+        assert_eq!(elements[0].html, "<p>abcdef\n\tg\r\n</p>");
+        assert_eq!(elements[0].role, "x y");
+        let quoted = elements[0].quoted("Make it blue");
+        assert!(!quoted.chars().any(|c| matches!(c, '\u{200b}' | '\u{202e}' | '\u{2066}' | '\u{e0041}' | '\u{ad}' | '\u{7}')), "{quoted:?}");
+    }
 
     /// The browser's own reading of what a page answers for an element is
     /// Objective-C: built with the system's compiler and run, its test of

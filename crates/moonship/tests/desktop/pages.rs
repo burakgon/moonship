@@ -365,7 +365,28 @@ fn a_picture_handed_to_an_agent_outlives_its_page_and_one_never_handed_goes_with
     app.click(&format!("button {key}.close"));
     until(|| pages(&mut app).is_empty());
     until(|| the_pages().is_empty());
-    for (n, path) in handed.iter().enumerate() {
-        assert_eq!(std::fs::read_to_string(path).ok().as_deref(), Some(format!("picture {}", n + 1).as_str()), "{}", path.display());
+    let still = |handed: &[PathBuf]| {
+        for (n, path) in handed.iter().enumerate() {
+            assert_eq!(std::fs::read_to_string(path).ok().as_deref(), Some(format!("picture {}", n + 1).as_str()), "{}", path.display());
+        }
+    };
+    still(&handed);
+    // The agent's Terminal outlives the App through its Keeper: the App
+    // ends, as for an update, and starts again. The pictures handed stay;
+    // of the folder's files only one of Moonship's a day old goes, and what
+    // is not Moonship's there is left as it is.
+    let folder = handed[0].parent().unwrap().to_owned();
+    let (old, foreign) = (folder.join("handed-1-999.png"), folder.join("notes.txt"));
+    for path in [&old, &foreign] {
+        std::fs::write(path, "old").unwrap();
+        let day_old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(day_old).unwrap();
     }
+    drop(app);
+    let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env("TMPDIR", &temporary));
+    app.ask("page on");
+    until(|| app.row("local.Orbit").is_some());
+    until(|| !old.exists());
+    still(&handed);
+    assert!(foreign.exists());
 }

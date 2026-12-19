@@ -64,6 +64,9 @@ pub(super) struct BrowserMore {
     /// The cookies of an import left out as they were read, and their
     /// sites.
     skipped: (usize, Vec<String>),
+    /// The pictures handed to agents more than a day ago were let go of,
+    /// once at the start.
+    swept: bool,
 }
 
 /// What a menu of the browser's chose.
@@ -343,6 +346,10 @@ impl Viewer {
     /// What runs on: the profiles told, other browsers read, elements on
     /// their way.
     fn tend_browser_more(&mut self, view: View) {
+        if !self.browser_more.swept {
+            self.browser_more.swept = true;
+            let _ = std::thread::Builder::new().name("handed pictures".into()).spawn(|| browser_elements::forget_old_handed(&std::env::temp_dir()));
+        }
         if self.has_browser() {
             self.sync_browser_profiles(view);
         }
@@ -892,7 +899,8 @@ impl Viewer {
             }
         }
         // A picture handed off is no longer its page's: an agent may read it
-        // minutes later, so it stays until Moonship quits. The list empties.
+        // minutes later, or after Moonship started again, so it stays for a
+        // day. The list empties.
         let elements: Vec<_> = card.elements.iter().map(|element| browser_elements::Element { picture: browser_elements::hand_off(&element.picture), ..element.clone() }).collect();
         let _ = self.browser(view, &format!("perform {} elements-sent", card.page));
         if to.chat {

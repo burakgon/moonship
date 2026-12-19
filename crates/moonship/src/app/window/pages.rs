@@ -552,6 +552,16 @@ impl StandIn {
     fn obey(&mut self, words: &[&str]) -> Result<String, String> {
         match words {
             ["on"] => {
+                // As the browser starts: the picture folders of an App that
+                // is gone go, which in a test's folder is any but this one's.
+                let own = pictures_folder();
+                for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let pid = name.strip_prefix("moonship-elements-").filter(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
+                    if pid.is_some() && entry.path() != own && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        let _ = std::fs::remove_dir_all(entry.path());
+                    }
+                }
                 self.on = true;
                 Ok(String::new())
             }
