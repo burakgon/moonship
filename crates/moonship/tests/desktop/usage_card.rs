@@ -84,7 +84,9 @@ fn the_card_shows_another_computers_accounts_as_its_core_reads_them() {
     holds(&mut app, "usage-place place1 ", "| studio | 4 accounts");
     app.click("usage-place place1");
     holds(&mut app, "usage popover ", "| studio");
-    holds(&mut app, "usage-line studio.codex ", "resets | Resets | 3 banked | next ends in 2d 5h");
+    // The time to go ticks while the test waits (2d 5h becomes 2d 4h):
+    // the words before it are what is read.
+    holds(&mut app, "usage-line studio.codex ", "resets | Resets | 3 banked | next ends in 2d ");
     holds(&mut app, "usage-block studio.claude ", "| Max");
     // Used chosen: the card and the bar say what is used, and it is kept.
     app.click("button usage-picker");
