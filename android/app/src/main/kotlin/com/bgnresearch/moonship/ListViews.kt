@@ -248,7 +248,8 @@ private fun NoticeRow(host: Computer, notice: Notice, named: Boolean, press: () 
             Column(Modifier.weight(1f)) {
                 Text(said(notice.title), color = ink.text, fontSize = 15.sp, fontWeight = if (notice.read) FontWeight.Normal else FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (notice.body.isNotEmpty()) Text(said(notice.body), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 3,
+                // A pull request's news may be several sentences: each is said on its own.
+                if (notice.body.isNotEmpty()) Text(saidSentences(notice.body), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 3,
                     overflow = TextOverflow.Ellipsis)
                 val about = listOfNotNull(host.profile.name.takeIf { named }, notice.about.ifEmpty { null }, ago(notice.at)).joinToString(" · ")
                 Text(about, color = ink.quiet, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
