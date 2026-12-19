@@ -471,6 +471,8 @@ class Request private constructor(
         fun inbox(parent: Int) = command(40, 11, parent)
         fun collected(receipt: String) = command(40, 12) { string(receipt) }
         fun models(agent: String) = command(41) { string(agent) }
+        /** The Core's Moonship version as text, "0.30.1" (0.29 on). */
+        fun coreVersion() = command(69)
         /** The computer's profiles anew (0.25), answered with the same JSON its list has; [words] as `moonship profiles`
          * takes them, none to only read them. */
         fun profiles(words: List<String> = emptyList()) = command(62) {

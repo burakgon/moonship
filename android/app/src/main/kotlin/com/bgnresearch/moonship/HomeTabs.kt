@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 /** The five tabs under the list (0.31), each a word under its icon, in one order on every size of screen. */
 internal enum class HomeTab(val words: Int, val glyph: G, val tag: String) {
@@ -174,6 +175,16 @@ private fun MorePage(fleet: Fleet, compact: Boolean) {
     val hosts = fleet.saved
     LaunchedEffect(hosts.filter { it.interactive }.map { it.connectionId }) {
         for (host in hosts) if (host.interactive && host.agentProfiles != null) host.readPlans()
+        // Each computer's Moonship, asked of one of 0.29 or later (request 69), for "Moonship 0.30.1 · up to date".
+        for (host in hosts) if (host.interactive && host.board.able) host.scope.launch {
+            host.coreVersion = try {
+                (host.request(com.bgnresearch.moonship.bridge.Request.coreVersion()) as? com.bgnresearch.moonship.bridge.Reply.Text)?.text?.trim()?.take(32)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
     Column(Modifier.fillMaxSize().testTag("more-page")) {
         Top(t(R.string.tab_more))
@@ -228,7 +239,15 @@ private fun ComputerLine(fleet: Fleet, host: Computer) {
         if (host.needsLogin) fleet.signIn(host) else allow { host.start() }
     }
     Box {
-        Detail(visibleText(host.profile.name), Modifier.testTag("more-computer-${host.id}"), subtitle = host.status(), icon = G.Laptop,
+        // Its Moonship's version where it was told, "Update it there" where it is older than this phone's.
+        val version = host.coreVersion?.takeIf { host.interactive && it.matches(Regex("""\d+\.\d+\.\d+.*""")) }
+        val subtitle = when {
+            version != null && olderThan(version, BuildConfig.VERSION_NAME) -> t(R.string.more_version_update, version)
+            version != null -> t(R.string.more_version_current, version)
+            host.interactive && !host.board.able -> t(R.string.more_version_before)
+            else -> host.status()
+        }
+        Detail(visibleText(host.profile.name), Modifier.testTag("more-computer-${host.id}"), subtitle = subtitle, icon = G.Laptop,
             tone = ink.text, hint = false, end = {
                 Box {
                     Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("more-computer-menu-${host.id}")) { menu = true }
@@ -272,4 +291,17 @@ private fun UsageLine(fleet: Fleet, host: Computer, profile: com.bgnresearch.moo
         Text(words, color = ink.muted, fontSize = 14.sp, maxLines = 2)
     }
     if (open) UsageSheet(host) { open = false }
+}
+
+/** Whether version [a] comes before [b], by their first three numbers. */
+internal fun olderThan(a: String, b: String): Boolean {
+    fun parts(v: String) = v.split('.', '-', '+').take(3).map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    val x = parts(a)
+    val y = parts(b)
+    for (i in 0 until 3) {
+        val l = x.getOrElse(i) { 0 }
+        val r = y.getOrElse(i) { 0 }
+        if (l != r) return l < r
+    }
+    return false
 }

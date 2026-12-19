@@ -142,4 +142,7 @@
     <string name="new_workspace_title">New Workspace</string>
     <string name="pair_another_way">Connect Another Way (SSH)…</string>
     <string name="start_recent">Or go on with a recent conversation</string>
+    <string name="more_version_current">Moonship %1$s · up to date</string>
+    <string name="more_version_update">Moonship %1$s · Update it there</string>
+    <string name="more_version_before">Moonship before 0.29 · Update it there</string>
 </resources>
