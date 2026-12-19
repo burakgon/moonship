@@ -473,7 +473,9 @@ struct NoticesSheet: View {
                     Text(verbatim: Self.age(notice.at, now: host.clockNow)).font(.footnote).monospacedDigit()
                         .foregroundStyle(Ink.tertiary)
                 }
-                let place = [notice.about, ChatWords.local(notice.body)].filter { !$0.isEmpty }.joined(separator: " · ")
+                // "From Terminal 3", "Merged into main. It conflicts with main now.": the Core's words.
+                let place = [ChatWords.local(notice.about), ChatWords.sentences(notice.body)].filter { !$0.isEmpty }
+                    .joined(separator: " · ")
                 if !place.isEmpty {
                     Text(verbatim: place).font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(2)
                 }

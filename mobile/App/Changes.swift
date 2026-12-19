@@ -160,7 +160,7 @@ struct ChangesView: View {
         .alert("Changes", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(verbatim: issue ?? "")
+            Text(verbatim: ChatWords.sentences(issue ?? ""))
         }
     }
 
@@ -277,7 +277,9 @@ struct ChangesView: View {
     }
 
     private func quiet(_ text: String) -> some View {
-        Text(verbatim: text).font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 10).padding(.top, 6)
+        // The computer's words: in the phone's language by the engine's table.
+        Text(verbatim: ChatWords.sentences(text)).font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 10)
+            .padding(.top, 6)
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .accessibilityIdentifier("changes-result")
     }

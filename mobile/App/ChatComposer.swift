@@ -498,7 +498,8 @@ struct ChatComposer: View {
             let answer = try? await feed.session.request(["do": "commands"])
             commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap { command in
                 command["name"]?.string.map {
-                    ($0.hasPrefix("/") ? $0 : "/" + $0, command["about"]?.string ?? "", command["hint"]?.string ?? "")
+                    // What it does, in the phone's language where the engine's table says it.
+                    ($0.hasPrefix("/") ? $0 : "/" + $0, ChatWords.local(command["about"]?.string ?? ""), command["hint"]?.string ?? "")
                 }
             }
         } else if mark == "@", paths == nil, let bridge = host.bridge {
