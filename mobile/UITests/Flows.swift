@@ -110,7 +110,16 @@ final class Flows: XCTestCase {
     private func showList() {
         let back = app.buttons["BackButton"].firstMatch
         let line = app.buttons["workspace-back"].firstMatch
-        if back.exists && back.isHittable { back.tap() } else if line.exists && line.isHittable { line.tap() }
+        if back.exists && back.isHittable { back.tap() } else if line.exists && line.isHittable {
+            // Its middle, not its corner: on a Duo's cover the corner is the display's rounded edge.
+            line.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).tap()
+        }
+        if !app.buttons["new-workspace"].waitForExistence(timeout: 3) {
+            // Back as a thumb goes: from the screen's left edge.
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -6027,8 +6036,10 @@ final class Flows: XCTestCase {
             let count = app.buttons["workspace-tabs-count"].firstMatch
             if count.waitForExistence(timeout: 4) {
                 count.tap()
-                let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs-row-'"))
-                    .containing(named).firstMatch
+                // A row says its icon, its name and its line: "›_, orbit sh, Idle".
+                let row = app.buttons.matching(NSPredicate(
+                    format: "identifier BEGINSWITH 'tabs-row-' AND (label CONTAINS %@ OR label CONTAINS %@ OR label BEGINSWITH %@)",
+                    " " + name + ",", ", " + name + ",", name + ",")).firstMatch
                 if row.waitForExistence(timeout: 5) { row.tap() } else { putAway() }
             }
         }
@@ -6462,19 +6473,26 @@ final class Flows: XCTestCase {
         sleep(2)
         capture("iPad, the list", fold: false)
         openPlayed("Draw less", chat: false)
-        sleep(2)
+        // The computer reached and the workspace's bar in place first.
         let changes = app.buttons["changes-pill"].firstMatch
-        if changes.waitForExistence(timeout: 6) {
-            changes.tap()
-            sleep(3)
-            capture("iPad, Changes in the third column", fold: false)
+        _ = changes.waitForExistence(timeout: 40)
+        sleep(3)
+        let segment = app.buttons["panel-changes"].firstMatch
+        if !segment.exists {
+            let toggle = app.buttons["toggle-panel"].firstMatch
+            if toggle.waitForExistence(timeout: 5) { toggle.tap() } else if changes.exists { changes.tap() }
+        } else {
+            segment.tap()
         }
-        let pull = app.buttons["workspace-pull-column"].firstMatch
+        sleep(4)
+        print("MEASURE iPad column \(app.buttons["panel-changes"].firstMatch.exists ? "shown" : "not shown")")
+        capture("iPad, Changes in the third column", fold: false)
+        let pull = app.buttons["panel-pull"].firstMatch
         if pull.waitForExistence(timeout: 6) {
             pull.tap()
         } else {
-            let segment = app.buttons["panel-pull"].firstMatch
-            if segment.waitForExistence(timeout: 4) { segment.tap() }
+            let button = app.buttons["workspace-pull-column"].firstMatch
+            if button.waitForExistence(timeout: 4) { button.tap() }
         }
         sleep(4)
         capture("iPad, the pull request in the third column", fold: false)
