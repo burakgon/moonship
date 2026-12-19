@@ -289,10 +289,12 @@ fn settle(job: &mut Job, core: &mut UnixStream) {
         job.git = 0;
         job.state = "done".into();
         job.percent = 100;
-        job.said = match (job.workspace.is_empty(), listed(core, &folder)) {
-            (false, _) | (true, Some(true)) => String::new(),
-            (true, Some(false)) => format!("The clone is at {}, but Moonship could not add it as a project: Add Project… takes it.", tilde(&folder)),
-            (true, None) => format!("The clone is at {}. Where it is not among the projects, Add Project… takes it.", tilde(&folder)),
+        // Added, where its workspace was noted or the list holds it.
+        let added = if job.workspace.is_empty() { listed(core, &folder) } else { Some(true) };
+        job.said = match added {
+            Some(true) => String::new(),
+            Some(false) => format!("The clone is at {}, but Moonship could not add it as a project: Add Project… takes it.", tilde(&folder)),
+            None => format!("The clone is at {}. Where it is not among the projects, Add Project… takes it.", tilde(&folder)),
         };
         job.save();
         return;
