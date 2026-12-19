@@ -550,7 +550,8 @@ struct ChatStep: View {
                     Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
                         size: 13.5, design: .monospaced
                     )
-                    .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
+                    // Never cut in its middle (0.31): a running one wraps to two lines.
+                    .foregroundStyle(Ink.secondary).lineLimit(item.state == "running" ? 2 : 1).truncationMode(.tail)
                     Spacer(minLength: 6)
                     // Counts and times on one line, whole: what the step acted on gives way.
                     if let add = item["add"]?.int, add > 0 {

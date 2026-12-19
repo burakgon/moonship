@@ -518,9 +518,16 @@ struct NewWorkspaceSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Its name and Cancel (0.31), as every sheet of the app.
+            HStack {
+                Text("New Workspace").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Cancel") { fleet.panel = nil }.accessibilityIdentifier("new-workspace-cancel")
+            }
+            .padding(.horizontal, 4).padding(.bottom, 4)
             TextField(
                 agent.isEmpty || !tasks
-                    ? "Name this workspace" : "What should \(agentTitle) do?",
+                    ? "Name" : "What should \(agentTitle) do?",
                 text: Binding(get: { draft.words }, set: { draft.words = $0 }), axis: .vertical
             )
             .font(.title3).lineLimit(1...8).focused($focused)
@@ -876,7 +883,7 @@ private struct ResumeBand: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Go on with").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+            Text("Or go on with a recent conversation").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
                 .frame(height: 28, alignment: .bottom).padding(.horizontal, 4)
             ForEach(talks, id: \.key) { talk in
                 Button {

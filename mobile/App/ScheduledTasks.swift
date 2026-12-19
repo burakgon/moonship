@@ -490,6 +490,10 @@ private struct TaskRow: View {
                 : task.next.map { String(localized: "Next \(TaskTime.moment($0, now: book.now, zone: book.zone))") }
                     ?? String(localized: "No more runs")
         var parts = [next, TaskWords.when(task, now: book.now, zone: book.zone)]
+        // "Last: done", "Last: failed": the last end in words beside its dot (0.31).
+        if let last = task.last, !task.running {
+            parts.append(String(localized: "Last: \(TaskWords.end(last.end).lowercased())"))
+        }
         if task.notInGit { parts.append(String(localized: "In the folder itself")) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -622,7 +626,7 @@ struct TaskPage: View {
                             "The agent's own settings and the repository's settings for it still apply: what they allow, it does without asking."
                     ), Ink.secondary)
             }
-            if !task.check.isEmpty { pair("Check First", String(localized: "Runs only where this ends with 0: \(task.check)")) }
+            if !task.check.isEmpty { pair("Check First", String(localized: "Runs only if this command succeeds: \(task.check)")) }
             pair("Limits", TaskWords.limits(task))
             pair(
                 "After Sleep",

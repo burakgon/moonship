@@ -135,12 +135,12 @@ struct BackTitle: UIViewControllerRepresentable {
                     let list = navigation.viewControllers.first
                 {
                     let back = UIBarButtonItem(
-                        title: waiting > 0 ? waiting.formatted() : "", style: .plain, target: nil, action: nil)
+                        title: "", style: .plain, target: nil, action: nil)
                     back.accessibilityLabel =
                         waiting > 0
                         ? String(localized: "Workspaces, \(waiting) waiting") : String(localized: "Workspaces")
                     list.navigationItem.backBarButtonItem = back
-                    list.navigationItem.backButtonDisplayMode = waiting > 0 ? .default : .minimal
+                    list.navigationItem.backButtonDisplayMode = .minimal
                     keepSwipe(navigation)
                 }
                 next = controller.parent

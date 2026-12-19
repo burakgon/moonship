@@ -205,8 +205,9 @@ struct NewTabSheet: View {
             Button {
                 path.append(profile.id)
             } label: {
-                Image(systemName: "slider.horizontal.3").font(.system(size: 17 * size.signs))
-                    .foregroundStyle(Ink.secondary).frame(width: 44).frame(maxHeight: .infinity).contentShape(.rect)
+                Text("Options").font(.subheadline.weight(.medium))
+                    .foregroundStyle(Ink.secondary).padding(.horizontal, 6).frame(minWidth: 44).frame(maxHeight: .infinity)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain).padding(.leading, 4).padding(.trailing, 10)
             .accessibilityLabel("Options for \(profile.title)")

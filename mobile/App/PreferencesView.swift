@@ -230,7 +230,7 @@ struct PreferencesView: View {
                     Text("Alerts and lock")
                 } footer: {
                     Text(
-                        "Alerts use live status reports. If iOS suspends the connection, new reports arrive the next time you open Moonship."
+                        "Alerts come while Moonship is open or was open in the last minutes."
                     ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Section("About Moonship") {

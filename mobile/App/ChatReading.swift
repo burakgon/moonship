@@ -147,12 +147,13 @@ struct ChatWorkStrip: View {
         var parts = [String]()
         if agents > 0 { parts.append(agents == 1 ? String(localized: "1 agent") : String(localized: "\(agents) agents")) }
         if shells > 0 { parts.append(shells == 1 ? String(localized: "1 shell") : String(localized: "\(shells) shells")) }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     var body: some View {
         if !feed.running.isEmpty || !steps.isEmpty {
-            HStack(spacing: 8) {
+            // Two lines (0.31): what runs by itself, then the plan's step.
+            VStack(alignment: .leading, spacing: 0) {
                 if !feed.running.isEmpty {
                     Button {
                         feed.sheet = .running
@@ -177,10 +178,9 @@ struct ChatWorkStrip: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("chat-strip-running")
                 }
-                if !feed.running.isEmpty && !steps.isEmpty { Spacer(minLength: 4) }
                 if !steps.isEmpty { plan }
-                if steps.isEmpty { Spacer(minLength: 0) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
             .padding(.horizontal, 12).padding(.bottom, 6)
@@ -196,14 +196,15 @@ struct ChatWorkStrip: View {
             feed.sheet = .panel(.todos)
         } label: {
             HStack(spacing: 8) {
-                if let current, steps.indices.contains(current) {
-                    Text(verbatim: steps[current]["text"]?.string ?? "").chatFont(size: 14).lineLimit(1)
-                }
-                Text(all ? String(localized: "All done") : "\((current ?? 0) + 1) of \(steps.count)")
+                Text(all ? String(localized: "All done") : String(localized: "Step \((current ?? 0) + 1) of \(steps.count)"))
                     .chatFont(size: 13, digits: true).foregroundStyle(Ink.secondary).fixedSize()
+                if !all, let current, steps.indices.contains(current) {
+                    Text(verbatim: "· " + (steps[current]["text"]?.string ?? "")).chatFont(size: 14).lineLimit(1)
+                }
+                Spacer(minLength: 0)
                 Image(systemName: "chevron.up").chatFont(size: 11, weight: .semibold).foregroundStyle(Ink.secondary)
             }
-            .frame(minHeight: 40).contentShape(.rect)
+            .frame(minHeight: 34).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Plan"))

@@ -277,7 +277,6 @@ struct TabStrip: View {
             } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                    if waiting > 0 { Text(verbatim: waiting.formatted()).font(.subheadline.weight(.semibold)) }
                 }
                 .padding(.leading, 10).padding(.trailing, 6).frame(minWidth: 40, minHeight: line).contentShape(.rect)
             }

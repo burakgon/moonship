@@ -313,11 +313,11 @@ struct TaskFormSheet: View {
                         verbatim: draft.files == 1
                             ? String(
                                 localized:
-                                    "1 file goes with the words, as it is: a task's files are given to it in Moonship on its computer."
+                                    "This task has 1 file. Files can be changed on the computer only."
                             )
                             : String(
                                 localized:
-                                    "\(draft.files) files go with the words, as they are: a task's files are given to it in Moonship on its computer."
+                                    "This task has \(draft.files) files. Files can be changed on the computer only."
                             ))
                 }
             }
