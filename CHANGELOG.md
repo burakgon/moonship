@@ -1,5 +1,246 @@
 # Moonship release notes
 
+## 0.29.0 · 2026-12-19
+
+### Read a conversation, not a log
+
+- A chat has a head with its name, and at its right how much of the agent’s work shows: Everything, Hide What Worked or Only Messages. Chats show, in Settings, is the same choice.
+- Hide What Worked folds a run of steps that went well into one line, such as “read 3 files · ran 2 commands”. Whatever you choose, what failed, what still runs and every question stay in sight.
+- A press on the name opens a card about the conversation: its model and effort, folder, plan, how full the context is, the tokens used, the cost where Claude Code tells it, the servers it started with Open and Stop, its pull request and the files it changed. A double-click on the name renames the chat in place.
+- A rail at the chat’s right edge has a mark for each of your messages. Point at one to read it, press it to go there. ⌥↑ and ⌥↓ go to the message before or after, and Jump to Latest brings you back when new words came while you read above.
+- A command that runs shows its last five lines live under it, with how long it has run, and Stop where Claude Code can stop it alone.
+- One strip above the field holds the sub-agents and shells that go on in the background, each with its time and Stop, and Stop All. At its right stands the plan’s step on now, “2 of 4”.
+- Code blocks are coloured and name their file, which a press opens. Tables have real columns and copy as Markdown, as CSV or for a spreadsheet. A picture on this computer that an answer names shows under it. A long message folds, with Show All.
+- A compaction is one quiet line with the sizes it went between: “Conversation compacted · 412K → 38K tokens”.
+
+### Write on while the agent works
+
+- Under the field it says what Return does now, ↩ waits its turn or ↩ adds to this turn, and ⌘↩ does the other once. Return while an agent works, in Settings, chooses what Return does at first.
+- Messages that wait stand as cards over the field, in the order they will go: Send Now, the pencil to change one, × to take it away. Drag a card to move it, and Send All Now where several wait.
+- When you stop the agent, what waits stays: “Paused since you stopped it.” with Clear All and Resume. A message that did not get there says Not sent, with Send Again.
+- ↑ in an empty field brings back what you said before, in this conversation first and then anywhere in the project.
+- A draft is never lost. The chat keeps what its field holds, words, quotes, files and pictures, through a switch of tabs, a closed window, an update and a restart.
+- ⌘S puts a draft aside and empties the field. ⌘S in an empty field, or /drafts, lists the drafts put aside in the project, for any of its chats to take up.
+- Add to Chat (⇧⌘L, in the Edit menu and the right-click menu) quotes what you selected in a terminal, a file, a diff, an answer or a web page, as a chip that says where it is from. Reply, beside Copy under a message, quotes it.
+- A paste of more than 40 lines or 5,000 characters becomes a chip, “Pasted text · 412 lines”, which you can read or turn back into words. ⇧⌘V pastes words as they are.
+- / lists every command the chat has, Moonship’s own and the agent’s, each with what it does and what may follow it.
+- One control beside the model says what the agent may do unasked, in the same words for every agent: Ask First, Accept Edits, Auto or Full Access, each where the agent has it, with Plan First as a switch beside it. Shift-Tab goes round Ask First, Accept Edits, Plan First and Auto, and never to Full Access, which is chosen from the control alone.
+- Mark a picture up before it goes, with a click on its tile in the field or Mark Up over a picture of the conversation: Box, Arrow, Pen, numbered pins, words, and Cover for what nobody should see.
+- From a shell: moonship chat stop pauses what waits, and moonship chat resume lets it go.
+
+### Take a turn back, fork it, ask on the side
+
+- Every turn of a chat keeps the files of its folder as they were, as Git trees in your repository’s own store. Your index, HEAD, branches and stash are never touched, and git status and a push show nothing of it.
+- The files card under an answer opens Changes on what that turn alone changed, “Turn 3 of this chat”.
+- Edit from Here, the pencil beside Copy on a message of yours, takes the conversation back to before it and puts its words in the field. Take the Files Back Too puts the files back as well, Keep the Files leaves them. Undo brings it all back until you send again.
+- Fork from Here under an answer, /fork, or File ▸ Fork Conversation opens a new tab, “Fork of …”, that goes on from that point with Claude Code or Codex. The first chat stays as it was.
+- /btw or /side, or Ask on the Side on words you select, opens a side question in a chat beside: it knows the conversation and leaves it untouched. Add to the Chat under its answer quotes the answer back.
+- Continue with Another Agent…, in the File menu and the tab’s menu, has another agent go on in a new chat, “Continued: …”, told what was said.
+
+### The agent’s own commands, in its chat
+
+- Panels open above the field for what the agent’s own program shows with its commands: Claude Code Status or Codex Status, Context, MCP Servers, Memory Files, Permissions, Sub-agents, To-dos and Review with Codex. Each is in /, in the tab’s menu, in the View menu and in Search, and only where the agent has it.
+- MCP Servers shows each server’s state and tools and signs one in. With Claude Code it turns a server off and on and reconnects it.
+- Memory Files lists the files the agent reads, in its order, and adds a line for it to remember. Permissions lists every rule with where it is kept, and Remove takes one out.
+- A line that begins with ! runs in the workspace, as in the agent’s own program, and the agent is told of it.
+- ⌥T turns Claude Code’s thinking off and on, ⌃T shows the to-dos, and ⌃B puts the command Claude Code runs in the background.
+- /clear begins a new conversation in a chat of Claude Code or Codex. /init and /stop work with Codex.
+
+### Pi, OpenCode and other agents as chats
+
+- Pi is a chat. Choose Chat under it where agents start, or type pi in a shell and press Chat above the tabs. The chat and Pi’s own screen show one conversation.
+- A Pi chat shows Pi’s steps, its edits with their lines, its extensions’ questions as cards, its model and effort, pictures, Stop and the ring of its context. Where Pi is not signed in, Sign In in Terminal opens Pi’s own screen.
+- A line that begins with ! runs as a command in a Pi chat, as in Pi’s prompt, and !! runs it without Pi reading it.
+- OpenCode is a chat, and so are Gemini CLI, Qwen Code, Kimi, Droid, Auggie and Cline where they are installed: each with its plan, its steps and edits, the leave it asks on cards, its models and its modes. A folder it does not trust yet asks first, with Trust and Go On.
+- Resume a Conversation… (⌘Y) lists Pi’s and OpenCode’s conversations too, and resumes one as a chat or in a Terminal.
+- The model picker names Pi’s models as Pi does.
+- From a shell: moonship open -- chat:pi, chat:opencode or chat:gemini.
+
+### When a plan runs out
+
+- A profile can name another to start in its place while its plan is used up: When its plan is used up, on its page in Agents. The picker says so before you choose, “until 09:00 → Personal”, and a start that falls back says so once.
+- A chat that its plan stopped says until when. Go On at 05:24 sends “continue” then, once, unless you write first. Continue with Personal starts the fallback in a new tab with the conversation so far in its field, for you to read and send.
+- Chats go on at a reset, in Settings, makes going on the way of every chat. It works for Claude Code and Codex, which tell when a plan starts anew.
+- A project can always start with one profile, and its work always go in one place: Always Start With… and New Work Goes In in the project’s menu, or Always Start Orbit With This at the foot of the picker.
+- Show in Pickers, on a profile’s page, leaves a profile out of every picker. It stays signed in, and its conversations still resume.
+- A profile can have a colour, a dot before its name in the pickers, on its tabs and in the list.
+- From a shell: moonship profiles set claude@work fallback claude@personal, hidden yes, colour blue; moonship profiles always; moonship chat go-on 2.
+
+### Git to the end of the branch
+
+- The button in Changes names the next step for every state of the branch: Continue merge, Commit 3 files…, Pull 1 commit, Push 2 commits, Push (replaces the remote branch)…, Update from main, Open pull request… or View #12. The arrow beside it lists every other step, and one that cannot be taken yet says why.
+- Pull brings in what was pushed to the branch. Update from main merges the base into it, and before the branch is pushed Rebase onto main… puts its commits on top instead.
+- A push that replaces the remote branch, after a rebase or an amend, asks first and says how many commits it replaces. If someone pushed in the meantime, it replaces nothing.
+- Moonship fetches by itself when the window comes to the front and every few minutes while Changes is open. It never asks for a password.
+- A conflict is a state of the panel. Each file is settled by one press on the side to use, with Undo, or the whole is handed to the agent, and Continue or Abort finishes it. A branch in a conflict says so on its row in the list.
+- Discard Changes… on a file, Discard all changes… under the arrow, or ⌘⌫ in a diff asks first, then keeps the changes in Git’s stash, “Discarded from” the workspace’s name, with Undo.
+- Amend last commit… corrects the last message or adds files to it.
+- Switch branch… lists the project’s branches and its remotes’, makes a new one, and takes changed files along or keeps them in the stash, with Restore when you come back.
+- A diff shows the uncommitted work, This Branch or one commit, side by side in a wide window, with Hide Whitespace or Show Whole File. ⌥↓ and ⌥↑ go from change to change.
+- When a hook refuses a commit, the panel shows what it printed and offers it to the agent.
+- From a shell: moonship projects fetch, pull, update, continue, abort, resolve, discard, restore, amend, refused, branches, switch, and push … replace.
+
+### Pull requests in the window
+
+- View #12 in Changes, View ▸ Pull Request or Search opens the pull request’s page over the window: one sentence on where it stands with its next step, its checks, its conversation and its files.
+- Merge from there: Squash and Merge and the repository’s other ways, Merge When Checks Pass, Add to Merge Queue, Update Branch, Mark Ready, Reopen and Delete Branch.
+- A failed check opens at the step it failed, with the notes it left on lines and the end of its log. Rerun Failed and Rerun All run them again.
+- Reply to a review thread and Resolve it, request a review, edit the description and comment, on the page.
+- Fix the Failing Checks, Answer the Review and Resolve the Conflicts put the task, with what failed or was asked, in your agent’s field, for you to read and send.
+- Each workspace’s row ends in its pull request’s mark: × #128 when checks fail, a dot while they run, a tick when they pass. An alert comes when checks fail, a review or a comment arrives, the branch comes to conflict or it is merged. Watch pull requests, in Settings, turns the looking off.
+- Tell the agent, the eye at the top of the page, has the computer tell the workspace’s agent of failed checks, new comments and a conflict by itself, once per change, and never while it works or asks you. It is off until you turn it on.
+- Search finds a pull request by #128 or its title, and Go ▸ Pull Requests… lists every one Moonship has seen on this computer.
+- The sparkle in the commit message field, and beside a pull request’s title, has your agent write the text from what you chose, in the style of the repository’s own commits, for you to correct. Writes commit messages and pull requests, in Settings, names the agent that writes.
+
+### The list tells you who needs you
+
+- Mark a row Done with the tick on it or ⌘⇧S. It folds into a Done line at its project’s foot, and comes back by itself as soon as its agent works again, asks you something or fails.
+- Snooze a row with the clock on it or ⌃⌘S: In 1 Hour, This Evening, Tomorrow, Next Week, or Until a Time… such as fri 14:00. It comes back then, or earlier if its agent asks or fails.
+- Archive (Deletes Nothing), in a workspace’s menu or ⌃⌘A, takes it out of the list and keeps it whole. Go ▸ Archived Workspaces… lists them with Restore and Delete….
+- Each of the three says at the window’s foot what it did, with Undo. ⌘-click and Shift-click choose many rows, and a bar at the list’s foot acts on all of them.
+- The funnel at the list’s head shows All, Needs You, Working or Mine Today, and hides Done rows or workspaces without agents.
+- The bell at the list’s foot, or ⌘⇧I, lists every notification of the computer, newest first: what finished, asked or failed, a pull request’s checks and scheduled tasks. A press goes there. Every window shows the same list, and it is kept through a restart.
+- Notifications, in Settings, says what rings for each kind: a sound, a banner or the Dock’s number. Choose a sound of your own and its loudness, and quiet hours such as 22:00-08:00.
+- Mute Notifications, in a workspace’s or an agent’s menu, keeps its row and rings nothing for it.
+- A workspace is marked Done by itself when its pull request is merged, and, if you choose, once it was left untouched for some days. Neither touches a row whose agent works, asks or failed, and nothing is archived or deleted by itself.
+- From a shell: moonship notifications, and moonship list done, snooze, mute and read.
+
+### Actions, and your own editor
+
+- An action is a named command of a project: Dev, Test, Lint, Build or one of your own. Moonship proposes them from package.json, a Makefile, a justfile, Cargo.toml, a Procfile, t3.json and orca.yaml, and nothing runs until you keep one.
+- The Run button above the tabs runs the action used last (⌘R) in a tab named after it, and shows whether it runs, failed or passed. Its caret, or ⌥⌘R, lists the others. Each can have a key from ⌃⌘1 to ⌃⌘9, and Search finds “Run Test in Orbit”.
+- While a server runs, the button offers Restart, Stop and Open localhost:5173/. An action can open its address in the browser by itself once it is up.
+- Hand Test’s Failure to the Agent gives an agent the command, the code it ended with and the end of its output.
+- Edit Actions… opens the Actions sheet. An action kept In the Repository goes into .moonship/actions.json, for everyone who works on the project.
+- An action can run When a Workspace Is Made or Before a Workspace Is Deleted. One from the repository that runs by itself waits for your Allow, and again when its command changes.
+- Open In, beside the Run button, or ⌥⌘O opens the workspace, or the file in front at its line, in the editor used last: Cursor, VS Code, Zed, Xcode, the JetBrains IDEs or another this computer has. A workspace of another computer opens over Remote SSH in VS Code, Cursor or VSCodium, or in Zed.
+- From a shell: moonship projects actions, with run NAME --wait. Agents have moonship_actions and moonship_action_run.
+
+### A page for every project
+
+- File ▸ Projects…, Project Settings… in a project’s menu, or Open Projects in Settings opens the Projects page: every project of the computer, and All Projects, which each project follows unless its own page says otherwise.
+- A project’s page sets its name, colour and mark in the list, where its workspaces go, how their branches are named and the branch new work starts from.
+- Project variables are NAME and value rows given to every Terminal, agent, action and setup of the project, pasted from a .env file if you like. A profile’s value wins. They stay on that computer, never in the repository and never on a phone.
+- Brought along: a new workspace can have the project’s node_modules, target or other ignored folders, copied at almost no cost in room on APFS and on Linux disks that can, or linked.
+- File ▸ Add Project… clones from an HTTPS or SSH address or owner/name, finds your GitHub repositories as you type, and clones in the background with its progress and Stop. A clone can go in a folder per host and owner.
+- New Project makes a project with Git, a README, a .gitignore of its kind and a first commit, and its repository on GitHub if you like. Publish to GitHub… does that later.
+- Clean Up Workspaces… proposes the merged and the untouched ones with their size and what each holds, and deletes only what you tick, keeping work as Delete always has. Delete by themselves, off until you turn it on, lets merged ones that hold nothing go.
+- A project whose folder moved says “Its folder is missing”, finds a clone of it nearby or takes its new place, and joins its workspaces to it again. Remove from Moonship… forgets a project and leaves its files where they are.
+- From a shell: moonship projects settings, clone, new, publish, cleanup, relocate and remove.
+
+### Files you can manage and read
+
+- The Files tab makes, renames, duplicates and moves files and folders, by dragging too. Move to Trash puts them in the system’s Trash, with Undo.
+- It shows empty folders, what Git ignores dimmed, and with Show Hidden Files (⇧⌘.) the names that begin with a dot. It takes the keys: the arrows, Return to rename, ⌘⌫, ⌘D, and the first letters of a name.
+- Markdown shows as the chat shows it, as Source, Side by Side or Preview (⇧⌘V), and its links open the file and heading they name.
+- Pictures open to fit, with their size, and zoom. ← and → go through the pictures of their folder. A PDF opens page by page on a Mac.
+- A CSV or TSV file opens as a Table whose head stays as you scroll. A press on a column sorts it, and the file stays as it is.
+- What you typed and did not save comes back after the window was closed or stopped: “Your edits are back.”
+- A file the agent changed is read again by itself, or, if you edited it here, asked about: Compare, Keep Mine, Use the New One.
+- Go to Line (⌃G), Go to Heading or Definition… (⇧⌘O), and Find and Replace… (⌥⌘F).
+- Bars beside the lines show what changed since the last commit; a press shows what was there, with Revert. Next Change (⌥F5) goes from one to the next, and Who Changed This Line names the commit.
+- A file that is not text says what it is and its size, with Show in Finder, in place of an error.
+
+### Keys and search
+
+- Change any shortcut in Moonship ▸ Keyboard Shortcuts… (⌥⌘,), or with keybind lines in the settings file as Ghostty writes them. Use my Ghostty keys takes Ghostty’s own.
+- Find in Project… (⇧⌘F) finds words in every file of the project in front, on this computer or another, with Aa, ab and file patterns such as *.rs, !tests. Return opens the line, ⌘Return opens it in your editor.
+- Resume a Conversation… (⌘Y) and Search find conversations by what was said in them, not only by their titles, on every connected computer, and lead to the line in one that is open.
+- Search (⌘P) says what it finds: > commands and settings, @ conversations, #3 a tab, :3000 a server, ? the signs. Settings are found by name.
+- ⌘Z and ⇧⌘Z undo and redo typing in every field of one line.
+- From a shell: moonship projects find, and moonship projects conversations --with.
+- The keys in these notes are the Mac’s. On Linux the menus show each one as it is there.
+
+### A new look
+
+- Settings is a page, with its sections at the left and Search settings, which finds a setting by its name, by what it does or by the words you would use for it. ⌘, or the gear at the list’s foot opens it at the section you left.
+- Every menu in the window is drawn alike, with icons and keys, sub-menus that open as macOS’s do, and typing to go to a row. A right-click menu says what it is of.
+- A tip says what a button does, with its key. Copy Path and Copy Last Answer say Copied at the bottom right. A question stands in the middle of the window, its safe answer on Return.
+- Dark is a neutral grey. The blue-grey dark of before is Slate, in When dark, and OLED stays true black. A theme = dark already in your settings file takes the new Dark.
+- A right click on a link in a Terminal opens it or copies it.
+- Chat width, in Appearance, makes a chat narrow, medium, wide or as wide as its pane.
+- About, in Settings, has the version, Check for Updates, the settings file and the licences.
+
+### A browser with profiles, on a Mac
+
+- Browser profiles keep their cookies, storage and cache apart, so a site can be signed in twice, as two accounts: View ▸ Browser Profiles…. A project can have its own, and its pages and its agents’ open there.
+- A private page (⇧⌘N) keeps nothing once the last private page closes.
+- Import Cookies… brings your sign-ins from Chrome, Arc, Brave, Edge, Chromium, Vivaldi, Opera, Helium, Safari, Firefox or Zen, for the sites you tick and no others. Nothing is ticked before you choose.
+- Point at Elements, in the page’s … menu: press parts of a page and write a note on each. Add to Chat puts them in the agent’s field with their pictures, and Paste in Terminal writes them as words.
+- A page’s tab shows when it plays sound, and a press mutes it. A red count shows the errors it logged, and a press lists them.
+- Reload Without Cache (⇧⌘R) and Find in Page… (⌘F) are in the page’s menu, and zoom is kept per site.
+- From a shell: moonship browser open --profile Work, moonship browser profiles and moonship browser elements.
+
+### Talk instead of typing, on a Mac
+
+- Hold ⇧⌘Space, or click the microphone beside Send, and say what you want. The words stand in the chat’s field, the New workspace page or a Terminal, the newest dim until they settle. A short press starts and a second one stops; Edit ▸ Start Talking does the same.
+- Your words wait for you to read, correct and send. In a Terminal they are typed as one line, never with a Return.
+- What you say is heard by the Mac’s own speech recognition, and nothing is sent anywhere.
+- In Settings you choose the language (the keyboard’s, at first), holding or pressing the key, sending when you stop, stopping after silence, and Your words: names to write your way.
+
+### Scheduled tasks and issues
+
+- A scheduled task tells an agent the same words on a clock: once, every few minutes or hours, every day, on weekdays, on chosen days, monthly or by cron. Go ▸ Scheduled Tasks, or Search.
+- The computer’s Core runs it with every window closed and through an update, never twice for one time. Its form has a check first, a time limit, what to do if the last run still goes, and one catch-up after sleep.
+- What its agent may do unattended is the form’s choice, from Plan First to Full Access, set before the agent reads a word, and never more.
+- Every run is in the task’s history, with how it ended and why. A press opens its conversation, and a run that asks or fails comes into the notifications.
+- Go ▸ Issues lists a project’s GitHub issues: search and filter them, read one with its pictures and comments, comment, close it as done or not planned, reopen it, assign it to yourself, label it, or file a new one.
+- Start a Workspace on an issue fills the New workspace page with its title, its words, its pictures and “Closes #41”, and nothing starts until you press Return. #41 or an issue’s address in Search goes there.
+- From a shell: moonship tasks and moonship issues. Agents have them as MCP tools.
+
+### The first minutes
+
+- A Welcome page at the first start, and from Help ▸ Welcome…: the agents this computer has, with their version and whether they are signed in; chat or terminal; the theme, your Ghostty or iTerm2 settings and the font; alerts; the moonship command; a first project from the folders your agents worked in lately; and other computers and phones. Each step can be skipped.
+- A missing agent shows its makers’ own line for installing it. Install in a Terminal runs that line in a Terminal you watch and can stop.
+- Where no agent is found, the list under + offers Set Up an Agent….
+
+### Your phone
+
+- The iPhone, iPad and Android apps lay themselves out by the width they have: two columns from 700 points wide and 500 high, on a folding phone, a tablet or a large phone on its side.
+- A short screen gives its height to the work. On an iPhone Duo’s cover a terminal shows 17 rows with the keyboard up, where it showed 12.
+- There one line holds the tabs, with back and the menu at its two ends. Changes and the switch between chat and terminal stand at the thumb’s end of the side bar.
+- A chat’s field on a short screen is one row, and grows to five lines as you write.
+- The list has no large title, and its rows are denser. Sheets are as tall as what they hold, and in OLED every sheet has one ground with a thin edge.
+- A chat reads at about seventy characters a line on a wide screen.
+- Folding or opening the phone keeps the terminal, the place you scrolled to and what you typed.
+
+### Your other computers
+
+- A computer with a Moonship before 0.29 works as before. Where you ask it for something of this release, the window says to update Moonship there.
+- Its Changes panel shows what 0.28 showed, without pull, update or conflicts, and the sparkle says “Update Moonship on this computer to have its agent write.”
+- Its files list and open as before; making, renaming or deleting one says “Files are made here once that computer has Moonship 0.29.”
+- Done, Snooze and Archive of its rows say that it “runs a Moonship before 0.29, which cannot do this.”
+- A chat there has none of the agent’s panels, and /mcp typed goes to the agent as words.
+- Its actions, its Projects page, Find in Project, finding what was said, taking a turn back, Scheduled Tasks and Issues each say to update Moonship there first.
+
+### Repairs
+
+- A moonship command run at once in a new Terminal is known as that Terminal’s. Before, its first moonship ask could be told to name a --parent.
+- A Terminal opened from a shell, an agent or a phone comes to the front among its workspace’s tabs at once.
+- Another computer’s row stays connected, with its Open Folder, while the window hears its list again within two seconds of losing it.
+- A chat of an agent that cannot go on in a Terminal offers no Terminal above its tabs.
+
+### Not in this release
+
+- Pull requests and issues are GitHub’s alone.
+- Talking instead of typing, browser profiles, private pages, Import Cookies and Point at Elements are on a Mac alone.
+- Moonship keeps no list of the agents’ MCP servers of its own: an agent’s servers are in the MCP Servers panel of its chat.
+- There is no webhook server, no board and no bots. A scheduled task runs on a clock, never on an event such as a failed check or a pull request opened.
+- There are no projects of several repositories yet, no pane for a phone simulator, no notifications pushed to a phone, no Windows app, no folding in the editor and no diff of pictures.
+- GitHub Copilot and Cursor are not chats yet. OpenCode asks no questions of its own in a chat, and its chat takes no profile arguments. A chat of OpenCode, or of another agent that speaks ACP, cannot go on in a Terminal.
+- An agent in a Terminal, and Antigravity, tell no time when a plan starts anew, so there they do not go on at the reset.
+- An Antigravity chat has no Fork from Here, nor panels for its servers, memory, permissions or sub-agents: those are in its own program, in the Terminal.
+- A fork stays in its workspace, a continuation is always a chat, and Changes shows one turn at a time, from the card under its answer.
+- Checkpoints keep no ignored files, no file over 10 MB, and no new files when more than 20,000 are new at once; a folder outside Git has none.
+- Find in Project replaces nothing and takes no regular expressions. Shortcuts take no key sequences and no double-tapped modifiers.
+- An action runs nothing when an agent’s turn ends, and is not typed into a Terminal without running. Open In has no command of your own.
+- The pull request page has no labels or reactions, does not edit or delete a posted comment, and does not approve or review another person’s pull request.
+- Issues are read one project at a time, the first 50 by the filters, and an issue’s title and words are not edited in the window.
+- Rows of the list are not dragged into another order, and a workspace does not nest under the one it was made from.
+- A project’s actions and its profile are not on its page yet. Its variables come from no secret store such as the keychain.
+- A PDF opens page by page on a Mac alone.
+- The phone apps have no browser profiles, Files editor tools, Projects page, Welcome page, shortcuts of your own, Find in Project, dictation of Moonship’s own, ! lines, marking up a picture or the new Settings page.
+
 ## 0.28.0 · 2026-12-19
 
 ### The same start on your phone
