@@ -129,12 +129,13 @@ pub trait Hearing {
 /// names a script; the Mac's own where it may be used (an app that says
 /// why it listens); none otherwise, and none on Linux.
 pub fn ear() -> Option<Box<dyn Ear>> {
-    if let Some(path) = std::env::var_os("MOONSHIP_VOICE_SCRIPT") {
-        return Some(Box::new(Script::new(path.into())));
-    }
-    // A recorder named in the environment comes first: a lab's stand-in.
+    // A recorder named in the environment comes first: a lab's stand-in
+    // that plays a recording.
     if std::env::var_os("MOONSHIP_RECORDER").is_some_and(|v| v != "none") {
         return recorder();
+    }
+    if let Some(path) = std::env::var_os("MOONSHIP_VOICE_SCRIPT") {
+        return Some(Box::new(Script::new(path.into())));
     }
     mac().or_else(recorder)
 }
