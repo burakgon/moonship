@@ -328,7 +328,12 @@ fn fetch(url: &str) -> Option<PathBuf> {
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|status| status.success());
-    (ok && std::fs::rename(&part, &to).is_ok()).then_some(to)
+    // A curl before 8.4 lets a body of unknown length past its limit.
+    let whole = ok && std::fs::metadata(&part).is_ok_and(|m| m.len() <= 20_000_000);
+    if !whole {
+        let _ = std::fs::remove_file(&part);
+    }
+    (whole && std::fs::rename(&part, &to).is_ok()).then_some(to)
 }
 
 impl IssuesPage {
