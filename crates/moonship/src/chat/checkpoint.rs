@@ -206,7 +206,20 @@ struct Tracked {
 impl Repo {
     /// The repository of `folder`, if it is in the work tree of one.
     pub fn of(folder: &Path) -> Option<Repo> {
-        let out = run(folder, &["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir", "--show-prefix"], &[], None, SHORT).ok()?;
+        Repo::found(folder).ok().flatten()
+    }
+
+    /// As `of`, or why Moonship runs no Git there: the repository's
+    /// settings could not be read, which can pass.
+    pub fn found(folder: &Path) -> Result<Option<Repo>, String> {
+        match run(folder, &["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir", "--show-prefix"], &[], None, SHORT) {
+            Ok(out) => Ok(Repo::read(out)),
+            Err(why) if crate::review::ship::programs::unread(&why) => Err(why),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn read(out: Vec<u8>) -> Option<Repo> {
         let text = String::from_utf8(out).ok()?;
         let mut lines = text.lines();
         if lines.next()? != "true" {
