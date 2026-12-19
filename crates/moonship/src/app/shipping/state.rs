@@ -258,6 +258,9 @@ pub struct State {
     pub next: Option<Step>,
     pub reason: String,
     pub commits: Option<Commits>,
+    /// Where the branch has none of its own: the newest commits of what is
+    /// checked out, newest first. An older computer tells none.
+    pub recent: Vec<Commit>,
     /// Since 0.29, and nothing of it from a computer before: how many
     /// commits its remote copy has that it does not, whether those are its
     /// own from before a rewrite, how many the branch it started from has
@@ -331,6 +334,7 @@ impl State {
                 lines: pair(value)?,
             }),
         };
+        let recent = array(&root, "recent").map(|list| list.iter().filter_map(commit).collect()).unwrap_or_default();
         let pull = root.get("pr")?;
         let step = |word: &str| match word {
             "commit" => Some(Step::Commit),
@@ -373,6 +377,7 @@ impl State {
             },
             reason: text(&root, "reason")?,
             commits,
+            recent,
             behind: count(body, &root, "behind").unwrap_or(0),
             rewritten: flag(body, &root, "rewritten").unwrap_or(false),
             base_new: count(body, &root, "baseNew").unwrap_or(0),
@@ -388,7 +393,7 @@ impl State {
         Self {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
-            next: None, reason: String::new(), commits: None, behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
+            next: None, reason: String::new(), commits: None, recent: Vec::new(), behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
             why: String::new(), kept: None, onward: false,
         }
     }

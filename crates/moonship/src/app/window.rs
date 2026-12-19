@@ -1468,6 +1468,7 @@ impl Viewer {
         self.leave_document();
         if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
             self.park_editor();
+            super::changes::recall_shape(self.control);
             let mut changes = Changes::new(home, self.connection.clone(), looks);
             changes.split = self.review_split;
             self.notebooks.restore(&mut changes);

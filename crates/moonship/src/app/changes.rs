@@ -71,6 +71,30 @@ pub enum Shown {
 /// How the window shapes a diff while it is open: whitespace hidden, the
 /// whole file. Every review takes it as it is.
 static SHAPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Whether the window is driven by the seam, which leaves the person's
+/// remembered choices alone.
+static DRIVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+const HIDE_SPACE_KEY: &str = "ReviewHideWhitespace";
+const WHOLE_KEY: &str = "ReviewWholeFile";
+
+/// Reads, once, how diffs were shown before: without whitespace, whole.
+pub fn recall_shape(control: bool) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        DRIVEN.store(control, std::sync::atomic::Ordering::Relaxed);
+        if control {
+            return;
+        }
+        let mut bits = 0;
+        if desktop::window::remembered(HIDE_SPACE_KEY) {
+            bits |= review::HIDE_SPACE;
+        }
+        if desktop::window::remembered(WHOLE_KEY) {
+            bits |= review::WHOLE;
+        }
+        SHAPE.store(bits, std::sync::atomic::Ordering::Relaxed);
+    });
+}
 
 /// What the panel has told since: how often it looked, and the commits of
 /// the branch as they are now.
@@ -704,7 +728,10 @@ impl Changes {
             }
             Offer::Spaces | Offer::Whole => {
                 let bit = if offer == Offer::Spaces { review::HIDE_SPACE } else { review::WHOLE };
-                SHAPE.fetch_xor(bit, std::sync::atomic::Ordering::Relaxed);
+                let now = SHAPE.fetch_xor(bit, std::sync::atomic::Ordering::Relaxed) ^ bit;
+                if !DRIVEN.load(std::sync::atomic::Ordering::Relaxed) {
+                    desktop::window::remember(if bit == review::HIDE_SPACE { HIDE_SPACE_KEY } else { WHOLE_KEY }, now & bit != 0);
+                }
                 self.renew(view);
             }
         }

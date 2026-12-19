@@ -16,7 +16,7 @@ pub(crate) use changed::{Changed, Changes, changes};
 pub mod files;
 mod history;
 pub use history::{Catalog, Revision};
-pub(crate) use history::{Own, own};
+pub(crate) use history::{Own, own, recent};
 pub mod ship;
 pub mod record;
 mod transport;

@@ -908,10 +908,21 @@ impl Shipping {
             name: String::new(),
             heading: None,
         }];
-        let Some(own) = state.commits.as_ref().filter(|own| !own.list.is_empty()) else { return sources };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let Some(own) = state.commits.as_ref().filter(|own| !own.list.is_empty()) else {
+            for commit in &state.recent {
+                let subject: String = visible(&commit.subject).chars().take(72).collect();
+                sources.push(Source {
+                    title: format!("{subject}   {}", age(now, commit.time)),
+                    shown: Some(Shown::Commit(commit.key)),
+                    name: commit.subject.clone(),
+                    heading: Some("Recent commits"),
+                });
+            }
+            return sources;
+        };
         let since = state.since(own);
         sources.push(Source { title: format!("This Branch   {}", visible(&since)), shown: Some(Shown::Branch(own.key)), name: since, heading: None });
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
         for commit in &own.list {
             let subject: String = visible(&commit.subject).chars().take(72).collect();
             sources.push(Source {

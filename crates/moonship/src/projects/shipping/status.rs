@@ -162,7 +162,7 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
             r#"{{"version":1,"workspace":{},"git":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
             r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
             r#""pr":{},"next":"{}","reason":{},"changes":[{}],"commits":{},"#,
-            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{}}}"#,
+            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{},"recent":[{}]}}"#,
         ),
         quoted(id), git, quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.changes.files.len(),
         p.changes.added, p.changes.removed, p.changes.complete, p.ahead, p.published, quoted(remote), quoted(target),
@@ -170,6 +170,8 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         own.as_ref().map_or_else(|| "null".into(), commits),
         p.behind_count, p.base_new, quoted(&p.base_from), p.rewritten, held(&paused), step, quoted(&why),
         kept(folder, git, &p.branch),
+        // A branch with nothing of its own, as its base is: its newest commits.
+        if own.as_ref().is_some_and(|own| !own.commits.is_empty()) || !git { String::new() } else { recent(folder, &p.head) },
     ))
 }
 
@@ -205,6 +207,12 @@ fn rows(changes: &Changes) -> String {
         )
     };
     changes.files.iter().map(row).collect::<Vec<_>>().join(",")
+}
+
+fn recent(folder: &str, head: &str) -> String {
+    let hex = |key: &[u8; 32]| key.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let list = review::recent(folder, head).unwrap_or_default();
+    list.iter().map(|c| format!(r#"{{"key":"{}","subject":{},"time":{}}}"#, hex(&c.key), quoted(&c.subject), c.time)).collect::<Vec<_>>().join(",")
 }
 
 fn commits(own: &review::Own) -> String {
