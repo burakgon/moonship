@@ -759,7 +759,7 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
         sign = { if (one != null) MakerMark(one.maker, size.mark, ink.muted) else Sign(S.Branch, tint = ink.muted, size = size.mark) }) {
         Words(visibleText(entry.name), 0, one != null, signal, line, short(since, clock), says, size)
         MutedMark(host, mark)
-        if (ws.id.isNotEmpty()) PullMark(host, ws.id)
+        if (ws.id.isNotEmpty()) PullMark(host, ws.id) { fleet.open(PullPage(host, ws)) }
     }
     if (renaming) RenameWorkspace(fleet, host, ws) { renaming = false }
 }

@@ -311,6 +311,12 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         if (host.ships.supported != true && !target.session.raw) Choice(G.Diff, R.string.changes, "workspace-review") {
             dismiss(); state.openChanges()
         }
+        // A computer of 0.29: the project's actions and the workspace's pull request.
+        val ws = host.projects.listing.workspace(target.id)?.takeIf { it.id.isNotEmpty() && host.board.able }
+        if (ws != null) {
+            Choice(G.Play, R.string.actions_menu, "workspace-actions") { dismiss(); state.actions = ws }
+            Choice(G.GitPullRequest, R.string.pull_menu, "workspace-pull") { go(PullPage(host, ws)) }
+        }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
         val form = state.otherForm(target.session)
         if (form != null) Choice(if (form) G.MessagesSquare else G.SquareTerminal, form.formName, "chat-form") {

@@ -84,7 +84,7 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
         }, Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().testTag("changes-list"), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp)) {
             item("branch") { BranchLine(page) }
-            ship?.pr?.let { pr -> item("pr") { PullLine(pr) } }
+            ship?.pr?.let { pr -> item("pr") { PullLine(pr, page.pullPage(pr.number.toLong())?.let { pull -> { fleet.open(pull) } }) } }
             if (desk.supported && ship != null) item("next") { NextStep(fleet, page) }
             // A computer before shipping: what is staged is committed, as before.
             if (page.canCommit) item("older-commit") {
@@ -135,7 +135,7 @@ private fun BranchLine(page: ReviewPage) {
 private val merged = Color(0xFFA371F7)
 
 @Composable
-private fun PullLine(pr: PullRequest) {
+private fun PullLine(pr: PullRequest, open: (() -> Unit)? = null) {
     val context = LocalContext.current
     val tone = when (pr.state) {
         "merged" -> merged
@@ -150,7 +150,7 @@ private fun PullLine(pr: PullRequest) {
         else -> R.string.ship_open_state
     })
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
-        try { context.startActivity(Intent(Intent.ACTION_VIEW, pr.url.toUri())) } catch (_: ActivityNotFoundException) {}
+        if (open != null) open() else try { context.startActivity(Intent(Intent.ACTION_VIEW, pr.url.toUri())) } catch (_: ActivityNotFoundException) {}
     }.padding(horizontal = 10.dp).testTag("changes-pr"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Sign(S.PullRequest, tint = tone, size = 17.dp)
@@ -185,6 +185,10 @@ private fun label(step: Step, page: ReviewPage): String {
     }
 }
 
+/** The page of the workspace's pull request, where its computer has one (0.29). */
+internal fun ReviewPage.pullPage(number: Long): PullPage? =
+    desk.workspace?.takeIf { host.board.able }?.let { PullPage(host, it, number.takeIf { n -> n > 0 }) }
+
 internal fun ReviewPage.next(): Step? = when (desk.status?.next) {
     "commit" -> Step.Commit
     "push" -> Step.Push
@@ -212,7 +216,8 @@ private fun take(fleet: Fleet, page: ReviewPage, step: Step, open: (String) -> U
         Step.Commit -> desk.commit()
         Step.Push -> desk.push()
         Step.Open -> desk.pull()
-        Step.View -> desk.status?.pr?.url?.let(open)
+        // A computer of 0.29 has the pull request's page; an older one, GitHub's.
+        Step.View -> desk.status?.pr?.let { pr -> page.pullPage(pr.number.toLong())?.let(fleet::open) ?: open(pr.url) }
         Step.Delete -> desk.workspace?.let { fleet.open(DeleteWorkspace(page.host, it)) }
     }
 }

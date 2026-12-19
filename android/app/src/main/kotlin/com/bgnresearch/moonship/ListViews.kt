@@ -81,7 +81,7 @@ internal fun AwayLine(host: Computer, row: AwayRow, size: ListSize) {
 /** The mark of a workspace's pull request at its row's end: × #128 when checks fail, a dot while they run, a tick when they
  * pass, a warning when it conflicts with its base; merged and closed in their own words. */
 @Composable
-internal fun PullMark(host: Computer, workspace: String) {
+internal fun PullMark(host: Computer, workspace: String, open: () -> Unit = {}) {
     val pull = host.board.pulls[workspace] ?: return
     val number = (pull.opt("number") as? Number)?.toLong() ?: return
     val state = pull.optString("state").lowercase()
@@ -105,7 +105,8 @@ internal fun PullMark(host: Computer, workspace: String) {
         checks == "passing" -> ", " + t(R.string.pull_passing)
         else -> ""
     }
-    Row(Modifier.padding(start = 6.dp).semantics(mergeDescendants = true) { contentDescription = words }.testTag("pull-mark-$workspace"),
+    Row(Modifier.padding(start = 2.dp).heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = open)
+        .padding(horizontal = 4.dp).semantics(mergeDescendants = true) { contentDescription = words }.testTag("pull-mark-$workspace"),
         verticalAlignment = Alignment.CenterVertically) {
         if (glyph != null) Glyph(glyph, tint = tint, size = 12.dp)
         Text("#$number", Modifier.padding(start = 2.dp), color = if (checks == "failing" && !conflict) ink.danger else ink.quiet, fontSize = 12.5.sp,
