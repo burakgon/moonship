@@ -1484,7 +1484,7 @@ impl Core {
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
-            Request::List(words) => self.list_request(&words),
+            Request::List(words) => self.list_request(client, &words),
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }

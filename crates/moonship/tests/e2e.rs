@@ -16296,3 +16296,47 @@ fn arguments_and_environment(pid: &str) -> Vec<u8> {
     bytes.extend(std::fs::read(format!("/proc/{pid}/environ")).unwrap());
     bytes
 }
+
+#[test]
+fn a_question_snoozed_rings_again_when_its_time_comes() {
+    let ms = Moonship::new();
+    let asks = ms.open(&["sh", "-c", r"printf '\033]7501;state=blocked:kind=question:app=test-agent\033\\'; read x"]);
+    let other = ms.open(&["cat"]);
+    ms.ok(&["focus", &other]);
+    wait_for_status(&ms, &asks, "blocked");
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("tab", &asks).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    // Asked before the window opened: nothing sounded. Snoozed for two
+    // seconds, it comes back, still asking, and rings as a question does.
+    assert_eq!(ms.ok(&["list", "snooze", &asks, "+2"]).trim_end(), r#"{"done":true}"#);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(alerts(&mut app), Vec::<String>::new());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while alerts(&mut app).is_empty() {
+        assert!(Instant::now() < deadline, "the question never rang again: {}", ms.ok(&["list", "rows"]).trim_end());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(alerts(&mut app), [format!("blocked {asks}")]);
+    assert_eq!(ms.ok(&["list", "rows"]).trim_end(), r#"{"version":1,"rows":[],"muted":[]}"#);
+}
+
+#[test]
+fn a_press_on_a_notification_with_a_web_page_opens_it_and_no_other_kind_of_link_is_kept() {
+    let ms = Moonship::new();
+    ms.ok(&["list", "notify", "checks", "Checks failed", "Two of five", "", "0", "file:///etc/hosts", "elsewhere"]);
+    ms.ok(&["list", "notify", "checks", "Merged", "", "", "0", "https://example.com/team/orbit/pull/7", "pr-7"]);
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert!(told.contains(r#""title":"Checks failed","body":"Two of five","workspace":"","terminal":0,"link":"","#), "{told}");
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("button", "bell").is_some());
+    app.click_at(shown.center("button", "bell"));
+    // Newest first: the pull request's.
+    let shown = app.describe_until(|d| d.find("bell-row", "0").is_some());
+    app.click_at(shown.center("bell-row", "0"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("links") != "ok https://example.com/team/orbit/pull/7" {
+        assert!(Instant::now() < deadline, "the page never opened: {}", app.ask("links"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

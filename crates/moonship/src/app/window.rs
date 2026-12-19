@@ -2542,7 +2542,7 @@ impl Viewer {
                 Some(Auth::Granted) => {
                     self.post_notifications(route, &alert, sound && !own);
                     if own {
-                        self.play_alert(alert.sound);
+                        self.sound_alert(alert);
                     }
                     return;
                 }
@@ -2553,7 +2553,7 @@ impl Viewer {
             }
         }
         if sound {
-            self.play_alert(alert.sound);
+            self.sound_alert(alert);
         }
     }
 

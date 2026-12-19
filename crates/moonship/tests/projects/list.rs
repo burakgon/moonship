@@ -19,10 +19,7 @@ fn asking(host: &Host, folder: &std::path::Path) -> String {
     let out = host.command(&["open", "--", "sh", "-c", asks]).current_dir(folder).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
-    // Another in front, so that the question waits unseen.
-    let other = host.ok(&["open", "--", "cat"]);
-    host.ok(&["focus", &other]);
-    until(|| host.ok(&["layout"]).lines().any(|line| line == format!("unseen {id}")));
+    until(|| host.ok(&["status"]).contains(&format!("{id}\tblocked\t")));
     id
 }
 
@@ -54,7 +51,7 @@ fn a_program_in_a_terminal_puts_away_its_own_row_alone_and_posts_in_its_own_name
     // What a program in a Terminal asks of the list, each answer told.
     let out = host.0.join("inside");
     let script = format!(
-        r#"run() {{ echo "== $*"; HOME='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}' list "$@" 2>&1; echo "exit $?"; }}
+        r#"run() {{ echo "== $*"; HOME='{home}' TMPDIR='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}' list "$@" 2>&1; echo "exit $?"; }}
 run done {other}; run snooze {other} +3600; run restore {other}; run archive {workspace}; run mute {workspace} on; run mute {other} on; run read all
 run notify asks 'Claude asks you'
 run notify checks 'Checks failed' 'Two of five' '' 0 https://example.com/pull/7 pr-7
@@ -83,13 +80,13 @@ run done "$MOONSHIP_TERMINAL"; run restore "$MOONSHIP_TERMINAL"; echo end"#,
     assert_eq!(answer(&format!("restore {program}")), "{\"done\":true}\nexit 0", "{said}");
     // Nothing of another row changed; the post is in its own name.
     assert_eq!(host.ok(&["list", "rows"]), r#"{"version":1,"rows":[],"muted":[]}"#);
-    let bell = host.ok(&["list", "notifications"]);
+    let bell = host.ok(&["list", "notifications", "--json"]);
     assert!(bell.contains(&format!(r#""title":"Checks failed","body":"Two of five","workspace":"","terminal":0,"link":"https://example.com/pull/7","about":"From Terminal {program}""#)), "{bell}");
     assert!(!bell.contains("Claude asks you"), "{bell}");
     // One with the same key from the person's side is another entry: a
     // program never takes a place it did not post.
     host.ok(&["list", "notify", "checks", "Checks passed", "", "", "0", "", "pr-7"]);
-    let bell = host.ok(&["list", "notifications"]);
+    let bell = host.ok(&["list", "notifications", "--json"]);
     assert!(bell.contains("Checks failed") && bell.contains("Checks passed"), "{bell}");
 }
 
@@ -99,10 +96,10 @@ fn a_request_of_the_list_larger_than_a_few_kib_is_refused_before_anything_is_kep
     let large = "a".repeat(20_000);
     assert!(host.fails(&["list", "notify", "tasks", "hi", "", &large]).contains("KiB at most"));
     assert!(host.fails(&["list", "notify", "tasks", &large]).contains("KiB at most"));
-    assert_eq!(host.ok(&["list", "notifications"]), r#"{"version":1,"unread":0,"revision":0,"notifications":[]}"#);
+    assert_eq!(host.ok(&["list", "notifications", "--json"]), r#"{"version":1,"unread":0,"revision":0,"notifications":[]}"#);
     // Under it, a word where the workspace stands that is no workspace's id
     // is not kept.
     host.ok(&["list", "notify", "tasks", "hi", "", &"a".repeat(5000)]);
-    let bell = host.ok(&["list", "notifications"]);
+    let bell = host.ok(&["list", "notifications", "--json"]);
     assert!(bell.contains(r#""title":"hi","body":"","workspace":"","#) && bell.len() < 1000, "{bell}");
 }

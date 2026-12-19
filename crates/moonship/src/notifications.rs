@@ -97,26 +97,33 @@ impl New {
     }
 
     /// As `Request::List` carries it: `notify KIND TITLE BODY WORKSPACE
-    /// TERMINAL LINK KEY`.
+    /// TERMINAL LINK KEY`, each part clipped as the Core keeps it, so that
+    /// the request stays under what the Core takes.
     // Called by the parts that post: `tasks` and `pr` of 0.29.
     #[allow(dead_code)]
     pub fn words(&self) -> Vec<String> {
-        let words = ["notify", self.kind.word(), &self.title, &self.body, &self.workspace, &self.terminal.to_string(), &self.link, &self.key];
+        let words = ["notify", self.kind.word(), &clip(&self.title, TITLE), &clip(&self.body, BODY), &self.workspace, &self.terminal.to_string(), &clip(&self.link, LINK), &clip(&self.key, TITLE)];
         words.map(str::to_owned).to_vec()
     }
 
     /// What `words` said, after `notify`: anything past what this version
-    /// knows is left out.
+    /// knows is left out. A workspace is kept only by its id in the
+    /// projects' catalog, and every part only so far, in bytes.
     pub fn from_words(words: &[String]) -> Option<New> {
-        let get = |at: usize| words.get(at).cloned().unwrap_or_default();
+        let get = |at: usize| words.get(at).map(String::as_str).unwrap_or_default();
+        let workspace = match crate::rows::Row::parse(get(3)) {
+            Some(crate::rows::Row::Workspace(id)) => id,
+            _ => String::new(),
+        };
         let new = New {
             kind: Kind::named(words.first()?)?,
-            title: clip(&get(1), TITLE),
-            body: clip(&get(2), BODY),
-            workspace: get(3),
+            title: clip(get(1), TITLE),
+            body: clip(get(2), BODY),
+            workspace,
             terminal: get(4).parse().unwrap_or(0),
-            link: clip(&get(5), LINK),
-            key: clip(&get(6), TITLE),
+            // Only a page on the web: a press opens nothing else.
+            link: Some(clip(get(5), LINK)).filter(|link| link.starts_with("https://") || link.starts_with("http://")).unwrap_or_default(),
+            key: clip(get(6), TITLE),
         };
         (!new.title.trim().is_empty()).then_some(new)
     }
@@ -130,13 +137,25 @@ pub fn request(new: &New) -> crate::wire::Request {
     crate::wire::Request::List(new.words())
 }
 
-/// The most characters each part keeps.
-const TITLE: usize = 200;
+/// The most bytes each part keeps.
+pub const TITLE: usize = 200;
 const BODY: usize = 1000;
 const LINK: usize = 2000;
 
-fn clip(text: &str, most: usize) -> String {
-    let one: String = text.chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).take(most).collect();
+/// The most bytes a `Request::List` carries in all its words: far more
+/// than a notification's parts clipped, far less than a Core feels.
+pub const LARGEST_REQUEST: usize = 8 << 10;
+
+/// What is kept of a part: control characters as spaces, at most `most`
+/// bytes, cut where a character ends.
+pub fn clip(text: &str, most: usize) -> String {
+    let mut one = String::with_capacity(text.len().min(most));
+    for c in text.chars() {
+        if one.len() + c.len_utf8() > most {
+            break;
+        }
+        one.push(if c.is_control() && c != '\n' { ' ' } else { c });
+    }
     one.trim().to_owned()
 }
 
@@ -275,8 +294,10 @@ impl Notices {
         }
         let owner = (r.u32()?, r.u64()?);
         let next = r.u64()?;
+        // Each takes 52 bytes at least: its numbers and the lengths of
+        // its words.
         let n = r.u32()? as usize;
-        if n > r.0.len() / 60 {
+        if n > r.0.len() / 52 {
             return None;
         }
         let mut list = VecDeque::with_capacity(n.min(MOST));
@@ -648,5 +669,36 @@ mod tests {
         assert_eq!((back.title.len(), back.body.as_str()), (TITLE, "[31mred"));
         assert_eq!(New::from_words(&["tasks".into(), "  ".into()]), None);
         assert_eq!(New::from_words(&["bells".into(), "Hi".into()]), None);
+    }
+
+    #[test]
+    fn a_post_keeps_a_workspace_only_by_its_id_and_every_part_clipped_by_bytes() {
+        let words = |workspace: String, title: String| -> Vec<String> { vec!["tasks".into(), title, "body".into(), workspace, "0".into(), "https://example.com".into(), "key".into()] };
+        // A word of hundreds of kilobytes where the workspace stands is no
+        // workspace, and is not kept.
+        let new = New::from_words(&words("a".repeat(100_000), "hi".into())).unwrap();
+        assert_eq!(new.workspace, "");
+        let id = "0123456789ABCDEF0123456789abcdef";
+        assert_eq!(New::from_words(&words(id.into(), "hi".into())).unwrap().workspace, id.to_ascii_lowercase());
+        // Four bytes a character: cut by bytes, where a character ends.
+        let new = New::from_words(&words(String::new(), "𝄞".repeat(1000))).unwrap();
+        assert_eq!((new.title.len(), new.title.chars().count()), (TITLE, TITLE / 4));
+        let new = New::from_words(&words(String::new(), format!("a{}", "é".repeat(300)))).unwrap();
+        assert!(new.title.len() <= TITLE && new.title.len() >= TITLE - 1, "{}", new.title.len());
+        // What a part sends of the largest it may stays under what the Core
+        // takes.
+        let largest = New::new(Kind::Checks, "𝄞".repeat(10_000)).body("b".repeat(50_000)).workspace(id).link("l".repeat(50_000)).key("k".repeat(9_000));
+        assert!(largest.words().iter().map(String::len).sum::<usize>() < LARGEST_REQUEST);
+    }
+
+    #[test]
+    fn three_hundred_short_notifications_read_back_from_their_file() {
+        let mut notices = Notices::default();
+        for at in 0..MOST as u64 {
+            notices.post(New::from_words(&["tasks".into(), "ok".into()]).unwrap(), String::new(), false, at);
+        }
+        let owner = (5, 6);
+        let (back, _) = Notices::decode(&notices.encode(owner)).expect("the file reads");
+        assert_eq!((back.list.len(), back.next), (MOST, MOST as u64));
     }
 }
