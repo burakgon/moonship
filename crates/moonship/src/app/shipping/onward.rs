@@ -159,27 +159,17 @@ pub fn folded_code(text: &str) -> Vec<String> {
     use crate::app::glyphs::Style;
     // The question's narrowest block, less the mark.
     const ROOM: f64 = 320.;
-    let mut out = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        // No line holds more than this many characters, so only so many
-        // are measured.
-        let most = rest.char_indices().nth(160).map_or(rest.len(), |(at, _)| at);
-        let head = &rest[..most];
-        let end = if Style::Code.wide(head) <= ROOM {
-            most
-        } else {
-            // The longest start that fits, by whole characters, and one at
-            // the least.
-            let bounds: Vec<usize> = head.char_indices().map(|(at, _)| at).skip(1).chain([most]).collect();
-            let fit = bounds.partition_point(|&at| Style::Code.wide(&head[..at]) <= ROOM);
-            bounds.get(fit.saturating_sub(1)).copied().unwrap_or(most)
-        };
-        let (line, after) = rest.split_at(end);
-        out.push(if out.is_empty() { line.to_owned() } else { format!("↪ {line}") });
-        rest = after;
-    }
-    out
+    // At a space where there is one, as the card of a repository's
+    // programs folds its values; a word too long for a line goes on in the
+    // next. Every character is kept.
+    crate::app::multiline::wrap(text, ROOM, |part| Style::Code.wide(part))
+        .into_iter()
+        .enumerate()
+        .map(|(at, range)| {
+            let line = text.get(range).unwrap_or_default().trim_end();
+            if at == 0 { line.to_owned() } else { format!("↪ {line}") }
+        })
+        .collect()
 }
 
 /// The words of the question before a discard, from the preview its key
