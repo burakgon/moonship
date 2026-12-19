@@ -909,6 +909,8 @@ impl Layout {
             profiles: self.profiles.iter().filter(|(_, profile)| profile.contains('@')).map(|(&id, profile)| (id, profile.clone())).collect(),
             clock: 0,
             awake: false,
+            list: Default::default(),
+            notices: (0, 0),
         }
     }
 
@@ -1343,6 +1345,22 @@ impl Layout {
         }
         r.end(layout)
     }
+
+    /// What goes on in the agent of Terminal `id`, and since which second:
+    /// what brings a row put away back into the list.
+    pub fn since_of(&self, id: u32) -> Option<(Phase, u64)> {
+        self.since.get(&id).copied()
+    }
+
+    /// The tab a Terminal is in: itself, or the first of its openers.
+    pub fn tab_of(&self, id: u32) -> u32 {
+        self.helpers.root(id)
+    }
+
+    /// The Terminal keys go to, as the windows last said.
+    pub fn focused(&self) -> Option<u32> {
+        self.focus
+    }
 }
 
 /// Bumped whenever the encoding changes. A Core reads the layouts older
@@ -1587,6 +1605,12 @@ pub struct Sidebar {
     /// Core holds it now. After the profiles, where a reader of 0.25 stops,
     /// and told only while it holds.
     pub awake: bool,
+    /// The rows a person put away, the workspaces muted and the rows they
+    /// looked at lately (0.29). After the awake, where a reader of 0.28
+    /// stops, and told only where there is any.
+    pub list: crate::rows::Told,
+    /// How the notifications changed, and how many are unread.
+    pub notices: (u64, u32),
 }
 
 impl Sidebar {
@@ -1636,14 +1660,19 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        if !self.profiles.is_empty() || self.awake {
+        let tail = !self.list.is_empty() || self.notices != (0, 0);
+        if !self.profiles.is_empty() || self.awake || tail {
             w.u32(self.profiles.len() as u32);
             for (id, profile) in &self.profiles {
                 w.u32(*id).str(profile);
             }
         }
-        if self.awake {
-            w.u32(1);
+        if self.awake || tail {
+            w.u32(u32::from(self.awake));
+        }
+        if tail {
+            self.list.write(w);
+            w.u64(self.notices.0).u32(self.notices.1);
         }
     }
 
@@ -1682,7 +1711,11 @@ impl Sidebar {
             None => Vec::new(),
         };
         let awake = r.u32() == Some(1);
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake })
+        // What the list is told after that: a part that does not read
+        // leaves the rows as they stand.
+        let list = crate::rows::Told::read(r).unwrap_or_default();
+        let notices = r.u64().zip(r.u32()).unwrap_or_default();
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, list, notices })
     }
 }
 
@@ -1896,6 +1929,31 @@ mod tests {
             // What a Core of before tells, or one that holds nothing: not held.
             assert_eq!(Sidebar::read(&mut Reader(&before[5..])).as_ref(), Some(&sidebar));
             assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - 4])), Some(sidebar));
+        }
+    }
+
+    #[test]
+    fn what_the_person_put_away_comes_after_the_awake_and_a_reader_of_0_28_reads_all_before_it_as_it_was() {
+        use crate::rows::{Mark, Put, Row, Told, Why};
+        let plain = Sidebar { rows: vec![Node::Terminal(3)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let list = Told { marks: vec![(Row::Terminal(3), Mark { put: Put::Snoozed(9000), at: 5000, why: Why::Person })], muted: vec!["ab".repeat(16)], touched: vec![] };
+        let told = Sidebar { list, notices: (4, 2), ..plain.clone() };
+        let mut w = Writer::default();
+        told.write(w.tag(13));
+        let bytes = w.finish();
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])).as_ref(), Some(&told));
+        // Where nothing is put away it is all told as 0.28 told it; with
+        // something, that comes first byte for byte, then no profile and
+        // not awake, where a reader of 0.28 stops.
+        let mut w = Writer::default();
+        plain.write(w.tag(13));
+        let before = w.finish();
+        assert!(before.ends_with(&5060u64.to_le_bytes()));
+        assert_eq!((&bytes[5..before.len()], &bytes[before.len()..before.len() + 8]), (&before[5..], &[0u8; 8][..]));
+        // What is cut anywhere after the clock never fails the rows.
+        for end in before.len()..bytes.len() {
+            let read = Sidebar::read(&mut Reader(&bytes[5..end])).expect("the rows read");
+            assert_eq!((read.rows, read.since), (plain.rows.clone(), plain.since.clone()));
         }
     }
 

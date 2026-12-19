@@ -1,0 +1,636 @@
+//! What a person set about the rows of the list, kept by the Core of the
+//! computer the rows are on, so that every window and phone shows the same:
+//! a row put among its project's Done rows, snoozed until a time, or
+//! archived off the list; a workspace whose alerts are muted. A row is a
+//! workspace made for a task, by its id in the projects' catalog, or an
+//! agent in a project's own folder, by its Terminal.
+//!
+//! Nothing here closes, deletes or moves any work: it says only where a row
+//! stands. A row comes back by itself once its agent works again, asks or
+//! fails after it was put away, and a snoozed one when its time comes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use crate::wire::{Reader, Writer};
+
+/// A row of the list.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Row {
+    /// A workspace, by its id in the projects' catalog.
+    Workspace(String),
+    /// An agent in a project's own folder, by its Terminal.
+    Terminal(u32),
+}
+
+impl Row {
+    /// A row as a command names it: a workspace's 32 hexadecimal digits,
+    /// or a Terminal's number.
+    pub fn parse(word: &str) -> Option<Row> {
+        if word.len() == 32 && word.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Some(Row::Workspace(word.to_ascii_lowercase()));
+        }
+        word.parse().ok().filter(|&id| id > 0).map(Row::Terminal)
+    }
+
+    pub fn word(&self) -> String {
+        match self {
+            Row::Workspace(id) => id.clone(),
+            Row::Terminal(id) => id.to_string(),
+        }
+    }
+}
+
+/// Who or what put a row where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The person, from a window, a phone or the command line.
+    Person,
+    /// Its pull request was merged, and the settings say that makes it Done.
+    Merged,
+    /// It rested untouched for as many days as the settings say.
+    Untouched,
+    /// A scheduled task ran in it and ended quietly.
+    Task,
+}
+
+impl Why {
+    pub const ALL: [Why; 4] = [Why::Person, Why::Merged, Why::Untouched, Why::Task];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Why::Person => "person",
+            Why::Merged => "merged",
+            Why::Untouched => "untouched",
+            Why::Task => "task",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Why> {
+        Why::ALL.into_iter().find(|why| why.word() == word)
+    }
+}
+
+/// Where a row is put.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Put {
+    /// Among its project's Done rows, folded at the project's foot.
+    Done,
+    /// Out of sight until this second, by the clock of its computer.
+    Snoozed(u64),
+    /// Off the list, on the page of archived workspaces.
+    Archived,
+}
+
+impl Put {
+    pub fn word(self) -> &'static str {
+        match self {
+            Put::Done => "done",
+            Put::Snoozed(_) => "snoozed",
+            Put::Archived => "archived",
+        }
+    }
+}
+
+/// A row put away: where, since which second, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub put: Put,
+    pub at: u64,
+    pub why: Why,
+}
+
+/// What goes on in an agent, as far as a row put away cares: whether it
+/// came back to work, to ask or to fail, and since when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Going {
+    Rests,
+    Works,
+    Asks,
+    Failed,
+}
+
+/// The longest a row is snoozed: a year. Further is a mistake.
+pub const LONGEST_SNOOZE: u64 = 366 * 24 * 3600;
+
+/// How many rows may be put away on one computer: far more than a list
+/// holds, few enough that the file stays small.
+const MOST: usize = 4096;
+
+/// The Keeper whose Terminals the Terminal-keyed marks are of.
+pub type Owner = crate::restore::Owner;
+
+/// Every row put away on this computer, and the workspaces muted.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Rows {
+    marks: BTreeMap<Row, Mark>,
+    /// Marks of Terminals of another Keeper, from before a reboot, waiting
+    /// for Restore to give their Terminals numbers again. Never matched to
+    /// a Terminal of this Keeper by its old number.
+    waiting: BTreeMap<u32, Mark>,
+    muted: BTreeSet<String>,
+    /// When the person last looked at each row: what "Mine today" and a
+    /// row untouched for days are measured by.
+    touched: BTreeMap<Row, u64>,
+    owner: Owner,
+    /// Counts each change, so that whoever shows it knows to look again.
+    revision: u64,
+}
+
+impl Rows {
+    pub fn new(owner: Owner) -> Rows {
+        Rows { owner, ..Rows::default() }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn mark(&self, row: &Row) -> Option<Mark> {
+        self.marks.get(row).copied()
+    }
+
+    pub fn marks(&self) -> impl Iterator<Item = (&Row, &Mark)> {
+        self.marks.iter()
+    }
+
+    pub fn muted(&self, workspace: &str) -> bool {
+        self.muted.contains(workspace)
+    }
+
+    pub fn all_muted(&self) -> impl Iterator<Item = &String> {
+        self.muted.iter()
+    }
+
+    fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Puts a row away. Returns whether that changed anything; a row put
+    /// by itself where the person put it already stays as the person put it.
+    pub fn put(&mut self, row: Row, put: Put, why: Why, now: u64) -> bool {
+        if let Put::Snoozed(until) = put
+            && (until <= now || until - now > LONGEST_SNOOZE)
+        {
+            return false;
+        }
+        let mark = Mark { put, at: now, why };
+        if self.marks.get(&row).is_some_and(|old| old.put == put) {
+            return false;
+        }
+        if self.marks.len() >= MOST && !self.marks.contains_key(&row) {
+            // The oldest makes room: it stands in the list again.
+            if let Some(oldest) = self.marks.iter().min_by_key(|(_, mark)| mark.at).map(|(row, _)| row.clone()) {
+                self.marks.remove(&oldest);
+            }
+        }
+        self.marks.insert(row, mark);
+        self.changed();
+        true
+    }
+
+    /// Puts it back where it would stand. Whether it was put away.
+    pub fn restore(&mut self, row: &Row) -> bool {
+        let gone = self.marks.remove(row).is_some();
+        if gone {
+            self.changed();
+        }
+        gone
+    }
+
+    /// Puts a mark back as it was before, as Undo does: also one that was
+    /// not there.
+    pub fn set(&mut self, row: Row, mark: Option<Mark>) -> bool {
+        let before = self.marks.get(&row).copied();
+        if before == mark {
+            return false;
+        }
+        match mark {
+            Some(mark) => self.marks.insert(row, mark),
+            None => self.marks.remove(&row),
+        };
+        self.changed();
+        true
+    }
+
+    pub fn mute(&mut self, workspace: &str, muted: bool) -> bool {
+        let changed = if muted { self.muted.insert(workspace.to_owned()) } else { self.muted.remove(workspace) };
+        if changed {
+            self.changed();
+        }
+        changed
+    }
+
+    /// Notes that the person looked at a row at `now`. Whether that is
+    /// news worth telling: a minute is close enough for a day.
+    pub fn touch(&mut self, row: Row, now: u64) -> bool {
+        if self.touched.len() >= MOST && !self.touched.contains_key(&row) {
+            if let Some(oldest) = self.touched.iter().min_by_key(|(_, at)| **at).map(|(row, _)| row.clone()) {
+                self.touched.remove(&oldest);
+            }
+        }
+        let at = self.touched.entry(row).or_insert(0);
+        if now < at.saturating_add(60) {
+            return false;
+        }
+        *at = now;
+        self.changed();
+        true
+    }
+
+    pub fn touched(&self, row: &Row) -> Option<u64> {
+        self.touched.get(row).copied()
+    }
+
+    /// Wakes what should stand in the list again at `now`: a snoozed row
+    /// whose time came; any row whose agent came to ask or fail after it
+    /// was put away; and a Done one whose agent came to work again, as it
+    /// does when the person writes to it. `going` tells of a row's agents
+    /// what goes on and since when. The rows woken.
+    pub fn wake(&mut self, now: u64, going: impl Fn(&Row) -> Vec<(Going, u64)>) -> Vec<Row> {
+        let woken: Vec<Row> = self
+            .marks
+            .iter()
+            .filter(|(row, mark)| {
+                let due = matches!(mark.put, Put::Snoozed(until) if until <= now);
+                let back = |going: Going| matches!(going, Going::Asks | Going::Failed) || going == Going::Works && mark.put == Put::Done;
+                due || going(row).iter().any(|&(going, since)| back(going) && since > mark.at)
+            })
+            .map(|(row, _)| row.clone())
+            .collect();
+        for row in &woken {
+            self.marks.remove(row);
+        }
+        if !woken.is_empty() {
+            self.changed();
+        }
+        woken
+    }
+
+    /// Forgets what is of workspaces and Terminals that are no more:
+    /// `workspace` and `terminal` say which are.
+    pub fn forget(&mut self, workspace: impl Fn(&str) -> bool, terminal: impl Fn(u32) -> bool) {
+        let before = (self.marks.len(), self.muted.len());
+        self.marks.retain(|row, _| match row {
+            Row::Workspace(id) => workspace(id),
+            Row::Terminal(id) => terminal(*id),
+        });
+        self.muted.retain(|id| workspace(id));
+        self.touched.retain(|row, _| match row {
+            Row::Workspace(id) => workspace(id),
+            Row::Terminal(id) => terminal(*id),
+        });
+        if before != (self.marks.len(), self.muted.len()) {
+            self.changed();
+        }
+    }
+
+    /// The Terminals a Restore opened, each for the one of the Keeper
+    /// before that sat there: their marks are theirs again.
+    pub fn renumber(&mut self, opened: &BTreeMap<u32, u32>) {
+        let waiting = std::mem::take(&mut self.waiting);
+        for (old, mark) in waiting {
+            if let Some(&new) = opened.get(&old) {
+                self.marks.insert(Row::Terminal(new), mark);
+            }
+        }
+        self.changed();
+    }
+
+    /// The Terminal-keyed marks are of another Keeper's Terminals: none of
+    /// this one's is looked at by number until a Restore.
+    pub fn stale(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Where it is kept: beside Restore's file, as `list`.
+    pub fn path() -> Option<PathBuf> {
+        crate::restore::path().map(|path| path.with_file_name("list"))
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.tag(VERSION).u32(self.owner.0).u64(self.owner.1);
+        let marks: Vec<(&Row, &Mark)> = self.marks.iter().collect();
+        w.u32(marks.len() as u32);
+        for (row, mark) in marks {
+            match row {
+                Row::Workspace(id) => w.u32(0).str(id),
+                Row::Terminal(id) => w.u32(1).u32(*id),
+            };
+            write_mark(&mut w, mark);
+        }
+        w.u32(self.muted.len() as u32);
+        for id in &self.muted {
+            w.str(id);
+        }
+        // Only the workspaces': a Terminal's number is no one's after a
+        // reboot, and a day is soon over.
+        let touched: Vec<_> = self.touched.iter().filter_map(|(row, at)| match row {
+            Row::Workspace(id) => Some((id, *at)),
+            Row::Terminal(_) => None,
+        }).collect();
+        w.u32(touched.len() as u32);
+        for (id, at) in touched {
+            w.str(id).u64(at);
+        }
+        w.finish()
+    }
+
+    /// What a file says, if it is one this version reads. The marks of
+    /// another Keeper's Terminals wait for a Restore; what a later version
+    /// adds at the end is left unread.
+    pub fn decode(bytes: &[u8], owner: Owner) -> Option<Rows> {
+        let len = u32::from_le_bytes(*bytes.first_chunk::<4>()?) as usize;
+        let mut r = Reader(bytes.get(4..)?);
+        if len != r.0.len() || r.u8()? != VERSION {
+            return None;
+        }
+        let theirs = (r.u32()?, r.u64()?);
+        let mut rows = Rows::new(owner);
+        let count = |r: &mut Reader, least: usize| -> Option<usize> {
+            let n = r.u32()? as usize;
+            (n <= r.0.len() / least).then_some(n)
+        };
+        for _ in 0..count(&mut r, 4 + 21)? {
+            let row = match r.u32()? {
+                0 => Row::Workspace(r.str()?),
+                1 => Row::Terminal(r.u32()?),
+                _ => return None,
+            };
+            let mark = read_mark(&mut r)?;
+            match row {
+                Row::Terminal(id) if theirs != owner => drop(rows.waiting.insert(id, mark)),
+                row => drop(rows.marks.insert(row, mark)),
+            }
+        }
+        for _ in 0..count(&mut r, 4)? {
+            rows.muted.insert(r.str()?);
+        }
+        for _ in 0..count(&mut r, 12)? {
+            let id = r.str()?;
+            rows.touched.insert(Row::Workspace(id), r.u64()?);
+        }
+        Some(rows)
+    }
+
+    /// Reads the file, or none where there is none or it does not read.
+    pub fn load(path: Option<&Path>, owner: Owner) -> Rows {
+        let bytes = path.and_then(|path| crate::notifications::read_limited(path, LARGEST));
+        bytes.and_then(|bytes| Rows::decode(&bytes, owner)).unwrap_or_else(|| Rows::new(owner))
+    }
+
+    /// As the list's JSON says it: `{"rows":[…],"muted":[…]}`.
+    pub fn json(&self) -> String {
+        use crate::json::quoted;
+        let rows: Vec<String> = self
+            .marks
+            .iter()
+            .map(|(row, mark)| {
+                let (kind, id) = match row {
+                    Row::Workspace(id) => ("workspace", quoted(id)),
+                    Row::Terminal(id) => ("terminal", id.to_string()),
+                };
+                let until = match mark.put {
+                    Put::Snoozed(until) => format!(r#","until":{until}"#),
+                    _ => String::new(),
+                };
+                format!(r#"{{"{kind}":{id},"put":"{}","at":{},"why":"{}"{until}}}"#, mark.put.word(), mark.at, mark.why.word())
+            })
+            .collect();
+        let muted: Vec<String> = self.muted.iter().map(|id| quoted(id)).collect();
+        format!(r#"{{"version":1,"rows":[{}],"muted":[{}]}}"#, rows.join(","), muted.join(","))
+    }
+}
+
+fn write_row(w: &mut Writer, row: &Row) {
+    match row {
+        Row::Workspace(id) => w.u32(0).str(id),
+        Row::Terminal(id) => w.u32(1).u32(*id),
+    };
+}
+
+fn read_row(r: &mut Reader) -> Option<Row> {
+    Some(match r.u32()? {
+        0 => Row::Workspace(r.str()?),
+        1 => Row::Terminal(r.u32()?),
+        _ => return None,
+    })
+}
+
+fn write_mark(w: &mut Writer, mark: &Mark) {
+    let (put, until) = match mark.put {
+        Put::Done => (0, 0),
+        Put::Snoozed(until) => (1, until),
+        Put::Archived => (2, 0),
+    };
+    let why = Why::ALL.iter().position(|why| *why == mark.why).unwrap_or(0) as u32;
+    w.u32(put).u64(until).u64(mark.at).u32(why);
+}
+
+fn read_mark(r: &mut Reader) -> Option<Mark> {
+    let (put, until, at, why) = (r.u32()?, r.u64()?, r.u64()?, r.u32()?);
+    let put = match put {
+        0 => Put::Done,
+        1 => Put::Snoozed(until),
+        2 => Put::Archived,
+        _ => return None,
+    };
+    Some(Mark { put, at, why: *Why::ALL.get(why as usize)? })
+}
+
+/// Bumped only when what an older version reads would be misread.
+const VERSION: u8 = 1;
+
+/// Far more than `MOST` marks take.
+const LARGEST: u64 = 1 << 20;
+
+/// What a list of the window learns of the rows put away, at the end of
+/// the Sidebar the Core tells: each mark, and the workspaces muted.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub marks: Vec<(Row, Mark)>,
+    pub muted: Vec<String>,
+    /// When the person last looked at each row of the last two days.
+    pub touched: Vec<(Row, u64)>,
+}
+
+impl Told {
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty() && self.muted.is_empty() && self.touched.is_empty()
+    }
+
+    /// What is told at `now`: the rows looked at in the last two days.
+    pub fn of(rows: &Rows, now: u64) -> Told {
+        let marks = rows.marks.iter().map(|(row, mark)| (row.clone(), *mark)).collect();
+        let touched = rows.touched.iter().filter(|(_, at)| **at + 2 * 24 * 3600 > now).map(|(row, at)| (row.clone(), *at)).collect();
+        Told { marks, muted: rows.muted.iter().cloned().collect(), touched }
+    }
+
+    pub fn write(&self, w: &mut Writer) {
+        w.u32(self.marks.len() as u32);
+        for (row, mark) in &self.marks {
+            write_row(w, row);
+            write_mark(w, mark);
+        }
+        w.strs(&self.muted);
+        w.u32(self.touched.len() as u32);
+        for (row, at) in &self.touched {
+            write_row(w, row);
+            w.u64(*at);
+        }
+    }
+
+    pub fn read(r: &mut Reader) -> Option<Told> {
+        let n = r.u32()? as usize;
+        if n > r.0.len() / 25 {
+            return None;
+        }
+        let mut marks = Vec::with_capacity(n);
+        for _ in 0..n {
+            marks.push((read_row(r)?, read_mark(r)?));
+        }
+        let muted = r.strs()?;
+        let n = r.u32()? as usize;
+        if n > r.0.len() / 16 {
+            return None;
+        }
+        let touched = (0..n).map(|_| Some((read_row(r)?, r.u64()?))).collect::<Option<_>>()?;
+        Some(Told { marks, muted, touched })
+    }
+
+    /// Tells by the clock that says `now`, as the window's, the seconds its
+    /// computer's `clock` told.
+    pub fn by_clock(mut self, clock: u64, now: u64) -> Told {
+        let shift = |at: &mut u64| *at = now.saturating_sub(clock.saturating_sub(*at));
+        for (_, mark) in &mut self.marks {
+            shift(&mut mark.at);
+            if let Put::Snoozed(until) = &mut mark.put {
+                *until = now.saturating_add(until.saturating_sub(clock));
+            }
+        }
+        for (_, at) in &mut self.touched {
+            shift(at);
+        }
+        self
+    }
+
+    pub fn touched(&self, row: &Row) -> Option<u64> {
+        self.touched.iter().find(|(of, _)| of == row).map(|(_, at)| *at)
+    }
+
+    pub fn mark(&self, row: &Row) -> Option<Mark> {
+        self.marks.iter().find(|(of, _)| of == row).map(|(_, mark)| *mark)
+    }
+
+    pub fn muted(&self, workspace: &str) -> bool {
+        self.muted.iter().any(|id| id == workspace)
+    }
+}
+
+/// The request that marks a row Done, from a window, the command line or
+/// another computer. `Why::Merged` applies only where the settings of the
+/// computer the row is on leave `done-when-merged` on.
+pub fn done(row: &Row, why: Why) -> crate::wire::Request {
+    crate::wire::Request::List(vec!["done".into(), row.word(), why.word().into()])
+}
+
+/// `moonship list WORDS…`: does to the rows and the notifications of
+/// this computer what `Request::List` says, and prints its JSON answer.
+/// `moonship notifications` prints them a line each, newest first.
+pub fn command(args: &[&str], notifications: bool) -> Result<(), String> {
+    use crate::wire::Reply;
+    let json = args.contains(&"--json");
+    let mut words: Vec<String> = args.iter().filter(|word| **word != "--json").map(|word| (*word).to_owned()).collect();
+    if notifications {
+        words.insert(0, if words.is_empty() { "notifications".into() } else { String::new() });
+        words.retain(|word| !word.is_empty());
+    }
+    let listing = words.first().is_some_and(|word| word == "notifications") && words.len() <= 2;
+    match crate::cli::ask(&crate::wire::Request::List(words)) {
+        Ok(Reply::Text { text }) if listing && !json => {
+            let now = crate::core::seconds();
+            let (_, list) = crate::notifications::parse(&text).ok_or("the Core told no list")?;
+            for n in list {
+                let age = crate::notifications::age(now, n.at);
+                let about = if n.about.is_empty() { String::new() } else { format!(" · {}", n.about) };
+                println!("{} {:>4} {}{about}{}", if n.read { " " } else { "•" }, age, n.title, if n.body.is_empty() { String::new() } else { format!(": {}", n.body) });
+            }
+            Ok(())
+        }
+        Ok(Reply::Text { text }) => {
+            println!("{text}");
+            Ok(())
+        }
+        Ok(Reply::Failed { reason }) => Err(reason),
+        Ok(_) => Err("this Moonship is older than 0.29: it keeps no list of its own".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WS: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn what_is_put_away_reads_back_and_another_keepers_terminals_wait_for_their_restore() {
+        let owner = (40, 7);
+        let mut rows = Rows::new(owner);
+        assert!(rows.put(Row::Workspace(WS.into()), Put::Done, Why::Merged, 100));
+        assert!(rows.put(Row::Terminal(3), Put::Snoozed(5000), Why::Person, 100));
+        assert!(rows.mute(WS, true));
+        rows.touch(Row::Workspace(WS.into()), 90);
+        let bytes = rows.encode();
+        let back = Rows::decode(&bytes, owner).unwrap();
+        assert_eq!((back.marks, back.muted, back.touched), (rows.marks.clone(), rows.muted.clone(), rows.touched.clone()));
+        // After a reboot another Keeper runs: Terminal 3 is no longer the
+        // one that was snoozed, until a Restore says which is.
+        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        assert_eq!(later.mark(&Row::Terminal(3)), None);
+        assert!(later.mark(&Row::Workspace(WS.into())).is_some());
+        later.renumber(&BTreeMap::from([(3, 12)]));
+        assert_eq!(later.mark(&Row::Terminal(12)).map(|mark| mark.put), Some(Put::Snoozed(5000)));
+        // What is cut or garbled reads as nothing put away, and never panics.
+        for end in 0..bytes.len() {
+            let _ = Rows::decode(&bytes[..end], owner);
+        }
+        assert!(Rows::decode(b"\xff\xff\xff\xff\x01", owner).is_none());
+    }
+
+    #[test]
+    fn a_row_comes_back_when_its_time_comes_or_its_agent_works_asks_or_fails_after_it_was_put_away() {
+        let mut rows = Rows::new((1, 1));
+        let (a, b, c) = (Row::Terminal(1), Row::Terminal(2), Row::Workspace(WS.into()));
+        rows.put(a.clone(), Put::Snoozed(200), Why::Person, 100);
+        rows.put(b.clone(), Put::Done, Why::Person, 100);
+        rows.put(c.clone(), Put::Archived, Why::Person, 100);
+        // Working since before it was put away, resting since: it stays.
+        let quiet = |_: &Row| vec![(Going::Works, 50), (Going::Rests, 120)];
+        assert!(rows.wake(150, quiet).is_empty());
+        let asks = |row: &Row| if *row == c { vec![(Going::Asks, 140)] } else { vec![] };
+        assert_eq!(rows.wake(150, asks), [c.clone()]);
+        assert_eq!(rows.wake(200, |_| vec![]), [a]);
+        assert_eq!(rows.wake(300, |_| vec![(Going::Works, 250)]), [b]);
+        // A snooze already over, or a year off, is no snooze.
+        assert!(!rows.put(c.clone(), Put::Snoozed(300), Why::Person, 300));
+        assert!(!rows.put(c, Put::Snoozed(300 + LONGEST_SNOOZE + 1), Why::Person, 300));
+    }
+
+    #[test]
+    fn the_windows_read_what_is_put_away_at_the_end_of_the_sidebar() {
+        let mut rows = Rows::new((1, 1));
+        rows.put(Row::Workspace(WS.into()), Put::Snoozed(900), Why::Person, 100);
+        rows.put(Row::Terminal(7), Put::Done, Why::Untouched, 100);
+        rows.mute(WS, true);
+        rows.touch(Row::Terminal(7), 150);
+        let told = Told::of(&rows, 200);
+        let mut w = Writer::default();
+        told.write(w.tag(1));
+        let bytes = w.finish();
+        let mut r = Reader(&bytes[5..]);
+        assert_eq!(Told::read(&mut r), Some(told));
+        assert!(r.0.is_empty());
+    }
+}

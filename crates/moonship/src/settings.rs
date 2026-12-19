@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
+pub const NAMES: [&str; 22] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume", "quiet-hours", "done-when-merged", "done-after"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,6 +68,8 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// What rings, and when a row is made Done by itself (0.29).
+    pub rings: crate::notifications::Rings,
 }
 
 impl Default for Settings {
@@ -85,6 +87,7 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            rings: crate::notifications::Rings::default(),
         }
     }
 }
@@ -218,6 +221,7 @@ impl Settings {
                 }
                 self.folder = value.into();
             }
+            _ if crate::notifications::NAMES.contains(&name) => self.rings.set(name, value)?,
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -238,7 +242,7 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
-            _ => {}
+            _ => self.rings.keep(name, &now.rings),
         }
     }
 }
@@ -266,7 +270,8 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
-        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
+        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        write!(f, "{}", self.rings)
     }
 }
 
@@ -658,7 +663,7 @@ mod tests {
         assert!(Settings::parse("agent-updates = check\n", &settings).0.agent_updates);
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
-        assert!(Settings::default().to_string().ends_with("agent-updates = check\n"));
+        assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
     }
 
     #[test]
