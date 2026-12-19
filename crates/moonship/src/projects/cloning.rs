@@ -47,13 +47,17 @@ pub(crate) struct Job {
     pub workspace: String,
     pub started: u64,
     pub pid: i32,
+    /// Git's process, which leads a group of its own, while it runs.
+    pub git: i32,
+    /// The folder above the clone was made for it.
+    pub made_parent: bool,
 }
 
 impl Job {
     fn text(&self) -> String {
         format!(
-            r#"{{"id":{},"url":{},"shown":{},"folder":{},"chosen":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"pid":{}}}"#,
-            quoted(&self.id), quoted(&self.url), quoted(&self.shown), quoted(&self.folder), self.chosen, quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started, self.pid
+            r#"{{"id":{},"url":{},"shown":{},"folder":{},"chosen":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"pid":{},"git":{},"madeParent":{}}}"#,
+            quoted(&self.id), quoted(&self.url), quoted(&self.shown), quoted(&self.folder), self.chosen, quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started, self.pid, self.git, self.made_parent
         )
     }
 
@@ -83,6 +87,8 @@ impl Job {
             workspace: string("workspace"),
             started: number("started").max(0) as u64,
             pid: number("pid") as i32,
+            git: number("git") as i32,
+            made_parent: value.get("madeParent").is_some_and(|v| &text[v.start..v.end] == "true"),
         })
     }
 
@@ -111,6 +117,10 @@ pub(super) fn begin(input: &str, parent: &str, by_owner: bool, protocol: Option<
     let base = expand(parent).ok_or("Choose a folder from / or from ~, as ~/Developer.")?;
     let below = address::folder_below(&address, by_owner).ok_or("That address names no folder Moonship can clone into.")?;
     let folder = base.join(&below);
+    // A clone whose process ended before it did leaves nothing in the way.
+    for mut job in list_jobs() {
+        settle(&mut job);
+    }
     // Only a folder Git makes is ever taken away again.
     if folder.symlink_metadata().is_ok() {
         return Err(format!("{} is there already. Choose another folder, or add that one as it is.", tilde(&folder)));
@@ -179,11 +189,7 @@ pub(super) fn list() -> String {
     let now = now();
     let mut shown = Vec::new();
     for mut job in list_jobs() {
-        if job.state == "running" && job.pid > 0 && crate::sys::signal_process(job.pid, 0).is_err() && Job::load(&job.id).is_some_and(|again| again.state == "running") {
-            job.state = "failed".into();
-            job.said = "The clone stopped before it ended.".into();
-            job.save();
-        }
+        settle(&mut job);
         if job.state != "running" && now.saturating_sub(job.started) > 86_400 {
             dismiss(&job.id).ok();
             continue;
@@ -191,6 +197,45 @@ pub(super) fn list() -> String {
         shown.push(job.shown_json());
     }
     format!(r#"{{"version":1,"clones":[{}]}}"#, shown.join(","))
+}
+
+/// Whether process `pid` began at `started` or later: not another given
+/// its number since.
+fn runs_since(pid: i32, started: u64) -> bool {
+    pid > 0 && crate::sys::process(pid).is_some_and(|process| process.started / 1_000_000 + 2 >= started)
+}
+
+/// A clone whose process ended before the clone did, as a crash ends it:
+/// its Git is ended with its group, and the folder Git began is taken away,
+/// so that it can be tried again. It failed.
+fn settle(job: &mut Job) {
+    if job.state != "running" || job.pid <= 0 || runs_since(job.pid, job.started) {
+        return;
+    }
+    // Read again: it may have ended well a moment ago.
+    if !Job::load(&job.id).is_some_and(|again| again.state == "running") {
+        return;
+    }
+    if runs_since(job.git, job.started) {
+        let _ = crate::sys::signal_group(job.git, 15);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while crate::sys::signal_group(job.git, 0).is_ok() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = crate::sys::signal_group(job.git, 9);
+    }
+    // Only a folder made since the clone began: Git's, not one of a person.
+    let folder = PathBuf::from(&job.folder);
+    let made = |path: &Path| path.symlink_metadata().ok().and_then(|meta| meta.created().or_else(|_| meta.modified()).ok()).and_then(|at| at.duration_since(UNIX_EPOCH).ok()).is_some_and(|at| at.as_secs() + 2 >= job.started);
+    if job.git > 0 && made(&folder) {
+        let parent = folder.parent().map(Path::to_path_buf).filter(|_| job.made_parent);
+        take_away(&folder, parent.as_ref());
+    }
+    job.git = 0;
+    job.state = "failed".into();
+    job.url.clear();
+    job.said = "The clone stopped before it ended. Nothing was kept.".into();
+    job.save();
 }
 
 /// Stops a clone: its process ends Git and takes away what it made.
@@ -236,6 +281,8 @@ pub fn run(id: &str) -> Result<(), String> {
     let folder = PathBuf::from(&job.folder);
     let parent = folder.parent().ok_or("No folder.")?.to_path_buf();
     let made_parent = !parent.exists();
+    job.made_parent = made_parent;
+    job.save();
     if fs::create_dir_all(&parent).is_err() {
         finish(&mut job, "failed", &format!("{} could not be made.", tilde(&parent)));
         return Ok(());
@@ -307,6 +354,7 @@ fn workspace_of(listing: &str, folder: &str) -> Option<String> {
 
 fn finish(job: &mut Job, state: &str, said: &str) {
     job.state = state.into();
+    job.git = 0;
     // What may hold a login is not kept past the clone.
     job.url.clear();
     said.clone_into(&mut job.said);
@@ -352,6 +400,10 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
         .stderr(Stdio::piped());
     crate::agents::publishing_env(&mut command, false);
     let Ok(mut child) = command.spawn() else { return Outcome::Failed("Git could not be started.".into()) };
+    // Noted at once: should this process end before Git does, Git is ended
+    // by its group from outside.
+    job.git = child.id() as i32;
+    job.save();
     let Some(mut err) = child.stderr.take() else { return Outcome::Failed("Git could not be started.".into()) };
     let (send, receive) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
@@ -386,7 +438,9 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
                             said.push_str(&text);
                             said.push('\n');
                             if said.len() > 32 << 10 {
-                                said.drain(..said.len() - (16 << 10));
+                                // At a character's start: Git may say any.
+                                let cut = said.ceil_char_boundary(said.len() - (16 << 10));
+                                said.drain(..cut);
                             }
                         }
                         None => {}
@@ -411,6 +465,10 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
                 std::thread::sleep(Duration::from_millis(30));
                 while let Ok(bytes) = receive.try_recv() {
                     said.push_str(&String::from_utf8_lossy(&bytes));
+                }
+                // A clone Git finished is never taken for a half one.
+                if status.success() {
+                    job.git = 0;
                 }
                 job.save();
                 return if status.success() { Outcome::Done } else { Outcome::Failed(super::tools::tail(&said)) };
