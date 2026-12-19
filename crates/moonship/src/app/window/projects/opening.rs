@@ -682,8 +682,13 @@ impl Viewer {
                     };
                     self.chat_input(view, &event);
                 }
+                let files = job.words.as_ref().and_then(|words| words.files.clone());
                 if let Some(origin) = job.words.and_then(|words| words.notes) {
                     self.words_given(&origin);
+                }
+                // In its field: the notes on files went with it.
+                if let Some(place) = files {
+                    self.file_notes_sent(view, place);
                 }
                 view.request_frame();
                 return;
@@ -711,6 +716,10 @@ impl Viewer {
             } else {
                 for input in job.held {
                     self.panes[self.focused].queue(input);
+                }
+                // Typed into its Terminal: the notes on files went with it.
+                if let Some(place) = files {
+                    self.file_notes_sent(view, place);
                 }
             }
             view.request_frame();
