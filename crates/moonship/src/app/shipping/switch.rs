@@ -79,9 +79,7 @@ impl Switcher {
         let mut rows = Vec::new();
         let known = typed == b.current || b.local.iter().any(|name| name == typed) || b.held.iter().any(|(name, _)| name == typed);
         let remote = b.remote.iter().any(|name| name.split_once('/').is_some_and(|(_, short)| short == typed));
-        if valid(typed) && !known && !remote {
-            rows.push(Row::New(typed.to_owned()));
-        }
+        let new = valid(typed) && !known && !remote;
         let local: Vec<usize> = (0..b.local.len()).filter(|&at| fits(&b.local[at])).collect();
         let theirs: Vec<usize> = (0..b.remote.len()).filter(|&at| fits(&b.remote[at])).collect();
         let held: Vec<usize> = (0..b.held.len()).filter(|&at| fits(&b.held[at].0)).collect();
@@ -96,6 +94,13 @@ impl Switcher {
         if !held.is_empty() {
             rows.push(Row::Head("In other folders"));
             rows.extend(held.into_iter().map(Row::Held));
+        }
+        // A branch of that name is made from the row first in line where
+        // none is found, and after those found otherwise: what is typed is
+        // most often the start of one that is there.
+        if new {
+            let row = Row::New(typed.to_owned());
+            if rows.is_empty() { rows.push(row) } else { rows.push(Row::Head("New")); rows.push(row) }
         }
         self.rows = rows;
         self.said = None;
@@ -139,6 +144,10 @@ impl Switcher {
             count => format!(" {count} changed files go along, or are kept first."),
         };
         if self.rows.is_empty() { "No branch of that name. Git does not take it as a new one.".into() } else { format!("On {}.{changed}", visible(&self.branches.current)) }
+    }
+
+    pub fn select_all(&mut self) {
+        self.list.text.select_all();
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Switched {

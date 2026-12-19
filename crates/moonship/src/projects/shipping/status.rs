@@ -190,9 +190,10 @@ fn held(paused: &ship::Paused) -> String {
     let list = |paths: &[String]| paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",");
     let (at, of) = paused.step.unwrap_or_default();
     format!(
-        r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}],"kinds":[{}]}}"#,
+        r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}],"kinds":[{}],"settled":[{}]}}"#,
         operation.word(), quoted(&paused.onto), quoted(&paused.branch), list(&paused.conflicts), list(&paused.unresolved),
         paused.kinds.iter().map(|kind| format!("\"{}\"", kind.word())).collect::<Vec<_>>().join(","),
+        paused.settled.iter().map(|(path, took, kind)| format!(r#"{{"path":{},"took":"{}","kind":"{}"}}"#, quoted(path), took.word(), kind.word())).collect::<Vec<_>>().join(","),
     )
 }
 

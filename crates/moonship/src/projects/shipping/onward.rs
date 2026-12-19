@@ -64,12 +64,14 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             let p = ship::discard_preview(folder)?;
             confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
             let name = super::super::exchange(core, false, &["ship-name", id]).unwrap_or_default();
+            // A folder with no workspace name is named by its branch, as the
+            // stash entry is.
+            let label = format!("Discarded from {}", if name.trim().is_empty() { p.branch.trim() } else { name.trim() });
             let (kept, count) = ship::discard(p, rest.get(2..), &name)?;
             let files = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
-            let label = format!("Discarded from {}", name.trim());
             Ok(format!(
                 r#"{{"version":1,"message":{},"kept":"{kept}","stash":{}}}"#,
-                quoted(&format!("Discarded {files}. They are in Git's stash as “{}”.", label.trim_end_matches(' '))), quoted(&label),
+                quoted(&format!("Discarded {files}. They are in Git’s stash as “{}”.", label.trim_end_matches(' '))), quoted(&label),
             ))
         }
         ("restore", [stash]) => {

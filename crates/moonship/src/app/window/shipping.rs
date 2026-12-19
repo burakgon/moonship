@@ -57,6 +57,13 @@ impl Viewer {
             self.place();
             view.request_frame();
         }
+        let held = self.shipping.held();
+        if let Some(bar) = &mut self.bar
+            && bar.held != held
+        {
+            bar.held = held;
+            view.request_frame();
+        }
     }
 
     /// What of the changes the card shows.
@@ -144,6 +151,7 @@ impl Viewer {
             }
             Pressed::Menu(steps, rect) => self.steps_menu(view, steps, rect),
             Pressed::About(path, gone) => self.change_menu(view, path, gone),
+            Pressed::Resolve(path, under) => self.resolve_menu(view, path, under),
             Pressed::Update => {
                 let name = self.connection.name().to_owned();
                 self.open_computers(view, Some(&name));
@@ -211,6 +219,31 @@ impl Viewer {
 
     /// Whether the list of branches to switch to took an event.
     pub(super) fn switch_input(&mut self, view: View, event: &Event) -> bool {
+        if !self.shipping.switching() {
+            return false;
+        }
+        // Only what a person does goes to the list: a frame it took as its
+        // own would ask for the next one, and so on without end.
+        match event {
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { .. } => return true,
+            Event::Command(number) => {
+                match Command::numbered(*number) {
+                    Some(Command::SelectAll) => self.shipping.switch_select_all(),
+                    Some(Command::CloseTerminal) => self.shipping.close_switcher(),
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
+                    Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) => {
+                        self.shipping.close_switcher();
+                        return false;
+                    }
+                }
+                view.request_frame();
+                return true;
+            }
+            _ => return false,
+        }
         let Some(pressed) = self.shipping.switch_input(view, event, self.size, self.glyphs.scale) else { return false };
         self.shipped_press(view, pressed);
         true

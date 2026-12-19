@@ -140,6 +140,6 @@ pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Resu
     Ok(if kept.is_empty() {
         format!("Switched to {label}.")
     } else {
-        format!("Switched to {label}. The changed files are in Git's stash as “{kept}”.")
+        format!("Switched to {label}. The changed files are in Git’s stash as “{kept}”.")
     })
 }

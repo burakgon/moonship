@@ -42,6 +42,32 @@ pub(crate) struct Paused {
     /// Of each file in conflict, what the two sides did to it, in the order
     /// of `conflicts`.
     pub kinds: Vec<Kind>,
+    /// The files whose conflict was settled since Git stopped, here or in
+    /// Terminal: how each ended, and what the two sides had done to it.
+    pub settled: Vec<(String, Took, Kind)>,
+}
+
+/// How a file whose conflict was settled ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Took {
+    /// The whole text of one side, as Git's `--ours` or `--theirs` names it.
+    Ours,
+    Theirs,
+    Deleted,
+    /// Neither side as it was: written by someone.
+    Edited,
+}
+
+impl Took {
+    /// Its word on the wire.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Ours => "ours",
+            Self::Theirs => "theirs",
+            Self::Deleted => "deleted",
+            Self::Edited => "edited",
+        }
+    }
 }
 
 /// What the two sides did to a file in conflict, as `git status` says it
@@ -160,6 +186,7 @@ pub(crate) fn paused(root: &str) -> Paused {
     }
     if paused.operation.is_some() {
         (paused.conflicts, paused.unresolved, paused.kinds) = conflicts(root).unwrap_or_default();
+        paused.settled = settled(root, &paused.conflicts);
         if paused.branch.is_empty() {
             let head = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
             paused.branch = head.trim().to_owned();
@@ -186,6 +213,186 @@ fn conflicts(root: &str) -> Result<(Vec<String>, Vec<String>, Vec<Kind>)> {
         all.push(row.path);
     }
     Ok((all, open, kinds))
+}
+
+/// The stages of each file in Git's index from a listing of `ls-files
+/// --stage` or `--resolve-undo`: the base, ours and theirs, as Git numbers
+/// them 1 to 3, with the mode; 0 is a file not in conflict.
+type Stages = [Option<(String, String)>; 4];
+
+fn staged(data: &[u8]) -> Vec<(String, Stages)> {
+    let mut files: Vec<(String, Stages)> = Vec::new();
+    for entry in data.split(|&b| b == 0).filter(|entry| !entry.is_empty()) {
+        let Some(tab) = entry.iter().position(|&b| b == b'\t') else { continue };
+        let (Ok(head), Ok(path)) = (std::str::from_utf8(&entry[..tab]), std::str::from_utf8(&entry[tab + 1..])) else { continue };
+        let mut fields = head.split(' ');
+        let (Some(mode), Some(object), Some(stage)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let Some(stage) = stage.parse::<usize>().ok().filter(|&stage| stage < 4) else { continue };
+        if !oid(object) || !safe(path) {
+            continue;
+        }
+        if files.last().is_none_or(|(last, _)| last != path) {
+            files.push((path.to_owned(), Stages::default()));
+        }
+        if let Some((_, stages)) = files.last_mut() {
+            stages[stage] = Some((mode.to_owned(), object.to_owned()));
+        }
+    }
+    files
+}
+
+impl Kind {
+    /// What the two sides did, by the stages Git kept of them.
+    fn kept(stages: &Stages) -> Self {
+        match (stages[1].is_some(), stages[2].is_some(), stages[3].is_some()) {
+            (true, true, true) => Self::BothChanged,
+            (false, true, true) => Self::BothAdded,
+            (true, true, false) => Self::DeletedByThem,
+            (true, false, true) => Self::DeletedByUs,
+            (false, true, false) => Self::AddedByUs,
+            (false, false, true) => Self::AddedByThem,
+            _ => Self::BothDeleted,
+        }
+    }
+}
+
+/// The files whose conflict was settled since the operation stopped, as Git
+/// keeps them to undo (`ls-files --resolve-undo`, which a Git before 2.40
+/// does not know: it lists none), and how each ended by what the index
+/// holds of it now.
+fn settled(root: &str, open: &[String]) -> Vec<(String, Took, Kind)> {
+    let Ok(data) = super::super::git(Path::new(root), &["ls-files", "-z", "--resolve-undo"], None, READ) else { return Vec::new() };
+    let mut kept = staged(&data);
+    kept.retain(|(path, _)| !open.contains(path));
+    kept.truncate(500);
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let mut args = vec!["ls-files", "-z", "--stage", "--"];
+    args.extend(kept.iter().map(|(path, _)| path.as_str()));
+    let Ok(now) = super::super::git(Path::new(root), &args, None, READ) else { return Vec::new() };
+    let now = staged(&now);
+    kept.into_iter()
+        .map(|(path, stages)| {
+            let held = now.iter().find(|(name, _)| *name == path).and_then(|(_, now)| now[0].as_ref().map(|(_, object)| object.clone()));
+            let side = |stage: usize| stages[stage].as_ref().map(|(_, object)| object);
+            let took = match held {
+                None => Took::Deleted,
+                Some(object) if side(2) == Some(&object) => Took::Ours,
+                Some(object) if side(3) == Some(&object) => Took::Theirs,
+                Some(_) => Took::Edited,
+            };
+            let kind = Kind::kept(&stages);
+            (path, took, kind)
+        })
+        .collect()
+}
+
+/// Where the text of a file is kept from just before its conflict was
+/// settled here, so that Undo gives back exactly that: Git's own folder,
+/// and gone with the operation.
+const NOTE: &str = "moonship-settled";
+
+fn note(root: &str) -> Option<PathBuf> {
+    let path = read(root, &["rev-parse", "--git-path", NOTE]).ok()?;
+    let path = path.trim_end();
+    (safe(path) && !path.is_empty()).then(|| Path::new(root).join(path))
+}
+
+/// Each line: the file, the three stages it was settled from, and the text
+/// it had then, or "-" for none; every field ends in a zero byte.
+fn noted(root: &str) -> Vec<[String; 5]> {
+    let Some(text) = note(root).and_then(|path| fs::read(path).ok()) else { return Vec::new() };
+    let fields: Vec<String> = text.split(|&b| b == 0).map(|field| String::from_utf8_lossy(field).into_owned()).collect();
+    fields.as_chunks::<5>().0.to_vec()
+}
+
+fn stamp(stages: &Stages) -> [String; 3] {
+    [1, 2, 3].map(|stage| stages[stage].as_ref().map_or_else(|| "-".to_owned(), |(_, object)| object.clone()))
+}
+
+/// The stages of one file as the index holds them now.
+fn stages(root: &str, path: &str) -> Result<Stages> {
+    let data = super::super::git(Path::new(root), &["ls-files", "-z", "--stage", "--", path], None, READ)?;
+    Ok(staged(&data).into_iter().find(|(name, _)| name == path).map(|(_, stages)| stages).unwrap_or_default())
+}
+
+/// Keeps the file's text as it is, before its conflict is settled.
+fn remember(root: &str, path: &str) -> Result<()> {
+    let stages = stages(root, path)?;
+    let file = Path::new(root).join(path);
+    let plain = fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() <= 16 << 20);
+    let text = if plain {
+        let object = read(root, &["hash-object", "-w", "--no-filters", "--", path])?;
+        let object = object.trim().to_owned();
+        if !oid(&object) {
+            return Err(READ);
+        }
+        object
+    } else if fs::symlink_metadata(&file).is_err() {
+        "-".to_owned()
+    } else {
+        // A link or a large file: Undo marks the conflict again instead.
+        return Ok(());
+    };
+    let Some(place) = note(root) else { return Ok(()) };
+    let [base, ours, theirs] = stamp(&stages);
+    let mut line = Vec::new();
+    for field in [path, &base, &ours, &theirs, &text] {
+        line.extend_from_slice(field.as_bytes());
+        line.push(0);
+    }
+    use std::io::Write;
+    let mut out = fs::OpenOptions::new().create(true).append(true).open(place).map_err(|_| ON_FAILED)?;
+    out.write_all(&line).map_err(|_| ON_FAILED)
+}
+
+/// Puts a settled file back in conflict: Git's stages again, and the text
+/// the file had before, or Git's markers where that was not kept.
+fn unsettle(preview: &Resume, path: &str) -> Result<String> {
+    let root = preview.root.as_str();
+    if !preview.settled.iter().any(|(file, _, _)| file == path) {
+        return Err("That file is not settled any more.");
+    }
+    update(command(root).args(["update-index", "--unresolve", "--", path]), None, 30, ON_FAILED)?;
+    let stages = stages(root, path)?;
+    let stamp = stamp(&stages);
+    let file = Path::new(root).join(path);
+    let text = noted(root).into_iter().rev().find(|line| line[0] == path && line[1..4] == stamp).map(|line| line[4].clone());
+    match text {
+        Some(text) if text == "-" => match fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(ON_FAILED),
+            _ => {}
+        },
+        Some(text) if oid(&text) => {
+            let bytes = capture(command(root).args(["cat-file", "blob", &text]), None, Duration::from_secs(8), LIMIT, false, ON_FAILED)?;
+            if let Some(folder) = file.parent() {
+                fs::create_dir_all(folder).map_err(|_| ON_FAILED)?;
+            }
+            fs::write(&file, bytes).map_err(|_| ON_FAILED)?;
+            use std::os::unix::fs::PermissionsExt;
+            let runs = stages.iter().flatten().any(|(mode, _)| mode == "100755");
+            let _ = fs::set_permissions(&file, fs::Permissions::from_mode(if runs { 0o755 } else { 0o644 }));
+        }
+        _ => {
+            let name = format!(":(literal){path}");
+            let side = match (stages[2].is_some(), stages[3].is_some()) {
+                (true, true) => "-m",
+                (true, false) => "--ours",
+                (false, true) => "--theirs",
+                (false, false) => return Ok(format!("Put {} back in conflict.", path.rsplit('/').next().unwrap_or(path))),
+            };
+            update(command(root).args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]), None, 30, ON_FAILED)?;
+        }
+    }
+    Ok(format!("Put {} back in conflict.", path.rsplit('/').next().unwrap_or(path)))
+}
+
+/// The note goes with the operation it was for.
+fn forget(root: &str) {
+    if let Some(place) = note(root) {
+        let _ = fs::remove_file(place);
+    }
 }
 
 /// Whether a file still holds Git's markers, or cannot be read as text.
@@ -218,6 +425,8 @@ pub(crate) struct Resume {
     pub unresolved: Vec<String>,
     /// Each file in conflict and what the sides did to it.
     pub kinds: Vec<(String, Kind)>,
+    /// The files settled since Git stopped, which can be put back.
+    pub settled: Vec<(String, Took, Kind)>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -246,6 +455,7 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
     let resolved = paused.conflicts.iter().filter(|path| !paused.unresolved.contains(path)).cloned().collect();
     Ok(Resume {
         kinds: paused.conflicts.iter().cloned().zip(paused.kinds.iter().copied()).collect(),
+        settled: paused.settled,
         operation,
         onto: paused.onto,
         branch: paused.branch,
@@ -284,7 +494,9 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
     let verb = preview.operation.word();
     let mut git = onward(&root);
     match preview.operation {
-        Operation::Merge => git.args(["-c", "user.useConfigOnly=true", "commit", "--no-edit", "--no-status"]),
+        // Git's "# Conflicts:" lines go, as an editor in Terminal would
+        // have them go.
+        Operation::Merge => git.args(["-c", "user.useConfigOnly=true", "commit", "--no-edit", "--no-status", "--cleanup=strip"]),
         _ => git.args(["-c", "user.useConfigOnly=true", verb, "--continue"]),
     };
     let (went, said) = super::told(&mut git, None, Duration::from_secs(120));
@@ -308,6 +520,9 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         }
     }
     let next = paused(&root);
+    if next.operation.is_none() {
+        forget(&root);
+    }
     Ok(match next.operation {
         Some(_) if !next.conflicts.is_empty() => format!("The {verb} stopped at another conflict."),
         Some(_) => format!("The {verb} goes on."),
@@ -331,6 +546,7 @@ pub(crate) fn abort(preview: Resume) -> Result<String> {
     if paused(&root).operation.is_some() {
         return Err(BACK_FAILED);
     }
+    forget(&root);
     Ok(format!("Aborted the {verb}."))
 }
 
@@ -344,6 +560,8 @@ pub(crate) enum Settle {
     Keep,
     /// The file goes, as one side wanted.
     Delete,
+    /// A file settled before is in conflict again, as it was.
+    Undo,
 }
 
 impl Settle {
@@ -353,6 +571,7 @@ impl Settle {
             "theirs" => Self::Theirs,
             "keep" => Self::Keep,
             "delete" => Self::Delete,
+            "undo" => Self::Undo,
             _ => return None,
         })
     }
@@ -367,6 +586,9 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
     if resume_preview(&root).map_err(|_| STALE)? != preview {
         return Err(STALE);
     }
+    if how == Settle::Undo {
+        return unsettle(&preview, path);
+    }
     let kind = preview.kinds.iter().find(|(file, _)| file == path).map(|(_, kind)| *kind).ok_or("That file is not in conflict any more.")?;
     let there = fs::symlink_metadata(Path::new(&root).join(path)).is_ok();
     let fits = match how {
@@ -374,13 +596,17 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
         Settle::Theirs => kind.theirs(),
         Settle::Keep => there,
         Settle::Delete => true,
+        Settle::Undo => false,
     };
     if !fits {
         return Err("That side has no text of the file. Keep it or delete it instead.");
     }
+    // What is in the folder now comes back with Undo, hand edits too.
+    remember(&root, path)?;
     let name = format!(":(literal){path}");
     let mut git = command(&root);
     match how {
+        Settle::Undo => return Err(ON_FAILED),
         Settle::Ours | Settle::Theirs => {
             let side = if how == Settle::Ours { "--ours" } else { "--theirs" };
             git.args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]);
@@ -406,5 +632,6 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
         }
         Settle::Keep => format!("Marked {file} as resolved."),
         Settle::Delete => format!("Deleted {file}."),
+        Settle::Undo => String::new(),
     })
 }

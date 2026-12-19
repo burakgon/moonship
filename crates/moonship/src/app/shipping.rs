@@ -72,6 +72,7 @@ enum Doing {
     Branches,
     /// One file of a conflict is settled.
     Settle,
+    Unsettle,
 }
 
 impl Doing {
@@ -91,6 +92,7 @@ impl Doing {
             Self::Switch => "Switching…",
             Self::Branches => "Reading branches…",
             Self::Settle => "Resolving…",
+            Self::Unsettle => "Putting it back…",
         }
     }
 }
@@ -634,6 +636,8 @@ pub enum Outcome {
     Menu(Vec<(Step, String)>, Rect),
     /// On a file, and whether that is gone.
     About(String, bool),
+    /// The ways to settle a file in conflict, under the button of its row.
+    Resolve(String, Rect),
     /// The Moonship on its computer, to this window's.
     Update,
     /// A question before a step that throws away or rewrites.
@@ -684,6 +688,9 @@ pub enum Asked {
 pub enum Pill {
     Lines(usize, usize),
     Files(usize),
+    /// Git waits in the middle of an operation: the files still in
+    /// conflict, and what it does, as "Merging".
+    Held(usize, &'static str),
 }
 
 #[derive(Default)]
@@ -798,6 +805,20 @@ impl Shipping {
     }
 
     /// What the list of branches does with an event, while it is open.
+    pub fn switching(&self) -> bool {
+        self.switcher.is_some()
+    }
+
+    pub fn close_switcher(&mut self) {
+        self.switcher = None;
+    }
+
+    pub fn switch_select_all(&mut self) {
+        if let Some(switcher) = &mut self.switcher {
+            switcher.select_all();
+        }
+    }
+
     pub fn switch_input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Option<Outcome> {
         let switcher = self.switcher.as_mut()?;
         Some(match switcher.input(view, event, size, scale) {
@@ -816,10 +837,10 @@ impl Shipping {
                     return Some(Outcome::Stay);
                 }
                 let files = state::files(changed);
-                let (verb, them) = if changed == 1 { ("is", "it") } else { ("are", "them") };
+                let (verb, them, go) = if changed == 1 { ("is", "it", "It goes") } else { ("are", "them", "They go") };
                 Outcome::Ask(Asking {
                     title: if new { format!("Make the branch “{}” and switch to it?", visible(&label)) } else { format!("Switch to {}?", visible(&label)) },
-                    lines: vec![(false, format!("{files} {verb} changed and not committed on {}. They go along to {}, as Git takes them.", visible(&current), visible(&label)))],
+                    lines: vec![(false, format!("{files} {verb} changed and not committed on {}. {go} along to {}, as Git takes {them}.", visible(&current), visible(&label)))],
                     accept: "Switch".into(),
                     check: Some(format!("Keep {them} on {} in Git’s stash instead", visible(&current))),
                     ..asking
@@ -941,9 +962,27 @@ impl Shipping {
     }
 
     pub fn pill(&self) -> Option<Pill> {
-        let state = self.work()?.state.as_ref().filter(|state| !state.files.is_empty())?;
+        let state = self.work()?.state.as_ref()?;
+        // A branch in the middle of a merge says so before what it changes.
+        if let Some(paused) = &state.paused {
+            return Some(Pill::Held(paused.unresolved.len(), paused.operation.doing()));
+        }
+        let state = Some(state).filter(|state| !state.files.is_empty())?;
         let told = state.complete && state.lines != (0, 0);
         Some(if told { Pill::Lines(state.lines.0, state.lines.1) } else { Pill::Files(state.files.len()) })
+    }
+
+    /// The workspace in front whose Git waits, and the word for its row:
+    /// the files in conflict, or what it does.
+    pub fn held(&self) -> Option<(String, String)> {
+        let work = self.work()?;
+        let paused = work.state.as_ref()?.paused.as_ref()?;
+        let word = match paused.unresolved.len() {
+            0 => paused.operation.doing().to_owned(),
+            1 => "1 conflict".to_owned(),
+            count => format!("{count} conflicts"),
+        };
+        Some((work.id.clone(), word))
     }
 
     pub fn refresh(&mut self) {
@@ -1096,55 +1135,71 @@ impl Shipping {
         Some(("Discard Changes…".into(), row.paths().map(str::to_owned).collect()))
     }
 
-    /// What the menu of a file in conflict offers: each side's whole text
-    /// where that side has one, the file as it is, or its deletion where a
-    /// side deleted it (as Orca, VS Code and GitHub Desktop offer them).
+    /// What the menu of a file in conflict offers: the ways its row offers
+    /// (as Orca, VS Code and GitHub Desktop offer them), the file as it is,
+    /// and what each side changed; of a settled file, the way back.
     pub fn resolutions(&self, path: &str) -> Vec<(String, &'static str)> {
         let Some(work) = self.work().filter(|work| !work.offline() && work.doing().is_none()) else { return Vec::new() };
         let Some(state) = work.state.as_ref().filter(|state| state.onward) else { return Vec::new() };
-        let Some(paused) = state.paused.as_ref().filter(|paused| paused.conflicts.iter().any(|file| file == path)) else { return Vec::new() };
+        let Some(paused) = &state.paused else { return Vec::new() };
+        if paused.settled(path).is_some() {
+            return vec![("Undo Resolution".into(), "undo")];
+        }
+        if !paused.conflicts.iter().any(|file| file == path) {
+            return Vec::new();
+        }
         let kind = paused.kind(path);
-        let mut offers = Vec::new();
-        for (name, theirs) in scene::sides(state, paused) {
-            if kind.has(theirs) {
-                offers.push((format!("Use {name}’s Version"), if theirs { "theirs" } else { "ours" }));
+        let mut offers = scene::takes(state, paused, path);
+        if kind.has(false) && kind.has(true) {
+            offers.push(("Mark as Resolved".into(), "keep"));
+            for (name, theirs) in scene::sides(state, paused) {
+                offers.push((format!("Show What {name} Changed"), if theirs { "see-theirs" } else { "see-ours" }));
             }
-        }
-        if kind != state::Conflict::BothDeleted {
-            offers.push((if kind.deleted() { "Keep the File".into() } else { "Mark as Resolved".into() }, "keep"));
-        }
-        if kind.deleted() || matches!(kind, state::Conflict::AddedByUs | state::Conflict::AddedByThem) {
-            offers.push(("Delete the File".into(), "delete"));
         }
         offers
     }
 
-    /// Settles one file of a conflict, after asking where text would go.
+    /// The ways to settle a file in conflict, as its row offers them.
+    pub fn takes(&self, path: &str) -> Vec<(String, &'static str)> {
+        let Some(state) = self.work().filter(|work| !work.offline() && work.doing().is_none()).and_then(|work| work.state.as_ref()) else { return Vec::new() };
+        state.paused.as_ref().filter(|paused| paused.conflicts.iter().any(|file| file == path)).map(|paused| scene::takes(state, paused, path)).unwrap_or_default()
+    }
+
+    /// Settles one file of a conflict at once: Undo puts it back as it was,
+    /// hand edits too. Only markers that would be committed are asked about.
     pub fn settle(&mut self, view: View, path: String, how: &'static str) -> Outcome {
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref() else { return Outcome::Stay };
-        let Some(paused) = state.paused.as_ref().filter(|paused| paused.conflicts.contains(&path)) else { return Outcome::Stay };
-        let file = visible(path.rsplit('/').next().unwrap_or(&path));
-        let marked = paused.unresolved.contains(&path);
-        let side = scene::sides(state, paused).into_iter().find(|(_, theirs)| *theirs == (how == "theirs")).map(|(name, _)| name).unwrap_or_default();
-        let (title, lines, accept) = match how {
-            "ours" | "theirs" => (
-                format!("Use {side}’s version of “{file}”?"),
-                vec![(false, format!("The file in the folder becomes the whole of {side}’s text, and the other side’s changes to it are left out."))],
-                format!("Use {side}’s Version"),
-            ),
-            "delete" => (format!("Delete “{file}”?"), vec![(false, "It leaves the folder and the commit, as one side wanted.".to_owned())], "Delete".to_owned()),
-            _ if marked && !paused.kind(&path).deleted() => (
-                format!("“{file}” still has Git’s markers. Mark it as resolved?"),
-                vec![(true, "The markers are committed as they are.".to_owned())],
-                "Mark as Resolved".to_owned(),
-            ),
-            // The file as it is: nothing in it is lost.
-            _ => {
-                work.run(view, Some(Doing::Settle), move |connection, id| onward::resolve(connection, id, how, &path));
+        let Some(paused) = state.paused.as_ref() else { return Outcome::Stay };
+        if let Some(theirs) = match how {
+            "see-ours" => Some(false),
+            "see-theirs" => Some(true),
+            _ => None,
+        } {
+            let name = scene::sides(state, paused).into_iter().find(|(_, side)| *side == theirs).map(|(name, _)| name).unwrap_or_default();
+            return Outcome::Show(Shown::Side(path, theirs), format!("What {name} changed"));
+        }
+        if how == "undo" {
+            if paused.settled(&path).is_none() {
                 return Outcome::Stay;
             }
-        };
+            work.run(view, Some(Doing::Unsettle), move |connection, id| onward::resolve(connection, id, "undo", &path));
+            return Outcome::Stay;
+        }
+        if !paused.conflicts.contains(&path) {
+            return Outcome::Stay;
+        }
+        let file = visible(path.rsplit('/').next().unwrap_or(&path));
+        let marked = paused.unresolved.contains(&path) && how == "keep" && !paused.kind(&path).deleted();
+        if !marked {
+            work.run(view, Some(Doing::Settle), move |connection, id| onward::resolve(connection, id, how, &path));
+            return Outcome::Stay;
+        }
+        let (title, lines, accept) = (
+            format!("“{file}” still has Git’s markers. Mark it as resolved?"),
+            vec![(true, "The markers are committed as they are.".to_owned())],
+            "Mark as Resolved".to_owned(),
+        );
         Outcome::Ask(Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, accept, check: None })
     }
 
@@ -1228,11 +1283,19 @@ impl Shipping {
                 }
             }
             Action::File(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::Show(Shown::File(row.path.clone()), String::new())),
-            Action::Side(at, theirs) => {
-                let (Some(row), Some(paused)) = (state.files.get(at), &state.paused) else { return Outcome::Stay };
-                let [ours, other] = scene::sides(state, paused);
-                let (name, _) = if theirs { other } else { ours };
-                return Outcome::Show(Shown::Side(row.path.clone(), theirs), format!("What {name} changed"));
+            Action::Take(at, how) => {
+                let Some(row) = state.files.get(at) else { return Outcome::Stay };
+                let path = row.path.clone();
+                return self.settle(view, path, how);
+            }
+            Action::Unsettle(at) => {
+                let Some(row) = state.files.get(at) else { return Outcome::Stay };
+                let path = row.path.clone();
+                return self.settle(view, path, "undo");
+            }
+            Action::Resolve(at) => {
+                let (Some(row), Some(rect)) = (state.files.get(at), scene.place(Action::Resolve(at))) else { return Outcome::Stay };
+                return Outcome::Resolve(row.path.clone(), rect);
             }
             Action::Hand => {
                 if let Some(paused) = &state.paused {
@@ -1405,7 +1468,7 @@ impl Shipping {
             }
             MouseKind::Down if second => {
                 let row = match at {
-                    Some(Action::File(at) | Action::Turn(at)) => self.work()?.state.as_ref()?.files.get(at),
+                    Some(Action::File(at) | Action::Turn(at) | Action::Take(at, _) | Action::Resolve(at) | Action::Unsettle(at)) => self.work()?.state.as_ref()?.files.get(at),
                     _ => None,
                 };
                 Some(row.map_or(Outcome::Stay, |row| Outcome::About(row.path.clone(), row.status == 'D')))
@@ -1414,9 +1477,9 @@ impl Shipping {
                 self.held = at;
                 view.request_frame();
                 // A menu opens on the press, as everywhere.
-                if at == Some(Action::More) {
+                if let Some(action @ (Action::More | Action::Resolve(_))) = at {
                     self.held = None;
-                    return Some(self.press(view, Action::More, &scene));
+                    return Some(self.press(view, action, &scene));
                 }
                 Some(Outcome::Stay)
             }

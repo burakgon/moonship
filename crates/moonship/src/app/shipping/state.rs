@@ -47,6 +47,16 @@ impl Operation {
             Self::Revert => "revert",
         }
     }
+
+    /// What it does while it waits, in a word.
+    pub fn doing(self) -> &'static str {
+        match self {
+            Self::Merge => "Merging",
+            Self::Rebase => "Rebasing",
+            Self::CherryPick => "Cherry-picking",
+            Self::Revert => "Reverting",
+        }
+    }
 }
 
 /// A merge, rebase, cherry-pick or revert that waits for the person.
@@ -65,6 +75,44 @@ pub struct Paused {
     /// Of each file in conflict, in the order of `conflicts`, what the two
     /// sides did to it. An older computer tells none: then both changed it.
     pub kinds: Vec<Conflict>,
+    /// The files settled since Git stopped, which can still be put back.
+    /// A computer before 0.29 tells none.
+    pub settled: Vec<Settled>,
+}
+
+/// A file whose conflict was settled while the operation waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settled {
+    pub path: String,
+    pub took: Took,
+    /// What the two sides had done to it.
+    pub kind: Conflict,
+}
+
+/// How a settled file ended: one side's whole text, by Git's sides, no
+/// file, or neither side as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Took {
+    Ours,
+    Theirs,
+    Deleted,
+    Edited,
+}
+
+impl Settled {
+    fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            path: text(value, "path")?,
+            took: match text(value, "took")?.as_str() {
+                "ours" => Took::Ours,
+                "theirs" => Took::Theirs,
+                "deleted" => Took::Deleted,
+                "edited" => Took::Edited,
+                _ => return None,
+            },
+            kind: Conflict::read(&text(value, "kind").unwrap_or_default()),
+        })
+    }
 }
 
 /// What the two sides of a conflict did to a file, by Git's sides: ours is
@@ -110,6 +158,11 @@ impl Conflict {
 }
 
 impl Paused {
+    /// How a file settled since Git stopped ended, if it was.
+    pub fn settled(&self, path: &str) -> Option<&Settled> {
+        self.settled.iter().find(|settled| settled.path == path)
+    }
+
     /// What the sides did to a file in conflict.
     pub fn kind(&self, path: &str) -> Conflict {
         self.conflicts.iter().position(|file| file == path).and_then(|at| self.kinds.get(at)).copied().unwrap_or(Conflict::BothChanged)
@@ -134,6 +187,7 @@ impl Paused {
             conflicts: list("conflicts")?,
             unresolved: list("unresolved")?,
             kinds: array(value, "kinds").map(|kinds| kinds.iter().map(|kind| Conflict::read(kind.as_str().unwrap_or_default())).collect()).unwrap_or_default(),
+            settled: array(value, "settled").map(|settled| settled.iter().filter_map(Settled::read).collect()).unwrap_or_default(),
         })
     }
 
@@ -352,12 +406,20 @@ impl State {
         // of it that cannot be read is left out as if it were not told.
         let onward = text(&root, "step");
         let paused = root.get("paused").filter(|value| !matches!(value.kind, Kind::Null)).and_then(|value| Paused::read(body, value));
+        let mut files: Vec<Row> = array(&root, "changes")?.iter().map(file).collect::<Option<_>>()?;
+        // A file settled as the last commit has it changes nothing, and is
+        // still listed: its row says how it was settled, with a way back.
+        for settled in paused.iter().flat_map(|paused| &paused.settled) {
+            if !files.iter().any(|row| row.path == settled.path) {
+                files.push(Row { path: settled.path.clone(), from: String::new(), status: '=', staged: true, unstaged: false, lines: Some((0, 0)) });
+            }
+        }
         Some(Self {
             git: flag(body, &root, "git")?,
             branch: text(&root, "branch")?,
             head: text(&root, "head")?,
             base: text(&root, "base")?,
-            files: array(&root, "changes")?.iter().map(file).collect::<Option<_>>()?,
+            files,
             lines: pair(&root)?,
             complete: flag(body, &root, "linesComplete")?,
             ahead: count(body, &root, "ahead")?,
@@ -529,6 +591,9 @@ impl State {
             Some(paused) => format!("Continue {}", paused.operation.word()),
             None if !self.files.is_empty() => self.says(Step::Commit),
             None if self.ahead > 0 => self.says(Step::Push),
+            // Pushed, with commits of its own: a pull request is what would
+            // come, where this computer can open one.
+            None if self.published && self.has_commits() => "Open pull request".into(),
             None => "Commit".into(),
         }
     }
@@ -622,7 +687,8 @@ impl Preview {
             key: text(&root, "key")?,
             branch: text(&root, "branch")?,
             head: text(&root, "head")?,
-            message: text(&root, "message").unwrap_or_default(),
+            // A message has lines: those, and tabs, are its only controls.
+            message: root.get("message").and_then(Value::as_str).filter(|text| !text.chars().any(|c| c.is_control() && c != '\n' && c != '\t')).map(str::to_owned).unwrap_or_default(),
             hooks: flag(body, &root, "hooks")?,
             signed: flag(body, &root, "signed")?,
             on: text(&root, "on").unwrap_or_default(),

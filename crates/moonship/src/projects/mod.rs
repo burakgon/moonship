@@ -88,10 +88,11 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   continue ID [KEY]                     go on with a paused merge, rebase,
                                         cherry-pick or revert
   abort ID [KEY]                        go back to before it began
-  resolve ID [KEY ours|theirs|keep|delete PATH]
+  resolve ID [KEY ours|theirs|keep|delete|undo PATH]
                                         settle one file of a paused operation:
                                         one side's text, the file as it is now,
-                                        or no file
+                                        or no file; undo puts a settled file
+                                        back in conflict as it was
   discard ID [KEY [-- PATH...]]         keep the changes in Git's stash and put
                                         the files back as the last commit has them
   restore ID STASH                      bring back what a discard or a switch

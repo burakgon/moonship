@@ -210,6 +210,18 @@ fn each_file_of_a_conflict_is_settled_by_one_side_as_it_is_or_by_its_deletion() 
 
         // Their side has no b to take; a key of before is no key.
         assert!(settle(resume_preview(root).unwrap(), "b", Settle::Theirs).is_err());
+        // What was written by hand comes back with Undo, byte for byte, and
+        // the file is in conflict again as Git had it.
+        let hand = fs::read_to_string(repo.0.join("a")).unwrap().replacen("mine\n", "mine, by hand\n", 1);
+        repo.save("a", &hand);
+        settle(resume_preview(root).unwrap(), "a", Settle::Theirs).unwrap();
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "theirs\n");
+        let settled: Vec<_> = paused(root).settled.iter().map(|(path, took, kind)| (path.clone(), took.word(), kind.word())).collect();
+        assert_eq!(settled, [("a".to_owned(), "theirs", "both-changed")]);
+        settle(resume_preview(root).unwrap(), "a", Settle::Undo).unwrap();
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), hand);
+        let held = paused(root);
+        assert!(held.conflicts.contains(&"a".to_owned()) && held.settled.is_empty());
         let old = resume_preview(root).unwrap();
         settle(resume_preview(root).unwrap(), "a", Settle::Theirs).unwrap();
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "theirs\n");

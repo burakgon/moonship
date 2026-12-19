@@ -1,6 +1,6 @@
 //! Where everything in the panel's Changes goes. One pass draws it, tells
 //! where a press lands and says it in words, so that the three never differ.
-use super::state::{Checks, Operation, Paused, Standing, State, Step, age, files};
+use super::state::{Checks, Conflict, Operation, Paused, Settled, Standing, State, Step, Took, age, files};
 use super::{Doing, Shipping, Work};
 use crate::app::{
     card::{Paint, tint},
@@ -44,9 +44,13 @@ pub enum Action {
     Abort,
     /// What a discard kept comes back.
     Undo,
-    /// One side of a file in conflict, by its row: the branch's own, or what
-    /// comes in.
-    Side(usize, bool),
+    /// A way to settle a file in conflict, by its row: one side's whole
+    /// file, the file as it is, or none, as `onward::resolve` names them.
+    Take(usize, &'static str),
+    /// The ways, in a menu, where the row has no room for them.
+    Resolve(usize),
+    /// A file settled since Git stopped goes back in conflict.
+    Unsettle(usize),
     /// Brings back what a switch of branch kept.
     Restore,
 }
@@ -553,7 +557,7 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
         if work.refused.is_some() {
             y = hand(d, area, y, "Hand to the Agent");
         }
-    } else if let Some((words, _)) = &work.notice {
+    } else if let Some((words, _)) = work.notice.as_ref().filter(|_| state.paused.is_none()) {
         let top = y;
         y = d.sentence(area, y, words, c.secondary);
         d.say(format_args!("ship notice"), Rect { y: top, height: y - top, ..area }, words);
@@ -563,7 +567,8 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
     } else if let Some((_, to)) = state.kept.as_ref().filter(|_| state.paused.is_none() && state.onward) {
         y = restorable(d, area, y, &state.branch, to);
     }
-    if trouble.is_none() && work.unread.is_none() && !why.is_empty() {
+    // While Git waits, the block above says what there is to do.
+    if trouble.is_none() && work.unread.is_none() && !why.is_empty() && state.paused.is_none() {
         let top = y;
         y = d.sentence(area, y, why, c.secondary);
         d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, why);
@@ -639,8 +644,7 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
     d.say(format_args!("ship paused"), line, &title);
     y = line.y + line.height;
     let words = match (open, paused.conflicts.len()) {
-        (0, 0) => format!("Git waits for the {} to go on.", paused.operation.word()),
-        (0, _) => "Nothing is in conflict any more. Continue to finish it.".into(),
+        (0, _) => format!("Nothing is in conflict. Continue to finish the {}.", paused.operation.word()),
         (1, _) => "1 file is in conflict. Resolve it here, or hand it to the agent.".into(),
         (open, _) => format!("{open} files are in conflict. Resolve them here, or hand them to the agent."),
     };
@@ -721,6 +725,52 @@ pub fn sides(state: &State, paused: &Paused) -> [(String, bool); 2] {
     match paused.operation {
         Operation::Rebase => [(onto, false), (branch, true)],
         _ => [(branch, false), (onto, true)],
+    }
+}
+
+/// The name of one side, by Git's: ours, or theirs.
+fn side(state: &State, paused: &Paused, theirs: bool) -> String {
+    sides(state, paused).into_iter().find(|(_, side)| *side == theirs).map(|(name, _)| name).unwrap_or_default()
+}
+
+/// The ways a row offers to settle a file in conflict: each side's whole
+/// file where both have one, else the deletion and the file (the choices
+/// of Orca's conflict rows and VS Code's "Accept" actions).
+pub fn takes(state: &State, paused: &Paused, path: &str) -> Vec<(String, &'static str)> {
+    let kind = paused.kind(path);
+    if kind.has(false) && kind.has(true) {
+        return sides(state, paused).into_iter().map(|(name, theirs)| (format!("Use {}", cut(Style::Note, &name, 120.)), if theirs { "theirs" } else { "ours" })).collect();
+    }
+    let mut takes = vec![("Keep deleted".to_owned(), "delete")];
+    if kind != Conflict::BothDeleted {
+        takes.push(("Keep the file".to_owned(), "keep"));
+    }
+    takes
+}
+
+/// How a settled file's row says it was settled.
+pub fn took(state: &State, paused: &Paused, settled: &Settled) -> String {
+    let both = settled.kind.has(false) && settled.kind.has(true);
+    match settled.took {
+        Took::Deleted => "Kept deleted".into(),
+        Took::Edited => "Resolved".into(),
+        Took::Ours | Took::Theirs if !both => "Kept the file".into(),
+        took => format!("Took {}", side(state, paused, took == Took::Theirs)),
+    }
+}
+
+/// What a way to settle a file does, in a sentence for its tip.
+pub fn taking(state: &State, paused: &Paused, path: &str, how: &str) -> String {
+    let kind = paused.kind(path);
+    let keeper = kind.has(true);
+    match how {
+        "ours" | "theirs" => {
+            let theirs = how == "theirs";
+            format!("Takes {}’s whole file; {}’s changes to it are dropped", side(state, paused, theirs), side(state, paused, !theirs))
+        }
+        "delete" if kind == Conflict::BothDeleted => "Both sides deleted the file: it stays deleted".into(),
+        "delete" => format!("The file stays deleted; {}’s changes to it are dropped", side(state, paused, keeper)),
+        _ => format!("Keeps the file as {} has it; {}’s deletion is dropped", side(state, paused, keeper), side(state, paused, !keeper)),
     }
 }
 
@@ -893,39 +943,71 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
         _ => c.status[2],
     };
     let letter = file.status.to_string();
-    d.p.text(Rect { x, width: d.px(12.), ..row }, &letter, Style::Letter, Align::Start, ink);
+    let resolved_here = state.paused.as_ref().is_some_and(|paused| paused.settled(&file.path).is_some()) && work.form.is_none();
+    if resolved_here {
+        d.p.sized(Rect { x: x - d.px(1.), width: d.px(13.), ..row }, Icon::Check, 12., c.status[3]);
+    } else {
+        d.p.text(Rect { x, width: d.px(12.), ..row }, &letter, Style::Letter, Align::Start, ink);
+    }
     x += d.px(18.);
-    let (mut end, mut counts) = d.lines(row, Style::Count, file.lines);
+    let paused = state.paused.as_ref().filter(|_| work.form.is_none());
+    let sided = file.status == 'U' && paused.is_some();
+    let settled = paused.and_then(|paused| paused.settled(&file.path));
+    // A file in conflict shows the ways to settle it where others show
+    // their counts; a settled one how it was settled, and the way back.
+    let (mut end, mut counts) = if sided || settled.is_some() { (row.x + row.width - d.px(SIDE), String::new()) } else { d.lines(row, Style::Count, file.lines) };
     let mut chips = Vec::new();
-    // Its two sides, each what it changed since they parted.
-    if file.status == 'U' && let Some(paused) = &state.paused && work.form.is_none() {
-        let mut right = row.x + row.width - d.px(SIDE);
+    if let (true, Some(paused)) = (sided, paused) {
+        let takes = takes(state, paused, &file.path);
+        let gap = d.px(4.);
+        let widths: Vec<i32> = takes.iter().map(|(words, _)| d.wide(Style::Note, words) + d.px(12.)).collect();
+        let all = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1).max(0);
+        // Where they would leave the name too little room they fold into
+        // one menu that holds the same.
+        let fold = end - all - x < d.px(56.);
+        let shown: Vec<(String, Action, i32)> = if fold {
+            vec![("Resolve".to_owned(), Action::Resolve(at), d.wide(Style::Note, "Resolve") + d.px(12.))]
+        } else {
+            takes.iter().zip(widths).map(|((words, how), width)| (words.clone(), Action::Take(at, how), width)).collect()
+        };
+        let mut right = end;
         let mut said = Vec::new();
-        let kind = paused.kind(&file.path);
-        for (name, theirs) in sides(state, paused).into_iter().rev() {
-            let name = cut(Style::Note, &name, 72.).into_owned();
-            // A side that deleted the file has no text to show: it says so.
-            let has = kind.has(theirs);
-            let name = if has { name } else { format!("{name} deleted") };
-            let width = d.wide(Style::Note, &name) + d.px(12.);
-            let chip = Rect { x: right - width, y: row.y + (row.height - d.px(20.)) / 2, width, height: d.px(20.) };
-            let action = Action::Side(at, theirs);
-            if has {
-                d.p.fill(chip, 6., tint(c.label, if d.over(action) { 0x22 } else { 0x10 }));
-                d.p.text(chip, &name, Style::Note, Align::Center, c.secondary);
-                chips.push((action, chip));
-            } else {
-                d.p.text(chip, &name, Style::Note, Align::Center, c.tertiary);
-            }
-            d.say(format_args!("ship-side {at} {}", if theirs { "theirs" } else { "ours" }), chip, &name);
-            said.push(name);
-            right = chip.x - d.px(4.);
+        for (words, action, width) in shown.into_iter().rev() {
+            let chip = Rect { x: right - width, y: row.y + (row.height - d.px(22.)) / 2, width, height: d.px(22.) };
+            let ink = d.raised(chip, 6., d.over(action));
+            d.p.text(chip, &words, Style::Note, Align::Center, ink);
+            let name = match action {
+                Action::Take(_, how) => how,
+                _ => "resolve",
+            };
+            d.say(format_args!("ship-take {at} {name}"), chip, &words);
+            chips.push((action, chip));
+            said.push(words);
+            right = chip.x - gap;
         }
         if resolved {
             said.push("resolved".into());
         }
         said.reverse();
-        (end, counts) = (right - d.px(2.), said.join(" "));
+        (end, counts) = (right - d.px(2.), said.join(" | "));
+    }
+    if let (Some(settled), Some(paused)) = (settled, paused) {
+        let link = "Undo";
+        let width = d.wide(Style::Note, link) + d.px(8.);
+        let undo = Rect { x: end - width, y: row.y + (row.height - d.px(22.)) / 2, width, height: d.px(22.) };
+        let action = Action::Unsettle(at);
+        if d.over(action) {
+            d.p.fill(undo, 5., c.hover);
+        }
+        d.p.text(undo, link, Style::Note, Align::Center, c.status[1]);
+        d.say(format_args!("ship-unsettle {at}"), undo, link);
+        chips.push((action, undo));
+        let words = took(state, paused, settled);
+        let room = undo.x - d.px(8.) - x - d.px(60.);
+        let shown = cut(Style::Note, &words, f64::from(room.max(0)) / d.p.scale).into_owned();
+        let width = d.wide(Style::Note, &shown);
+        d.p.text(Rect { x: undo.x - d.px(6.) - width, width, ..row }, &shown, Style::Note, Align::Start, c.tertiary);
+        (end, counts) = (undo.x - d.px(6.) - width - d.px(2.), words);
     }
     let path = visible(&file.path);
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
@@ -982,12 +1064,9 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
         Action::Own => "Show what all of them change together".into(),
         Action::Single(at) => visible(&state.commits.as_ref()?.list.get(at)?.subject),
         Action::Next if state.next == Some(Step::Pull) => format!("from {}/{}", state.remote, state.target),
-        Action::Side(at, theirs) => {
-            let (paused, file) = (state.paused.as_ref()?, state.files.get(at)?);
-            let [ours, other] = sides(state, paused);
-            let (name, _) = if theirs { other } else { ours };
-            format!("What {name} changed in {} since the two parted", visible(file.path.rsplit('/').next().unwrap_or(&file.path)))
-        }
+        Action::Take(at, how) => taking(state, state.paused.as_ref()?, &state.files.get(at)?.path, how),
+        Action::Resolve(_) => "Choose which side’s file to keep".into(),
+        Action::Unsettle(_) => "Put the file back in conflict, as it was before".into(),
         Action::Hand => "The agent of this workspace gets it as a message: you send it".into(),
         Action::Undo => "Bring the discarded files back from Git’s stash".into(),
         Action::Restore => "Bring back the changes kept when you switched branches".into(),
