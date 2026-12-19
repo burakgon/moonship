@@ -364,7 +364,7 @@ The keys of a command. The user's own are `keybind` lines in the settings file, 
 _Avoid_: hotkey; keybinding (for the user's word)
 
 **Find in Project**:
-Words found in the files of the **Project** in front, on its computer, each at its line. Not **Search**, which finds things rather than words in files.
+Words found in the files of the **Project** in front, on its computer, each at its line. Not **Search**, which finds no words in files.
 _Avoid_: grep, global search
 
 **Sign**:
