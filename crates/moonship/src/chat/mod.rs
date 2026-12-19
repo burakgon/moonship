@@ -259,6 +259,12 @@ pub fn inside_as(peer: Option<u32>, who: crate::who::Who) -> bool {
     host::inside_as(peer.map(|pid| pid as crate::sys::Pid), who)
 }
 
+/// Whether the process `peer` runs Moonship's own program, through which
+/// alone a person's windows, phones and commands speak.
+pub fn moonship_peer(peer: Option<u32>) -> bool {
+    peer.is_some_and(|pid| host::moonship(pid as crate::sys::Pid))
+}
+
 /// The Terminal whose program holds chat `chat`, asked of every chat's
 /// socket here.
 pub fn holder(chat: &str) -> Option<String> {

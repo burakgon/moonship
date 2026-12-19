@@ -393,6 +393,8 @@ struct Channel {
     out: Queue,
     /// A preview's zero credit, owed once its request went.
     credit: bool,
+    /// Refused here: told why, and closed once what went before it went.
+    refused: bool,
     bulk: bool,
     socket: UnixStream,
     read: bool,
@@ -597,6 +599,7 @@ impl Link<'_> {
                 stalled: Default::default(),
                 out: Queue::default(),
                 credit: false,
+                refused: false,
                 socket,
                 read,
                 bulk: false,
@@ -777,10 +780,10 @@ impl Link<'_> {
         if who.lasting() {
             ch.who = Some(who);
         }
-        let blocked = (self.flight.full(), self.flight.blocked(false));
+        // What it lets go leaves in the rounds that follow, as the window
+        // lets it.
         self.go_on(id);
-        self.release(id);
-        if blocked != (self.flight.full(), self.flight.blocked(false)) { self.refresh() } else { self.watch(id) }
+        self.watch(id)
     }
 
     /// Takes what waits in a channel here as far as it can go: into what
@@ -806,6 +809,8 @@ impl Link<'_> {
                     let inside = match (bytes[9..13] != [0; 4], ch.inside) {
                         (true, _) => true,
                         (false, Some(inside)) => inside,
+                        // Only Moonship's own program is ever a person's.
+                        (false, None) if !crate::chat::moonship_peer(ch.peer) => true,
                         (false, None) => {
                             let peer = ch.peer;
                             let Some(who) = self.who_now(id) else { return };
@@ -863,6 +868,10 @@ impl Link<'_> {
         if credit {
             ch.credit = false;
         }
+        let closes = ch.refused && ch.out.is_empty() && !ch.closing;
+        if closes {
+            ch.closing = true;
+        }
         for chunk in bytes.chunks(CHUNK) {
             self.packet(DATA, id, chunk);
         }
@@ -873,6 +882,10 @@ impl Link<'_> {
         }
         if n > 0 && let Some(mark) = self.flight.sent(n) {
             self.packet(MARK, mark, &[]);
+        }
+        if closes {
+            self.packet(CLOSE, id, &[]);
+            let _ = self.deliver(id);
         }
     }
 
@@ -896,19 +909,21 @@ impl Link<'_> {
     }
 
     /// Tells a client here why its request does not go, after what the
-    /// other computer answered it before, and closes its channel: the
-    /// words go as any answer does, and nothing of it reaches the other
-    /// computer.
+    /// other computer answered it before, and closes its channel once what
+    /// went before the request went: the words go as any answer does, and
+    /// nothing of the request, or of what follows it, reaches the other
+    /// computer. What the other computer answers after is not heard.
     fn refuse(&mut self, id: u32, reason: String) {
         let Some(ch) = self.channels.get_mut(&id) else { return };
         let words = crate::wire::Reply::Failed { reason }.encode();
         ch.ready.push(&words);
-        ch.closing = true;
+        ch.refused = true;
         ch.stalled.clear();
-        ch.out = Queue::default();
         ch.credit = false;
         self.pending += words.len();
-        self.packet(CLOSE, id, &[]);
+        if ch.out.is_empty() {
+            self.release(id);
+        }
         let _ = self.watch(id);
         let _ = self.deliver(id);
     }
@@ -988,6 +1003,9 @@ impl Link<'_> {
                 let Some(ch) = self.channels.get_mut(&id) else {
                     return Ok(());
                 }; // crossed a close
+                if ch.refused {
+                    return Ok(()); // crossed a refusal
+                }
                 if ch.closing {
                     return Err(invalid());
                 }

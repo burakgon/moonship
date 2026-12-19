@@ -184,7 +184,7 @@ fn keeper() -> Option<sys::Pid> {
 
 /// Whether process `pid` runs Moonship's own program, also after an update
 /// replaced its file.
-fn moonship(pid: sys::Pid) -> bool {
+pub(super) fn moonship(pid: sys::Pid) -> bool {
     sys::program_path(pid).and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|name| name == "moonship" || name == "moonship (deleted)")
 }
 
@@ -866,10 +866,11 @@ impl Host {
             }
             // Taken for a program only as this computer's Core could not
             // tell yet: asked again for what a program may not do.
-            let reads_or_sends = matches!(value.str("do"), Some("send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part"));
-            if ready && !reads_or_sends && let Some(older) = self.ask_again(fd) {
+            // A message too, as whose it is goes with it.
+            let reads = matches!(value.str("do"), Some("stop" | "page" | "item" | "commands" | "picture" | "file" | "part"));
+            if ready && !reads && let Some(older) = self.ask_again(fd) {
                 who = older.0;
-                if older.1 {
+                if older.1 && value.str("do") != Some("send") {
                     let key = value.str("key").unwrap_or_default();
                     if let Some(client) = self.clients.get_mut(&fd) {
                         client.outbox.extend_from_slice(J::obj().with("re", key).with("error", crate::who::OLDER).text().as_bytes());
