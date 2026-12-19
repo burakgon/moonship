@@ -356,6 +356,24 @@ fn a_run_its_agent_s_plan_stopped_rings_the_plan_s_own_entry_alone() {
 }
 
 #[test]
+fn a_codex_task_takes_what_it_may_do_from_the_choices_its_chat_offers() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let made = ms.ok(&["tasks", "add", "Codex check", "--when", "daily 03:00", "--words", "go on", "--project", folder.to_str().unwrap(), "--profile", "codex", "--may", "edits"]);
+    let task = field(&made, "id").unwrap();
+    let run = run_now(&ms, &task);
+    let said = std::fs::read_to_string(ms.dir.join("home/codex.log")).unwrap_or_default();
+    assert!(!run.contains(r#""end":"failed""#) && !run.contains("offers no"), "{run}\n{said}");
+    // Its turn went with Accept Edits as Codex's chat gives it: in the
+    // workspace, asking before going outside it, and not planning.
+    let started = said.lines().find(|line| line.starts_with("turn/start ")).unwrap_or_default();
+    assert!(started.contains("approvalPolicy=on-request") && started.contains(r#"sandboxPolicy={"type":"workspaceWrite""#), "{said}");
+    assert!(!started.contains(r#"collaborationMode={"mode":"plan""#), "{said}");
+}
+
+#[test]
 fn twenty_workspaces_of_its_runs_still_standing_switch_a_task_off() {
     let ms = agents();
     let task = persons_task(&ms);

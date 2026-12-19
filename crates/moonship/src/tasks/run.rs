@@ -316,7 +316,9 @@ fn start_mode(agent: crate::agents::Agent, may: May) -> Option<&'static str> {
         (Agent::Antigravity, May::Ask) => Some("default"),
         (Agent::Antigravity, May::Edits | May::Auto) => Some("accept-edits"),
         (Agent::Antigravity, May::Full) => Some("yolo"),
-        // Its own settings say what its default may do: it plans.
+        // It starts planning, which changes nothing; what the task may do
+        // is then chosen of its chat's own choices (`Chat::allow`), as the
+        // field's control offers them, before a word goes.
         (Agent::Codex, _) => Some("plan"),
         _ => None,
     }
