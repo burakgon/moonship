@@ -32,18 +32,25 @@ impl Viewer {
             let free = self.key && self.pulls_row_shown();
             self.pulls.tend(&view.waker(), &connection, projects, free);
         }
+        // The Sidebar's row says what it read: "1 needs you" in the waiting
+        // colour, else how many are open; nothing while nothing is known.
+        let words = self.pull_requests_count().unwrap_or_default();
+        let waits = words.contains("need");
+        if let Some(bar) = &mut self.bar
+            && bar.named.tell(crate::app::sidebar::named::Page::PullRequests, words, waits)
+        {
+            view.request_frame();
+        }
     }
 
-    /// Whether the Sidebar shows its row of pull requests: the `sidebar`
-    /// builder's setting "Sidebar rows" answers it once the row is joined;
-    /// until then it is shown.
+    /// Whether the Sidebar shows its row of pull requests, as "Sidebar
+    /// rows" in Settings › General says.
     fn pulls_row_shown(&self) -> bool {
-        true
+        self.bar.as_ref().is_none_or(|bar| bar.named.shown[crate::app::sidebar::named::Page::PullRequests as usize])
     }
 
     /// What the Sidebar's row of pull requests says of them: "2 need you",
     /// else how many are open, nothing while nothing is known.
-    #[allow(dead_code)]
     pub(super) fn pull_requests_count(&self) -> Option<String> {
         self.pulls.connection.as_ref().filter(|c| c.same(&self.connection))?;
         self.pulls.count()

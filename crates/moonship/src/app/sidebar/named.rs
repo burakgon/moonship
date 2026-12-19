@@ -118,9 +118,11 @@ impl Rows {
 }
 
 /// The page a named row opens that is open now, of those the window
-/// shows: the Issues page, the Scheduled Tasks page.
-pub fn open_page(issues: bool, tasks: bool) -> Option<Page> {
-    if issues {
+/// shows: the Pull Requests page, the Issues page, the Scheduled Tasks page.
+pub fn open_page(pulls: bool, issues: bool, tasks: bool) -> Option<Page> {
+    if pulls {
+        Some(Page::PullRequests)
+    } else if issues {
         Some(Page::Issues)
     } else if tasks {
         Some(Page::Tasks)

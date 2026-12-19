@@ -3681,7 +3681,7 @@ impl Viewer {
             bar.measure(&mut self.glyphs);
             bar.covered.set(self.starting.in_front());
             bar.lit.set(lit);
-            bar.named.open = super::sidebar::named::open_page(self.issues_page.is_some(), self.tasks_page.is_some());
+            bar.named.open = super::sidebar::named::open_page(self.pulls_page.is_some(), self.issues_page.is_some(), self.tasks_page.is_some());
         }
         let page = self.review_area();
         let reads = !self.writing_message();
