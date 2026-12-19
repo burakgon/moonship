@@ -911,16 +911,26 @@ pub fn own_home(id: &str) -> String {
     format!("~/.config/moonship/homes/{}", id.replace('@', "-"))
 }
 
-/// Whether `folder` is on the disk already; in a unit test, where the test
-/// says so, as no test reads a person's folders.
+/// Which of `folders` is the first that is not on the disk yet, looked at
+/// apart and waited for no longer than a look at a program, so that a disk
+/// that does not answer holds nobody who asked, the Core among them.
 #[cfg(not(test))]
-fn there(folder: &std::path::Path) -> bool {
-    folder.exists()
+fn first_absent(folders: Vec<PathBuf>) -> Result<Option<usize>, String> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let apart = move || {
+        let _ = tell.send(folders.iter().position(|folder| !folder.exists()));
+    };
+    if std::thread::Builder::new().name("profile-home".into()).spawn(apart).is_err() {
+        return Err("The homes of profiles could not be looked at.".into());
+    }
+    told.recv_timeout(LOOK).map_err(|_| "The folder of the homes of profiles did not answer in time: is its disk there?".to_owned())
 }
 
+/// The same in a unit test, by what the test says is there, as no test
+/// reads a person's folders.
 #[cfg(test)]
-fn there(folder: &std::path::Path) -> bool {
-    tests::THERE.with(|there| there.borrow().iter().any(|known| known == folder))
+fn first_absent(folders: Vec<PathBuf>) -> Result<Option<usize>, String> {
+    Ok(folders.iter().position(|folder| !tests::THERE.with(|there| there.borrow().iter().any(|known| known == folder))))
 }
 
 /// The home that has the profile `id` of `text` sign in as `who` says:
@@ -940,8 +950,13 @@ fn sign_in(text: &str, id: &str, who: &str) -> Result<String, String> {
                 return Ok(this.home);
             }
             let given = own_home(id);
-            let free = (1..).map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") }).find(|home| folder(home).is_none_or(|folder| !others.contains(&folder) && !there(&folder)));
-            Ok(free.unwrap_or(given))
+            // Of those no other profile has, the first not on the disk.
+            let free: Vec<(String, PathBuf)> = (1..=64)
+                .map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") })
+                .filter_map(|home| folder(&home).filter(|folder| !others.contains(folder)).map(|folder| (home, folder)))
+                .collect();
+            let first = first_absent(free.iter().map(|(_, folder)| folder.clone()).collect())?;
+            Ok(first.and_then(|at| free.get(at)).map_or(given, |(home, _)| home.clone()))
         }
         owner => {
             let theirs = profiles.known(owner).ok_or_else(|| format!("There is no profile called {owner} on this computer."))?;
@@ -1244,7 +1259,7 @@ impl Profiles {
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nlike <id> gives a profile all of that one's but its name, then what follows.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the one used last, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.";
 
 /// Makes another profile of `agent`, called `name`, whole as `said` says
 /// (see `made`), in one write or not at all, and tells its id.
@@ -1276,6 +1291,9 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         ["values", id] => return values(&text(), id),
         ["value", id, name] => return value(&text(), id, name),
         ["rename", id, old, new] => rename(id, old, new).map(|()| None)?,
+        // Since 0.29: what a project always starts with, told or set. An
+        // earlier Moonship refuses these words.
+        ["always", rest @ ..] => return always(rest),
         _ => return Err(UNKNOWN.into()),
     };
     let told = read().json(&installed());
@@ -1288,6 +1306,55 @@ pub fn asked(words: &[String]) -> Result<String, String> {
     Ok(format!(r#"{{{added}"file":{},"home":{},{}"#, crate::json::quoted(&file), crate::json::quoted(&home), &told[1..]))
 }
 
+/// The project a folder is in, by its main checkout's folder.
+fn project_root(folder: &str) -> String {
+    crate::projects::setup::root_of(folder).unwrap_or_else(|| folder.trim_end_matches('/').to_owned())
+}
+
+/// What the projects always start with, as `always_json` tells it, after
+/// `words` changed one: none to be told all, `FOLDER` to be told that
+/// project's, `FOLDER KEY [VALUE]` to set its `profile` or `place`.
+pub fn always(words: &[&str]) -> Result<String, String> {
+    use crate::projects::started;
+    let root = match words {
+        [] => None,
+        [folder, ..] if !folder.starts_with('/') => return Err("Name a project by its folder's full path.".into()),
+        [folder, said @ ..] => {
+            let root = project_root(folder);
+            // Each key with its value; one said alone is taken off.
+            for pair in said.chunks(2) {
+                if let [key, value @ ..] = pair {
+                    started::always(&root, key, value.first().copied().unwrap_or_default())?;
+                }
+            }
+            Some(root)
+        }
+    };
+    Ok(started::always_json(&started::load(), root.as_deref()))
+}
+
+/// What `always` tells, as lines a person reads: each project's folder,
+/// then what it always starts with under it.
+fn always_lines(told: &str) -> String {
+    let Some(told) = crate::json::parse(told) else { return String::new() };
+    let rows = match told.get("always").map(|rows| &rows.kind) {
+        Some(crate::json::Kind::Array(rows)) => rows.as_slice(),
+        _ => &[],
+    };
+    let mut lines = String::new();
+    for row in rows {
+        let said = |key: &str| row.get(key).and_then(crate::json::Value::as_str).unwrap_or_default().to_owned();
+        lines += &said("root");
+        lines.push('\n');
+        for key in ["profile", "place"] {
+            if !said(key).is_empty() {
+                lines += &format!("  {key} = {}\n", said(key));
+            }
+        }
+    }
+    lines
+}
+
 /// The same asked of a Core, which reads and writes its own file: the one
 /// of another computer, or the one that runs here, whose file may be
 /// another than this command's own environment names. What it tells, as
@@ -1295,7 +1362,7 @@ pub fn asked(words: &[String]) -> Result<String, String> {
 fn of_the_core(args: &[&str]) -> Result<Option<String>, String> {
     let words = match args {
         [] | ["--json"] => Vec::new(),
-        ["add" | "set" | "remove", ..] => args.iter().map(|word| (*word).to_owned()).collect(),
+        ["add" | "set" | "remove" | "always", ..] => args.iter().map(|word| (*word).to_owned()).collect(),
         _ => return Err(USAGE.into()),
     };
     told_by_the_core(&crate::wire::Request::Profiles { words })
@@ -1334,6 +1401,19 @@ pub(crate) fn told_by_the_core(request: &crate::wire::Request) -> Result<Option<
 /// says them, with each problem in it, or changes one. Whether all is well.
 pub fn run(args: &[&str]) -> Result<bool, String> {
     let remote = crate::bridge::selected().is_some();
+    // A project named from here, as `projects setup` takes it.
+    let absolute;
+    let mut owned: Vec<&str>;
+    let args = match args {
+        ["always", folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            owned = vec!["always", absolute.as_str()];
+            owned.extend_from_slice(rest);
+            owned.as_slice()
+        }
+        args => args,
+    };
     // A Core that runs is asked: the file is the one it reads, and who
     // lists this computer's agents hears of a change at once.
     let Some(told) = of_the_core(args)? else {
@@ -1341,6 +1421,7 @@ pub fn run(args: &[&str]) -> Result<bool, String> {
     };
     match args.first() {
         Some(&"add") => println!("{}", word_of(&told, "added").unwrap_or_default()),
+        Some(&"always") => print!("{}", always_lines(&told)),
         Some(&"--json") => println!("{told}"),
         // Another computer's file is not this one's to read: as it tells it.
         None if remote => println!("{told}"),
@@ -1382,6 +1463,10 @@ fn here(args: &[&str], path: Option<PathBuf>) -> Result<bool, String> {
         ["set", id, key] => set(id, key, "").map(|()| true),
         ["set", id, key, value] => set(id, key, value.trim()).map(|()| true),
         ["remove", id] => remove(id).map(|()| true),
+        ["always", rest @ ..] => always(rest).map(|told| {
+            print!("{}", always_lines(&told));
+            true
+        }),
         _ => Err(USAGE.into()),
     }
 }

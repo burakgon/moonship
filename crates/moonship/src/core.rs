@@ -1325,6 +1325,10 @@ impl Core {
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();
+                // What a project always starts with is told in its row.
+                if words.first().is_some_and(|word| word == "always") && words.len() > 2 {
+                    self.projects.changed();
+                }
                 match told {
                     Ok(text) => Reply::Text { text },
                     Err(reason) => Reply::Failed { reason },
