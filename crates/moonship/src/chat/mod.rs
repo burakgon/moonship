@@ -382,7 +382,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("agent", agent)
                 .with("name", name)
                 .with("folder", head.str("folder").unwrap_or(&folder))
-                .with("session", "")
+                .with("session", head.str("session").unwrap_or_default())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms())
                 .with("play", true);

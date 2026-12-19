@@ -882,8 +882,9 @@ impl AgentPicker {
         match self.use_ {
             Use::Choose => accounts.into_iter().chain(missing).chain([Line::Rule, Line::Row(Row::Shell)]).collect(),
             Use::Open { .. } => {
-                let rule = (!accounts.is_empty() || missing.is_some()).then_some(Line::Rule);
-                self.others().into_iter().map(Line::Row).chain(rule).chain(accounts).chain(missing).collect()
+                let others = self.others();
+                let rule = (!others.is_empty() && (!accounts.is_empty() || missing.is_some())).then_some(Line::Rule);
+                others.into_iter().map(Line::Row).chain(rule).chain(accounts).chain(missing).collect()
             }
             Use::Fixed => vec![],
         }
