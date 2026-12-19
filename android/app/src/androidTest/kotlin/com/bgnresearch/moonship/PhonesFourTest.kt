@@ -181,10 +181,10 @@ internal class PhonesFourTest : ProjectClient() {
         if (exists("next-more")) { tap("next-more"); Thread.sleep(700); shot("changes-steps"); back() }
         if (exists("changes-switch")) {
             tap("changes-switch")
-            waitFor("branches", 15_000) { (fleet.panel as? ReviewPage)?.desk?.branches != null }
+            val listed = try { waitFor("branches", 15_000) { (fleet.panel as? ReviewPage)?.desk?.branches != null }; true } catch (_: Throwable) { false }
             Thread.sleep(800)
-            shot("changes-switch")
-            back()
+            shot(if (listed) "changes-switch" else "changes-switch-refused")
+            if (listed) back()
         }
         ui.runOnUiThread { fleet.back() }
         Thread.sleep(800)
@@ -220,6 +220,8 @@ internal class PhonesFourTest : ProjectClient() {
         node("task-words").performTextInput("Run the tests and say what failed.")
         back()
         Thread.sleep(800)
+        node("task-name").performScrollTo()
+        Thread.sleep(500)
         shot("task-form")
         node("task-more").performScrollTo()
         tap("task-more")

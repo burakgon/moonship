@@ -128,7 +128,7 @@ internal fun ListHead(fleet: Fleet) {
     val only = fleet.listOnly?.let { id -> fleet.saved.firstOrNull { it.id == id } } ?: fleet.saved.singleOrNull()
     val name = only?.profile?.name?.let(::visibleText) ?: t(R.string.list_all_computers)
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f, fill = false)) {
+        Box(Modifier.weight(1f)) {
             Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.DropdownList) { menu = true }
                 .semantics(mergeDescendants = true) { heading() }.testTag("list-computer").padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,7 +152,6 @@ internal fun ListHead(fleet: Fleet) {
                 Choice(G.Plus, R.string.add_computer_menu, "list-add-computer") { menu = false; fleet.open(Panel.Add) }
             }
         }
-        Spacer(Modifier.weight(1f))
         ListFilter(fleet, words = true)
     }
 }

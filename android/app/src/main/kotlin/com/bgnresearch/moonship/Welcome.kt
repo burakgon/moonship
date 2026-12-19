@@ -91,7 +91,6 @@ private fun NewConnection(fleet: Fleet, compact: Boolean = false) {
     Action(t(R.string.pair_paste), icon = G.TextCursorInput, secondary = true, modifier = Modifier.testTag("paste-card")) {
         fleet.open(Pairing())
     }
-    CopyText(t(R.string.pair_instructions))
     if (!other) TextButton({ other = true }, Modifier.fillMaxWidth().testTag("pair-another-way")) { Text(t(R.string.pair_another_way)) }
     else Group {
         Detail(t(R.string.discover_title), Modifier.testTag("welcome-discover"),
