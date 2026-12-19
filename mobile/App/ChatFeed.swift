@@ -7,6 +7,8 @@ import SwiftUI
 final class ChatFeed {
     let terminal: TerminalID
     private(set) var items: [ChatItem] = []
+    /// The messages a note over them says who sent (0.29).
+    private(set) var named: Set<String> = []
     private(set) var state: ChatState?
     private(set) var hello: ChatHello?
     private(set) var ready = false
@@ -143,6 +145,8 @@ final class ChatFeed {
         if let hello, session.hello?.chat != hello.chat { shelf.clear() }
         if openSteps { opened.formUnion(session.items.filter { $0.kind == "step" }.map(\.id)) }
         items = session.items
+        let named = Self.named(items)
+        if named != self.named { self.named = named }
         state = session.state
         hello = session.hello
         ready = session.ready
@@ -380,6 +384,13 @@ final class ChatFeed {
         flushSteps(open: state?.phase == "working")
         if state?.phase == "compacting" { rows.append(.compacting) }
         return rows
+    }
+
+    /// The messages whose sender a note over them says, "Pull requests sent
+    /// this.": the note `<id>-task`, a scheduled task's and, since 0.29,
+    /// every sender's. A computer of 0.28 puts none for any but a task's.
+    static func named(_ items: [ChatItem]) -> Set<String> {
+        Set(items.lazy.filter { $0.kind == "note" && $0.id.hasSuffix("-task") }.map { String($0.id.dropLast(5)) })
     }
 
     /// A step that failed, was stopped or refused, or a command that ended

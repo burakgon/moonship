@@ -199,6 +199,27 @@ import Testing
             ])
     }
 
+    /// Who sent a message is said once: by the note over it where the
+    /// computer puts one (`<id>-task`), else by the line under it; while it
+    /// waits, before its words.
+    @Test func whoSentAMessageIsSaidOnce() {
+        let items = [
+            item(["id": "u1", "kind": "user", "at": 1, "text": "An update", "by": "Pull requests"]),
+            item(["id": "u1-task", "kind": "note", "at": 1, "tone": "plain", "text": "Pull requests sent this."]),
+            item(["id": "u2", "kind": "user", "at": 2, "text": "Go on", "by": "Pull requests"]),
+            item(["id": "n", "kind": "note", "at": 3, "tone": "plain", "text": "Plan used up."]),
+        ]
+        #expect(ChatFeed.named(items) == ["u1"])
+        let english = ChatWords([:])
+        #expect(ChatQueue.words(items[0], words: english) == "Pull requests: An update")
+        #expect(
+            ChatQueue.words(
+                item(["id": "q", "kind": "user", "text": "Go on", "task": ["id": "t1", "name": "Nightly"]]), words: english)
+                == "Scheduled task “Nightly”: Go on")
+        #expect(ChatQueue.words(item(["id": "q", "kind": "user", "text": "Mine"]), words: english) == "Mine")
+        #expect(ChatQueue.words(item(["id": "q", "kind": "user", "text": "Typed", "by": "Terminal"]), words: english) == "Typed")
+    }
+
     @Test func aWaitingMessageStandsAboveTheComposerNotInTheFeed() {
         let items = [
             item(["id": "u1", "kind": "user", "at": 1, "text": "Now", "state": "sent"]),

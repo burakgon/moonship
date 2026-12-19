@@ -109,22 +109,26 @@ public struct ChatWords: Sendable {
 
         /// The phone's words with the places filled, in one pass: what a
         /// place holds is never read as a place itself, only as `told` says
-        /// it (a maker, in the table's words).
-        func said(_ places: [Substring], told: (Substring) -> String = { String($0) }) -> String {
+        /// it (a maker or a sender, in the table's words), told too whether
+        /// the place begins a sentence or a line after a colon.
+        func said(_ places: [Substring], told: (Substring, Bool) -> String = { place, _ in String(place) }) -> String {
             var said = ""
             var at = local.startIndex
+            let begins = { said.isEmpty || said.hasSuffix(": ") || said.hasSuffix(". ") }
             while at < local.endIndex {
                 if local[at] == "%" {
                     let rest = local[local.index(after: at)...]
                     if rest.hasPrefix("@"), places.count == 1 {
-                        said += told(places[0])
+                        let part = told(places[0], begins())
+                        said += part
                         at = local.index(at, offsetBy: 2)
                         continue
                     }
                     let digits = rest.prefix { $0.isASCII && $0.isNumber }
                     let after = rest[digits.endIndex...]
                     if !digits.isEmpty, after.hasPrefix("$@"), let n = Int(digits), (1...places.count).contains(n) {
-                        said += told(places[n - 1])
+                        let part = told(places[n - 1], begins())
+                        said += part
                         at = local.index(after.startIndex, offsetBy: 2)
                         continue
                     }
@@ -190,14 +194,43 @@ public struct ChatWords: Sendable {
     }
 
     /// `english` as a key with places says it, the longest first; a maker
-    /// in a place is said too ("Made by a program in Terminal 3").
+    /// or a sender in a place is said too ("Made by a program in Terminal
+    /// 3", "Pull requests sent this."), small where the sentence goes on.
     private func placed(_ english: String, in patterns: [Pattern]) -> String? {
         for pattern in patterns {
             if let places = pattern.places(in: english) {
-                return pattern.said(places) { place in maker(String(place)) ?? String(place) }
+                return pattern.said(places) { place, begins in
+                    let said = sender(String(place))
+                    return begins ? said : Self.within(said, of: String(place))
+                }
             }
         }
         return nil
+    }
+
+    /// Who sent a message the person did not write, as the computer names
+    /// it (`chat::sender`: "Pull requests", "Scheduled task “Nightly”", "A
+    /// program in a Terminal", "Terminal 2", "Moonship at the reset", a
+    /// computer's name), in the table's words where it has them; a name of
+    /// its own as it came.
+    public func sender(_ name: String) -> String {
+        if let maker = maker(name) { return maker }
+        if Self.senderKeys.contains(name) { return whole[name] ?? name }
+        if name.hasPrefix("Scheduled task “"), name.hasSuffix("”"), let said = placed(name, in: patterns) { return said }
+        return name
+    }
+
+    /// The senders the table says whole, read only where a sender stands.
+    static let senderKeys: Set<String> = ["Pull requests", "Moonship at the reset"]
+
+    /// A name in the table's words where a sentence goes on: one whose row
+    /// begins with "Bir " (a) has it small, as Android says it ("Bunu bir
+    /// Terminal’deki bir program gönderdi."); any other as its row has it
+    /// ("Bunu Çekme istekleri gönderdi.", "Bunu Terminal 3 içindeki Codex
+    /// gönderdi.").
+    static func within(_ said: String, of english: String) -> String {
+        guard said != english, said.hasPrefix("Bir ") else { return said }
+        return "b" + said.dropFirst()
     }
 
     /// A maker as the computer names it ("A program in Terminal 24", "Codex

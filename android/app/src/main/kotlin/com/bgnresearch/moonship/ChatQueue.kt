@@ -120,7 +120,10 @@ private fun Card(room: ChatRoom, item: ChatItem, place: Int, count: Int, cards: 
         .clickable(role = Role.Button, onClick = ::change).padding(start = 14.dp, end = 2.dp).testTag("waiting-${item.id}"),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(item.text.ifEmpty { " " }, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // One the person did not write says who sent it before its words, as the window's queue does (0.29).
+            val who = sender(item)?.let { saidSender(it) }
+            Text(if (who != null) "$who: ${item.text}" else item.text.ifEmpty { " " }, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (editing) Text(t(R.string.queue_changing), color = ink.tint, fontSize = 13.sp)
             // One whose chat's follower ended stays to be read, as not sent.
             else if (unsent) Text(said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }, color = ink.danger, fontSize = 13.sp,

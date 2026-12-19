@@ -394,9 +394,12 @@ struct ChatBubble: View {
             default: EmptyView()
             }
             // Who wrote it, where it was someone else: a followed conversation is written to in its Terminal.
-            if let by = item["by"]?.string, by != UIDevice.current.name, by != "Terminal" || terminal.chatID != nil {
-                // A device's name, or the Core's: "Moonship at the reset".
-                Text(verbatim: ChatWords.local(by)).font(.caption).foregroundStyle(Ink.tertiary)
+            // Said once: not where a note over it says who sent it (0.29), as a computer of 0.28 puts none.
+            if let by = item["by"]?.string, by != UIDevice.current.name, by != "Terminal" || terminal.chatID != nil,
+                !feed.named.contains(item.id)
+            {
+                // A device's name, or the Core's: "Moonship at the reset", "Pull requests".
+                Text(verbatim: ChatWords.shared.sender(by)).font(.caption).foregroundStyle(Ink.tertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

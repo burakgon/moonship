@@ -27,6 +27,8 @@ internal class EngineWords(table: String) {
      * another key or by [maker], never as a sentence of its own ("Codex in Terminal 3 is working. …" is not a maker). */
     private val makers = ArrayList<Placed>()
     private var anyTerminal: String? = null
+    /** "%s sent this.": its place is a sender, said by [sender] (0.29). */
+    private var sentThis: Placed? = null
 
     init {
         for (line in table.lineSequence()) {
@@ -41,6 +43,7 @@ internal class EngineWords(table: String) {
                 if (key.places == 0) anyTerminal = said else makers += key
                 continue
             }
+            if (english == SENT_THIS) sentThis = key
             if (key.places == 0) whole[english] = said
             else {
                 placed += key
@@ -70,12 +73,19 @@ internal class EngineWords(table: String) {
         return null
     }
 
+    /** Who sent a message the person did not write, as the computer names it (`chat::sender`: "Pull requests", "Scheduled
+     * task “Nightly”", "A program in a Terminal", "Terminal 2", "Moonship", a computer's own name), in the table's language;
+     * a name the table does not know stays as it came. */
+    fun sender(name: String): String = maker(name) ?: say(name)
+
     /** [text] in the table's language, or as it came. */
     fun say(text: String): String {
         if (text.isEmpty()) return text
         whole[text]?.let { return it }
         for (key in placed) {
             val found = key.key.matchEntire(text) ?: continue
+            // A sender inside a sentence: "Bunu bir Terminal’deki bir program gönderdi."
+            if (key === sentThis) return key.fill(found) { place -> sender(place).let { if (it.startsWith("Bir ")) "b" + it.substring(1) else it } }
             return key.fill(found) { place -> maker(place) ?: place }
         }
         return text
@@ -129,6 +139,8 @@ internal class EngineWords(table: String) {
         private val NONE = Regex("")
         /** The computer's three forms of a maker (`tasks::caller`), as the table's keys. */
         private val MAKERS = listOf("%1\$s in Terminal %2\$s", "A program in Terminal %s", "A program in a Terminal")
+        /** The note over a message the person did not write (`chat::sent_by`). */
+        private const val SENT_THIS = "%s sent this."
 
         /** A row of the table as the reader takes it: none of no place, one `%s`, or `%1$s` … `%n$s` in order, each once in
          * its translation; any other is not read, and its sentence stays as it came. */
@@ -174,6 +186,14 @@ internal fun saidStep(title: String, verb: String, state: String): String {
     val language = LocalConfiguration.current.locales[0].language
     if (language != "tr") return title.ifEmpty { verb }
     return EngineWords.of(LocalContext.current, language)?.step(title, verb, state) ?: title.ifEmpty { verb }
+}
+
+/** Who sent a message, as the computer names it, in the phone's language. */
+@Composable
+internal fun saidSender(name: String): String {
+    val language = LocalConfiguration.current.locales[0].language
+    if (language != "tr" || name.isEmpty()) return name
+    return EngineWords.of(LocalContext.current, language)?.sender(name) ?: name
 }
 
 /** An engine's fixed words in the phone's language. */

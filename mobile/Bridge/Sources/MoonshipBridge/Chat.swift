@@ -70,6 +70,17 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
     public var state: String? { fields["state"]?.string }
     /// Still streaming.
     public var open: Bool { fields["open"]?.bool ?? false }
+
+    /// Who sent a message the person did not write, as the computer names
+    /// it (`chat::sender`): a scheduled task by its name, else its `by`;
+    /// none for the person's, nor for words typed into the agent's own
+    /// Terminal (`by` "Terminal").
+    public var sender: String? {
+        guard kind == "user" else { return nil }
+        if let name = fields["task"]?["name"]?.string { return "Scheduled task “\(name)”" }
+        let by = (fields["by"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return by.isEmpty || by == "Terminal" ? nil : by
+    }
 }
 
 /// The program's answer to hello: which chat this is.
