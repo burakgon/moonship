@@ -1491,7 +1491,9 @@ impl Voice {
                         s.heard_after = Some(text.clone());
                         s.meter.spoke = s.meter.spoke.or(Some(now));
                         self.land(s, now);
-                        if let Some(lost) = lost {
+                        if matches!(target, Target::Test) {
+                            // The test says what was heard, not how it was tidied.
+                        } else if let Some(lost) = lost {
                             self.fail(lost, "", Some(target), now);
                         } else if let Some((name, tidied)) = words.tidied.filter(|(_, t)| !t.trim().is_empty() && t.trim() != words.raw.trim()) {
                             self.tidied = Some((target.clone(), tidied, words.raw.clone()));
@@ -1503,7 +1505,10 @@ impl Voice {
                     Some(Err(why)) => {
                         let who = s.after.as_ref().map(|h| h.name.clone()).unwrap_or_default();
                         let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
-                        self.say(format!("{who} could not hear it: {why}{end}"), true, Some(("Try Again", RETRY)), Some(s.target.clone()), now);
+                        // A key refused is mended in Settings; anything else may
+                        // pass: the recording is kept to try again.
+                        let act = if why.contains("key was refused") { ("Open Voice Settings", SETTINGS) } else { ("Try Again", RETRY) };
+                        self.say(format!("{who} could not hear it: {why}{end}"), true, Some(act), Some(s.target.clone()), now);
                     }
                 }
             }
