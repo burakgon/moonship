@@ -143,8 +143,9 @@ impl Turns {
             let mut ahead_failed: Option<String> = None;
             // The last turn's new files were too many or too large to keep.
             let mut unkept = false;
-            // The last checkpoint taken before a turn began, as far as is
-            // known: none once files were taken back and not kept since.
+            // The last checkpoint done before a turn began, as far as is
+            // known: kept at the program's start, at each turn's end and
+            // after files were taken back.
             let mut quiet: Option<Quiet> = None;
             // A repository too large to list at every message: no more
             // checkpoints are tried.
@@ -201,7 +202,10 @@ impl Turns {
                                 };
                                 let since = |at: std::time::SystemTime| at.duration_since(std::time::UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, i64::from(d.subsec_nanos())));
                                 match &quiet {
-                                    Some(q) if q.tree == taken.tree && q.done <= seen && taken.latest < since(q.began) => taken,
+                                    // None was done before it began (one
+                                    // turn right after another).
+                                    Some(q) if q.done > seen => return unrecorded(turn, NOT_YET.to_owned(), false),
+                                    Some(q) if q.tree == taken.tree && taken.latest < since(q.began) => taken,
                                     Some(_) => return unrecorded(turn, CHANGED.to_owned(), false),
                                     None => return unrecorded(turn, NOT_YET.to_owned(), false),
                                 }
@@ -498,6 +502,12 @@ mod tests {
         // Late again, with nothing written before it was done: recorded.
         turns.ahead();
         assert_eq!(before(&mut turns, "t2", Start::Late).unwrap(), after);
+        // One seen to begin before the end of the one before it was kept:
+        // the agent may have worked already, and nothing tells.
+        turns.ended("t2", J::Null, 0.0);
+        turns.began("t3", Start::Late);
+        let dones = wait(&mut turns, 2);
+        assert!(matches!(&dones[..], [Done::Turn { .. }, Done::Unrecorded { why, .. }] if why == NOT_YET), "{dones:?}");
     }
 
     #[test]
