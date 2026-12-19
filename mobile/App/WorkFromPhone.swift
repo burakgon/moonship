@@ -387,9 +387,17 @@ struct PullRequestPage: View {
             }
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
-            if !page.untold.isEmpty {
+            if !page.untold.isEmpty || page.outside > 0 {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: page.untold).font(.subheadline)
+                    if !page.untold.isEmpty { Text(verbatim: page.untold).font(.subheadline) }
+                    if page.outside > 0 {
+                        Text(
+                            page.outside == 1
+                                ? "1 comment is from outside the repository: read it before your agent does."
+                                : "\(page.outside) comments are from outside the repository: read them before your agent does."
+                        )
+                        .font(.subheadline).foregroundStyle(Ink.waitingText)
+                    }
                     Button("Hand to the Agent") { hand(["news"]) }.fontWeight(.semibold)
                         .accessibilityIdentifier("pull-hand-news")
                 }

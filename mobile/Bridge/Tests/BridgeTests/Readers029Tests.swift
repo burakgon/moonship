@@ -205,7 +205,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         // A page: checks without names, threads without ids and unknown
         // methods go; what is missing reads as nothing.
         let answer = ChatValue.object(line(#"""
-            {"version":1,"watch":true,"untold":"Two checks failed since the agent was told.","pull":{
+            {"version":1,"watch":true,"untold":"Two checks failed since the agent was told.","outside":2,"pull":{
               "id":"PR_1","number":12,"title":"Draw less","url":"https://example.com/p/12","state":"open",
               "branch":"orbit","base":"main","head":"abc","mergeable":"yes","review":"required",
               "checks_state":"failing","methods":["squash","fast-forward",3],"write":true,
@@ -223,7 +223,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(page.checks[1].seconds == 0)
         #expect(page.threads.map(\.id) == ["T1", "T2"] && page.openThreads.map(\.id) == ["T1"])
         #expect(page.threads[0].comments.first?.author == "ada")
-        #expect(page.untold.hasPrefix("Two checks") && page.page?.host == "example.com")
+        #expect(page.untold.hasPrefix("Two checks") && page.outside == 2 && page.page?.host == "example.com")
         // None, or one without a number or head, is no page.
         #expect(PullPage(answer: .object(line(#"{"version":1,"pull":null,"watch":false}"#))) == nil)
         #expect(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":0,"head":"a"}}"#))) == nil)
@@ -259,5 +259,30 @@ private func line(_ json: String) -> [String: ChatValue] {
         } catch BridgeFailure.remote(let words) {
             #expect(words == "No such pull request.")
         }
+    }
+
+    @Test func aBranchsStepOf029AndAPausedMergeAreReadOrLeftOut() throws {
+        func status(_ more: String) throws -> ShipStatus {
+            let json = #"{"version":1,"workspace":"w","branch":"cover-lines","next":"commit","files":2"# + more + "}"
+            return try JSONDecoder().decode(ShipStatus.self, from: Data(json.utf8))
+        }
+        // Of before: no step, and nothing paused.
+        let before = try status("")
+        #expect(before.step == "" && before.paused == nil && before.behind == 0 && before.keptStash == nil)
+        let paused = try status(#"""
+            ,"step":"none","why":"2 files are in conflict.","behind":3,"baseNew":-4,"rewritten":true,
+            "paused":{"operation":"merge","onto":"origin/main","branch":"cover-lines","at":0,"of":0,
+              "conflicts":["a.rs","b.rs",7],"unresolved":["a.rs"],"kinds":["both-changed","deleted-by-us"],
+              "settled":[{"path":"b.rs","took":"theirs","kind":"deleted-by-us","undo":true},{"took":"ours"}]},
+            "kept":{"stash":"abc123","to":"main"}
+            """#)
+        #expect(paused.step == "none" && paused.why.hasPrefix("2 files") && paused.behind == 3 && paused.baseNew == 0)
+        let p = try #require(paused.paused)
+        #expect(p.operation == "merge" && p.conflicts == ["a.rs", "b.rs"] && p.unresolved == ["a.rs"])
+        #expect(p.kinds["b.rs"] == "deleted-by-us" && p.settled.map(\.path) == ["b.rs"] && p.settled[0].undo)
+        #expect(paused.keptStash == "abc123")
+        // A step, an operation or a kept stash it does not know is none.
+        let later = try status(#","step":"teleport","paused":{"operation":"octopus"},"kept":{"to":"x"}"#)
+        #expect(later.step == "" && later.paused == nil && later.keptStash == nil && later.next == .commit)
     }
 }

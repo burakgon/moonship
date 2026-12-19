@@ -110,6 +110,9 @@ public struct PullPage: Equatable, Sendable {
     public let host: String
     /// What the watcher did not tell the agent yet (0.29's repair), in words.
     public let untold: String
+    /// Comments by people outside the repository that were not handed to
+    /// the agent yet: a person reads them first.
+    public let outside: Int
     public let watch: Bool
 
     /// The page of an answer; nil where the workspace has none.
@@ -160,6 +163,7 @@ public struct PullPage: Equatable, Sendable {
         }
         untold = String((answer["untold"]?.string ?? page["untold"]?.string ?? "").prefix(4000))
         watch = answer["watch"]?.bool ?? false
+        outside = max(0, min(answer["outside"]?.int ?? 0, 10000))
     }
 
     public var openThreads: [Thread] { threads.filter { !$0.resolved } }
