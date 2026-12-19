@@ -8,6 +8,7 @@
     <string name="tab_more">More</string>
     <string name="list_all_computers">All Computers</string>
     <string name="add_computer_menu">Add a Computer…</string>
+    <string name="list_swipe_told">Swipe a row to put it away: toward the end it is Done, toward the start it sleeps a while.</string>
     <string name="list_new">New</string>
     <string name="inbox_older">Notifications come from a computer with Moonship 0.29 or later. Update Moonship there to see them here.</string>
     <string name="more_places">Places</string>

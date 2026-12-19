@@ -314,7 +314,16 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, compact: Boolean, modifi
         val talks = if (host.conversations.able) inSearch(host.conversations.rows.orEmpty(), host.projects.listing, query) else emptyList()
         Listed(host, all, rows, talks)
     }
+    val prefs = prefs
     LazyColumn(modifier.fillMaxWidth().testTag("workspace-list"), contentPadding = PaddingValues(bottom = 12.dp)) {
+        // Said once, the first time the rows can be put away: what a swipe does.
+        if (!prefs.swipeTold && query.isEmpty() && lists.any { it.host.board.able && it.rows.isNotEmpty() }) item("swipe-told") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(ink.group)
+                .padding(start = 14.dp, end = 4.dp).heightIn(min = 44.dp).testTag("swipe-told"), verticalAlignment = Alignment.CenterVertically) {
+                Text(t(R.string.list_swipe_told), Modifier.weight(1f), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+                Tool(G.X, t(R.string.close), color = ink.muted) { prefs.swipeTold() }
+            }
+        }
         var any = false
         for ((host, all, rows, talks) in lists) {
             if (rows.isEmpty() && !all && talks.isEmpty()) continue
@@ -532,7 +541,9 @@ private fun Line(
 private fun Swiped(swipe: ListSwipe?, radius: Dp, row: @Composable () -> Unit) {
     if (swipe == null) return row()
     val state = rememberSwipeToDismissBoxState()
+    val prefs = prefs
     LaunchedEffect(state.currentValue) {
+        if (state.currentValue != SwipeToDismissBoxValue.Settled && !prefs.swipeTold) prefs.swipeTold()
         when (state.currentValue) {
             SwipeToDismissBoxValue.StartToEnd -> swipe.done()
             SwipeToDismissBoxValue.EndToStart -> swipe.snooze()
@@ -811,7 +822,10 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
     val live = host.interactive
     val allow = localNetwork()
     var renaming by remember { mutableStateOf<Target?>(null) }
-    val line = agent.line.words(clock)
+    // While it works the row says for how long, then what it does (0.31): "Working · 4 m · cargo test".
+    val working = agent.signal == Signal.Working && agent.since != null
+    val line = if (working) listOf(t(R.string.space_working), short(agent.since, clock), agent.line.words(clock)).filter { it.isNotEmpty() }.joinToString(" · ")
+        else agent.line.words(clock)
     val two = agent.says
     Line(size, row.depth, if (two) size.two else size.one, lit, live, "agent-row-${agent.terminal}",
         told(agent.name, agent.made, agent.signal, line, agent.since, clock),
@@ -822,7 +836,7 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
             else { fleet.show(host, agent.terminal); fleet.search = "" }
         },
         sign = { MakerMark(agent.maker, size.mark, ink.muted) }) {
-        Words(agent.name, agent.shared, false, agent.signal, line, short(agent.since, clock), two, size, stopped = agent.line.stopped)
+        Words(agent.name, agent.shared, false, agent.signal, line, if (working) "" else short(agent.since, clock), two, size, stopped = agent.line.stopped)
         if (row.entry.own) MutedMark(host, row.listRow())
     }
     renaming?.let { RenameTab(it) { renaming = null } }

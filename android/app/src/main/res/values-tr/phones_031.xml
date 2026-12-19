@@ -8,6 +8,7 @@
     <string name="tab_more">Daha Fazla</string>
     <string name="list_all_computers">Tüm Bilgisayarlar</string>
     <string name="add_computer_menu">Bilgisayar Ekle…</string>
+    <string name="list_swipe_told">Bir satırı kaldırmak için kaydırın: sona doğru Bitti olur, başa doğru bir süre uyur.</string>
     <string name="list_new">Yeni</string>
     <string name="inbox_older">Bildirimler Moonship 0.29 ya da sonrası olan bir bilgisayardan gelir. Burada görmek için oradaki Moonship’i güncelleyin.</string>
     <string name="more_places">Yerler</string>

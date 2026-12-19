@@ -50,6 +50,10 @@ class Preferences(context: Context) {
         private set
     var hideDone by mutableStateOf(file.getBoolean("hideDone", false))
         private set
+    /** The list said once that a row can be swiped away (0.31). */
+    var swipeTold by mutableStateOf(file.getBoolean("swipeTold", false))
+        private set
+        private set
     /** The list leaves out workspaces where no agent is. */
     var hideEmpty by mutableStateOf(file.getBoolean("hideEmpty", false))
         private set
@@ -69,6 +73,11 @@ class Preferences(context: Context) {
     internal fun hideEmpty(value: Boolean) {
         hideEmpty = value
         file.edit { putBoolean("hideEmpty", value) }
+    }
+
+    internal fun swipeTold() {
+        swipeTold = true
+        file.edit { putBoolean("swipeTold", true) }
     }
 
     internal fun hideDone(value: Boolean) {
