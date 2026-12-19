@@ -146,6 +146,9 @@ pub struct Talk {
     taken: Vec<String>,
     /// The files it took them from, removed once it has them kept.
     claims: Vec<std::path::PathBuf>,
+    /// The conversation it took them in for: one known later, as a chat
+    /// resumed or begun anew, takes in its own then.
+    unsent_for: String,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -305,6 +308,7 @@ impl Talk {
             own: "i".into(),
             taken: Vec::new(),
             claims: Vec::new(),
+            unsent_for: String::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -1145,7 +1149,14 @@ impl Talk {
             Event::Session(session) => {
                 if self.head.str("session") != Some(&session) {
                     self.head.set("session", session.as_str());
-                    let _ = self.journal.append(&J::obj().with("session", session).text(), true);
+                    let _ = self.journal.append(&J::obj().with("session", session.as_str()).text(), true);
+                }
+                // What was kept unsent for it, once it is known.
+                if !session.is_empty() && session != self.unsent_for {
+                    self.take_unsent();
+                    if !driver.follows() {
+                        self.let_go_unsent();
+                    }
                 }
             }
             Event::Chosen(id, value) => self.chosen(id, &J::Str(value)),
@@ -1805,6 +1816,7 @@ impl Talk {
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
         let (items, claims) = super::unsent::take(&agent, &session);
+        self.unsent_for = session;
         for item in items.into_iter().filter(|item| item.get("task").is_none()) {
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
