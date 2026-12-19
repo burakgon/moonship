@@ -802,7 +802,7 @@ impl Finder {
                 None => self.said.first().and_then(|said| said.error.as_deref()).unwrap_or("Nothing found"),
             }
         } else if self.scope == Scope::Everything && self.typed().is_empty() {
-            "No workspaces yet. Type to find a command, a setting or a conversation"
+            "No workspaces yet: type to find a command, a setting or a conversation"
         } else if self.saying_waits() || self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
             "Looking…"
         } else {
