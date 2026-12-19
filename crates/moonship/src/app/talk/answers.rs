@@ -22,6 +22,9 @@ const LEFT_MOST: usize = 8;
 /// What the field says of words it was given from a question that went.
 pub const MOVED: &str = "The question went before it was answered: what you wrote for it is in the field.";
 
+/// What a question says that is answered while the agent does not ask it.
+pub const LINGERS: &str = "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.";
+
 /// A question that went: what makes it the same, where the person was in
 /// it, and what its words did to the field (the field before and after).
 #[derive(Debug)]
@@ -55,6 +58,11 @@ impl Talk {
         self.lingering.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(item, _)| item)
     }
 
+    /// Whether the chat's program asks `id` now.
+    pub(super) fn is_live(&self, id: &str) -> bool {
+        self.conv.state.arr("asks").iter().any(|a| a.as_str() == Some(id)) && self.conv.get(id).is_some_and(|item| item.str("state") == "open")
+    }
+
     /// When the question in sight a moment goes, for the window to draw
     /// again then.
     pub fn linger_ends(&self) -> Option<Instant> {
@@ -77,14 +85,19 @@ impl Talk {
     /// was chosen and written for it goes on with it. Else the one followed
     /// went, and is kept with what it left.
     pub(super) fn carry_or_leave(&mut self, over: Asking, now: Option<(&str, Option<&str>)>) -> Option<Asking> {
+        // One answered, here or in its Terminal, is never carried nor kept:
+        // the same question asked again is asked anew (0.30.2).
+        let answered = over.told || self.conv.get(&over.ask).is_some_and(|item| item.str("state") == "answered");
+        // Asked on under another id while it stood in sight: as it was.
         if let Some((id, Some(print))) = now
+            && !answered
             && !over.print.is_empty()
             && over.print == print
         {
-            return Some(Asking { ask: id.to_owned(), guarded: false, next: false, said: None, told: false, ..over });
+            return Some(Asking { ask: id.to_owned(), guarded: false, next: false, said: None, ..over });
         }
         let moved = self.keep_own(&over);
-        if !over.print.is_empty() {
+        if !answered && !over.print.is_empty() {
             self.left.retain(|left| left.print != over.print);
             if self.left.len() >= LEFT_MOST {
                 self.left.remove(0);
@@ -99,18 +112,27 @@ impl Talk {
     /// there as it was put.
     pub(super) fn taken_up(&mut self, id: &str, print: &str) -> Option<Asking> {
         let at = self.left.iter().position(|left| left.print == print)?;
-        let left = self.left.remove(at);
-        if let Some((before, after)) = &left.moved
-            && self.composer.text() == after
-            && self.composer.editing.is_none()
-        {
-            self.composer.set(before);
-            self.composer.keep();
-            if self.composer.warning.as_deref() == Some(MOVED) {
-                self.composer.warning = None;
+        let mut left = self.left.remove(at);
+        if let Some((before, after)) = &left.moved {
+            if self.composer.text() == after && self.composer.editing.is_none() {
+                self.composer.set(before);
+                self.composer.keep();
+                if self.composer.warning.as_deref() == Some(MOVED) {
+                    self.composer.warning = None;
+                }
+            } else {
+                // The field was written on since: the words stay there
+                // alone, never in two places to be said twice.
+                for own in &mut left.asking.own {
+                    *own = super::question::Own::default();
+                }
+                left.asking.writing = false;
             }
         }
-        Some(Asking { ask: id.to_owned(), guarded: false, next: false, said: None, told: false, since: Some(Instant::now()), before: !self.composer.empty(), ..left.asking })
+        // It went and comes again: as a new card does, it holds keys typed
+        // as it comes.
+        let (since, guarded, next) = self.coming();
+        Some(Asking { ask: id.to_owned(), guarded, next, said: None, told: false, since: Some(since), before: !self.composer.empty(), ..left.asking })
     }
 
     /// Words of one's own for a question that went, not told: in the

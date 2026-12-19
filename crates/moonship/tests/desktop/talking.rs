@@ -3098,6 +3098,15 @@ fn words_written_for_a_question_stay_with_it_whatever_the_agent_does_meanwhile()
     press(&mut app, 0x24, 0, ["\r"; 3]);
     see(&mut app, "choose Which colour? question 2 ");
     press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    // Answered while the agent does not ask it, for a moment: nothing goes,
+    // the card says so, and all that was chosen and written stays.
+    host.ok(&["write", &id, "/blink\r"]);
+    until(|| host.ok(&["read", &id]).contains("blinked"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "The agent is not asking this right now.");
+    assert!(app.scene().contains("question 2 at 0 chosen choice-1 "), "{}", app.scene());
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!host.ok(&["read", &id]).contains("Answers: "), "{}", host.ok(&["read", &id]));
     press(&mut app, 0x24, 0, ["\r"; 3]);
     until(|| host.ok(&["read", &id]).contains(&format!("Answers: {want}; 1")));
 }
@@ -3204,4 +3213,90 @@ fn words_written_in_a_followed_chat_outlive_what_the_agent_and_its_program_do() 
         }
     }
     assert!(lost.is_empty(), "the words were lost:\n{}", lost.join("\n"));
+}
+
+/// A question answered here and asked again, the same words and choices,
+/// is asked anew: nothing chosen, and a Return typed for the field as it
+/// comes answers nothing. Told again by the program once answered, it goes
+/// no second time by itself.
+#[test]
+fn a_question_answered_and_asked_again_is_asked_anew() {
+    let host = Client::new();
+    let question = r#""of":"choose","title":"Which database?","questions":[{"id":"q1","title":"Which database?","own":true,"choices":[{"id":"pg","name":"Postgres"},{"id":"lite","name":"SQLite"}]}]"#;
+    let script = format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":0,"hold":true,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":1500,"hold":true,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":1500,"hold":true,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":0,"set":[{{"id":"i6","kind":"text","turn":"i2","text":"Thanks."}}]}}
+"#
+    );
+    let id = play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x13, 0, ["2", "2", "\""]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    // Words for the field, typed as the same question comes again.
+    let started = std::time::Instant::now();
+    while !app.scene().contains("\ntalk-ask i5 ") {
+        type_keys(&mut app, "n", std::time::Duration::from_millis(40));
+        assert!(started.elapsed() < std::time::Duration::from_secs(8), "no second card");
+    }
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    assert!(answer_of(&host, &id, "i5").is_none(), "a Return for the field answered it: {:?}", answer_of(&host, &id, "i5"));
+    assert!(app.scene().contains("talk-ask i5 0 0 0 0 choose Which database? question 1 at 0 chosen  "), "{}", app.scene());
+    // Chosen by the person, it goes; told again, it waits for them again.
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    until(|| answer_of(&host, &id, "i5").is_some_and(|a| a.contains("pg")));
+    let open = || host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""id":"i5""#) && l.contains(r#""state":"open""#));
+    until(open);
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    assert!(open(), "it went a second time: {}", host.ok(&["chat", "read", &id, "--json"]));
+    assert!(app.scene().contains("talk-ask i5 0 0 0 0 choose Which database? question 1 at 0 chosen  "), "{}", app.scene());
+}
+
+/// A question that goes and comes back twice while the person writes in
+/// the field: its words are in one place only, never twice.
+#[test]
+fn words_of_a_question_that_comes_and_goes_are_in_one_place_only() {
+    let host = Client::new();
+    let question = r#""of":"choose","title":"How should a hidden pane behave?","questions":[{"id":"q1","title":"How should a hidden pane behave?","own":true,"choices":[{"id":"keep","name":"Keep its last frame"},{"id":"drop","name":"Drop its frame"}]}]"#;
+    let script = format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":0,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":9000,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"gone"}}]}}
+{{"after":7000,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":3000,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"gone"}}]}}
+{{"after":6000,"hold":true,"set":[{{"id":"i7","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+"#
+    );
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "only when idle", std::time::Duration::from_millis(40));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while written(&app.scene()).as_deref() != Some("only when idle") || app.scene().contains("\ntalk-ask ") {
+        assert!(std::time::Instant::now() < deadline, "the words never came to the field: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Written on in the field meanwhile.
+    type_keys(&mut app, " and more", std::time::Duration::from_millis(40));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while !app.scene().contains("\ntalk-ask i7 ") {
+        assert!(std::time::Instant::now() < deadline, "no last card: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let scene = app.scene();
+    let field = written(&scene).unwrap_or_default();
+    let row = scene.lines().find(|l| l.starts_with("talk-own ")).unwrap_or_default().to_owned();
+    assert_eq!(field.matches("only when idle").count() + row.matches("only when idle").count(), 1, "field {field:?}, row {row:?}");
 }

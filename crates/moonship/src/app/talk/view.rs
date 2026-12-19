@@ -512,7 +512,8 @@ impl Talk {
                         // Another connection, maybe to another program: it
                         // has had no draft of this field yet (0.30.2).
                         if value.get("hello").is_some() {
-                            self.composer.synced = None;
+                            let had = self.composer.synced.take();
+                            self.composer.synced_before = had.or(self.composer.synced_before.take());
                         }
                         let c = self.conv.apply(&value);
                         changed.items |= c.items;

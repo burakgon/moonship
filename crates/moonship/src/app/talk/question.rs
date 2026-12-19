@@ -265,10 +265,17 @@ impl Talk {
     /// Goes to the next question, or answers the card when it was the last.
     fn next_question(&mut self) {
         let Some(ask) = self.open_ask().cloned() else { return };
+        let lingers = self.lingering_ask().is_some_and(|item| item.id == ask.id) && !self.is_live(&ask.id);
         let Some(a) = &mut self.asking else { return };
         let questions = ask.j.arr("questions");
         if a.question + 1 < questions.len() {
             (a.question, a.at, a.reveal, a.writing) = (a.question + 1, 0, true, false);
+            return;
+        }
+        // The agent does not ask it this moment: no answer goes to it, and
+        // all that was chosen and written stays (0.30.2).
+        if lingers {
+            a.said = Some(super::answers::LINGERS.to_owned());
             return;
         }
         let mut answers = J::obj();

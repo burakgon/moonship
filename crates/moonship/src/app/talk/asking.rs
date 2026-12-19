@@ -273,12 +273,19 @@ impl Talk {
             self.asking = Some(asking);
             return;
         }
+        let (now, guarded, next) = self.coming();
+        let before = !self.composer.empty();
+        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
+    }
+
+    /// A card that comes now: when, whether it holds keys typed as it
+    /// came, and whether it follows one answered here.
+    pub(super) fn coming(&self) -> (Instant, bool, bool) {
         let now = Instant::now();
         let next = self.answer_sent.is_some_and(|at| now.duration_since(at) < NEXT);
         // What was typed for the card before it is no typing on.
         let guarded = self.typed.is_some_and(|t| now.duration_since(t) < GUARD && self.answer_sent.is_none_or(|sent| t > sent));
-        let before = !self.composer.empty();
-        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
+        (now, guarded, next)
     }
 
     /// Whether the card came under a press meant for the one before: a
@@ -388,6 +395,9 @@ impl Talk {
         let Some((ask, trust)) = self.open_ask().map(|a| (a.id.clone(), of_trust(a))) else { return };
         if choice == TERMINAL {
             return self.wants.push(Want::Terminal(self.terminal));
+        }
+        if !self.is_live(&ask) {
+            return;
         }
         // What is written for the agent itself is no part of such an answer.
         // Nor is what was written before the card came.

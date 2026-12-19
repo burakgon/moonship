@@ -1240,7 +1240,8 @@ impl Talk {
         let takes = told && !stale && self.composer.takes_theirs(remote.num("at").unwrap_or(0.));
         // Words here the program never had lose only to a newer draft, and
         // are put aside then (0.30.2).
-        let unsynced = self.composer.synced.as_deref() != Some(ours.as_str());
+        let unsynced = self.composer.synced.as_deref() != Some(ours.as_str()) && self.composer.synced_before.as_deref() != Some(ours.as_str());
+        self.composer.synced_before = None;
         let loser = match (&since, takes) {
             (None, true) => (unsynced && !self.composer.empty()).then(|| self.composer.draft()),
             (None, false) => None,
@@ -1295,10 +1296,6 @@ impl Talk {
     /// field is that one's, as kept for it (0.30.2). Words written for the
     /// one before are never lost with it: put aside, or here.
     pub fn conversation_changed(&mut self) {
-        // A waiting message being changed stays with what it was taken from.
-        if self.composer.editing.is_some() {
-            return;
-        }
         let mut next = Composer::new(self.session.as_deref());
         next.project = self.composer.project.clone();
         next.return_waits = self.composer.return_waits;
@@ -1311,21 +1308,34 @@ impl Talk {
     /// What the field of another conversation of this Terminal held: put
     /// aside in the project's list, or, where it cannot be, after what
     /// stands here; the field says which. Its own copy is let go of then.
+    /// A waiting message being changed there is never sent here: what the
+    /// field held of it, and what stood before it, go the same way.
     pub fn hand_over(&mut self, mut before: Composer) {
-        if before.empty() || before.editing.is_some() {
+        let mut drafts = Vec::new();
+        if !before.empty() {
+            drafts.push(before.draft());
+        }
+        if let Some(editing) = before.editing.take() {
+            drafts.push(editing.before);
+        }
+        drafts.retain(|draft| !chips::says_nothing(draft));
+        if drafts.is_empty() || drafts.len() == 1 && self.composer.text() == before.text() && self.composer.files.len() == before.files.len() {
+            before.clear();
+            before.keep();
             return;
         }
-        let draft = before.draft();
-        if self.composer.text() == before.text() && self.composer.files.len() == before.files.len() {
-            return;
-        }
-        match self.put_aside(draft.clone()) {
-            Ok(()) => self.composer.say("This Terminal shows another conversation now: what you wrote for the one before was put aside (/drafts).".into()),
-            Err(_) => {
-                self.composer.add(&draft);
-                self.composer.keep();
-                self.composer.say("This Terminal shows another conversation now: what you wrote for the one before stands here.".into());
+        let mut aside = true;
+        for draft in &drafts {
+            if self.put_aside(draft.clone()).is_err() {
+                aside = false;
+                self.composer.add(draft);
             }
+        }
+        if aside {
+            self.composer.say("This Terminal shows another conversation now: what you wrote for the one before was put aside (/drafts).".into());
+        } else {
+            self.composer.keep();
+            self.composer.say("This Terminal shows another conversation now: what you wrote for the one before stands here.".into());
         }
         before.clear();
         before.keep();
