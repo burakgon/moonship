@@ -152,13 +152,21 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            // Settings › New Work for this project, in the same Settings.
-            Outcome::NewWork(root) => {
-                crate::app::settings_screen::set_scope(Some(root));
-                if let Some(card) = &mut self.screen {
-                    card.open_section(crate::app::settings_screen::Section::NewWork);
+            // What new work starts with or where it goes, for all projects
+            // or this one: the same choices Settings had in New Work.
+            Outcome::Default(under, key, root) => {
+                crate::app::settings_screen::set_scope(root);
+                let part = if key == "agent" { crate::app::settings_screen::Part::NewAgent } else { crate::app::settings_screen::Part::NewPlace };
+                let mut menu = Menu::new();
+                for (title, holds, name, value) in crate::app::settings_screen::work().menu(part, &self.settings) {
+                    menu.choose(title, holds, Offer::Setting(name, value));
                 }
-                view.request_frame();
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::ResetDefault(key, root) => {
+                crate::app::settings_screen::set_scope(Some(root));
+                let name = if key == "agent" { "project-new-work-agent" } else { "project-new-work-place" };
+                let _ = self.write_setting(view, name, "none");
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::OpenFolder => {

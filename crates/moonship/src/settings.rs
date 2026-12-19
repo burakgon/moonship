@@ -919,6 +919,17 @@ mod tests {
         assert!(Settings::default().to_string().contains("\ngo-on-at-reset = off\n"));
     }
 
+    /// New Work's two rows moved to the Projects page in 0.31: what a person
+    /// chose in 0.30 reads the same and is written back unchanged.
+    #[test]
+    fn new_works_defaults_of_before_read_and_write_the_same() {
+        let (settings, problems) = Settings::parse("new-work-agent = claude@work\nnew-work-place = folder\n", &Settings::default());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((settings.new_work_agent.as_str(), settings.new_work_place.as_str()), ("claude@work", "folder"));
+        let written = settings.to_string();
+        assert!(written.contains("\nnew-work-agent = claude@work\n") && written.contains("\nnew-work-place = folder\n"), "{written}");
+    }
+
     /// The writer chosen in Settings is a profile as it is named, of the
     /// agent's own account or of another: both come back from the file.
     #[test]

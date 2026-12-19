@@ -278,7 +278,6 @@ pub enum Section {
     Shortcuts,
     Voice,
     Profiles,
-    NewWork,
     Notifications,
     Projects,
     Git,
@@ -289,14 +288,13 @@ pub enum Section {
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 14] = [
+const SECTIONS: [(Section, Option<&str>); 13] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Notifications, None),
     (Section::Shortcuts, None),
     (Section::Voice, None),
     (Section::Profiles, Some("Agents")),
-    (Section::NewWork, Some("Agents")),
     (Section::Chat, Some("Agents")),
     (Section::Terminal, Some("Agents")),
     (Section::Projects, Some("Code")),
@@ -333,7 +331,6 @@ impl Section {
             Section::Browser => "Browser",
             Section::Git => "Git and Pull Requests",
             Section::Profiles => "Agents",
-            Section::NewWork => "New Work",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
             Section::About => "About",
@@ -352,7 +349,6 @@ impl Section {
             Section::Browser => Icon::Browser,
             Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
-            Section::NewWork => Icon::Plus,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
             Section::About => Icon::Info,
@@ -382,7 +378,6 @@ impl Section {
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
             Section::Profiles => &[("Agents", &[Row::Profiles])],
-            Section::NewWork => &[("Defaults For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
             Section::Notifications => &[
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2), Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
                 ("Sound", &[Row::Sounds, Row::SoundFile, Row::Volume]),
@@ -1445,6 +1440,8 @@ impl SettingsScreen {
         // The words of before: Profiles is Agents, Shortcuts Keyboard Shortcuts.
         let word = match word {
             "profiles" => "agents",
+            // New Work's rows are the Projects page's since 0.31.
+            "new-work" => "projects",
             "shortcuts" => "keyboard-shortcuts",
             word => word,
         };
@@ -3063,6 +3060,10 @@ pub struct Work {
     pub profiles: Vec<(String, String)>,
     /// The root of the project the rows are set for.
     pub scope: Option<String>,
+    /// All projects' values as Settings holds them (0.31: the Projects
+    /// page shows them).
+    pub all_agent: String,
+    pub all_place: String,
 }
 
 static WORK: std::sync::RwLock<Option<Work>> = std::sync::RwLock::new(None);
@@ -3074,10 +3075,10 @@ pub fn work() -> Work {
 
 /// The window tells what New Work shows; the project chosen stays where
 /// it is still there.
-pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>) {
+pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>, settings: &Settings) {
     if let Ok(mut held) = WORK.write() {
         let scope = held.as_ref().and_then(|work| work.scope.clone()).filter(|root| projects.iter().any(|(at, ..)| at == root));
-        *held = Some(Work { projects, profiles, scope });
+        *held = Some(Work { projects, profiles, scope, all_agent: settings.new_work_agent.clone(), all_place: settings.new_work_place.clone() });
     }
 }
 
@@ -3091,6 +3092,22 @@ pub fn set_scope(root: Option<String>) {
 const FOLLOWS: &str = "Follows All Projects";
 
 impl Work {
+    /// What new work in the project at `root` (all projects where none)
+    /// starts with (`agent`) or where it goes (`place`), in words, and
+    /// whether it is the project's own.
+    pub fn default_of(&self, root: Option<&str>, key: &str) -> (String, bool) {
+        let mut settings = Settings::default();
+        settings.new_work_agent.clone_from(&self.all_agent);
+        settings.new_work_place.clone_from(&self.all_place);
+        let project = root.and_then(|root| self.projects.iter().find(|(at, ..)| at == root));
+        match (key, project) {
+            ("agent", Some((_, _, Some(own), _))) => (self.title(own), true),
+            ("agent", _) => (self.all_agent(&settings), false),
+            (_, Some((.., Some(folder)))) => ((if *folder { "The Project’s Own Folder" } else { "A Folder of Its Own" }).into(), true),
+            _ => (Self::all_place(&settings).into(), false),
+        }
+    }
+
     fn project(&self) -> Option<&(String, String, Option<String>, Option<bool>)> {
         let root = self.scope.as_ref()?;
         self.projects.iter().find(|(at, ..)| at == root)

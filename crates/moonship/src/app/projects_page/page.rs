@@ -49,9 +49,11 @@ pub enum Spot {
     Follow(&'static str),
     /// The branch new work starts from.
     Start,
-    /// Settings › New Work for this project (0.30): what its new work
-    /// starts with and where it goes are set there.
-    NewWork,
+    /// What new work starts with (`agent`) or where it goes (`place`),
+    /// for all projects or the one shown, in a menu under it (0.31); and
+    /// a project's own taken off.
+    Default(&'static str),
+    ResetDefault(&'static str),
     Eye(usize),
     Unset(usize),
     Tick(String),
@@ -136,8 +138,11 @@ pub enum Outcome {
     Close,
     /// The branches new work can start from, in a menu under it.
     Start(Rect),
-    /// Settings › New Work for the project at that root.
-    NewWork(String),
+    /// The menu of what new work starts with or where it goes: under it,
+    /// which, and the project's root (none for all projects).
+    Default(Rect, &'static str, Option<String>),
+    /// A project's own default taken off: which, and its root.
+    ResetDefault(&'static str, String),
     /// Open Folder… on the computer of the tab in front.
     OpenFolder,
     /// A folder of this computer in Finder, or in the file manager.
@@ -544,9 +549,41 @@ impl ProjectsPage {
         }
     }
 
+    /// Starts with and Goes in: for all projects (`of` none), or for one,
+    /// each value marked as the project's own, with Reset, or all
+    /// projects'.
+    fn default_rows(&self, form: &mut Form, of: Option<(&str, &str)>, git: bool) {
+        let work = crate::app::settings_screen::work();
+        let rows = [
+            ("agent", "Starts with", "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts."),
+            ("place", "Goes in", "A folder of its own gets its own branch; the project’s folder is shared. Another can still be chosen as it starts."),
+        ];
+        for (key, label, line) in rows {
+            if key == "place" && !git {
+                continue;
+            }
+            let (words, own) = work.default_of(of.map(|(root, _)| root), key);
+            let r = form.row(label, 260., CONTROL, Some((line.into(), Ink::Secondary)));
+            form.push(Part::Select(Spot::Default(key), words), r);
+            let Some((_, name)) = of else { continue };
+            let mark = if own { format!("Set for {}", visible(name)) } else { "From all projects".to_owned() };
+            let x = r.x + r.width + form.px(12.);
+            let w = wide(Style::Note, &mark, form.scale) + form.px(2.);
+            form.push(Part::Words(mark, if own { Ink::Label } else { Ink::Tertiary }, Style::Note), Rect { x, width: w, ..r });
+            if own {
+                form.button(Spot::ResetDefault(key), "Reset", Look::Quiet, x + w + form.px(8.), r.y);
+            }
+        }
+    }
+
     fn all_parts(&self, section: &Section, form: &mut Form) {
         let all = section.all.clone().unwrap_or_default();
-        self.head(form, Part::Tile(None, String::new()), "All Projects", &format!("What every project on {} follows unless it says otherwise.", section.title), None);
+        self.head(form, Part::Tile(None, String::new()), "Defaults for all projects", &format!("What every project on {} follows unless it says otherwise.", section.title), None);
+        // New work's defaults, Settings › New Work's two rows before 0.31.
+        if section.starts.is_some() {
+            form.caption("New work");
+            self.default_rows(form, None, true);
+        }
         if section.all.is_none() {
             form.words("Reading the settings…", Ink::Tertiary, Style::Message, 1);
             return;
@@ -702,17 +739,10 @@ impl ProjectsPage {
         // Its workspaces: first what new work starts with and where it
         // goes, as a start asks them first, where its computer keeps them.
         form.caption("New workspaces");
-        // What new work starts with and where it goes: one place for them,
-        // Settings › New Work, here for this project.
+        // What new work starts with and where it goes (0.31): this
+        // project's own, marked so with Reset, or all projects'.
         if section.starts.is_some() {
-            let own = match (listed.always.is_some(), listed.goes.is_some()) {
-                (false, false) => "It follows All Projects for its agent and where its work goes.",
-                _ => "It has a default of its own for its agent or where its work goes.",
-            };
-            let words = "New Work Defaults…";
-            let w = wide(Style::Entry, words, form.scale) + form.px(24.);
-            let r = form.row("Starts with", f64::from(w) / form.scale, CONTROL, Some((own.into(), Ink::Secondary)));
-            form.push(Part::Button(Spot::NewWork, words.into(), Look::Plain), r);
+            self.default_rows(form, Some((root, &listed.name)), listed.git);
         }
         let line = if told.workspaces.is_empty() {
             format!("Follows All Projects: {}.", all.workspaces_place())
@@ -1367,7 +1397,8 @@ impl ProjectsPage {
             }
             Spot::Follow(key) => self.follow(key, waker),
             Spot::Start => return Outcome::Start(layout.rect(&Spot::Start).unwrap_or_default()),
-            Spot::NewWork => return self.root().map_or(Outcome::Stay, |root| Outcome::NewWork(root.to_owned())),
+            Spot::Default(key) => return Outcome::Default(layout.rect(&Spot::Default(key)).unwrap_or_default(), key, self.root().map(str::to_owned)),
+            Spot::ResetDefault(key) => return self.root().map_or(Outcome::Stay, |root| Outcome::ResetDefault(key, root.to_owned())),
             Spot::Eye(at) => self.press_eye(at, waker),
             Spot::Unset(at) => self.unset(at, waker),
             Spot::Tick(id) => {
@@ -1780,12 +1811,8 @@ impl ProjectsPage {
                 }
                 _ => {
                     draw_tile(&mut p, tile, None, "", theme);
-                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, "All Projects", Style::Quiet, Align::Start, c.label);
-                    let count = section.projects.len();
-                    let line = match count {
-                        1 => "1 project".to_owned(),
-                        n => format!("{n} projects"),
-                    };
+                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, "Defaults for all projects", Style::Quiet, Align::Start, c.label);
+                    let line = "What every project follows".to_owned();
                     p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
                 }
             }
@@ -2068,7 +2095,8 @@ impl ProjectsPage {
                 }
                 Part::Select(spot, words) => {
                     let what = match spot {
-                        Spot::NewWork => "new-work".to_owned(),
+                        Spot::Default(key) => format!("default-{key}"),
+                        Spot::ResetDefault(key) => format!("reset-{key}"),
                         _ => "start".to_owned(),
                     };
                     let _ = writeln!(out, "projects-select {what} {r}{}{hidden} | {words}", focused(spot));
