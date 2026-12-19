@@ -323,13 +323,17 @@ of failed checks, a conflict and new comments, once per change and only
 while the agent is free. After five tells of comments alone in a row the
 eye closes by itself.
 
-What it tells by itself goes only through `moonship chat send` to a
-Terminal that holds a chat, or an agent whose conversation Moonship
-follows, at that moment. Nothing is typed into a Terminal. Where there is
-no such agent, or the send is refused, nothing is sent: `untold` in the
-`pull-page` answer says why, the page shows it with **Hand to the Agent**, and
-`pull-ask WORKSPACE NUMBER news` gives the text for you to send. A send
-that runs out of time is not repeated, and `untold` says so.
+What it tells by itself goes only through `moonship chat give`, under
+the name "Pull requests", to a Terminal that holds a chat, or an agent
+whose conversation Moonship follows, at that moment: after what goes on
+there, never into a turn under way. Nothing is typed into a Terminal.
+Words that wait in the agent's conversation are told, and leave no note:
+you see them there, under "Pull requests", with why they wait and **Don't
+Send**. Where there is no such agent, or the words are
+refused, nothing is sent: `untold` in the `pull-page` answer says why, the
+page shows it with **Hand to the Agent**, and `pull-ask WORKSPACE NUMBER
+news` gives the text for you to send. A give that runs out of time is not
+repeated, and `untold` says so.
 
 Comments are told by themselves only when GitHub names their writer the
 repository's owner, a member of its organization or a collaborator

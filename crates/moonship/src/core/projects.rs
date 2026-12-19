@@ -56,6 +56,34 @@ impl Core {
             // another computer's App through this one's Bridge.
             ["app-access"] => if self.as_app(client) { Ok(Reply::Text { text: String::new() }) } else { Err(crate::projects::WINDOW_ONLY.into()) },
             ["bridge-access"] => if self.as_bridge(client) { Ok(Reply::Text { text: String::new() }) } else { Err(crate::projects::WINDOW_ONLY.into()) },
+            // Who makes or changes a scheduled task: a person, or a program
+            // in one of the Terminals, which may give it less.
+            // Told as the shared check tells a person from a program (0.29):
+            // one inside tmux or screen, or one it cannot place, is a
+            // program's.
+            ["tasks-access"] => Ok(Reply::Text {
+                text: match sys::peer_pid(client).map(|pid| (pid as Pid, self.requester(pid as Pid))) {
+                    Some((_, super::conversations::Requester::Person)) => r#"{"person":true}"#.into(),
+                    // The agent at work there, by the name a person knows it by.
+                    Some((pid, _)) => match self.owner_of(pid) {
+                        Some(terminal) => {
+                            let app = self.terminals.get(&terminal).map(|t| facts(terminal, t, &self.layout).app).unwrap_or_default();
+                            let agent = Agent::offered(&app).map_or_else(String::new, |agent| format!(r#","agent":"{}""#, agent.title()));
+                            format!(r#"{{"terminal":{terminal}{agent}}}"#)
+                        }
+                        None => r#"{"terminal":0}"#.into(),
+                    },
+                    None => r#"{"terminal":0}"#.into(),
+                },
+            }),
+            // A run takes the token its clock gave it, once: never a program
+            // in one of the Terminals.
+            ["tasks-take", task, token] => match sys::peer_pid(client).map(|pid| self.requester(pid as Pid)) {
+                Some(super::conversations::Requester::Person) => crate::tasks::clock::take(task, token).map(|(slot, how)| Reply::Text { text: format!("{slot} {how}") }).ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
+                _ => Err(crate::tasks::run::ONLY_THE_CLOCK.into()),
+            },
+            // Whether this Core runs the scheduled tasks, and why not.
+            ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {

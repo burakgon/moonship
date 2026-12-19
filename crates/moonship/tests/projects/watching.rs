@@ -149,3 +149,101 @@ esac
     let bell = host.ok(&["notifications"]);
     assert!(bell.contains("Checks failed"), "{bell}");
 }
+
+/// A turn of the agent's chat begins while the watcher reads a failed
+/// check's log, as when the person sends something meanwhile: what the
+/// watcher tells waits in the conversation under its own name, where the
+/// person sees it, nothing goes into the turn under way, and the page holds
+/// no note of it. The words go once the turn is over.
+#[test]
+fn what_the_watcher_tells_during_a_turn_waits_in_the_conversation_and_nothing_is_steered_into_it() {
+    let host = Host::new();
+    let folder = host.repo();
+    git(&folder, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
+    git(&folder, &["switch", "-c", "topic"]);
+    // Claude Code's stand-in, whose own record trusts the repository.
+    host.install("bin/claude", include_str!("../chat/claude.pl"));
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, folder.display())).unwrap();
+    // The test looks by itself: the Core's clock does not.
+    let added = host.command(&["projects", "add", folder.to_str().unwrap()]).env("MOONSHIP_PULL_WATCH", "off").output().unwrap();
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    let id = field(std::str::from_utf8(&added.stdout).unwrap(), "id").to_owned();
+    // The workspace's Terminal holds a chat with Claude Code.
+    let opened = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--agent", "claude"]).current_dir(&folder).output().unwrap();
+    let terminal = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    assert!(host.ok(&["projects", "list"]).contains(&format!(r#""terminals":[{terminal}]"#)), "{}", host.ok(&["projects", "list"]));
+    let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &terminal, "--json"]).stdout).into_owned();
+    // The watcher tells an agent that is free: once the chat has started
+    // Claude Code, it is idle.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !host.ok(&["status"]).contains(&format!("{terminal}\tidle\t")) {
+        assert!(std::time::Instant::now() < end, "{}\n{}", host.ok(&["status"]), host.ok(&["read", &terminal]));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // GitHub CLI, asked for the log, has the person's words start a turn
+    // that goes on until something is sent into it.
+    host.install(
+        "bin/gh",
+        &format!(
+            r#"#!/bin/sh
+[ "$1 $2" = "auth status" ] && exit 0
+case "$*" in
+    *graphql*) cat > /dev/null; printf '%s' '{FAILING_PAGE}' ;;
+    *jobs/4711/logs*)
+        if [ ! -f "$HOME/turned" ]; then
+            : > "$HOME/turned"
+            /usr/bin/env -i HOME='{dir}' PATH='{dir}/bin:/usr/bin:/bin' TMPDIR='{dir}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' '{bin}' chat send {terminal} 'wait for me' > "$HOME/turned" 2>&1
+            i=0; until grep -q '^turn wait for me' "$HOME/claude.log" 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+        fi
+        echo 'error: the test failed' ;;
+    *) echo '{{}}' ;;
+esac
+"#,
+            bin = env!("CARGO_BIN_EXE_moonship"),
+            dir = host.0.display()
+        ),
+    );
+    let note = host.0.join(format!("state/restore.projects.{id}.pull"));
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, r#"{"version":1,"repo":"team/Orbit","branch":"topic","number":12,"title":"Search","url":"https://github.com/team/Orbit/pull/12","state":"open","checks":"passing","failed":[],"conflict":false,"review":"","open":0,"head":"0123456789abcdef0123456789abcdef01234567","said":[],"seen":1,"watch":true,"told":[],"event":0,"what":"","news":"","streak":0}"#).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let mut look = host.command(&["projects", "pull-watch", "--once"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while look.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > end {
+            let _ = look.kill();
+            panic!("the look did not end");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let log = || std::fs::read_to_string(host.0.join("claude.log")).unwrap_or_default();
+    let turned = std::fs::read_to_string(host.0.join("turned")).unwrap_or_else(|_| "the log was never asked for".into());
+    assert!(log().contains("turn wait for me"), "{turned}\n{}\n{}", host.ok(&["status"]), log());
+    // The words wait in the conversation, under the watcher's name.
+    let items = read();
+    let words = items.lines().find(|l| l.contains("Checks failed on pull request #12 (Search)")).unwrap_or_else(|| panic!("{items}"));
+    assert!(words.contains(r#""by":"Pull requests""#) && words.contains(r#""state":"waiting""#), "{words}");
+    // Nothing went into the turn under way.
+    assert!(!log().contains("steer") && !log().contains("Checks failed"), "{}", log());
+    // Told, as words in the conversation are: no note on the page, which
+    // would hand them over again, and no notification that the agent was
+    // not told.
+    let after = std::fs::read_to_string(&note).unwrap();
+    assert!(after.contains(r#""told":["checks:0123456789abcdef0123456789abcdef01234567:"#) && after.contains(r#""untold":"""#), "{after}");
+    assert!(after.contains(r#""missed":[]"#), "{after}");
+    let page = host.ok(&["projects", "pulls"]);
+    assert!(!page.contains("Waiting in") && !page.contains("not told"), "{page}");
+    assert!(!host.ok(&["notifications"]).contains("not told"));
+    // Words sent into the turn end it; the watcher's go after it.
+    host.ok(&["chat", "send", &terminal, "now go on"]);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !log().contains("turn An update on pull request #12") {
+        assert!(std::time::Instant::now() < end, "{}\n{}", log(), read());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let log = log();
+    assert!(log.find("steer now now go on").is_some_and(|steer| log.find("turn An update on pull request #12").is_some_and(|turn| steer < turn)), "{log}");
+}

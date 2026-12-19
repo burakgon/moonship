@@ -958,6 +958,7 @@ impl Core {
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         crate::chat::sweep_daily(self.restore_path.clone());
+        crate::tasks::clock::start(self.exe.clone());
         crate::projects::watch::start();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
@@ -1173,6 +1174,12 @@ impl Core {
                 let title = crate::conversations::title(conversation.agent);
                 if !agent_in_front(t.pid, pid, title) {
                     return Reply::Failed { reason: wire::behind(if title.is_empty() { "The agent" } else { title }, id) };
+                }
+                // With nothing to write it writes nothing, and answers
+                // whether it would: a follower asks so before it judges the
+                // screen of a message it has not typed yet.
+                if bytes.is_empty() {
+                    return Reply::Done;
                 }
                 self.respond(client, Request::Write { id, bytes })
             }

@@ -545,6 +545,9 @@ mod made_up;
 #[path = "projects/last_start.rs"]
 mod last_start;
 
+#[path = "projects/issues.rs"]
+mod issues;
+
 #[path = "projects/watching.rs"]
 mod watching;
 
