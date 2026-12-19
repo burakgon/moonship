@@ -32,4 +32,7 @@
     <!-- The plan's card in a chat (0.31). -->
     <string name="going_waits">Nothing failed; the turn waits.</string>
     <string name="going_by_itself">Go on by itself at %1$s</string>
+    <!-- The chat's field (0.31). -->
+    <string name="chat_attach">Attach</string>
+    <string name="chat_queue_word">Queue</string>
 </resources>

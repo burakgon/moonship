@@ -61,7 +61,7 @@
 
     <!-- What the agent may do -->
     <string name="access_title">What it may do</string>
-    <string name="access_ask">Ask First</string>
+    <string name="access_ask">Ask Before Edits</string>
     <string name="access_edits">Accept Edits</string>
     <string name="access_auto">Auto</string>
     <string name="access_full">Full Access</string>

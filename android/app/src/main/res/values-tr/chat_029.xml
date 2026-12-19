@@ -57,7 +57,7 @@
     <string name="queue_remove">Kaldır</string>
 
     <string name="access_title">İzinler</string>
-    <string name="access_ask">Önce Sor</string>
+    <string name="access_ask">Düzenlemeden Önce Sor</string>
     <string name="access_edits">Düzenlemeleri Kabul Et</string>
     <string name="access_auto">Otomatik</string>
     <string name="access_full">Tam Erişim</string>

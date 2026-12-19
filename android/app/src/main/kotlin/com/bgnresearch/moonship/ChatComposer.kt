@@ -221,9 +221,13 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         @Composable fun Add() {
             Box {
                 val label = t(R.string.chat_add)
-                Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { keyboard?.hide(); adding = true }
-                    .semantics { contentDescription = label }.testTag("chat-add"), contentAlignment = Alignment.Center) {
-                    Sign(S.Plus, tint = ink.muted, size = 19.dp)
+                // 0.31: the paperclip with its word, "Attach"; in one row the paperclip alone, heard by its words.
+                Row(Modifier.heightIn(min = 36.dp).clip(CircleShape).clickable(role = Role.Button) { keyboard?.hide(); adding = true }
+                    .semantics(mergeDescendants = true) { contentDescription = label }.testTag("chat-add")
+                    .padding(horizontal = if (oneRow) 8.dp else 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Glyph(G.Paperclip, tint = ink.muted, size = 18.dp)
+                    if (!oneRow) Text(t(R.string.chat_attach), color = ink.muted, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
                 Menu(adding, { adding = false }) {
                     if (chat?.can?.contains("images") != false) {
@@ -243,6 +247,25 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         }
         @Composable fun Send() {
             val stop = working && empty
+            // While it works words wait for the turn's end: the button says "Queue", and "Send now" stands beside it where
+            // the agent can be steered (0.31). No long press is needed.
+            if (working && !empty && queue && !beforehand && !asking) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (steer && !oneRow) Box(Modifier.heightIn(min = 38.dp).clip(CircleShape).clickable(role = Role.Button) { send(true) }
+                        .testTag("chat-send-now").padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                        Text(t(R.string.chat_send_now), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                    Box(Modifier.heightIn(min = 38.dp).clip(CircleShape).background(ink.text).combinedClickable(role = Role.Button,
+                        onLongClick = { if (steer && oneRow) sendMenu = true }) { send(false) }
+                        .testTag("chat-queue-button").padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                        Text(t(R.string.chat_queue_word), color = ink.base, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                    Menu(sendMenu, { sendMenu = false }) {
+                        Choice(G.Send, R.string.chat_send_now, "chat-send-now") { sendMenu = false; send(true) }
+                    }
+                }
+                return
+            }
             val label = t(if (stop) R.string.chat_stop else R.string.chat_send)
             Box {
                 Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
@@ -282,11 +305,13 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                     Send()
                 }
             } else {
+                // 0.31: over the field while it is empty, one thin line of the model, its effort and what the agent may do,
+                // each opening its picker; while words are written it is not there, and the field has the room.
+                if (empty && options) ModelLine(room, { keyboard?.hide(); startsWith = true }) { keyboard?.hide(); sheet = true }
                 Field(Modifier.fillMaxWidth())
                 Row(Modifier.padding(top = 8.dp).offset(x = (-9).dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Add()
-                    // The options give way to Send at the largest text, never the other way round.
-                    Box(Modifier.weight(1f)) { Options(room, { keyboard?.hide(); startsWith = true }) { keyboard?.hide(); sheet = true } }
+                    Spacer(Modifier.weight(1f))
                     ChatFullness(chat, if ("context" in chat?.can.orEmpty()) { { keyboard?.hide(); room.panel = "context" } } else null)
                     Send()
                 }
@@ -301,6 +326,32 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     if (startsWith) ChatStartsWith(room) { startsWith = false }
 }
 
+/** The line over an empty field (0.31): "Opus 5.5 · High" opens the model's picker, "· Ask Before Edits ⌄" every option. */
+@Composable
+private fun ModelLine(room: ChatRoom, startsWith: () -> Unit, open: () -> Unit) {
+    val chat = room.state ?: return
+    val model = chat.option("model")
+    val effort = chat.option("effort")
+    val access = Access.of(chat)
+    val mode = access?.name() ?: chat.option("mode")?.shown?.let { said(it) }.orEmpty()
+    val first = listOfNotNull(model?.shown?.let { said(it) }?.ifEmpty { null }, effort?.shown?.let { said(it) }?.ifEmpty { null }).joinToString(" · ")
+    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).offset(x = (-6).dp).testTag("chat-model-line"), verticalAlignment = Alignment.CenterVertically) {
+        if (first.isNotEmpty()) Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = startsWith)
+            .testTag("chat-model").padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Glyph(G.Bot, tint = ink.muted, size = 15.dp)
+            Text(first, color = ink.muted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (mode.isNotEmpty()) Row(Modifier.weight(1f, fill = false).heightIn(min = 32.dp).clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = open).testTag("chat-options").padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (first.isNotEmpty()) Text("·", color = ink.quiet, fontSize = 13.5.sp)
+            if (access != null) AccessDot(access.current)
+            Text(mode, color = ink.muted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Glyph(G.ChevronDown, tint = ink.quiet, size = 13.dp)
+        }
+    }
+}
+
 /** A chat's mode in one word, for where its whole words do not fit beside the model's chip: "Ask" for "Ask before edits".
  * None where the mode is the agent's own or short already. */
 internal object ChatModeWord {
@@ -311,67 +362,6 @@ internal object ChatModeWord {
         "Auto mode" -> R.string.chat_mode_auto
         "Bypass permissions" -> R.string.chat_mode_bypass
         else -> null
-    }
-}
-
-/** The model with its effort on a chip of their own, with the ring of the profile the chat runs in; then the mode, which opens
- * every option of this agent: in the room there is, whole, else its short word whole, else not beside the chip ("+" has it
- * too). Never cut inside a word. What this agent has, nothing more. */
-@Composable
-private fun Options(room: ChatRoom, startsWith: () -> Unit, open: () -> Unit) {
-    val chat = room.state ?: return
-    val model = chat.option("model")
-    val effort = chat.option("effort")
-    val mode = chat.option("mode")
-    if (model == null && mode == null && effort == null) return
-    // Without a model to put it on, the effort stands before the mode.
-    val rest = (if (model == null) effort else null)?.shown?.let { said(it) }.orEmpty()
-    // What the agent may do, in Moonship's words with its dot (0.29); else the mode as the agent says it.
-    val access = Access.of(chat)
-    val whole = access?.name() ?: mode?.shown?.let { said(it) }.orEmpty()
-    val short = if (access != null) null else mode?.shown?.let(ChatModeWord::short)?.let { t(it) }
-    val measurer = rememberTextMeasurer()
-    val modeStyle = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-    val restStyle = TextStyle(fontSize = 14.5.sp)
-    SubcomposeLayout { constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val chip = if (model == null) emptyList() else subcompose("chip") {
-            Box(Modifier.padding(start = 4.dp)) { ChatModelChip(room, model, effort, open = startsWith) }
-        }.map { it.measure(loose) }
-        val chipWidth = chip.maxOfOrNull { it.width } ?: 0
-        val gap = if (chip.isEmpty()) 0 else 4.dp.roundToPx()
-        val left = (constraints.maxWidth - chipWidth - gap).coerceAtLeast(0)
-        val pad = 18.dp.roundToPx()
-        fun width(words: String, style: TextStyle) = if (words.isEmpty()) 0 else measurer.measure(words, style, softWrap = false).size.width + pad
-        val dot = if (access != null) 17.dp.roundToPx() else 0
-        val restWidth = width(rest, restStyle) + dot
-        val words = when {
-            mode == null -> ""
-            restWidth + width(whole, modeStyle) <= left -> whole
-            short != null && restWidth + width(short, modeStyle) <= left -> short
-            // Where its words have no room, the dot alone says it, and opens it.
-            access != null -> ""
-            else -> null
-        }
-        val button = if (words == null || words.isEmpty() && rest.isEmpty() && access == null) emptyList() else subcompose("mode") {
-            Row(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = open)
-                .then(if (access != null && words.isEmpty()) Modifier.semantics { contentDescription = whole } else Modifier)
-                .testTag("chat-options"), verticalAlignment = Alignment.CenterVertically) {
-                if (access != null) AccessDot(access.current, Modifier.padding(start = 9.dp, end = if (words.isEmpty()) 9.dp else 0.dp))
-                if (rest.isNotEmpty()) Text(rest, Modifier.padding(horizontal = 9.dp), color = ink.quiet, style = restStyle, maxLines = 1,
-                    softWrap = false)
-                // Its short word is heard as its whole words.
-                if (words.isNotEmpty()) Text(words, Modifier.padding(horizontal = 9.dp)
-                    .then(if (words != whole) Modifier.clearAndSetSemantics { contentDescription = whole } else Modifier),
-                    color = ink.muted, style = modeStyle, maxLines = 1, softWrap = false)
-            }
-        }.map { it.measure(loose.copy(maxWidth = left)) }
-        val buttonWidth = button.maxOfOrNull { it.width } ?: 0
-        val height = (chip + button).maxOfOrNull { it.height } ?: 0
-        layout((chipWidth + if (button.isEmpty()) 0 else gap + buttonWidth).coerceAtMost(constraints.maxWidth), height) {
-            chip.forEach { it.placeRelative(0, (height - it.height) / 2) }
-            button.forEach { it.placeRelative(chipWidth + gap, (height - it.height) / 2) }
-        }
     }
 }
 
