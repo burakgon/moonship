@@ -452,6 +452,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         # Suspended and back: its Status goes, and comes again.
         if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
+        # Ctrl-Z, as Claude Code takes it: its own group stops, and it goes
+        # on from there once continued.
+        if ($line eq 'stop') { logged('stopping'); kill 'TSTP', -getpgrp(); $say->('went on'); next }
         if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; logged("session $session"); $record->(sessionSince => int(Time::HiRes::time() * 1000)); if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.

@@ -169,6 +169,24 @@ fn a_claude_code_run_inside_the_terminal_form_is_not_taken_for_the_agents_own() 
     assert!(last.contains(&format!("--resume {knew}")), "{last}");
 }
 
+/// Ctrl-Z in the chat's own Terminal, which has no shell to type `fg` in:
+/// the program that stopped its own group goes on at once, the same one,
+/// and what is typed after reaches it.
+#[test]
+fn a_program_that_stops_itself_in_the_chats_own_terminal_goes_on_at_once() {
+    let (ms, id, mut client) = claude_chat();
+    in_its_terminal(&ms, &id, &mut client);
+    let starts = argvs(&ms).len();
+    ms.ok(&["write", &id, "stop\r"]);
+    logged(&ms, "stopping");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("went on")));
+    ms.ok(&["write", &id, "said after the stop\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    assert_eq!(argvs(&ms).len(), starts, "another program started");
+    ms.ok(&["chat", "form", &id, "chat"]);
+    client.until(|l| l.contains("Terminal answer to: said after the stop"));
+}
+
 /// While Claude Code's own program has the conversation in the Terminal,
 /// a panel asks nothing of the chat's, which would start a second Claude
 /// Code beside it: what is read from files is still read.

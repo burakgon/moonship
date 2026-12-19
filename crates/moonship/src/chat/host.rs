@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 mod takeback;
 mod held;
+mod front;
 
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
@@ -264,6 +265,8 @@ pub struct Host {
     /// The agent's own record of what its program in front holds, read on
     /// a thread while it runs.
     recording: Option<held::Recording>,
+    /// Goes on with that program at once where it stops itself (parity).
+    keeping: Option<front::Keeping>,
     /// The socket's own file: only it is removed at the end.
     own: Option<u64>,
     /// The conversation of the agent's that was told beside the socket.
@@ -331,6 +334,7 @@ impl Host {
             ended_front: None,
             front_begun: None,
             recording: None,
+            keeping: None,
             yielded: false,
             later: HashMap::new(),
             closing,
@@ -504,6 +508,7 @@ impl Host {
                     let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
                     // What it holds, in its own record, read meanwhile (parity).
                     self.record_front(child.id());
+                    self.keeping = Some(front::Keeping::of(child.id()));
                     self.front = Some(child);
                 }
                 Err(e) => {
@@ -575,6 +580,7 @@ impl Host {
             let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
             let _ = child.wait();
         }
+        self.keeping = None;
         let _ = sys::foreground(0, sys::own_group());
         if self.interactive || sys::window_size(0).is_ok() {
             self.raw = sys::RawMode::editor(0).ok();

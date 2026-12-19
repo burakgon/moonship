@@ -142,6 +142,8 @@ unsafe extern "C" {
     fn signal(sig: c_int, handler: usize) -> usize;
     fn sigprocmask(how: c_int, set: *const u32, old: *mut u32) -> c_int;
     fn waitpid(pid: Pid, status: *mut c_int, options: c_int) -> Pid;
+    fn waitid(idtype: c_int, id: u32, info: *mut c_void, options: c_int) -> c_int;
+    fn pthread_sigmask(how: c_int, set: *const u32, old: *mut u32) -> c_int;
     fn kill(pid: Pid, sig: c_int) -> c_int;
     fn flock(fd: c_int, operation: c_int) -> c_int;
     fn tcgetattr(fd: c_int, termios: *mut Termios) -> c_int;
@@ -758,6 +760,58 @@ pub fn in_front(command: &mut std::process::Command) -> io::Result<std::process:
     let child = command.spawn()?;
     let _ = foreground(0, child.id() as Pid);
     Ok(child)
+}
+
+// waitid(2): P_PID; WSTOPPED | WEXITED | WNOWAIT; CLD_STOPPED in si_code.
+const P_PID: c_int = 1;
+#[cfg(target_os = "macos")]
+const STOPPED_OR_ENDED: c_int = 0x08 | 0x04 | 0x20;
+#[cfg(target_os = "linux")]
+const STOPPED_OR_ENDED: c_int = 0x02 | 0x04 | 0x0100_0000;
+const CLD_STOPPED: c_int = 5;
+#[cfg(target_os = "macos")]
+const SIG_BLOCK: c_int = 1;
+#[cfg(target_os = "linux")]
+const SIG_BLOCK: c_int = 0;
+
+/// Waits until child `pid` stops or ends: `true` once it is stopped, as
+/// Ctrl-Z stops a program. Its end is left for its own wait to collect,
+/// and is `false`, as is a process that is no child of this one's.
+pub fn wait_stopped(pid: Pid) -> bool {
+    // A siginfo_t, of 104 bytes on Darwin and 128 on Linux; si_code is its
+    // third int on both.
+    #[repr(C, align(8))]
+    struct Info([c_int; 32]);
+    loop {
+        let mut info = Info([0; 32]);
+        // SAFETY: the kernel writes one siginfo_t, which the buffer holds.
+        let done = unsafe { waitid(P_PID, pid as u32, info.0.as_mut_ptr().cast(), STOPPED_OR_ENDED) };
+        if done == 0 {
+            return info.0[2] == CLD_STOPPED;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+/// Brings process group `group` back to the front of the terminal on
+/// `fd` and lets it go on, as a shell's `fg` does. For a thread of its
+/// own: SIGTTOU stays held off in that thread from then on, as giving the
+/// terminal away from the background needs, where `foreground` would
+/// change what the whole process does with it under another thread.
+pub fn bring_back(fd: RawFd, group: Pid) -> io::Result<()> {
+    let mut held = [0u32; 32];
+    held[0] = 1 << (SIGTTOU - 1);
+    // SAFETY: the mask is a whole sigset_t of either system, and changes
+    // this thread's alone; tcgetpgrp and tcsetpgrp take no pointer.
+    unsafe {
+        pthread_sigmask(SIG_BLOCK, held.as_ptr(), ptr::null_mut());
+        if tcgetpgrp(fd) != group {
+            let _ = tcsetpgrp(fd, group);
+        }
+    }
+    signal_group(group, SIGCONT)
 }
 
 /// Starts the program `command` starts in a session of its own, with no
