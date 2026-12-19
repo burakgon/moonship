@@ -1,5 +1,69 @@
 # Moonship release notes
 
+## 0.30.0 · 2026-12-19
+
+- In the window: every place has its name, the list has a box of its own, and the bar at the bottom says how things stand, in words.
+- In a chat: the agent’s panels by name above the field, a field that says what it takes, and a head with what goes on from the chat.
+- Talking instead of typing: choose who hears your words, on this computer, on another of yours or at a service, on Linux too.
+- In Settings: one place for everything, and New Work where the one used last was.
+- In Agents: a profile’s variables locked away, and what each plan has left in the same words everywhere.
+- In pull requests: a page of them all, and a pull request’s page that no longer invites a bad merge.
+- The phone apps did not change in this release, and still read 0.29’s words.
+
+### Every place has its name
+
+- The Sidebar from its top: the bell with its unread count, the funnel and the button that hides the Sidebar; New workspace and Search; the list, in a box of its own that it never runs out of; then Pull requests, Issues and Scheduled tasks as rows with their names. Each row says what its number means, “2 need you”, “1 running” or “next 18:00”, and the one whose page is open stands lit. Hide from Sidebar in a row’s right-click menu, or Sidebar rows in Settings ▸ General, takes a row away.
+- At the foot stand the gear with the word Settings, and the name of the computer in front, which opens Computers and Phones. The bar at the bottom only says how things stand, in words: Usage, then each plan with what it has left, “Work 62% left”, how many agents there are to update, how many servers run, and Kept awake. A press on Usage opens Agents, and a press on a plan every limit with when it resets.
+- A project’s row shows a gear for its settings when the pointer is on it, and + beside the computer opens Add Project with Folder, Clone and New side by side. In a window lower than 420 points the named rows give way to the list; the menus and Search still reach their pages. No word is cut in its middle any more, anywhere in the window.
+
+### The agent’s panels, above the field
+
+- One line above a chat’s field names the panels its agent has: Status, Context 43%, MCP 3, Instructions, Allowed commands and Review…. A press opens one above the field, a second press or Esc puts it away, and in a narrow window they fold into More. At the line’s left stands what goes on now, in words, “To-dos 2 of 5”, “1 sub-agent working”, “2 commands in the background”, each a press from its list with Stop.
+- Memory Files is now Instructions and Permissions is Allowed commands; Sub-agents shows those at work first, then the Types the agent may start. Each panel’s head says what it is, as its button’s tip does. Until the conversation is read the line says “Reading the conversation…”, and a panel opened meanwhile waits and opens by itself, never saying that no answer came. Status says what a plan has left as every place does, “Plan · 19% left · resets 3 Jan”.
+- A chat tab’s right-click menu keeps what belongs to a tab: Show Terminal or Show Chat, Rename…, Copy Last Answer, Split Right, Split Down and Close. View ▸ Agent lists the panels.
+
+### The field and the head of a chat
+
+- The empty field says what it takes, “Ask anything · @ files · / commands · ! run a line”, and while the agent works the line beside Send says what Return and ⌘Return do, “↩ adds to this turn · ⌘↩ sends after it”. The model chip stays in sight for an agent typed into a shell too, dimmed, and a press shows its Terminal, where the model is changed. Thinking is a switch in the model chip’s menu, with its key ⌥T, where the agent has it. The context ring is whole, with its number beside it, and a press opens Context.
+- The chat’s head has …: Find…, Fork from the Last Answer, Ask on the Side, Continue with Another Agent…, Continue in a Terminal, Compact and New Conversation, each only where its agent can. Continue with Another Agent lists the other agents first, and where none can take over says where to set one up. Under an answer Copy, Reply and Fork are words, Edit from Here stands beside a message of yours and asks with one button and a box that takes the files back too, and ⌃⌥↑ and ⌃⌥↓ go between your messages.
+- The least access is Ask Before Edits in every chat, menu and panel, beside Accept Edits, Auto and Full Access, and an edit’s card says Allow Edits for This Chat in Claude Code and Codex alike. Chats show, in Settings, offers All Steps, Failed and Running Steps or Messages Only. A plan that ran out is one amber card over the field with Go On at 19:32 and Continue With…, and its turn says “Plan ran out after 5 m 12 s” in amber. The Chat and Terminal switch is not drawn for an agent with no terminal of its own.
+
+### Who hears your words
+
+- Settings ▸ Voice lists who hears your words, each row saying where they go: Apple Speech on a Mac, Whisper on this computer, another computer of yours, OpenRouter, OpenAI, Groq, Mistral, ElevenLabs, Grok, or your own server at any address that speaks as OpenAI does. A service takes your key in its row and never shows it again, says how many of its models hear, and lists them as the service tells them; a model’s name can be typed too. Forget Key… lets a key go.
+- Whisper models download to the computer with their size and progress, stop and go on from where they stopped, are checked by their hash before use, and can be deleted. They hear on a Mac with Metal and on Linux on the processor, words coming as you talk, and nothing leaves the computer. Another computer of yours hears with its own models and keys over the connection it already has, and a key it lacks can be given to it from here.
+- Beside the field’s microphone it says who hears, and a press there changes it; while you talk it says whether the words come as you talk or when you stop. Where a service fails, the recording is kept for Try Again. Tidy the text leaves the words as heard, takes out filler words, or has a service’s model rewrite them, with Use the Words as Heard one press away. Microphone chooses the microphone, with a level that moves and Test, and Language leaves it to the model or takes one of 41.
+- On Linux talking works as on a Mac but for Apple Speech, recorded with pw-record, parec or arecord, and Ctrl+Shift+Space is its key. A key is kept in the Keychain on a Mac and in a file only you can read on Linux, never sent to a phone, and a service is called with the key on curl’s standard input, never on its command line.
+
+### Settings is one place
+
+- Agents, Keyboard Shortcuts, Projects, Browser, and Computers and Phones open as sections of Settings, under one list with one crumb and one Esc, from every way in that opened a card of their own. Agents… in the Moonship menu (⇧⌘A) opens it there, and Set Up Agents… is now Install Moonship’s Skill and Hook…. Look for agent updates, in Settings ▸ General, turns the agents’ update checks off without the settings file.
+- Settings ▸ New Work sets what new work starts with and where it goes, for All Projects and for one project: a project’s own has Reset beside it, and one it does not set says “Follows All Projects”. A start opens on the project’s own, else on that of All Projects, else on the first agent, never on the one used last: The One Used Last and Where It Went Last are gone, and New Work Defaults… on a project’s page leads there.
+- On the Projects page Brought along is now Copied into new workspaces, Git programs are Git hooks, with Ask Again Before Running Them, and Look Again is Refresh. On the Scheduled Tasks page Unattended is Permission, Check First is Runs Only If This Command Succeeds, and After Sleep is Missed While Asleep. Split and the right panel no longer look alike.
+
+### Locked variables, and what is left
+
+- Lock a variable of a profile and its value goes into the Keychain, on Linux into a file only you can read, never into the profiles file, and it is never shown again: typing a new one replaces it. Nothing is locked by its name. + Add Variable adds a row, Paste .env… says what it found before it adds it, and Lock It moves a key already in the profiles file away. No program in a Terminal can ask Moonship for one.
+- What a plan has left reads the same everywhere: “19% left · resets 18:44”, or “used up until 09:00” in the waiting colour, never a red 0%. A used-up profile in the picker says what starts in its place, “Used up until 09:00 · starts Personal instead”, the usage popover has Sign In… for each account signed out, and the model chip has a dot where little is left.
+
+### Pull requests
+
+- Go ▸ Pull Requests…, or its row in the Sidebar, opens a page of the open pull requests of every project on the computer in front: Needs you, for yours with a failed check or changes asked for and those that ask your review, then Yours and Others. Each row says its checks and its review in words. Type to filter; ↑, ↓ and Return open one, and closing it comes back to the list.
+- On a pull request’s page with a failed check or changes asked for, the strip offers Fix the Failing Checks or Answer the Review, and a merge is Merge Anyway… in the arrow’s menu, whose question says in red what it passes over. Close Pull Request… is only under …, and the page has a close button of its own. A thread’s buttons are words: the agent’s name, Open on GitHub and Resolve. What Tell the agent could not do stands in plain lines, each with its button, and Read Them goes to the comments from outside the repository.
+- What the watcher tells the agent stands in the chat as Moonship’s, under “Moonship · Pull requests” and folded to its first lines with Show All, and it begins with what changed: “Pull request #128: 1 check failed.”
+
+### Repairs
+
+- A message waiting behind a plan’s stop no longer turns the row to Failed: it says the plan is used up until its reset, and Go On comes back once nothing waits. A Pi chat shown in its Terminal keeps its conversation’s name on its row. moonship status says “Stopped with Ctrl-Z · type fg” for an agent so stopped, as its row does.
+- A line run with ! after a failed turn no longer lets what waited go on: only a turn of the agent’s that ends well does. Words given with moonship chat give from outside every Terminal and without --by say “A program outside Moonship sent this.”, rather than the computer’s name.
+
+### Not in this release
+
+- The phone apps did not change. They read 0.29’s words, have none of the pages and names of this release, and cannot yet send what their microphone hears to a computer to be heard.
+- Whisper on Linux runs on the processor alone, never yet on a graphics card, and needs a processor with AVX2. A Linux computer with an ARM processor, or a server Moonship set up over SSH, cannot hear with a model yet. Only Whisper models download: Parakeet, Nemotron and the other engines are not there yet.
+- Your own agent profiles cannot tidy the words yet, only a service’s model. OpenRouter has no sign-in and no service a Get a Key link. Nothing translates speech into English, no recording goes to an agent as sound, and the browser’s fields and side chats cannot be talked into. No sound plays as talking starts and stops, a word cannot be given another spelling, a talk key of your own works by a press, not held, and a model is let go after five idle minutes, with no graphics card to choose.
+- The pull requests page lists open ones alone: no closed or merged, no saved views, sort or labels, and no workspace started on another’s branch. A profile signs in through a Terminal, not on the Agents page itself, and locked values come from the Keychain alone. No usage history, no Fork into a New Workspace from the head, and on Linux the menus show no headings. What may run unasked and a plan’s fallback cannot be set per project yet, and Search finds a page’s row but not the fields inside it.
+
 ## 0.29.0 · 2026-12-19
 
 - In Changes: Git to the end of the branch, and each pull request on a page in the window.
