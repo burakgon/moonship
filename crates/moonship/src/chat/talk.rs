@@ -49,6 +49,20 @@ pub const PAUSED: &str = "Paused since you stopped it.";
 /// Where an answer was cut short by a message sent into its turn (0.29).
 pub const CUT: &str = "Cut short by the message you sent.";
 
+/// A scheduled task's mark on the words of `request`, as its run tells
+/// them: never a program's in a Terminal.
+fn task_of(who: &Who, request: &J) -> Option<J> {
+    let task = request.get("task").filter(|_| !who.inside)?;
+    let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
+    let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
+    let mut marked = J::obj().with("id", id).with("name", name);
+    // The run's process, while its words wait.
+    if let Some(run) = task.num("run").filter(|n| *n >= 1.0 && *n <= f64::from(i32::MAX)) {
+        marked.set("run", run.floor());
+    }
+    Some(marked)
+}
+
 /// Who asks: a program in one of the person's Terminals, or the person
 /// from a window, a phone or a shell outside Moonship.
 #[derive(Debug, Clone, Default)]
@@ -1590,19 +1604,9 @@ impl Talk {
             // The phones say whose a message is: this one nobody wrote.
             item.set("by", "Moonship at the reset");
         }
-        // A scheduled task's words, as its run tells them: never a
-        // program's in a Terminal. They wait their turn behind all else,
-        // and never go into one that runs.
-        let task = request.get("task").filter(|_| !who.inside).and_then(|task| {
-            let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
-            let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
-            let mut marked = J::obj().with("id", id).with("name", name);
-            // The run's process, while its words wait.
-            if let Some(run) = task.num("run").filter(|n| *n >= 1.0 && *n <= f64::from(i32::MAX)) {
-                marked.set("run", run.floor());
-            }
-            Some(marked)
-        });
+        // A scheduled task's words wait their turn behind all else, and
+        // never go into one that runs.
+        let task = task_of(who, request);
         let when = if task.is_some() { "after" } else { when };
         let of_task = task.is_some();
         if let Some(task) = task {
@@ -1930,9 +1934,9 @@ impl Talk {
     /// Whether `request`, a client's, sends a message into the turn that
     /// runs (0.29): for the program to keep its files first, where the
     /// agent takes it up as a turn of its own.
-    pub fn steers(&self, request: &J) -> bool {
+    pub fn steers(&self, who: &Who, request: &J) -> bool {
         match request.str("do") {
-            Some("send") => request.str("when").unwrap_or("now") == "now" && !request.str("key").is_some_and(|key| self.sends.contains_key(key)) && self.steerable(),
+            Some("send") => request.str("when").unwrap_or("now") == "now" && task_of(who, request).is_none() && !request.str("key").is_some_and(|key| self.sends.contains_key(key)) && self.steerable(),
             Some("now") => self.waiting(request).is_ok() && self.held_by_form().is_none() && self.steerable(),
             _ => false,
         }

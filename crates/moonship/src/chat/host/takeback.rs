@@ -147,7 +147,7 @@ impl Host {
     pub(super) fn takeback(&mut self, fd: RawFd, value: &J, who: &Who) -> Option<Option<String>> {
         let what = value.str("do")?;
         if matches!(what, "send" | "now") && !self.taking.busy() {
-            if self.talk.steers(value) {
+            if self.talk.steers(who, value) {
                 if self.driver.steers_anew() {
                     self.taking.ahead_of_steer(&mut self.talk);
                 }
