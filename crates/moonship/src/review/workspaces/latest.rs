@@ -34,9 +34,14 @@ fn source<'a>(tracking: &str, remotes: &'a str, mappings: impl FnOnce(&str) -> O
 }
 
 pub(super) fn fetch(dir: &Path, tracking: &str) -> Option<String> {
+    // A proxy program of the repository's own for every remote is never
+    // left out by Git: nothing reaches the remote until it is allowed.
+    if crate::review::ship::programs::proxied(&dir.to_string_lossy()) {
+        return None;
+    }
     let end = Instant::now() + Duration::from_secs(3);
     let run = |args: &[&str]| -> Option<String> {
-        let mut cmd = git_command(dir);
+        let mut cmd = git_command(dir).ok()?;
         cmd.env("GIT_ALLOW_PROTOCOL", "file:ssh:https:http:git")
             .env("GIT_ASKPASS", "/usr/bin/false")
             .env("SSH_ASKPASS", "/usr/bin/false")

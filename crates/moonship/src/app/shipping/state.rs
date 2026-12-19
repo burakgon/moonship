@@ -365,6 +365,8 @@ pub struct Program {
     /// What it was when the person allowed it last: none where it was as it
     /// is, or nothing was allowed; empty where it was not there.
     pub was: Option<String>,
+    /// A hook of the Git folder, by its name, whose value is its sha256.
+    pub hook: bool,
 }
 
 impl Programs {
@@ -382,6 +384,7 @@ impl Programs {
                     file: name(item, "file").unwrap_or_default(),
                     moves: flag(body, item, "moves").unwrap_or(false),
                     was: item.get("was").and_then(Value::as_str).map(str::to_owned),
+                    hook: flag(body, item, "hook").unwrap_or(false),
                 })
             })
             .collect::<Option<_>>()?;

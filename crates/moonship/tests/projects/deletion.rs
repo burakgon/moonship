@@ -57,8 +57,7 @@ impl Task {
     /// Allows the programs the repository's own settings run, as a person
     /// does in the Changes panel: until then Git runs none of them.
     fn allow_programs(&self) {
-        let listed = self.host.ok(&["projects", "programs", &self.id]);
-        self.host.ok(&["projects", "allow-programs", &self.id, field(&listed, "hash")]);
+        self.host.allow_as_the_window(&self.id, &self.repo);
     }
 
     fn delete(&self, seen: &str) -> String {

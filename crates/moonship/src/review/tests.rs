@@ -127,14 +127,14 @@ fn measure_capture_on_a_large_repository() {
         ("listing", &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"]),
     ];
     for (name, args) in runs {
-        let _ = git_command(&repo.0).args(args).output();
+        let _ = git_command(&repo.0).unwrap().args(args).output();
         let (mut alone, mut ours, mut size) = (Vec::new(), Vec::new(), 0);
         for _ in 0..5 {
             let started = Instant::now();
-            let direct = git_command(&repo.0).args(args).output().unwrap();
+            let direct = git_command(&repo.0).unwrap().args(args).output().unwrap();
             alone.push(started.elapsed());
             let started = Instant::now();
-            let got = capture(git_command(&repo.0).args(args), None, Duration::from_secs(120), 256 << 20, false, FAILED).unwrap();
+            let got = capture(git_command(&repo.0).unwrap().args(args), None, Duration::from_secs(120), 256 << 20, false, FAILED).unwrap();
             ours.push(started.elapsed());
             assert!(got == direct.stdout);
             size = got.len();

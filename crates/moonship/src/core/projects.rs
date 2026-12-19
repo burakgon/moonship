@@ -51,6 +51,11 @@ impl Core {
             // Since 0.29 a project's settings and variables go to every
             // Terminal of it: only a person changes them, as its setup.
             ["settings-access"] => self.as_person(sys::peer_pid(client), "change a project's settings or read its variables", "Use the App.").map(|()| Reply::Text { text: String::new() }),
+            // Since 0.29 what a repository's own Git programs may run is
+            // changed in the window alone: the App on this computer, or
+            // another computer's App through this one's Bridge.
+            ["app-access"] => if self.as_app(client) { Ok(Reply::Text { text: String::new() }) } else { Err(crate::projects::WINDOW_ONLY.into()) },
+            ["bridge-access"] => if self.as_bridge(client) { Ok(Reply::Text { text: String::new() }) } else { Err(crate::projects::WINDOW_ONLY.into()) },
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {

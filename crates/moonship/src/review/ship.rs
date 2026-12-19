@@ -128,9 +128,12 @@ impl std::fmt::Debug for Settings {
 // Read-only plumbing never runs a hook, filter, credential helper or
 // transport. Confirmed commands retain user signing and hooks. Neither
 // stderr nor the contents of Git config ever enter a UI or log message.
-fn command(root: &str) -> Command {
-    let mut git = Command::new("/usr/bin/git");
-    git.current_dir(root).args([
+// No program of the repository's own settings runs before a person
+// allowed it, nor the fsmonitor unless its hook was: where its settings
+// cannot be read, no Git runs.
+fn command(root: &str) -> Result<Command> {
+    let mut git = programs::git(Path::new(root))?;
+    git.args([
         "--no-pager",
         "--no-optional-locks",
         "--no-replace-objects",
@@ -145,27 +148,15 @@ fn command(root: &str) -> Command {
         "-c",
         "submodule.recurse=false",
     ]);
-    // No program of the repository's own settings runs before a person
-    // allowed it, nor the fsmonitor unless its hook was.
-    git.args(programs::neutral(root));
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"GIT_") {
-            git.env_remove(key);
-        }
-    }
-    git.env("LC_ALL", "C")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ASKPASS", "/usr/bin/false")
+    git.env("GIT_ASKPASS", "/usr/bin/false")
         .env("SSH_ASKPASS", "/usr/bin/false")
         .env("SSH_ASKPASS_REQUIRE", "never");
-    git
+    Ok(git)
 }
 
 fn read(root: &str, args: &[&str]) -> Result<String> {
     let output = capture(
-        command(root).args(args),
+        command(root)?.args(args),
         None,
         Duration::from_secs(8),
         LIMIT,
@@ -173,6 +164,15 @@ fn read(root: &str, args: &[&str]) -> Result<String> {
         READ,
     )?;
     String::from_utf8(output).map_err(|_| INVALID)
+}
+
+/// Every setting, as `git config --null --show-scope --list` has them: the
+/// listing exactly, and its settings, a value that is not text shown as
+/// near as it can be.
+fn listing(root: &str) -> Result<(Vec<u8>, Config)> {
+    let raw = capture(command(root)?.args(["config", "--null", "--show-scope", "--list"]), None, Duration::from_secs(8), LIMIT, false, READ)?;
+    let config = Config::parse(&String::from_utf8_lossy(&raw))?;
+    Ok((raw, config))
 }
 
 fn update(
@@ -273,8 +273,7 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
     if !programs.clear() {
         return Err(if programs.bare { programs::REMOTE_PROGRAMS } else { UNALLOWED });
     }
-    let raw = read(root, &["config", "--null", "--show-scope", "--list"])?;
-    let config = Config::parse(&raw)?;
+    let (raw, config) = listing(root)?;
     // Newer Git also accepts user-defined hooks in configuration.
     let configured = config.0.iter().any(|(key, event)| {
         key.starts_with("hook.") && key.ends_with(".event") && hooks.contains(&event.as_str())
@@ -282,7 +281,7 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
     Ok((
         config,
         Settings {
-            config: crate::sys::sha256(raw.as_bytes()),
+            config: crate::sys::sha256(&raw),
             hooks: configured || !stamps.is_empty(),
             stamps,
             programs: programs.hash,
@@ -478,7 +477,7 @@ impl Commit {
         if message.trim().is_empty() || message.contains('\0') || message.len() > 64 * 1024 {
             return Err("Enter a commit message of up to 64 KB.");
         }
-        let mut git = command(&self.state.root);
+        let mut git = command(&self.state.root)?;
         git.args([
             "-c",
             "user.useConfigOnly=true",

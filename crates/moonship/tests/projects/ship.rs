@@ -28,6 +28,8 @@ fn bridge_push_requires_the_same_destination_tip_hooks_and_workspace() {
     refuse(&first);
     let second = preview();
     there.install("Orbit/.git/hooks/pre-push", "#!/bin/sh\nexit 0\n");
+    // A hook of the Git folder runs once a person allowed it.
+    there.allow_as_the_window(id, &repo);
     refuse(&second);
     let third = preview();
     assert!(third.contains(r#""hooks":true"#));
@@ -231,6 +233,7 @@ fn only_changed_files_can_be_chosen_and_names_are_never_patterns() {
 fn a_hook_that_refuses_chosen_files_leaves_the_index_as_it_was() {
     let (host, repo, id) = with_files();
     host.install("Orbit/.git/hooks/pre-commit", "#!/bin/sh\ngit diff --cached --name-only > \"$HOME/seen\"\nexit 1\n");
+    host.allow_as_the_window(&id, &repo);
     std::fs::write(repo.join("kept"), "staged\n").unwrap();
     git(&repo, &["add", "kept"]);
     std::fs::write(repo.join("main.rs"), "two\n").unwrap();
@@ -248,6 +251,7 @@ fn a_hook_that_refuses_chosen_files_leaves_the_index_as_it_was() {
 fn a_hook_that_formats_a_chosen_file_leaves_nothing_behind() {
     let (host, repo, id) = with_files();
     host.install("Orbit/.git/hooks/pre-commit", "#!/bin/sh\necho formatted > main.rs\necho formatted > new\ngit add main.rs new\n");
+    host.allow_as_the_window(&id, &repo);
     std::fs::write(repo.join("main.rs"), "rough\n").unwrap();
     std::fs::write(repo.join("new"), "rough\n").unwrap();
     std::fs::write(repo.join("kept"), "staged\n").unwrap();
@@ -918,6 +922,7 @@ echo private-diagnostic >&2
 touch "$HOME/denied"
 exit 1
 "#);
+    t.host.allow_as_the_window(&t.id, &t.folder);
     let here = Host::new();
     here.bridge_to(&t.host);
     let preview = here.ok(&["--on", "studio", "projects", "push", &t.id]);
@@ -1006,10 +1011,10 @@ fn a_newer_unfetched_base_does_not_block_the_first_push() {
 }
 
 /// A repository whose own settings run programs: the panel's answer lists
-/// them, each step names them, and only a person allows them, after which
-/// Git runs them as it does.
+/// them, each step names them, and only the window allows them, after
+/// which Git runs them as it does.
 #[test]
-fn a_repositorys_own_programs_are_listed_and_only_a_person_allows_them() {
+fn a_repositorys_own_programs_are_listed_and_only_the_window_allows_them() {
     let (host, repo, id) = with_files();
     let mark = host.0.join("filtered");
     git(&repo, &["config", "filter.x.clean", &format!("touch '{}'; cat", mark.display())]);
@@ -1023,7 +1028,8 @@ fn a_repositorys_own_programs_are_listed_and_only_a_person_allows_them() {
     let listed = host.ok(&["projects", "programs", &id]);
     let hash = field(&listed, "hash").to_owned();
     assert!(!mark.exists());
-    // A program in a Terminal cannot allow them.
+    // A program in a Terminal cannot allow them, nor a person's command
+    // line: only the window.
     let out = host.0.join("inside");
     let line = format!(
         "HOME='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' '{bin}' projects allow-programs '{id}' '{hash}' > '{out}' 2>&1; echo \"exit $?\" >> '{out}'",
@@ -1032,10 +1038,11 @@ fn a_repositorys_own_programs_are_listed_and_only_a_person_allows_them() {
     host.ok(&["open", "--", "/bin/sh", "-c", &line]);
     until(|| std::fs::read_to_string(&out).is_ok_and(|t| t.contains("exit")));
     let said = std::fs::read_to_string(&out).unwrap();
-    assert!(said.contains("cannot allow") && !said.contains("exit 0"), "{said}");
-    assert!(host.ok(&["projects", "ship", &id]).contains(r#""programs":"#));
-    // A person can, and Git runs them as it does from then on.
-    host.ok(&["projects", "allow-programs", &id, &hash]);
+    assert!(said.contains("Only the Moonship window allows") && !said.contains("exit 0"), "{said}");
+    assert!(host.fails(&["projects", "allow-programs", &id, &hash]).contains("Only the Moonship window allows"));
+    assert!(host.ok(&["projects", "ship", &id]).contains(r#""allowed":false"#));
+    // Allowed in the window, Git runs them as it does from then on.
+    host.allow_as_the_window(&id, &repo);
     let status = host.ok(&["projects", "ship", &id]);
     assert!(status.contains(r#""allowed":true"#), "{status}");
     assert!(mark.exists());
@@ -1045,9 +1052,11 @@ fn a_repositorys_own_programs_are_listed_and_only_a_person_allows_them() {
     host.ok(&["open", "--", "/bin/sh", "-c", &line]);
     until(|| std::fs::read_to_string(&out).is_ok_and(|t| t.contains("exit")));
     let said = std::fs::read_to_string(&out).unwrap();
-    assert!(said.contains("cannot change") && !said.contains("exit 0"), "{said}");
+    assert!(said.contains("Only the Moonship window") && !said.contains("exit 0"), "{said}");
+    assert!(host.fails(&["projects", "forget-programs", &id]).contains("Only the Moonship window"));
     assert!(host.ok(&["projects", "ship", &id]).contains(r#""allowed":true"#));
-    host.ok(&["projects", "forget-programs", &id]);
+    // Stopped in the window, nothing of them runs.
+    std::fs::remove_file(host.0.join("state/restore.actions")).unwrap();
     std::fs::remove_file(&mark).unwrap();
     std::fs::write(repo.join("kept"), "three\n").unwrap();
     let status = host.ok(&["projects", "ship", &id]);

@@ -558,10 +558,15 @@ enum Outcome {
 
 fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome {
     use std::os::unix::process::CommandExt;
-    let mut command = super::tools::git_command(parent);
+    let mut command = match super::tools::git_command(parent) {
+        Ok(command) => command,
+        Err(reason) => return Outcome::Failed(reason.into()),
+    };
     command
         .args(["clone", "--progress", "--", url])
         .arg(folder)
+        // The transports a clone has always had: never another program.
+        .env("GIT_ALLOW_PROTOCOL", "ssh:https:http:git:file")
         .env("GIT_PROGRESS_DELAY", "0")
         .env("LANGUAGE", "C")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")

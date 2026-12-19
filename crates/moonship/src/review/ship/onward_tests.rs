@@ -291,6 +291,7 @@ fn a_switch_that_fails_after_keeping_takes_no_other_entry_of_the_stash() {
         fs::write(&hook, "#!/bin/sh\necho theirs > theirs.txt\ngit stash push --include-untracked --quiet -m theirs\nexit 1\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        allow(root, &programs(root).unwrap().hex()).unwrap();
 
         assert!(switch(branches(root).unwrap(), "other", false, true).is_err());
         let list = repo.git(&["stash", "list"]);
@@ -396,6 +397,7 @@ fn a_switch_that_fails_before_the_branch_moves_brings_back_its_own_entry_only() 
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        allow(root, &programs(root).unwrap().hex()).unwrap();
 
         let switched = switch(branches(root).unwrap(), "fresh", true, true);
         assert!(switched.is_err(), "{switched:?}");

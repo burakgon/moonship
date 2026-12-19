@@ -5,12 +5,33 @@
 //! until a person allowed exactly those settings, kept with the project's
 //! allowed actions. Until then the panel's reads run with each of them
 //! turned off, and no step runs at all.
+//!
+//! Every part of Moonship starts Git through `git` here, which carries
+//! what turns them off: the program's path is this file's alone.
 use super::{Result, discard::stamp, oid, safe};
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
+
+/// The one Git Moonship runs.
+const GIT: &str = "/usr/bin/git";
+
+/// Why no Git runs in a repository whose settings could not be read: each
+/// says what was in the way.
+pub(crate) const LONG: &str = "This repository’s Git settings are longer than Moonship reads (2 MB), so it runs no Git there. Look at them in Terminal.";
+pub(crate) const SLOW: &str = "Git took longer than 8 seconds to list this repository’s settings, so Moonship runs no Git there for now. Refresh to try again.";
+pub(crate) const NAMES: &str = "This repository’s Git folder or one of its settings has a name that is not plain text, so Moonship runs no Git there. Look at it in Terminal.";
+pub(crate) const UNREAD: &str = "Moonship could not read this repository’s Git settings, so it runs no Git there. Look at them in Terminal.";
+/// Where the repository's settings put its work tree in another folder
+/// than the project's: the projects say which two.
+pub(crate) const ELSEWHERE: &str = "This repository’s settings put its files in another folder (core.worktree), so Moonship runs no Git here.";
+/// A proxy program for every remote, which Git cannot be told to leave.
+pub(crate) const PROXY: &str = "This repository’s own setting core.gitProxy runs a program for each remote, and Git cannot be told to leave it out: Moonship reaches no remote here until you allow it in the Moonship window.";
 
 /// Where a repository's settings run programs that were not allowed.
 pub(crate) const UNALLOWED: &str =
@@ -20,16 +41,23 @@ pub(crate) const UNALLOWED: &str =
 /// allow them in.
 pub(crate) const REMOTE_PROGRAMS: &str = "The remote’s folder has Git settings of its own that run programs. Push to it in Terminal.";
 
-/// One setting of the repository's own that names a program.
+/// One setting of the repository's own that names a program, or one of
+/// the hooks in its Git folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Program {
+    /// A setting's name, or a hook's.
     pub key: String,
+    /// As text, to be shown; a hook's is its sha256.
     pub value: String,
+    /// The value exactly as Git has it, which the fingerprint holds.
+    pub bytes: Vec<u8>,
     /// The file it is written in, as Git names it.
     pub file: String,
     /// It is written in a file of the work tree, or names one: what is
     /// pulled changes it.
     pub moves: bool,
+    /// A hook of the Git folder, not a setting.
+    pub hook: bool,
 }
 
 /// The settings of a repository that run programs, and whether a person
@@ -93,7 +121,14 @@ pub(crate) fn runs(key: &str, value: &str) -> bool {
         "filter" => sub && matches!(name, "clean" | "smudge" | "process"),
         "merge" => sub && name == "driver",
         "gpg" => name == "program" || rest == "ssh.defaultkeycommand",
-        "remote" => sub && matches!(name, "uploadpack" | "receivepack" | "vcs"),
+        "remote" => sub && matches!(name, "uploadpack" | "receivepack" | "vcs" | "proxy"),
+        // How a look at the remote goes: through which proxy, to which
+        // address, with which certificate and cookies. Only what tunes a
+        // transfer asks nothing.
+        "http" => !matches!(name, "postbuffer" | "lowspeedlimit" | "lowspeedtime" | "version" | "maxrequests" | "useragent"),
+        // A diff of the repository's choosing: every diff Moonship makes
+        // leaves them out, and they are asked for all the same.
+        "diff" => rest == "external" || sub && matches!(name, "command" | "textconv"),
         "hook" => sub && name == "command",
         "include" => rest == "path",
         "includeif" => sub && name == "path",
@@ -133,31 +168,106 @@ fn resolved(from: &Path, path: &str) -> PathBuf {
     parts.iter().collect()
 }
 
+/// The hooks Git runs, by their names: any other file in the folder never
+/// runs.
+const HOOK_NAMES: &[&str] = &[
+    "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+    "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+    "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate", "fsmonitor-watchman",
+    "p4-changelist", "p4-prepare-changelist", "p4-post-changelist", "p4-pre-submit", "post-index-change",
+];
+
+/// Exactly what `git lfs install` writes as a hook, in any of its versions
+/// and languages, read by what it holds and not by its name: a line that
+/// says git-lfs is missing, which runs nothing, and `git lfs` itself.
+fn lfs_hook(name: &str, body: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(body) else { return false };
+    let lines: Vec<&str> = text.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
+    let [shebang, guard, run] = lines.as_slice() else { return false };
+    let said = guard.strip_prefix("command -v git-lfs >/dev/null 2>&1 || { ").and_then(|rest| rest.strip_suffix("; exit 2; }"));
+    let words = said.and_then(|said| said.strip_prefix(r#"printf >&2 "\n%s\n\n" ""#).or_else(|| said.strip_prefix(r#"echo >&2 ""#))).and_then(|rest| rest.strip_suffix('"'));
+    // Words in double quotes run nothing where they hold no `$`, backquote
+    // or quote, and a backslash only before an `n`.
+    let inert = words.is_some_and(|words| !words.contains(['$', '`', '"']) && words.split('\\').skip(1).all(|after| after.starts_with('n')));
+    *shebang == "#!/bin/sh" && inert && *run == format!("git lfs {name} \"$@\"")
+}
+
+/// The hooks of the repository's Git folder that Git runs, each by its name
+/// and its sha256: only where the hooks folder is the Git folder's own. A
+/// `core.hooksPath` of the repository's is a setting, and the person's
+/// own is theirs.
+fn hooks(top: &Path, common: &Path, folder: &Path) -> Vec<Program> {
+    if folder != common.join("hooks") {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| HOOK_NAMES.contains(name)) else { continue };
+        let path = entry.path();
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+            continue;
+        }
+        let body = std::fs::read(&path).unwrap_or_default();
+        if lfs_hook(name, &body) {
+            continue;
+        }
+        let hex: String = crate::sys::sha256(&body).iter().map(|b| format!("{b:02x}")).collect();
+        let value = format!("sha256 {hex}");
+        let file = path.strip_prefix(top).map_or_else(|_| path.to_string_lossy().into_owned(), |within| within.to_string_lossy().into_owned());
+        out.push(Program { key: name.to_owned(), bytes: value.clone().into_bytes(), value, file, moves: false, hook: true });
+    }
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    out
+}
+
+/// Whether a word of a command is a file of a work tree that the command
+/// runs or reads: a path in it, or the name of a file at its top.
+fn named_file(tops: &[PathBuf], from: &Path, word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('-')
+        && !word.contains("://")
+        && (word.contains('/') || resolved(from, word).is_file())
+        && inside(tops, from, word)
+}
+
 /// The settings of a listing of `git config --null --show-origin
 /// --show-scope --list` of the work tree `top`, that are the repository's
 /// own and run programs. Git names a file relative to `from`: the top, as
 /// it goes there before it reads, or the Git folder of a linked worktree.
-pub(crate) fn listed(raw: &str, tops: &[PathBuf], from: &Path) -> Vec<Program> {
-    let mut fields = raw.split_terminator('\0');
+/// A value is any bytes, as Git takes it; a name of the repository's own
+/// that is not text is refused.
+pub(crate) fn listed(raw: &[u8], tops: &[PathBuf], from: &Path) -> Result<Vec<Program>> {
+    let mut fields = raw.split(|&b| b == 0);
     let mut out = Vec::new();
     while let (Some(scope), Some(origin), Some(entry)) = (fields.next(), fields.next(), fields.next()) {
-        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        let (key, value) = match entry.iter().position(|&b| b == b'\n') {
+            Some(at) => (&entry[..at], &entry[at + 1..]),
+            None => (entry, &b""[..]),
+        };
         // What an included file holds is listed with the scope of the file
         // that includes it, and is the repository's own as that file is.
-        if !matches!(scope, "local" | "worktree") || !runs(key, value) {
+        if !matches!(scope, b"local" | b"worktree") {
             continue;
         }
-        let file = origin.strip_prefix("file:").unwrap_or(origin).to_owned();
+        let Ok(key) = std::str::from_utf8(key) else { return Err(NAMES) };
+        let text = String::from_utf8_lossy(value);
+        if !runs(key, &text) {
+            continue;
+        }
+        let origin = String::from_utf8_lossy(origin);
+        let file = origin.strip_prefix("file:").unwrap_or(&origin).to_owned();
         let written = resolved(from, &file);
         let folder = written.parent().unwrap_or(from).to_path_buf();
-        // The program a command starts, as the shell takes it out of its
-        // quotes.
-        let first = value.split_whitespace().next().unwrap_or_default().trim_matches(['"', '\'']);
         let moves = inside(tops, from, &file)
             || match key {
-                "core.hookspath" => inside(tops, from, value),
-                _ if key == "include.path" || key.starts_with("includeif.") => inside(tops, &folder, value),
-                _ => first.contains('/') && inside(tops, from, first),
+                "core.hookspath" => inside(tops, from, &text),
+                _ if key == "include.path" || key.starts_with("includeif.") => inside(tops, &folder, &text),
+                // Any word of the command, as the shell takes it out of its
+                // quotes: `sh tools/clean.sh` runs a file of the work tree.
+                _ => text.split_whitespace().map(|word| word.trim_matches(['"', '\''])).any(|word| named_file(tops, from, word)),
             };
         // Named from the top of the work tree where it is in it, as a
         // person finds it; else by its whole path.
@@ -166,16 +276,17 @@ pub(crate) fn listed(raw: &str, tops: &[PathBuf], from: &Path) -> Vec<Program> {
             (Ok(within), false) => within.to_string_lossy().into_owned(),
             (Err(_), false) => written.to_string_lossy().into_owned(),
         };
-        out.push(Program { key: key.to_owned(), value: value.to_owned(), file, moves });
+        out.push(Program { key: key.to_owned(), value: text.into_owned(), bytes: value.to_vec(), file, moves, hook: false });
     }
-    out
+    Ok(out)
 }
 
 /// A plain Git for reading settings, which runs nothing of the
 /// repository's, without the settings that turn its programs off: those
-/// are worked out from what this reads.
-fn bare(root: &str) -> Command {
-    let mut git = Command::new("/usr/bin/git");
+/// are worked out from what this reads. It runs only `rev-parse` and
+/// `config --list`, neither of which starts a program.
+fn bare(root: &Path) -> Command {
+    let mut git = Command::new(GIT);
     git.current_dir(root).args(["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false"]);
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
@@ -186,13 +297,22 @@ fn bare(root: &str) -> Command {
     git
 }
 
-fn bare_read(root: &str, args: &[&str]) -> Result<String> {
-    let out = super::super::capture(bare(root).args(args), None, Duration::from_secs(8), super::super::LIMIT, false, super::READ)?;
-    String::from_utf8(out).map_err(|_| super::INVALID)
+/// What the plain Git prints, or why it could not be read.
+fn bare_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    super::super::capture(bare(root).args(args), None, Duration::from_secs(8), super::super::LIMIT, false, UNREAD).map_err(|reason| match reason {
+        reason if reason == super::super::LARGE => LONG,
+        reason if reason == super::super::BUSY => SLOW,
+        _ => UNREAD,
+    })
+}
+
+fn bare_read(root: &Path, args: &[&str]) -> Result<String> {
+    String::from_utf8(bare_bytes(root, args)?).map_err(|_| NAMES)
 }
 
 /// What a repository's settings are read from: its top, its Git folders,
-/// and the listing of every setting with where it comes from.
+/// the listing of every setting with where it comes from, and the hooks of
+/// its Git folder.
 struct Read {
     top: PathBuf,
     /// The work trees whose files can be settings: this one, and the main
@@ -202,28 +322,32 @@ struct Read {
     /// or the Git folder of a repository with no work tree.
     cwd: PathBuf,
     own: Vec<PathBuf>,
-    raw: String,
+    raw: Vec<u8>,
     bare: bool,
+    hooks: Vec<Program>,
+    /// The folder Git runs hooks from.
+    hook_dir: PathBuf,
 }
 
-fn read_settings(root: &str) -> Result<Read> {
+fn read_settings(root: &Path) -> Result<Read> {
     // A remote in a folder has no work tree, and Git asked for one fails:
     // its Git folder, where Git goes first there, stands for its top, and
     // no file can be a work tree's.
-    let (paths, bare) = match bare_read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]) {
+    let (paths, bare) = match bare_read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir", "--git-path", "hooks"]) {
         Ok(paths) => (paths, false),
+        Err(reason) if reason != UNREAD => return Err(reason),
         Err(_) => {
-            let paths = bare_read(root, &["rev-parse", "--path-format=absolute", "--is-bare-repository", "--git-dir", "--git-common-dir"])?;
-            let Some(("true", rest)) = paths.split_once('\n') else { return Err(super::READ) };
+            let paths = bare_read(root, &["rev-parse", "--path-format=absolute", "--is-bare-repository", "--git-dir", "--git-common-dir", "--git-path", "hooks"])?;
+            let Some(("true", rest)) = paths.split_once('\n') else { return Err(UNREAD) };
             (format!("{}\n{rest}", rest.lines().next().unwrap_or_default()), true)
         }
     };
     let mut lines = paths.lines();
-    let (Some(top), Some(git), Some(common), None) = (lines.next(), lines.next(), lines.next(), lines.next()) else { return Err(super::READ) };
-    if ![top, git, common].iter().all(|path| safe(path) && Path::new(path).is_absolute()) {
-        return Err(super::READ);
+    let (Some(top), Some(git), Some(common), Some(hook_dir), None) = (lines.next(), lines.next(), lines.next(), lines.next(), lines.next()) else { return Err(UNREAD) };
+    if ![top, git, common, hook_dir].iter().all(|path| safe(path) && Path::new(path).is_absolute()) {
+        return Err(NAMES);
     }
-    let raw = bare_read(root, &["config", "--null", "--show-origin", "--show-scope", "--list"])?;
+    let raw = bare_bytes(root, &["config", "--null", "--show-origin", "--show-scope", "--list"])?;
     let own = vec![Path::new(common).join("config"), Path::new(git).join("config.worktree"), Path::new(git).join("config")];
     let mut tops = if bare { Vec::new() } else { vec![PathBuf::from(top)] };
     if let Some(main) = Path::new(common).parent().filter(|_| !bare && common.ends_with("/.git"))
@@ -231,19 +355,22 @@ fn read_settings(root: &str) -> Result<Read> {
     {
         tops.push(main.to_path_buf());
     }
-    Ok(Read { top: PathBuf::from(top), tops, cwd: PathBuf::from(top), own, raw, bare })
+    // The hooks of a remote in a folder are told on a push to it.
+    let hooks = if bare { Vec::new() } else { hooks(Path::new(top), Path::new(common), Path::new(hook_dir)) };
+    Ok(Read { top: PathBuf::from(top), tops, cwd: PathBuf::from(top), own, raw, bare, hooks, hook_dir: PathBuf::from(hook_dir) })
 }
 
-/// The fingerprint of a set: each setting, and every file it is written in
-/// other than the repository's own settings files, with all it holds.
+/// The fingerprint of a set: each setting and hook, and every file it is
+/// written in other than the repository's own settings files, with all it
+/// holds.
 fn fingerprint(listed: &[Program], cwd: &Path, own: &[PathBuf]) -> [u8; 32] {
     let mut w = crate::wire::Writer::default();
     w.tag(1).str("programs");
     let mut sorted: Vec<&Program> = listed.iter().collect();
-    sorted.sort_by(|a, b| (&a.key, &a.value, &a.file).cmp(&(&b.key, &b.value, &b.file)));
+    sorted.sort_by(|a, b| (&a.key, &a.bytes, &a.file).cmp(&(&b.key, &b.bytes, &b.file)));
     let mut files = Vec::new();
     for program in sorted {
-        w.str(&program.key).str(&program.value).str(&program.file);
+        w.str(&program.key).bytes(&program.bytes).str(&program.file);
         let path = cwd.join(&program.file);
         let canonical = path.canonicalize().unwrap_or(path);
         if !own.iter().any(|own| own.canonicalize().is_ok_and(|own| own == canonical)) && !files.contains(&canonical) {
@@ -263,22 +390,25 @@ fn project(root: &str) -> String {
     crate::projects::actions::root_of(root)
 }
 
-fn judged(read: &Read) -> Programs {
-    let listed = listed(&read.raw, &read.tops, &read.cwd);
+fn judged(read: &Read) -> Result<Programs> {
+    let mut listed = listed(&read.raw, &read.tops, &read.cwd)?;
+    listed.extend(read.hooks.iter().cloned());
+    let file = read.own.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     if listed.is_empty() {
-        return Programs { file: read.own.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), bare: read.bare, ..Programs::default() };
+        return Ok(Programs { file, bare: read.bare, ..Programs::default() });
     }
     let hash = fingerprint(&listed, &read.cwd, &read.own);
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     let kept = crate::projects::actions::allowed_programs(&project(&read.top.to_string_lossy()));
     let allowed = kept.iter().any(|p| p.hash == hex);
     let before = (!allowed).then(|| kept.first().map(|p| p.set.clone())).flatten();
-    Programs { listed, hash, allowed, before, file: read.own.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), bare: read.bare }
+    Ok(Programs { listed, hash, allowed, before, file, bare: read.bare })
 }
 
-/// The repository's settings that run programs, as they are now.
+/// The repository's settings that run programs, and its hooks, as they
+/// are now.
 pub(crate) fn programs(root: &str) -> Result<Programs> {
-    Ok(judged(&read_settings(root)?))
+    judged(&read_settings(Path::new(root))?)
 }
 
 /// Keeps that the person allowed the settings whose fingerprint they were
@@ -292,7 +422,7 @@ pub(crate) fn allow(root: &str, shown: &str) -> std::result::Result<(), String> 
         return Err("The repository’s settings changed since they were shown. Look at them again.".into());
     }
     let set = now.listed.iter().map(|p| (p.key.clone(), p.value.clone())).collect();
-    let top = bare_read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel"])?;
+    let top = bare_read(Path::new(root), &["rev-parse", "--path-format=absolute", "--show-toplevel"])?;
     crate::projects::actions::allow_programs(&project(top.trim_end()), shown, set)?;
     forget(root);
     Ok(())
@@ -301,7 +431,7 @@ pub(crate) fn allow(root: &str, shown: &str) -> std::result::Result<(), String> 
 /// Forgets every set of the repository's settings a person allowed: none
 /// of its programs runs again until a person allows them anew.
 pub(crate) fn disallow(root: &str) -> std::result::Result<(), String> {
-    let top = bare_read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel"])?;
+    let top = bare_read(Path::new(root), &["rev-parse", "--path-format=absolute", "--show-toplevel"])?;
     crate::projects::actions::forget_programs(&project(top.trim_end()))?;
     forget(root);
     Ok(())
@@ -310,14 +440,15 @@ pub(crate) fn disallow(root: &str) -> std::result::Result<(), String> {
 /// The settings that turn off, for one Git command, each program of the
 /// repository's own settings that was not allowed: a filter does nothing,
 /// a merge driver leaves a conflict, a credential helper or an SSH command
-/// of its own gives way to the plain one. And the fsmonitor, unless its
-/// hook was allowed.
-fn turned_off(programs: &Programs) -> Vec<String> {
-    let mut off = Vec::new();
+/// of its own gives way to the plain one, a look at a remote goes through
+/// no proxy, certificate or cookie file of the repository's choosing, and
+/// its hooks are off. And the fsmonitor, unless its hook was allowed. Each
+/// is a name and its value, given whole.
+fn turned_off(programs: &Programs) -> Vec<(String, String)> {
+    let mut off: Vec<(String, String)> = Vec::new();
     let mut set = |key: String, value: &str| {
-        let pair = format!("{key}={value}");
-        if !off.contains(&pair) {
-            off.push(pair);
+        if !off.iter().any(|(k, v)| *k == key && v == value) {
+            off.push((key, value.to_owned()));
         }
     };
     let fsmonitor = programs.allowed && programs.listed.iter().any(|p| p.key == "core.fsmonitor");
@@ -325,12 +456,17 @@ fn turned_off(programs: &Programs) -> Vec<String> {
         set("core.fsmonitor".into(), "false");
     }
     if programs.allowed {
-        return off.into_iter().flat_map(|pair| ["-c".to_owned(), pair]).collect();
+        return off;
     }
     let middle = |key: &str| key.split_once('.').and_then(|(_, rest)| rest.rsplit_once('.')).map(|(sub, _)| sub.to_owned());
     for program in &programs.listed {
+        if program.hook {
+            set("core.hookspath".into(), "/dev/null");
+            continue;
+        }
         let key = program.key.as_str();
         let section = key.split('.').next().unwrap_or_default();
+        let name = key.rsplit('.').next().unwrap_or_default();
         match section {
             "filter" | "lfs" => {
                 let driver = if section == "lfs" { Some("lfs".to_owned()) } else { middle(key) };
@@ -355,71 +491,174 @@ fn turned_off(programs: &Programs) -> Vec<String> {
             // A remote helper of the repository's choosing: none, so that
             // Git finds no helper to run.
             "remote" if key.ends_with(".vcs") => set(program.key.clone(), ""),
+            "remote" if key.ends_with(".proxy") => set(program.key.clone(), ""),
+            // The same name, for a setting by address wins over one
+            // without: the certificate is checked, no cookie is kept, and
+            // a list or a path is emptied.
+            "http" => set(
+                program.key.clone(),
+                match name {
+                    "sslverify" | "schannelcheckrevoke" => "true",
+                    "savecookies" => "false",
+                    _ => "",
+                },
+            ),
+            "diff" => set(program.key.clone(), ""),
             "hook" => set(program.key.clone(), "true"),
             "gpg" => set(program.key.clone(), "false"),
             _ => {}
         }
     }
-    off.into_iter().flat_map(|pair| ["-c".to_owned(), pair]).collect()
+    off
 }
 
-/// What a folder's answer was worked out from, and the answer.
+/// What a folder's answer was worked out from, and the answer: the
+/// settings to give, or why no Git runs there. A reason is kept for a few
+/// seconds, so that a slow repository is not read again at every command.
 struct Kept {
     stamps: Vec<(PathBuf, Vec<u8>)>,
-    off: Vec<String>,
+    off: Result<Vec<(String, String)>>,
+    at: std::time::Instant,
 }
 
-static KEPT: Mutex<Option<HashMap<String, Kept>>> = Mutex::new(None);
+static KEPT: Mutex<Option<HashMap<PathBuf, Kept>>> = Mutex::new(None);
+
+/// The person's home, for an included file named from it.
+fn home_of(path: &str) -> Option<PathBuf> {
+    let rest = path.strip_prefix("~/")?;
+    std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()).map(|home| home.join(rest))
+}
 
 /// The files whose change can change the answer: the settings files, the
-/// files they include, the branch for an include by branch, and where the
-/// Allow is kept.
+/// files they include, the branch for an include by branch, the hooks and
+/// their folder, and where the Allow is kept.
 fn watched(read: &Read) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = read.own.clone();
     if let Some(git) = read.own.get(2).and_then(|config| config.parent()) {
         files.push(git.join("HEAD"));
     }
-    let mut fields = read.raw.split_terminator('\0');
+    let mut fields = read.raw.split(|&b| b == 0);
     while let (Some(_), Some(origin), Some(entry)) = (fields.next(), fields.next(), fields.next()) {
-        let file = read.cwd.join(origin.strip_prefix("file:").unwrap_or(origin));
-        let key = entry.split_once('\n').map_or(entry, |(key, _)| key);
-        if (key == "include.path" || key.starts_with("includeif.") && key.ends_with(".path"))
-            && let Some(value) = entry.split_once('\n').map(|(_, value)| value)
-        {
-            files.push(file.parent().unwrap_or(&read.cwd).join(value));
+        let origin = OsStr::from_bytes(origin.strip_prefix(b"file:").unwrap_or(origin));
+        let file = read.cwd.join(origin);
+        let (key, value) = match entry.iter().position(|&b| b == b'\n') {
+            Some(at) => (&entry[..at], &entry[at + 1..]),
+            None => (entry, &b""[..]),
+        };
+        if key == b"include.path" || key.starts_with(b"includeif.") && key.ends_with(b".path") {
+            let value = OsStr::from_bytes(value);
+            let named = value.to_str().and_then(home_of).unwrap_or_else(|| file.parent().unwrap_or(&read.cwd).join(value));
+            files.push(named);
         }
         if !files.contains(&file) {
             files.push(file);
         }
     }
+    files.push(read.hook_dir.clone());
+    files.extend(read.hooks.iter().map(|hook| read.cwd.join(&hook.file)));
     files.extend(crate::projects::actions::store_path());
     files
 }
 
+/// Whether Git finds a repository at `folder`: a `.git` there or in a
+/// folder above, or a repository without a work tree.
+fn repository(folder: &Path) -> bool {
+    folder.ancestors().any(|at| at.join(".git").symlink_metadata().is_ok() || at.join("HEAD").is_file() && at.join("objects").is_dir() && at.join("refs").is_dir())
+}
+
 /// The settings each Git command in `folder` is given, so that it runs no
 /// program of the repository's own that was not allowed: worked out again
-/// whenever a settings file, a file one includes or what was allowed
-/// changed.
-pub(crate) fn neutral(folder: &str) -> Vec<String> {
-    let plain = || vec!["-c".to_owned(), "core.fsmonitor=false".to_owned()];
+/// whenever a settings file, a file one includes, a hook or what was
+/// allowed changed. Where they cannot be read, or the repository's work
+/// tree is another folder, the reason: no Git runs there.
+fn neutral(folder: &Path) -> Result<Vec<(String, String)>> {
+    let plain = || vec![("core.fsmonitor".to_owned(), "false".to_owned())];
+    if !repository(folder) {
+        return Ok(plain());
+    }
     if let Ok(mut kept) = KEPT.lock()
         && let Some(known) = kept.get_or_insert_with(HashMap::new).get(folder)
-        && known.stamps.iter().all(|(file, was)| stamp(file) == *was)
+        && match &known.off {
+            Ok(_) => known.stamps.iter().all(|(file, was)| stamp(file) == *was),
+            Err(_) => known.at.elapsed() < Duration::from_secs(5),
+        }
     {
         return known.off.clone();
     }
-    let Ok(read) = read_settings(folder) else { return plain() };
-    let files = watched(&read);
-    let stamps: Vec<(PathBuf, Vec<u8>)> = files.iter().map(|file| (file.clone(), stamp(file))).collect();
-    let off = turned_off(&judged(&read));
+    let (stamps, off) = match read_settings(folder) {
+        Ok(read) => {
+            let stamps = watched(&read).into_iter().map(|file| { let was = stamp(&file); (file, was) }).collect();
+            // The folder is in the work tree Git takes for it, or no Git
+            // runs: `core.worktree` can name any other.
+            let within = |top: &Path| folder.canonicalize().ok().zip(top.canonicalize().ok()).is_some_and(|(folder, top)| folder.starts_with(top));
+            let off = if read.bare || within(&read.top) { judged(&read).map(|programs| turned_off(&programs)) } else { Err(ELSEWHERE) };
+            (stamps, off)
+        }
+        Err(reason) => (Vec::new(), Err(reason)),
+    };
     if let Ok(mut kept) = KEPT.lock() {
         let kept = kept.get_or_insert_with(HashMap::new);
         if kept.len() > 256 {
             kept.clear();
         }
-        kept.insert(folder.to_owned(), Kept { stamps, off: off.clone() });
+        kept.insert(folder.to_path_buf(), Kept { stamps, off: off.clone(), at: std::time::Instant::now() });
     }
     off
+}
+
+/// Git, as every part of Moonship starts it in `folder`: none of the `GIT_`
+/// variables of whoever started Moonship, no prompt, no transport for what
+/// reads (one that reaches a remote names its own), and the settings that
+/// turn off each program of the repository's own that a person did not
+/// allow, given through the environment so that a name with "=" in it is
+/// given whole. Where the settings cannot be read, no Git: the reason.
+pub(crate) fn git(folder: &Path) -> Result<Command> {
+    let off = neutral(folder)?;
+    let mut git = Command::new(GIT);
+    git.current_dir(folder);
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            git.env_remove(key);
+        }
+    }
+    git.env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_CONFIG_COUNT", off.len().to_string());
+    for (at, (key, value)) in off.iter().enumerate() {
+        git.env(format!("GIT_CONFIG_KEY_{at}"), key).env(format!("GIT_CONFIG_VALUE_{at}"), value);
+    }
+    Ok(git)
+}
+
+/// The card's heading and a refusal's first words: what of the
+/// repository's own runs programs.
+pub(crate) fn heading(settings: bool, hooks: bool) -> &'static str {
+    match (settings, hooks) {
+        (true, true) => "This repository’s own Git settings and hooks run programs",
+        (false, true) => "This repository’s own Git hooks run programs",
+        _ => "This repository’s own Git settings run programs",
+    }
+}
+
+/// The top of the work tree Git takes for `folder`, as it says.
+pub(crate) fn top_of(folder: &str) -> Option<String> {
+    let top = bare_read(Path::new(folder), &["rev-parse", "--path-format=absolute", "--show-toplevel"]).ok()?;
+    Some(top.trim_end_matches('\n').to_owned()).filter(|top| !top.is_empty())
+}
+
+/// Whether `reason` is why no Git runs in a repository at all: its
+/// settings could not be read, or its work tree is another folder.
+pub(crate) fn unread(reason: &str) -> bool {
+    [LONG, SLOW, NAMES, UNREAD, ELSEWHERE].contains(&reason)
+}
+
+/// Whether the repository's own `core.gitProxy` runs, not allowed: Git
+/// takes the first it reads, so that no setting given to a command turns
+/// it off, and nothing that reaches a remote runs.
+pub(crate) fn proxied(root: &str) -> bool {
+    programs(root).is_ok_and(|p| !p.allowed && p.listed.iter().any(|program| program.key == "core.gitproxy"))
 }
 
 /// Works the answer out again at the next command.
@@ -427,7 +666,7 @@ fn forget(folder: &str) {
     if let Ok(mut kept) = KEPT.lock()
         && let Some(kept) = kept.as_mut()
     {
-        kept.retain(|known, _| known != folder);
+        kept.retain(|known, _| known != Path::new(folder));
     }
 }
 
@@ -457,17 +696,25 @@ mod tests {
             ("lfs.https://example.invalid/.standalonetransferagent", "agent"),
             ("lfs.extension.foo.clean", "foo clean %f"),
             ("filter.lfs.clean", "git-lfs clean --skip -- %f"),
+            ("http.proxy", "http://proxy.invalid:3128"),
+            ("http.https://example.invalid/.sslverify", "false"),
+            ("http.cookiefile", "~/.zshrc"),
+            ("remote.origin.proxy", "http://proxy.invalid:3128"),
+            ("diff.external", "difft"),
+            ("diff.x.textconv", "cat"),
+            ("diff.x.command", "my-diff"),
         ] {
             assert!(runs(key, value), "{key}");
         }
         for (key, value) in [
             ("http.postbuffer", "524288000"),
-            ("http.proxy", "http://proxy.invalid:3128"),
+            ("http.https://example.invalid/.lowspeedtime", "60"),
+            ("http.version", "HTTP/1.1"),
             ("core.hookspath", "/dev/null"),
             ("credential.usehttppath", "true"),
             ("core.fsmonitor", "true"),
             ("core.editor", "vim"),
-            ("diff.x.textconv", "cat"),
+            ("diff.x.binary", "true"),
             ("filter.x.required", "true"),
             ("filter.lfs.clean", "git-lfs clean -- %f"),
             ("filter.lfs.smudge", "git-lfs smudge -- %f"),
@@ -483,7 +730,7 @@ mod tests {
     fn a_setting_written_in_or_naming_a_file_of_the_work_tree_moves_with_what_is_pulled() {
         let top = Path::new("/w/orbit");
         let raw = "local\0file:.git/config\0core.hookspath\n.husky\0local\0file:.git/config\0include.path\n../shared.gitconfig\0local\0file:.git/../shared.gitconfig\0filter.x.clean\ncat\0local\0file:.git/config\0credential.helper\nstore\0global\0file:/h/.gitconfig\0core.sshcommand\nssh\0local\0file:.git/config\0filter.nb.clean\n\"/usr/local/bin/python3\" -m nbstripout\0local\0file:.git/config\0filter.tool.smudge\n\"tools/smudge\" %f\0";
-        let listed = listed(raw, &[top.to_path_buf()], top);
+        let listed = listed(raw.as_bytes(), &[top.to_path_buf()], top).unwrap();
         let moves: Vec<(&str, bool)> = listed.iter().map(|p| (p.key.as_str(), p.moves)).collect();
         assert_eq!(
             moves,

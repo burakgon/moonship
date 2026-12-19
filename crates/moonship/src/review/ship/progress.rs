@@ -142,6 +142,8 @@ impl Progress {
         let some = |args: &[&str]| read(root, args).map_or(true, |found| !found.is_empty());
         let waits = !self.changes.files.is_empty() || match self.reason {
             READ | IN_PROGRESS | CONFLICT | INVALID => true,
+            // No Git runs here at all: said whatever is there.
+            reason if super::programs::unread(reason) => true,
             DETACHED => some(&["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--remotes", "--tags"]),
             // Without a remote nobody asked to push the project's own branch.
             _ if self.blocked || self.base == self.branch => {

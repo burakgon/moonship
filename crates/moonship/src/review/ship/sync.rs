@@ -139,7 +139,7 @@ fn touching(root: &str, head: &str, tip: &str) -> Result<Vec<String>> {
     if changed.files.is_empty() {
         return Ok(Vec::new());
     }
-    let theirs = read(root, &["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", &format!("{head}...{tip}"), "--"])?;
+    let theirs = read(root, &["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", &format!("{head}...{tip}"), "--"])?;
     let theirs: Vec<&str> = theirs.split_terminator('\0').collect();
     let mut both: Vec<String> = changed.files.iter().map(|change| change.file.path.clone()).filter(|path| theirs.contains(&path.as_str())).collect();
     both.truncate(200);
@@ -161,7 +161,7 @@ pub(crate) fn bring(preview: Bring, rebase: bool) -> Result<String> {
     if !rebase && !preview.touching.is_empty() {
         return Err(TOUCHING);
     }
-    let mut git = command(&root);
+    let mut git = command(&root)?;
     git.env("GIT_EDITOR", "true").env("GIT_SEQUENCE_EDITOR", "true").args(["-c", "user.useConfigOnly=true"]);
     let remote = preview.from.contains('/') && preview.from != preview.base;
     let message = format!("Merge {}branch '{}' into {}", if remote { "remote-tracking " } else { "" }, preview.from, preview.branch);
@@ -205,8 +205,12 @@ pub(crate) fn bring(preview: Bring, rebase: bool) -> Result<String> {
 /// passphrase or a host's fingerprint is given up at once. It has `seconds`
 /// to answer, from 30 to 180.
 pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
-    let raw = read(root, &["config", "--null", "--show-scope", "--list"])?;
-    let config = Config::parse(&raw)?;
+    // A proxy program of the repository's own for every remote is never
+    // left out by Git: nothing reaches the remote until it is allowed.
+    if super::programs::proxied(root) {
+        return Err(super::programs::PROXY);
+    }
+    let (_, config) = super::listing(root)?;
     let branch = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
     let branch = branch.trim();
     let remote = config.get(&format!("branch.{branch}.remote")).filter(|_| !branch.is_empty()).unwrap_or("origin").to_owned();
@@ -222,7 +226,7 @@ pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
     let url = read(root, &["remote", "get-url", "--", &remote]).map_err(|_| UNREACHABLE)?;
     let url = url.strip_suffix('\n').ok_or(UNREACHABLE)?;
     let local = publish::destination(url).map_err(|_| UNREACHABLE)?.is_some();
-    let mut git = command(root);
+    let mut git = command(root)?;
     if !local {
         crate::agents::publishing_env(&mut git, false);
     }

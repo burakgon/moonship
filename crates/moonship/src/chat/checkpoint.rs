@@ -258,7 +258,11 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
-        run(&self.top, args, env, input, LONG)
+        // A diff of Git's own, never one of the repository's choosing.
+        match args.split_first() {
+            Some((first, rest)) if first.starts_with("diff") => run(&self.top, &[&[*first, "--no-ext-diff", "--no-textconv"][..], rest].concat(), env, input, LONG),
+            _ => run(&self.top, args, env, input, LONG),
+        }
     }
 
     fn text(&self, args: &[&str], env: &[(&str, &Path)]) -> Result<String, String> {
@@ -1181,7 +1185,7 @@ impl Repo {
             std::fs::rename(blobs.0.join(n.to_string()), &at).map_err(|e| format!("The rules of then could not be read ({e})."))?;
         }
         let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
-        let mut command = command(&mirror.0);
+        let mut command = command(&mirror.0)?;
         command.args(["check-ignore", "--no-index", "-z", "--stdin"]).env("GIT_DIR", &self.git_dir).env("GIT_WORK_TREE", &mirror.0);
         let out = through_files(&mut command, Some(&input), LONG, OUT_MOST, true, "Git could not read the rules of then.")?;
         ignored.extend(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()));
@@ -1988,9 +1992,12 @@ impl Drop for Aside {
     }
 }
 
-fn command(folder: &Path) -> Command {
-    let mut command = Command::new(git_program());
-    command.current_dir(folder).args([
+/// Git as every part of Moonship starts it, which runs no program of the
+/// repository's own that a person did not allow: where its settings cannot
+/// be read, none is kept.
+fn command(folder: &Path) -> Result<Command, String> {
+    let mut command = crate::review::ship::programs::git(folder)?;
+    command.args([
         "--no-pager",
         "-c",
         "core.fsmonitor=false",
@@ -2021,24 +2028,15 @@ fn command(folder: &Path) -> Command {
         "-c",
         if cfg!(target_os = "macos") { "core.fsyncMethod=batch" } else { "core.fsyncMethod=fsync" },
     ]);
-    for (name, _) in std::env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_OPTIONAL_LOCKS", "0");
+    command.env("GIT_OPTIONAL_LOCKS", "0");
     // Tests read no configuration of the computer they run on.
     #[cfg(test)]
     tests::own_git(&mut command);
-    command
-}
-
-fn git_program() -> &'static str {
-    if Path::new("/usr/bin/git").exists() { "/usr/bin/git" } else { "git" }
+    Ok(command)
 }
 
 fn run(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>, timeout: Duration) -> Result<Vec<u8>, String> {
-    let mut command = command(folder);
+    let mut command = command(folder)?;
     command.args(args);
     for (name, value) in env {
         command.env(name, value);
@@ -2048,7 +2046,7 @@ fn run(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>
 
 /// As `run`, with what it may tell up to `cap`.
 fn run_capped(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>, timeout: Duration, cap: usize) -> Result<Vec<u8>, String> {
-    let mut command = command(folder);
+    let mut command = command(folder)?;
     command.args(args);
     for (name, value) in env {
         command.env(name, value);
@@ -2058,14 +2056,14 @@ fn run_capped(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option
 
 /// As `run`, where an exit of 1 says "none" (check-ignore).
 fn run_none_is_one(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    let mut command = command(folder);
+    let mut command = command(folder)?;
     command.args(args);
     through_files(&mut command, input, LONG, OUT_MOST, true, "Git could not read its rules.")
 }
 
 /// Runs Git to write a commit of Moonship's, whoever the person is to Git.
 fn run_as_moonship(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    let mut command = command(folder);
+    let mut command = command(folder)?;
     command.args(args);
     for (name, value) in [("GIT_AUTHOR_NAME", "Moonship"), ("GIT_AUTHOR_EMAIL", "checkpoints@moonship.invalid"), ("GIT_COMMITTER_NAME", "Moonship"), ("GIT_COMMITTER_EMAIL", "checkpoints@moonship.invalid")] {
         command.env(name, value);

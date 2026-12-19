@@ -715,7 +715,7 @@ impl ProjectsPage {
         // allowed it: each setting whole, and the way to stop.
         if let Some(allowed) = section.programs.get(root).filter(|allowed| !allowed.is_empty()) {
             form.caption("Git programs");
-            form.words("Allowed for this repository: Moonship runs what its own Git settings name as Git does.", Ink::Secondary, Style::Message, 3);
+            form.words("Allowed for this repository: Moonship runs what its own Git settings and hooks name, as Git does.", Ink::Secondary, Style::Message, 3);
             for (key, value) in allowed {
                 let shown = format!("{} = {}", crate::review::ship::shown(key), crate::review::ship::shown(value));
                 form.words(&shown, Ink::Label, Style::Code, 64);

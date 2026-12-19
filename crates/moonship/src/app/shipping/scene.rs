@@ -431,7 +431,10 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     let warn = d.theme.status_label("blocked");
     let mut y = area.y + d.px(4.);
     let room = f64::from(area.width) / d.p.scale - 2. * 12.;
-    let title = "This repository’s own Git settings run programs.";
+    let settings = programs.list.iter().any(|program| !program.hook);
+    let hooks = programs.list.iter().any(|program| program.hook);
+    let title = format!("{}.", crate::review::ship::programs::heading(settings, hooks));
+    let title = title.as_str();
     let top = y;
     for range in wrap(title, room.max(40.), |part| wide(Style::Heading, part)) {
         let row = Rect { x: area.x + d.px(12.), y, width: area.width - d.px(24.), height: d.px(20.) };
@@ -468,8 +471,15 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     let text = |value: &str| crate::review::ship::shown(value);
     for (at, program) in programs.list.iter().enumerate() {
         let gap = if at == 0 { 4. } else { 12. };
-        folded(&mut lines, &text(&program.key), (Style::Code, c.label), 0., room, gap, Some(format!("{} = {}", text(&program.key), text(&program.value))));
-        folded(&mut lines, &text(&program.value), (Style::Code, c.secondary), 14., room, 2., None);
+        // A hook by its name, and the start of its sha256, which tells one
+        // body from another.
+        let (key, value) = if program.hook {
+            (format!("hook {}", text(&program.key)), program.value.get(..19).map_or_else(|| text(&program.value), |start| format!("{start}…")))
+        } else {
+            (text(&program.key), text(&program.value))
+        };
+        folded(&mut lines, &key, (Style::Code, c.label), 0., room, gap, Some(format!("{key} = {}", text(&program.value))));
+        folded(&mut lines, &value, (Style::Code, c.secondary), 14., room, 2., None);
         match program.was.as_deref() {
             Some("") => {
                 let new = "New since you allowed them.";
@@ -489,7 +499,7 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
             folded(&mut lines, &file, (Style::Note, c.tertiary), 14., room, 4., Some(file.clone()));
         }
         if program.moves {
-            let moves = "These change with what you pull.";
+            let moves = "These change with the project’s files.";
             folded(&mut lines, moves, (Style::Note, warn), 14., room, if file.is_empty() { 4. } else { 0. }, Some(moves.into()));
         }
     }

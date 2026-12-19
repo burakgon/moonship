@@ -154,6 +154,12 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         p.branch.clone_from(&paused.branch);
     }
     let (step, why) = if git { step(&p, &paused, next, reason) } else { ("none", PLAIN.to_owned()) };
+    // Where the work tree is another folder, both folders are named.
+    let elsewhere = (reason == ship::programs::ELSEWHERE).then(|| super::onward::elsewhere(folder));
+    let (reason, why) = match &elsewhere {
+        Some(words) => (words.as_str(), if why == ship::programs::ELSEWHERE { words.clone() } else { why }),
+        None => (reason, why),
+    };
     let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
     let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
     let own = if p.base == p.branch { None } else { review::own(folder, &p.head, &p.base).unwrap_or_default() };

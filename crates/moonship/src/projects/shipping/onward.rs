@@ -58,9 +58,11 @@ pub(super) fn programs_json(folder: &str) -> Result<String, String> {
                 None if p.before.is_some() => r#""""#.to_owned(),
                 None => "null".to_owned(),
             };
+            // Since 0.29's last round, at the end: a hook of the Git
+            // folder, by its name and its sha256, rather than a setting.
             format!(
-                r#"{{"key":{},"value":{},"file":{},"moves":{},"was":{was}}}"#,
-                quoted(&program.key), quoted(&program.value), quoted(&program.file), program.moves,
+                r#"{{"key":{},"value":{},"file":{},"moves":{},"was":{was}{}}}"#,
+                quoted(&program.key), quoted(&program.value), quoted(&program.file), program.moves, if program.hook { r#","hook":true"# } else { "" },
             )
         })
         .collect();
@@ -74,20 +76,33 @@ pub(super) fn programs_json(folder: &str) -> Result<String, String> {
 /// The words of a refusal where the repository's settings run programs
 /// that were not allowed: which settings, and where to allow them.
 pub(super) fn unallowed(folder: &str) -> String {
-    let keys: Vec<String> = ship::programs(folder).map(|p| p.listed.iter().map(|program| program.key.clone()).collect()).unwrap_or_default();
+    let listed = ship::programs(folder).map(|p| p.listed).unwrap_or_default();
     let mut unique: Vec<String> = Vec::new();
-    for key in keys {
-        if !unique.contains(&key) {
-            unique.push(key);
+    for program in &listed {
+        let name = if program.hook { format!("the hook {}", program.key) } else { program.key.clone() };
+        if !unique.contains(&name) {
+            unique.push(name);
         }
     }
     if unique.is_empty() {
         return ship::UNALLOWED.into();
     }
     format!(
-        "This repository’s own Git settings run programs: {}. Moonship runs none of them until you allow it in the Moonship window on a computer: Allow for This Repository, in the Changes panel.",
+        "{}: {}. Moonship runs none of them until you allow it in the Moonship window on a computer: Allow for This Repository, in the Changes panel.",
+        ship::programs::heading(listed.iter().any(|program| !program.hook), listed.iter().any(|program| program.hook)),
         unique.join(", "),
     )
+}
+
+/// The words where the repository's work tree is another folder than the
+/// project's: both folders.
+pub(super) fn elsewhere(folder: &str) -> String {
+    match ship::programs::top_of(folder) {
+        Some(top) => format!(
+            "This repository’s settings (core.worktree) put its files in {top}, and this project’s folder {folder} is not in it, so Moonship runs no Git here. Look at it in Terminal."
+        ),
+        None => ship::programs::ELSEWHERE.into(),
+    }
 }
 
 fn way(action: &str) -> ship::Way {
@@ -201,15 +216,12 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         // whether they were allowed; and a person's Allow of them, as they
         // were shown.
         ("programs", []) => Ok(programs_json(folder)?),
+        // Who asks was looked at before: the window alone.
         ("allow-programs", [shown]) => {
-            super::super::exchange(core, false, &["setup-access"])
-                .map_err(|_| "A program in a Terminal cannot allow what a repository’s settings run. Allow it in the Moonship window.".to_owned())?;
             ship::allow(folder, shown)?;
             Ok(message("Allowed for this repository: Moonship runs its settings’ programs as Git does.".into()))
         }
         ("forget-programs", []) => {
-            super::super::exchange(core, false, &["setup-access"])
-                .map_err(|_| "A program in a Terminal cannot change what a repository’s settings may run. Change it in the Moonship window.".to_owned())?;
             ship::disallow(folder)?;
             Ok(message("Stopped allowing: Moonship runs none of this repository’s own Git programs until you allow them again.".into()))
         }

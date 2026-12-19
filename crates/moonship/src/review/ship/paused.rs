@@ -348,10 +348,10 @@ fn remember(root: &str, path: &str) -> Result<()> {
     let text = match fs::symlink_metadata(&file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => "-".to_owned(),
         Err(_) => return Err(READ),
-        Ok(meta) if meta.is_file() => object(command(root).args(["hash-object", "-w", "--no-filters", "--", path]), None)?,
+        Ok(meta) if meta.is_file() => object(command(root)?.args(["hash-object", "-w", "--no-filters", "--", path]), None)?,
         Ok(meta) if meta.file_type().is_symlink() => {
             let target = fs::read_link(&file).map_err(|_| READ)?;
-            format!("@{}", object(command(root).args(["hash-object", "-w", "--stdin"]), Some(target.as_os_str().as_encoded_bytes()))?)
+            format!("@{}", object(command(root)?.args(["hash-object", "-w", "--stdin"]), Some(target.as_os_str().as_encoded_bytes()))?)
         }
         // A folder where the file was holds no text: Undo marks the
         // conflict again instead.
@@ -372,7 +372,7 @@ fn remember(root: &str, path: &str) -> Result<()> {
 /// Writes a text Git keeps to a new file, of any size, in a time.
 fn written(root: &str, object: &str, to: &Path) -> Result<()> {
     let out = fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(|_| NOT_WHOLE)?;
-    let mut child = command(root)
+    let mut child = command(root)?
         .args(["cat-file", "blob", object])
         .process_group(0)
         .stdin(Stdio::null())
@@ -444,7 +444,7 @@ fn ready(root: &str, path: &str, text: Option<&str>, runs: bool) -> Result<Back>
     let beside = folder.join(format!(".{name}.moonship-{}", std::process::id()));
     let _ = fs::remove_file(&beside);
     let made = if link {
-        let target = capture(command(root).args(["cat-file", "blob", object]), None, Duration::from_secs(8), 4096, false, NOT_WHOLE)?;
+        let target = capture(command(root)?.args(["cat-file", "blob", object]), None, Duration::from_secs(8), 4096, false, NOT_WHOLE)?;
         use std::os::unix::ffi::OsStrExt;
         std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&target), &beside).map_err(|_| NOT_WHOLE)
     } else {
@@ -494,7 +494,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
             let _ = fs::remove_file(beside);
         }
     };
-    if let Err(reason) = update(command(root).args(["-c", "core.hooksPath=/dev/null", "update-index", "--unresolve", "--", path]), None, 30, ON_FAILED) {
+    if let Err(reason) = update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "update-index", "--unresolve", "--", path]), None, 30, ON_FAILED) {
         drop(&back);
         return Err(reason);
     }
@@ -515,7 +515,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
                         (true, false) => "--ours",
                         _ => "--theirs",
                     };
-                    update(command(root).args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]), None, 30, ON_FAILED)
+                    update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]), None, 30, ON_FAILED)
                 }
             }
         }
@@ -526,9 +526,9 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
         // a text that is not the one it had.
         let name = format!(":(literal){path}");
         let _ = if took == Took::Deleted {
-            update(command(root).args(["-c", "core.hooksPath=/dev/null", "update-index", "--force-remove", "--", path]), None, 30, ON_FAILED)
+            update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "update-index", "--force-remove", "--", path]), None, 30, ON_FAILED)
         } else {
-            update(command(root).args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]), None, 30, ON_FAILED)
+            update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]), None, 30, ON_FAILED)
         };
         return Err(reason);
     }
@@ -836,10 +836,10 @@ pub(crate) fn shown(command: &str) -> String {
 
 /// A command that goes on with an operation: never an editor, and the
 /// person's own hooks and signing as in Terminal.
-fn onward(root: &str) -> Command {
-    let mut git = command(root);
+fn onward(root: &str) -> Result<Command> {
+    let mut git = command(root)?;
     git.env("GIT_EDITOR", "true").env("GIT_SEQUENCE_EDITOR", "true");
-    git
+    Ok(git)
 }
 
 /// Goes on: stages the files whose conflict is resolved and lets Git
@@ -857,12 +857,12 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
     }
     if !preview.resolved.is_empty() {
         let names: Vec<u8> = preview.resolved.iter().flat_map(|path| [":(literal)", path.as_str(), "\0"]).flat_map(str::bytes).collect();
-        let mut git = command(&root);
+        let mut git = command(&root)?;
         git.args(["-c", "core.hooksPath=/dev/null", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]);
         update(&mut git, Some(&names), 30, ON_FAILED)?;
     }
     let verb = preview.operation.word();
-    let mut git = onward(&root);
+    let mut git = onward(&root)?;
     match preview.operation {
         // Git's "# Conflicts:" lines go, as an editor in Terminal would
         // have them go.
@@ -883,7 +883,7 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         // Or at one of its commands, which failed: what it changed stays.
         let command = (still.operation == Some(Operation::Rebase)).then(|| stopped_at(&root)).flatten().filter(|(word, _)| matches!(word.as_str(), "exec" | "x"));
         if skips {
-            update(onward(&root).args([verb, "--skip"]), None, 120, ON_FAILED)?;
+            update(onward(&root)?.args([verb, "--skip"]), None, 120, ON_FAILED)?;
         } else if let Some((_, command)) = command {
             return Ok(format!("The rebase stopped where its command “{}” failed. What it changed is kept: look at it, then Continue.", shown(&command)));
         } else if !further && preview.hooks_said(&said) {
@@ -921,7 +921,7 @@ pub(crate) fn abort(preview: Resume) -> Result<String> {
         return Err(IN_THE_WAY);
     }
     let verb = preview.operation.word();
-    update(onward(&root).args(["-c", "core.hooksPath=/dev/null", verb, "--abort"]), None, 60, BACK_FAILED)?;
+    update(onward(&root)?.args(["-c", "core.hooksPath=/dev/null", verb, "--abort"]), None, 60, BACK_FAILED)?;
     if paused(&root).operation.is_some() {
         return Err(BACK_FAILED);
     }
@@ -984,14 +984,14 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
     // What is in the folder now comes back with Undo, hand edits too.
     remember(&root, path)?;
     let name = format!(":(literal){path}");
-    let mut git = command(&root);
+    let mut git = command(&root)?;
     match how {
         Settle::Undo => return Err(ON_FAILED),
         Settle::Ours | Settle::Theirs => {
             let side = if how == Settle::Ours { "--ours" } else { "--theirs" };
             git.args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]);
             update(&mut git, None, 30, ON_FAILED)?;
-            git = command(&root);
+            git = command(&root)?;
             git.args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]);
         }
         Settle::Keep => {

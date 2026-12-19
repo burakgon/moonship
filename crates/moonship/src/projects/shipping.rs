@@ -40,7 +40,11 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
     let folder = super::saved_folder(&mut core, id)?;
     // A step refused for the repository's own programs says which settings
     // they are, and where they are allowed.
-    run_in(core, action, id, rest, &folder).map_err(|reason| if reason == ship::UNALLOWED { onward::unallowed(&folder) } else { reason })
+    run_in(core, action, id, rest, &folder).map_err(|reason| match reason.as_str() {
+        ship::UNALLOWED => onward::unallowed(&folder),
+        ship::programs::ELSEWHERE => onward::elsewhere(&folder),
+        _ => reason,
+    })
 }
 
 fn run_in(mut core: UnixStream, action: &str, id: &str, rest: &[&str], folder: &str) -> Result<String, String> {

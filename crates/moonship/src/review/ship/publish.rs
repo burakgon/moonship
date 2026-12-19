@@ -289,7 +289,7 @@ pub fn replace(preview: Push) -> Result<String> {
 
 fn send(preview: Push, replace: bool) -> Result<String> {
     let root = &preview.state.root;
-    let mut git = command(root);
+    let mut git = command(root)?;
     if preview.local.is_none() {
         crate::agents::publishing_env(&mut git, false);
     }
@@ -356,7 +356,7 @@ fn send(preview: Push, replace: bool) -> Result<String> {
         });
         if !ok
             || update(
-                command(root).args([
+                command(root)?.args([
                     "branch",
                     &format!("--set-upstream-to={reference}"),
                     "--",

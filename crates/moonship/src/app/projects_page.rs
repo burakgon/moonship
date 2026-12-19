@@ -1294,7 +1294,11 @@ fn read_allowed(body: &str) -> Option<Vec<(String, String)>> {
         return Some(Vec::new());
     }
     let Some(Value { kind: Kind::Array(list), .. }) = root.get("list") else { return None };
-    Some(list.iter().filter_map(|item| Some((item.get("key")?.as_str()?.to_owned(), item.get("value")?.as_str()?.to_owned()))).collect())
+    let named = |item: &Value| {
+        let key = item.get("key")?.as_str()?;
+        Some(if flag(body, item, "hook").unwrap_or(false) { format!("hook {key}") } else { key.to_owned() })
+    };
+    Some(list.iter().filter_map(|item| Some((named(item)?, item.get("value")?.as_str()?.to_owned()))).collect())
 }
 
 /// Stop Allowing of the project shown: its computer forgets every set of

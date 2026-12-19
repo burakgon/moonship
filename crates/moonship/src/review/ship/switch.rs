@@ -138,12 +138,12 @@ fn switched(preview: Branches, to: &str, new: bool, keep: bool, lost: &mut Vec<S
     if keep && preview.changed > 0 {
         kept = format!("Kept on {}{}{label}", preview.current, super::discard::KEPT);
         let before = super::discard::ids(&root);
-        let mut git = command(&root);
+        let mut git = command(&root)?;
         git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &kept]);
         update(&mut git, None, 60, KEEP_FAILED)?;
         entry = Some(super::discard::pushed(&root, &before, &preview.current, &kept).ok_or(KEEP_FAILED)?);
     }
-    let mut git = command(&root);
+    let mut git = command(&root)?;
     git.args(&args);
     if update(&mut git, None, 120, FAILED).is_err() {
         let Some(entry) = entry else { return Err(if preview.changed > 0 { DIFFERS } else { FAILED }) };

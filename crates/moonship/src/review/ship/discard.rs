@@ -120,7 +120,7 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     let message = format!("Discarded from {}", if label.trim().is_empty() { preview.branch.as_str() } else { label.trim() });
     let before = ids(&root);
     let names: Vec<u8> = chosen.iter().flat_map(|path| [":(literal)", path, "\0"]).flat_map(str::bytes).collect();
-    let mut git = command(&root);
+    let mut git = command(&root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
     update(&mut git, Some(&names), 60, KEEP_FAILED)?;
     let kept = pushed(&root, &before, &preview.branch, &message).ok_or(KEEP_FAILED)?;
@@ -168,13 +168,13 @@ fn drop_entry(root: &str, id: &str) -> Vec<String> {
     for _ in 0..3 {
         let before = entries(root);
         let Some(at) = before.iter().position(|(entry, _)| entry == id) else { break };
-        let dropped = capture(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "drop", "--quiet", &format!("stash@{{{at}}}")]), None, Duration::from_secs(20), LIMIT, false, BACK_FAILED);
+        let dropped = command(root).and_then(|mut git| capture(git.args(["-c", "core.hooksPath=/dev/null", "stash", "drop", "--quiet", &format!("stash@{{{at}}}")]), None, Duration::from_secs(20), LIMIT, false, BACK_FAILED));
         let after = ids(root);
         // Each entry that went, other than the one asked for, by its commit
         // and its words: so too where Git said it failed.
         for (went, said) in before.iter().filter(|(entry, _)| entry != id && !after.contains(entry)) {
             // With the words it had, as `git stash list` showed them.
-            let store = || update(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "store", "--quiet", "-m", said, went]), None, 20, BACK_FAILED);
+            let store = || update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "stash", "store", "--quiet", "-m", said, went]), None, 20, BACK_FAILED);
             // Another Git can hold the stash's lock for a moment.
             let stored = store().or_else(|_| {
                 std::thread::sleep(Duration::from_millis(200));
@@ -223,7 +223,7 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<(usize, Vec<String>)> {
         return Err(MOVED);
     }
     let apply = |index: bool| {
-        let mut git = command(root);
+        let mut git = command(root)?;
         git.args(["-c", "core.hooksPath=/dev/null", "stash", "apply", "--quiet"]);
         if index {
             git.arg("--index");
