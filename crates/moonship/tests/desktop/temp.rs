@@ -46,11 +46,13 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     app.ask(RETURN);
     see(&mut app, "\ntemp local.Scratch ");
     until(|| host.ok(&["projects", "list"]).contains(r#""name":"Scratch""#));
-    // Its last tab closed: the row leaves by itself, and nothing of it
+    // Closed by the cross of its row, as its menu's Close Temp Project
+    // does: with its last tab the row leaves by itself, and nothing of it
     // was saved.
-    host.ok(&["close", "2"]);
+    app.click("temp-close");
     until(|| temp_row(&mut app).is_none());
-    assert_eq!(host.ok(&["projects", "list"]), before);
+    until(|| host.ok(&["projects", "list"]) == before);
+    assert!(!host.ok(&["layout"]).contains("tab 2"), "{}", host.ok(&["layout"]));
     // Another, kept: the same Terminal, now a saved row.
     app.click("workspace local.Orbit");
     see(&mut app, "\npane 1 ");
