@@ -210,7 +210,8 @@ impl Snapshot {
         // What a person keeps of each project's actions.
         let actions = super::actions::load();
         // What each project is called and marked with, where it says.
-        let marks = super::settings::marks();
+        // And which are pinned or archived (0.31).
+        let (shelf, marks) = super::settings::shelf_and_marks();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -242,6 +243,15 @@ impl Snapshot {
                 // Since 0.29: the colour and the mark its project chose.
                 let root = checkout.as_ref().map_or(w.folder.as_str(), |(root, _)| root.as_str());
                 let marked = marks.get(root);
+                // Since 0.31: pinned first, archived out of the lists.
+                if let Some((pinned, archived)) = shelf.get(root) {
+                    if *pinned {
+                        flags += r#","pinned":true"#;
+                    }
+                    if *archived {
+                        flags += r#","archived":true"#;
+                    }
+                }
                 if let Some((_, color, mark)) = marked {
                     if !color.is_empty() {
                         flags += &format!(r#","color":{}"#, quoted(color));

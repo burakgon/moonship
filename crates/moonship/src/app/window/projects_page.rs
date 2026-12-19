@@ -225,6 +225,17 @@ impl Viewer {
     /// and asks each computer, now and then, to delete what its projects'
     /// rules let go by themselves.
     fn tend_projects(&mut self, view: View) {
+        // A project pinned or archived: every list is read again (0.31).
+        if self.projects_page.as_mut().is_some_and(|page| page.take_relist()) {
+            if let Some(bar) = &mut self.bar {
+                bar.projects.refresh();
+            }
+            for route in self.fleet.routes() {
+                if let Some(bar) = self.fleet.bar_mut(&route) {
+                    bar.projects.refresh();
+                }
+            }
+        }
         if let Some(page) = &mut self.projects_page {
             let here = self.connection.name().to_owned();
             if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) {
@@ -299,7 +310,7 @@ fn listed(bar: &Bar) -> Vec<Listed> {
             let always = last.and_then(|last| last.always(&ws.root)).map(str::to_owned);
             let goes = last.and_then(|last| last.always_in_folder(&ws.root));
             let workspaces = bar.projects.workspaces.iter().filter(|other| other.root == ws.root).count();
-            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes, workspaces }
+            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes, workspaces, pinned: bar.projects.pinned(&ws.root), archived: bar.projects.archived(&ws.root) }
         })
         .collect()
 }

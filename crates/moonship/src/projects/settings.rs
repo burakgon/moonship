@@ -86,6 +86,10 @@ pub struct Project {
     /// hidden one's value but the one for its eye.
     pub hidden: Vec<String>,
     pub shown: Vec<String>,
+    /// Pinned, it stands first in the lists; archived, it leaves them and
+    /// its folder and workspaces stay (0.31).
+    pub pinned: bool,
+    pub archived: bool,
 }
 
 /// What holds for every project of the computer; empty is Moonship's own.
@@ -235,6 +239,8 @@ impl Store {
                 },
                 hidden: names_of(p.get("hidden")),
                 shown: names_of(p.get("shown")),
+                pinned: p.get("pinned").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true"),
+                archived: p.get("archived").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true"),
             });
         }
         store
@@ -257,8 +263,8 @@ impl Store {
                 let hidden = p.hidden.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 let shown = p.shown.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 format!(
-                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"device":{},"inode":{},"tips":{},"formerly":[{formerly}],"hidden":[{hidden}],"shown":[{shown}]}}"#,
-                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.device, p.inode, quoted(&p.tips)
+                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"device":{},"inode":{},"tips":{},"formerly":[{formerly}],"hidden":[{hidden}],"shown":[{shown}],"pinned":{},"archived":{}}}"#,
+                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.device, p.inode, quoted(&p.tips), p.pinned, p.archived
                 )
             })
             .collect();
@@ -617,6 +623,9 @@ pub fn change(store: &mut Store, root: &str, key: &str, value: &[&str]) -> Resul
                 _ => return Err("Say on, off or follow.".into()),
             }
         }
+        // Pinned first in the lists, or archived out of them (0.31).
+        "pinned" => project.pinned = switch(one()?)?.unwrap_or(false),
+        "archived" => project.archived = switch(one()?)?.unwrap_or(false),
         "rename-variable" => {
             let [old, new] = value else { return Err(USAGE.into()) };
             crate::profiles::variable_name(new)?;
@@ -636,7 +645,7 @@ pub fn change(store: &mut Store, root: &str, key: &str, value: &[&str]) -> Resul
     Ok(())
 }
 
-pub const USAGE: &str = "Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE]. A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, hide NAME on|off|follow, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.";
+pub const USAGE: &str = "Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE]. A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, hide NAME on|off|follow, pinned on|off, archived on|off, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.";
 
 /// The answer for the project at `root`: what it says, what all projects
 /// say, and Moonship's own, so that a window can tell where each comes
@@ -652,8 +661,8 @@ pub fn json(store: &Store, root: &str) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{},"hides":true,"naming":true}}"#,
-        quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store)
+        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{},"hides":true,"naming":true,"pinned":{},"archived":{}}}"#,
+        quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store), p.pinned, p.archived
     )
 }
 
@@ -768,15 +777,22 @@ pub fn identity_of(store: &Store, root: &str) -> Identity {
     store.projects.get(root).map(|p| Identity { first: p.first.clone(), remote: p.remote.clone(), device: p.device, inode: p.inode, tips: p.tips.clone() }).unwrap_or_default()
 }
 
-/// What the list tells of each project that has a name, a colour or a
-/// mark of its own: by its folder.
-pub fn marks() -> BTreeMap<String, (String, String, String)> {
-    load()
+/// Each project's own name, colour and mark, by its root.
+pub type Marks = BTreeMap<String, (String, String, String)>;
+
+/// The projects pinned and archived, by their roots (0.31), and each
+/// project that has a name, a colour or a mark of its own: from one
+/// reading of the file.
+pub fn shelf_and_marks() -> (BTreeMap<String, (bool, bool)>, Marks) {
+    let store = load();
+    let shelf = store.projects.iter().filter(|(_, p)| p.pinned || p.archived).map(|(root, p)| (root.clone(), (p.pinned, p.archived))).collect();
+    let marks = store
         .projects
         .into_iter()
         .filter(|(_, p)| !p.name.is_empty() || !p.color.is_empty() || !p.mark.is_empty())
         .map(|(root, p)| (root, (p.name, p.color, p.mark)))
-        .collect()
+        .collect();
+    (shelf, marks)
 }
 
 /// The folder a project's new workspaces go into, on this computer, where
@@ -805,6 +821,27 @@ pub fn command(args: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pinned_or_archived_project_is_kept_so_and_a_file_of_before_reads_as_neither() {
+        use super::*;
+        let mut store = Store::default();
+        change(&mut store, "/work/orbit", "variable", &["TOKEN=1"]).unwrap();
+        // A file of 0.30 says neither: it reads as neither, and nothing of
+        // it is lost when it is written again.
+        let before = Store::parse(&store.text().replace(r#","pinned":false,"archived":false"#, ""));
+        assert_eq!(before, store);
+        change(&mut store, "/work/orbit", "pinned", &["on"]).unwrap();
+        change(&mut store, "/work/atlas", "archived", &["on"]).unwrap();
+        let read = Store::parse(&store.text());
+        assert_eq!(read, store);
+        assert!(read.projects["/work/orbit"].pinned && !read.projects["/work/orbit"].archived && read.projects["/work/atlas"].archived);
+        assert_eq!(read.projects["/work/orbit"].variables, [("TOKEN".to_owned(), "1".to_owned())]);
+        assert!(json(&read, "/work/orbit").ends_with(r#""naming":true,"pinned":true,"archived":false}"#));
+        change(&mut store, "/work/orbit", "pinned", &["off"]).unwrap();
+        assert!(!Store::parse(&store.text()).projects["/work/orbit"].pinned);
+        assert!(change(&mut store, "/work/orbit", "pinned", &["maybe"]).is_err());
+    }
+
     use super::*;
 
     #[test]

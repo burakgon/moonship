@@ -121,6 +121,9 @@ pub struct Listed {
     pub goes: Option<bool>,
     /// How many workspaces it has, its own folder's among them.
     pub workspaces: usize,
+    /// Pinned first in the lists, archived out of them (0.31).
+    pub pinned: bool,
+    pub archived: bool,
 }
 
 /// What holds for all projects of a computer, and Moonship's own.
@@ -187,6 +190,10 @@ pub struct Told {
     pub auto: Option<bool>,
     /// Its computer keeps a Hidden tick of each variable (0.31).
     pub hides: bool,
+    /// Pinned first in the lists, archived out of them: none where its
+    /// computer keeps neither (before 0.31).
+    pub pinned: Option<bool>,
+    pub archived: Option<bool>,
 }
 
 /// What a project is on disk, as its computer reads it.
@@ -477,6 +484,10 @@ pub struct ProjectsPage {
     /// another: how it differs, for a person to choose it anyway.
     differs: Option<(String, String)>,
     removing: bool,
+    /// Archived projects shown in the list, and a change that the lists
+    /// are to be read again for (0.31).
+    show_archived: bool,
+    relist: bool,
     /// Publish to GitHub, asked: private or not.
     publishing: Option<bool>,
     pub adding: Adding,
@@ -524,6 +535,8 @@ impl ProjectsPage {
             note: None,
             differs: None,
             removing: false,
+            show_archived: false,
+            relist: false,
             publishing: None,
             adding: Adding::default(),
             ticks: HashSet::new(),
@@ -752,6 +765,8 @@ impl ProjectsPage {
                         if self.refused.as_ref().is_some_and(|(refused, _)| *refused == key) {
                             self.refused = None;
                         }
+                        // Pinned or archived: every list is read again.
+                        self.relist |= key == "pinned" || key == "archived";
                         self.saved = Some((key, Instant::now()));
                         let waker = waker.clone();
                         let _ = std::thread::Builder::new().name("projects-saved".into()).spawn(move || {
@@ -1464,6 +1479,12 @@ impl ProjectsPage {
 
     /// The branch new work of the project at `root` starts from, as its
     /// menu chose it: empty for its default.
+    /// Whether a project was pinned or archived since this was asked: the
+    /// lists are read again.
+    pub fn take_relist(&mut self) -> bool {
+        std::mem::take(&mut self.relist)
+    }
+
     pub fn set_start(&mut self, at: usize, root: String, branch: String, waker: &Waker) {
         if at != self.tab || self.root() != Some(root.as_str()) {
             return;
@@ -1617,6 +1638,8 @@ fn read_told(body: &str) -> Option<(Told, All)> {
         days,
         auto,
         hides: flag(body, &value, "hides") == Some(true),
+        pinned: flag(body, &value, "pinned"),
+        archived: flag(body, &value, "archived"),
     };
     Some((told, all))
 }

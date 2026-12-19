@@ -130,8 +130,17 @@ impl ProjectsPage {
         self.cleanup_box(form, section, Some(root), name);
         // Its name, colour and mark.
         self.name_parts(form, root, listed, told);
-        // Remove from Moonship.
-        form.caption("Remove");
+        // Archived, it leaves the lists; or removed from Moonship (0.31).
+        form.caption("Archive or remove");
+        if let Some(archived) = told.archived {
+            let y = form.y;
+            let words = if archived { format!("Unarchive {}", visible(name)) } else { format!("Archive {}", visible(name)) };
+            form.button(Spot::Act(Act::Archive), &words, Look::Plain, form.x, y);
+            form.y += form.px(CONTROL + 8.);
+            let line = if archived { "Archived: it is out of the list and the Sidebar. Its folder and workspaces stayed." } else { "It leaves the list and the Sidebar. Its folder and workspaces stay; Show brings it back." };
+            form.words(line, Ink::Secondary, Style::Note, 2);
+            form.y += form.px(6.);
+        }
         if self.removing {
             form.words(&format!("Remove {} from Moonship?", visible(name)), Ink::Label, Style::Quiet, 1);
             form.words("Moonship forgets this project, its rows in the list and its settings here.", Ink::Secondary, Style::Message, 2);
@@ -412,6 +421,15 @@ impl ProjectsPage {
         if about.is_some_and(|about| !about.missing && about.remote.is_empty() && about.gh) && git {
             out.push(("Publish to GitHub…".to_owned(), "publish"));
         }
+        // Where its computer keeps them (0.31).
+        if let Some(told) = section.told.get(root) {
+            if let Some(pinned) = told.pinned {
+                out.push((if pinned { "Unpin" } else { "Pin to the Top of the List" }.to_owned(), "pin"));
+            }
+            if let Some(archived) = told.archived {
+                out.push((if archived { "Unarchive" } else { "Archive" }.to_owned(), "archive"));
+            }
+        }
         out.push(("Clean Up Workspaces…".to_owned(), "clean-up"));
         out.push(("Remove from Moonship…".to_owned(), "remove"));
         out
@@ -425,6 +443,8 @@ impl ProjectsPage {
             "publish" => self.act(Act::Publish, waker),
             "clean-up" => self.act(Act::CleanUp, waker),
             "remove" => self.act(Act::Remove, waker),
+            "pin" => self.act(Act::Pin, waker),
+            "archive" => self.act(Act::Archive, waker),
             _ => Outcome::Stay,
         };
         // Remove's question stands in its section: brought into view.

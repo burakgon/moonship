@@ -72,6 +72,8 @@ pub enum Spot {
     SetupOn,
     /// A variable's Hidden tick, by its row.
     Hide(usize),
+    /// The archived projects in the list, shown or put away (0.31).
+    Archived,
 }
 
 /// What a button does.
@@ -123,6 +125,10 @@ pub enum Act {
     AddVariable,
     /// What the allowed Git settings run, shown or folded.
     WhatRuns,
+    /// Pinned first in the lists, or not; archived out of them, or back
+    /// (0.31).
+    Pin,
+    Archive,
 }
 
 impl Act {
@@ -162,6 +168,8 @@ impl Act {
             Act::ImportEnv => "import-env".into(),
             Act::AddVariable => "add-variable".into(),
             Act::WhatRuns => "what-runs".into(),
+            Act::Pin => "pin".into(),
+            Act::Archive => "archive".into(),
         }
     }
 }
@@ -280,6 +288,8 @@ pub struct Layout {
     foot: Vec<(Part, Rect)>,
     /// For a computer of before 0.29: its sentence, in the body.
     earlier: Option<Rect>,
+    /// How many projects are archived, and the row that shows them.
+    archived: Option<(usize, Rect)>,
     /// Pixels to a point.
     scale: f64,
 }
@@ -289,6 +299,9 @@ impl Layout {
     fn spots(&self) -> Vec<(Spot, Rect)> {
         let mut spots: Vec<(Spot, Rect)> = self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)).collect();
         spots.extend(self.rows.iter().map(|(pick, r)| (Spot::Row(pick.clone()), *r)));
+        if let Some((_, r)) = self.archived {
+            spots.push((Spot::Archived, r));
+        }
         if self.add.width > 0 {
             spots.push((Spot::AddRow, self.add));
         }
@@ -527,6 +540,7 @@ impl ProjectsPage {
             detail_full: 0,
             foot: Vec::new(),
             earlier: None,
+            archived: None,
             scale,
         };
         let Some(section) = self.section() else { return layout };
@@ -540,7 +554,13 @@ impl ProjectsPage {
         let add = Rect { x: list.x + px(10.), y: list.y + list.height - px(10. + 36.), width: list.width - px(20.), height: px(36.) };
         let rows_view = Rect { x: list.x + px(10.), y: list.y + px(10.), width: list.width - px(20.), height: (add.y - px(8.) - list.y - px(10.)).max(0) };
         let mut picks = vec![Pick::All];
-        picks.extend(section.projects.iter().map(|p| Pick::Project(p.root.clone())));
+        // Pinned first; archived ones only while they are shown, last, and
+        // the chosen one always (0.31).
+        let shown = |p: &&super::Listed| !p.archived || self.show_archived || self.chosen == Pick::Project(p.root.clone());
+        let pinned = section.projects.iter().filter(|p| p.pinned && !p.archived);
+        let rest = section.projects.iter().filter(|p| !p.pinned && !p.archived);
+        let archived = section.projects.iter().filter(|p| p.archived).filter(shown);
+        picks.extend(pinned.chain(rest).chain(archived).map(|p| Pick::Project(p.root.clone())));
         // What can go, in its own row after the projects (0.31).
         if !section.projects.is_empty() {
             picks.push(Pick::Cleanup(None));
@@ -549,6 +569,12 @@ impl ProjectsPage {
         for pick in picks {
             layout.rows.push((pick, Rect { x: rows_view.x, y: ry, width: rows_view.width, height: px(ROW) }));
             ry += px(ROW + ROW_GAP);
+        }
+        // "1 archived · Show", where any is.
+        let archived = section.projects.iter().filter(|p| p.archived).count();
+        if archived > 0 {
+            layout.archived = Some((archived, Rect { x: rows_view.x, y: ry, width: rows_view.width, height: px(28.) }));
+            ry += px(28. + ROW_GAP);
         }
         layout.rows_full = ry + px(self.list_top) - rows_view.y;
         layout.list = list;
@@ -1433,6 +1459,7 @@ impl ProjectsPage {
             Spot::Tab(at) => self.go_to_tab(at, waker),
             Spot::Row(pick) => self.choose(pick, waker),
             Spot::AddRow => self.choose(Pick::Add, waker),
+            Spot::Archived => self.show_archived = !self.show_archived,
             Spot::Field(control) => self.focus = Some(Spot::Field(control)),
             Spot::Color(hue) => {
                 if let Some(root) = self.root().map(str::to_owned) {
@@ -1514,6 +1541,16 @@ impl ProjectsPage {
             Act::Remove => {
                 self.removing = true;
                 self.publishing = None;
+            }
+            Act::Pin | Act::Archive => {
+                let told = root.as_ref().and_then(|root| self.section()?.told.get(root));
+                let (key, on) = match act {
+                    Act::Pin => ("pinned", told.and_then(|told| told.pinned)),
+                    _ => ("archived", told.and_then(|told| told.archived)),
+                };
+                if let (Some(root), Some(on)) = (root, on) {
+                    self.change(Some(root), key, vec![if on { "off" } else { "on" }.into()], key.into(), waker);
+                }
             }
             Act::RemoveNow => {
                 if let Some(root) = root {
@@ -1914,6 +1951,10 @@ impl ProjectsPage {
                     p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &visible(&listed.name), Style::Quiet, Align::Start, c.label);
                     let (line, ink) = if listed.missing {
                         ("Its folder is missing".to_owned(), theme.status_label("blocked"))
+                    } else if listed.archived {
+                        (format!("Archived · {}", fit_path(&section.shown(root), Style::Message, text.width - p.px(70.), scale)), c.tertiary)
+                    } else if listed.pinned {
+                        (format!("Pinned · {}", fit_path(&section.shown(root), Style::Message, text.width - p.px(60.), scale)), c.tertiary)
                     } else if listed.workspaces > 1 {
                         (format!("{} workspaces · {}", listed.workspaces, fit_path(&section.shown(root), Style::Message, text.width - p.px(90.), scale)), c.tertiary)
                     } else {
@@ -1945,6 +1986,14 @@ impl ProjectsPage {
                     p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
                 }
             }
+        }
+        // "1 archived · Show", as a quiet line under the projects.
+        if let Some((count, r)) = layout.archived {
+            let lit = lit(&Spot::Archived) || focused(&Spot::Archived);
+            if lit {
+                p.fill(r, scale::HIGHLIGHT, theme.over());
+            }
+            p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, &archived_words(count, self.show_archived), Style::Message, Align::Start, if lit { c.label } else { c.secondary });
         }
         p.marks.push(Mark::Clip(None));
         {
@@ -2174,6 +2223,7 @@ impl ProjectsPage {
                 Pick::Project(root) => {
                     let Some(listed) = section.listed(root) else { continue };
                     let missing = if listed.missing { " missing" } else { "" };
+                    let missing = format!("{missing}{}{}", if listed.pinned { " pinned" } else { "" }, if listed.archived { " archived" } else { "" });
                     let _ = writeln!(out, "projects-row {} {r}{chosen}{missing} | {} | {} | {}", seam_name(root), listed.name, listed.letters, crate::projects::settings::COLORS.get(listed.hue).copied().unwrap_or_default());
                 }
                 Pick::Cleanup(_) => {
@@ -2184,6 +2234,9 @@ impl ProjectsPage {
                     let _ = writeln!(out, "projects-row all {r}{chosen} | All Projects");
                 }
             }
+        }
+        if let Some((count, r)) = layout.archived {
+            let _ = writeln!(out, "button projects-archived {r}{} {}", focused(&Spot::Archived), archived_words(count, self.show_archived));
         }
         let _ = writeln!(out, "button projects-add {}{}", layout.add, focused(&Spot::AddRow));
         for (part, r) in layout.parts.iter().chain(&layout.foot) {
@@ -2414,6 +2467,12 @@ impl Failure {
     }
 }
 
+
+/// What the line of the archived projects says.
+fn archived_words(count: usize, shown: bool) -> String {
+    if shown { format!("{count} archived · Hide") } else { format!("{count} archived · Show") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Section;
@@ -2459,4 +2518,3 @@ mod tests {
         }
     }
 }
-

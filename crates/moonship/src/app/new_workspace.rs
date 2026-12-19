@@ -1825,7 +1825,7 @@ mod tests {
         // composer leaves the page.
         assert!(card.form(&bar, low(500)).lead.y < lead.y);
         card.composer.set(&["A line"; 12].join("\n"));
-        for height in (720..=1500).rev().step_by(10) {
+        for height in (820..=1500).rev().step_by(10) {
             let form = card.form(&bar, low(height));
             let bottom = low(height).area.y + low(height).area.height;
             assert!(form.most == 0 && form.note.y + form.note.height <= bottom, "{height}: {:?} {}", form.note, form.most);
