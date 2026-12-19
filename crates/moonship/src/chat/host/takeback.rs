@@ -96,6 +96,15 @@ impl Host {
         if what == "send" && !self.taking.busy() {
             self.taking.ahead(&mut self.talk);
         }
+        // Another chat says it continues this one (0.29).
+        if what == "continued" {
+            let key = value.str("key").unwrap_or_default();
+            let line = match self.talk.continued(value.str("chat").unwrap_or_default()) {
+                Ok(()) => J::obj().with("re", key).with("ok", true),
+                Err(why) => J::obj().with("re", key).with("error", why),
+            };
+            return Some(Some(line.text()));
+        }
         let undo_note = what == "act" && value.str("action") == Some("undo") && value.str("id").is_some_and(|id| self.talk.is_back_note(id));
         let send = what == "send" && self.taking.busy();
         if !matches!(what, "rewind" | "undo") && !undo_note && !send {

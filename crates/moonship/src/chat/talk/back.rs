@@ -251,6 +251,36 @@ impl Talk {
     pub fn is_back_note(&self, id: &str) -> bool {
         self.rewound().and_then(|r| r.str("note")) == Some(id)
     }
+
+    /// Chat `chat` of this computer says it continues this one: a note says
+    /// so, once, where its journal's head says it does.
+    pub fn continued(&mut self, chat: &str) -> Result<(), String> {
+        if !journal::valid(chat) {
+            return Err("There is no such chat.".into());
+        }
+        let head = head_of(chat).ok_or("That chat is not kept on this computer.")?;
+        let from = head.get("from").filter(|from| from.str("chat") == self.head.str("chat") && from.str("as") == Some("continue"));
+        if from.is_none() {
+            return Err("That chat does not continue this one.".into());
+        }
+        let id = format!("continued-{chat}");
+        if self.ids.contains_key(&id) {
+            return Ok(());
+        }
+        let name = head.str("name").filter(|name| !name.is_empty()).unwrap_or("another agent");
+        let text = format!("Continued with {name} in a chat of its own, with what was said here. What is said there does not come here.");
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+        Ok(())
+    }
+}
+
+/// The first line of chat `chat`'s journal: its head as it was made.
+fn head_of(chat: &str) -> Option<J> {
+    use std::io::{BufRead, Read};
+    let path = journal::path(chat).filter(|p| p.is_file())?;
+    let mut first = String::new();
+    std::io::BufReader::new(std::fs::File::open(path).ok()?.take(256 << 10)).read_line(&mut first).ok()?;
+    J::parse(first.trim_end()).filter(|head| head.str("chat") == Some(chat))
 }
 
 fn count(n: usize, what: &str) -> String {

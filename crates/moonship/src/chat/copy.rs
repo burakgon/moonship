@@ -22,6 +22,8 @@ pub struct Copy {
     /// Words its field begins with, unsent: told in the hello until the
     /// first message goes.
     pub draft: Option<String>,
+    /// What it is called, after the conversation it comes from.
+    title: String,
 }
 
 impl Copy {
@@ -41,6 +43,7 @@ impl Copy {
         if let Some(draft) = &self.draft {
             head.set("draft", draft.as_str());
         }
+        head.set("title", self.title.as_str());
     }
 
     /// What was said, into the new chat, and a note of where it came from.
@@ -53,9 +56,28 @@ impl Copy {
             _ => format!("Forked from a conversation with {name} after this answer. What is said here does not go there."),
         };
         talk.import(self.copied.items);
+        // The chat it continues says so too, where it is open.
+        if self.from.str("as") == Some("continue")
+            && let (Some(from), Some(chat)) = (self.from.str("chat"), talk.head.str("chat"))
+        {
+            tell_continued(from.to_owned(), chat.to_owned());
+        }
         let id = format!("from-{}", talk.new_id());
         talk.import(vec![J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text)]);
     }
+}
+
+/// Tells chat `from`, where it is open on this computer, that chat `chat`
+/// continues it: on a thread of its own, for a chat that answers late.
+fn tell_continued(from: String, chat: String) {
+    if cfg!(test) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("continued".into()).spawn(move || {
+        if let Ok(mut line) = super::connect(&from, 0) {
+            let _ = line.ask(J::obj().with("do", "continued").with("chat", chat));
+        }
+    });
 }
 
 /// The copy of chat `from` up to item `at` a new chat with `agent` begins
@@ -101,7 +123,19 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
         *folder = place;
     }
     let record = J::obj().with("chat", from).with("at", at).with("as", kind).with("agent", theirs.as_str()).with("name", name.as_str());
-    Ok(Some(Copy { copied, from: record, fork, carry, branch, draft: None }))
+    // Its row tells it from the conversation it comes from.
+    let was = copied.head.str("title").map(str::to_owned).or_else(|| {
+        copied.items.iter().filter(|i| i.str("kind") == Some("user")).find_map(|i| crate::conversations::titled(i.str("text")?))
+    });
+    let title = match (kind, was) {
+        ("side", _) => "Side question".to_owned(),
+        ("continue", Some(was)) => format!("Continued: {was}"),
+        ("continue", None) => format!("Continued from {name}"),
+        (_, Some(was)) => format!("Fork of {was}"),
+        (_, None) => format!("Fork of a conversation with {name}"),
+    };
+    let title: String = title.chars().take(120).collect();
+    Ok(Some(Copy { copied, from: record, fork, carry, branch, draft: None, title }))
 }
 
 /// A workspace of its own for a fork of chat `from`: a work tree on a new
