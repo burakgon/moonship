@@ -80,6 +80,7 @@
 - Show in Pickers, on a profile’s page, leaves a profile out of every picker. It stays signed in, and its conversations still resume.
 - A profile can have a colour, a dot before its name in the pickers, on its tabs and in the list.
 - From a shell: moonship profiles set claude@work fallback claude@personal, hidden yes, colour blue; moonship profiles always; moonship chat go-on 2.
+- Only a person changes a profile, its fallback, arguments and variables, in the window or in a shell of their own. A program in a Terminal can read one, never a variable’s value. Where Moonship cannot see who asked, it takes it for a program.
 
 ### Git to the end of the branch
 
