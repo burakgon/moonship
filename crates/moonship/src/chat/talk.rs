@@ -2060,6 +2060,22 @@ mod tests {
         assert!(ids.iter().all(|id| id.starts_with('i') && ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
     }
 
+    /// Words a part of Moonship gives wait for the turn under way, also
+    /// where the agent could be steered: only the person's Send Now puts
+    /// them into it.
+    #[test]
+    fn words_given_by_a_part_wait_for_the_turn_under_way_and_are_never_steered_into_it() {
+        let (mut t, mut d) = (talk("given"), Taker { turns: true, ..Taker::default() });
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1}"#));
+        assert!(t.working() && t.told.arr("can").iter().any(|c| c.as_str() == Some("steer")));
+        let part = Who { inside: true, by: "Pull requests".into() };
+        let answer = t.request(&part, &super::super::giving("give-1", "The checks failed."), &mut d);
+        let id = J::parse(&answer).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_else(|| panic!("{answer}"));
+        let item = t.item(&id).unwrap();
+        assert_eq!((item.str("state"), item.str("by")), (Some("waiting"), Some("Pull requests")), "{}", item.text());
+        assert!(d.sent.is_empty(), "{:?}", d.sent);
+    }
+
     #[test]
     fn a_turn_taken_back_goes_with_all_that_came_in_it_and_runs_no_more() {
         let (mut t, mut d) = (talk("back"), Taker::default());

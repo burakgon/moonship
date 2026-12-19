@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|gemini|… [--model M] [--effort E] [--mode M] [--resume SESSION] [--from CHAT --at ITEM [--as side|own|continue] [--draft TEXT]] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
+       moonship chat list | read ID [--json] | send ID TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL
        moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID";
 
@@ -345,7 +345,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["send", id, text] => send(id, text),
         // Words for the agent of a Terminal's conversation from a part of
         // Moonship, and what became of them (0.29).
-        ["give", terminal, "--by", by, text] => give_from_cli(terminal, by, text),
+        ["give", terminal, "--by", by, text] => give_from_cli(terminal, Some(by), text),
+        ["give", terminal, text] => give_from_cli(terminal, None, text),
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
         // What waits after a stop, or a failed turn, goes on (0.29).
         ["resume", id] => simple(id, J::obj().with("do", "go")),
@@ -1219,9 +1220,12 @@ const GIVING: Duration = Duration::from_secs(3);
 /// chat types them only while that agent has its Terminal in front with
 /// nothing of the person's in its prompt, and keeps them in the
 /// conversation meanwhile; nothing is ever written into a Terminal any
-/// other way. An agent with no chat in Moonship yet (Claude Code, Codex,
-/// Antigravity and Pi have one) is not given them: `Refused`, and nothing
-/// is kept.
+/// other way. They never go into a turn under way, even where the agent
+/// could be steered: they wait their turn in the conversation's queue,
+/// where the person sees them with the part's name and may send them at
+/// once (Send Now is the person's). An agent with no chat in Moonship yet
+/// (Claude Code, Codex, Antigravity and Pi have one) is not given them:
+/// `Refused`, and nothing is kept.
 ///
 /// It waits for the chat, some seconds and never more than a minute: call
 /// it on a thread of its own, never on a window's or the Core's loop.
@@ -1241,7 +1245,7 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
     let agent = title(line.hello.str("agent").unwrap_or_default());
     // Its item is told by the key it is sent with, also before the answer.
     let Ok(key) = journal::new_id() else { return Given::Refused("The words could not be given a key.".into()) };
-    let request = J::obj().with("key", key.as_str()).with("do", "send").with("text", words).with("when", "now");
+    let request = giving(&key, words);
     if line.writer.write_all(format!("{}\n", request.text()).as_bytes()).is_err() {
         return Given::Refused("The chat ended the connection.".into());
     }
@@ -1290,11 +1294,29 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
     Given::Waiting(id, why)
 }
 
-/// `moonship chat give TERMINAL --by NAME TEXT|-`: [`give`] for a program,
-/// told in one line: `sent ID`, `waiting ID WHY` or `refused WHY`. Ends 0
-/// where the words are in the conversation, 1 where they are not.
-fn give_from_cli(terminal: &str, by: &str, text: &str) -> Result<u8, String> {
+/// The request [`give`] sends with `key`: after what goes on, never into
+/// a turn under way.
+fn giving(key: &str, words: &str) -> J {
+    J::obj().with("key", key).with("do", "send").with("text", words).with("when", "after")
+}
+
+/// `moonship chat give TERMINAL [--by NAME] TEXT|-`: [`give`] for a
+/// program, told in one line: `sent ID`, `waiting ID WHY` or `refused WHY`.
+/// Ends 0 where the words are in the conversation, 1 where they are not.
+/// Run in a Terminal, the words are that Terminal's, as `chat send` says
+/// them, and `--by` is refused: a program there does not choose whose they
+/// are. Outside one, `--by` names them as given, and the computer does
+/// where there is none.
+fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, String> {
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
+    // Who asked, as the environment tells it (the who-asked seam is to take
+    // it from the asking process instead).
+    let by = match (in_terminal(), by) {
+        (true, Some(_)) => return Err("A program in a Terminal gives words as its Terminal: --by is not its to choose.".into()),
+        (true, None) => crate::cli::terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
+        (false, Some(by)) => by.to_owned(),
+        (false, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
+    };
     let text = if text == "-" {
         let mut all = String::new();
         std::io::stdin().take(talk::TEXT_MAX as u64 + 1).read_to_string(&mut all).map_err(|e| e.to_string())?;
@@ -1303,7 +1325,7 @@ fn give_from_cli(terminal: &str, by: &str, text: &str) -> Result<u8, String> {
         text.to_owned()
     };
     let one = |words: &str| words.replace(['\n', '\r'], " ");
-    match give(terminal, &text, by) {
+    match give(terminal, &text, &by) {
         Given::Sent(id) => println!("sent {id}"),
         Given::Waiting(id, why) => println!("waiting {id} {}", one(&why)),
         Given::Refused(why) => {
