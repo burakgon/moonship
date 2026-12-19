@@ -261,6 +261,11 @@ pub struct Parked {
     pub unreadable: Option<String>,
 }
 
+/// Whether a draft says nothing: no words but spaces, no quote, no file.
+pub fn says_nothing(draft: &J) -> bool {
+    draft.str("text").is_none_or(|t| t.trim().is_empty()) && draft.arr("quotes").is_empty() && draft.arr("files").is_empty()
+}
+
 /// No more are kept of a project: the oldest goes.
 const PARKED_MOST: usize = 50;
 

@@ -5,7 +5,7 @@
 
 use super::chips::{self, Fill, Parked};
 use super::panel::{self, Panel};
-use super::composer::{Drag, Editing, File, Press, QueueShown, Shown};
+use super::composer::{Drag, Editing, File, Kept, Press, QueueShown, Shown};
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
@@ -1112,12 +1112,14 @@ impl Talk {
 
     /// The draft the chat's program told, by whoever wrote it: it stands in
     /// the field where nothing was written here since the last one, or it
-    /// is the newer; else what is written here goes to the others.
+    /// is the newer; else what is written here goes to the others. Against
+    /// what 0.28 left in the field, the one that loses is put aside.
     pub fn heard_draft(&mut self) {
         if !self.conv.drafts_new || !self.conv.ready {
             return;
         }
         self.conv.drafts_new = false;
+        let since = self.composer.since.take();
         let remote = self.conv.draft.clone().unwrap_or_else(J::obj);
         let mut theirs = J::obj().with("text", remote.str("text").unwrap_or_default());
         for key in ["quotes", "files"] {
@@ -1129,9 +1131,36 @@ impl Talk {
         let ours = self.composer.shared().text();
         if text == ours {
             self.composer.synced = Some(text);
+            if since.is_some() {
+                self.composer.keep_anew();
+            }
             return;
         }
-        if self.composer.takes_theirs(remote.num("at").unwrap_or(0.)) {
+        // The program's copy of what this window kept before 0.28 changed
+        // or sent it is never taken again, and nothing of it is lost.
+        let stale = since.as_deref().is_some_and(|was| !was.is_empty() && remote.str("text") == Some(was));
+        let takes = !stale && self.composer.takes_theirs(remote.num("at").unwrap_or(0.));
+        let loser = match (&since, takes) {
+            (None, _) => None,
+            (Some(_), true) => (!self.composer.empty()).then(|| self.composer.draft()),
+            (Some(_), false) => (!stale && !chips::says_nothing(&theirs)).then(|| theirs.clone()),
+        };
+        if let Some(loser) = loser {
+            match self.put_aside(loser) {
+                Ok(()) if takes => self.composer.warning = Some("A newer draft came from another device; what stood here was put aside.".into()),
+                Ok(()) => self.composer.warning = Some("An older draft from another device was put aside; what stands here is newer.".into()),
+                // Neither is ever dropped: both stand in the field.
+                Err(why) => {
+                    self.composer.add(&theirs);
+                    self.composer.keep();
+                    self.composer.warning = Some(format!("This draft and another device's stand together in the field: neither could be put aside. {why}"));
+                    self.composer.unsaid.get_or_insert_with(Instant::now);
+                    self.say_draft(true);
+                    return;
+                }
+            }
+        }
+        if takes {
             // Files of this computer stay with the field.
             let local: Vec<File> = self.composer.files.iter().filter(|f| !f.there).cloned().collect();
             self.composer.take(&theirs);
@@ -1140,6 +1169,10 @@ impl Talk {
             self.composer.keep();
             self.composer.unsaid = None;
         } else {
+            // What 0.28 left stands: kept as this version keeps a draft.
+            if since.is_some() {
+                self.composer.keep_anew();
+            }
             self.composer.unsaid.get_or_insert_with(Instant::now);
             self.say_draft(true);
         }
@@ -1256,6 +1289,12 @@ impl Talk {
             }
             return self.show_parked();
         }
+        // What stood before the waiting message being changed is in no
+        // list: it would go with the field.
+        if self.composer.editing.is_some() {
+            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            return;
+        }
         let Some((computer, project)) = self.composer.project.clone() else {
             self.composer.warning = Some("Only a chat of a project parks what is written.".into());
             return;
@@ -1276,9 +1315,25 @@ impl Talk {
         }
     }
 
+    /// Puts a draft aside in the project's list, as ⌘S does.
+    fn put_aside(&mut self, draft: J) -> Result<(), String> {
+        let Some((computer, project)) = self.composer.project.clone() else { return Err("This chat is of no project.".into()) };
+        let mut parked = Parked::of(&computer, &project);
+        let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
+        parked.park(draft, &chat)?;
+        self.composer.parked = parked.drafts.len();
+        Ok(())
+    }
+
     /// Takes a parked draft up again; what stands in the field is parked
     /// in its place.
     pub fn take_parked(&mut self, at: usize) {
+        // What stood before the waiting message being changed is in no
+        // list: it would go with the field.
+        if self.composer.editing.is_some() {
+            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            return;
+        }
         let Some((computer, project)) = self.composer.project.clone() else { return };
         let mut parked = Parked::of(&computer, &project);
         let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
@@ -1294,10 +1349,14 @@ impl Talk {
         self.composer.take(&draft);
         self.restore_files();
         // Let go of in the list once the field kept it.
-        if !self.composer.keep() {
-            self.composer.warning = Some("It stays put aside as well: the field could not be kept on the disk.".into());
-        } else if parked.take(at).is_none() {
-            self.composer.warning = Some("It stays put aside as well: the list could not be written.".into());
+        match self.composer.keep() {
+            Kept::Failed => self.composer.warning = Some("It stays put aside as well: the field could not be kept on the disk.".into()),
+            Kept::Nowhere => self.composer.warning = Some("It stays put aside as well: this field keeps nothing on the disk.".into()),
+            Kept::Yes => {
+                if parked.take(at).is_none() {
+                    self.composer.warning = Some("It stays put aside as well: the list could not be written.".into());
+                }
+            }
         }
         self.composer.parked = parked.drafts.len();
         self.say_draft(false);
