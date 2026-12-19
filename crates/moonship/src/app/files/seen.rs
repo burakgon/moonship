@@ -1,6 +1,7 @@
 //! A file that is not text to edit: a picture shown as it is meant, to fit
 //! or at its own size, larger or smaller, the pictures of its folder a key
-//! away; anything else said for what it is, with its size. All of it is
+//! away; a PDF page by page, as a picture each; anything else said for what
+//! it is, with its size. All of it is
 //! read through the Core of the computer the file is on, in pieces, off the
 //! window's thread.
 use super::layout::{Bounds, Canvas, bottom, px, rect, right};
@@ -15,7 +16,7 @@ use crate::app::{
     sidebar::Rect,
 };
 use crate::review::files::{self, Act, Answer, Call, Info, Issue, Kind, PIECE};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 /// The largest picture read, and the most pixels it may have.
 const MOST_BYTES: u64 = 64 << 20;
@@ -25,6 +26,11 @@ const MOST_PIXELS: usize = 60_000_000;
 const SIDE: usize = 8192;
 /// The steps of zoom, in pixels of the screen for one of the picture.
 const STEPS: [f64; 13] = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1., 1.5, 2., 3., 4., 6., 8.];
+
+/// Pixels of a PDF's page for a point of it.
+const PAGE_SCALE: f64 = 2.;
+/// How far the wheel goes past a page's end before the next page comes.
+const TURN: f64 = 120.;
 
 /// What a picture's name ends in.
 const PICTURES: [&str; 12] = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "ico", "icns"];
@@ -59,6 +65,18 @@ impl Drop for Picture {
     }
 }
 
+/// A PDF's pages: one is drawn at a time, off the window's thread.
+pub(super) struct Pages {
+    bytes: Arc<Vec<u8>>,
+    pub count: usize,
+    /// The page shown, from 0.
+    pub at: usize,
+    /// A page being drawn, and where it comes.
+    turning: Option<(usize, mpsc::Receiver<Option<Picture>>)>,
+    /// How far the wheel went past the end of the page.
+    wheel: f64,
+}
+
 pub(super) enum Shown {
     Picture(Picture),
     /// What it is, as said: not text, or too long to edit here.
@@ -71,6 +89,7 @@ pub struct Seen {
     pub(super) shown: Shown,
     /// The pictures of its folder, in order, by path.
     pub(super) pictures: Vec<String>,
+    pub(super) pages: Option<Pages>,
     /// Pixels of the screen for one of the picture; none to fit.
     zoom: Option<f64>,
     /// Where the middle of the picture is from the middle of the view.
@@ -128,8 +147,9 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> file
     };
     let first = read(0)?;
     let info = first.info.clone();
-    let mut seen = Seen { path: path.to_owned(), info: info.clone(), shown: Shown::Other("Not a text file"), pictures: vec![], zoom: None, pan: (0., 0.), grab: None };
-    if !picture_bytes(&first.data) {
+    let mut seen = Seen { path: path.to_owned(), info: info.clone(), shown: Shown::Other("Not a text file"), pictures: vec![], pages: None, zoom: None, pan: (0., 0.), grab: None };
+    let pdf = first.data.starts_with(b"%PDF-");
+    if !picture_bytes(&first.data) && !pdf {
         // Text, perhaps cut in the middle of a character at the piece's end.
         let text = !first.data.contains(&0) && std::str::from_utf8(&first.data).map_or_else(|e| e.error_len().is_none(), |_| true);
         seen.shown = Shown::Other(match (text, info.size > files::MAX as u64) {
@@ -140,7 +160,7 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> file
         return Ok(seen);
     }
     if info.size > MOST_BYTES {
-        seen.shown = Shown::Other("A picture too large to show here");
+        seen.shown = Shown::Other(if pdf { "A PDF too large to show here" } else { "A picture too large to show here" });
         return Ok(seen);
     }
     let mut data = first.data;
@@ -154,6 +174,22 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> file
         }
         data.extend_from_slice(&next.data);
     }
+    if pdf {
+        seen.shown = Shown::Other(match desktop::pdf::pages(&data) {
+            Ok(count) => match page_picture(&data, 0) {
+                Some(picture) => {
+                    seen.pages = Some(Pages { bytes: Arc::new(data), count, at: 0, turning: None, wheel: 0. });
+                    seen.shown = Shown::Picture(picture);
+                    return Ok(seen);
+                }
+                None => "A PDF whose first page can’t be drawn",
+            },
+            Err(_) if cfg!(target_os = "linux") => "A PDF: its pages show on a Mac; open it in a PDF viewer here",
+            Err(why) if why.contains("password") => "A PDF locked with a password",
+            Err(_) => "A PDF that can’t be shown here",
+        });
+        return Ok(seen);
+    }
     let Ok((width, height, pixels)) = desktop::png::render(&data, MOST_PIXELS) else {
         seen.shown = Shown::Other("A picture that can’t be shown here");
         return Ok(seen);
@@ -161,10 +197,7 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> file
     let (width, height, pixels) = crate::app::talk::pictures::upright(width, height, pixels, crate::chat::pictures::way(&data));
     let (width, height, pixels) = smaller(width, height, pixels);
     let clear = pixels.chunks_exact(4).any(|px| px[3] < 255);
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let key = 0x5eed_f11e_0000_0000 | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    renderer::give_picture(key, width, height, pixels);
-    seen.shown = Shown::Picture(Picture { key, width, height, clear });
+    seen.shown = Shown::Picture(given(width, height, pixels, clear));
     // The other pictures of its folder, to go through with the arrows.
     let folder = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     let listed = if folder.is_empty() { Ok(Answer::Entries(vec![])) } else { ask(Act::Folder { path: folder.to_owned(), hidden: false }) };
@@ -175,6 +208,20 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> file
     names.sort_by_key(|name| name.to_lowercase());
     seen.pictures = names.into_iter().map(|name| if folder.is_empty() { name } else { format!("{folder}/{name}") }).collect();
     Ok(seen)
+}
+
+/// Pixels given to the screen to draw, under a key of their own.
+fn given(width: usize, height: usize, pixels: Vec<u8>, clear: bool) -> Picture {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let key = 0x5eed_f11e_0000_0000 | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    renderer::give_picture(key, width, height, pixels);
+    Picture { key, width, height, clear }
+}
+
+/// The page `index` of a PDF, drawn on white.
+fn page_picture(data: &[u8], index: usize) -> Option<Picture> {
+    let (width, height, pixels) = desktop::pdf::page(data, index, PAGE_SCALE, SIDE).ok()?;
+    Some(given(width, height, pixels, false))
 }
 
 /// A picture no wider nor taller than the screen takes, each pixel the
@@ -227,8 +274,11 @@ impl Seen {
         let p = self.picture()?;
         let s = self.scale(body);
         let (w, h) = ((p.width as f64 * s).round(), (p.height as f64 * s).round());
-        let x = f64::from(body.x) + (f64::from(body.width) - w) / 2. + self.pan.0;
-        let y = f64::from(body.y) + (f64::from(body.height) - h) / 2. + self.pan.1;
+        // Never further than it may go: a page just turned asks for its top.
+        let room = |size: f64, view: i32| ((size - f64::from(view)) / 2.).max(0.);
+        let (rx, ry) = (room(w, body.width), room(h, body.height));
+        let x = f64::from(body.x) + (f64::from(body.width) - w) / 2. + self.pan.0.clamp(-rx, rx);
+        let y = f64::from(body.y) + (f64::from(body.height) - h) / 2. + self.pan.1.clamp(-ry, ry);
         Some(rect(x.round() as i32, y.round() as i32, w as i32, h as i32))
     }
 
@@ -285,6 +335,61 @@ impl Seen {
         self.grab = None;
     }
 
+    /// Another page of a PDF, `by` pages away, drawn while the page shown
+    /// stays.
+    pub(super) fn turn(&mut self, view: desktop::window::View, by: isize) {
+        let Some(pages) = &mut self.pages else { return };
+        let to = pages.turning.as_ref().map_or(pages.at, |(to, _)| *to).saturating_add_signed(by).min(pages.count - 1);
+        if to == pages.at && pages.turning.is_none() || pages.turning.as_ref().is_some_and(|(t, _)| *t == to) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (bytes, waker) = (Arc::clone(&pages.bytes), view.waker());
+        let spawned = std::thread::Builder::new().name("file-page".into()).spawn(move || {
+            // A page no longer wanted takes its pixels with it.
+            if tx.send(page_picture(&bytes, to)).is_ok() {
+                waker.wake();
+            }
+        });
+        if spawned.is_ok() {
+            pages.turning = Some((to, rx));
+        }
+    }
+
+    /// The page drawn, if it came: then it is shown, from its top.
+    pub(super) fn turned(&mut self) -> bool {
+        let Some(pages) = &mut self.pages else { return false };
+        let Some((to, rx)) = &pages.turning else { return false };
+        let came = match rx.try_recv() {
+            Ok(picture) => picture.map(|p| (*to, p)),
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        pages.turning = None;
+        pages.wheel = 0.;
+        let Some((to, picture)) = came else { return false };
+        pages.at = to;
+        self.shown = Shown::Picture(picture);
+        // From its top: as far down as the next frame keeps it in.
+        self.pan = (self.pan.0, if self.zoom.is_some() { 1e9 } else { 0. });
+        true
+    }
+
+    /// The wheel at a page's end turns to the next or the one before.
+    pub(super) fn wheel(&mut self, view: desktop::window::View, body: Rect, dy: f64, scale: f64) {
+        let before = self.pan.1;
+        self.scroll(body, 0., dy);
+        let Some(pages) = &mut self.pages else { return };
+        if (self.pan.1 - before).abs() > 0.5 || dy == 0. {
+            pages.wheel = 0.;
+            return;
+        }
+        pages.wheel += dy;
+        let by = if pages.wheel <= -TURN * scale { 1 } else if pages.wheel >= TURN * scale { -1 } else { return };
+        pages.wheel = 0.;
+        self.turn(view, by);
+    }
+
     /// The picture before or after it in its folder.
     pub(super) fn beside(&self, after: bool) -> Option<&str> {
         let i = self.pictures.iter().position(|p| *p == self.path)?;
@@ -294,6 +399,9 @@ impl Seen {
 
     /// "640 × 400 · 12 KB", or what it is and its size.
     pub(super) fn facts(&self) -> String {
+        if let Some(pages) = &self.pages {
+            return format!("Page {} of {} · {}", pages.at + 1, pages.count, bytes(self.info.size));
+        }
         match &self.shown {
             Shown::Picture(p) => format!("{} × {} · {}", p.width, p.height, bytes(self.info.size)),
             Shown::Other(what) => format!("{what} · {}", bytes(self.info.size)),
@@ -304,7 +412,7 @@ impl Seen {
         use std::fmt::Write;
         let zoom = self.zoom.map_or("fit".to_owned(), |z| format!("{}%", (z * 100.).round()));
         let place = self.place(b.body).map(|r| r.to_string()).unwrap_or_default();
-        let kind = if self.picture().is_some() { "picture" } else { "other" };
+        let kind = if self.pages.is_some() { "pdf" } else if self.picture().is_some() { "picture" } else { "other" };
         let at = self.pictures.iter().position(|p| *p == self.path).map_or(0, |i| i + 1);
         let _ = writeln!(out, "files seen {kind} {} {zoom} {at}/{} {place}", self.facts(), self.pictures.len());
     }
@@ -347,7 +455,7 @@ impl Files {
             let zoom_out = rect(size.x - p(4.) - p(28.), middle(p(24.)), p(28.), p(24.));
             c.button(ZoomOut, zoom_out, "−", Style::Message, ink);
             end = zoom_out.x - p(10.);
-            if seen.pictures.len() > 1 {
+            if seen.pictures.len() > 1 || seen.pages.as_ref().is_some_and(|p| p.count > 1) {
                 let next = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
                 c.icon(Following, next, Icon::Right, 14.);
                 let prior = rect(next.x - p(30.), middle(p(28.)), p(28.), p(28.));
@@ -434,6 +542,11 @@ impl Files {
                 match (k.code, k.base.as_str()) {
                     (0x7b, _) => a = Some(Action::Prior),
                     (0x7c, _) => a = Some(Action::Following),
+                    // A PDF's pages, as Preview turns them.
+                    (0x74, _) if seen.pages.is_some() => seen.turn(view, -1),
+                    (0x79, _) if seen.pages.is_some() => seen.turn(view, 1),
+                    (0x73, _) if seen.pages.is_some() => seen.turn(view, -(isize::MAX / 2)),
+                    (0x77, _) if seen.pages.is_some() => seen.turn(view, isize::MAX / 2),
                     (0x35, _) => a = Some(Action::Cancel),
                     (_, "w") if command => a = Some(Action::Close),
                     (_, "+" | "=") if !command => seen.zoom(body, Zoom::In),
@@ -448,7 +561,8 @@ impl Files {
                     seen.zoom(body, if s.dy > 0. { Zoom::In } else { Zoom::Out });
                 } else {
                     let unit = if s.precise { b.scale } else { 40. * b.scale };
-                    seen.scroll(body, s.dx * unit, s.dy * unit);
+                    seen.scroll(body, s.dx * unit, 0.);
+                    seen.wheel(view, body, s.dy * unit, b.scale);
                 }
             }
             Event::Command(n) => match crate::app::menus::Command::numbered(*n) {

@@ -693,6 +693,9 @@ impl Files {
     }
     /// A file seen came, or could not be read.
     fn seen_came(&mut self, view: View, recent: &mut Recent) -> Option<Outcome> {
+        if self.seen.as_mut().is_some_and(|s| s.turned()) {
+            view.request_frame();
+        }
         let result = self.seeing.as_ref()?.0.ready()?;
         let (loading, flip) = self.seeing.take()?;
         view.request_frame();
@@ -767,6 +770,17 @@ impl Files {
                 match reply {
                     Ok(Answer::List(c)) if job == Job::Catalog => {
                         self.catalog_ready(view, Arc::new(c))
+                    }
+                    // A PDF written in text alone is still seen as a PDF.
+                    Ok(Answer::File(d))
+                        if matches!(job, Job::Read(..))
+                            && d.text.starts_with("%PDF-")
+                            && d.path.to_ascii_lowercase().ends_with(".pdf")
+                            && let Some(c) = self.catalog.as_ref().filter(|c| c.whole)
+                            && let Some(o) = self.opening.as_ref().filter(|o| o.path == d.path)
+                            && let Some(loading) = seen::Loading::start(view, &self.connection, &self.call, c.project, &o.path) =>
+                    {
+                        self.seeing = Some((loading, false));
                     }
                     Ok(Answer::File(d)) => {
                         let action = self.received(job, d, recent);
@@ -1071,6 +1085,11 @@ impl Files {
                         _ => seen::Zoom::Actual,
                     };
                     seen.zoom(body, how);
+                }
+            }
+            Prior | Following if self.seen.as_ref().is_some_and(|s| s.pages.is_some()) => {
+                if let Some(seen) = &mut self.seen {
+                    seen.turn(view, if a == Following { 1 } else { -1 });
                 }
             }
             Prior | Following => self.flip(view, a == Following),

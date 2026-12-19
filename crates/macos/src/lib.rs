@@ -22,6 +22,7 @@ pub mod metal;
 pub mod notify;
 pub mod objc;
 pub mod plist;
+pub mod pdf;
 pub mod png;
 pub mod sound;
 pub mod trash;
