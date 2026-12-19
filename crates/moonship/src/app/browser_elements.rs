@@ -35,6 +35,36 @@ pub struct Element {
     pub picture: String,
 }
 
+/// A picture handed to an agent, by a name its page does not hold: a link
+/// in `handed` of the browser's folder, which the page's closing leaves and
+/// Moonship's quitting takes with the folder, as the next start takes that
+/// of an App that died. A picture of no such folder, or one no link or
+/// copy can be made of, is handed as it is.
+pub fn hand_off(picture: &str) -> String {
+    use std::os::unix::fs::DirBuilderExt;
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    let path = std::path::Path::new(picture);
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return picture.to_owned() };
+    if !folder.file_name().is_some_and(|folder| folder.to_string_lossy().starts_with("moonship-elements-")) || !path.is_file() {
+        return picture.to_owned();
+    }
+    let handed = folder.join("handed");
+    if std::fs::DirBuilder::new().mode(0o700).create(&handed).is_err() && !handed.is_dir() {
+        return picture.to_owned();
+    }
+    for _ in 0..64 {
+        let to = handed.join(format!("{}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), name.to_string_lossy()));
+        if to.exists() {
+            continue;
+        }
+        if std::fs::hard_link(path, &to).is_ok() || std::fs::copy(path, &to).is_ok() {
+            return to.to_string_lossy().into_owned();
+        }
+        break;
+    }
+    picture.to_owned()
+}
+
 /// A page's words on one line: each run of line breaks, other space and
 /// control or format characters is one space, and it is cut to `most`
 /// characters. What a page wrote can then never stand on a line of its

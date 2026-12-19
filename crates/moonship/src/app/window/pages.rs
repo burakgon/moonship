@@ -323,6 +323,12 @@ impl Viewer {
     }
 }
 
+/// Where the stand-in keeps the pictures of elements, as the browser does:
+/// a folder of the App's own in its temporary folder.
+fn pictures_folder() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("moonship-elements-{}", std::process::id()))
+}
+
 /// A page of the stand-in.
 #[derive(Debug, Default)]
 struct Fake {
@@ -482,6 +488,13 @@ impl StandIn {
             ["close", n] => {
                 if let Some(at) = n.parse::<u32>().ok().and_then(|n| self.pages.iter().position(|page| page.number == n)) {
                     let page = self.pages.remove(at);
+                    // Its elements' pictures go with it, as the browser's do.
+                    let prefix = format!("element-{}-", page.number);
+                    for entry in std::fs::read_dir(pictures_folder()).into_iter().flatten().flatten() {
+                        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                            let _ = std::fs::remove_file(entry.path());
+                        }
+                    }
                     self.closed.push(page.address);
                     self.told.push_back((page.number, told::CLOSED));
                 }
@@ -592,15 +605,26 @@ impl StandIn {
                 Ok(String::new())
             }
             ["point", n, count, pictures @ ..] => {
-                // With a folder, each element's picture is NUMBER.png in it.
+                // With a folder, each element's picture is NUMBER.png in it,
+                // kept as the browser keeps one: a copy in the App's own
+                // folder, named by its page, that goes with the page.
                 let folder = pictures.first().map(|folder| (*folder).to_owned());
                 let page = self.page(n).ok_or("no such page")?;
+                let kept = |i: usize| {
+                    let Some(folder) = &folder else { return String::new() };
+                    let given = format!("{folder}/{}.png", i + 1);
+                    let own = pictures_folder();
+                    let to = own.join(format!("element-{}-{}.png", page.number, i + 1));
+                    let made = std::fs::create_dir_all(&own).and_then(|()| std::fs::copy(&given, &to));
+                    if made.is_ok() { to.to_string_lossy().into_owned() } else { given }
+                };
+                let kept: Vec<String> = (0..count.parse::<usize>().map_err(|_| "a count")?).map(kept).collect();
                 let count: usize = count.parse().map_err(|_| "a count")?;
                 let (address, title) = (page.address.clone(), page.title.clone());
                 let picked = [("button", "Sign in", "main > form > button.primary", 150, 46), ("h1", "Welcome back", "main > h1", 328, 56), ("a", "Forgot your password?", "form > a.quiet", 190, 24), ("input", "", "form > input[name=email]", 400, 48)];
                 page.elements = (0..count).map(|i| {
                     let (tag, text, selector, w, h) = picked[i % picked.len()];
-                    format!("{{\"number\":{},\"tag\":\"{tag}\",\"selector\":\"{selector}\",\"text\":\"{text}\",\"html\":\"<{tag}>{text}</{tag}>\",\"role\":\"\",\"name\":\"{text}\",\"styles\":{{\"color\":\"rgb(17, 24, 39)\"}},\"rect\":{{\"x\":40,\"y\":{},\"width\":{w},\"height\":{h}}},\"url\":{},\"title\":{},\"picture\":{},\"note\":\"\"}}", i + 1, 80 + 60 * i, crate::json::quoted(&address), crate::json::quoted(&title), crate::json::quoted(&folder.as_ref().map(|folder| format!("{folder}/{}.png", i + 1)).unwrap_or_default()))
+                    format!("{{\"number\":{},\"tag\":\"{tag}\",\"selector\":\"{selector}\",\"text\":\"{text}\",\"html\":\"<{tag}>{text}</{tag}>\",\"role\":\"\",\"name\":\"{text}\",\"styles\":{{\"color\":\"rgb(17, 24, 39)\"}},\"rect\":{{\"x\":40,\"y\":{},\"width\":{w},\"height\":{h}}},\"url\":{},\"title\":{},\"picture\":{},\"note\":\"\"}}", i + 1, 80 + 60 * i, crate::json::quoted(&address), crate::json::quoted(&title), crate::json::quoted(&kept[i]))
                 }).collect();
                 page.pointing = false;
                 let number = page.number;

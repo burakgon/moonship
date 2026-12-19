@@ -891,21 +891,22 @@ impl Viewer {
                 let _ = self.browser(view, &format!("note {} {} {}", card.page, element.number, note.replace('\n', " ")));
             }
         }
-        // The list empties; the pictures stay for the agent to read until
-        // the page closes or Moonship quits.
+        // A picture handed off is no longer its page's: an agent may read it
+        // minutes later, so it stays until Moonship quits. The list empties.
+        let elements: Vec<_> = card.elements.iter().map(|element| browser_elements::Element { picture: browser_elements::hand_off(&element.picture), ..element.clone() }).collect();
         let _ = self.browser(view, &format!("perform {} elements-sent", card.page));
         if to.chat {
             // A chat: a quote for each element, a chip that says which,
             // and its picture along as a file of this computer.
-            let quotes = card.elements.iter().zip(&notes).map(|(element, note)| Quote { from: element.from(), text: element.quoted(note), code: None }).collect();
-            let local = card.elements.iter().map(|e| e.picture.clone()).filter(|p| !p.is_empty()).collect();
+            let quotes = elements.iter().zip(&notes).map(|(element, note)| Quote { from: element.from(), text: element.quoted(note), code: None }).collect();
+            let local = elements.iter().map(|e| e.picture.clone()).filter(|p| !p.is_empty()).collect();
             self.talks.fill(&self.connection, to.terminal, Fill { quotes, local, ..Fill::default() });
             self.look_at(view, to.terminal);
             view.request_frame();
             return;
         }
         // A Terminal reads the pictures' paths in the words.
-        let text = browser_elements::message(&card.elements, &notes, true);
+        let text = browser_elements::message(&elements, &notes, true);
         self.browser_more.delivery = Some(Delivery { terminal: to.terminal, text, since: Instant::now() });
         self.look_at(view, to.terminal);
         self.deliver(view);
