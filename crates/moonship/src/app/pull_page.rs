@@ -774,7 +774,7 @@ impl PullPage {
                             return Outcome::Stay;
                         }
                         // R reads it again, where no field has the keys.
-                        _ if !self.typing() && key.base.eq_ignore_ascii_case("r") && (primary || key.modifiers == 0) => {
+                        _ if !self.typing() && key.base.eq_ignore_ascii_case("r") && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 => {
                             self.refresh(view);
                             return Outcome::Stay;
                         }
