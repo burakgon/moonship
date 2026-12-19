@@ -216,14 +216,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         }
         // The other Core sees its Bridge as the caller. Check this
         // socket's process tree here too, before sending the request.
-        if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
-            exchange(&mut local, false, &["ship-access"])?;
-        }
+        granted_here(&stream, true, "ship-access")?;
     }
     if let ["setup", folder, change @ ..] = args {
         // A person changes it, never a program in one of its Terminals.
         if !change.is_empty() {
-            person_asks(&stream, remote, "setup-access")?;
+            granted_here(&stream, remote, "setup-access")?;
         }
         if !remote {
             let root = setup_root(folder)?;
@@ -238,7 +236,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     // Files go to another computer only from a person, never from a
     // program in one of the Terminals: checked here, before the first part.
     if matches!(args, ["upload" | "upload-part", ..]) {
-        person_asks(&stream, remote, "upload-access")?;
+        granted_here(&stream, remote, "upload-access")?;
         if !remote {
             return match args {
                 ["upload", name, bytes] => crate::uploads::begin(name, bytes),
@@ -294,15 +292,15 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
     exchange(stream, false, &["folder", id])
 }
 
-/// Whether a person asks, as this computer's Core tells by `word`, which
-/// knows its Terminals: also for another computer's project, whose Core
-/// sees only its Bridge. Never left unasked: where no Core runs here, as
-/// for a window of another computer alone, one is started to tell, as any
-/// command starts it; where none can be, refused.
-pub(super) fn person_asks(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
+/// Whether this computer's Core grants `word` to the process that asks, by
+/// its Terminals: a person, for settings, setups and files. Also for another
+/// computer's project, whose Core sees only its Bridge. Never left unasked:
+/// where no Core runs here, as for a window of another computer alone, one
+/// is started to tell, as any command starts it; where none can be, refused.
+pub(super) fn granted_here(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
     let local = if remote { crate::cli::local_connection(true).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
     let Some(mut local) = local else {
-        return Err("Moonship could not start on this computer, so it cannot tell that a person asks. Open Moonship, and do it there.".into());
+        return Err("Moonship could not start on this computer, so it cannot tell who asks. Open Moonship, and do it there.".into());
     };
     exchange(&mut local, false, &[word]).map(drop)
 }

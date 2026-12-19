@@ -40,7 +40,7 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
 /// given. Asked of this computer's Core, which knows its Terminals, also
 /// for another computer's project: where there is none to ask, refused.
 fn person(stream: &UnixStream, remote: bool) -> Result<(), String> {
-    super::person_asks(stream, remote, "settings-access")
+    super::granted_here(stream, remote, "settings-access")
 }
 
 /// The project a folder named in a request is: its main checkout, or the
