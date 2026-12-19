@@ -135,6 +135,11 @@ impl Menu {
         self.offers.push(offer);
     }
 
+    /// A line that says something of the items under it; not chosen.
+    pub(super) fn heading(&mut self, title: impl Into<String>) {
+        self.items.push(MenuItem::Heading(title.into()));
+    }
+
     pub(super) fn rule(&mut self) {
         if !matches!(self.items.last(), None | Some(MenuItem::Separator)) {
             self.items.push(MenuItem::Separator);

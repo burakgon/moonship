@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 /// Asks a computer what `words` say to its list: its JSON answer, or why
 /// not. Blocks: called off the window's thread.
 pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> {
+    // Times a person reads and types are this computer's: its offset is
+    // learned here, off the thread that draws, before the first is shown.
+    super::new_tab::learn_offset();
     let mut stream = connection.stream(false).map_err(|_| "Cannot reach this computer.".to_owned())?;
     let lost = |_| "This computer did not answer.".to_owned();
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;

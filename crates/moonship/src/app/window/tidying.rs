@@ -289,6 +289,20 @@ impl Viewer {
             }
         };
         menu.rule();
+        // One row put away says why, and until when.
+        if one && let Some(mark) = bar.mark_of(computer, &row) {
+            use crate::rows::Why;
+            let words = match (mark.put, mark.why) {
+                (Put::Done, Why::Merged) => "Done when its pull request was merged".to_owned(),
+                (Put::Done, Why::Untouched) => "Done after it rested untouched".to_owned(),
+                (Put::Done, Why::Task) => "Done when its scheduled task ended".to_owned(),
+                (Put::Snoozed(until), _) => format!("Snoozed until {}", crate::app::sidebar::tidy::until_words(until, crate::core::seconds())),
+                _ => String::new(),
+            };
+            if !words.is_empty() {
+                menu.heading(words);
+            }
+        }
         if self.all_put(&rows, |put| put == Put::Done) {
             item(menu, "Mark as Not Done", put(How::Back), "s", modifiers::COMMAND | modifiers::SHIFT);
         } else {
