@@ -80,12 +80,13 @@ fn list_card(app: &mut App) -> [i32; 4] {
 }
 
 /// How tall Search's card `width` wide is with its field over `rows`, or
-/// over the line that says there are none, and its foot, which says what
-/// it finds or where it looks: its width, 620 points, tells its scale.
+/// over the window's empty state, three rows high, that says there are
+/// none, and its foot, which says what it finds or where it looks: its
+/// width, 620 points, tells its scale.
 fn list_height(width: i32, rows: usize) -> i32 {
     let scale = f64::from(width) / 620.;
     let px = |n: f64| (n * scale).round() as i32;
-    px(54.) + 2 * px(8.) + rows.max(1) as i32 * px(36.) + px(46.)
+    px(54.) + 2 * px(8.) + if rows == 0 { px(36.) + px(72.) } else { rows as i32 * px(36.) } + px(46.)
 }
 
 fn first_workspace(list: &str) -> &str {
