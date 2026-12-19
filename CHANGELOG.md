@@ -1,5 +1,11 @@
 # Moonship release notes
 
+## 0.30.1 · 2026-12-19
+
+### Put right
+
+- Words you had written in a chat’s field before an agent asked for permission no longer answer its question. Return used to send them as a “No, and say…”, so the step was refused and your message became the reason. Now Return sends them as a message that waits its turn, the question stays open until you answer it by its own choices, and the field says “It waits its turn: it goes once the question above is answered.” Words you begin after the question is open still answer it with a no, as before. This holds for every agent’s chat, and was so in 0.29 too.
+
 ## 0.30.0 · 2026-12-19
 
 - In the window: every place has its name, the list has a box of its own, and the bar at the bottom says how things stand, in words.
