@@ -126,6 +126,8 @@ pub struct Talk {
     /// What a chat of before could not type, taken in here: kept again, as
     /// what is its own, while it is still not sent.
     taken: Vec<String>,
+    /// The files it took them from, removed once it has them kept.
+    claims: Vec<std::path::PathBuf>,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -272,6 +274,7 @@ impl Talk {
             next_id: 1,
             own: "i".into(),
             taken: Vec::new(),
+            claims: Vec::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -1617,12 +1620,21 @@ impl Talk {
     /// sent, with its words, and kept here from now on.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
-        for item in super::unsent::take(&agent, &session) {
+        let (items, claims) = super::unsent::take(&agent, &session);
+        for item in items {
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
                 self.taken.push(id);
             }
         }
+        self.claims.extend(claims);
+    }
+
+    /// What it took in is kept: in its journal, or anew for the next chat
+    /// as a follower ends. Till then its file waits, for the next chat if
+    /// this one ends before.
+    pub fn let_go_unsent(&mut self) {
+        super::unsent::let_go(std::mem::take(&mut self.claims));
     }
 
     /// The program ends: files uploaded for a message that never went are

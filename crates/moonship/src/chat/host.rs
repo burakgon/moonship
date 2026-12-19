@@ -348,6 +348,10 @@ impl Host {
         // not type there, after what was said: one that gave way to this
         // one has kept it by now.
         self.talk.take_unsent();
+        // Its journal keeps them from now on; a follower's goes with it.
+        if !self.driver.follows() {
+            self.talk.let_go_unsent();
+        }
         self.settle();
         loop {
             self.watch_driver();
@@ -947,8 +951,9 @@ impl Drop for Host {
                 self.talk.apply(event, self.driver.as_mut());
             }
             let session = self.driver.conversation().or_else(|| self.talk.head.str("session").map(str::to_owned)).unwrap_or_default();
-            if let Err(why) = self.talk.keep_unsent(&session) {
-                eprintln!("moonship: what was not sent could not be kept ({why})");
+            match self.talk.keep_unsent(&session) {
+                Ok(()) => self.talk.let_go_unsent(),
+                Err(why) => eprintln!("moonship: what was not sent could not be kept ({why})"),
             }
         }
         self.talk.forget_unsent();
