@@ -254,7 +254,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "drafts",
         name: "Drafts put aside",
-        source: Source::Copied("app/talk/drafts.rs:330 (key), app/talk/writing.rs:861"),
+        source: Source::Copied("app/talk/drafts.rs:330 (key), app/talk/writing.rs:863"),
         rows: &[
             row(&ARROWS, "Goes through the drafts"),
             row(&[RET], "Takes the chosen draft up into the field"),
@@ -266,7 +266,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "waiting",
         name: "Waiting messages",
-        source: Source::Copied("app/talk/writing.rs:893, app/talk/writing.rs:931"),
+        source: Source::Copied("app/talk/writing.rs:895, app/talk/writing.rs:931"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Sends the first waiting message now").when("with nothing written, while the agent works").ctrl(),
             row(&[k(UP, OPTION)], "The last waiting message comes up to be changed").when("with the field empty"),
@@ -276,7 +276,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "run-line",
         name: "A line to run",
-        source: Source::Copied("app/talk/panels/mod.rs:186, app/talk/panels/mod.rs:263 (begins)"),
+        source: Source::Copied("app/talk/panels/mod.rs:186, app/talk/panels/mod.rs:258 (begins)"),
         rows: &[
             row(&[k("!", 0)], "Makes the field a line to run in the workspace").when("typed first in the empty field"),
             row(&[RET], "Runs the line"),
@@ -399,7 +399,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "changes",
         name: "Changes and a diff",
-        source: Source::Copied("app/changes/input.rs:125 (key), app/changes/input.rs:189 (move_by)"),
+        source: Source::Copied("app/changes/input.rs:125 (key), app/changes/input.rs:192 (move_by)"),
         rows: &[
             row(&[k(LEFT, 0), k(RIGHT, 0)], "The file before, or after"),
             row(&ARROWS, "A line up, or down"),
@@ -481,9 +481,10 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "file",
         name: "A file",
-        source: Source::Copied("app/files/input.rs:150 (key), app/files/big.rs:1416, app/files/table.rs:266, app/files/seen.rs:775"),
+        source: Source::Copied("app/files/input.rs:147 (key), app/files/big.rs:1400 (big_key), app/files/table.rs:262 (key), app/files/seen.rs:775"),
         rows: &[
-            row(&[k("g", CONTROL)], "Go to Line").linux(&[k("g", CONTROL)]),
+            row(&[k("g", CONTROL)], "Go to Line").mac_only(),
+            row(&[], "Go to Line").linux(&[k("g", CONTROL)]).when("while nothing is found"),
             row(&[k(RETURN, COMMAND)], "Asks an agent about the lines chosen").ctrl(),
             row(&[k(UP, COMMAND), k(DOWN, COMMAND)], "To the file's start, or its end").linux(&[k(HOME, CONTROL), k(END, CONTROL)]),
             row(&[RET], "Begins a line as indented as this one"),
