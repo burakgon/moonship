@@ -1558,6 +1558,8 @@ impl Viewer {
                 self.ask_agent(view, id, handing::Words { text, notes });
             }
             Outcome::Menu(under) => self.review_menu(view, under),
+            Outcome::Sources(under) => self.sources_menu(view, under),
+            Outcome::Discard(files) => self.discard_changes(view, files),
         }
     }
 
@@ -1627,7 +1629,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -3280,6 +3282,7 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
+        rows.push_str(&self.describe_switcher());
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_usage());
@@ -3541,6 +3544,7 @@ impl Viewer {
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         self.draw_request(view, &mut over);
+        self.draw_switcher(view, &mut over);
         if let Some(finder) = &self.finding {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);

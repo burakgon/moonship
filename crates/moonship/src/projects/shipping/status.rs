@@ -89,12 +89,17 @@ fn step(p: &ship::Progress, paused: &ship::Paused, next: &str, reason: &str) -> 
     if !reason.is_empty() && next == "none" && p.blocked {
         return ("none", reason.to_owned());
     }
+    // An open pull request is what comes next; its branch is updated from
+    // the menu beside it, as GitHub offers too.
+    if next == "view" {
+        return ("view", String::new());
+    }
     if p.base_new > 0 && p.base != p.branch && !p.blocked && reason != ACCESS {
         let from = if p.base_from.is_empty() { p.base.as_str() } else { p.base_from.as_str() };
-        return ("update", format!("{from} has {} new.", count(p.base_new, "commit")));
+        return ("update", format!("{from} has {} new: update first.", count(p.base_new, "commit")));
     }
-    if matches!(next, "open" | "view") {
-        return (if next == "open" { "open" } else { "view" }, String::new());
+    if next == "open" {
+        return ("open", String::new());
     }
     let why = if !reason.is_empty() {
         reason.to_owned()

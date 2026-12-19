@@ -15,6 +15,13 @@ pub struct Form {
     turned: HashSet<String>,
     pub preview: Option<Preview>,
     pub problem: Option<String>,
+    /// What a hook said when it refused this commit, for the agent.
+    pub refused: Option<String>,
+    /// It amends the last commit: its message comes along, and only what
+    /// is ticked goes in, staged files ticked at first.
+    pub amend: bool,
+    /// It is pushed once it is made.
+    pub push: bool,
 }
 
 impl Form {
@@ -27,34 +34,46 @@ impl Form {
             turned: HashSet::new(),
             preview: None,
             problem: None,
+            refused: None,
+            amend: false,
+            push: false,
         }
+    }
+
+    /// For the last commit, which has words already.
+    pub fn amending(rows: &[Row]) -> Self {
+        Self { amend: true, ..Self::open(rows, None) }
     }
 
     /// The proposal is selected, so that typing takes its place.
     pub fn take(&mut self, preview: Preview) {
         if !self.written && self.text.field.value.is_empty() && self.text.field.composing.is_empty() && !preview.message.is_empty() {
             self.text = Editor::commit(preview.message.clone());
-            self.text.select_all();
+            // The words of the last commit are corrected, not replaced.
+            if !self.amend {
+                self.text.select_all();
+            }
         }
         self.preview = Some(preview);
     }
 
     pub fn edited(&mut self) {
         self.written = true;
-        self.problem = None;
+        (self.problem, self.refused) = (None, None);
     }
 
     /// What is kept once the form is put away.
     pub fn draft(self) -> Option<Editor> {
-        (self.written && !self.text.field.value.trim().is_empty()).then_some(self.text)
+        (self.written && !self.text.field.value.trim().is_empty() && !self.amend).then_some(self.text)
     }
 
     pub fn chosen(&self, row: &Row) -> bool {
-        (!self.staged || row.staged) != self.turned.contains(&row.path)
+        let first = if self.amend { row.staged } else { !self.staged || row.staged };
+        first != self.turned.contains(&row.path)
     }
 
     pub fn turn(&mut self, row: &Row) {
-        self.problem = None;
+        (self.problem, self.refused) = (None, None);
         if !self.turned.remove(&row.path) {
             self.turned.insert(row.path.clone());
         }
@@ -62,7 +81,7 @@ impl Form {
 
     /// The files to name. With none named the commit takes what is staged.
     pub fn named(&self, rows: &[Row]) -> Vec<String> {
-        if self.staged && self.turned.is_empty() {
+        if self.staged && self.turned.is_empty() && !self.amend {
             return Vec::new();
         }
         rows.iter().filter(|row| self.chosen(row)).flat_map(Row::paths).map(str::to_owned).collect()
@@ -79,6 +98,6 @@ impl Form {
 
     pub fn ready(&self, rows: &[Row]) -> bool {
         let field = &self.text.field;
-        self.count(rows) > 0 && field.composing.is_empty() && !field.value.trim().is_empty()
+        (self.amend || self.count(rows) > 0) && field.composing.is_empty() && !field.value.trim().is_empty()
     }
 }

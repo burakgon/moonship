@@ -260,7 +260,7 @@ impl Query {
                 if let View::Patch(key) = self.view {
                     let file = list.files.iter().find(|f| id(f) == key).ok_or(STALE)?;
                     let patch = if let Some(c) = comparison {
-                        c.preview(file)?
+                        c.preview(file, 0)?
                     } else {
                         patch(Path::new(&list.root), file)?
                     };

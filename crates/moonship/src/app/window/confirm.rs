@@ -27,6 +27,8 @@ pub(super) enum Matter {
     /// there, while agents of theirs are at work: by the computer's name,
     /// the profiles' ids and the Terminal's name.
     Update { computer: String, ids: Vec<String>, label: String },
+    /// A step of the panel's Changes that throws away or rewrites.
+    Ship(crate::app::shipping::Asking),
 }
 
 pub(super) struct Asked {
@@ -249,6 +251,7 @@ impl Viewer {
             Matter::Delete(deletion) => self.delete_now(view, deletion),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
+            Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
         }
     }
 }

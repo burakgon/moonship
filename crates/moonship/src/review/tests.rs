@@ -330,7 +330,7 @@ fn history_resolves_a_merge_base_and_never_mixes_in_worktree_or_index_edits() {
     let path = &branch.list.files[0];
     assert_eq!(path.from.as_deref(), Some("one"));
     assert_eq!(path.path, "İş alanı");
-    let p = branch.preview(path).unwrap();
+    let p = branch.preview(path, 0).unwrap();
     assert!(p.text.contains("rename from one"));
     assert!(!p.text.contains("edited") && !p.text.contains("staged"));
     assert_eq!(repo.git(&["show", ":İş alanı"]), "staged");

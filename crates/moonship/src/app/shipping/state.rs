@@ -1,5 +1,6 @@
 //! What a computer tells of a workspace, and what that makes of the button.
 use crate::app::projects::{array, number, read, text};
+use crate::app::text_field::visible;
 use crate::json::{Kind, Value};
 use crate::review::List;
 
@@ -10,6 +11,92 @@ pub enum Step {
     Open,
     View,
     Delete,
+    /// Since 0.29: bring in what the branch's remote copy has, or what the
+    /// branch it started from has; push a rewritten branch in place of its
+    /// remote copy; go on with a paused operation.
+    Pull,
+    Update,
+    Replace,
+    Continue,
+    /// Only in the menu beside the button.
+    CommitPush,
+    Rebase,
+    Amend,
+    Abort,
+    Discard,
+    Switch,
+}
+
+/// What Git paused in the middle of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+impl Operation {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
+        }
+    }
+}
+
+/// A merge, rebase, cherry-pick or revert that waits for the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paused {
+    pub operation: Operation,
+    /// What it brings in: a branch, or the subject of a commit.
+    pub onto: String,
+    pub branch: String,
+    /// Which commit of how many a rebase is at, where it tells.
+    pub at: usize,
+    pub of: usize,
+    pub conflicts: Vec<String>,
+    /// Those of them that still have Git's markers in them.
+    pub unresolved: Vec<String>,
+}
+
+impl Paused {
+    fn read(body: &str, value: &Value) -> Option<Self> {
+        let list = |key: &str| array(value, key)?.iter().map(|path| Some(path.as_str()?.to_owned())).collect::<Option<Vec<_>>>();
+        Some(Self {
+            operation: match text(value, "operation")?.as_str() {
+                "merge" => Operation::Merge,
+                "rebase" => Operation::Rebase,
+                "cherry-pick" => Operation::CherryPick,
+                "revert" => Operation::Revert,
+                _ => return None,
+            },
+            onto: name(value, "onto")?,
+            branch: name(value, "branch")?,
+            at: count(body, value, "at").unwrap_or(0),
+            of: count(body, value, "of").unwrap_or(0),
+            conflicts: list("conflicts")?,
+            unresolved: list("unresolved")?,
+        })
+    }
+
+    /// What it is doing, as the panel says it.
+    pub fn title(&self) -> String {
+        let onto = visible(&self.onto);
+        let place = if self.of > 1 && self.at > 0 { format!(" ({} of {})", self.at, self.of) } else { String::new() };
+        match self.operation {
+            Operation::Merge if onto.is_empty() => "Merging".into(),
+            Operation::Merge => format!("Merging {onto}"),
+            Operation::Rebase if onto.is_empty() => format!("Rebasing{place}"),
+            Operation::Rebase => format!("Rebasing onto {onto}{place}"),
+            Operation::CherryPick if onto.is_empty() => format!("Cherry-picking{place}"),
+            Operation::CherryPick => format!("Cherry-picking “{onto}”{place}"),
+            Operation::Revert if onto.is_empty() => format!("Reverting{place}"),
+            Operation::Revert => format!("Reverting “{onto}”{place}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +203,19 @@ pub struct State {
     pub next: Option<Step>,
     pub reason: String,
     pub commits: Option<Commits>,
+    /// Since 0.29, and nothing of it from a computer before: how many
+    /// commits its remote copy has that it does not, whether those are its
+    /// own from before a rewrite, how many the branch it started from has
+    /// that it does not and how Git names that branch here, a paused
+    /// operation, and one line on the step or why there is none.
+    pub behind: usize,
+    pub rewritten: bool,
+    pub base_new: usize,
+    pub base_from: String,
+    pub paused: Option<Paused>,
+    pub why: String,
+    /// It told the steps of 0.29: it knows their requests too.
+    pub onward: bool,
 }
 
 fn flag(body: &str, value: &Value, key: &str) -> Option<bool> {
@@ -174,6 +274,22 @@ impl State {
             }),
         };
         let pull = root.get("pr")?;
+        let step = |word: &str| match word {
+            "commit" => Some(Step::Commit),
+            "push" => Some(Step::Push),
+            "open" => Some(Step::Open),
+            "view" => Some(Step::View),
+            "delete" => Some(Step::Delete),
+            "pull" => Some(Step::Pull),
+            "update" => Some(Step::Update),
+            "replace" => Some(Step::Replace),
+            "continue" => Some(Step::Continue),
+            _ => None,
+        };
+        // What a computer before 0.29 did not tell is no matter, and a part
+        // of it that cannot be read is left out as if it were not told.
+        let onward = text(&root, "step");
+        let paused = root.get("paused").filter(|value| !matches!(value.kind, Kind::Null)).and_then(|value| Paused::read(body, value));
         Some(Self {
             git: flag(body, &root, "git")?,
             branch: text(&root, "branch")?,
@@ -190,16 +306,22 @@ impl State {
             refresh: flag(body, &root, "refresh")?,
             checked: flag(body, &root, "checked")?,
             pull: if matches!(pull.kind, Kind::Null) { None } else { Some(Pull::read(body, pull)?) },
-            next: match text(&root, "next")?.as_str() {
-                "commit" => Some(Step::Commit),
-                "push" => Some(Step::Push),
-                "open" => Some(Step::Open),
-                "view" => Some(Step::View),
-                "delete" => Some(Step::Delete),
-                _ => None,
+            next: match &onward {
+                Some(word) => step(word),
+                None => match text(&root, "next")?.as_str() {
+                    word @ ("commit" | "push" | "open" | "view" | "delete") => step(word),
+                    _ => None,
+                },
             },
             reason: text(&root, "reason")?,
             commits,
+            behind: count(body, &root, "behind").unwrap_or(0),
+            rewritten: flag(body, &root, "rewritten").unwrap_or(false),
+            base_new: count(body, &root, "baseNew").unwrap_or(0),
+            base_from: text(&root, "baseFrom").unwrap_or_default(),
+            paused,
+            why: text(&root, "why").unwrap_or_default(),
+            onward: onward.is_some(),
         })
     }
 
@@ -207,7 +329,8 @@ impl State {
         Self {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
-            next: None, reason: String::new(), commits: None,
+            next: None, reason: String::new(), commits: None, behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
+            why: String::new(), onward: false,
         }
     }
 
@@ -268,13 +391,14 @@ impl State {
             state.base.clone_from(&there.base);
             state.commits.clone_from(&there.commits);
             // With files to commit it told nothing of what comes after.
-            if there.next != Some(Step::Commit) && self.files.is_empty() && self.reason.is_empty() {
-                (state.next, state.reason) = (there.next, there.reason.clone());
+            if there.next != Some(Step::Commit) && self.files.is_empty() && self.reason.is_empty() && self.paused.is_none() {
+                (state.next, state.reason, state.why) = (there.next, there.reason.clone(), there.why.clone());
                 return state;
             }
         }
-        if self.next.is_none() && self.reason.is_empty() && state.stands() {
-            state.next = Some(Step::View);
+        // A pull request that is open is what comes next, before an update.
+        if matches!(self.next, None | Some(Step::Update)) && self.reason.is_empty() && self.paused.is_none() && state.stands() {
+            (state.next, state.why) = (Some(Step::View), String::new());
         }
         state
     }
@@ -282,7 +406,8 @@ impl State {
     /// Whether GitHub has yet to say what comes next for this branch.
     pub fn open_question(&self, seen: Option<&Seen>) -> bool {
         let answered = seen.is_some_and(|seen| seen.state.next != Some(Step::Commit) && seen.place.as_ref() == Some(&self.place()));
-        self.refresh && !self.checked && !answered && self.next.is_none() && self.reason.is_empty() && self.has_commits()
+        let open = matches!(self.next, None | Some(Step::Update)) && self.paused.is_none();
+        self.refresh && !self.checked && !answered && open && self.reason.is_empty() && self.has_commits()
     }
 
     fn stands(&self) -> bool {
@@ -313,6 +438,33 @@ impl State {
             Step::Open => "Open pull request…".into(),
             Step::View => format!("View #{}", self.pull.as_ref().map_or(0, |pull| pull.number)),
             Step::Delete => "Delete workspace…".into(),
+            Step::Pull if self.behind == 1 => "Pull 1 commit".into(),
+            Step::Pull => format!("Pull {} commits", self.behind),
+            Step::Update => format!("Update from {}", visible(self.base_name())),
+            Step::Replace => "Push (replaces the remote branch)…".into(),
+            Step::Continue => format!("Continue {}", self.paused.as_ref().map_or("", |paused| paused.operation.word())).trim_end().into(),
+            Step::CommitPush => "Commit and push…".into(),
+            Step::Rebase => format!("Rebase onto {}…", visible(self.base_name())),
+            Step::Amend => "Amend last commit…".into(),
+            Step::Abort => format!("Abort {}…", self.paused.as_ref().map_or("", |paused| paused.operation.word())),
+            Step::Discard => "Discard all changes…".into(),
+            Step::Switch => "Switch branch…".into(),
+        }
+    }
+
+    /// The branch it started from, as a person calls it.
+    pub fn base_name(&self) -> &str {
+        if self.base.is_empty() { self.base_from.rsplit_once('/').map_or(&self.base_from, |(_, name)| name) } else { &self.base }
+    }
+
+    /// What the button says while there is no step: the step it would be,
+    /// and the line under it says why that cannot be now.
+    pub fn idle(&self) -> String {
+        match &self.paused {
+            Some(paused) => format!("Continue {}", paused.operation.word()),
+            None if !self.files.is_empty() => self.says(Step::Commit),
+            None if self.ahead > 0 => self.says(Step::Push),
+            None => "Commit".into(),
         }
     }
 
@@ -321,11 +473,25 @@ impl State {
     pub fn others(&self, leaves: bool) -> Vec<Step> {
         let stuck = self.next.is_none() && !(self.reason.is_empty() && self.files.is_empty());
         let apart = self.from().is_some_and(|base| base != self.target) && self.has_commits();
+        let paused = self.paused.is_some();
+        let calm = self.onward && !paused;
+        let files = !self.files.is_empty() && !stuck && !paused;
+        let on = !self.head.is_empty() && !self.branch.is_empty();
         let possible = [
-            (Step::Commit, !self.files.is_empty() && !stuck),
-            (Step::Push, self.ahead > 0 && !self.remote.is_empty() && !stuck),
+            (Step::Continue, self.paused.as_ref().is_some_and(|paused| paused.unresolved.is_empty())),
+            (Step::Abort, paused && self.onward),
+            (Step::Commit, files),
+            (Step::CommitPush, files && self.onward && !self.remote.is_empty() && self.behind == 0),
+            (Step::Push, self.ahead > 0 && !self.remote.is_empty() && !stuck && !paused && self.behind == 0),
+            (Step::Pull, calm && self.behind > 0 && !self.rewritten),
+            (Step::Replace, calm && self.behind > 0 && self.rewritten && self.ahead > 0),
+            (Step::Update, calm && on && self.base_new > 0),
+            (Step::Rebase, calm && on && self.base_new > 0 && !self.published),
             (Step::Open, self.checked && self.pull.is_none() && self.published && self.ahead == 0 && apart && !stuck),
             (Step::View, self.pull.is_some()),
+            (Step::Amend, calm && on),
+            (Step::Discard, calm && !self.files.is_empty()),
+            (Step::Switch, calm && !leaves && !self.head.is_empty()),
             (Step::Delete, leaves),
         ];
         possible.into_iter().filter(|&(step, can)| can && Some(step) != self.next).map(|(step, _)| step).collect()
@@ -380,6 +546,8 @@ pub struct Preview {
     pub message: String,
     pub hooks: bool,
     pub signed: bool,
+    /// Of an amend: the remote branch that has the last commit already.
+    pub on: String,
 }
 
 impl Preview {
@@ -392,6 +560,7 @@ impl Preview {
             message: text(&root, "message").unwrap_or_default(),
             hooks: flag(body, &root, "hooks")?,
             signed: flag(body, &root, "signed")?,
+            on: text(&root, "on").unwrap_or_default(),
         })
     }
 }

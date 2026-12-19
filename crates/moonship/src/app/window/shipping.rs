@@ -5,7 +5,8 @@ use crate::app::changes::Shown;
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::computers::Choice;
-use crate::app::shipping::{Front, Outcome as Pressed, Seeing, Step};
+use crate::app::question::{Question, Tone, Words as Asked};
+use crate::app::shipping::{Asking, Front, Outcome as Pressed, Seeing, Step};
 
 impl Viewer {
     /// Where the panel shows Changes, if it does.
@@ -148,8 +149,76 @@ impl Viewer {
                 self.open_computers(view, Some(&name));
                 self.computer_choice(view, name, Choice::Install);
             }
+            Pressed::Ask(asking) => self.ask_step(view, asking),
+            Pressed::Hand(text) => {
+                if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                    self.ask_agent(view, id, handing::Words { text, notes: None });
+                }
+            }
         }
         view.request_frame();
+    }
+
+    /// Asks before a step that throws away or rewrites, in a sentence that
+    /// says what happens.
+    fn ask_step(&mut self, view: View, asking: Asking) {
+        let lines = asking.lines.iter().map(|(lost, line)| (if *lost { Tone::Lost } else { Tone::Plain }, line.clone())).collect();
+        let words = Asked { card: "ship question", cancel: "cancel", accept: "confirm" };
+        let mut question = Question::new(words, asking.title.clone(), lines, &asking.accept);
+        question.check = asking.check.clone().map(|check| (check, false));
+        self.set_aside();
+        self.ask(view, confirm::Matter::Ship(asking), question);
+    }
+
+    /// The person said yes to a step of the panel.
+    pub(super) fn step_answered(&mut self, view: View, asking: Asking, checked: bool) {
+        self.shipping.answered(view, asking, checked);
+        view.request_frame();
+    }
+
+    /// Asks before the changes of these files are discarded.
+    pub(super) fn discard_changes(&mut self, view: View, files: Vec<String>) {
+        let pressed = self.shipping.discard(files);
+        self.shipped_press(view, pressed);
+    }
+
+    /// The list of what a diff can be of, under the chip that names it.
+    pub(super) fn sources_menu(&mut self, view: View, under: Rect) {
+        let shown = self.shown_change();
+        let mut menu = menu::Menu::new();
+        let mut heading = None;
+        for source in self.shipping.sources() {
+            if source.heading != heading {
+                if let Some(words) = source.heading {
+                    menu.heading(words);
+                }
+                heading = source.heading;
+            }
+            let holds = match (&shown, &source.shown) {
+                (Some(Shown::File(_) | Shown::Side(..)), None) => true,
+                (Some(shown), Some(source)) => shown == source,
+                _ => false,
+            };
+            menu.choose(source.title, holds, menu::Offer::Source(source.shown, source.name));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// Whether the list of branches to switch to took an event.
+    pub(super) fn switch_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(pressed) = self.shipping.switch_input(view, event, self.size, self.glyphs.scale) else { return false };
+        self.shipped_press(view, pressed);
+        true
+    }
+
+    pub(super) fn draw_switcher(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        if let Some(at) = self.shipping.draw_switcher(self.size, self.glyphs.scale, &self.theme, marks) {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_switcher(&self) -> String {
+        self.shipping.describe_switcher(self.size, self.glyphs.scale)
     }
 
     /// A step chosen from the menu under the button.
@@ -176,6 +245,12 @@ impl Viewer {
     pub(super) fn open_change(&mut self, view: View, what: Shown, name: &str) {
         self.unveil();
         self.open_review(view, Some(what), name);
+    }
+
+    /// A diff of another source: none is what is not committed.
+    pub(super) fn open_change_source(&mut self, view: View, what: Option<Shown>, name: &str) {
+        self.unveil();
+        self.open_review(view, what, name);
     }
 
     /// The file itself, as it is on disk.

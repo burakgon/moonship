@@ -63,6 +63,11 @@ pub(super) enum Offer {
     Diff(String),
     Changed(String),
     CopyPath(String),
+    /// What a diff is of: a source, with what it is called; none is the
+    /// changes not committed.
+    Source(Option<changes::Shown>, String),
+    /// These files are discarded, once the person says so.
+    Discard(Vec<String>),
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
@@ -139,6 +144,10 @@ impl Menu {
         if !matches!(self.items.last(), None | Some(MenuItem::Separator)) {
             self.items.push(MenuItem::Separator);
         }
+    }
+
+    pub(super) fn heading(&mut self, words: &str) {
+        self.items.push(MenuItem::Heading(words.into()));
     }
 }
 
@@ -251,11 +260,15 @@ impl Viewer {
             let about = matches!(offer, changes::Offer::Note(_));
             if about && !notes {
                 menu.items.push(MenuItem::Heading("Notes".into()));
-            } else if !about && (notes || offer == changes::Offer::BringBack) {
+            } else if !about && (notes || matches!(offer, changes::Offer::BringBack | changes::Offer::NextChange | changes::Offer::Spaces)) {
                 menu.rule();
             }
             notes = about;
-            menu.add(title, Offer::Review(offer));
+            match offer {
+                changes::Offer::NextChange => menu.command("Next Change", Offer::Review(offer), "\u{f701}", modifiers::OPTION),
+                changes::Offer::PreviousChange => menu.command("Previous Change", Offer::Review(offer), "\u{f700}", modifiers::OPTION),
+                _ => menu.add(title, Offer::Review(offer)),
+            }
         }
         self.offer_at(view, menu, Some(under));
     }
@@ -268,7 +281,11 @@ impl Viewer {
             menu.add("Open File", Offer::Changed(path.clone()));
         }
         menu.rule();
-        menu.add("Copy Path", Offer::CopyPath(path));
+        menu.add("Copy Path", Offer::CopyPath(path.clone()));
+        if let Some((title, files)) = self.shipping.discards(&path) {
+            menu.rule();
+            menu.add(title, Offer::Discard(files));
+        }
         self.offer(view, menu);
     }
 
@@ -663,6 +680,8 @@ impl Viewer {
             Offer::Diff(path) => self.open_change(view, changes::Shown::File(path), ""),
             Offer::Changed(path) => self.open_changed_file(view, path),
             Offer::CopyPath(path) => self.copy_changed_path(view, &path),
+            Offer::Source(shown, name) => self.open_change_source(view, shown, &name),
+            Offer::Discard(files) => self.discard_changes(view, files),
             Offer::Preview(preview, how) => {
                 if how != previews::Open::Stop {
                     self.put_search_away(view);

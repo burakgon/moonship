@@ -353,14 +353,18 @@ impl Comparison {
         comparison.list = changed(root, name, &data)?;
         Ok(comparison)
     }
-    pub fn preview(&self, file: &File) -> Result<Patch> {
+    pub fn preview(&self, file: &File, shape: u8) -> Result<Patch> {
         let mut args = self.args(true);
+        // Before the revisions and their paths.
+        let mut rest = args.split_off(args.iter().position(|arg| *arg == "--src-prefix=a/").map_or(args.len(), |at| at + 2));
+        super::shape(&mut args, shape);
+        args.append(&mut rest);
         if let Some(path) = file.from.as_deref() {
             args.push(path)
         }
         args.push(&file.path);
         let root = Path::new(&self.list.root);
         let data = git(root, &args, None, FAILED)?;
-        finish_patch(root, file, data)
+        super::shaped(root, file, data, shape)
     }
 }

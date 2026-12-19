@@ -50,6 +50,10 @@ enum Action {
     /// Leaves the lines alone, or the diff.
     Back,
     Copy,
+    /// The chip that names what the diff is of.
+    Sources,
+    /// The file in view is discarded, or every change.
+    Discard(bool),
 }
 
 /// What a review shows: a file as it differs from the last commit, or what a
@@ -59,7 +63,14 @@ pub enum Shown {
     File(String),
     Commit([u8; 32]),
     Branch([u8; 32]),
+    /// A file in conflict, by one of its sides: the branch's own, or what
+    /// comes in, each against the version both started from.
+    Side(String, bool),
 }
+
+/// How the window shapes a diff while it is open: whitespace hidden, the
+/// whole file. Every review takes it as it is.
+static SHAPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// What the panel has told since: how often it looked, and the commits of
 /// the branch as they are now.
@@ -76,6 +87,11 @@ pub enum Outcome {
     File(String, usize),
     /// What else there is to do, under its button.
     Menu(Rect),
+    /// The sources there are to see a diff of, under the chip that names
+    /// the one in view.
+    Sources(Rect),
+    /// These files are to be discarded, once the person says so.
+    Discard(Vec<String>),
 }
 
 /// What the menu offers.
@@ -87,6 +103,13 @@ pub enum Offer {
     Note(usize),
     DeleteNotes,
     BringBack,
+    /// Since 0.29: whitespace hidden or shown again, the whole file or its
+    /// changes alone.
+    Spaces,
+    Whole,
+    /// The next change in the file, and the one before.
+    NextChange,
+    PreviousChange,
 }
 
 /// The workspace a review is of, and how its computer is asked: 0.17 knows
@@ -126,6 +149,7 @@ enum From {
     Branch,
 }
 
+
 impl From {
     fn of(source: Option<&Source>) -> Self {
         match source {
@@ -150,6 +174,8 @@ struct Page {
 
 struct Reading {
     want: Want,
+    /// It was asked shaped.
+    shaped: bool,
     /// What was in view is only read again.
     renews: bool,
     since: Instant,
@@ -210,6 +236,10 @@ pub struct Changes {
     hovering: Option<Action>,
     pressed: Option<Action>,
     notice: Option<(&'static str, Instant)>,
+    /// A file in conflict is seen by one side, with what that is called.
+    side: Option<(bool, String)>,
+    /// Its computer does not shape a diff: it is from before 0.29.
+    plain: bool,
 }
 
 impl Changes {
@@ -246,12 +276,20 @@ impl Changes {
             hovering: None,
             pressed: None,
             notice: None,
+            side: None,
+            plain: false,
         }
     }
 
     pub fn show(&mut self, view: View, what: Option<Shown>, name: &str) {
+        let side = match &what {
+            Some(Shown::Side(_, theirs)) => Some((*theirs, name.to_owned())),
+            _ => None,
+        };
+        // Another side is another diff of the same file.
+        self.side = side;
         let (source, want) = match what {
-            Some(Shown::File(path)) => (None, Want::File(path, None)),
+            Some(Shown::File(path) | Shown::Side(path, _)) => (None, Want::File(path, None)),
             Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false }), Want::First),
             Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true }), Want::First),
             None => (None, Want::First),
@@ -271,11 +309,33 @@ impl Changes {
         Some(match &self.source {
             Some(source) if source.branch => Shown::Branch(source.key),
             Some(source) => Shown::Commit(source.key),
-            None => Shown::File(match self.reading.as_ref().map(|reading| &reading.want) {
-                Some(Want::File(path, _)) => path.clone(),
-                _ => self.file.as_ref()?.path.clone(),
-            }),
+            None => {
+                let path = match self.reading.as_ref().map(|reading| &reading.want) {
+                    Some(Want::File(path, _)) => path.clone(),
+                    _ => self.file.as_ref()?.path.clone(),
+                };
+                match &self.side {
+                    Some((theirs, _)) => Shown::Side(path, *theirs),
+                    None => Shown::File(path),
+                }
+            }
         })
+    }
+
+    /// The file in view, where it is one of the workspace's changes.
+    pub fn changed_file(&self) -> Option<String> {
+        self.source.is_none().then(|| self.file.as_ref().filter(|file| file.status != 'U').map(|file| file.path.clone())).flatten()
+    }
+
+    /// How a diff is shaped now.
+    fn shape(&self) -> u8 {
+        let side = match self.side {
+            Some((true, _)) => review::THEIRS,
+            Some((false, _)) => review::OURS,
+            None => 0,
+        };
+        let chosen = if self.plain { 0 } else { SHAPE.load(std::sync::atomic::Ordering::Relaxed) };
+        chosen | if self.source.is_none() { side } else { 0 }
     }
 
     pub fn can_switch(&self) -> bool {
@@ -331,7 +391,8 @@ impl Changes {
     }
 
     fn call(&self) -> Call {
-        self.source.as_ref().map_or(self.home.call, |source| self.home.call.compare(source.key))
+        let call = self.source.as_ref().map_or(self.home.call, |source| self.home.call.compare(source.key));
+        call.shaped(self.shape())
     }
 
     /// Reads a file that changed: from the list that is here, or from one
@@ -349,8 +410,9 @@ impl Changes {
         // Until then the last one stays in view.
         view.waker().wake_after(PATIENCE + Duration::from_millis(2));
         (self.newer, self.again) = (None, false);
+        let shaped = call.shape() != 0;
         match std::thread::Builder::new().name("changes".into()).spawn(work) {
-            Ok(_) => self.reading = Some(Reading { want, renews: fresh, since: Instant::now(), answer }),
+            Ok(_) => self.reading = Some(Reading { want, shaped, renews: fresh, since: Instant::now(), answer }),
             Err(_) => self.trouble = "This computer has no room for another task right now.".into(),
         }
         view.request_frame();
@@ -370,8 +432,15 @@ impl Changes {
                     }
                 }
                 answer => {
-                    if let Some(Reading { want, renews, .. }) = self.reading.take() {
-                        self.take(want, renews, answer.unwrap_or(Err(LOST)));
+                    if let Some(Reading { want, renews, shaped, .. }) = self.reading.take() {
+                        let answer = answer.unwrap_or(Err(LOST));
+                        // A computer before 0.29 is asked as before.
+                        if shaped && answer.as_ref().err().is_some_and(|reason| review::older(reason)) {
+                            (self.plain, self.side) = (true, None);
+                            self.read(view, want, true);
+                            return;
+                        }
+                        self.take(want, renews, answer);
                     }
                     if self.find.open && self.find.stale(self.file.as_ref()) {
                         self.scan(view);
@@ -554,6 +623,7 @@ impl Changes {
         {
             let file = &list.files[if back { at + count - 1 } else { at + 1 } % count];
             self.find.close();
+            self.side = None;
             self.read(view, Want::File(file.path.clone(), Some(file.staged)), false);
         }
     }
@@ -572,6 +642,15 @@ impl Changes {
         offers.push(("Copy Path".into(), Offer::CopyPath));
         if self.source.is_none() && file.status != 'D' {
             offers.push(("Open File".into(), Offer::Open));
+        }
+        if self.diff.is_some() {
+            offers.push(("Next Change".into(), Offer::NextChange));
+            offers.push(("Previous Change".into(), Offer::PreviousChange));
+        }
+        if !self.plain && self.home.call.shaped(review::HIDE_SPACE).shape() != 0 {
+            let shape = SHAPE.load(std::sync::atomic::Ordering::Relaxed);
+            offers.push((if shape & review::HIDE_SPACE != 0 { "Show Whitespace" } else { "Hide Whitespace" }.into(), Offer::Spaces));
+            offers.push((if shape & review::WHOLE != 0 { "Show Changes Only" } else { "Show Whole File" }.into(), Offer::Whole));
         }
         let notes = &self.review.notes;
         offers.extend(notes.iter().enumerate().map(|(at, note)| {
@@ -619,6 +698,15 @@ impl Changes {
             }
             Offer::DeleteNotes => self.review.clear(),
             Offer::BringBack => self.review.bring_back(),
+            Offer::NextChange | Offer::PreviousChange => {
+                let page = self.room.map_or(20., |(area, scale)| self.geometry(area, scale).page());
+                self.jump(view, offer == Offer::PreviousChange, page);
+            }
+            Offer::Spaces | Offer::Whole => {
+                let bit = if offer == Offer::Spaces { review::HIDE_SPACE } else { review::WHOLE };
+                SHAPE.fetch_xor(bit, std::sync::atomic::Ordering::Relaxed);
+                self.renew(view);
+            }
         }
         view.request_frame();
         Outcome::Stay
@@ -679,8 +767,29 @@ impl Changes {
                 self.told(view, if done { "Copied" } else { "Could not copy" });
             }
             More | Body => {}
+            Sources => {}
+            Discard(all) => {
+                let files: Vec<String> = match (&self.list, all) {
+                    (Some(list), true) if self.source.is_none() => list.files.iter().map(|file| file.path.clone()).collect(),
+                    _ => self.changed_file().into_iter().collect(),
+                };
+                if !files.is_empty() {
+                    return Outcome::Discard(files);
+                }
+            }
         }
         Outcome::Stay
+    }
+
+    /// What the chip at the top says the diff is of.
+    fn source_title(&self) -> String {
+        let source = if self.late() { &self.source } else { &self.seen };
+        match (source, &self.side) {
+            (Some(source), _) if source.branch => "This Branch".into(),
+            (Some(source), _) => source.name.clone(),
+            (None, Some((_, name))) => name.clone(),
+            (None, None) => "Uncommitted".into(),
+        }
     }
 }
 
