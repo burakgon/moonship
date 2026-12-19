@@ -99,6 +99,9 @@ struct TerminalMenu: View {
     let id: TerminalID
     @Environment(Fleet.self) private var fleet
     var body: some View {
+        if let terminal = host.terminals[id], terminal.showsChatView {
+            ChatMenuItems(host: host, terminal: terminal, feed: terminal.chatFeed())
+        }
         Button("Find", systemImage: "magnifyingglass") {
             fleet.select(host, id)
             host.terminals[id]?.isFinding = true

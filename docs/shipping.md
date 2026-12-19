@@ -274,19 +274,22 @@ What it tells by itself goes only through `moonship chat send` to a
 Terminal that holds a chat, or an agent whose conversation Moonship
 follows, at that moment. Nothing is typed into a Terminal. Where there is
 no such agent, or the send is refused, nothing is sent: `untold` in the
-`pull-page` answer says why, the page shows it with **Tell the Agent**, and
+`pull-page` answer says why, the page shows it with **Hand to the Agent**, and
 `pull-ask WORKSPACE NUMBER news` gives the text for you to send. A send
 that runs out of time is not repeated, and `untold` says so.
 
 Comments are told by themselves only when GitHub names their writer the
 repository's owner, a member of its organization or a collaborator
-(`authorAssociation` `OWNER`, `MEMBER` or `COLLABORATOR`), or an app
-installed on it (an author of type `Bot`). Each is quoted with who wrote
-it. Comments by everyone else are counted in `outside` and go to the
-agent only through `pull-ask` with `review`, `thread` or `news`. Failed
-checks and conflicts are the repository's own and are told as they are.
-Control characters other than line breaks and tabs are dropped from every
-comment, review and check note as GitHub's answer is read. `pulls` lists what was seen of each workspace's pull
+(`authorAssociation` `OWNER`, `MEMBER` or `COLLABORATOR`), people and apps
+alike: an app installed on a repository may write what a stranger asked
+it to. Each is quoted with who wrote it. Comments by everyone else are
+counted in `outside` and go to the agent only through `pull-ask` with
+`review`, `thread` or `news`. Failed checks and conflicts are the
+repository's own and are told as they are. Control and format characters
+(Unicode's Cc and Cf, such as an escape or a turn of the writing's
+direction) other than line breaks and tabs are dropped from every comment,
+review and check note as GitHub's answer is read, and every other way of
+breaking a line becomes a line break, so that each line is quoted. `pulls` lists what was seen of each workspace's pull
 request: `number`, `state`, `checks`, `conflict`, `event`, `what` and
 `news`, the last thing that changed. The watcher looks only at
 workspaces with a terminal open, and the token stays with GitHub CLI.

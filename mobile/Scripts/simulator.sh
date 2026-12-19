@@ -13,6 +13,7 @@ long_chat="$PWD/mobile/Scripts/long-chat.py"
 follow_chat="$PWD/mobile/Scripts/follow-chat.py"
 copy_chat="$PWD/mobile/Scripts/copy-chat.py"
 conversations="$PWD/mobile/Scripts/conversations.py"
+round_chat="$PWD/mobile/Scripts/round-chat.py"
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
 fi
@@ -239,6 +240,30 @@ for line in sys.stdin:
         typed "Rework how old invoices are brought in from the bank (Branch)" idle "The import is done. 214 rows, none twice."
         typed "Rework how old invoices are brought in from the bank (Branch 2)" working "Reading statements/2019.csv"
     fi
+fi
+# MS_TEST_CHAT_PLAY=round: the played chats of the phones' 0.29: one at work
+# with a command, a sub-agent and a shell in the background and its plan;
+# one whose plan ran out. In orbit with the scene, else in Projects; orbit
+# also gets an action of its own and one of its repository's that asks
+# before it runs by itself.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == round ]]; then
+    python3 -I "$round_chat" waiting "$MS_TEST_DIR/waiting.jsonl"
+    python3 -I "$round_chat" limit "$MS_TEST_DIR/limit.jsonl"
+    where="$MS_TEST_DIR/Projects"
+    if [[ -n "${dev:-}" ]]; then
+        where="$dev/orbit"
+        mkdir -p "$where/.moonship"
+        printf '{"version":1,"actions":[{"name":"Seed","command":"make seed","icon":"configure","when":"made"}]}\n' \
+            >"$where/.moonship/actions.json"
+        fixture projects actions "$where" add Tests "cargo test" --icon test >/dev/null
+        fixture projects actions "$where" add Serve "npm run dev" --icon play >/dev/null
+        # Its last conversations, for New Workspace with the keyboard up.
+        python3 -I "$round_chat" transcripts "$MS_TEST_DIR" "$where"
+    fi
+    played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/waiting.jsonl")
+    fixture rename "$played" "Waiting"
+    played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/limit.jsonl")
+    fixture rename "$played" "Plan ran out"
 fi
 fixture focus "${scene_focus:-$first}"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then

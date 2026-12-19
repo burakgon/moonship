@@ -280,6 +280,9 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         ("d", COMMAND_SHIFT) => ("d", CS | OPTION),
         // Ctrl+Shift+F is Find, so Find in Project takes Alt with it.
         ("f", COMMAND_SHIFT) => ("f", CS | OPTION),
+        // Find and Replace takes H, replace's key in GNOME's editors and VS
+        // Code; Ctrl+Shift+H is Find Previous, so with Alt, as above.
+        ("f", COMMAND_OPTION) => ("h", CS | OPTION),
         // Ghostty zooms a split with Ctrl+Shift+Enter.
         ("p" | "\r", COMMAND_SHIFT) => (key, CS),
         ("b" | "m", COMMAND_SHIFT) if browser => (key, CS),
@@ -1334,6 +1337,8 @@ mod tests {
         // What macOS reaches with Shift and Command has a key of its own.
         assert_eq!(accel("c", COMMAND | SHIFT), "<Control><Shift>x");
         assert_eq!(accel("g", COMMAND | SHIFT), "<Control><Shift>h");
+        assert_eq!(accel("f", COMMAND | SHIFT), "<Control><Shift><Alt>f");
+        assert_eq!(accel("f", COMMAND | OPTION), "<Control><Shift><Alt>h");
         assert_eq!(accel("d", COMMAND | SHIFT), "<Control><Shift><Alt>d");
         assert_eq!(accel("\r", COMMAND | SHIFT), "<Control><Shift>Return");
         assert_eq!(accel("\u{f702}", COMMAND | OPTION), "<Control><Shift>Left");

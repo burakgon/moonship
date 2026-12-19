@@ -163,11 +163,14 @@ data class Sidebar(
     val clock: Long = 0,
     /** The Terminals started through a profile that is not their agent's own (0.25), with the profile's id: `claude@work`. */
     val profiles: Map<Int, String> = emptyMap(),
+    /** What 0.29 tells of the list (rows put away, workspaces muted, the bell): none from a computer before it. */
+    val list: ListMarks? = null,
 ) {
     /** The same, with [since] told by the clock that says [now], as this phone's does, and not by the computer's: another
      * computer's clock may be hours off. It keeps no clock then, so that the same message again is the same Sidebar. */
     fun byClock(now: Long) = if (clock == 0L) this
-        else copy(since = since.mapValues { (_, second) -> now - (clock - second).coerceAtLeast(0) }, clock = 0)
+        else copy(since = since.mapValues { (_, second) -> now - (clock - second).coerceAtLeast(0) }, clock = 0,
+            list = list?.byClock(clock, now))
 
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
@@ -184,6 +187,40 @@ data class Sidebar(
         return ordered.filter { child ->
             if (parents[child] in branch) branch.add(child) else false
         }
+    }
+}
+
+/** A row of the list a person put away (0.29): a workspace by its id, or an agent by its Terminal. */
+data class ListRow(val workspace: String? = null, val terminal: Int? = null) {
+    /** As `moonship list` takes it. */
+    val word get() = workspace ?: terminal.toString()
+}
+
+/** How a row is put away, since when, and why: done (by a person, a merge, a rule of days or a task), snoozed until a
+ * time, or archived. Times are seconds since 1970 by this phone's clock once [Sidebar.byClock] told them. */
+data class ListMark(val put: Put, val until: Long, val at: Long, val why: Why) {
+    enum class Put { Done, Snoozed, Archived }
+    enum class Why { Person, Merged, Untouched, Task }
+}
+
+/** What 0.29 tells after the Sidebar's awake flag: each Terminal's workspace, the rows put away, the workspaces muted, the
+ * rows looked at lately, and how the bell's list changed with how many of it are unread. */
+data class ListMarks(
+    val workspaces: Map<Int, String> = emptyMap(),
+    val marks: Map<ListRow, ListMark> = emptyMap(),
+    val muted: Set<String> = emptySet(),
+    val touched: Map<ListRow, Long> = emptyMap(),
+    val notices: Long = 0,
+    val unread: Int = 0,
+) {
+    fun mark(workspace: String) = marks[ListRow(workspace = workspace)]
+    fun mark(terminal: Int) = marks[ListRow(terminal = terminal)]
+
+    internal fun byClock(clock: Long, now: Long): ListMarks {
+        fun shift(at: Long) = now - (clock - at).coerceAtLeast(0)
+        return copy(marks = marks.mapValues { (_, mark) ->
+            mark.copy(at = shift(mark.at), until = if (mark.put == ListMark.Put.Snoozed) now + (mark.until - clock).coerceAtLeast(0) else mark.until)
+        }, touched = touched.mapValues { (_, at) -> shift(at) })
     }
 }
 
@@ -277,7 +314,7 @@ class Request private constructor(
         else -> 20_000L
     }
     internal val blocksRecovery get() = when (tag) {
-        8, 11, 21, 39, 42, 64 -> false
+        8, 11, 21, 39, 42, 64, 130 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
         56 -> directoryOperation !in setOf("list", "ship", "bases", "conversations")
         else -> true
@@ -306,6 +343,15 @@ class Request private constructor(
             }.frame()
             verify(frame.size <= 32 * 1024 + 4, Failure.Overflow)
             return Request(56, frame, null, null, null, args.first())
+        }
+        /** `moonship list` in its words (0.29, tag 130): rows put away and the bell. */
+        internal fun list(vararg words: String): Request {
+            val frame = Writer().apply {
+                tag(130, words.size)
+                words.forEach { blob(it.encodeToByteArray(throwOnInvalidSequence = true)) }
+            }.frame()
+            verify(frame.size <= 8 * 1024, Failure.Overflow)
+            return Request(130, frame, null, null, null)
         }
         internal fun write(id: Int, data: ByteArray) = command(4, id) { blob(data) }
         internal fun resize(id: Int, size: GridSize) = command(8, id) { grid(size) }

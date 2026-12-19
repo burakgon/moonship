@@ -56,7 +56,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     LaunchedEffect(room, host.bridge, host.connectionId, host.interactive) { room.attach() }
     val working = room.state?.working == true
-    val rows = remember(room.items, room.opened.toMap(), working) { chatRows(room.items, room.opened, working).asReversed() }
+    val compacting = room.state?.phase == "compacting"
+    val shows = prefs.chatSteps
+    val rows = remember(room.items, room.opened.toMap(), working, shows) { chatRows(room.items, room.opened, working, shows).asReversed() }
     val list = rememberLazyListState()
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
@@ -68,6 +70,16 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // Older items come before the top is reached; what is in view stays where it is.
     val nearTop by remember(rows.size) { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size - 8 } }
     LaunchedEffect(nearTop, room.ready, rows.size) { if (nearTop && room.ready) room.older() }
+    // A step opened from the strip comes into view.
+    LaunchedEffect(room.goTo, rows) {
+        val key = room.goTo ?: return@LaunchedEffect
+        val at = rows.indexOfFirst { it.key == key }
+        if (at >= 0) {
+            follow = false
+            list.animateScrollToItem(at + room.outbox.size + if (compacting) 1 else 0)
+            room.goTo = null
+        }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var invitation by remember(room) { mutableStateOf<WebInvitation?>(null) }
@@ -92,6 +104,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     Modifier.fillMaxSize().testTag("chat-list"), state = list, reverseLayout = true,
                     contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
                 ) {
+                    if (compacting) item("compacting") { CompactingRow() }
                     // What was said and is not yet taken waits at the end, in the app.
                     items(room.outbox.asReversed(), key = { "o" + it.key }) { outgoing -> Waiting(room, outgoing) }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
@@ -105,7 +118,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     if (room.refused != null) Text(said(room.refused!!), Modifier.padding(24.dp), color = ink.muted, fontSize = 15.sp)
                     else WorkSign(size = 22.dp)
                 }
-                if (!atEnd && rows.isNotEmpty()) {
+                // Not over the one line a phone held sideways keeps while one writes.
+                if (!atEnd && rows.isNotEmpty() && !crowdedWhileWriting()) {
                     val label = t(R.string.chat_to_end)
                     Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(38.dp).clip(CircleShape)
                         .background(ink.card).clickable(role = Role.Button) {
@@ -121,6 +135,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     invitation?.let { WebReview(it) { invitation = null } }
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
+    RewindQuestion(room)
+    ChatPanel(room)
+    if (room.continuing) ContinuePicker(room, null) { room.continuing = false }
 }
 
 /** A chat lies on the ground of a Terminal in the same theme (light: white), from the header to the foot. */
@@ -130,7 +147,6 @@ internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.t
 /** What stands under the conversation: the plan of the running turn and the composer. */
 @Composable
 private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, tall: androidx.compose.ui.unit.Dp) {
-    val plan = room.items.lastOrNull { it.kind == "plan" }?.takeIf { plan -> room.state?.working == true && plan.turn == room.items.lastOrNull { it.kind == "turn" }?.id }
     val card = room.asking
     if (card != null && card.json.optString("of") == "choose") {
         // The conversation waits for it, and it stands in the composer's place: it has most of the room, and nearly all
@@ -140,7 +156,7 @@ private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, ta
         val most = tall * if (writing) .95f else .75f
         val whole = most < 280.dp
         Column(Modifier.heightIn(max = most).then(if (whole) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
-            if (plan != null) PlanBar(room, plan)
+            WorkStrip(room)
             Blocked(room)
             QuestionCard(room, card, whole)
         }
@@ -149,10 +165,14 @@ private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, ta
     // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
     // and the conversation keeps the rest.
     val most = tall * .6f
+    val crowded = crowdedWhileWriting()
     Box(Modifier.heightIn(max = most)) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (plan != null) PlanBar(room, plan)
-            Blocked(room)
+            if (!crowded) {
+                WorkStrip(room)
+                GoingOn(room)
+                Blocked(room)
+            }
             if (card != null) AllowCard(room, card, most)
         }
         // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
@@ -169,37 +189,6 @@ private fun StopAlone(room: ChatRoom) {
         Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text).clickable(role = Role.Button) { room.stop() }
             .semantics { contentDescription = label }.testTag("chat-stop"), contentAlignment = Alignment.Center) {
             Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
-        }
-    }
-}
-
-@Composable
-private fun PlanBar(room: ChatRoom, plan: ChatItem) {
-    val steps = plan.json.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
-    if (steps.isEmpty()) return
-    val open = room.opened["plan"] == true
-    val now = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 } ?: steps.indexOfFirst { it.optString("state") == "next" }.coerceAtLeast(0)
-    Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .background(ink.text.copy(alpha = .06f))) {
-        Row(Modifier.fillMaxWidth().height(40.dp).clickable(role = Role.Button) { room.opened["plan"] = !open }
-            .padding(horizontal = 14.dp).testTag("chat-plan"), verticalAlignment = Alignment.CenterVertically) {
-            WorkSign(size = 15.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(steps[now].optString("text"), Modifier.weight(1f), fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink.text)
-            Text(t(R.string.chat_plan_of, now + 1, steps.size), color = ink.quiet, fontSize = 13.sp)
-            Glyph(if (open) G.ChevronDown else G.ChevronRight, tint = ink.quiet, size = 14.dp)
-        }
-        if (open) for (step in steps) {
-            val done = step.optString("state") == "done"
-            Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                when (step.optString("state")) {
-                    "doing" -> WorkSign(size = 15.dp)
-                    "done" -> Glyph(G.CircleCheck, tint = ink.quiet, size = 15.dp)
-                    else -> Glyph(G.Circle, tint = ink.quiet, size = 15.dp)
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(step.optString("text"), color = if (done) ink.muted else ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
         }
     }
 }
@@ -222,6 +211,8 @@ private fun ChatRowView(
                 if (files) FilesButton(row.turn) { state.fleet.open(ReviewPage(session)) }
                 // As far in as the words it copies.
                 row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}")) }
+                // Fork from Here and Continue with Another Agent (0.29), beside Copy.
+                row.words?.let { AnswerTakeback(state, room, it) }
             }
         }
         is ChatRow.Answered -> AnsweredRow(room, row.item)
@@ -240,14 +231,18 @@ private fun Said(room: ChatRoom, item: ChatItem) {
         val others = remember(item) { ChatPicture.others(item) }
         if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(bottom = 8.dp), share = .84f, atEnd = true)
         for (name in others) ChatFileChip(name, Modifier.padding(bottom = 4.dp).widthIn(max = 300.dp))
+        var menu by remember(item.id) { mutableStateOf(false) }
         if (item.text.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val sending = item.state == "sending"
+            // A press offers Copy and Edit from Here (0.29); a long press selects words, as before.
             SelectionContainer {
                 Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp))
+                    .clickable(role = Role.Button) { menu = true }
                     .background(if (ink.dark) ink.text.copy(alpha = .09f) else Color(0xFFEBEBEC)).padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}"),
                     // Set as the answers are: Material spaces letters wider by itself.
                     color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp)
             }
+            Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu) { menu = false } }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
         val by = item.json.optString("by")
@@ -285,8 +280,10 @@ private fun readCached(text: String, open: Boolean): List<MdBlock> =
 @Composable
 private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
     val ms = row.turn.json.optLong("ms", -1)
-    val label = if (ms < 1_000 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
+    val worked = if (ms < 1_000 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
         else t(R.string.chat_worked, duration(ms))
+    // What it folds: how many steps.
+    val label = if (row.steps > 0) worked + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else worked
     val opened = if (row.open) t(R.string.chat_opened) else t(R.string.chat_folded)
     Column {
         Row(Modifier.padding(top = 14.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
@@ -382,7 +379,10 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
                 if (add > 0) Text("+$add", color = ink.good, fontSize = 13.sp)
                 if (del > 0) Text("−$del", color = ink.danger, fontSize = 13.sp)
             } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
+            if (item.state == "doing" && json.optBoolean("stop")) StepStop(room, item)
         }
+        // A command that runs shows its last lines as they come.
+        if (!open && item.state == "doing" && json.optString("verb") == "run" && item.out.isNotBlank()) LiveLines(item)
         // What it looked at, or was given: seen without opening it.
         val pictures = remember(item) { ChatPicture.of(item) }
         if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(start = 28.dp, bottom = 8.dp))
@@ -517,12 +517,12 @@ private fun RunRow(room: ChatRoom, row: ChatRow.Run) {
     val pictures = remember(row) { row.items.flatMap(ChatPicture::of) }
     Column {
         Row(Modifier.padding(top = 4.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button) { room.opened["run" + row.id] = true }.testTag("run-${row.id}"),
+            .clickable(role = Role.Button) { room.opened["run" + row.id] = !row.open }.testTag("run-${row.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(text, color = ink.muted, fontSize = 14.sp)
-            Glyph(G.ChevronRight, tint = ink.quiet, size = 14.dp)
+            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = ink.quiet, size = 14.dp)
         }
-        if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(top = 4.dp, bottom = 8.dp)) { room.opened["run" + row.id] = true }
+        if (pictures.isNotEmpty() && !row.open) ChatStrip(room, pictures, Modifier.padding(top = 4.dp, bottom = 8.dp)) { room.opened["run" + row.id] = true }
     }
 }
 
@@ -630,6 +630,7 @@ private fun deviceKind(): String =
 
 @Composable
 private fun NoteRow(room: ChatRoom, item: ChatItem) {
+    if (item.json.optString("of") == "compact") return CompactRow(item)
     val tone = item.json.optString("tone", "plain")
     val color = when (tone) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.quiet }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("note-${item.id}"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

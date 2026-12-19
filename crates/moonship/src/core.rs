@@ -1161,6 +1161,22 @@ impl Core {
                 Some(t) => Reply::Screen { rows: t.screen.rows() },
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            // Words for an agent go in only while it has its Terminal in
+            // front: the pty's foreground group is read here, in the turn
+            // that hands the bytes on.
+            Request::WriteFor { id, pid, bytes } => {
+                let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
+                    return Reply::Failed { reason: format!("no terminal {id}") };
+                };
+                let Some(conversation) = self.layout.conversation(id).filter(|conversation| conversation.pid == pid) else {
+                    return Reply::Failed { reason: wire::ELSEWHERE.into() };
+                };
+                let title = crate::conversations::title(conversation.agent);
+                if !agent_in_front(t.pid, pid, title) {
+                    return Reply::Failed { reason: wire::behind(if title.is_empty() { "The agent" } else { title }, id) };
+                }
+                self.respond(client, Request::Write { id, bytes })
+            }
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
                 if self.layout.consultations.latest(id).is_some()
                     && sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid)).is_some() {
@@ -3080,6 +3096,19 @@ pub const SETTLE_OWED: u64 = 64 << 10;
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.
 pub const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+
+/// Whether what is typed in the Terminal whose own program is `program`
+/// reaches the agent whose conversation goes on in process `pid`, titled
+/// `title`: the group its pty has in front is that process's, or the one
+/// the agent's own program there leads, which shows a conversation that
+/// goes on in another process (Claude Code's background sessions). Not so
+/// while the agent is stopped, as Ctrl-Z stops it and gives its shell the
+/// Terminal, nor while another program has it: words then land on a
+/// shell's command line, or in that program.
+fn agent_in_front(program: Pid, pid: Pid, title: &str) -> bool {
+    let Some(front) = sys::front_group(program) else { return false };
+    sys::in_group(pid, front) || sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
+}
 
 /// The program in the foreground of a Terminal whose program is `pid`, and
 /// whether closing the Terminal would end work: whatever runs there but the
