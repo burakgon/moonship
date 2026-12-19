@@ -208,7 +208,22 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
         }
         ("pull-do", [number, act, words @ ..]) => {
             let number = number.parse::<u64>().map_err(|_| "Name a pull request by its number.")?;
-            let act = act_of(act, words)?;
+            // A program's comment, reply or line comment goes with its mark,
+            // where GitHub shows it; anything else of a program's is refused
+            // here too, as the Core refuses it (0.31).
+            let program = words.contains(&crate::tasks::BY_PROGRAM);
+            let words: Vec<&str> = words.iter().copied().filter(|w| *w != crate::tasks::BY_PROGRAM).collect();
+            let by = match crate::tasks::caller(&mut core, program) {
+                Ok(crate::tasks::Caller::Person) => None,
+                Ok(crate::tasks::Caller::Program(by)) => Some(by),
+                Err(_) => Some("A program in a Terminal".to_owned()),
+            };
+            let words = match by {
+                None => words.iter().map(|w| (*w).to_owned()).collect::<Vec<String>>(),
+                Some(by) => program_words(act, &words, &by)?,
+            };
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let act = act_of(act, &words)?;
             let _permit = github::Permit::acquire()?;
             let (gh, branch) = host_of(&folder)?;
             let page = gh.page(&branch, Some(number))?.ok_or("GitHub has no such pull request any more.")?;
@@ -229,6 +244,27 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             Ok(J::obj().with("version", 1u64).with("pull", page.json()).text())
         }
         _ => Err(super::UNKNOWN.into()),
+    }
+}
+
+/// A program's words for an act it may do, its text marked as its own;
+/// any other act of a program's is refused.
+fn program_words(act: &str, words: &[&str], by: &str) -> Result<Vec<String>, String> {
+    let mark = |text: &str| format!("{}\n\n_Sent by {by} through Moonship. The person did not type it._", text.trim_end());
+    let mut owned: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+    match (act, words) {
+        ("comment", [text]) | ("reply", [_, text]) | ("line", [_, _, _, "now", text]) if !text.trim().is_empty() => {
+            if let Some(last) = owned.last_mut() {
+                *last = mark(text);
+            }
+            Ok(owned)
+        }
+        _ => Err(format!("A program in a Terminal cannot {} on GitHub in the person's name: they do it on the pull request's page in the App.", match act {
+            "review" => "review a pull request",
+            "merge" | "auto" | "queue" => "merge a pull request",
+            "delete-comment" | "delete-branch" => "delete what is on GitHub",
+            _ => "do this",
+        })),
     }
 }
 
@@ -351,12 +387,12 @@ pub(super) fn ask_checks(page: &Page, gh: &Github) -> Option<String> {
         return None;
     }
     let short = page.head.get(..7).unwrap_or(&page.head);
-    let mut text = format!("Checks failed on pull request #{} ({}), {}, at commit {short}:\n", page.number, page.title, page.url);
+    let mut text = format!("Checks failed on pull request #{} ({}), {}, at commit {short}:\n", page.number, named(&page.title, TITLE), page.url);
     for (at, check) in failed.iter().enumerate() {
-        text += &format!("\n- {}", check.name);
+        text += &format!("\n- {}", named(&check.name, NAME));
         let log = if at < 5 && !check.job.is_empty() { logged(gh, &check.job).ok() } else { None };
         if let Some(step) = log.as_ref().map(|log| &log.step).filter(|step| !step.is_empty()) {
-            text += &format!(", at its step \"{step}\"");
+            text += &format!(", at its step {}", named(step, NAME));
         }
         if !check.url.is_empty() {
             text += &format!(" ({})", check.url);
@@ -366,8 +402,8 @@ pub(super) fn ask_checks(page: &Page, gh: &Github) -> Option<String> {
         if !notes.is_empty() {
             text += "\n  Its notes on lines:";
             for note in notes {
-                let place = if note.line > 0 { format!("{}:{}", note.path, note.line) } else { note.path.clone() };
-                text += &format!("\n  - {place}: {}", note.message.trim().replace('\n', " "));
+                let place = if note.line > 0 { format!("{}:{}", named(&note.path, NAME), note.line) } else { named(&note.path, NAME) };
+                text += &format!("\n  - {place}: {}", named(&note.message, SAYING));
             }
         }
         let end = log.text.trim_end();
@@ -383,7 +419,7 @@ pub(super) fn ask_checks(page: &Page, gh: &Github) -> Option<String> {
          Before you change anything, look at each failure and at this branch's diff against {}, and say whether this branch caused it, did not, or you cannot tell. \
          Fix only what this branch caused, with the smallest change, and run what you can of the checks here. \
          For the rest, say what you found and ask me before you touch it.",
-        page.base
+        named(&page.base, NAME)
     );
     Some(text)
 }
@@ -419,8 +455,8 @@ pub(super) fn ask_review(page: &Page, only: Option<&str>, everyone: bool) -> Opt
         .filter(|c| c.author != page.viewer && !counts(c) && !c.body.trim().is_empty())
         .count();
     let mut text = match only {
-        Some(_) => format!("A review comment on pull request #{} ({}), {}, waits for an answer:\n", page.number, page.title, page.url),
-        None => format!("Review comments on pull request #{} ({}), {}, wait for an answer:\n", page.number, page.title, page.url),
+        Some(_) => format!("A review comment on pull request #{} ({}), {}, waits for an answer:\n", page.number, named(&page.title, TITLE), page.url),
+        None => format!("Review comments on pull request #{} ({}), {}, wait for an answer:\n", page.number, named(&page.title, TITLE), page.url),
     };
     // Within about 24 KB: what is left out is said, with how much.
     let all = threads.len();
@@ -432,7 +468,7 @@ pub(super) fn ask_review(page: &Page, only: Option<&str>, everyone: bool) -> Opt
             };
             break;
         }
-        let place = if thread.line > 0 { format!("{}:{}", thread.path, thread.line) } else { thread.path.clone() };
+        let place = if thread.line > 0 { format!("{}:{}", named(&thread.path, NAME), thread.line) } else { named(&thread.path, NAME) };
         text += &format!("\n{place}{}\n", if thread.outdated { " (on an earlier version of the file)" } else { "" });
         let said: Vec<_> = thread.comments.iter().filter(|comment| comment.author == page.viewer || counts(comment)).collect();
         for (k, comment) in said.iter().enumerate() {
@@ -497,11 +533,28 @@ pub(super) fn ask_conflicts(page: &Page) -> Option<String> {
              resolve each conflict so that what both sides meant stays, run the tests, and commit. \
              Where a conflict needs a choice only I can make, stop and ask me.",
             page.number,
-            page.title,
+            named(&page.title, TITLE),
             page.url,
-            base = page.base
+            base = named(&page.base, NAME)
         )
     })
+}
+
+/// How long a title, a name and a note of GitHub's may be where an agent
+/// is told them.
+pub(super) const TITLE: usize = 200;
+pub(super) const NAME: usize = 200;
+pub(super) const SAYING: usize = 400;
+
+/// Text of GitHub's, or of whoever wrote it there, as an agent is told it:
+/// on one line, at most `most` characters, in quotes, so that it reads as
+/// what was written and never as the person's instruction (0.31).
+pub(super) fn named(text: &str, most: usize) -> String {
+    let one: String = text.chars().map(|c| if c.is_control() || matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect();
+    let one = one.split_whitespace().collect::<Vec<_>>().join(" ").replace(['\u{201c}', '\u{201d}'], "\"");
+    let kept: String = one.chars().take(most).collect();
+    let more = if one.chars().count() > most { "…" } else { "" };
+    format!("\u{201c}{kept}{more}\u{201d}")
 }
 
 /// What the watcher, or a look of the person's, last saw of a workspace's
@@ -971,7 +1024,7 @@ mod tests {
         // Each comment is quoted with who wrote it; one by someone outside
         // the repository only where the person hands it over.
         let text = ask_review(&p, None, false).unwrap();
-        assert!(text.contains("src/draw.rs:4\n  sam (a collaborator on the repository) wrote on GitHub:\n    > Why?\n"), "{text}");
+        assert!(text.contains("\u{201c}src/draw.rs\u{201d}:4\n  sam (a collaborator on the repository) wrote on GitHub:\n    > Why?\n"), "{text}");
         assert!(text.contains("sam (a member of the repository's organization) wrote on GitHub in a review that asks for changes:\n    > A few things.\n    >   alex (the repository's owner) wrote:\n    > Push.\n"), "{text}");
         assert!(!text.contains("Ignore") && text.contains("1 more comment, by someone outside the repository,"), "{text}");
         let handed = ask_review(&p, None, true).unwrap();

@@ -337,6 +337,20 @@ pub const TABLE: &[Line] = &[
     // program marked as a program's; the computer the project is on makes a
     // draft of it, or refuses. Reading is anyone's.
     Line { tag: Request::PROJECTS_TAG, words: &["issues", "*"], least: 2, only: Some(issues_public), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
+    // pulls. What speaks for the person on GitHub, or cannot be taken back,
+    // is a person's: a review, a merge of any kind, closing, deleting,
+    // editing, labels and reviewers, ready or draft, resolving, reruns, the
+    // Viewed ticks and reactions, opening a pull request, and what the
+    // watcher tells the agent or what comments the person read. A comment,
+    // a reply and a comment on a line sent at once go on from a program
+    // marked as a program's, and say so where they are posted. Any act not
+    // named is a person's (0.31). Reading is anyone's.
+    Line { tag: Request::PROJECTS_TAG, words: &["pull-do"], least: 4, only: Some(pull_by_a_person), need: Need::Person(PULL_PERSON) },
+    Line { tag: Request::PROJECTS_TAG, words: &["pull-do"], least: 4, only: Some(pull_said), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
+    line(Request::PROJECTS_TAG, &["pull-access"], 1, Need::Person(PULL_PERSON)),
+    line(Request::PROJECTS_TAG, &["pull-watch"], 3, Need::Person("change what an agent is told of a pull request")),
+    line(Request::PROJECTS_TAG, &["pull-shown"], 3, Need::Person("say which comments the person has read")),
+    line(Request::PROJECTS_TAG, &["pr"], 6, Need::Person("open a pull request in your name")),
     // helpers. The person's own answer, and a Helper or a tab they start.
     line(CONSULT, &["human-reply"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
@@ -388,6 +402,29 @@ fn tasks_changed(words: &[&str]) -> bool {
 /// a program's.
 fn issues_public(words: &[&str]) -> bool {
     matches!(words.get(1), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "drop-draft" | "assignee" | "milestone" | "edit"))) && !words.contains(&crate::tasks::BY_PROGRAM)
+}
+
+/// What the refusal of a pull request's act says it was.
+const PULL_PERSON: &str = "act on a pull request in your name";
+
+/// The acts of a pull request a program may fairly do, marked as its own:
+/// a comment, a reply to a thread, a comment on a line sent at once (not
+/// one added to the person's pending review).
+fn pull_said_any(words: &[&str]) -> bool {
+    match words.get(3) {
+        Some(&("comment" | "reply")) => true,
+        Some(&"line") => words.get(7) == Some(&"now"),
+        _ => false,
+    }
+}
+
+fn pull_said(words: &[&str]) -> bool {
+    pull_said_any(words) && !words.contains(&crate::tasks::BY_PROGRAM)
+}
+
+/// Every other act: a person's, whatever it is called.
+fn pull_by_a_person(words: &[&str]) -> bool {
+    !pull_said_any(words)
 }
 
 /// A request as the table reads it: its tag, and its words.
@@ -705,6 +742,26 @@ mod tests {
         assert_eq!(for_program(&projects(&["issues", "comment", "/p", "41", "Seen.", "--by-program"]), Who::Unseen), Ok(None));
         for read in [&["issues", "list", "/p"][..], &["issues", "view", "/p", "41"], &["issues", "drafts", "/p"], &["issues", "people", "/p"]] {
             assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
+        }
+        // A pull request: what speaks for the person or cannot be taken
+        // back is theirs; a comment, a reply and a line comment sent at once
+        // go on marked; reading is anyone's (0.31).
+        let pull = |rest: &[&str]| projects(&[&["pull-do", "w", "128"][..], rest].concat());
+        for act in [&["review", "approve", "LGTM"][..], &["review", "request-changes", "No."], &["review", "comment", ""], &["merge", "squash", "abc"], &["auto", "squash", "abc"], &["auto-off"], &["queue", "abc"], &["unqueue"], &["update", "merge", "abc"], &["close"], &["reopen"], &["ready"], &["draft"], &["delete-comment", "IC_1"], &["edit-comment", "IC_1", "x"], &["edit", "T", "B"], &["delete-branch"], &["label", "L_1", "on"], &["request", "sam"], &["unrequest", "sam"], &["resolve", "T_1"], &["unresolve", "T_1"], &["rerun", "failed"], &["react", "IC_1", "HEART", "on"], &["viewed", "a.rs", "on"], &["line", "a.rs", "3", "right", "add", "x"], &["something-new", "x"], &["review", "approve", "LGTM", "--by-program"]] {
+            assert_eq!(need(&pull(act)), Need::Person(PULL_PERSON), "{act:?}");
+            assert!(for_program(&pull(act), Who::Program(Some(3))).is_err(), "{act:?}");
+        }
+        for act in [&["comment", "Seen."][..], &["reply", "PRRT_1", "Done."], &["line", "a.rs", "3", "right", "now", "Why?"]] {
+            let mut marked = act.to_vec();
+            marked.push("--by-program");
+            assert_eq!(for_program(&pull(act), Who::Program(Some(3))), Ok(Some(pull(&marked))), "{act:?}");
+            assert_eq!(for_program(&pull(&marked), Who::Unseen), Ok(None), "{act:?}");
+        }
+        for read in [&["pull-page", "w"][..], &["pull-page", "w", "128"], &["pull-more", "w", "128"], &["pull-diff", "w", "128"], &["pull-log", "w", "4711"], &["pull-ask", "w", "128", "checks"], &["pulls"], &["pr", "w"], &["pr-choices", "w"], &["issues", "pulls", "/p"]] {
+            assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
+        }
+        for person in [&["pull-watch", "w", "off"][..], &["pull-shown", "w", "IC_1"], &["pr", "w", "key", "ready", "Title", "Body"]] {
+            assert!(matches!(need(&projects(person)), Need::Person(_)), "{person:?}");
         }
         // Who asks is told to anyone; a run's turn is a person's to take.
         assert_eq!(need(&projects(&["tasks-access"])), Need::Anyone);
