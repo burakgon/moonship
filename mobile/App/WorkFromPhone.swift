@@ -193,14 +193,11 @@ struct ActionQuestion: ViewModifier {
 enum ActionIcon {
     static func symbol(_ icon: String) -> String {
         switch icon {
-        case "play": "play"
-        case "test", "check": "checkmark.seal"
-        case "build", "hammer": "hammer"
-        case "lint", "sparkles": "sparkles"
-        case "server", "globe": "globe"
-        case "terminal": "apple.terminal"
-        case "package", "box": "shippingbox"
-        case "trash": "trash"
+        case "test": "checkmark.seal"
+        case "lint": "sparkles"
+        case "build": "hammer"
+        case "configure": "gearshape"
+        case "debug": "ant"
         default: "play"
         }
     }

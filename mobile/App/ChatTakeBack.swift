@@ -17,7 +17,10 @@ extension ChatFeed {
     /// A message the conversation can go back to: it began a turn, nothing
     /// runs, nothing is asked.
     func editable(_ item: ChatItem) -> Bool {
+        // Only a message that went from a client has a key: one the agent's
+        // own transcript brought is no place the program goes back to.
         item.kind == "user" && item.turn == nil && ["sent", "unsure"].contains(item.state ?? "")
+            && item["key"]?.string?.isEmpty == false
             && state?.can.contains("rewind") == true && !busy && (state?.asks ?? []).isEmpty && !copied(item)
     }
 
