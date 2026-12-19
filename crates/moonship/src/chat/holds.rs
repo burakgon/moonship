@@ -508,6 +508,13 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
     rows
 }
 
+/// The branch `folder` is on; none outside a repository, or detached.
+pub fn branch(folder: &str) -> Option<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(folder).args(["symbolic-ref", "--quiet", "--short", "HEAD"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let on = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !on.is_empty()).then_some(on)
+}
+
 /// What a review may look at in `folder`'s repository: its branches, the
 /// one it is on first, and its last commits, each with its first line.
 pub fn review_targets(folder: &str) -> Result<J, String> {

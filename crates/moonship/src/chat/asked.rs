@@ -181,7 +181,13 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
             if let Some(place) = status.str("folder").map(|f| super::holds::homely(std::path::Path::new(f))) {
                 status.set("place", place);
             }
-            return Some(Ok(status));
+            // The branch is asked of git, away from the loop.
+            later.job(key, false, move || {
+                if let Some(branch) = super::holds::branch(&folder) {
+                    status.set("branch", branch);
+                }
+                Ok(status)
+            });
         }
         _ => {
             return match driver.asks(key, what, request) {

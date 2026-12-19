@@ -80,7 +80,8 @@ impl Kind for Status {
             lines.push(row(Icon::Agent, "Account", account));
         }
         if let Some(folder) = told.str("place").or_else(|| told.str("folder")) {
-            lines.push(Line::Row(Row { icon: Some(Icon::Folder), title: folder.to_owned(), code: true, ..Row::default() }));
+            let branch = told.str("branch").map(|b| format!("on {b}")).unwrap_or_default();
+            lines.push(Line::Row(Row { icon: Some(Icon::Folder), title: folder.to_owned(), code: true, value: branch, ..Row::default() }));
         }
         if let Some(session) = told.str("session").filter(|s| !s.is_empty()) {
             lines.push(Line::Row(Row { icon: Some(Icon::Chat), title: "Conversation".into(), note: session.to_owned(), buttons: vec![button("Copy", format!("copy:{session}"))], ..Row::default() }));
