@@ -325,21 +325,21 @@ impl Parked {
     }
 
     /// Takes a draft up again, by its place in the list, and puts `field`
-    /// (what stood in the field) aside in its place, in one write: where
-    /// that fails, both are where they were.
+    /// (what stood in the field) aside, with the draft still in the list:
+    /// where that write fails, both are where they were. The draft is let
+    /// go (`take`) once the field kept it, so that a window that ends
+    /// between leaves it put aside as well, never lost.
     pub fn take_up(&mut self, at: usize, field: Option<J>, chat: &str) -> Result<J, String> {
         if let Some(why) = &self.unreadable {
             return Err(Self::unreadable_words(why));
         }
         let draft = self.drafts.get(at).cloned().ok_or("That draft is put aside no more.")?;
-        let before = self.drafts.clone();
-        self.drafts.remove(at);
         if let Some(field) = field {
             self.drafts.push(field.with("parked", crate::chat::js::now_ms()).with("chat", chat));
-        }
-        if let Err(why) = self.keep() {
-            self.drafts = before;
-            return Err(why);
+            if let Err(why) = self.keep() {
+                self.drafts.pop();
+                return Err(why);
+            }
         }
         Ok(draft)
     }
@@ -458,9 +458,12 @@ mod tests {
         assert!(std::fs::read(&path).unwrap() == before, "the list changed");
         assert_eq!(texts(&parked), ["a", "b"]);
         assert_eq!(texts(&Parked::at(Some(path.clone()))), ["a", "b"]);
-        // Within the room: taken up, the field put aside in its place.
+        // Within the room: the field is put aside while the draft taken
+        // up is still there, and it goes once the field kept it.
         let taken = parked.take_up(0, Some(J::obj().with("text", "c")), "c2").unwrap();
         assert_eq!(taken.str("text"), Some("a"));
+        assert_eq!(texts(&Parked::at(Some(path.clone()))), ["a", "b", "c"]);
+        assert!(parked.take(0).is_some());
         assert_eq!(texts(&Parked::at(Some(path.clone()))), ["b", "c"]);
         let _ = std::fs::remove_dir_all(&folder);
     }

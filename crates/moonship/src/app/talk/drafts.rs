@@ -1,6 +1,7 @@
 //! The drafts put aside in a project (⌘S), as a panel over the field: the
 //! newest first, each with when it was put aside and what goes with it;
-//! a press or Return takes one up in the field, × or ⌘⌫ lets it go.
+//! a press or Return takes one up in the field, × or ⌘⌫ lets it go (Ctrl+
+//! Backspace on Linux).
 
 use super::chips::{Parked, parked_changes};
 use super::panel::{Do, Panel, Reply};
@@ -151,7 +152,11 @@ impl Panel for Drafts {
         let title = "Drafts put aside in this project";
         let tw = px(text::wide(Style::Section, title));
         p.text(Rect { x: r.x + px(14.), width: tw + 2, ..head }, title, Style::Section, Align::Start, c.label);
-        let keys = if self.drafts.is_empty() { "" } else { "↩ takes it up · ⌘⌫ lets it go" };
+        let keys = match (self.drafts.is_empty(), cfg!(target_os = "linux")) {
+            (true, _) => "",
+            (false, false) => "↩ takes it up · ⌘⌫ lets it go",
+            (false, true) => "Return takes it up · Ctrl+Backspace lets it go",
+        };
         let kw = px(text::wide(Style::Note, keys));
         if r.x + px(14.) + tw + px(16.) + kw < close.x - px(8.) {
             p.text(Rect { x: close.x - px(8.) - kw, width: kw + 2, ..head }, keys, Style::Note, Align::Start, c.tertiary);
@@ -245,7 +250,8 @@ impl Panel for Drafts {
         if key.composing {
             return Reply::passed();
         }
-        let command = key.modifiers & modifiers::COMMAND != 0;
+        // ⌘ is Ctrl on Linux, as in the field.
+        let primary = key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
         let plain = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0;
         match key.code {
             UP if plain && !self.drafts.is_empty() => {
@@ -259,7 +265,10 @@ impl Panel for Drafts {
                 Reply::taken()
             }
             RETURN | ENTER if plain && !self.drafts.is_empty() => self.take(self.chosen),
-            BACKSPACE | FORWARD_DELETE if command && !self.drafts.is_empty() => {
+            // ⌘⌫ or ⌘⌦ lets the chosen one go, Ctrl+Backspace or Ctrl+Delete
+            // on Linux: never a key alone, which a person who meant the
+            // field would press, as nothing brings a draft back.
+            BACKSPACE | FORWARD_DELETE if primary && !self.drafts.is_empty() => {
                 let n = self.chosen;
                 self.remove(n)
             }

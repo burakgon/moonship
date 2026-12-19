@@ -1339,7 +1339,7 @@ mod tests {
     /// Read in `talk/writing.rs` (`Talk::key`), `talk/panels/mod.rs`
     /// (`key`), `talk/asking.rs` (`card_key`), `talk/question.rs`,
     /// `talk/drafts.rs` and `talk/marking.rs`.
-    const FIELD: [(&str, usize, bool, &str, Option<&str>); 19] = [
+    const FIELD: [(&str, usize, bool, &str, Option<&str>); 20] = [
         ("\r", 0, true, "↩ in the chat's field sends", None),
         ("\r", SHIFT, true, "⇧↩ in the chat's field begins a line", None),
         ("\r", COMMAND, true, "⌘↩ in the chat's field, the other of ↩ (or Allow on a card that asks)", None),
@@ -1352,11 +1352,12 @@ mod tests {
         ("\u{f700}", OPTION, true, "⌥↑ in the chat's field, a waiting message up", None),
         ("\u{f701}", OPTION, true, "⌥↓ in the chat's field, a waiting message down", None),
         ("s", COMMAND, true, "⌘S in the chat's field puts the draft aside", None),
-        ("v", COMMAND | SHIFT, true, "⇧⌘V in the chat's field pastes words as they are", None),
+        ("v", if cfg!(target_os = "linux") { COMMAND | OPTION } else { COMMAND | SHIFT }, true, "⇧⌘V in the chat's field (Ctrl+Alt+V on Linux) pastes words as they are", None),
         ("t", OPTION, true, "⌥T in the chat's field, thinking on or off", None),
         ("b", CONTROL, true, "⌃B in the chat's field, a command to the background", None),
         ("t", CONTROL, true, "⌃T in the chat's field, the to-dos", None),
-        ("\u{7f}", COMMAND, false, "⌘⌫ in the drafts put aside lets one go", None),
+        ("\u{7f}", COMMAND, true, "⌘⌫ in the drafts put aside (Ctrl+Backspace on Linux) lets one go", None),
+        ("\u{f728}", COMMAND, true, "⌘⌦ in the drafts put aside (Ctrl+Delete on Linux) lets one go", None),
         ("z", COMMAND, true, "⌘Z on a picture marked up, Undo", Some("Undo")),
         ("z", COMMAND | SHIFT, true, "⇧⌘Z on a picture marked up, Redo", Some("Redo")),
     ];
