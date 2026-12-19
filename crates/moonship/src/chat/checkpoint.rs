@@ -62,6 +62,9 @@ pub struct Taken {
     pub left: Vec<String>,
     /// Every new file was left out: there were too many.
     pub new_left: bool,
+    /// When the file of it that changed last did, in any way: seconds and
+    /// nanoseconds since 1970 (0 where it holds none read from the disk).
+    pub latest: (i64, i64),
 }
 
 /// What taking files back did.
@@ -571,6 +574,7 @@ impl Repo {
                 }
             };
         }
+        taken.latest = is.iter().filter_map(|(_, what, _)| if let Is::Blob(_, stamp) = what { Some(stamp.ctime) } else { None }).max().unwrap_or((0, 0));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         {
             // One changed in the last seconds may change again within the

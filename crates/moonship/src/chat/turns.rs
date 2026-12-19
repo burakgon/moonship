@@ -15,10 +15,36 @@ pub const AHEAD_MOST: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long the files kept ahead of a message count for the turn it begins.
 const AHEAD_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Why a turn whose files were not kept before its message went, or that
-/// began with no message from here, has no checkpoint of before it: one
-/// made while the agent works may hold its first changes, which taking the
-/// turn back could then not undo.
+/// began with no message from here, has no checkpoint of before it where
+/// none taken before it tells what they were: one made while the agent
+/// works may hold its first changes, which taking the turn back could then
+/// not undo.
 pub const NOT_YET: &str = "its files were not yet kept when it began.";
+/// Why such a turn has none where its files changed since the last
+/// checkpoint taken before it began.
+pub const CHANGED: &str = "its files were not kept when it began, and some had changed since they last were.";
+
+/// How the files of a turn were kept as it began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// Before its message went: the agent changed nothing yet.
+    Kept,
+    /// Not before it began: its message went after waiting long enough for
+    /// them, or it began with no message from here (typed in the agent's
+    /// Terminal). Kept then all the same, they are the files before it only
+    /// where nothing changed since the last checkpoint taken before it.
+    Late,
+    /// Not at all: the folder rests from checkpoints too slow to wait for.
+    Resting,
+}
+
+/// A checkpoint taken before a turn began: its tree, when its taking began
+/// and when it was done.
+struct Quiet {
+    tree: String,
+    began: std::time::SystemTime,
+    done: std::time::SystemTime,
+}
 
 /// What must hold before files are written, asked on the thread, as it
 /// may wait: why they are not, if they are not to be.
@@ -35,9 +61,11 @@ impl std::fmt::Debug for Check {
 enum Job {
     /// The files as they are before a message goes that begins a turn.
     Ahead,
-    /// Turn `turn` began; `kept_first`: the files kept ahead of its message
-    /// were kept before the message went, so the agent changed nothing yet.
-    Began { turn: String, kept_first: bool },
+    /// The files as they are while no turn is known to run, for telling
+    /// later whether they changed before a turn whose files were kept late.
+    Quiet,
+    /// Turn `turn` began, its files kept as `start` says; `seen`: when.
+    Began { turn: String, start: Start, seen: std::time::SystemTime },
     Ended { turn: String, checkpoint: J, began: f64 },
     /// Files back to tree `to`, for the request `key`.
     Restore { key: String, to: String, what: String, check: Option<Check> },
@@ -115,6 +143,9 @@ impl Turns {
             let mut ahead_failed: Option<String> = None;
             // The last turn's new files were too many or too large to keep.
             let mut unkept = false;
+            // The last checkpoint taken before a turn began, as far as is
+            // known: none once files were taken back and not kept since.
+            let mut quiet: Option<Quiet> = None;
             // A repository too large to list at every message: no more
             // checkpoints are tried.
             let too_many = std::cell::Cell::new(false);
@@ -124,8 +155,18 @@ impl Turns {
             // A checkpoint that could not be made is told, but where the
             // repository is too large for any: that is told once, as such.
             let unrecorded = |turn: String, why: String, end: bool| (why != TOO_MANY).then_some(Done::Unrecorded { turn, why, end });
+            let quietly = |repo: &Repo, what: &str| {
+                let began = std::time::SystemTime::now();
+                take(repo, what).ok().map(|taken| Quiet { tree: taken.tree, began, done: std::time::SystemTime::now() })
+            };
             for job in asked {
+                // Files taken back: kept again once that is done.
+                let taking_back = matches!(job, Job::Restore { .. } | Job::Undo { .. });
                 let done = (|| match job {
+                    Job::Quiet => {
+                        quiet = quietly(repo.as_ref()?, "while no turn ran");
+                        None
+                    }
                     Job::Ahead => {
                         let start = std::time::Instant::now();
                         (ahead, ahead_failed) = match repo.as_ref().map(|repo| take(repo, "before a message")) {
@@ -135,15 +176,36 @@ impl Turns {
                         };
                         Some(Done::Ahead { slow: start.elapsed() > AHEAD_MOST })
                     }
-                    Job::Began { turn, kept_first } => {
-                        repo.as_ref()?;
-                        // Only as kept before its message went: one kept now
-                        // may hold what the agent already changed.
+                    Job::Began { turn, start, seen } => {
+                        let repo = repo.as_ref()?;
                         let kept = ahead.take().filter(|(_, at)| at.elapsed() < AHEAD_KEPT).map(|(taken, _)| taken);
                         let failed = ahead_failed.take();
-                        let taken = match kept {
-                            Some(taken) if kept_first => taken,
-                            _ => return unrecorded(turn, failed.unwrap_or_else(|| NOT_YET.to_owned()), false),
+                        let taken = match (start, kept) {
+                            (Start::Kept, Some(taken)) => taken,
+                            (Start::Kept, None) => return unrecorded(turn, failed.unwrap_or_else(|| NOT_YET.to_owned()), false),
+                            (Start::Resting, _) => return unrecorded(turn, NOT_YET.to_owned(), false),
+                            // Kept late, or now: the agent may have changed
+                            // files already. They are the files before the
+                            // turn only where they are the tree of the last
+                            // checkpoint done before it was seen to begin and
+                            // no file of them changed in any way since that
+                            // one began: then nothing did meanwhile, by the
+                            // agent or anyone.
+                            (Start::Late, kept) => {
+                                let taken = match kept {
+                                    Some(taken) => taken,
+                                    None => match take(repo, &format!("turn {turn} began")) {
+                                        Ok(taken) => taken,
+                                        Err(why) => return unrecorded(turn, why, false),
+                                    },
+                                };
+                                let since = |at: std::time::SystemTime| at.duration_since(std::time::UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, i64::from(d.subsec_nanos())));
+                                match &quiet {
+                                    Some(q) if q.tree == taken.tree && q.done <= seen && taken.latest < since(q.began) => taken,
+                                    Some(_) => return unrecorded(turn, CHANGED.to_owned(), false),
+                                    None => return unrecorded(turn, NOT_YET.to_owned(), false),
+                                }
+                            }
                         };
                         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                         let checkpoint = told(&taken, "before", "head");
@@ -152,10 +214,12 @@ impl Turns {
                     }
                     Job::Ended { turn, checkpoint, began: began_ms } => {
                         let repo = repo.as_ref()?;
+                        let taking = std::time::SystemTime::now();
                         let after = match take(repo, &format!("turn {turn} ended")) {
                             Ok(after) => after,
                             Err(why) => return unrecorded(turn, why, true),
                         };
+                        quiet = Some(Quiet { tree: after.tree.clone(), began: taking, done: std::time::SystemTime::now() });
                         let mut told_now = told(&after, "after", "then");
                         if after.new_left {
                             told_now.set("unkept", true);
@@ -197,6 +261,14 @@ impl Turns {
                     let _ = found.set(TOO_MANY.to_owned());
                     repo = None;
                 }
+                // Taken back: kept again before that is told, while nothing
+                // else is sent.
+                if taking_back
+                    && matches!(done, Some(Done::Restored { result: Ok(_), .. }))
+                    && let Some(repo) = repo.as_ref()
+                {
+                    quiet = quietly(repo, "after taking files back");
+                }
                 if tell.send(done.unwrap_or(Done::Nothing)).is_err() {
                     return;
                 }
@@ -222,10 +294,15 @@ impl Turns {
         self.ask(Job::Ahead);
     }
 
-    /// Turn `turn` began; `kept_first`: as the files kept ahead of its
-    /// message were, before the message went.
-    pub fn began(&mut self, turn: &str, kept_first: bool) {
-        self.ask(Job::Began { turn: turn.to_owned(), kept_first });
+    /// The files kept as they are, while no turn is known to run: told as
+    /// `Done::Nothing`.
+    pub fn quiet(&mut self) {
+        self.ask(Job::Quiet);
+    }
+
+    /// Turn `turn` began, its files kept as `start` says.
+    pub fn began(&mut self, turn: &str, start: Start) {
+        self.ask(Job::Began { turn: turn.to_owned(), start, seen: std::time::SystemTime::now() });
     }
 
     /// The files kept ahead of a message, and turn `turn` begun by it once
@@ -233,7 +310,7 @@ impl Turns {
     #[cfg(test)]
     pub fn began_as_kept(&mut self, turn: &str) {
         self.ahead();
-        self.began(turn, true);
+        self.began(turn, Start::Kept);
     }
 
     pub fn ended(&mut self, turn: &str, checkpoint: J, began: f64) {
@@ -323,16 +400,17 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_whose_files_were_not_kept_before_its_message_went_has_no_checkpoint_of_before_it() {
+    fn a_turn_whose_files_were_not_kept_before_it_began_has_no_before_where_nothing_kept_earlier_tells_what_they_were() {
         let lab = Lab::new("late");
         let mut turns = Turns::new("c51", lab.dir.to_str().unwrap());
-        // Kept ahead, but the message went before they were.
+        // Kept ahead, but the message went before they were, and no
+        // checkpoint was taken before.
         turns.ahead();
-        turns.began("t1", false);
+        turns.began("t1", Start::Late);
         let [Done::Unrecorded { turn, why, end: false }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
         assert_eq!((turn.as_str(), why.as_str()), ("t1", NOT_YET));
-        // A turn that began with no message from here: the same.
-        turns.began("t2", true);
+        // In a folder resting from slow checkpoints: none is tried.
+        turns.began("t2", Start::Resting);
         let [Done::Unrecorded { why, .. }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
         assert_eq!(why, NOT_YET);
         // Its end is still kept, with nothing it changed told.
@@ -343,6 +421,83 @@ mod tests {
         turns.began_as_kept("t3");
         let [Done::Turn { checkpoint, .. }] = &wait(&mut turns, 1)[..] else { panic!("no beginning") };
         assert!(checkpoint.str("before").is_some());
+    }
+
+    /// The checkpoint of turn `turn`'s beginning, as the thread told it.
+    fn before(turns: &mut Turns, turn: &str, start: Start) -> Result<String, String> {
+        turns.began(turn, start);
+        match &wait(turns, 1)[..] {
+            [Done::Turn { checkpoint, .. }] => Ok(checkpoint.str("before").unwrap().to_owned()),
+            [Done::Unrecorded { why, .. }] => Err(why.clone()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Turn `turn` ended: the tree of its end.
+    fn end(turns: &mut Turns, turn: &str) -> String {
+        turns.ended(turn, J::Null, 0.0);
+        let [Done::Turn { checkpoint, .. }] = &wait(turns, 1)[..] else { panic!("no end") };
+        checkpoint.str("after").unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_turn_typed_in_the_terminal_in_a_quiet_folder_is_recorded_and_goes_back_with_its_files() {
+        let lab = Lab::new("typed");
+        let mut turns = Turns::new("c56", lab.dir.to_str().unwrap());
+        turns.quiet();
+        assert!(matches!(wait(&mut turns, 1)[..], [Done::Nothing]));
+        // Typed in the agent's Terminal: kept as it began, and as nothing
+        // changed since the files were kept while no turn ran, they are the
+        // files before it.
+        let first = before(&mut turns, "t1", Start::Late).unwrap();
+        assert_eq!(first, lab.git(&["rev-parse", "HEAD^{tree}"]));
+        lab.write("src/a.rs", "fn a() { by the agent }\n");
+        lab.write("src/made.rs", "fn made() {}\n");
+        let after = end(&mut turns, "t1");
+        // The next one typed: its beginning is the end of the one before.
+        assert_eq!(before(&mut turns, "t2", Start::Late).unwrap(), after);
+        lab.write("src/a.rs", "fn a() { again }\n");
+        end(&mut turns, "t2");
+        turns.restore("k1", &first, "back to before t1", None);
+        let [Done::Restored { result: Ok(_), .. }] = &wait(&mut turns, 1)[..] else { panic!("not taken back") };
+        assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+        assert!(!lab.dir.join("src/made.rs").exists());
+        // Kept again once taken back: one typed now is recorded too.
+        assert_eq!(before(&mut turns, "t3", Start::Late).unwrap(), first);
+    }
+
+    #[test]
+    fn a_turn_typed_after_the_person_changed_a_file_has_no_before() {
+        let lab = Lab::new("between");
+        let mut turns = Turns::new("c57", lab.dir.to_str().unwrap());
+        turns.quiet();
+        wait(&mut turns, 1);
+        before(&mut turns, "t1", Start::Late).unwrap();
+        end(&mut turns, "t1");
+        lab.write("README", "changed by the person\n");
+        assert_eq!(before(&mut turns, "t2", Start::Late).err().as_deref(), Some(CHANGED));
+        end(&mut turns, "t2");
+        // Written again as it was: changed all the same, as far as can be
+        // told, and as unsure.
+        lab.write("README", "changed by the person\n");
+        assert_eq!(before(&mut turns, "t3", Start::Late).err().as_deref(), Some(CHANGED));
+    }
+
+    #[test]
+    fn a_turn_whose_late_checkpoint_holds_what_the_agent_wrote_has_no_before() {
+        let lab = Lab::new("late-written");
+        let mut turns = Turns::new("c58", lab.dir.to_str().unwrap());
+        turns.quiet();
+        wait(&mut turns, 1);
+        // The message went after its five seconds, and the agent wrote
+        // before the checkpoint read the file.
+        lab.write("src/a.rs", "fn a() { by the agent }\n");
+        turns.ahead();
+        assert_eq!(before(&mut turns, "t1", Start::Late).err().as_deref(), Some(CHANGED));
+        let after = end(&mut turns, "t1");
+        // Late again, with nothing written before it was done: recorded.
+        turns.ahead();
+        assert_eq!(before(&mut turns, "t2", Start::Late).unwrap(), after);
     }
 
     #[test]
@@ -386,7 +541,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ms-turns-plain-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut turns = Turns::new("c10", dir.to_str().unwrap());
-        turns.began("t1", false);
+        turns.began("t1", Start::Late);
         turns.ended("t1", J::Null, 0.0);
         turns.restore("k", "0000000000000000000000000000000000000000", "back", None);
         let done = wait(&mut turns, 3);

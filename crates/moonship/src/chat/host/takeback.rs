@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::chat::talk::{Back, Files, Mark};
-use crate::chat::turns::{Check, Done, Turns};
+use crate::chat::turns::{Check, Done, Start, Turns};
 use std::collections::VecDeque;
 
 /// Answers kept by their keys: the same request again gets the same.
@@ -61,7 +61,18 @@ impl Taking {
     pub(super) fn new(talk: &Talk, driver: &dyn Driver) -> Taking {
         let keeps = !driver.follows() && !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
         let folder = talk.head.str("folder").unwrap_or_default();
-        Taking { turns: (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder)), ..Taking::default() }
+        // The files as they are first, to tell whether they changed before
+        // a turn whose files are kept only once it began.
+        let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder));
+        if let Some(turns) = turns.as_mut() {
+            turns.quiet();
+        }
+        Taking { turns, ..Taking::default() }
+    }
+
+    /// Whether the folder rests from checkpoints too slow to wait for.
+    fn resting(&self) -> bool {
+        self.slow.0 >= 2 && self.slow.1.is_some_and(|at| at.elapsed() < SLOW_REST)
     }
 
     /// Whether the program should look again soon.
@@ -77,11 +88,11 @@ impl Taking {
     /// Before a message goes that begins a turn: the files are kept first,
     /// and the message waits for them, `AHEAD_MOST` at most.
     fn ahead(&mut self, talk: &mut Talk) {
-        let Some(turns) = self.turns.as_mut() else { return };
-        if talk.gate || talk.working() {
+        if self.turns.is_none() || talk.gate || talk.working() {
             return;
         }
-        let resting = self.slow.0 >= 2 && self.slow.1.is_some_and(|at| at.elapsed() < SLOW_REST);
+        let resting = self.resting();
+        let Some(turns) = self.turns.as_mut() else { return };
         turns.ahead();
         self.aheads += 1;
         self.kept_first = Some(false);
@@ -215,6 +226,7 @@ impl Host {
     /// comes into the turns' items, or answers the request that waited.
     pub(super) fn checkpoints(&mut self) {
         let marks = self.talk.take_marks();
+        let resting = self.taking.resting();
         let Some(turns) = self.taking.turns.as_mut() else { return };
         if !self.taking.off_told
             && let Some(why) = turns.off()
@@ -224,7 +236,14 @@ impl Host {
         }
         for mark in marks {
             match mark {
-                Mark::Began { turn } => turns.began(&turn, self.taking.kept_first.take() == Some(true)),
+                Mark::Began { turn } => {
+                    let start = match self.taking.kept_first.take() {
+                        Some(true) => Start::Kept,
+                        _ if resting => Start::Resting,
+                        _ => Start::Late,
+                    };
+                    turns.began(&turn, start);
+                }
                 Mark::Ended { turn, checkpoint, began } => turns.ended(&turn, checkpoint, began),
             }
         }
