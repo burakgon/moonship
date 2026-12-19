@@ -64,6 +64,7 @@ mod voice;
 mod browser_more;
 mod sent_notes;
 mod forward;
+mod phones;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;

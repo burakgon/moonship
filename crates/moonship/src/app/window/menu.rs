@@ -149,6 +149,8 @@ pub(super) enum Offer {
     NoteResolve(std::path::PathBuf, u64, bool),
     NotesResolved(std::path::PathBuf, Rect),
     NotesTo(u32, Option<std::path::PathBuf>, super::handing::NotesTo),
+    /// A choice of the "…" of a project's page, by its word (0.31).
+    ProjectMore(&'static str),
 }
 
 /// What a chat's menu does.
@@ -833,7 +835,7 @@ impl Viewer {
                 // What its new work starts with and where it goes: set in
                 // Settings, for this project, on a computer that keeps them.
                 if bar.projects.last_start.as_ref().is_some_and(|last| last.carries) && ws.main() && bar.projects.ready {
-                    menu.add("New Work Defaults…", Offer::NewWorkFor(ws.root.clone()));
+                    menu.add("Project Settings…", Offer::NewWorkFor(ws.root.clone()));
                 }
                 menu.rule();
                 // A project's own folder goes by the project's name.
@@ -970,14 +972,12 @@ impl Viewer {
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
             Offer::From(workspace) => self.new_workspace(view, &workspace),
             Offer::Setup(workspace) => self.setup_command(view, &workspace),
-            Offer::NewWorkFor(root) => {
-                crate::app::settings_screen::set_scope(Some(root));
-                self.settings_section(view, "new-work");
-            }
+            Offer::NewWorkFor(root) => self.open_projects(view, crate::app::projects_page::Pick::Project(root), None),
             Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
+            Offer::ProjectMore(word) => self.project_more(view, word),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),

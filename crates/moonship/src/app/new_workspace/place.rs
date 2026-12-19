@@ -76,39 +76,22 @@ impl NewWorkspace {
                 change: None,
             })];
         }
-        let apart = format!("{project}'s own folder stays as it is.");
-        let mut ways = Vec::new();
-        let mut named = Vec::new();
-        let mut offer = |word: &'static str, name: &str, place: Place, line: String| {
-            let holds = self.place == place;
-            ways.push(Some(Way { word, title: format!("New branch from {name}"), line, holds, change: Some(Change::Place(place)) }));
-        };
-        let mut usual = String::new();
-        if let Known::Read(project) = &self.known
-            && let Some(base) = Place::Fresh.find(project)
-        {
-            usual = said(base).to_owned();
-            offer("fresh", &usual, Place::Fresh, format!("A folder of its own for this work. {apart}"));
-            named.push(usual.clone());
-        }
+        // A folder of its own starts where Start from says: what it held
+        // before the project's own folder was chosen.
+        let from = if self.place == Place::Folder { self.kept_from.clone() } else { self.place.clone() };
         let here = self.here().to_owned();
-        if !here.is_empty() && !named.contains(&here) {
-            offer("here", &here, Place::Here, format!("A folder of its own, from what {here} has committed. {apart}"));
-            named.push(here.clone());
-        }
-        if let Place::From(name, _) = &self.place {
-            offer("from", name, self.place.clone(), format!("A folder of its own, from {name}. {apart}"));
-        }
-        if matches!(&self.known, Known::Read(project) if project.bases.len() > named.len()) {
-            let other = if usual.is_empty() { "another branch".to_owned() } else { format!("a branch other than {usual}") };
-            ways.push(Some(Way { word: "branches", title: "Another branch…".into(), line: format!("A new branch from {other}, in a folder of its own."), holds: false, change: Some(Change::Branches) }));
-        }
         let on = if here.is_empty() { String::new() } else { format!(", on {here}") };
-        ways.extend([
+        vec![
+            Some(Way {
+                word: "own",
+                title: "A folder of its own".into(),
+                line: format!("A new branch in a folder of its own. {project}'s own folder stays as it is."),
+                holds: self.place != Place::Folder,
+                change: Some(Change::Place(from)),
+            }),
             None,
             Some(Way { word: "folder", title: format!("{project}'s own folder"), line: format!("No new branch. The work happens in {folder}{on}."), holds: self.place == Place::Folder, change: Some(Change::Place(Place::Folder)) }),
-        ]);
-        ways
+        ]
     }
 
     /// Puts the menu away, where it stands.

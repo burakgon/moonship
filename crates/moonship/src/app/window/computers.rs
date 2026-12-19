@@ -621,6 +621,7 @@ impl Viewer {
             computers::Outcome::Add { name, route, then } => self.fleet.run(view, name, Doing::Add(route, then)),
             computers::Outcome::Set { name, route, then } => self.fleet.run(view, name, Doing::Set(route, then)),
             computers::Outcome::Phone => self.pair_phone(view),
+            computers::Outcome::Revoke(phone) => self.ask_to_revoke(view, phone),
         }
         true
     }
@@ -984,7 +985,7 @@ impl Viewer {
                 self.show_on(view, &computer, terminal);
             }
             Action::Starting(id) => self.open_start(view, id),
-            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::Chosen => {}
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::Chosen => {}
         }
         view.request_frame();
     }

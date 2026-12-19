@@ -610,3 +610,34 @@ fn each_agent_is_told_the_model_and_effort_chosen_by_its_own_flags_on_its_comput
     }
     assert_eq!(there.ok(&["layout"]), layout);
 }
+
+#[test]
+fn a_branch_named_by_a_person_and_a_commit_make_a_workspace_that_is_kept_also_from_another_computer() {
+    let (here, there) = (Host::new(), Host::new());
+    let (repo, id) = there.saved_repo();
+    git(&repo, &["commit", "--quiet", "--allow-empty", "-m", "Second"]);
+    let first = git_out(&repo, &["rev-parse", "HEAD~1"]);
+    here.bridge_to(&there);
+    // Its newest commits, for Start from.
+    let commits = here.ok(&["--on", "studio", "projects", "commits", &id]);
+    assert!(commits.contains(r#""subject":"Second""#) && commits.contains(&first), "{commits}");
+    // A name, a branch of a person's own and a commit: the workspace is
+    // kept with exactly those, though its branch says nothing of its name.
+    let reply = here.ok(&["--on", "studio", "projects", "create", &id, "Fix the cart", "--commit", &first[..8], "--branch", "fix/41-cart"]);
+    assert_eq!(field(&reply, "name"), "Fix the cart");
+    let list = there.ok(&["projects", "list"]);
+    assert!(list.contains(r#""branch":"fix/41-cart""#) && list.contains(r#""name":"Fix the cart""#), "{list}");
+    assert_eq!(git_out(&repo, &["rev-parse", "fix/41-cart"]), first);
+    // What is not a branch's name or not a commit here is refused in words,
+    // and nothing is made.
+    let refused = here.fails(&["--on", "studio", "projects", "create", &id, "Odd", "--branch", "a..b"]);
+    assert!(refused.contains("cannot name a branch"), "{refused}");
+    let missing = here.fails(&["--on", "studio", "projects", "create", &id, "Odd", "--commit", "deadbeef"]);
+    assert!(missing.contains("No commit deadbeef"), "{missing}");
+    assert!(!there.ok(&["projects", "list"]).contains("Odd"));
+}
+
+fn git_out(folder: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").current_dir(folder).args(args).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}

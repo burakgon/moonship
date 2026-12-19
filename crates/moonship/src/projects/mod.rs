@@ -466,6 +466,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
+    if !remote && let ["commits", id] = args {
+        return creation::commits(stream, id);
+    }
     if !remote && let ["conversations", "--with", words @ ..] = args {
         return resuming::with_words(stream, words);
     }
@@ -705,7 +708,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -722,7 +725,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         // Replace writes up to some hundred files there (0.31).
         (true, ["replace" | "replace-undo", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "pr-choices" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
+        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };

@@ -415,6 +415,8 @@ impl Talk {
                 Press::Access => "access".to_owned(),
                 Press::Plan => "plan".to_owned(),
                 Press::Parked => "parked".to_owned(),
+                // The New workspace page's alone (0.31).
+                Press::Unlink | Press::Linked => "linked".to_owned(),
                 Press::Field => continue,
             };
             let said = match press {
@@ -1602,6 +1604,8 @@ impl Talk {
                 }
             }
             Press::Parked => self.show_parked(),
+            // The New workspace page's alone (0.31).
+            Press::Unlink | Press::Linked => {}
             Press::Send => {
                 if !self.instead() {
                     let adds = self.return_adds() || !self.working();

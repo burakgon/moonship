@@ -231,7 +231,7 @@ impl Viewer {
                 let key = bases
                     .arr("bases")
                     .iter()
-                    .find(|b| b.str("detail") == Some("Remote branch") && b.str("name") == Some(branch.as_str()))
+                    .find(|b| crate::app::new_workspace::is_pull_base(b.str("name").unwrap_or_default(), b.str("detail").unwrap_or_default(), &branch))
                     .and_then(|b| b.str("key"))
                     .ok_or_else(|| format!("{branch} is not among the project's branches on GitHub. Refresh, and try again."))?
                     .to_owned();

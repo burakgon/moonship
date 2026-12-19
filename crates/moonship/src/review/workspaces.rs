@@ -548,6 +548,36 @@ pub(crate) fn commit_of(folder: &str, base: Key) -> Result<String> {
         .ok_or(Issue::Changed)
 }
 
+/// The commit a hash of 4 to 64 hex digits names in the repository at
+/// `dir`, whole; none of another kind of name.
+fn commit_by_hash(dir: &Path, hash: &str) -> Result<String> {
+    if !(4..=64).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Issue::Invalid);
+    }
+    let found = git(dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{hash}^{{commit}}")], None, super::FAILED).map_err(|_| Issue::Changed)?;
+    let found = String::from_utf8(found).map_err(|_| Issue::Changed)?;
+    let found = found.trim();
+    if history::oid(found) { Ok(found.to_owned()) } else { Err(Issue::Changed) }
+}
+
+/// Why a workspace cannot start from the commit `hash` of the project whose
+/// folder is `folder`, in words; nothing where it can.
+pub(crate) fn commit_refused(folder: &str, hash: &str) -> Option<String> {
+    let Ok(root) = repository(Path::new(folder)) else { return Some(Issue::NotRepo.message().into()) };
+    match commit_by_hash(Path::new(&root), hash) {
+        Ok(_) => None,
+        Err(Issue::Invalid) => Some(format!("{hash:?} is no commit's hash: type 4 to 40 of its letters and digits.")),
+        Err(_) => Some(format!("No commit {hash} in this repository. Fetch it first, or check the hash.")),
+    }
+}
+
+/// The newest commits of the project whose folder is `folder`: each one's
+/// whole hash, subject, author and time, newest first (0.31).
+pub(crate) fn newest_commits(folder: &str, most: usize) -> Result<Vec<(String, String, String, u64)>> {
+    let root = repository(Path::new(folder)).map_err(not_repo)?;
+    history::newest(&root, most).map_err(|_| Issue::Broken)
+}
+
 fn create(
     root: &str, project: &Project, home: &Path, base: Key, name: &str, creation: &mut Creation<'_>,
 ) -> Result<Checkout> {
@@ -584,13 +614,24 @@ fn create(
             .and_then(|v| v.parent)
             .ok_or(Issue::Changed)?
     };
+    // A commit named by its hash, as Git finds it in this repository: never
+    // a name Git could take for an option or a range.
+    if let Some(commit) = &creation.commit {
+        head = commit_by_hash(Path::new(root), commit)?;
+    }
     if !history::oid(&head) {
         return Err(Issue::Invalid);
     }
     let target = Path::new(&project.destination).join(&label);
     let path = target.to_str().ok_or(Issue::NoAccess)?;
     let primary = project.checkouts.iter().find(|c| c.main).map_or(root, |c| c.path.as_str());
-    let branch = crate::projects::settings::branch_for(primary, &label);
+    let branch = match &creation.branch {
+        Some(branch) => {
+            crate::projects::settings::branch_name_ok(branch).map_err(|_| Issue::Invalid)?;
+            branch.clone()
+        }
+        None => crate::projects::settings::branch_for(primary, &label),
+    };
     let dir = Path::new(root);
     // A branch such as ms/logs/research occupies ms/logs as well.
     // Check for both before reserving a directory or refreshing a base.

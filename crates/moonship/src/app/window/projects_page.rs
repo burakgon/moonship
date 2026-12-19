@@ -129,6 +129,15 @@ impl Viewer {
             },
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
             Event::Drop { .. } => return true,
+            // Import .env…'s file, chosen.
+            Event::Files(paths) if page.importing => {
+                page.importing = false;
+                if let Some(path) = paths.first() {
+                    page.import_env_file(path.clone(), &view.waker());
+                }
+                view.request_frame();
+                return true;
+            }
             _ => return false,
         }
         match page.input(view, event, self.size, self.glyphs.scale) {
@@ -152,15 +161,45 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            // Settings › New Work for this project, in the same Settings.
-            Outcome::NewWork(root) => {
-                crate::app::settings_screen::set_scope(Some(root));
-                if let Some(card) = &mut self.screen {
-                    card.open_section(crate::app::settings_screen::Section::NewWork);
+            // What new work starts with or where it goes, for all projects
+            // or this one: the same choices Settings had in New Work.
+            Outcome::Default(under, key, root) => {
+                crate::app::settings_screen::set_scope(root);
+                let part = if key == "agent" { crate::app::settings_screen::Part::NewAgent } else { crate::app::settings_screen::Part::NewPlace };
+                let mut menu = Menu::new();
+                for (title, holds, name, value) in crate::app::settings_screen::work().menu(part, &self.settings) {
+                    menu.choose(title, holds, Offer::Setting(name, value));
                 }
-                view.request_frame();
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::ResetDefault(key, root) => {
+                crate::app::settings_screen::set_scope(Some(root));
+                let name = if key == "agent" { "project-new-work-agent" } else { "project-new-work-place" };
+                let _ = self.write_setting(view, name, "none");
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
+            Outcome::SignIn => self.github_sign_in(view),
+            Outcome::More(under) => {
+                let mut menu = Menu::new();
+                for (title, word) in page.more_menu() {
+                    menu.choose(title, false, Offer::ProjectMore(word));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::Actions(root, project, workspace, id) => self.edit_actions_of(view, root, project, workspace, id),
+            Outcome::ImportEnv => {
+                if let Some(page) = &mut self.projects_page {
+                    page.importing = true;
+                }
+                if self.control {
+                    // The seam gives the file as the panel would: `agents-program PATH`.
+                } else if let Err(reason) = view.choose_files("Choose a .env file to import", "Import") {
+                    if let Some(page) = &mut self.projects_page {
+                        page.importing = false;
+                    }
+                    self.opening_failed(view, &format!("Cannot ask for a file: {reason}"));
+                }
+            }
             Outcome::OpenFolder => {
                 let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
                 self.close_projects_page(view);
@@ -186,6 +225,17 @@ impl Viewer {
     /// and asks each computer, now and then, to delete what its projects'
     /// rules let go by themselves.
     fn tend_projects(&mut self, view: View) {
+        // A project pinned or archived: every list is read again (0.31).
+        if self.projects_page.as_mut().is_some_and(|page| page.take_relist()) {
+            if let Some(bar) = &mut self.bar {
+                bar.projects.refresh();
+            }
+            for route in self.fleet.routes() {
+                if let Some(bar) = self.fleet.bar_mut(&route) {
+                    bar.projects.refresh();
+                }
+            }
+        }
         if let Some(page) = &mut self.projects_page {
             let here = self.connection.name().to_owned();
             if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) {
@@ -259,7 +309,8 @@ fn listed(bar: &Bar) -> Vec<Listed> {
             let last = bar.projects.last_start.as_ref().filter(|last| last.carries);
             let always = last.and_then(|last| last.always(&ws.root)).map(str::to_owned);
             let goes = last.and_then(|last| last.always_in_folder(&ws.root));
-            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes }
+            let workspaces = bar.projects.workspaces.iter().filter(|other| other.root == ws.root).count();
+            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes, workspaces, pinned: bar.projects.pinned(&ws.root), archived: bar.projects.archived(&ws.root) }
         })
         .collect()
 }

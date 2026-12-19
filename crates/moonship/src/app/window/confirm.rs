@@ -40,6 +40,8 @@ pub(super) enum Matter {
     Browser(super::browser_more::Asked),
     /// The key of a service that hears, by its id.
     ForgetKey(&'static str),
+    /// A paired phone whose access is to be taken back.
+    RevokePhone(crate::phones::Paired),
 }
 
 pub(super) struct Asked {
@@ -281,6 +283,7 @@ impl Viewer {
             Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
             Matter::Browser(asked) => self.browser_go_on(view, asked),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
+            Matter::RevokePhone(phone) => self.phone_revoked(view, phone),
         }
     }
 }

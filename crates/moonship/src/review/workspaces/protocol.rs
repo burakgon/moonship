@@ -384,6 +384,11 @@ pub(crate) struct Creation<'a> {
     /// Whether the copies it brings along were checked already, with
     /// words the asker is told.
     pub copies_checked: bool,
+    /// The branch's whole name as a person wrote it, in place of the one
+    /// the project's pattern makes of the name (0.31).
+    pub branch: Option<String>,
+    /// A commit to start from by its hash, in place of a branch's (0.31).
+    pub commit: Option<String>,
 }
 
 pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_>) -> Result<Answer> {

@@ -111,6 +111,8 @@ struct Directory {
     pulls: bool,
     marks: HashMap<String, Mark>,
     missing: HashSet<String>,
+    pinned: HashSet<String>,
+    archived: HashSet<String>,
 }
 
 /// The colour and the letters a project chose for its tile, by its folder:
@@ -214,6 +216,7 @@ fn decode(body: &str) -> Option<Directory> {
     }
     let mut marks = HashMap::new();
     let mut missing = HashSet::new();
+    let (mut pinned, mut archived) = (HashSet::new(), HashSet::new());
     let mut workspaces = list
         .iter()
         .map(|v| {
@@ -222,6 +225,16 @@ fn decode(body: &str) -> Option<Directory> {
                 && let Some(root) = text(v, "root")
             {
                 missing.insert(root);
+            }
+            // Since 0.31: pinned first in the lists, archived out of them.
+            let flag = |key: &str| v.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
+            if let Some(root) = text(v, "root") {
+                if flag("pinned") {
+                    pinned.insert(root.clone());
+                }
+                if flag("archived") {
+                    archived.insert(root);
+                }
             }
             if let Some(root) = text(v, "root")
                 && (v.get("color").is_some() || v.get("mark").is_some())
@@ -310,6 +323,8 @@ fn decode(body: &str) -> Option<Directory> {
         agents,
         marks,
         missing,
+        pinned,
+        archived,
     })
 }
 
@@ -430,11 +445,27 @@ pub struct Projects {
     pub marks: HashMap<String, Mark>,
     /// The projects whose folder is not there any more: since 0.29.
     pub missing: HashSet<String>,
+    /// The projects pinned first in the lists, and those archived out of
+    /// them, by their roots: since 0.31. The list (the frame's) reads
+    /// [`Projects::pinned`] and [`Projects::archived`].
+    pub pinned_roots: HashSet<String>,
+    pub archived_roots: HashSet<String>,
     requested: bool,
     pending: Option<mpsc::Receiver<Result<Directory, String>>>,
 }
 
 impl Projects {
+    /// Whether the project at `root` is pinned first in the lists (0.31).
+    pub fn pinned(&self, root: &str) -> bool {
+        self.pinned_roots.contains(root)
+    }
+
+    /// Whether the project at `root` is archived out of the lists (0.31):
+    /// its folder and workspaces stay.
+    pub fn archived(&self, root: &str) -> bool {
+        self.archived_roots.contains(root)
+    }
+
     /// Whether an id is of a row that only stands for its Terminals.
     pub fn stands_in(id: &str) -> bool {
         id.starts_with("local-")
@@ -720,6 +751,7 @@ impl Projects {
                         self.named_workspaces = rows.named_workspaces;
                         self.marks = rows.marks;
                         self.missing = rows.missing;
+                        (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
                         self.ready = true;
                         self.error = None;
                         self.workspaces = rows.workspaces;

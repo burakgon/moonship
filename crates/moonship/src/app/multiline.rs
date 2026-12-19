@@ -39,8 +39,6 @@ const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), most: 
 /// An answer of one's own, in the row after the choices of a question: as
 /// they read.
 const ANSWER: Look = Look { style: Style::Cell, line: 19., inset: (0., 0.), most: 1 << 16 };
-/// A command, as it is typed in a shell: a project's setup.
-const COMMAND: Look = Look { style: Style::Code, line: 18., inset: (8., 5.), most: crate::projects::setup::COMMAND_MOST };
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -255,9 +253,6 @@ impl Editor {
     /// An answer of one's own to a question on a card.
     pub fn answer(text: String) -> Self {
         Self { look: ANSWER, ..Self::new(text) }
-    }
-    pub fn command(text: String) -> Self {
-        Self { look: COMMAND, ..Self::new(text) }
     }
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)

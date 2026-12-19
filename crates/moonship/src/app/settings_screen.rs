@@ -288,7 +288,6 @@ pub enum Section {
     Shortcuts,
     Voice,
     Profiles,
-    NewWork,
     Notifications,
     Projects,
     Git,
@@ -299,14 +298,13 @@ pub enum Section {
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 14] = [
+const SECTIONS: [(Section, Option<&str>); 13] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Notifications, None),
     (Section::Shortcuts, None),
     (Section::Voice, None),
     (Section::Profiles, Some("Agents")),
-    (Section::NewWork, Some("Agents")),
     (Section::Chat, Some("Agents")),
     (Section::Terminal, Some("Agents")),
     (Section::Projects, Some("Code")),
@@ -343,7 +341,6 @@ impl Section {
             Section::Browser => "Browser",
             Section::Git => "Git and Pull Requests",
             Section::Profiles => "Agents",
-            Section::NewWork => "New Work",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
             Section::About => "About",
@@ -362,7 +359,6 @@ impl Section {
             Section::Browser => Icon::Browser,
             Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
-            Section::NewWork => Icon::Plus,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
             Section::About => Icon::Info,
@@ -396,7 +392,6 @@ impl Section {
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
             Section::Profiles => &[("Agents", &[Row::Profiles])],
-            Section::NewWork => &[("Defaults For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
             Section::Notifications => &[
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2), Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
                 ("Sound", &[Row::Sounds, Row::SoundFile, Row::Volume]),
@@ -442,6 +437,29 @@ impl Section {
 const RINGING: &str = "When Something Happens";
 
 /// Every row this computer has, in the order of the page.
+/// The fields of the pages Settings holds, for Search: the page's row, the
+/// field's name, where it is, and other words for it.
+const INSIDE: &[(Row, &str, &str, &str)] = &[
+    (Row::Projects, "Starts with", "Defaults for all projects, and each project's page, under New work", "agent profile new work default"),
+    (Row::Projects, "Goes in", "Defaults for all projects, and each project's page, under New work", "folder of its own branch worktree place"),
+    (Row::Projects, "Branch name", "Defaults for all projects, and each project's page, under New work", "pattern prefix ms/ name branches"),
+    (Row::Projects, "Starts from", "each project's page, under New work", "base branch default main origin"),
+    (Row::Projects, "Folder of new workspaces", "Defaults for all projects, and each project's page, under New work", "workspaces folder worktrees location"),
+    (Row::Projects, "Setup command", "each project's page, under Setup", "install pnpm npm setup script agent waits"),
+    (Row::Projects, "Copied into new workspaces", "each project's page, under Setup", "node_modules target copy link ignored bring along"),
+    (Row::Projects, "Variables", "each project's page", "environment env variable secret import .env key value"),
+    (Row::Projects, "Import .env…", "each project's page, under Variables", "dotenv env file import"),
+    (Row::Projects, "Actions", "each project's page", "dev test lint build run command key edit"),
+    (Row::Projects, "Git hooks", "each project's page", "hooks husky pre-commit hookspath allowed programs"),
+    (Row::Projects, "Cleanup", "Defaults for all projects, and each project's page; Clean up workspaces in the list", "untouched merged delete old workspaces room space"),
+    (Row::Projects, "Remove from Moonship", "each project's page, under Remove", "forget project delete remove"),
+    (Row::Projects, "Add project", "the list's foot: a folder, a clone, or a new project", "clone github repository new folder address"),
+    (Row::Projects, "Projects go to", "Defaults for all projects, under Adding projects", "clone folder developer location ghq owner host"),
+    (Row::Computers, "Phones", "under the computers: each paired phone, with Revoke", "phone iphone ipad paired revoke access direct"),
+    (Row::Computers, "Connect a Phone…", "at the foot of the list", "pair phone qr code direct"),
+    (Row::Computers, "Add a Computer…", "at the foot of the list", "ssh remote computer host server"),
+];
+
 fn every_row() -> impl Iterator<Item = Row> {
     listed().into_iter().flat_map(|(section, _)| section.groups().iter().flat_map(|(_, rows)| rows.iter().copied())).filter(|row| row.here())
 }
@@ -669,6 +687,19 @@ impl Row {
 
     /// Whether its control goes under its lines, as a field that wants the
     /// row's width.
+    /// The field inside this row's page that `query` names, and where on
+    /// the page it is: Search finds a page's fields, not only its name.
+    fn inside(self, query: &str) -> Option<(&'static str, &'static str)> {
+        let query = query.trim().to_lowercase();
+        if query.len() < 3 {
+            return None;
+        }
+        INSIDE.iter().filter(|(row, ..)| *row == self).find(|(_, field, _, words)| {
+            let all = format!("{} {words}", field.to_lowercase());
+            all.contains(&query) || query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word)))
+        }).map(|(_, field, place, _)| (*field, *place))
+    }
+
     /// How well it answers a search: 0 not at all; more for words in its
     /// name than in its line or the words for it.
     fn rank(self, query: &str, settings: &Settings) -> u8 {
@@ -678,11 +709,13 @@ impl Row {
         }
         let title = self.label().to_lowercase();
         let all = format!("{title} {} {} {}", self.line(settings).unwrap_or_default().to_lowercase(), self.words(), Section::of(self).title().to_lowercase());
+        // A field inside the row's page, by its name (0.31).
+        let inside = self.inside(&query).is_some();
         if title == query {
             5
         } else if title.starts_with(&query) {
             4
-        } else if title.contains(&query) {
+        } else if title.contains(&query) || inside {
             3
         } else if query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word))) {
             2
@@ -1478,6 +1511,8 @@ impl SettingsScreen {
         // The words of before: Profiles is Agents, Shortcuts Keyboard Shortcuts.
         let word = match word {
             "profiles" => "agents",
+            // New Work's rows are the Projects page's since 0.31.
+            "new-work" => "projects",
             "shortcuts" => "keyboard-shortcuts",
             word => word,
         };
@@ -2009,7 +2044,9 @@ impl SettingsScreen {
                 }
                 // Where the words end: before the controls, or the row's end.
                 let end = if stack { x + inner + px(12.) } else { first };
-                let words = row.line(now.settings).map(|line| wrap(vec![line], end - x - px(16.))).unwrap_or_default();
+                // Found by a field inside its page: where that field is.
+                let said = self.query().and_then(|query| row.inside(query)).map(|(field, place)| format!("{field}: {place}")).or_else(|| row.line(now.settings));
+                let words = said.map(|said| wrap(vec![said], end - x - px(16.))).unwrap_or_default();
                 let lines_high = px(QUIET) * words.len() as i32;
                 let (tall, mid, dx) = if stack {
                     // The words, then the controls from the row's start.
@@ -3126,6 +3163,10 @@ pub struct Work {
     pub profiles: Vec<(String, String)>,
     /// The root of the project the rows are set for.
     pub scope: Option<String>,
+    /// All projects' values as Settings holds them (0.31: the Projects
+    /// page shows them).
+    pub all_agent: String,
+    pub all_place: String,
 }
 
 static WORK: std::sync::RwLock<Option<Work>> = std::sync::RwLock::new(None);
@@ -3137,10 +3178,10 @@ pub fn work() -> Work {
 
 /// The window tells what New Work shows; the project chosen stays where
 /// it is still there.
-pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>) {
+pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>, settings: &Settings) {
     if let Ok(mut held) = WORK.write() {
         let scope = held.as_ref().and_then(|work| work.scope.clone()).filter(|root| projects.iter().any(|(at, ..)| at == root));
-        *held = Some(Work { projects, profiles, scope });
+        *held = Some(Work { projects, profiles, scope, all_agent: settings.new_work_agent.clone(), all_place: settings.new_work_place.clone() });
     }
 }
 
@@ -3154,6 +3195,22 @@ pub fn set_scope(root: Option<String>) {
 const FOLLOWS: &str = "Follows All Projects";
 
 impl Work {
+    /// What new work in the project at `root` (all projects where none)
+    /// starts with (`agent`) or where it goes (`place`), in words, and
+    /// whether it is the project's own.
+    pub fn default_of(&self, root: Option<&str>, key: &str) -> (String, bool) {
+        let mut settings = Settings::default();
+        settings.new_work_agent.clone_from(&self.all_agent);
+        settings.new_work_place.clone_from(&self.all_place);
+        let project = root.and_then(|root| self.projects.iter().find(|(at, ..)| at == root));
+        match (key, project) {
+            ("agent", Some((_, _, Some(own), _))) => (self.title(own), true),
+            ("agent", _) => (self.all_agent(&settings), false),
+            (_, Some((.., Some(folder)))) => ((if *folder { "The Project’s Own Folder" } else { "A Folder of Its Own" }).into(), true),
+            _ => (Self::all_place(&settings).into(), false),
+        }
+    }
+
     fn project(&self) -> Option<&(String, String, Option<String>, Option<bool>)> {
         let root = self.scope.as_ref()?;
         self.projects.iter().find(|(at, ..)| at == root)

@@ -81,6 +81,15 @@ pub struct Project {
     /// The names its workspaces' folder had where the project was before
     /// it moved: those are still the workspaces Moonship made.
     pub formerly: Vec<String>,
+    /// Variables a person ticked Hidden, and those they unticked though
+    /// their name or value looks like a key (0.31): no answer tells a
+    /// hidden one's value but the one for its eye.
+    pub hidden: Vec<String>,
+    pub shown: Vec<String>,
+    /// Pinned, it stands first in the lists; archived, it leaves them and
+    /// its folder and workspaces stay (0.31).
+    pub pinned: bool,
+    pub archived: bool,
 }
 
 /// What holds for every project of the computer; empty is Moonship's own.
@@ -142,6 +151,25 @@ fn rule_json(rule: &Rule) -> String {
 
 fn string(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).filter(|s| !s.contains('\0')).unwrap_or_default().to_owned()
+}
+
+/// Names of variables, as the file keeps a list of them.
+fn names_of(value: Option<&Value>) -> Vec<String> {
+    match value.map(|v| &v.kind) {
+        Some(Kind::Array(names)) => names.iter().filter_map(Value::as_str).filter(|name| crate::profiles::variable_name(name).is_ok()).map(str::to_owned).take(MOST_VARIABLES).collect(),
+        _ => Vec::new(),
+    }
+}
+
+impl Project {
+    /// Whether a variable's value is told only to its eye: as a person
+    /// ticked it, else as its name or value looks like a key.
+    pub fn hides(&self, name: &str, value: &str) -> bool {
+        if self.shown.iter().any(|known| known == name) {
+            return false;
+        }
+        self.hidden.iter().any(|known| known == name) || crate::profiles::hidden(name, value)
+    }
 }
 
 impl Store {
@@ -209,6 +237,10 @@ impl Store {
                     Some(Kind::Array(names)) => names.iter().filter_map(Value::as_str).filter(|name| !name.contains('/') && !name.is_empty()).map(str::to_owned).take(8).collect(),
                     _ => Vec::new(),
                 },
+                hidden: names_of(p.get("hidden")),
+                shown: names_of(p.get("shown")),
+                pinned: p.get("pinned").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true"),
+                archived: p.get("archived").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true"),
             });
         }
         store
@@ -228,9 +260,11 @@ impl Store {
                 let shared = p.shared.iter().map(|(path, how)| format!(r#"{{"path":{},"how":"{}"}}"#, quoted(path), how.word())).collect::<Vec<_>>().join(",");
                 let variables = p.variables.iter().map(|(name, value)| format!("[{},{}]", quoted(name), quoted(value))).collect::<Vec<_>>().join(",");
                 let formerly = p.formerly.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+                let hidden = p.hidden.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+                let shown = p.shown.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 format!(
-                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"device":{},"inode":{},"tips":{},"formerly":[{formerly}]}}"#,
-                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.device, p.inode, quoted(&p.tips)
+                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"device":{},"inode":{},"tips":{},"formerly":[{formerly}],"hidden":[{hidden}],"shown":[{shown}],"pinned":{},"archived":{}}}"#,
+                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.device, p.inode, quoted(&p.tips), p.pinned, p.archived
                 )
             })
             .collect();
@@ -393,6 +427,16 @@ pub fn branch_ok(pattern: &str) -> Result<(), String> {
         || name.split('/').any(|part| part.starts_with('.') || part.ends_with(".lock"))
         || pattern.len() > 100;
     if bad { Err(format!("{pattern:?} cannot name a branch: leave out spaces, .., ~, ^, :, ?, * and [.")) } else { Ok(()) }
+}
+
+/// Why `name` cannot be a new branch's whole name, as a person writes it
+/// on the New workspace page (0.31): Git's rules for a branch's name, as
+/// [`branch_ok`] keeps them for a pattern.
+pub fn branch_name_ok(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains(['{', '}']) || name.len() > 90 {
+        return Err(format!("{name:?} cannot name a branch: up to 90 letters, without braces."));
+    }
+    branch_ok(&format!("{name}/{{name}}")).map_err(|_| format!("{name:?} cannot name a branch: leave out spaces, .., ~, ^, :, ?, * and [."))
 }
 
 /// The branch of a new workspace called `label` of the project at `root`.
@@ -559,10 +603,29 @@ pub fn change(store: &mut Store, root: &str, key: &str, value: &[&str]) -> Resul
                 (None, Some(value)) => project.variables.push((name.to_owned(), value.to_owned())),
                 (Some(at), None) => {
                     project.variables.remove(at);
+                    project.hidden.retain(|known| known != name);
+                    project.shown.retain(|known| known != name);
                 }
                 (None, None) => {}
             }
         }
+        "hide" => {
+            let [name, how] = value else { return Err(USAGE.into()) };
+            if !project.variables.iter().any(|(known, _)| known == name) {
+                return Err(format!("{name} is not set in this project."));
+            }
+            project.hidden.retain(|known| known != name);
+            project.shown.retain(|known| known != name);
+            match *how {
+                "on" => project.hidden.push((*name).to_owned()),
+                "off" => project.shown.push((*name).to_owned()),
+                "follow" => {}
+                _ => return Err("Say on, off or follow.".into()),
+            }
+        }
+        // Pinned first in the lists, or archived out of them (0.31).
+        "pinned" => project.pinned = switch(one()?)?.unwrap_or(false),
+        "archived" => project.archived = switch(one()?)?.unwrap_or(false),
         "rename-variable" => {
             let [old, new] = value else { return Err(USAGE.into()) };
             crate::profiles::variable_name(new)?;
@@ -571,13 +634,18 @@ pub fn change(store: &mut Store, root: &str, key: &str, value: &[&str]) -> Resul
             }
             let at = project.variables.iter().position(|(known, _)| known == old).ok_or_else(|| format!("{old} is not set in this project."))?;
             (*new).clone_into(&mut project.variables[at].0);
+            for names in [&mut project.hidden, &mut project.shown] {
+                for known in names.iter_mut().filter(|known| known == old) {
+                    (*new).clone_into(known);
+                }
+            }
         }
         _ => return Err(USAGE.into()),
     }
     Ok(())
 }
 
-pub const USAGE: &str = "Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE]. A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.";
+pub const USAGE: &str = "Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE]. A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, hide NAME on|off|follow, pinned on|off, archived on|off, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.";
 
 /// The answer for the project at `root`: what it says, what all projects
 /// say, and Moonship's own, so that a window can tell where each comes
@@ -589,12 +657,12 @@ pub fn json(store: &Store, root: &str) -> String {
     let variables = p
         .variables
         .iter()
-        .map(|(name, value)| if crate::profiles::hidden(name, value) { format!(r#"{{"name":{},"hidden":true}}"#, quoted(name)) } else { format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)) })
+        .map(|(name, value)| if p.hides(name, value) { format!(r#"{{"name":{},"hidden":true}}"#, quoted(name)) } else { format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)) })
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{}}}"#,
-        quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store)
+        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{},"hides":true,"naming":true,"pinned":{},"archived":{}}}"#,
+        quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store), p.pinned, p.archived
     )
 }
 
@@ -709,15 +777,22 @@ pub fn identity_of(store: &Store, root: &str) -> Identity {
     store.projects.get(root).map(|p| Identity { first: p.first.clone(), remote: p.remote.clone(), device: p.device, inode: p.inode, tips: p.tips.clone() }).unwrap_or_default()
 }
 
-/// What the list tells of each project that has a name, a colour or a
-/// mark of its own: by its folder.
-pub fn marks() -> BTreeMap<String, (String, String, String)> {
-    load()
+/// Each project's own name, colour and mark, by its root.
+pub type Marks = BTreeMap<String, (String, String, String)>;
+
+/// The projects pinned and archived, by their roots (0.31), and each
+/// project that has a name, a colour or a mark of its own: from one
+/// reading of the file.
+pub fn shelf_and_marks() -> (BTreeMap<String, (bool, bool)>, Marks) {
+    let store = load();
+    let shelf = store.projects.iter().filter(|(_, p)| p.pinned || p.archived).map(|(root, p)| (root.clone(), (p.pinned, p.archived))).collect();
+    let marks = store
         .projects
         .into_iter()
         .filter(|(_, p)| !p.name.is_empty() || !p.color.is_empty() || !p.mark.is_empty())
         .map(|(root, p)| (root, (p.name, p.color, p.mark)))
-        .collect()
+        .collect();
+    (shelf, marks)
 }
 
 /// The folder a project's new workspaces go into, on this computer, where
@@ -746,6 +821,27 @@ pub fn command(args: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pinned_or_archived_project_is_kept_so_and_a_file_of_before_reads_as_neither() {
+        use super::*;
+        let mut store = Store::default();
+        change(&mut store, "/work/orbit", "variable", &["TOKEN=1"]).unwrap();
+        // A file of 0.30 says neither: it reads as neither, and nothing of
+        // it is lost when it is written again.
+        let before = Store::parse(&store.text().replace(r#","pinned":false,"archived":false"#, ""));
+        assert_eq!(before, store);
+        change(&mut store, "/work/orbit", "pinned", &["on"]).unwrap();
+        change(&mut store, "/work/atlas", "archived", &["on"]).unwrap();
+        let read = Store::parse(&store.text());
+        assert_eq!(read, store);
+        assert!(read.projects["/work/orbit"].pinned && !read.projects["/work/orbit"].archived && read.projects["/work/atlas"].archived);
+        assert_eq!(read.projects["/work/orbit"].variables, [("TOKEN".to_owned(), "1".to_owned())]);
+        assert!(json(&read, "/work/orbit").ends_with(r#""naming":true,"pinned":true,"archived":false}"#));
+        change(&mut store, "/work/orbit", "pinned", &["off"]).unwrap();
+        assert!(!Store::parse(&store.text()).projects["/work/orbit"].pinned);
+        assert!(change(&mut store, "/work/orbit", "pinned", &["maybe"]).is_err());
+    }
+
     use super::*;
 
     #[test]
@@ -796,5 +892,31 @@ mod tests {
         assert_eq!(read.all.projects, "~/Code");
         assert_eq!(read.projects["/a"].variables, vec![("OK".to_owned(), "1".to_owned())]);
         assert_eq!(Store::parse("{not json"), Store::default());
+    }
+
+    /// The security kind: a variable ticked Hidden is never told with its
+    /// value; unticked, a key-like one is; the tick follows a rename, goes
+    /// with the variable, and comes back from the file as it was written.
+    #[test]
+    fn a_hidden_variable_is_told_by_its_name_alone_and_the_tick_is_kept() {
+        let mut store = Store::default();
+        change(&mut store, "/w/orbit", "variable", &["API_URL=https://api.orbit.test"]).unwrap();
+        change(&mut store, "/w/orbit", "variable", &["STRIPE_KEY=sk_live_secret"]).unwrap();
+        change(&mut store, "/w/orbit", "hide", &["API_URL", "on"]).unwrap();
+        change(&mut store, "/w/orbit", "hide", &["STRIPE_KEY", "off"]).unwrap();
+        assert!(change(&mut store, "/w/orbit", "hide", &["NOPE", "on"]).is_err());
+        let again = Store::parse(&store.text());
+        assert_eq!(again, store);
+        let answer = json(&again, "/w/orbit");
+        assert!(answer.contains(r#"{"name":"API_URL","hidden":true}"#) && !answer.contains("api.orbit.test"), "{answer}");
+        assert!(answer.contains("sk_live_secret"), "unticked, it is shown: {answer}");
+        assert!(answer.contains(r#""hides":true"#), "{answer}");
+        change(&mut store, "/w/orbit", "rename-variable", &["API_URL", "BASE_URL"]).unwrap();
+        assert!(!json(&store, "/w/orbit").contains("api.orbit.test"));
+        change(&mut store, "/w/orbit", "hide", &["STRIPE_KEY", "follow"]).unwrap();
+        assert!(!json(&store, "/w/orbit").contains("sk_live_secret"), "a key-like one is hidden unless unticked");
+        change(&mut store, "/w/orbit", "variable", &["BASE_URL"]).unwrap();
+        change(&mut store, "/w/orbit", "variable", &["BASE_URL=https://other.test"]).unwrap();
+        assert!(json(&store, "/w/orbit").contains("other.test"), "a variable set anew is not hidden by an old tick");
     }
 }
