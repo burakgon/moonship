@@ -56,7 +56,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
 - A chat's agent in its terminal form tells how its conversation is resumed as any agent in a Terminal does (OSC 7577,
   Claude Code through Moonship's hook) since 0.29. The chat's own program is the one the Core started in that
-  Terminal (or the one a restore's sh runs), never as a report says. The Core keeps what each program below it told
+  Terminal (or the one a restore's sh runs), never as a report says; what is told with its number counts only as how
+  a chat opens again, and its mark only while the chat has the terminal back. The Core keeps what each program below it told
   aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in what is saved
   for a restore or passed on at a handoff; it goes with the Terminal. What runs below a program that told already (a
   `claude -p` the agent's Bash tool ran, with the same secret and hook) is dropped. Once the program is gone the chat
