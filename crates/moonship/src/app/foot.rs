@@ -505,6 +505,7 @@ impl Foot {
         for &(r, button) in &laid.row {
             let words = match button {
                 Button::Bell => format!("Notifications {}", self.unread),
+                Button::Computers => "Computers".to_owned(),
                 other => other.tip(0).split(" (").next().unwrap_or_default().to_owned(),
             };
             let _ = writeln!(out, "button {} {r} {words}", button.word());

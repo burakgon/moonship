@@ -583,16 +583,20 @@ impl Viewer {
             }
             self.tidying.notices.tend(&self.connection, revision, &view.waker());
         }
-        let ring = self.tidying.notices.take();
-        if !self.tidying.notices.asking() {
-            if let Some(bell) = &mut self.tidying.bell {
-                bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
-            }
-            view.request_frame();
+        // Drawn anew only when an answer came: never a frame for nothing.
+        let Some(ring) = self.tidying.notices.take() else { return self.close_bell_without_list() };
+        if let Some(bell) = &mut self.tidying.bell {
+            bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
         }
+        view.request_frame();
         for notice in ring {
             self.ring_notice(view, &notice);
         }
+        self.close_bell_without_list();
+    }
+
+    /// The bell's list goes with the list it stands on.
+    fn close_bell_without_list(&mut self) {
         if self.tidying.bell.is_some() && self.bar.is_none() {
             self.tidying.bell = None;
         }
@@ -698,7 +702,7 @@ impl Viewer {
         let mut out = String::new();
         if let Some(bar) = &self.bar {
             let (revision, unread) = bar.notices();
-            out.push_str(&format!("notifications {} revision {revision} unread {unread}\n", self.connection.name()));
+            out.push_str(&format!("notifications {} 0 0 0 0 revision {revision} unread {unread}\n", self.connection.name()));
         }
         if let Some(toast) = &self.tidying.toast {
             out.push_str(&toast.describe(size, scale, above));

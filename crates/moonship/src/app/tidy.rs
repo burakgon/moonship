@@ -202,11 +202,16 @@ impl Notices {
         self.failed = None;
     }
 
-    /// Takes in an answer that came: the notifications posted by another
-    /// part that are new and unread, for the window to ring.
-    pub fn take(&mut self) -> Vec<Read> {
-        let Some(rx) = &self.asking else { return Vec::new() };
-        let Ok((_, told)) = rx.try_recv() else { return Vec::new() };
+    /// Takes in an answer that came: none while none came; else the
+    /// notifications posted by another part that are new and unread, for
+    /// the window to ring.
+    pub fn take(&mut self) -> Option<Vec<Read>> {
+        let rx = self.asking.as_ref()?;
+        let told = match rx.try_recv() {
+            Ok((_, told)) => told,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("This computer did not answer.".to_owned()),
+        };
         self.asking = None;
         match told.and_then(|text| crate::notifications::parse(&text).ok_or_else(|| "The list did not read.".to_owned())) {
             Ok((unread, list)) => {
@@ -217,17 +222,13 @@ impl Notices {
                 };
                 self.rung = Some(newest.max(self.rung.unwrap_or(0)));
                 (self.list, self.unread, self.failed, self.loaded) = (list, unread, None, true);
-                ring
+                Some(ring)
             }
             Err(reason) => {
                 self.failed = Some(reason);
-                Vec::new()
+                Some(Vec::new())
             }
         }
-    }
-
-    pub fn asking(&self) -> bool {
-        self.asking.is_some()
     }
 }
 
@@ -524,7 +525,7 @@ impl Floating {
             let _ = writeln!(out, "button {name}-settings {r} Notification Settings");
         }
         if lines.is_empty() {
-            let _ = writeln!(out, "{name}-empty | {} | {}", self.empty.0, self.empty.1);
+            let _ = writeln!(out, "{name}-empty empty {} | {} | {}", laid.view, self.empty.0, self.empty.1);
         }
         for (at, (line, r)) in lines.iter().zip(&laid.rows).enumerate() {
             let seen = if r.y >= laid.view.y && r.y + r.height <= laid.view.y + laid.view.height { "" } else { " hidden" };
@@ -699,11 +700,12 @@ impl Until {
             Err(why) => why.to_owned(),
         };
         format!(
-            "until card {} | {}\nfield until {} {}\nuntil-reading | {reading}\nbutton until-cancel {} Cancel\nbutton until-snooze {} Snooze {}\n",
+            "until card {} | {}\nfield until {} {}\nuntil-reading reading {} | {reading}\nbutton until-cancel {} Cancel\nbutton until-snooze {} Snooze {}\n",
             laid.card,
             self.rows.len(),
             laid.field,
             self.field.value,
+            laid.reading,
             laid.cancel,
             laid.snooze,
             if self.reading().is_ok() { "ready" } else { "off" }

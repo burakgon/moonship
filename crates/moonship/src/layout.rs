@@ -1607,7 +1607,8 @@ pub struct Sidebar {
     pub awake: bool,
     /// The rows a person put away, the workspaces muted and the rows they
     /// looked at lately (0.29). After the awake, where a reader of 0.28
-    /// stops, and told only where there is any.
+    /// stops, and told only where there is any; the awake flag is told
+    /// once more after it, so that it still ends the answer.
     pub list: crate::rows::Told,
     /// How the notifications changed, and how many are unread.
     pub notices: (u64, u32),
@@ -1674,6 +1675,9 @@ impl Sidebar {
         if tail {
             self.list.write(w);
             w.u64(self.notices.0).u32(self.notices.1);
+            // The awake flag ends the answer, as it has since 0.26: told
+            // again after the list, and this last one is the one read.
+            w.u32(u32::from(self.awake));
         }
     }
 
@@ -1711,11 +1715,15 @@ impl Sidebar {
             Some(_) => return None,
             None => Vec::new(),
         };
-        let awake = r.u32() == Some(1);
+        let mut awake = r.u32() == Some(1);
         // What the list is told after that: a part that does not read
         // leaves the rows as they stand.
         let list = crate::rows::Told::read(r).unwrap_or_default();
         let notices = r.u64().zip(r.u32()).unwrap_or_default();
+        // The flag told again at the end, where it closes every answer.
+        if let Some(last) = r.u32() {
+            awake = last == 1;
+        }
         Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, list, notices })
     }
 }
@@ -1956,6 +1964,13 @@ mod tests {
             let read = Sidebar::read(&mut Reader(&bytes[5..end])).expect("the rows read");
             assert_eq!((read.rows, read.since), (plain.rows.clone(), plain.since.clone()));
         }
+        // The awake flag still ends the answer, told again after the list.
+        let held = Sidebar { awake: true, ..told };
+        let mut w = Writer::default();
+        held.write(w.tag(13));
+        let bytes = w.finish();
+        assert!(bytes.ends_with(&1u32.to_le_bytes()));
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])), Some(held));
     }
 
     #[test]

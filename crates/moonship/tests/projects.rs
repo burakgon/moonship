@@ -256,10 +256,54 @@ impl Client {
 /// before the counts of its chats, of its followed conversations and of
 /// since when its agents are as they are, and the clock at its end.
 fn revision_of(frame: &[u8]) -> u64 {
+    let frame = to_the_clock(frame);
     assert!(frame.len() > 5 * 4 + 2 * 8 + 3 * 4 + 8, "missing Sidebar revisions");
     let (told, clock) = frame.split_at(frame.len() - 8);
     assert!(told.ends_with(&[0; 12]) && clock != [0; 8], "more in the Sidebar than expected");
     u64::from_le_bytes(*told[..told.len() - 12].last_chunk().unwrap())
+}
+
+/// A Sidebar up to its clock, without what a Core of 0.29 tells after it
+/// where a person put rows away or looked at them: no profile, the awake
+/// flag, the marks, the muted workspaces, the rows looked at lately, how the
+/// notifications changed and the awake flag again.
+fn to_the_clock(frame: &[u8]) -> &[u8] {
+    fn take<'a>(rest: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = rest.split_at_checked(n)?;
+        *rest = tail;
+        Some(head)
+    }
+    fn number(rest: &mut &[u8]) -> Option<u32> {
+        take(rest, 4).map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
+    }
+    fn row(rest: &mut &[u8]) -> Option<()> {
+        match number(rest)? {
+            0 => {
+                let n = number(rest)? as usize;
+                take(rest, n).map(drop)
+            }
+            1 => number(rest).map(drop),
+            _ => None,
+        }
+    }
+    fn list(mut rest: &[u8]) -> Option<()> {
+        (number(&mut rest)? == 0 && number(&mut rest)? <= 1).then_some(())?;
+        for _ in 0..number(&mut rest)? {
+            row(&mut rest)?;
+            take(&mut rest, 4 + 8 + 8 + 4)?;
+        }
+        for _ in 0..number(&mut rest)? {
+            let n = number(&mut rest)? as usize;
+            take(&mut rest, n)?;
+        }
+        for _ in 0..number(&mut rest)? {
+            row(&mut rest)?;
+            take(&mut rest, 8)?;
+        }
+        take(&mut rest, 8 + 4)?;
+        (number(&mut rest)? <= 1 && rest.is_empty()).then_some(())
+    }
+    (9..frame.len()).rev().find(|&end| list(&frame[end..]).is_some()).map_or(frame, |end| &frame[..end])
 }
 
 /// The PATH the Finder gives an App, to which Moonship adds the folders

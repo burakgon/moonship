@@ -60,7 +60,7 @@ impl Button {
     pub fn tip(self, unread: u32) -> String {
         let key = |mac: &str, linux: &str| if cfg!(target_os = "linux") { linux.to_owned() } else { mac.to_owned() };
         match self {
-            Button::Computers => "Computers".into(),
+            Button::Computers => "Connect computers and phones".into(),
             Button::Issues => "Issues".into(),
             Button::Tasks => "Scheduled Tasks".into(),
             Button::Bell if unread == 1 => format!("Notifications · 1 unread ({})", key("⌘⇧I", "Ctrl+Alt+Shift+I")),

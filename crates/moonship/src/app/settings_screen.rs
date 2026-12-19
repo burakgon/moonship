@@ -127,7 +127,7 @@ enum Row {
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Notifications, Row::Awake, Row::Updates, Row::OpenAs]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Notifications]),
     ("Agents", &[Row::Profiles, Row::Skill]),
 ];
 
@@ -759,10 +759,10 @@ impl SettingsScreen {
             Part::Folder,
             Part::Option,
             Part::Sounds,
-            Part::Notifications,
             Part::Awake,
             Part::Updates,
             Part::OpenAs,
+            Part::Notifications,
             Part::Profiles,
             Part::Agents,
             Part::File,
@@ -1400,8 +1400,8 @@ mod tests {
         }
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
-        assert_eq!(seen[9..12], [Part::Sounds, Part::Notifications, Part::Awake]);
-        assert_eq!(seen[13..17], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
+        assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
+        assert_eq!(seen[12..17], [Part::OpenAs, Part::Notifications, Part::Profiles, Part::Agents, Part::File]);
         assert_eq!(seen[17], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);

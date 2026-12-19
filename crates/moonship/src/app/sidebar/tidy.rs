@@ -480,7 +480,8 @@ impl Bar {
             }
         }
         if !self.list.picked.is_empty() {
-            let _ = writeln!(out, "list-picked {} {}", self.list.picked.len(), self.list.picked.iter().map(|(computer, row)| format!("{computer}.{}", row.word())).collect::<Vec<_>>().join(" "));
+            // As every line: what, of which, where (nowhere of its own).
+            let _ = writeln!(out, "list-picked {} 0 0 0 0 {}", self.list.picked.len(), self.list.picked.iter().map(|(computer, row)| format!("{computer}.{}", row.word())).collect::<Vec<_>>().join(" "));
         }
     }
 

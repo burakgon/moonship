@@ -59,7 +59,8 @@ impl Sound {
         }
         let samples: Arc<[u8]> = if self.volume < 1. {
             let volume = self.volume;
-            self.samples.chunks_exact(2).flat_map(|pair| (((f32::from(i16::from_le_bytes([pair[0], pair[1]]))) * volume) as i16).to_le_bytes()).collect()
+            let (pairs, _) = self.samples.as_chunks::<2>();
+            pairs.iter().flat_map(|pair| ((f32::from(i16::from_le_bytes(*pair)) * volume) as i16).to_le_bytes()).collect()
         } else {
             self.samples.clone()
         };

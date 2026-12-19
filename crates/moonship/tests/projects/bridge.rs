@@ -184,6 +184,7 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
 /// Since when the one agent of a computer is as it is, and the computer's
 /// clock as it was told: the last of a Sidebar.
 fn since_of(frame: &[u8]) -> Option<(u64, u64)> {
+    let frame = crate::to_the_clock(frame);
     let (told, clock) = frame.split_at(frame.len() - 8);
     let last = told.last_chunk::<16>()?;
     (last[..8] == [1, 0, 0, 0, 1, 0, 0, 0]).then(|| (u64::from_le_bytes(last[8..].try_into().unwrap()), u64::from_le_bytes(clock.try_into().unwrap())))

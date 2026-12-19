@@ -438,10 +438,10 @@ impl Page {
         };
         let _ = writeln!(out, "field rings-sound {} {}{}", laid.sound, self.sound.value, said(Spot::Sound));
         let _ = writeln!(out, "button rings-play {} Play", laid.play);
-        let _ = writeln!(out, "rings-volume {} {}", laid.volume, rings.volume);
+        let _ = writeln!(out, "rings-volume volume {} {}", laid.volume, rings.volume);
         let _ = writeln!(out, "button rings-quieter {}\nbutton rings-louder {}", laid.quieter, laid.louder);
         let _ = writeln!(out, "field rings-quiet {} {}{}", laid.quiet, self.quiet.value, said(Spot::Quiet));
-        let _ = writeln!(out, "rings-merged {} {}", laid.merged, if rings.done_when_merged { "on" } else { "off" });
+        let _ = writeln!(out, "rings-merged merged {} {}", laid.merged, if rings.done_when_merged { "on" } else { "off" });
         for (days, r) in &laid.after {
             let _ = writeln!(out, "rings-after {} {r} {}", days.map_or("never".to_owned(), |days| days.to_string()), if rings.done_after == *days { "chosen" } else { "-" });
         }

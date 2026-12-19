@@ -189,8 +189,10 @@ impl Notices {
         self.list.iter()
     }
 
+    /// A revision no window saw: after each one before, and after those
+    /// of a Core before this one, whose were seconds of the clock at most.
     fn changed(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
+        self.revision = self.revision.wrapping_add(1).max(crate::core::seconds());
     }
 
     /// Keeps one: in place of an older one with its key. Its number.
@@ -303,8 +305,10 @@ impl Notices {
             None => Notices::default(),
         };
         // A Core started anew tells a revision no window saw before, so
-        // that each asks for the list again.
-        Notices { revision: crate::core::seconds(), ..notices }
+        // that each asks for the list again; none while there is none, so
+        // that a Sidebar has nothing of the list to tell.
+        let revision = if notices.list.is_empty() { 0 } else { crate::core::seconds() };
+        Notices { revision, ..notices }
     }
 
     /// The Terminal a press on one goes to: none while the numbers are of
@@ -462,11 +466,11 @@ pub struct Rings {
 
 impl Default for Rings {
     fn default() -> Self {
-        let all = Ways::SOUND.with(Ways::SYSTEM, true);
+        let all = Ways::SOUND.with(Ways::SYSTEM, true).with(Ways::DOCK, true);
         Rings {
-            // As before 0.29: every agent sounds or comes up, and those that
-            // wait for the person count on the Dock.
-            ways: [all, all.with(Ways::DOCK, true), all.with(Ways::DOCK, true), Ways::SYSTEM, Ways::SYSTEM],
+            // As before 0.29: every agent sounds, comes up and counts on the
+            // Dock until it is seen; what other parts post only comes up.
+            ways: [all, all, all, Ways::SYSTEM, Ways::SYSTEM],
             sound_file: String::new(),
             volume: 100,
             quiet: None,
@@ -592,7 +596,12 @@ impl std::fmt::Display for Rings {
         for kind in Kind::ALL {
             writeln!(f, "ring-{} = {}", kind.word(), self.ways(kind).words())?;
         }
-        writeln!(f, "sound-file = {}", self.sound_file)?;
+        // An empty value as the file writes one: no space after the sign.
+        if self.sound_file.is_empty() {
+            writeln!(f, "sound-file =")?;
+        } else {
+            writeln!(f, "sound-file = {}", self.sound_file)?;
+        }
         writeln!(f, "sound-volume = {}", self.volume)?;
         match self.quiet {
             Some((from, to)) => writeln!(f, "quiet-hours = {}-{}", clock(from), clock(to))?,

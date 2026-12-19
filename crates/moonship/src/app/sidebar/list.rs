@@ -2292,7 +2292,11 @@ mod tests {
         assert!(bar.scroll_list(-60., true));
         let (_, below) = at(&bar, "studio.ingest");
         assert!(below >= 296. || bar.list_action_at(x, below).is_some());
-        assert_eq!(bar.list_action_at(x, 320.), Some(Action::Computers));
+        // The foot's first button is Computers, where its icon stands.
+        let scene = bar.describe();
+        let computers = scene.lines().find(|line| line.starts_with("button computers ")).unwrap().to_owned();
+        let n: Vec<f64> = computers.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        assert_eq!(bar.list_action_at(n[0] + n[2] / 2., n[1] + n[3] / 2.), Some(Action::Computers));
     }
 
     #[test]
