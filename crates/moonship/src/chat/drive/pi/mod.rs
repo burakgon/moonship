@@ -493,7 +493,7 @@ impl Pi {
                 self.compacting = false;
                 self.events.push(Event::State(J::obj().with("phase", J::Null)));
                 if !ok {
-                    self.note("bad", &error);
+                    self.note("bad", &format!("It could not compact the conversation: {error}"));
                 }
                 self.finish(if ok { "done" } else { "failed" });
                 self.call(J::obj().with("type", "get_session_stats"), "stats", true);
@@ -708,14 +708,17 @@ impl Pi {
                     // Marked as the read part's notes of a compaction are.
                     self.notes += 1;
                     let mut note = J::obj().with("id", format!("note-{}-{}", self.nonce, self.notes)).with("kind", "note").with("tone", "plain").with("text", said).with("of", "compact");
+                    // By the names every drive gives them.
                     if let (Some(before), Some(after)) = (before, after) {
-                        note.set("from", before as f64);
-                        note.set("to", after as f64);
+                        note.set("before", before as f64);
+                        note.set("after", after as f64);
                     }
                     self.events.push(Event::Set(note));
                 } else if record.flag("aborted") {
                     // Stopped by the person: nothing more to say.
-                } else if let Some(error) = record.str("errorMessage") {
+                } else if let Some(error) = record.str("errorMessage").filter(|_| record.str("reason") != Some("manual")) {
+                    // One asked for is told by Pi's answer to it.
+                    let error = error.strip_prefix("Compaction failed: ").unwrap_or(error);
                     self.note("bad", &format!("It could not compact the conversation: {error}"));
                 }
                 self.call(J::obj().with("type", "get_session_stats"), "stats", true);
@@ -1290,6 +1293,19 @@ mod tests {
             .collect();
         assert_eq!(told, ["sent i1", "sent i2", "unread i3", "ended stopped"]);
         assert!(!p.turn && p.given.is_empty());
+    }
+
+    #[test]
+    fn a_compaction_tells_its_sizes_by_the_names_the_window_reads_and_one_pi_refused_is_said_once() {
+        let mut p = pi();
+        p.line(r#"{"type":"compaction_end","reason":"threshold","result":{"summary":"s","tokensBefore":152000,"estimatedTokensAfter":9800},"aborted":false,"willRetry":false}"#);
+        let note = sets(&p.events()).pop().unwrap();
+        assert_eq!((note.str("of"), note.num("before"), note.num("after")), (Some("compact"), Some(152000.), Some(9800.)));
+        p.pending.insert("m7".into(), "compact");
+        p.line(r#"{"type":"compaction_end","reason":"manual","aborted":false,"willRetry":false,"errorMessage":"Compaction failed: Nothing to compact (session too small)"}"#);
+        p.line(r#"{"type":"response","id":"m7","command":"compact","success":false,"error":"Nothing to compact (session too small)"}"#);
+        let said: Vec<String> = sets(&p.events()).iter().filter(|i| i.str("kind") == Some("note")).filter_map(|i| i.str("text").map(str::to_owned)).collect();
+        assert_eq!(said, ["It could not compact the conversation: Nothing to compact (session too small)"]);
     }
 
     #[test]

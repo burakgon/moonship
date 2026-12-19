@@ -130,7 +130,12 @@ impl Said {
             "thinking_level_change" => self.effort = entry.str("thinkingLevel").map(str::to_owned),
             "session_info" => self.title = entry.str("name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned),
             "compaction" if !id.is_empty() => {
-                let note = J::obj().with("id", format!("c-{id}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.");
+                // A compaction, as the live chat tells it; its size before,
+                // all Pi's file keeps of its sizes.
+                let mut note = J::obj().with("id", format!("c-{id}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact");
+                if let Some(before) = entry.num("tokensBefore").filter(|n| n.is_finite() && *n > 0.) {
+                    note.set("before", before);
+                }
                 let note = self.in_turn(note);
                 self.items.push(note);
             }
