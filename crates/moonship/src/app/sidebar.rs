@@ -517,6 +517,9 @@ pub struct Bar {
     update: Option<(&'static str, String, bool)>,
     /// The bar at the window's bottom.
     pub foot: super::foot::Foot,
+    /// The unread notifications of kinds the Sidebar's count leaves out,
+    /// as this window's list has them (0.31): the bell counts both.
+    pub notices_more: u32,
     /// The named rows under the list (0.30).
     pub named: named::Rows,
     /// The scheduled tasks of the computer in front, a row each (0.31).
@@ -583,6 +586,7 @@ impl Bar {
             measured: false,
             update: None,
             foot: Default::default(),
+            notices_more: 0,
             named: Default::default(),
             tasks: Vec::new(),
             editor: None,

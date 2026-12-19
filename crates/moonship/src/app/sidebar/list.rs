@@ -1520,7 +1520,7 @@ impl Bar {
             }));
         }
         if self.list_action_at(x, y) == Some(Action::Bell) {
-            return Some(Button::Bell.tip(self.sidebar.notices.1).into());
+            return Some(Button::Bell.tip(self.bell_count()).into());
         }
         if let Some((_, tip)) = self.list_action_at(x, y).as_ref().and_then(Bar::chosen_words).filter(|(_, tip)| !tip.is_empty()) {
             return Some(tip.into());
@@ -1958,7 +1958,7 @@ impl Bar {
                 continue;
             }
             if action == Action::Bell {
-                super::foot_row::draw(&mut p, r, Button::Bell, over, self.sidebar.notices.1, theme);
+                super::foot_row::draw(&mut p, r, Button::Bell, over, self.bell_count(), theme);
                 continue;
             }
             if self.named_marks(r, &action, over, theme, &mut p) {
@@ -2043,7 +2043,7 @@ impl Bar {
                 Action::Search => ("search", "Search".into()),
                 Action::Computers => ("computers", self.computer_words().into()),
                 Action::Settings => ("settings", "Settings".into()),
-                Action::Bell => ("bell", format!("Notifications {}", self.sidebar.notices.1).into()),
+                Action::Bell => ("bell", format!("Notifications {}", self.bell_count()).into()),
                 ref named if let Some(page) = super::named::Page::of(named) => {
                     let (words, tone) = &self.named.words[page as usize];
                     let lit = if self.named.open == Some(page) { " lit" } else { "" };

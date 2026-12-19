@@ -56,6 +56,32 @@ impl Kind {
     }
 }
 
+/// The kinds every window and phone knows: those before 0.31. One that
+/// does not say which it knows is told of these alone, and counts these
+/// alone, so that its count and its list agree.
+pub const FIRST_KINDS: [Kind; 6] = [Kind::Done, Kind::Asks, Kind::Failed, Kind::Checks, Kind::Tasks, Kind::Limit];
+
+/// The word before the kinds a client knows, in a request of the list
+/// (0.31): `notifications [MOST] kinds done,asks,…` and `read all kinds
+/// done,asks,…`. The next new kind needs no other word: a client of then
+/// names it too.
+pub const KINDS: &str = "kinds";
+
+/// The words a window of this version adds to its requests of the list:
+/// every kind it knows.
+pub fn kinds_words() -> [String; 2] {
+    [KINDS.to_owned(), Kind::ALL.iter().map(|kind| kind.word()).collect::<Vec<_>>().join(",")]
+}
+
+/// Which kinds a client knows, as its request said them: none said, the
+/// first kinds alone.
+pub fn known(said: Option<&str>) -> Vec<Kind> {
+    match said {
+        Some(words) => words.split(',').filter_map(Kind::named).collect(),
+        None => FIRST_KINDS.to_vec(),
+    }
+}
+
 /// A notification to post: what it says, and where a press on it goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct New {
@@ -225,6 +251,11 @@ impl Notices {
 
     pub fn unread(&self) -> usize {
         self.list.iter().filter(|notice| !notice.read).count()
+    }
+
+    /// How many of the kinds in `known` are unread.
+    pub fn unread_of(&self, known: &[Kind]) -> usize {
+        self.list.iter().filter(|notice| !notice.read && known.contains(&notice.kind)).count()
     }
 
     #[cfg(test)]
@@ -397,12 +428,20 @@ impl Notices {
 
     /// As the bell's list reads it, newest first: `{"version":1,
     /// "unread":N,"notifications":[{"number":…,"kind":"done",…}]}`.
+    #[cfg(test)]
     pub fn json(&self, most: usize) -> String {
+        self.json_of(most, &Kind::ALL)
+    }
+
+    /// The same of the kinds in `known` alone, and their unread count: what
+    /// a client that knows those is told.
+    pub fn json_of(&self, most: usize, known: &[Kind]) -> String {
         use crate::json::quoted;
         let items: Vec<String> = self
             .list
             .iter()
             .rev()
+            .filter(|n| known.contains(&n.kind))
             .take(most)
             .map(|n| {
                 format!(
@@ -420,7 +459,7 @@ impl Notices {
                 )
             })
             .collect();
-        format!(r#"{{"version":1,"unread":{},"revision":{},"notifications":[{}]}}"#, self.unread(), self.revision, items.join(","))
+        format!(r#"{{"version":1,"unread":{},"revision":{},"notifications":[{}]}}"#, self.unread_of(known), self.revision, items.join(","))
     }
 }
 
@@ -791,6 +830,21 @@ impl std::fmt::Display for Rings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_client_is_told_and_counts_the_kinds_it_knows_and_one_that_says_none_those_before_0_31() {
+        let mut notices = Notices::default();
+        notices.post(New::new(Kind::Checks, "Checks failed"), String::new(), false, 1);
+        notices.post(New::new(Kind::Renewed, "Codex can work again"), String::new(), false, 2);
+        let old = notices.json_of(MOST, &known(None));
+        assert_eq!(parse(&old).map(|(unread, list)| (unread, list.len())), Some((1, 1)));
+        let [word, kinds] = kinds_words();
+        assert_eq!(word, KINDS);
+        let all = notices.json_of(MOST, &known(Some(&kinds)));
+        assert_eq!(parse(&all).map(|(unread, list)| (unread, list.len())), Some((2, 2)));
+        // A word of a kind not known yet is passed by.
+        assert_eq!(known(Some("checks,later-kind")), [Kind::Checks]);
+    }
 
     #[test]
     fn notifications_read_back_from_their_file_and_the_bells_json_bounded_and_whatever_is_cut() {

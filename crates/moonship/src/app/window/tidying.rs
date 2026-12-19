@@ -138,7 +138,7 @@ impl Viewer {
             Action::Read { computer, number, read } => {
                 let words = match number {
                     Some(number) => vec![if read { "read" } else { "unread" }.to_owned(), number.to_string()],
-                    None => vec!["read".to_owned(), "all".to_owned()],
+                    None => ["read".to_owned(), "all".to_owned()].into_iter().chain(crate::notifications::kinds_words()).collect(),
                 };
                 if let Some(route) = self.route_of(&computer) {
                     self.tidying.sending.push(tidy::send(vec![(route, words)], view.waker()));
@@ -619,6 +619,11 @@ impl Viewer {
         }
         // Drawn anew only when an answer came: never a frame for nothing.
         let Some(ring) = self.tidying.notices.take() else { return self.close_bell_without_list() };
+        // The kinds the Sidebar's count leaves out, as this list has them.
+        let more = self.tidying.notices.list.iter().filter(|n| !n.read && !crate::notifications::FIRST_KINDS.contains(&n.kind)).count();
+        if let Some(bar) = &mut self.bar {
+            bar.notices_more = u32::try_from(more).unwrap_or(u32::MAX);
+        }
         if let Some(bell) = &mut self.tidying.bell {
             bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
         }

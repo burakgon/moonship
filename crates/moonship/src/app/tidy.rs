@@ -32,9 +32,16 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
     let lost = |_| "This computer did not answer.".to_owned();
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;
     wire::send(&mut stream, &Request::List(words.to_vec()).encode()).map_err(lost)?;
+    let answer = Reply::decode(&wire::receive(&mut stream, LARGEST_ANSWER).map_err(lost)?);
+    // A Core before 0.31 knows no `kinds`: asked again without them.
+    if let Some(at) = words.iter().position(|word| word == crate::notifications::KINDS)
+        && matches!(&answer, Some(Reply::Failed { reason }) if reason.starts_with("moonship list "))
+    {
+        return ask(connection, &words[..at]);
+    }
     // The list's answers are small: 300 notifications clipped take a
     // megabyte at most, and anything far larger is no answer.
-    match Reply::decode(&wire::receive(&mut stream, LARGEST_ANSWER).map_err(lost)?) {
+    match answer {
         Some(Reply::Text { text }) => Ok(text),
         Some(Reply::Failed { reason }) if reason == "malformed request" => Err(format!("{} runs a Moonship before 0.29, which cannot do this.", connection.name())),
         Some(Reply::Failed { reason }) => Err(reason),
@@ -105,7 +112,8 @@ impl Notices {
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (connection.clone(), waker.clone());
         let spawned = std::thread::Builder::new().name("notifications".into()).spawn(move || {
-            let told = ask(&connection, &["notifications".into()]);
+            let words: Vec<String> = std::iter::once("notifications".to_owned()).chain(crate::notifications::kinds_words()).collect();
+            let told = ask(&connection, &words);
             let read = told.and_then(|text| crate::notifications::parse(&text).ok_or_else(|| "The list did not read.".to_owned()));
             let _ = tx.send((revision, read));
             waker.wake();
