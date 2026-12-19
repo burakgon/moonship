@@ -341,6 +341,23 @@ impl IssuesPage {
         }
     }
 
+    /// The computer's projects and workspaces as the window knows them now:
+    /// a project that came since is offered too, keeping the place of each
+    /// one offered before, and a page that had none asks for its issues.
+    pub fn found(&mut self, waker: &Waker, projects: Vec<Project>, workspaces: Vec<Workspace>, front: Option<&str>) {
+        self.workspaces = workspaces;
+        let had = !self.projects.is_empty();
+        for project in projects {
+            if !self.projects.iter().any(|p| p.root == project.root) {
+                self.projects.push(project);
+            }
+        }
+        if !had && !self.projects.is_empty() {
+            self.project = front.and_then(|root| self.projects.iter().position(|p| p.root == root)).unwrap_or(0);
+            self.ask(waker);
+        }
+    }
+
     fn root(&self) -> Option<&str> {
         self.projects.get(self.project).map(|p| p.root.as_str())
     }

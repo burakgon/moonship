@@ -16,15 +16,7 @@ impl Viewer {
             }
             return;
         }
-        let Some(bar) = &self.bar else { return };
-        let mut projects: Vec<Project> = Vec::new();
-        for ws in bar.projects.workspaces.iter().filter(|ws| ws.git) {
-            if !projects.iter().any(|p| p.root == ws.root) {
-                projects.push(Project { root: ws.root.clone(), name: ws.project.clone() });
-            }
-        }
-        let workspaces = bar.projects.workspaces.iter().map(|ws| Workspace { root: ws.root.clone(), name: ws.name.clone(), branch: ws.branch.clone(), terminal: ws.terminals.first().copied() }).collect();
-        let front = bar.creation_source().map(|ws| ws.root.clone());
+        let Some((projects, workspaces, front)) = self.issues_projects() else { return };
         let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
         let computer = if self.connection.name() == "local" { here.to_owned() } else { self.connection.name().to_owned() };
         self.agent_picker = None;
@@ -62,6 +54,20 @@ impl Viewer {
         self.open_issues_page(view, Some((title, body)));
     }
 
+    /// The projects in Git among the computer's workspaces, its workspaces,
+    /// and the project of the one in front, as the window knows them now.
+    fn issues_projects(&self) -> Option<(Vec<Project>, Vec<Workspace>, Option<String>)> {
+        let bar = self.bar.as_ref()?;
+        let mut projects: Vec<Project> = Vec::new();
+        for ws in bar.projects.workspaces.iter().filter(|ws| ws.git) {
+            if !projects.iter().any(|p| p.root == ws.root) {
+                projects.push(Project { root: ws.root.clone(), name: ws.project.clone() });
+            }
+        }
+        let workspaces = bar.projects.workspaces.iter().map(|ws| Workspace { root: ws.root.clone(), name: ws.name.clone(), branch: ws.branch.clone(), terminal: ws.terminals.first().copied() }).collect();
+        Some((projects, workspaces, bar.creation_source().map(|ws| ws.root.clone())))
+    }
+
     pub(super) fn close_issues_page(&mut self, view: View) {
         self.issues_page = None;
         native::set_pointer(Pointer::Arrow);
@@ -69,6 +75,17 @@ impl Viewer {
     }
 
     pub(super) fn issues_input(&mut self, view: View, event: &Event) -> bool {
+        if self.issues_page.is_none() {
+            return false;
+        }
+        // A workspace the Core tells of after the page opened, or that is
+        // found in Git only then, is the page's too.
+        if matches!(event, Event::Frame | Event::Wake)
+            && let Some((projects, workspaces, front)) = self.issues_projects()
+            && let Some(page) = &mut self.issues_page
+        {
+            page.found(&view.waker(), projects, workspaces, front.as_deref());
+        }
         let Some(page) = &mut self.issues_page else { return false };
         match event {
             Event::Frame => return false,

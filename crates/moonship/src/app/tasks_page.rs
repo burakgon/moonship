@@ -664,6 +664,23 @@ impl TasksPage {
         self.send(waker, connection, args, move |result| Answer::Preview(stamp, result));
     }
 
+    /// A computer's profiles and projects as its window knows them now: its
+    /// form offers them, each kept by its name and folder, never its place,
+    /// and a new task's form without a project takes the first.
+    pub fn found(&mut self, computer: &str, profiles: Vec<Profile>, projects: Vec<(String, String)>) {
+        let Some(at) = self.sections.iter().position(|s| s.computer == computer) else { return };
+        let Some(section) = self.sections.get_mut(at) else { return };
+        section.profiles = profiles;
+        section.projects = projects;
+        if let Some(form) = &mut self.form
+            && form.section == at
+            && form.editing.is_none()
+            && form.project.is_empty()
+        {
+            form.project = section.projects.first().map(|(root, _)| root.clone()).unwrap_or_default();
+        }
+    }
+
     /// Opens the form for a new task, on the computer of the task chosen
     /// or the first.
     pub fn new_task(&mut self, waker: &Waker, words: Option<(String, String, String)>) {

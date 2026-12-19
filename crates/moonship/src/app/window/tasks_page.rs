@@ -62,6 +62,21 @@ impl Viewer {
     }
 
     pub(super) fn tasks_input(&mut self, view: View, event: &Event) -> bool {
+        if self.tasks_page.is_none() {
+            return false;
+        }
+        // A computer's profiles and projects told after the page opened
+        // are offered by its form too.
+        if matches!(event, Event::Frame | Event::Wake) {
+            let local = self.bar.as_ref().and_then(chosen_from).map(|found| (self.connection.name().to_owned(), found));
+            let others = self.fleet.ready_bars().filter(|(name, _)| *name != self.connection.name()).filter_map(|(name, bar)| chosen_from(bar).map(|found| (name.to_owned(), found)));
+            let found: Vec<_> = local.into_iter().chain(others).collect();
+            if let Some(page) = &mut self.tasks_page {
+                for (computer, (profiles, projects)) in found {
+                    page.found(&computer, profiles, projects);
+                }
+            }
+        }
         let Some(page) = &mut self.tasks_page else { return false };
         match event {
             Event::Frame => return false,
@@ -197,19 +212,25 @@ impl Viewer {
 fn section(connection: &Connection, bar: Option<&Bar>) -> Section {
     let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
     let title = if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() };
-    let (profiles, projects) = match bar.filter(|bar| bar.projects.ready) {
-        Some(bar) => {
-            let chats = &bar.projects.chat_agents;
-            let profiles = bar.projects.profiles.clone().unwrap_or_default().into_iter().filter(|profile| chats.iter().any(|name| name == profile.agent.name())).collect();
-            let mut projects: Vec<(String, String)> = Vec::new();
-            for ws in &bar.projects.workspaces {
-                if !projects.iter().any(|(root, _)| *root == ws.root) {
-                    projects.push((ws.root.clone(), ws.project.clone()));
-                }
-            }
-            (profiles, projects)
-        }
-        None => (Vec::new(), Vec::new()),
-    };
+    let (profiles, projects) = bar.and_then(chosen_from).unwrap_or_default();
     Section::new(connection.name().to_owned(), title, connection.clone(), profiles, projects)
+}
+
+/// What a computer's bar offers a task once it is in: its profiles that
+/// start as a chat, and its projects (main folder, name).
+type Offered = (Vec<crate::app::new_tab::Profile>, Vec<(String, String)>);
+
+fn chosen_from(bar: &Bar) -> Option<Offered> {
+    if !bar.projects.ready {
+        return None;
+    }
+    let chats = &bar.projects.chat_agents;
+    let profiles = bar.projects.profiles.clone().unwrap_or_default().into_iter().filter(|profile| chats.iter().any(|name| name == profile.agent.name())).collect();
+    let mut projects: Vec<(String, String)> = Vec::new();
+    for ws in &bar.projects.workspaces {
+        if !projects.iter().any(|(root, _)| *root == ws.root) {
+            projects.push((ws.root.clone(), ws.project.clone()));
+        }
+    }
+    Some((profiles, projects))
 }
