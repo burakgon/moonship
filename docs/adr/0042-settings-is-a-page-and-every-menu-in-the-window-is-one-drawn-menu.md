@@ -1,5 +1,7 @@
 # Settings is a page, and every menu in the window is one drawn menu
 
+GAP for the last pass: this decision is the look's, which is not yet joined. Until it is, Settings is the card it was, and some menus of the window are still the system's.
+
 Until 0.29 Settings was a card over the window, every setting in three groups, and the window's menus were of two kinds: some drawn by Moonship, and some the system's own pop-up menus, on a Mac and on Linux each its own way. 0.29 adds dozens of settings, for chats, notifications, pull requests, Git, talking and phones, which one card could not hold so that a person finds one. And the system's pop-up menu cannot show what the window's menus now say: what a menu is of, a line under a choice, keys in caps, a tick and a chevron in the same row. On a Mac it is drawn in the system's material, grey over a window that is black on OLED. T3 Code and Orca have a page of settings with sections, and draw every menu alike.
 
 From 0.29:
