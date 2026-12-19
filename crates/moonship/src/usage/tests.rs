@@ -501,3 +501,63 @@ fn claude_codes_extra_usage_is_read_in_minor_units_and_codex_tells_credits_and_b
     assert_eq!(extra(r#"{"is_enabled":true,"used_credits":0}"#), None);
     assert_eq!(extra(r#"{"is_enabled":true,"used_credits":"x","monthly_limit":5000}"#), None);
 }
+
+
+/// Claude Code that answers `get_usage` with what the lab's `answer` file
+/// holds, whatever its size.
+const CLAUDE_FILE: &str = r#"#!/bin/sh
+echo "$$" > "$LAB/pids"
+while IFS= read -r line; do
+  case $line in
+    *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}}}}' ;;
+    *'"get_usage"'*) cat "$LAB/answer"; echo ;;
+  esac
+done
+"#;
+
+#[test]
+fn an_answer_too_large_or_too_long_a_list_is_bounded_and_never_held_whole() {
+    let lab = Lab::new();
+    let write = |text: &str| std::fs::write(lab.dir.join("answer"), text).unwrap();
+    let head = r#"{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits":{"limits":["#;
+    let tail = r#"]}}}}"#;
+    let limit = r#"{"kind":"weekly_all","group":"weekly","percent":5,"resets_at":"2026-12-18T21:00:00+00:00"}"#;
+    // A million limits: far past what an answer may be, so not read at all.
+    let mut million = String::with_capacity(head.len() + 1_000_000 * (limit.len() + 1));
+    million.push_str(head);
+    for n in 0..1_000_000 {
+        if n > 0 {
+            million.push(',');
+        }
+        million.push_str(limit);
+    }
+    million.push_str(tail);
+    write(&million);
+    drop(million);
+    let claude = lab.program("claude", CLAUDE_FILE);
+    assert_eq!(lab.ask(Agent::Claude, claude, Duration::from_secs(30)).0, Err(Problem::Failed("Claude Code said too much to be read.".into())));
+    lab.all_gone();
+    // Fifty megabytes on one line, nothing of JSON.
+    write(&"x".repeat(50 << 20));
+    let claude = lab.program("claude", CLAUDE_FILE);
+    assert!(matches!(lab.ask(Agent::Claude, claude, Duration::from_secs(30)).0, Err(Problem::Failed(_))));
+    lab.all_gone();
+    // Within the answer's bound, a long list: its first windows alone.
+    let many: Vec<&str> = std::iter::repeat_n(limit, 5000).collect();
+    write(&format!("{head}{}{tail}", many.join(",")));
+    let claude = lab.program("claude", CLAUDE_FILE);
+    let told = lab.ask(Agent::Claude, claude, Duration::from_secs(30)).0.unwrap();
+    assert_eq!(told.windows.len(), WINDOWS_MOST);
+    lab.all_gone();
+    // A kept file as large: no reading, never read whole.
+    let kept = lab.dir.join("kept");
+    std::fs::write(&kept, "1\nclaude\n".to_owned() + &"{".repeat(50 << 20)).unwrap();
+    assert_eq!(read_kept(&kept), None);
+    std::fs::write(&kept, "1\nclaude\n{}").unwrap();
+    assert!(read_kept(&kept).is_some());
+    // What a reading told over the wire or kept, past its bounds: cut.
+    let windows: Vec<String> = (0..1000).map(|_| r#"{"kind":"week","scope":"x","used":5,"resets":null,"binds":false}"#.to_owned()).collect();
+    let text = format!(r#"{{"plan":"{}","windows":[{}],"banked":{{"count":4611686018427387904,"ends":[]}}}}"#, "p".repeat(10_000), windows.join(","));
+    let read = Usage::parse(&text).unwrap();
+    assert_eq!((read.windows.len(), read.plan.chars().count(), read.banked), (WINDOWS_MOST, NAME_MOST, None));
+}

@@ -44,7 +44,7 @@ fn address(answer: &J) -> String {
 
 pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &mut String) -> Result<Usage, Problem> {
     command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"]);
-    let mut run = Run::start(command, parent, true)?;
+    let mut run = Run::start(command, parent, true)?.most(super::ANSWER_MOST);
     let until = Instant::now() + limit;
     let ask = |id: &str, subtype: &str| J::obj().with("type", "control_request").with("request_id", id).with("request", J::obj().with("subtype", subtype)).text();
     run.say(&J::obj().with("type", "control_request").with("request_id", "init").with("request", J::obj().with("subtype", "initialize").with("hooks", J::Null)).text());
@@ -103,6 +103,7 @@ fn windows(limits: &J) -> Vec<Window> {
     if !listed.is_empty() {
         return listed
             .iter()
+            .take(super::WINDOWS_MOST)
             .filter_map(|limit| {
                 let used = super::percent(limit.num("percent").or_else(|| limit.num("percent_precise"))?)?;
                 let scope = limit.get("scope").and_then(|scope| scope.get("model").and_then(|model| model.str("display_name")).or_else(|| scope.str("display_name")));
@@ -115,7 +116,7 @@ fn windows(limits: &J) -> Vec<Window> {
         Some(Window { kind, scope: scope.to_owned(), used: super::percent(window.num("utilization")?)?, resets: super::seconds(window.get("resets_at")), binds: false })
     };
     let mut windows: Vec<Window> = [window(limits.get("five_hour"), Kind::FiveHours, ""), window(limits.get("seven_day"), Kind::Week, "")].into_iter().flatten().collect();
-    for scoped in limits.arr("model_scoped") {
+    for scoped in limits.arr("model_scoped").iter().take(super::WINDOWS_MOST) {
         windows.extend(window(Some(scoped), Kind::Week, scoped.str("display_name").unwrap_or_default()));
     }
     windows
@@ -134,15 +135,18 @@ fn grants(block: &J) -> Option<super::Banked> {
     };
     let now = super::now();
     let mut banked = super::Banked::default();
-    for row in rows {
+    // Every number bounded before it counts or sizes anything: a count
+    // past the bound is not told, and no more ends are kept than the bound.
+    for row in rows.iter().take(super::ENDS_MOST) {
         row.str("id")?;
-        let left = row.num("resets_left").filter(|n| n.is_finite() && *n < f64::from(i32::MAX))?.max(0.0) as u32;
+        let left = row.num("resets_left").filter(|n| n.is_finite() && *n <= f64::from(super::COUNT_MOST))?.max(0.0) as u32;
         let ends = super::seconds(row.get("ends_at"));
         if left == 0 || ends.is_some_and(|at| at <= now) {
             continue;
         }
-        banked.count += left;
-        banked.ends.extend(ends.into_iter().flat_map(|at| std::iter::repeat_n(at, left as usize)));
+        banked.count = banked.count.saturating_add(left).min(super::COUNT_MOST);
+        let room = super::ENDS_MOST.saturating_sub(banked.ends.len());
+        banked.ends.extend(ends.into_iter().flat_map(|at| std::iter::repeat_n(at, (left as usize).min(room))));
     }
     banked.ends.sort_unstable();
     Some(banked)
@@ -282,11 +286,25 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_answer_is_read_whole() {
+    fn a_huge_answer_is_read_to_its_bound() {
         let many = (0..20_000).map(|n| format!(r#"{{"kind":"weekly_scoped","group":"weekly","percent":{},"scope":{{"model":{{"display_name":"M{n}"}}}}}}"#, n % 101)).collect::<Vec<_>>().join(",");
         let text = format!(r#"{{"subtype":"success","request_id":"usage","response":{{"subscription_type":"max","rate_limits":{{"limits":[{many}]}}}}}}"#);
         let usage = answer(&text, &signed_in()).unwrap();
-        assert_eq!(usage.windows.len(), 20_000);
-        assert_eq!(usage.tightest().map(|window| window.scope.as_str()), Some("M100"));
+        // Its first windows alone: never more than a plan has (0.31).
+        assert_eq!(usage.windows.len(), super::super::WINDOWS_MOST);
+        assert_eq!(usage.tightest().map(|window| window.scope.as_str()), Some("M31"));
+    }
+
+    #[test]
+    fn a_count_of_banked_resets_past_its_bound_is_not_told_and_never_sizes_a_list() {
+        let block = |left: &str| J::parse(&format!(r#"{{"eligible":true,"grants":[{{"id":"g","resets_left":{left},"ends_at":"2099-01-01T00:00:00Z"}}]}}"#)).unwrap();
+        // 2^62: not told, nothing made of it.
+        assert_eq!(grants(&block("4611686018427387904")), None);
+        assert_eq!(grants(&block("1e300")), None);
+        // Within the count's bound, no more ends than theirs.
+        let many = grants(&block("5000")).unwrap();
+        assert_eq!((many.count, many.ends.len()), (5000, super::super::ENDS_MOST));
+        let few = grants(&block("3")).unwrap();
+        assert_eq!((few.count, few.ends.len()), (3, 3));
     }
 }

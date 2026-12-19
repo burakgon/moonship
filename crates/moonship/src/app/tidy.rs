@@ -28,15 +28,25 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
     // Times a person reads and types are this computer's: its offset is
     // learned here, off the thread that draws, before the first is shown.
     super::new_tab::learn_offset();
+    // A Core before 0.31 knows no `kinds`: a computer that refused them
+    // once is asked without them while this window runs.
+    let kinds = words.iter().position(|word| word == crate::notifications::KINDS);
+    if let Some(at) = kinds
+        && older().contains(&connection.name().to_owned())
+    {
+        return ask(connection, &words[..at]);
+    }
     let mut stream = connection.stream(false).map_err(|_| "Cannot reach this computer.".to_owned())?;
     let lost = |_| "This computer did not answer.".to_owned();
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;
     wire::send(&mut stream, &Request::List(words.to_vec()).encode()).map_err(lost)?;
     let answer = Reply::decode(&wire::receive(&mut stream, LARGEST_ANSWER).map_err(lost)?);
-    // A Core before 0.31 knows no `kinds`: asked again without them.
-    if let Some(at) = words.iter().position(|word| word == crate::notifications::KINDS)
+    // Its refusal, as 0.29 to 0.30.2 say it ("moonship list rows | …"),
+    // is no fault: asked again without them, and remembered.
+    if let Some(at) = kinds
         && matches!(&answer, Some(Reply::Failed { reason }) if reason.starts_with("moonship list "))
     {
+        older().insert(connection.name().to_owned());
         return ask(connection, &words[..at]);
     }
     // The list's answers are small: 300 notifications clipped take a
@@ -47,6 +57,13 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
         Some(Reply::Failed { reason }) => Err(reason),
         _ => Err("This computer did not answer.".into()),
     }
+}
+
+/// The computers whose Core refused `kinds`, by name, while this window
+/// runs.
+fn older() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static OLDER: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    OLDER.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The most a list's answer may take.

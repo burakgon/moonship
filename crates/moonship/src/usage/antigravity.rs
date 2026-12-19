@@ -12,7 +12,7 @@ const TITLE: &str = "Antigravity";
 pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Result<Usage, Problem> {
     // Asked, not updated: an update would take this moment for itself.
     command.args(["usage", "--json"]).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
-    let mut run = Run::start(command, parent, false)?;
+    let mut run = Run::start(command, parent, false)?.most(super::ANSWER_MOST);
     let (out, code) = run.end(Instant::now() + limit).map_err(|stop| super::stopped(TITLE, stop, limit))?;
     answered(&out, code, &run.errors())
 }
@@ -38,9 +38,9 @@ fn answered(out: &str, code: Option<i32>, errors: &str) -> Result<Usage, Problem
     let data = told.get("command").and_then(|command| command.get("data")).or(told.get("data")).unwrap_or(&told);
     let groups = data.get("groups").filter(|groups| matches!(groups, J::Arr(_))).ok_or_else(unread)?;
     let mut windows = Vec::new();
-    for group in groups.as_arr() {
+    for group in groups.as_arr().iter().take(super::WINDOWS_MOST) {
         let scope = group.str("name").unwrap_or_default();
-        for bucket in group.arr("buckets") {
+        for bucket in group.arr("buckets").iter().take(super::WINDOWS_MOST) {
             let Some(left) = bucket.num("remaining_fraction") else { continue };
             let Some(used) = super::percent(100.0 - 100.0 * left) else { continue };
             let words = [bucket.str("window"), bucket.str("id")];

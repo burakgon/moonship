@@ -209,3 +209,30 @@ fn pictures_of_the_two_alerts() {
     app.ask("mouse move 0 3000 300");
     picture(&mut app, &dir, "u-21-settings-notifications");
 }
+
+/// A computer whose Core is of before 0.31 refuses the kinds a window of
+/// now names, as 0.30.2 answers words it does not know: its list reads all
+/// the same, its count is right and Mark All Read works, asked without
+/// them; nothing of it is drawn as a fault.
+#[test]
+fn the_bell_of_a_computer_of_before_reads_and_marks_read_without_the_kinds() {
+    let pair = Pair::earlier("0.30");
+    terminal_in(&pair.there, "Ingest", "Shell");
+    pair.there.ok(&["list", "notify", "checks", "Checks failed on studio", "", "", "0", "", "pr-1"]);
+    pair.there.ok(&["list", "notify", "tasks", "Nightly tests ran", "", "", "0", "", "t-1"]);
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"), QUIET).unwrap();
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    holds(&mut app, "button bell ", "Notifications 2");
+    app.click("button bell");
+    holds(&mut app, "bell-row ", "Checks failed on studio");
+    assert!(!app.scene().contains("\nbell-empty "), "{}", app.scene());
+    app.click("button bell-head");
+    holds(&mut app, "button bell ", "Notifications 0");
+    let told = pair.there.ok(&["list", "notifications", "--json"]);
+    assert!(told.contains(r#""unread":0,"#), "{told}");
+}

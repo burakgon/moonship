@@ -28,6 +28,34 @@ const MOST: usize = 16 << 20;
 /// How much of what it says on its standard error is kept.
 const ERRORS_KEPT: usize = 4096;
 
+/// What a reading takes from an answer, at most (0.31): the Core reads
+/// by itself now, and nothing an agent's program or the service behind it
+/// says may make it hold more. What is past a bound is not told.
+/// The answer as a whole: what an agent's usage says is a few kilobytes.
+pub(crate) const ANSWER_MOST: usize = 2 << 20;
+/// Windows of a plan.
+pub(crate) const WINDOWS_MOST: usize = 32;
+/// Characters of a plan's or a window's name, and of an address.
+pub(crate) const NAME_MOST: usize = 64;
+/// Banked resets' ends kept, and rows of a list read for them.
+pub(crate) const ENDS_MOST: usize = 100;
+/// A count told: of banked resets.
+pub(crate) const COUNT_MOST: u32 = 9_999;
+/// A kept reading's file.
+const KEPT_MOST: u64 = 1 << 20;
+
+/// A kept reading's file, as text: none where it is larger than any
+/// reading is, which is no reading.
+pub(crate) fn read_kept(file: &Path) -> Option<String> {
+    std::fs::metadata(file).ok().filter(|kept| kept.len() <= KEPT_MOST)?;
+    std::fs::read_to_string(file).ok()
+}
+
+/// `text` cut to `most` characters.
+pub(crate) fn clipped(text: &str, most: usize) -> String {
+    text.chars().take(most).collect()
+}
+
 /// What a plan has left, as its agent's own program tells it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Usage {
@@ -74,8 +102,8 @@ impl Extra {
     }
 
     fn of(j: &J) -> Option<Extra> {
-        let used = j.num("used").filter(|used| used.is_finite() && *used >= 0.0)?;
-        let limit = j.num("limit").filter(|limit| limit.is_finite() && *limit > 0.0);
+        let used = j.num("used").filter(|used| used.is_finite() && *used >= 0.0 && *used < 1e12)?;
+        let limit = j.num("limit").filter(|limit| limit.is_finite() && *limit > 0.0 && *limit < 1e12);
         let currency = j.str("currency").filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic())).unwrap_or("USD").to_uppercase();
         Some(Extra { used, limit, currency })
     }
@@ -87,11 +115,11 @@ impl Extra {
         if !j.flag("is_enabled") {
             return None;
         }
-        let used = j.num("used_credits").filter(|used| used.is_finite() && *used >= 0.0)?;
+        let used = j.num("used_credits").filter(|used| used.is_finite() && *used >= 0.0 && *used < 1e14)?;
         let places = j.num("decimal_places").filter(|n| n.is_finite()).map_or(2.0, |n| n.round().clamp(0.0, 4.0));
         let divisor = 10f64.powf(places);
         let currency = j.str("currency").filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic())).unwrap_or("USD").to_uppercase();
-        let limit = j.num("monthly_limit").filter(|limit| limit.is_finite() && *limit > 0.0).map(|limit| limit.round() / divisor);
+        let limit = j.num("monthly_limit").filter(|limit| limit.is_finite() && *limit > 0.0 && *limit < 1e14).map(|limit| limit.round() / divisor);
         let used = used.round() / divisor;
         (limit.is_some() || used > 0.0).then_some(Extra { used, limit, currency })
     }
@@ -103,8 +131,8 @@ impl Banked {
     }
 
     fn of(j: &J) -> Option<Banked> {
-        let count = j.num("count").filter(|n| n.is_finite() && *n >= 0.0 && *n < f64::from(u32::MAX))? as u32;
-        let mut ends: Vec<u64> = j.arr("ends").iter().filter_map(J::as_num).filter(|at| at.is_finite() && *at > 0.0).map(|at| at as u64).collect();
+        let count = j.num("count").filter(|n| n.is_finite() && *n >= 0.0 && *n <= f64::from(COUNT_MOST))? as u32;
+        let mut ends: Vec<u64> = j.arr("ends").iter().take(ENDS_MOST).filter_map(J::as_num).filter(|at| at.is_finite() && *at > 0.0 && *at < 1e13).map(|at| at as u64).collect();
         ends.sort_unstable();
         Some(Banked { count, ends })
     }
@@ -194,8 +222,8 @@ impl Window {
             _ => Kind::Other,
         };
         let used = percent(window.num("used")?)?;
-        let resets = window.num("resets").filter(|at| at.is_finite() && *at >= 0.0).map(|at| at as u64);
-        Some(Window { kind, scope: window.str("scope").unwrap_or_default().to_owned(), used, resets, binds: window.flag("binds") })
+        let resets = window.num("resets").filter(|at| at.is_finite() && *at >= 0.0 && *at < 1e13).map(|at| at as u64);
+        Some(Window { kind, scope: clipped(window.str("scope").unwrap_or_default(), NAME_MOST), used, resets, binds: window.flag("binds") })
     }
 }
 
@@ -250,11 +278,30 @@ impl Usage {
     /// an older Core leaves out is none, and so is what is not as written.
     pub fn parse(text: &str) -> Option<Usage> {
         let usage = J::parse(text)?;
-        let windows = usage.get("windows")?.as_arr().iter().map(Window::of).collect::<Option<Vec<_>>>()?;
+        let windows = usage.get("windows")?.as_arr().iter().take(WINDOWS_MOST).map(Window::of).collect::<Option<Vec<_>>>()?;
         let extra = usage.get("extra").and_then(Extra::of);
-        let credits = usage.num("credits").filter(|n| n.is_finite() && *n >= 0.0);
+        let credits = usage.num("credits").filter(|n| n.is_finite() && *n >= 0.0 && *n < 1e12);
         let banked = usage.get("banked").and_then(Banked::of);
-        Some(Usage { plan: usage.str("plan")?.to_owned(), windows, extra, credits, banked })
+        Some(Usage { plan: clipped(usage.str("plan")?, NAME_MOST), windows, extra, credits, banked })
+    }
+
+    /// Within every bound a reading has: what an agent's reader made of an
+    /// answer, before it is kept or told.
+    pub(crate) fn bounded(mut self) -> Usage {
+        self.windows.truncate(WINDOWS_MOST);
+        for window in &mut self.windows {
+            if window.scope.chars().count() > NAME_MOST {
+                window.scope = clipped(&window.scope, NAME_MOST);
+            }
+        }
+        if self.plan.chars().count() > NAME_MOST {
+            self.plan = clipped(&self.plan, NAME_MOST);
+        }
+        if let Some(banked) = &mut self.banked {
+            banked.count = banked.count.min(COUNT_MOST);
+            banked.ends.truncate(ENDS_MOST);
+        }
+        self
     }
 }
 
@@ -454,7 +501,7 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     // or what it could not tell, is not the sign-in's, and is told only of
     // a profile that runs it. Who is signed in is kept with it, here alone.
     let kept = || {
-        let text = std::fs::read_to_string(&file).ok()?;
+        let text = read_kept(&file)?;
         let (read, rest) = text.split_once('\n')?;
         let (program, told) = rest.split_once('\n')?;
         let who = J::parse(told).and_then(|told| told.str("account").map(str::to_owned)).unwrap_or_default();
@@ -546,7 +593,8 @@ fn ask_whole(agent: Agent, command: Command, parent: &Path, limit: Duration) -> 
     if told.is_err() {
         who.clear();
     }
-    (told, who)
+    let who = clipped(&who, NAME_MOST * 4);
+    (told.map(Usage::bounded), who)
 }
 
 /// What a Claude Code session exports for the programs it runs: one started
