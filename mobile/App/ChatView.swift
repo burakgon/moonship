@@ -160,7 +160,7 @@ struct ChatRowView: View {
                             Text(
                                 plan
                                     ? ChatTime.steps(PlanStopWords.fold(ms), steps)
-                                    : ChatTime.worked(ms, end: item["end"]?.string, steps: steps))
+                                    : ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps))
                             Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                         }
@@ -409,7 +409,9 @@ enum ChatTime {
     }
 
     /// "Worked for 1 m 12 s · 5 steps".
-    static func worked(_ ms: Int, end: String?, steps: Int) -> String { Self.steps(worked(ms, end: end), steps) }
+    static func worked(_ ms: Int, end: String?, by: String? = nil, steps: Int) -> String {
+        Self.steps(worked(ms, end: end, by: by), steps)
+    }
 
     /// A turn's head with how many steps it folds.
     static func steps(_ head: String, _ steps: Int) -> String {
@@ -417,7 +419,11 @@ enum ChatTime {
         return head + " · " + (steps == 1 ? String(localized: "1 step") : String(localized: "\(steps) steps"))
     }
 
-    static func worked(_ ms: Int, end: String?) -> String {
+    /// `by` "message": a message sent into the turn cut it short (0.29).
+    static func worked(_ ms: Int, end: String?, by: String? = nil) -> String {
+        if end == "stopped" && by == "message" {
+            return duration(ms).map { String(localized: "Cut short after \($0)") } ?? String(localized: "Cut short")
+        }
         guard let time = duration(ms), end != "unknown" else {
             return end == "stopped"
                 ? String(localized: "Stopped")

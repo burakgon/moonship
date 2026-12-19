@@ -1598,3 +1598,5 @@
 "An issue needs a title." = "Talebin bir başlığı olmalı.";
 "Drafted by %@. Nothing goes to GitHub until you press Make Issue." = "Taslağı yazan: %@. Talep Oluştur’a basana kadar GitHub’a hiçbir şey gitmez.";
 "Discard Draft" = "Taslağı Sil";
+"Cut short after %@" = "%@ sonra yarıda kesildi";
+"Cut short" = "Yarıda kesildi";

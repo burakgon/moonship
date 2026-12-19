@@ -222,6 +222,10 @@ import Testing
         // No time under a second.
         #expect(ChatTime.duration(400) == nil)
         #expect(ChatTime.worked(444_000, end: "stopped") == String(localized: "Stopped after \("7 m 24 s")"))
+        // One a message sent into it cut short says so, as the window's fold.
+        #expect(ChatTime.worked(18_000, end: "stopped", by: "message") == String(localized: "Cut short after \("18 s")"))
+        #expect(ChatTime.worked(400, end: "stopped", by: "message") == String(localized: "Cut short"))
+        #expect(ChatTime.worked(18_000, end: "done", by: "message") == String(localized: "Worked for \("18 s")"))
     }
 
     @Test func aCardShowsWhatIsHiddenAsWhatItIs() {
