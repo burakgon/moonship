@@ -132,4 +132,31 @@ class ShippingTest {
         assertThrows(LinkException::class.java) { runBlocking { shipping.restore("w1", "../stash") } }
         assertEquals(sent, seen.size)
     }
+
+    /** 0.31: what the phone asks of Git that changes the repository goes word for word as the window's panel asks it. */
+    @Test fun stagingSwitchingAndAmendingGoAsTheirWordsSay() = runBlocking {
+        val seen = mutableListOf<Request>()
+        val done = client("""{"version":1,"message":"Staged 2 files."}""", seen)
+        done.stage("w1", listOf("a b.rs", "ü.rs"), on = true)
+        assertArrayEquals(Request.projects(arrayOf("stage", "w1", "--", "a b.rs", "ü.rs")).frame, seen.last().frame)
+        done.stage("w1", listOf("a.rs"), on = false)
+        assertArrayEquals(Request.projects(arrayOf("unstage", "w1", "--", "a.rs")).frame, seen.last().frame)
+        done.stageAll("w1", on = true)
+        assertArrayEquals(Request.projects(arrayOf("stage-all", "w1")).frame, seen.last().frame)
+        // A path that is not one is refused before anything is sent.
+        assertThrows(LinkException::class.java) { runBlocking { done.stage("w1", listOf("a\u0000b"), on = true) } }
+        val listed = client("""{"version":1,"key":"$key","current":"ms/flaky","changed":true,"local":["main","ms/flaky"],
+            "remote":["origin/main"],"held":{"main":"/work/orbit"}}""").branches("w1")
+        assertEquals("ms/flaky", listed.current)
+        assertEquals("/work/orbit", listed.held["main"])
+        done.switch(listed, "ms/next", new = true, keep = true)
+        assertArrayEquals(Request.projects(arrayOf("switch", "w1", key, "ms/next", "new", "keep")).frame, seen.last().frame)
+        done.switch(listed, "main", new = false, keep = false)
+        assertArrayEquals(Request.projects(arrayOf("switch", "w1", key, "main", "carry")).frame, seen.last().frame)
+        val amend = client("""{"version":1,"key":"$key","branch":"ms/flaky","head":"0123456789","message":"Fix the wait","on":"x",
+            "paths":["a.rs"],"unstaged":[],"hooks":false,"signed":false}""").amendPreview("w1")
+        assertEquals("Fix the wait", amend.message)
+        done.amend(amend, "Fix the wait for the server")
+        assertArrayEquals(Request.projects(arrayOf("amend", "w1", key, "Fix the wait for the server")).frame, seen.last().frame)
+    }
 }
