@@ -49,6 +49,7 @@
 - ! typed first in the empty field makes it a line that runs in the workspace, as in the agent’s own program: the field says “↩ runs it in the workspace” before Return, and the agent is told of what ran. A ! that is pasted, dropped or said is words.
 - ⌥T turns Claude Code’s thinking off and on, ⌃T shows the to-dos, and ⌃B puts the command Claude Code runs in the background.
 - /clear begins a new conversation in a chat of Claude Code or Codex. /init and /stop work with Codex.
+- Chat and Terminal hold one conversation. One you began or took up by hand in a chat’s Terminal is the chat’s when you come back, for Claude Code, Codex and Pi: “A new conversation began in the Terminal.” Where the agent does not say which it held, the chat says so and does not go on by itself at a reset.
 
 ### Pi, OpenCode and other agents as chats
 
@@ -63,8 +64,9 @@
 ### When a plan runs out
 
 - A profile can name another to start in its place while its plan is used up: When its plan is used up, on its page in Agents. The picker says so before you choose, “until 09:00 → Personal”, and a start that falls back says so once.
-- A chat that its plan stopped says until when. Go On at 05:24 sends “continue” then, once, unless you write first. Continue with Personal starts the fallback in a new tab with the conversation so far in its field, for you to read and send.
+- A chat that its plan stopped says until when. Go On at 05:24 sends “continue” then, once, into the conversation its plan stopped, and never after Stop or once anyone wrote. Continue with Personal starts the fallback in a new tab with the conversation so far in its field, for you to read and send.
 - Chats go on at a reset, in Settings, makes going on the way of every chat. It works for Claude Code and Codex, which tell when a plan starts anew.
+- A conversation its plan stopped shows that, not a failure: in its turn, on its row, in the bell and on the phones, in amber, with when the plan starts anew where the agent told.
 - A project can always start with one profile, and its work always go in one place: Always Start With… and New Work Goes In in the project’s menu, or Always Start Orbit With This at the foot of the picker.
 - Show in Pickers, on a profile’s page, leaves a profile out of every picker. It stays signed in, and its conversations still resume.
 - A profile can have a colour, a dot before its name in the pickers, on its tabs and in the list.
