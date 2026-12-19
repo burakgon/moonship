@@ -21,7 +21,7 @@ impl Row {
         self.start..self.end
     }
 }
-fn cells(c: &str) -> usize {
+pub(super) fn cells(c: &str) -> usize {
     if c == "\t" {
         4
     } else if c.is_ascii() {

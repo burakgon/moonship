@@ -285,7 +285,7 @@ impl Act {
                 path: path(r)?,
                 query: r.str().filter(|q| !q.is_empty() && q.len() <= super::FIND_LONGEST)?,
                 from: r.u64()?,
-                most: r.u32().filter(|&n| n >= 1 && n <= super::FIND_MOST)?,
+                most: r.u32().filter(|n| (1..=super::FIND_MOST).contains(n))?,
             },
             _ => return None,
         })

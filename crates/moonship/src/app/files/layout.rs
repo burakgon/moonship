@@ -49,7 +49,7 @@ impl Bounds {
         let p = |n| px(scale, n);
         let narrow = area.width < p(460.);
         let head = rect(area.x, area.y, area.width, p(32.));
-        let searching = f.current().is_some_and(|e| e.find.is_some()) || f.going.is_some();
+        let searching = f.current().is_some_and(|e| e.find.is_some()) || f.going.is_some() || f.big_bar();
         let replacing = f.going.is_none() && f.current().and_then(|e| e.find.as_ref()).is_some_and(|f| f.replace.is_some());
         let height = if f.outside.is_some() {
             p(44.)
@@ -70,7 +70,7 @@ impl Bounds {
             body.width = half;
             aside
         });
-        let n = f.current().map_or(1, |e| e.lines.len());
+        let n = f.current().map(|e| e.lines.len()).or_else(|| f.big().map(|big| big.count().unwrap_or(1 << 20) as usize)).unwrap_or(1);
         let gutter = p(if narrow { 19. } else { 26. }) + measure(&"0".repeat((n.ilog10() as usize + 1).max(2)), scale);
         let code = rect(body.x + gutter, body.y, body.width - gutter - p(if narrow { 9. } else { 18. }), body.height);
         let advance = measure("01234567890123456789", scale) as f64 / 20.;
@@ -143,7 +143,7 @@ impl Canvas<'_> {
             self.hits.push((a, r))
         }
     }
-    fn field(
+    pub(super) fn field(
         &mut self,
         a: Action,
         r: Rect,
@@ -236,6 +236,7 @@ impl Files {
         if self.opening.is_some() {
             return;
         }
+        self.big_fit(b);
         let alone = self.preview.as_ref().is_some_and(|p| !p.both);
         if !alone && let Some(e) = self.current_mut() {
             e.fit(b.cols, b.page())
@@ -562,11 +563,11 @@ impl Files {
             return Scene { marks, cursor, field: None, hits };
         }
         if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
-            self.seen_chrome(&mut c, b, seen);
+            let (field, cursor) = self.seen_chrome(&mut c, b, seen);
             if paint {
                 self.seen_body(&mut c, b, seen);
             }
-            return Scene { marks, cursor: None, field: None, hits };
+            return Scene { marks, cursor, field, hits };
         }
         let (field, mut cursor) = self.editor_chrome(&mut c, b);
         if let Some(editor) = self.current() {

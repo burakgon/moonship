@@ -402,7 +402,7 @@ fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
 #[test]
 fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
     let repo = Repo::new();
-    repo.save("big.log", &"a line of the log\n".repeat(1000));
+    repo.save("big.log", "a line of the log\n".repeat(1000));
     let read = |from: u64| act(&repo, Act::Read { path: "big.log".into(), from, most: 4096 });
     let Ok(Answer::Piece(first)) = read(0) else { panic!() };
     assert_eq!((first.data.len(), first.info.size), (4096, 18_000));

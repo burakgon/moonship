@@ -1,7 +1,8 @@
 //! A file that is not text to edit: a picture shown as it is meant, to fit
 //! or at its own size, larger or smaller, the pictures of its folder a key
-//! away; a PDF page by page, as a picture each; anything else said for what
-//! it is, with its size. All of it is
+//! away; a PDF page by page, as a picture each; text too large to edit, read
+//! only, a part at a time (`big`); anything else said for what it is, with
+//! its size. All of it is
 //! read through the Core of the computer the file is on, in pieces, off the
 //! window's thread.
 use super::layout::{Bounds, Canvas, bottom, px, rect, right};
@@ -87,6 +88,8 @@ pub struct Seen {
     pub path: String,
     pub info: Info,
     pub(super) shown: Shown,
+    /// Text too large to edit, read a part at a time.
+    pub(super) big: Option<Box<super::big::Big>>,
     /// The pictures of its folder, in order, by path.
     pub(super) pictures: Vec<String>,
     pub(super) pages: Option<Pages>,
@@ -113,7 +116,7 @@ impl Loading {
         std::thread::Builder::new()
             .name("file-seen".into())
             .spawn(move || {
-                let seen = load(&conn, &call, project, &path_owned);
+                let seen = load(&conn, &call, project, &path_owned, &waker);
                 // Gone unwanted: what it gave the screen goes too.
                 if let Err(mpsc::SendError(Ok(seen))) = tx.send(seen) {
                     drop(seen);
@@ -134,7 +137,14 @@ impl Loading {
     }
 }
 
-fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> files::Result<Seen> {
+/// Whether bytes are text: no NUL, and little that is not UTF-8, a
+/// character cut at the end aside.
+fn texty(data: &[u8]) -> bool {
+    let bad: usize = data.utf8_chunks().map(|c| c.invalid().len()).sum();
+    !data.contains(&0) && bad <= data.len() / 200
+}
+
+fn load(conn: &Connection, call: &Call, project: files::Key, path: &str, waker: &desktop::window::Waker) -> files::Result<Seen> {
     let ask = |act: Act| {
         if conn.retired() || conn.stale() {
             return Err(Issue::Offline);
@@ -147,16 +157,15 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> file
     };
     let first = read(0)?;
     let info = first.info.clone();
-    let mut seen = Seen { path: path.to_owned(), info: info.clone(), shown: Shown::Other("Not a text file"), pictures: vec![], pages: None, zoom: None, pan: (0., 0.), grab: None };
+    let mut seen = Seen { path: path.to_owned(), info: info.clone(), shown: Shown::Other("Not a text file"), big: None, pictures: vec![], pages: None, zoom: None, pan: (0., 0.), grab: None };
     let pdf = first.data.starts_with(b"%PDF-");
     if !picture_bytes(&first.data) && !pdf {
-        // Text, perhaps cut in the middle of a character at the piece's end.
-        let text = !first.data.contains(&0) && std::str::from_utf8(&first.data).map_or_else(|e| e.error_len().is_none(), |_| true);
-        seen.shown = Shown::Other(match (text, info.size > files::MAX as u64) {
-            (true, true) => "Over 512 KB of text, too long to edit here",
-            (true, false) => "Text that can’t be edited here",
-            (false, _) => "Not a text file",
-        });
+        // Text is read a part at a time, up to 2 GB.
+        if texty(&first.data) && info.size > files::MOST_SIZE {
+            seen.shown = Shown::Other("Over 2 GB of text, too large to read here");
+        } else if texty(&first.data) {
+            seen.big = Some(Box::new(super::big::Big::new(waker.clone(), conn, call, project, path, info, &first.data)));
+        }
         return Ok(seen);
     }
     if info.size > MOST_BYTES {
@@ -410,6 +419,9 @@ impl Seen {
 
     pub(super) fn describe(&self, b: Bounds, out: &mut String) {
         use std::fmt::Write;
+        if let Some(big) = &self.big {
+            return big.describe(b, out);
+        }
         let zoom = self.zoom.map_or("fit".to_owned(), |z| format!("{}%", (z * 100.).round()));
         let place = self.place(b.body).map(|r| r.to_string()).unwrap_or_default();
         let kind = if self.pages.is_some() { "pdf" } else if self.picture().is_some() { "picture" } else { "other" };
@@ -429,8 +441,11 @@ pub(super) enum Zoom {
 impl Files {
     /// The line at the top of a file seen: where it is, its size, and what
     /// can be done with it.
-    pub(super) fn seen_chrome(&self, c: &mut Canvas, b: Bounds, seen: &Seen) {
+    pub(super) fn seen_chrome(&self, c: &mut Canvas, b: Bounds, seen: &Seen) -> (Option<Rect>, Option<Rect>) {
         use Action::*;
+        if let Some(big) = &seen.big {
+            return self.big_chrome(c, b, big);
+        }
         let p = |x| px(b.scale, x);
         let head = b.head;
         let middle = |height: i32| head.y + (head.height - height) / 2;
@@ -468,6 +483,7 @@ impl Files {
             None => Some((self.notice().map_or_else(|| seen.facts(), str::to_owned), false)),
         };
         self.where_line(c, b, &seen.path, end, status);
+        (None, None)
     }
 
     /// The picture, or what the file is, in the view.
@@ -476,6 +492,9 @@ impl Files {
         let ch = &c.theme.chrome;
         let p = |x| px(b.scale, x);
         c.hit(Action::Code, body);
+        if let Some(big) = &seen.big {
+            return big.draw(c, b);
+        }
         match &seen.shown {
             Shown::Picture(picture) => {
                 let Some(at) = seen.place(body) else { return };
@@ -535,6 +554,9 @@ impl Files {
         use desktop::window::{Event, KeyKind, MouseKind, modifiers};
         let mut a = None;
         let body = b.body;
+        if self.big().is_some() {
+            return self.big_input(view, event, b, theme);
+        }
         let Some(seen) = self.seen.as_deref_mut() else { return super::Outcome::Stay };
         match event {
             Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {

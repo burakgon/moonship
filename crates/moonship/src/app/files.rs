@@ -7,6 +7,7 @@ mod layout;
 mod opening;
 mod preview;
 mod search;
+mod big;
 mod seen;
 mod unsaved;
 mod margin;
@@ -111,6 +112,8 @@ pub enum Item {
     Both,
     Blame,
     Table,
+    Find,
+    GoTo,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
@@ -445,7 +448,8 @@ impl Files {
         }
         if let Some(seen) = &mut self.seen {
             let again = |p: &str| if p == from { Some(to.to_owned()) } else { p.strip_prefix(&format!("{from}/")).map(|rest| format!("{to}/{rest}")) };
-            for picture in seen.pictures.iter_mut().chain([&mut seen.path]) {
+            let big = seen.big.as_deref_mut().map(|big| &mut big.path);
+            for picture in seen.pictures.iter_mut().chain([&mut seen.path]).chain(big) {
                 if let Some(new) = again(picture) {
                     *picture = new;
                 }
@@ -693,7 +697,7 @@ impl Files {
     }
     /// A file seen came, or could not be read.
     fn seen_came(&mut self, view: View, recent: &mut Recent) -> Option<Outcome> {
-        if self.seen.as_mut().is_some_and(|s| s.turned()) {
+        if self.seen.as_mut().is_some_and(|s| s.turned()) || self.big_came(view) {
             view.request_frame();
         }
         let result = self.seeing.as_ref()?.0.ready()?;
@@ -871,6 +875,9 @@ impl Files {
     /// words: to read it again, and Markdown read or its source.
     pub fn items(&self) -> Vec<(&'static str, Item)> {
         let mut items = vec![("Reload from Disk", Item::Reload)];
+        if self.big().is_some() {
+            items.extend([("Find…", Item::Find), ("Go to Line…", Item::GoTo)]);
+        }
         if self.catalog.as_ref().is_some_and(|c| c.whole) && self.editor.is_some() {
             items.push(("Who Changed This Line", Item::Blame));
         }
@@ -899,7 +906,12 @@ impl Files {
             Item::Both => Action::Both,
             Item::Blame => Action::Blame,
             Item::Table => Action::TableView,
+            Item::Find => Action::Find,
+            Item::GoTo => Action::OpenGoing,
         };
+        if self.big().is_some() {
+            return self.big_act(view, action);
+        }
         self.activate(view, action)
     }
     fn activate(&mut self, view: View, a: Action) -> Outcome {
