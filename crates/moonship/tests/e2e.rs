@@ -7183,7 +7183,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command =",
             "folder = ~",
             "agents-open-as = terminal",
-            "agent-updates = check"
+            "agent-updates = check",
+            "chat-steps = everything"
         ]
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
@@ -7209,7 +7210,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command = tmux new -A -s main",
             "folder = ~/code",
             "agents-open-as = terminal",
-            "agent-updates = check"
+            "agent-updates = check",
+            "chat-steps = everything"
         ]
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
@@ -7239,7 +7241,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command =",
             "folder = ~",
             "agents-open-as = terminal",
-            "agent-updates = check"
+            "agent-updates = check",
+            "chat-steps = everything"
         ]
     );
     let problems: Vec<&str> = stderr.lines().collect();

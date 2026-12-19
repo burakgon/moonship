@@ -26,6 +26,10 @@ pub const COLUMN: f64 = 720.;
 const SIDE: f64 = 24.;
 /// The room over the composer and under it.
 const DOCK_TOP: f64 = 14.;
+/// The feed's height the dock leaves it at most, and its least where an
+/// approval asks for room (as `writing.rs` keeps them).
+const FEED_KEPT: f64 = 120.;
+const FEED_LEAST: f64 = 60.;
 const DOCK_BOTTOM: f64 = 18.;
 /// Further than this from the end, a round button leads there.
 const FAR: f64 = 48.;
@@ -60,14 +64,31 @@ impl Frame {
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
-        let strip = strip(width);
-        let room = f64::from(area.height) / scale - DOCK_TOP - DOCK_BOTTOM - super::reading::HEAD - strip;
-        let dock_height = px(DOCK_TOP + dock(width, room) + DOCK_BOTTOM);
-        let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
         // A pane too low for it has no line at its top.
-        let head_height = if f64::from(area.height) / scale >= 260. { px(super::reading::HEAD) } else { 0 };
-        let head = Rect { x: area.x, y: area.y, width: area.width, height: head_height };
-        let strip_height = px(strip).min((dock.y - head.y - head.height).max(0));
+        let high = f64::from(area.height) / scale;
+        let mut head_high = if high >= 260. { super::reading::HEAD } else { 0. };
+        let mut strip_high = strip(width);
+        let fit = |head: f64, strip: f64| {
+            let room = high - DOCK_TOP - DOCK_BOTTOM - head - strip;
+            let docked = dock(width, room);
+            (docked, room - docked)
+        };
+        let (mut docked, mut left) = fit(head_high, strip_high);
+        // Where what is asked at the foot leaves the feed less than it
+        // keeps, the strip gives way (as the plan over the field did); the
+        // head only where the feed would have less than its least.
+        if left < FEED_KEPT && strip_high > 0. {
+            strip_high = 0.;
+            (docked, left) = fit(head_high, strip_high);
+        }
+        if left < FEED_LEAST && head_high > 0. {
+            head_high = 0.;
+            (docked, _) = fit(head_high, strip_high);
+        }
+        let dock_height = px(DOCK_TOP + docked + DOCK_BOTTOM);
+        let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
+        let head = Rect { x: area.x, y: area.y, width: area.width, height: px(head_high) };
+        let strip_height = px(strip_high).min((dock.y - head.y - head.height).max(0));
         let strip = Rect { x: column.x, y: dock.y - strip_height, width: column.width, height: strip_height };
         let feed = Rect { x: area.x, y: area.y + head.height, width: area.width, height: (strip.y - area.y - head.height).max(0) };
         Frame { area, room: shown.room, feed, column, dock, scale, head, strip }
