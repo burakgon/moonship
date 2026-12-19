@@ -333,9 +333,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             exchange(&mut local, false, &["ship-access"])?;
             // Only a person allows what a repository's settings run, as
             // only a person sets a project's setup.
-            if matches!(args.first(), Some(&"allow-programs" | &"forget-programs")) {
+            if args.first() == Some(&"allow-programs") {
                 exchange(&mut local, false, &["setup-access"])
                     .map_err(|_| "A program in a Terminal cannot allow what a repository’s settings run. Allow it in the Moonship window.".to_owned())?;
+            }
+            if args.first() == Some(&"forget-programs") {
+                exchange(&mut local, false, &["setup-access"])
+                    .map_err(|_| "A program in a Terminal cannot change what a repository’s settings may run. Change it in the Moonship window.".to_owned())?;
             }
         }
     }
