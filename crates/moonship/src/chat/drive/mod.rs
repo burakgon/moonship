@@ -259,6 +259,11 @@ pub enum Event {
     NotStarted,
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
+    /// The agent took up the messages `sent` into the running turn (their
+    /// ids, oldest first) as a turn of their own, as its record has them
+    /// (0.29): the running turn ended there, cut short by them where `cut`,
+    /// else as they came.
+    Anew { cut: bool, sent: Vec<String> },
     /// What the driver knows of the state: `phase` (only starting,
     /// compacting or ended), `options`, `can`, `context`, `limit`,
     /// `signin`, `form`, `doing`. Merged into what it told before; a null
@@ -330,6 +335,12 @@ pub trait Driver {
     /// program joins the conversation where it is, so nobody is asked to
     /// stop it first, and what it does comes here either way.
     fn keeps(&self) -> bool {
+        false
+    }
+    /// Whether a message sent into a turn begins a turn of its own in the
+    /// agent's record (0.29): its files are then kept before it goes, as
+    /// for one sent while nothing runs, and it can be gone back to.
+    fn steers_anew(&self) -> bool {
         false
     }
     /// Back from the Terminal: how to read what was said there since the

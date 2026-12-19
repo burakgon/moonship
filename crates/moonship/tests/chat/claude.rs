@@ -200,14 +200,73 @@ fn a_message_sent_into_a_turn_is_read_at_its_next_step_and_a_stop_ends_the_turn_
     let steer = send(&mut client, "also this");
     let turn = quiet(&mut client);
     assert!(logged(&ms, "steer ").contains("steer now also this"));
-    // One turn: the message read in it, never unsure, the turn done.
+    // The message read as a turn of its own, never unsure; the turn it cut
+    // short says so (0.29).
     assert!(turn.contains(&format!(r#""id":"{steer}","kind":"user""#)) && turn.contains(r#""state":"sent""#) && !turn.contains("unsure"), "{turn}");
-    assert!(turn.contains("Steered: also this") && turn.matches(r#""kind":"turn""#).count() == 1 && turn.contains(r#""end":"done""#), "{turn}");
+    assert!(turn.contains("Steered: also this") && turn.contains(r#""end":"stopped","ms""#) && turn.contains(r#""by":"message""#) && turn.contains(r#""end":"done""#), "{turn}");
+    assert!(turn.contains(r#""of":"cut","text":"Cut short by the message you sent.""#), "{turn}");
     send(&mut client, "wait again");
     client.until(|l| l.contains(r#""text":"Working""#));
     let ended = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
     assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""text":"Working"}"#), "{ended}");
     assert!(log(&ms).contains("request interrupt"));
+}
+
+/// The real lab of 0.29 (F): Claude Code 2.1.353 cut the answer that
+/// streamed for a message sent now, ended what it cut as a success, and
+/// took the message up as a turn of its own.
+#[test]
+fn a_message_sent_now_into_a_turn_begins_one_of_its_own_with_its_files_kept_and_the_answer_it_cut_says_so() {
+    let ms = agents();
+    // The chat's folder is in Git: the files of each turn are kept.
+    let folder = ms.dir.join("folder");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").current_dir(&folder).env("HOME", ms.dir.join("home")).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(folder.join("notes.txt"), "one\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "first"]);
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","by":"Ada's iPhone","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
+        client.until(|l| l.contains(r#""id":"model""#));
+    }
+    send(&mut client, "count for me");
+    let mut lines = client.until(|l| l.contains("counting 1 2"));
+    let steer = send(&mut client, "say: second");
+    let third = field(&client.ask(r#"{"do":"send","text":"say: third","when":"after"}"#), "id").unwrap();
+    lines.extend(client.until(|l| l.contains(&format!(r#""id":"{third}""#)) && l.contains(r#""state":"sent""#)));
+    lines.push(quiet(&mut client));
+    let all = lines.join("\n");
+    assert!(logged(&ms, "steer ").contains("steer now say: second"));
+    let mut turns: Vec<String> = Vec::new();
+    for id in all.split(r#"{"id":""#).filter_map(|s| s.split_once(r#"","kind":"turn""#)).map(|(id, _)| id).filter(|id| !id.contains('"')) {
+        if !turns.iter().any(|t| t == id) {
+            turns.push(id.to_owned());
+        }
+    }
+    assert_eq!(turns.len(), 3, "{all}");
+    // The answer it cut short says so where it was cut; its turn stopped
+    // for the message, never done by itself.
+    let cut = item(&all, &turns[0]).unwrap();
+    assert!(cut.contains(r#""end":"stopped""#) && cut.contains(r#""by":"message""#), "{cut}");
+    let note = item(&all, &format!("cut-{}", turns[0])).unwrap();
+    assert!(note.contains(&format!(r#""turn":"{}""#, turns[0])) && note.contains("Cut short by the message you sent."), "{note}");
+    // The message stands as one sent while nothing ran, and begins a turn
+    // of its own whose files were kept before it went; so does the one
+    // that waited after it.
+    let message = item(&all, &steer).unwrap();
+    assert!(!message.contains(r#""turn":"#) && message.contains(r#""state":"sent""#), "{message}");
+    for turn in &turns {
+        let told = all.lines().filter(|l| l.contains(&format!(r#"{{"id":"{turn}","kind":"turn""#))).collect::<Vec<_>>().join("\n");
+        assert!(told.contains(r#""checkpoint":{"before":""#), "{turn}: {all}");
+    }
+    assert!(!all.contains("unrecorded-") && !all.contains("cannot be taken back"), "{all}");
+    assert!(all.contains("Steered: say: second") && all.contains("said: say: third"), "{all}");
 }
 
 #[test]

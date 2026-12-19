@@ -286,7 +286,7 @@ fn identity(path: &Path) -> Option<u64> {
 }
 
 impl Host {
-    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
+    pub fn new(mut talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
         let interactive = raw.is_some();
         let kq = Kqueue::new().map_err(|e| e.to_string())?;
         kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
@@ -300,6 +300,8 @@ impl Host {
         // One that was killed here had no time to take back what it said.
         let _ = std::fs::remove_file(session_path(&path));
         let taking = takeback::Taking::new(&talk, driver.as_ref());
+        // A waiting message goes once its files are kept, as one sent does.
+        talk.keeps_first = taking.keeps();
         Ok(Host {
             taking,
             talk,
@@ -669,7 +671,7 @@ impl Host {
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
             self.ahead_of_next();
-            self.talk.next(self.driver.as_mut());
+            self.talk.send_next(self.driver.as_mut());
         }
         for _ in 0..64 {
             let events = self.driver.events();
@@ -680,6 +682,12 @@ impl Host {
             for event in events {
                 self.talk.apply(event, self.driver.as_mut());
             }
+        }
+        // One that the turn's end let go goes once its files are kept, as
+        // one sent while nothing ran (0.29).
+        if !self.driver.blocked() {
+            self.ahead_of_next();
+            self.talk.send_next(self.driver.as_mut());
         }
         self.checkpoints();
         self.tell_session();
