@@ -195,4 +195,7 @@
     <string name="mcp_where_local">Sizin, bu projede</string>
     <string name="mcp_where_managed">Kuruluşunuz</string>
     <string name="mcp_where_dynamic">Başlarken verildi</string>
+    <!-- A turn a message sent into it cut short, folded. -->
+    <string name="chat_cut_short">Yarıda kesildi</string>
+    <string name="chat_cut_short_after">%1$s sonra yarıda kesildi</string>
 </resources>

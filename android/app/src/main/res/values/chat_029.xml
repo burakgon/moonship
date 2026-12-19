@@ -203,4 +203,7 @@
     <string name="mcp_where_local">Yours, in this project</string>
     <string name="mcp_where_managed">Your organization</string>
     <string name="mcp_where_dynamic">Given at start</string>
+    <!-- A turn a message sent into it cut short, folded. -->
+    <string name="chat_cut_short">Cut short</string>
+    <string name="chat_cut_short_after">Cut short after %1$s</string>
 </resources>

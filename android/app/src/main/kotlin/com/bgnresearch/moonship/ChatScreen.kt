@@ -292,13 +292,16 @@ private fun readCached(text: String, open: Boolean): List<MdBlock> =
     read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
 
 /** "Worked for 1 m 12 s ›": a finished turn, folded or open. One its plan stopped did not fail: "Plan ran out after 5 m 12 s",
- * in the warning's ink, as the window folds it. */
+ * in the warning's ink, as the window folds it; one a message sent into it cut: "Cut short after 18 s". */
 @Composable
 private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
     val ms = row.turn.json.optLong("ms", -1)
     val plan = byPlan(row.turn)
+    // One a message sent into it cut short (0.29), as the window's fold says it.
+    val cut = row.turn.json.optString("end") == "stopped" && row.turn.json.optString("by") == "message"
     val worked = when {
         plan -> if (ms < 1_000) t(R.string.plan_ran_out) else t(R.string.plan_ran_out_after, duration(ms))
+        cut -> if (ms < 1_000) t(R.string.chat_cut_short) else t(R.string.chat_cut_short_after, duration(ms))
         ms < 1_000 || row.turn.json.optString("end") == "unknown" -> t(R.string.chat_worked_plain)
         else -> t(R.string.chat_worked, duration(ms))
     }
