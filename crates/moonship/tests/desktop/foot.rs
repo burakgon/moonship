@@ -1,6 +1,7 @@
-//! The bar at the bottom of the window: Computers and Settings where the
-//! Sidebar's foot had them, and after the Sidebar's edge what the plan of
-//! each profile of the computer in front has left. Stand-ins tell it.
+//! The bar at the bottom of the window: status alone, in words (0.30): the
+//! word Usage, then what the plan of each profile of the computer in front
+//! has left. Settings and the computer in front stand at the Sidebar's
+//! foot over it, the bell in the Sidebar's head. Stand-ins tell it.
 use super::*;
 use crate::made_up::{agent, claude};
 
@@ -88,22 +89,23 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_
     let said: Vec<(&str, &str)> = chips.iter().map(|(id, _, words)| (id.as_str(), words.as_str())).collect();
     // In the list's order; the signed out one has none, and neither have
     // the stand-ins of the agents as installed, which tell nothing of it.
-    assert_eq!(said, [("local.claude@work", "plain Work 81%"), ("local.claude@low", "waiting Low 12%"), ("local.claude@out", "failed Out 0%")]);
+    assert_eq!(said, [("local.claude@work", "plain Work 81% left"), ("local.claude@low", "waiting Low 12% left"), ("local.claude@out", "failed Out 0% left")]);
     let scene = app.scene();
-    // One line along the bottom, 30 points high; the buttons on it where
-    // the Sidebar's foot had them, the chips 12 points after its edge.
+    // One line along the bottom, 30 points high, the word Usage 12 points
+    // from the window's edge and the chips after it.
     let foot = rect_of(&scene, "foot bar ");
     assert_eq!(foot, [0, 1600 - 60, 2560, 60]);
-    let (computers, settings) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "));
-    assert!(scene.contains(" Computers\n") && scene.contains(" Settings\n"), "{scene}");
-    assert_eq!((computers[1], computers[3], settings[1], settings[2], settings[3]), (1544, 52, 1544, 52, 52));
-    // Each a square sign with its tip, the bell between them (0.29).
-    let bell = rect_of(&scene, "button bell ");
-    assert!(computers[2] == 52 && computers[0] < bell[0] && bell[0] < settings[0], "{scene}");
-    // The work's card begins at the Sidebar's edge, and ends above the bar
-    // as far from it as it was from the window's edge.
+    let usage = rect_of(&scene, "foot-usage usage ");
+    assert_eq!(usage[0] + 14, 24, "{scene}");
+    assert!(chips[0].1[0] >= usage[0] + usage[2], "{scene}");
+    // Nothing of the Sidebar stands on it: Settings and the computer in
+    // front over it, the bell in the list's head (0.30).
+    let (computers, settings, bell) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "), rect_of(&scene, "button bell "));
+    assert!(settings[1] + settings[3] <= foot[1] && computers[1] + computers[3] <= foot[1] && bell[1] < 100, "{scene}");
+    assert!(scene.contains(" Settings\n"), "{scene}");
+    // The work's card ends above the bar as far from it as it was from
+    // the window's edge.
     let card = rect_of(&scene, "card window ");
-    assert_eq!(chips[0].1[0] + 14, card[0] + 24, "{scene}");
     assert_eq!(card[1] + card[3], foot[1] - 12, "{scene}");
     // Under the pointer, the row of the start card in words.
     // Each window, and when they start anew, however much is left.
@@ -112,7 +114,7 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_
     let tip = tip_of(&mut app, chips[1].1);
     assert!(tip.starts_with("Claude Code · Low: Week 12% left · Opus week 59% left · resets "), "{tip}");
     assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up · Opus week 59% left · resets "));
-    assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
+    assert_eq!(tip_of(&mut app, computers), "Computers and phones");
     // A press opens what each has left over the bar, the one pressed shown
     // apart, and another does not put it away: it shows that one apart.
     app.click("foot-plan local.claude@low");
@@ -152,10 +154,10 @@ fn with_the_bar_off_the_sidebars_foot_is_as_it_was_and_nothing_is_asked() {
     std::thread::sleep(std::time::Duration::from_millis(800));
     let scene = app.scene();
     assert!(!scene.contains("\nfoot") && asked(&host) == 0, "{scene}");
-    // As in 0.25: on the Sidebar's own foot, 24 points above the window's
+    // On the Sidebar's own foot, in its line 36 points high at the window's
     // edge, and the cards down to that edge.
     let (computers, settings) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "));
-    assert_eq!((computers[1] + computers[3] / 2, settings[1] + settings[3] / 2, settings[2]), (1600 - 48, 1600 - 48, 60));
+    assert_eq!((computers[1] + computers[3] / 2, settings[1] + settings[3] / 2), (1600 - 36, 1600 - 36));
     let card = rect_of(&scene, "card window ");
     assert_eq!(card[1] + card[3], 1600 - 12, "{scene}");
     // The updates of agents turned off and on again: no version is asked
@@ -168,11 +170,12 @@ fn with_the_bar_off_the_sidebars_foot_is_as_it_was_and_nothing_is_asked() {
     // Turned on, it is there at once, and asks.
     std::fs::write(host.0.join("config/settings"), "bar = on\n").unwrap();
     until(|| chips(&mut app).len() == 3);
-    assert_eq!(rect_of(&app.scene(), "button settings ")[1], 1544);
+    let settings = rect_of(&app.scene(), "button settings ");
+    assert_eq!(settings[1] + settings[3] / 2, 1600 - 60 - 36);
 }
 
 #[test]
-fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_window_folds_the_chips() {
+fn with_the_sidebar_hidden_the_bar_stays_as_it_was_and_a_narrow_window_folds_the_chips() {
     let host = Client::new();
     let five = four(&host) + &plan(&host, "team", "Team", 52) + &plan(&host, "spare", "Spare", 70);
     computer(&host, &five);
@@ -180,13 +183,11 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     until(|| chips(&mut app).len() == 5);
     app.click("button sidebar");
     until(|| !app.scene().contains("\nedge sidebar "));
+    // No navigation moved onto the bar: it starts with the word Usage, as
+    // it did beside the Sidebar.
     let scene = app.scene();
-    let (computers, settings) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "));
-    // Each a square on the bar, Computers its sign alone, with its tip;
-    // Issues, Scheduled Tasks and the bell between it and Settings.
-    assert_eq!((computers, settings), ([30, 1544, 52, 52], [270, 1544, 52, 52]));
-    assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
-    assert_eq!(chips(&mut app)[0].1[0] + 14, settings[0] + settings[2] + 24);
+    assert!(!scene.contains("\nbutton settings ") && !scene.contains("\nbutton computers "), "{scene}");
+    assert_eq!(rect_of(&scene, "foot-usage usage ")[0] + 14, 24, "{scene}");
     // Too narrow for all: those with most left go into the last chip
     // first, which tells of each, and opens what each has left over it.
     app.click("button sidebar");
@@ -206,10 +207,10 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     assert!(!app.scene().lines().any(|line| line.starts_with("usage-block ") && line.contains(" pressed")), "{}", app.scene());
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\nusage popover "));
-    // Under 520 points, none at all; the buttons stay.
+    // Under 520 points, none at all; the bar stays.
     app.ask("resize 500 560");
     until(|| !app.scene().contains("\nfoot-plan ") && !app.scene().contains("\nfoot-more "));
-    assert!(app.scene().contains("\nbutton settings "));
+    assert!(app.scene().contains("\nfoot bar "));
 }
 
 #[test]
@@ -220,13 +221,13 @@ fn a_computer_brought_in_front_shows_its_plans_in_place_of_those_of_the_one_befo
     let mut app = window(&pair.here, true);
     until(|| app.row("studio.Orbit").is_some());
     let shown = |app: &mut App| chips(app).into_iter().map(|(id, _, words)| format!("{id} {words}")).collect::<Vec<_>>();
-    until(|| shown(&mut app) == ["local.claude@work plain Work 81%"]);
+    until(|| shown(&mut app) == ["local.claude@work plain Work 81% left"]);
     app.click("workspace studio.Orbit");
     see(&mut app, "active-computer studio ");
-    until(|| shown(&mut app) == ["studio.claude@lab waiting Lab 12%"]);
+    until(|| shown(&mut app) == ["studio.claude@lab waiting Lab 12% left"]);
     app.click("workspace local.Orbit");
     see(&mut app, "active-computer local ");
-    until(|| shown(&mut app) == ["local.claude@work plain Work 81%"]);
+    until(|| shown(&mut app) == ["local.claude@work plain Work 81% left"]);
     // Each was asked once: back within five minutes, what was read stands.
     assert_eq!((asked(&pair.here), asked(&pair.there)), (1, 1));
 }
@@ -310,12 +311,12 @@ fn this_computer_kept_awake_shows_a_cup_whose_menu_turns_it_off() {
     let mut app = window(&host, true);
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert!(cup(&mut app).is_none() && held().is_empty(), "{}", app.scene());
-    // An agent at work: the Core holds, and the cup says so, a button at
-    // the bar's end, its mark 12 points before the window's edge.
+    // An agent at work: the Core holds, and the bar says so, a button at
+    // its end, its words 12 points before the window's edge.
     let agent = host.ok(&["open", "--", "sh", "-c", WORKS]).trim().to_owned();
     until(|| cup(&mut app).is_some());
     let (rect, kind) = cup(&mut app).unwrap();
-    assert_eq!((kind.as_str(), rect[0] + rect[2] - 10, rect[1], rect[3]), ("button", 2560 - 24, 1544, 52));
+    assert_eq!((kind.as_str(), rect[0] + rect[2] - 14, rect[1], rect[3]), ("button", 2560 - 24, 1544, 52));
     until(|| held().len() == 1);
     let hold = held()[0].clone();
     assert_eq!(tip_of(&mut app, rect), "Kept awake while agents work");

@@ -15,17 +15,41 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 37] = [
+pub const NAMES: [&str; 38] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
-    "ring-limit", "chat-width",
+    "ring-limit", "chat-width", "sidebar-rows",
 ];
 
 /// How wide a chat's column may be, by the names the settings give it, in
 /// points: as wide as the chat is for `full`.
 pub const CHAT_WIDTHS: [(&str, f64); 4] = [("narrow", 600.), ("medium", 720.), ("wide", 960.), ("full", f64::INFINITY)];
+
+/// The words of the named rows under the list, in their order, as the
+/// settings file says them (0.30).
+pub const SIDEBAR_ROWS: [&str; 3] = ["pull-requests", "issues", "tasks"];
+
+/// Which named rows stand, from the setting's value: the rows' words in
+/// any order, or `none`.
+pub fn sidebar_rows(value: &str) -> Result<[bool; 3], String> {
+    let mut rows = [false; 3];
+    if value.trim() == "none" {
+        return Ok(rows);
+    }
+    for word in value.split([' ', ',']).filter(|word| !word.is_empty()) {
+        let at = SIDEBAR_ROWS.iter().position(|row| *row == word).ok_or_else(|| format!("sidebar-rows is none, or any of {}, not {value:?}", SIDEBAR_ROWS.join(", ")))?;
+        rows[at] = true;
+    }
+    Ok(rows)
+}
+
+/// The setting's value for the rows that stand.
+pub fn sidebar_rows_value(rows: [bool; 3]) -> String {
+    let words: Vec<&str> = SIDEBAR_ROWS.iter().zip(rows).filter(|(_, on)| *on).map(|(word, _)| *word).collect();
+    if words.is_empty() { "none".into() } else { words.join(" ") }
+}
 
 /// The name the settings give a chat's width.
 pub fn chat_width_name(points: f64) -> &'static str {
@@ -109,6 +133,9 @@ pub struct Settings {
     pub rings: crate::notifications::Rings,
     /// Talking instead of typing, on a Mac (0.29).
     pub voice: crate::app::voice::Choices,
+    /// Which named rows stand under the list: Pull requests, Issues and
+    /// Scheduled tasks, in that order (0.30).
+    pub sidebar_rows: [bool; 3],
 }
 
 impl Default for Settings {
@@ -136,6 +163,7 @@ impl Default for Settings {
             go_on: false,
             rings: crate::notifications::Rings::default(),
             voice: Default::default(),
+            sidebar_rows: [true; 3],
         }
     }
 }
@@ -316,6 +344,7 @@ impl Settings {
                     _ => return Err(format!("return-while-working is adds or waits, not {value:?}")),
                 };
             }
+            "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
             _ if crate::notifications::NAMES.contains(&name) => self.rings.set(name, value)?,
             "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" => self.voice.set(name, value)?,
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
@@ -345,6 +374,7 @@ impl Settings {
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
+            "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
             "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" => self.voice.keep(name, &now.voice),
             _ => self.rings.keep(name, &now.rings),
         }
@@ -385,6 +415,10 @@ impl fmt::Display for Settings {
         // Talking is a Mac's alone: a Linux file does not offer it.
         if cfg!(target_os = "macos") {
             write!(f, "{}", self.voice)?;
+        }
+        // The rows under the list are told only where some are hidden.
+        if self.sidebar_rows != [true; 3] {
+            writeln!(f, "sidebar-rows = {}", sidebar_rows_value(self.sidebar_rows))?;
         }
         // Keys are told only where they are not Moonship's own.
         if self.ghostty_keys {
@@ -1236,3 +1270,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+

@@ -476,6 +476,11 @@ impl Glyphs {
         }
         let font = self.ui_font(style)?;
         let scale = self.scale;
+        // Cut at the end of the last whole word that fits with its
+        // ellipsis, never in a word (0.30); one word alone too long for
+        // its room is cut where it must be.
+        let words = if whole { None } else { self.words_fitting(text, style, room as f64 / scale) };
+        let text = words.as_deref().unwrap_or(text);
         // In less room than an ellipsis takes, nothing is drawn.
         let Some(line) = font.line(text)?.truncated(room as f64 / scale, &font) else {
             self.labels.insert(key, None);
@@ -498,6 +503,20 @@ impl Glyphs {
         let glyph = self.store(&bitmap, bitmap.left, -bitmap.top).ok()?;
         self.labels.insert(key, glyph);
         glyph
+    }
+
+    /// The longest run of `text`'s whole words that fits `room` points
+    /// with an ellipsis after it, the ellipsis too; none where not even
+    /// its first word does.
+    fn words_fitting(&mut self, text: &str, style: Style, room: f64) -> Option<String> {
+        let ends: Vec<usize> = text.char_indices().filter(|&(_, c)| c == ' ').map(|(at, _)| at).collect();
+        ends.into_iter().rev().find_map(|end| {
+            let kept = text[..end].trim_end_matches([' ', ',', ';', ':', '·', '-', '(']);
+            let cut = format!("{kept}…");
+            // Measured without keeping it: the words tried are not kept.
+            let wide = self.ui_font(style)?.line(&cut)?.bounds().0;
+            (!kept.is_empty() && wide <= room).then_some(cut)
+        })
     }
 
     /// One of the App's icons in a square of `side` pixels: to be placed

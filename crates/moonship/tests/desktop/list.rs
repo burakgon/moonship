@@ -377,7 +377,7 @@ fn a_long_list_shows_the_row_gone_to_and_turns_with_the_wheel() {
         let scene = app.scene();
         let [_, y, _, h] = rect_of(&scene, &format!("workspace local.{name} "));
         let above = ["button search ", "button sidebar "].into_iter().find(|button| scene.contains(&format!("\n{button}"))).unwrap();
-        let below = ["button notice ", "button computers "].into_iter().find(|button| scene.contains(&format!("\n{button}"))).unwrap();
+        let below = ["button notice ", "button pull-requests ", "button computers "].into_iter().find(|button| scene.contains(&format!("\n{button}"))).unwrap();
         let [_, top, _, over] = rect_of(&scene, above);
         y >= top + over && y + h <= rect_of(&scene, below)[1]
     };

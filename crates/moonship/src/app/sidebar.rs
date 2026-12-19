@@ -7,6 +7,7 @@ pub(super) mod list;
 pub(super) mod panel;
 pub(super) mod tidy;
 pub mod foot_row;
+pub mod named;
 mod tabs;
 mod actions;
 mod page_marks;
@@ -515,6 +516,8 @@ pub struct Bar {
     update: Option<(&'static str, String, bool)>,
     /// The bar at the window's bottom.
     pub foot: super::foot::Foot,
+    /// The named rows under the list (0.30).
+    pub named: named::Rows,
     /// The editor Open In opens the workspace in front with: none where
     /// none is found that reaches it.
     pub editor: Option<&'static str>,
@@ -577,6 +580,7 @@ impl Bar {
             measured: false,
             update: None,
             foot: Default::default(),
+            named: Default::default(),
             editor: None,
             pulls: Default::default(),
         }

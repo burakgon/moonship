@@ -888,6 +888,10 @@ impl Viewer {
             }
             // A chip opens the usage popover over it, or points it there.
             Action::Usage(at) => self.open_usage(view, at),
+            Action::ProjectSettings(workspace) => self.open_project_of(view, &workspace),
+            Action::AddProject => self.handle(view, Event::Command(Command::AddProject as isize)),
+            // The bar's usage opens the Agents page at the plan pressed.
+            Action::Account(id) => self.open_agents(view, id.map_or(crate::app::agents::Show::First, crate::app::agents::Show::Account)),
             Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
             Action::Awake => self.awake_menu(view),
             Action::Notice => self.open_notice(view),
@@ -921,7 +925,7 @@ impl Viewer {
                 self.show_on(view, &computer, terminal);
             }
             Action::Starting(id) => self.open_start(view, id),
-            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Filter | Action::Bell | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::Chosen => {}
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::Chosen => {}
         }
         view.request_frame();
     }

@@ -298,6 +298,10 @@ pub enum Action {
     Fold { computer: String, project: String },
     /// Starts something in a project.
     Add { computer: String, project: String },
+    /// The settings of the project of a workspace, by its id (0.30).
+    ProjectSettings(String),
+    /// Add Project, on the computer in front (0.30).
+    AddProject,
     Agent { computer: String, terminal: u32 },
     Helper { computer: String, terminal: u32 },
     /// One that is being made, or could not be.
@@ -324,9 +328,13 @@ pub enum Action {
     Filter,
     /// The notifications, from the bell.
     Bell,
-    /// The pages of the `tasks` part, from the foot.
+    /// The pages of the named rows under the list (0.30).
+    PullRequests,
     Issues,
     Tasks,
+    /// The Agents page at an account's usage, from the bar: at the first
+    /// where none is named (0.30).
+    Account(Option<String>),
     /// Puts rows where the person chose, from a menu or a key: each row
     /// with its computer.
     Put { rows: Vec<(String, Row)>, how: How },
@@ -373,6 +381,8 @@ pub(super) enum Kind {
     /// The tile there, which folds what is under it, and the "+" at its end.
     Fold(usize, usize),
     Add(usize, usize),
+    /// The gear there, to the project's settings (0.30).
+    Gear(usize, usize),
     /// A workspace made for a task.
     Entry(usize, usize),
     Agent(usize, usize, usize),
@@ -430,7 +440,7 @@ impl Kind {
     /// The project it is the heading of, or a part of that heading.
     fn heading(self) -> Option<(usize, usize)> {
         match self {
-            Kind::Project(group, row) | Kind::Fold(group, row) | Kind::Add(group, row) => Some((group, row)),
+            Kind::Project(group, row) | Kind::Fold(group, row) | Kind::Add(group, row) | Kind::Gear(group, row) => Some((group, row)),
             _ => None,
         }
     }
@@ -488,10 +498,18 @@ impl Default for List {
 }
 
 impl List {
+    /// Whether the list goes on past its box's top, and past its bottom.
+    pub(super) fn goes_on(&self) -> (bool, bool) {
+        (self.scroll > 0.5, self.scroll + 0.5 < self.most)
+    }
+}
+
+impl List {
     pub(super) fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
         let (Kind::Project(group, row)
         | Kind::Fold(group, row)
         | Kind::Add(group, row)
+        | Kind::Gear(group, row)
         | Kind::Entry(group, row)
         | Kind::Agent(group, row, _)
         | Kind::Helper(group, row, _)
@@ -513,6 +531,9 @@ impl List {
         let name = |group: usize| Some(self.groups.get(group)?.name.clone());
         Some(match kind {
             Kind::Computer(group) => Action::Computer(name(group)?),
+            // On the computer in front, "+" adds a project by any of its
+            // three ways (0.30); on another, it starts work there.
+            Kind::Start(group) if self.groups.get(group)?.name == self.active => Action::AddProject,
             Kind::Start(group) => Action::Start(name(group)?),
             Kind::Folder(group) => Action::Folder(name(group)?),
             Kind::Project(_, at) => {
@@ -539,6 +560,7 @@ impl List {
                 let (group, first) = self.entry(kind)?;
                 Action::Add { computer: group.name.clone(), project: first.root.clone() }
             }
+            Kind::Gear(..) => Action::ProjectSettings(self.entry(kind)?.1.workspace.clone()),
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
                 if let Some(id) = row.start {
@@ -1058,17 +1080,17 @@ impl Bar {
 
     /// Where the list starts and ends: the lines above and below it stay.
     /// A very low window gives the first ones up for it.
-    fn list_top(&self) -> i32 {
+    pub(super) fn list_top(&self) -> i32 {
         self.px(if self.size.1 as f64 >= 330. * self.scale { 120. } else { 46. })
     }
 
-    /// With the bar at the window's bottom, Computers and Settings are in
-    /// it, and the list gains the height their row took.
+    /// The list's box ends above all that stays under it: the bar of the
+    /// rows chosen, the notice, then the rule over the named rows and the
+    /// foot's line (0.30). No row is ever drawn below it.
     pub(super) fn list_bottom(&self) -> i32 {
         let notice = if self.notice().is_some() { 38. } else { 0. };
-        let foot = if self.foot.on { 0. } else { 44. };
         let chosen = if self.list.picked.is_empty() { 0. } else { super::tidy::CHOSEN };
-        (self.above() - self.px(foot + notice + chosen)).max(self.list_top())
+        (self.fixed_top() - self.px(notice + chosen)).max(self.list_top())
     }
 
     /// What a line above the foot says: an update, or that there is
@@ -1095,25 +1117,20 @@ impl Bar {
         let mut fixed = vec![(self.toggle(), Action::Hide)];
         if self.listed() {
             fixed.push((self.filter_rect(), Action::Filter));
+            fixed.push((self.bell_rect(), Action::Bell));
         }
         if self.list_top() >= self.px(120.) {
             fixed.push((line(self.px(52.), 34.), Action::New));
             fixed.push((line(self.px(86.), 34.), Action::Search));
         }
         if self.notice().is_some() {
-            let y = if self.foot.on { self.above() - self.px(38.) } else { bottom - self.px(82.) };
-            fixed.push((line(y, 34.), Action::Notice));
+            fixed.push((line(self.fixed_top() - self.px(38.), 34.), Action::Notice));
         }
         fixed.extend(self.chosen_bar());
-        if self.foot.on {
-            return fixed;
+        if self.listed() {
+            fixed.extend(self.named_fixed());
         }
-        let square = self.px(30.);
-        let settings = Rect { x: side - self.px(10.) - square, y: bottom - self.px(39.), width: square, height: square };
-        let first = Rect { x: self.px(13.), ..settings };
-        for (r, button) in super::foot_row::lay_out(first, self.px(4.), Some(settings)) {
-            fixed.push((r, foot_row_action(button)));
-        }
+        let _ = bottom;
         fixed
     }
 
@@ -1212,7 +1229,17 @@ impl Bar {
                 self.list.groups[at].connected().then_some(Place { rect, kind: Kind::Add(at, row) })
             })
             .collect();
+        // Its settings, before the "+", on the computer in front.
+        let gears: Vec<_> = adds
+            .iter()
+            .filter_map(|add| {
+                let Kind::Add(at, row) = add.kind else { return None };
+                let ready = self.projects.ready && self.list.groups[at].name == self.list.active;
+                ready.then_some(Place { rect: Rect { x: add.rect.x - px(28.), ..add.rect }, kind: Kind::Gear(at, row) })
+            })
+            .collect();
         places.extend(adds);
+        places.extend(gears);
         let quick = self.quick_places(&places);
         places.extend(quick);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
@@ -1281,15 +1308,15 @@ impl Bar {
         // reach, the list shown or not.
         if let Some(piece) = self.foot.at(x, y) {
             return match piece {
-                Piece::Computers => Some(Action::Computers),
-                Piece::Settings => Some(Action::Settings),
+                // The word opens the Agents page at its first account; a
+                // chip, what each plan has left, over it.
+                Piece::Usage => Some(Action::Account(None)),
                 Piece::Plan(at) => Some(Action::Usage(Some(at))),
                 Piece::More => Some(Action::Usage(None)),
                 Piece::Updates => Some(Action::Agents),
                 Piece::Servers => Some(Action::Servers),
                 // Another computer's is a sign: its setting is its own.
                 Piece::Awake => self.foot.awake_here().then_some(Action::Awake),
-                Piece::Row(button) => Some(foot_row_action(button)),
             };
         }
         if !self.owns(x) {
@@ -1306,6 +1333,7 @@ impl Bar {
         }
         if let Some(place) = self.place_at(x, y) {
             return Some(Cow::Owned(match place.kind {
+                Kind::Start(at) if self.list.groups[at].name == self.list.active => format!("Add a project to {}", self.list.groups[at].title()),
                 Kind::Start(at) => format!("New workspace on {}", self.list.groups[at].title()),
                 Kind::Folder(_) => "Open a project folder to start a branch in it".into(),
                 Kind::Computer(at) => {
@@ -1329,6 +1357,7 @@ impl Bar {
                     format!("{} {}", if self.list.away(&group.name, &entry.root) { "Show what is in" } else { "Fold" }, entry.project)
                 }
                 Kind::Add(..) => format!("Start something in {}", self.list.entry(place.kind)?.1.project),
+                Kind::Gear(..) => "Project Settings".into(),
                 Kind::Agent(_, _, at) => {
                     // The profile it runs in, where the row does not say it.
                     let agent = self.list.entry(place.kind)?.1.agents.get(at)?;
@@ -1353,11 +1382,11 @@ impl Bar {
             Action::Hide => keys("Hide the sidebar", Command::ToggleSidebar),
             Action::New => keys("New workspace", Command::NewWorkspace),
             Action::Search => keys("Find a workspace, a terminal or a command", Command::GoToTerminal),
-            Action::Computers => Cow::Borrowed("Connect computers and phones"),
+            Action::Computers => keys("Computers and phones", Command::Computers),
             Action::Settings => keys("Settings", Command::Settings),
             Action::Filter => Cow::Borrowed("Choose what the list shows"),
-            Action::Issues => Cow::Owned(super::foot_row::Button::Issues.tip(0)),
-            Action::Tasks => Cow::Owned(super::foot_row::Button::Tasks.tip(0)),
+            // A row says its name already: its tip is there for its key.
+            ref named if let Some(page) = super::named::Page::of(named) => Cow::Owned(page.tip()?),
             Action::Notice => Cow::Borrowed(match self.notice()?.2 {
                 Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Update => "See what changed, and update",
@@ -1376,11 +1405,14 @@ impl Bar {
                 self.place_marks(place, hovered, theme, marks);
             }
         }
-        // Rows pass under the lines that stay.
+        // Rows pass under the lines that stay, and end in the list's box:
+        // what stands under it covers all of a row that reaches past it,
+        // as no row is higher than it.
         let [r, g, b] = theme.chrome.window;
         let width = self.side() - self.px(1.);
         marks.push(filled(Rect { x: 0, y: 0, width, height: top }, 0., self.scale, [r, g, b, 255]));
         marks.push(filled(Rect { x: 0, y: bottom, width, height: self.above() - bottom }, 0., self.scale, [r, g, b, 255]));
+        self.box_marks(theme, marks);
         self.fixed_marks(theme, marks);
     }
 
@@ -1454,6 +1486,13 @@ impl Bar {
                 p.sized(r, Icon::Plus, 14., if over { c.label } else { c.secondary });
             }
             Kind::Add(..) => {}
+            Kind::Gear(..) if hovered.and_then(Kind::heading) == place.kind.heading() => {
+                if over {
+                    p.fill(r, 8., c.hover);
+                }
+                p.sized(r, Icon::Gear, 14., if over { c.label } else { c.secondary });
+            }
+            Kind::Gear(..) => {}
             Kind::Entry(..) => {
                 let Some((_, entry)) = self.list.entry(place.kind) else { return };
                 self.face(place, over, theme, &mut p);
@@ -1571,7 +1610,7 @@ impl Bar {
             None => p.text(tile, &entry.letters, Style::Chip, Align::Center, ink),
         }
         let x = r.x + p.px(WORDS);
-        let mut end = r.x + r.width - p.px(if beside.adds { 34. } else { 10. });
+        let mut end = r.x + r.width - p.px(if beside.adds { 62. } else { 10. });
         if entry.own && beside.sum.is_none() {
             end = crate::app::pull_marks::draw(self.pulls.get(&entry.workspace), r, end, theme, p);
         }
@@ -1752,16 +1791,11 @@ impl Bar {
                 self.filter_marks(r, over, theme, &mut p);
                 continue;
             }
-            let button = match action {
-                Action::Computers => Some(Button::Computers),
-                Action::Bell => Some(Button::Bell),
-                Action::Issues => Some(Button::Issues),
-                Action::Tasks => Some(Button::Tasks),
-                Action::Settings => Some(Button::Settings),
-                _ => None,
-            };
-            if let Some(button) = button {
-                super::foot_row::draw(&mut p, r, button, over, self.sidebar.notices.1, theme);
+            if action == Action::Bell {
+                super::foot_row::draw(&mut p, r, Button::Bell, over, self.sidebar.notices.1, theme);
+                continue;
+            }
+            if self.named_marks(r, &action, over, theme, &mut p) {
                 continue;
             }
             if self.chosen_marks(r, &action, over, theme, &mut p) {
@@ -1774,7 +1808,6 @@ impl Bar {
             }
             match action {
                 Action::Hide => p.icon(r, Icon::Sidebar, quiet),
-                Action::Settings => p.icon(r, Icon::Settings, quiet),
                 Action::New | Action::Search => {
                     use crate::app::menus::Command;
                     let (icon, label, command) = if action == Action::New {
@@ -1842,11 +1875,15 @@ impl Bar {
                 Action::Hide => ("sidebar", Cow::Borrowed("")),
                 Action::New => ("new-workspace", "New workspace".into()),
                 Action::Search => ("search", "Search".into()),
-                Action::Computers => ("computers", "Computers".into()),
+                Action::Computers => ("computers", self.computer_words().into()),
                 Action::Settings => ("settings", "Settings".into()),
                 Action::Bell => ("bell", format!("Notifications {}", self.sidebar.notices.1).into()),
-                Action::Issues => ("issues", "Issues".into()),
-                Action::Tasks => ("tasks", "Scheduled Tasks".into()),
+                ref named if let Some(page) = super::named::Page::of(named) => {
+                    let (words, waits) = &self.named.words[page as usize];
+                    let lit = if self.named.open == Some(page) { " lit" } else { "" };
+                    let said = if words.is_empty() { String::new() } else { format!(" | {words}{}", if *waits { " waiting" } else { "" }) };
+                    (page.word(), format!("{}{lit}{said}", page.name()).into())
+                }
                 ref chosen if Bar::chosen_words(chosen).is_some() => {
                     let (name, _) = Bar::chosen_words(chosen).unwrap_or_default();
                     let count = if action == Action::Chosen { self.list.picked.len().to_string() } else { String::new() };
@@ -1899,6 +1936,10 @@ impl Bar {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
                     let _ = writeln!(out, "project-new {}.{} {rect}", group.name, word(&entry.project));
                 }
+                Kind::Gear(..) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let _ = writeln!(out, "project-settings {}.{} {rect}", group.name, word(&entry.project));
+                }
                 Kind::Fold(_, first) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
                     let (sum, how) = (group.sum(first), if self.list.away(&group.name, &entry.root) { "folded" } else { "open" });
@@ -1930,17 +1971,6 @@ pub enum Notice {
     Word,
     Update,
     News,
-}
-
-/// What a button of the list's foot does.
-fn foot_row_action(button: Button) -> Action {
-    match button {
-        Button::Computers => Action::Computers,
-        Button::Issues => Action::Issues,
-        Button::Tasks => Action::Tasks,
-        Button::Bell => Action::Bell,
-        Button::Settings => Action::Settings,
-    }
 }
 
 #[cfg(test)]
@@ -2119,7 +2149,7 @@ mod tests {
         assert_eq!(lit(&bar), [Kind::Agent(0, 0, 1)]);
         bar.look_at(3);
         shown(&mut bar);
-        assert_eq!(lit(&bar), [Kind::Project(0, 0), Kind::Fold(0, 0), Kind::Add(0, 0)]);
+        assert_eq!(lit(&bar), [Kind::Project(0, 0), Kind::Fold(0, 0), Kind::Add(0, 0), Kind::Gear(0, 0)]);
         bar.look_at(4);
         shown(&mut bar);
         assert_eq!(lit(&bar), [Kind::Entry(0, 1)]);

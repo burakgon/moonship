@@ -838,6 +838,13 @@ impl Viewer {
                 }
             }
             Action::Add { computer, project } => menu.add("New Workspace…", Offer::List(Action::Add { computer, project })),
+            // A named row under the list goes, and comes back in Settings
+            // (0.30).
+            ref named if let Some(page) = crate::app::sidebar::named::Page::of(named) => {
+                let mut rows = self.settings.sidebar_rows;
+                rows[page as usize] = false;
+                menu.add("Hide from Sidebar", Offer::Setting("sidebar-rows", crate::settings::sidebar_rows_value(rows)));
+            }
             Action::Starting(id) => {
                 menu.add("Try Again…", Offer::List(Action::Starting(id)));
                 menu.add("Dismiss", Offer::Dismiss(id));

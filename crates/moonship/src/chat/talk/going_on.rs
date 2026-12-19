@@ -152,9 +152,11 @@ impl Armed {
 }
 
 impl Talk {
-    /// The last item of `kind` in the conversation, by its id.
+    /// The last item of `kind` in the conversation, by its id: a message
+    /// that waits to be sent is not given to its agent yet (0.30).
     fn last_of(&self, kind: &str) -> Option<&str> {
-        self.entries.iter().rev().find(|e| e.kind == kind).map(|e| e.id.as_str())
+        let waits = |item: Option<&J>| item.and_then(|i| i.str("state")) == Some("waiting");
+        self.entries.iter().rev().find(|e| e.kind == kind && !waits(e.item.as_ref())).map(|e| e.id.as_str())
     }
 
     /// The agent's own id of the conversation it holds now, as read in the
@@ -710,6 +712,7 @@ mod tests {
         let part = Who { inside: true, by: "Pull requests".into() };
         talk.send(&part, "give-1", &crate::chat::giving("give-1", "The checks failed."), &mut driver).unwrap();
         assert_eq!(talk.state().str("held"), Some(WAITS));
+        assert!(crate::plan_stop::PlanStop::of_state(&talk.state()).is_some(), "a message that waits took the plan's stop off its row");
         talk.apply(turn("t2"), &mut driver);
         talk.apply(Event::Set(J::obj().with("id", "s2").with("kind", "step").with("turn", "t2").with("by", "you").with("what", "ls")), &mut driver);
         talk.apply(Event::Ended("done"), &mut driver);

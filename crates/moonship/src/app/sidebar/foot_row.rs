@@ -1,6 +1,5 @@
-//! The row of buttons at the list's foot: Computers, Issues and Scheduled
-//! Tasks where their pages exist, the bell with what is unread, Settings.
-//! The bar at the window's bottom has the same row where it stands.
+//! The bell in the list's head, with what is unread (0.30: the foot's row
+//! of icons went; its pages are named rows under the list).
 use super::super::card::{Paint, tint};
 use super::super::glyphs::Style;
 use super::super::icons::Icon;
@@ -9,92 +8,26 @@ use super::super::renderer::Align;
 use super::Rect;
 use super::super::theme::Theme;
 
-/// The command of the Issues page: its button stands at the list's foot
-/// while it has one. It opens the page, or closes it where it is open.
-pub fn issues_command() -> Option<Command> {
-    Some(Command::Issues)
-}
-
-/// The command of the Scheduled Tasks page, as the Issues page's.
-pub fn tasks_command() -> Option<Command> {
-    Some(Command::ScheduledTasks)
-}
-
-/// The pages whose buttons stand: Issues, Scheduled Tasks.
-pub fn pages() -> (bool, bool) {
-    (issues_command().is_some(), tasks_command().is_some())
-}
-
-/// A button of the row.
+/// A button of the head that has a count: the bell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
-    Computers,
-    Issues,
-    Tasks,
     Bell,
-    Settings,
 }
 
 impl Button {
     pub fn icon(self) -> Icon {
-        match self {
-            Button::Computers => Icon::Computers,
-            Button::Issues => Icon::Issue,
-            Button::Tasks => Icon::Clock,
-            Button::Bell => Icon::Bell,
-            Button::Settings => Icon::Settings,
-        }
+        Icon::Bell
     }
 
-    pub fn word(self) -> &'static str {
-        match self {
-            Button::Computers => "computers",
-            Button::Issues => "issues",
-            Button::Tasks => "tasks",
-            Button::Bell => "bell",
-            Button::Settings => "settings",
-        }
-    }
-
-    /// What its tooltip says.
+    /// What its tooltip says, with the key the key map gives it.
     pub fn tip(self, unread: u32) -> String {
-        let key = |mac: &str, linux: &str| if cfg!(target_os = "linux") { linux.to_owned() } else { mac.to_owned() };
-        match self {
-            Button::Computers => "Connect computers and phones".into(),
-            // With the key a person gave each, where they gave one.
-            Button::Issues => super::super::shortcuts::hint("Issues", Command::Issues),
-            Button::Tasks => super::super::shortcuts::hint("Scheduled Tasks", Command::ScheduledTasks),
-            Button::Bell if unread == 1 => format!("Notifications · 1 unread ({})", key("⌘⇧I", "Ctrl+Alt+Shift+I")),
-            Button::Bell if unread > 0 => format!("Notifications · {unread} unread ({})", key("⌘⇧I", "Ctrl+Alt+Shift+I")),
-            Button::Bell => format!("Notifications ({})", key("⌘⇧I", "Ctrl+Alt+Shift+I")),
-            Button::Settings => format!("Settings ({})", key("⌘,", "Ctrl+,")),
-        }
+        let words = match unread {
+            0 => "Notifications".to_owned(),
+            1 => "Notifications · 1 unread".to_owned(),
+            n => format!("Notifications · {n} unread"),
+        };
+        super::super::shortcuts::hint(&words, Command::Notifications)
     }
-}
-
-/// The buttons of the row, each a square from `first` on, `gap` apart;
-/// Settings at `settings` where given, else after the others.
-pub fn lay_out(first: Rect, gap: i32, settings: Option<Rect>) -> Vec<(Rect, Button)> {
-    let (issues, tasks) = pages();
-    let mut row = Vec::new();
-    let mut r = first;
-    let mut next = |button| {
-        row.push((r, button));
-        r = Rect { x: r.x + r.width + gap, ..r };
-    };
-    next(Button::Computers);
-    if issues {
-        next(Button::Issues);
-    }
-    if tasks {
-        next(Button::Tasks);
-    }
-    next(Button::Bell);
-    match settings {
-        Some(at) => row.push((at, Button::Settings)),
-        None => next(Button::Settings),
-    }
-    row
 }
 
 /// Draws a button: the bell with how many are unread in a dot at its

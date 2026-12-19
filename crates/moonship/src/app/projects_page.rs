@@ -379,7 +379,9 @@ struct Answer {
 /// The form of Add Project.
 #[derive(Clone, Debug)]
 pub struct Adding {
-    /// From an address, or new.
+    /// A folder on the computer, from an address, or new: the three ways,
+    /// as equal tabs (0.30).
+    pub folder: bool,
     pub address: bool,
     /// Into a folder per host and owner: none follows all projects.
     pub by_owner: Option<bool>,
@@ -394,7 +396,7 @@ pub struct Adding {
 
 impl Default for Adding {
     fn default() -> Self {
-        Adding { address: true, by_owner: None, ignore: "general", github: false, private: true, paste: None, made: None }
+        Adding { folder: true, address: false, by_owner: None, ignore: "general", github: false, private: true, paste: None, made: None }
     }
 }
 
@@ -593,7 +595,7 @@ impl ProjectsPage {
             }
         }
         // Add Project is for typing: its caret waits in the first field.
-        self.focus = (pick == Pick::Add).then_some(Spot::Field(if self.adding.address { Control::Address } else { Control::NewName }));
+        self.focus = (pick == Pick::Add && !self.adding.folder).then_some(Spot::Field(if self.adding.address { Control::Address } else { Control::NewName }));
         self.chosen = pick;
         self.fill(true);
         self.look(waker, false);

@@ -652,6 +652,21 @@ impl Core {
     fn find_untold(&mut self, id: u32) {
         self.find_antigravity(id);
         self.find_codex(id);
+        self.keep_chat_title(id);
+    }
+
+    /// Keeps what a chat calls its conversation in its title: its agent's
+    /// own program, in front of it in Terminal form, may set one that names
+    /// only the project, as Pi does, and the row keeps the chat's (0.30).
+    fn keep_chat_title(&mut self, id: u32) {
+        let Some(t) = self.terminals.get(&id) else { return };
+        if self.layout.program(id) != "moonship" {
+            return;
+        }
+        let called = facts(id, t, &self.layout).title;
+        if self.layout.chat_call(id, &called) {
+            self.changed.insert(id);
+        }
     }
 
     /// Finds the agent that was typed to a Terminal's shell. Not all report
@@ -1480,7 +1495,20 @@ impl Core {
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
-                let agents = ids.into_iter().filter_map(|id| agent(id, &self.terminals[&id], &self.layout)).collect();
+                let agents = ids
+                    .into_iter()
+                    .filter_map(|id| {
+                        let t = &self.terminals[&id];
+                        let told = agent(id, t, &self.layout);
+                        // Ctrl-Z stopped it: told as its row tells it (0.30).
+                        if !t.typed.stopped || t.exit_status.is_some() {
+                            return told;
+                        }
+                        let typed = t.typed.agent.map(|typed| typed.word().to_owned());
+                        let app = told.map(|told| told.app).filter(|app| !app.is_empty()).or(typed).unwrap_or_default();
+                        Some(wire::Agent { id, status: "idle".into(), kind: String::new(), app, message: STOPPED_JOB.into(), inferred: false })
+                    })
+                    .collect();
                 Reply::Agents { agents }
             }
             Request::Watch { id } => match self.terminals.get_mut(&id) {
@@ -2895,6 +2923,11 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
         // Antigravity says it nowhere but in its files.
         if title.is_empty() && app == antigravity::APP {
             layout.called(id).clone_into(&mut title);
+        }
+        // A chat's agent in Terminal form, whose title names no
+        // conversation: the one the chat called it.
+        if title.is_empty() && program == "moonship" {
+            layout.chat_called(id).clone_into(&mut title);
         }
     }
     // This flag directs clients to Inbox controls requiring an opener.

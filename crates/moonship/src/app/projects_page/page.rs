@@ -56,8 +56,8 @@ pub enum Spot {
     Unset(usize),
     Tick(String),
     Repo(String),
-    /// Add Project: from an address, or new.
-    Mode(bool),
+    /// Add Project: a folder (0), from an address (1), or new (2).
+    Mode(u8),
     Ignore(&'static str),
     Private(bool),
     PublishAs(bool),
@@ -956,11 +956,18 @@ impl ProjectsPage {
     fn add_parts(&self, section: &Section, form: &mut Form) {
         let all = section.all.clone().unwrap_or_default();
         let place = all.place().to_owned();
-        self.head(form, Part::Tile(None, "+".into()), "Add Project", &format!("From an address, or new, on {}.", section.title), Some((Spot::Act(Act::OpenFolder), "Open Folder…", Look::Plain)));
-        let ground = Rect { x: form.x, y: form.y, width: form.px(300.).min(form.w), height: form.px(CONTROL) };
-        self.choices(form, ground, &[(Spot::Mode(true), "From an Address", self.adding.address), (Spot::Mode(false), "New Project", !self.adding.address)]);
+        self.head(form, Part::Tile(None, "+".into()), "Add Project", &format!("A folder, a repository to clone, or a new project, on {}.", section.title), None);
+        let ground = Rect { x: form.x, y: form.y, width: form.px(330.).min(form.w), height: form.px(CONTROL) };
+        let (folder, address) = (self.adding.folder, self.adding.address && !self.adding.folder);
+        self.choices(form, ground, &[(Spot::Mode(0), "Folder", folder), (Spot::Mode(1), "Clone", address), (Spot::Mode(2), "New", !folder && !address)]);
         form.y += form.px(CONTROL + 18.);
-        if self.adding.address {
+        if folder {
+            form.words(&format!("A folder on {} that holds a project, or will. It is added as it is: nothing in it is changed.", section.title), Ink::Secondary, Style::Message, 3);
+            form.y += form.px(8.);
+            let y = form.y;
+            form.button(Spot::Act(Act::OpenFolder), "Choose Folder…", Look::Primary, form.x, y);
+            form.y += form.px(CONTROL + 12.);
+        } else if address {
             // The clones first: what a person waits for after Clone.
             if !section.clones.is_empty() {
                 form.caption("Clones");
@@ -1375,10 +1382,14 @@ impl ProjectsPage {
                 self.refused = None;
                 self.focus = Some(Spot::Act(Act::Clone));
             }
-            Spot::Mode(address) => {
-                self.adding.address = address;
+            Spot::Mode(way) => {
+                (self.adding.folder, self.adding.address) = (way == 0, way == 1);
                 self.refused = None;
-                self.focus = Some(Spot::Field(if address { Control::Address } else { Control::NewName }));
+                self.focus = match way {
+                    0 => Some(Spot::Act(Act::OpenFolder)),
+                    1 => Some(Spot::Field(Control::Address)),
+                    _ => Some(Spot::Field(Control::NewName)),
+                };
             }
             Spot::Ignore(kind) => self.adding.ignore = kind,
             Spot::Private(private) => self.adding.private = private,
@@ -1972,7 +1983,11 @@ impl ProjectsPage {
         let shown = match &self.chosen {
             Pick::All => "all".to_owned(),
             Pick::Project(root) => format!("project {}", seam_name(root)),
-            Pick::Add => if self.adding.address { "add address".into() } else { "add new".into() },
+            Pick::Add => match (self.adding.folder, self.adding.address) {
+                (true, _) => "add folder".into(),
+                (_, true) => "add address".into(),
+                _ => "add new".into(),
+            },
             Pick::Cleanup(of) => format!("cleanup {}", of.as_deref().map_or("all", seam_name)),
         };
         let _ = writeln!(out, "projects page {} | {shown}", layout.sheet);
@@ -2039,7 +2054,7 @@ impl ProjectsPage {
                 Part::Segment(spot, words, chosen) => {
                     let what = match spot {
                         Spot::Share(path, how) => format!("share-{}-{how}", path.replace('/', "-")),
-                        Spot::Mode(address) => format!("mode-{}", if *address { "address" } else { "new" }),
+                        Spot::Mode(way) => format!("mode-{}", ["folder", "address", "new"][usize::from(*way).min(2)]),
                         Spot::Ignore(kind) => format!("ignore-{kind}"),
                         Spot::Private(private) => format!("visibility-{}", if *private { "private" } else { "public" }),
                         Spot::PublishAs(private) => format!("publish-{}", if *private { "private" } else { "public" }),
