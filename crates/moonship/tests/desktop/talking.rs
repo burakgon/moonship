@@ -413,6 +413,40 @@ takeback keep ");
     assert!(kept.iter().any(|list| list.contains("half a thought")), "{kept:?}");
 }
 
+/// Words put aside for a going back that the chat's program then refuses
+/// come back into the field: a refusal at any step leaves all as it was.
+#[test]
+fn words_put_aside_for_a_going_back_that_is_refused_come_back_into_the_field() {
+    let host = Client::new();
+    // The second message never went to the agent as one with a key: the
+    // chat's program refuses to go back to it.
+    let script = BACK.replace(
+        r#""text":"It is faster."}]}"#,
+        r#""text":"It is faster."},{"id":"i4","kind":"user","text":"Then the cache","files":[],"state":"sent"},{"id":"i5","kind":"turn","began":-4000,"ms":2000,"end":"done"},{"id":"i6","kind":"text","turn":"i5","text":"Cached."}]}"#,
+    );
+    assert!(script.contains("Cached."));
+    let id = play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i4 ");
+    app.ask("commit half a thought");
+    let read = || host.ok(&["chat", "read", &id, "--json"]);
+    let before = read();
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-said i4 ");
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    see(&mut app, "\ntalk-under i4/edit ");
+    app.click("talk-under i4/edit");
+    see(&mut app, "\ntakeback keep ");
+    app.click("takeback keep");
+    see(&mut app, "talk-warning 1 0 0 0 0 That message did not go to the agent.");
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
+    assert_eq!(read().matches(r#""kind":"#).count(), before.matches(r#""kind":"#).count(), "{}", read());
+    // Taken up again: the project's list holds none of it.
+    let parked = host.0.join("state/parked");
+    let kept: Vec<_> = std::fs::read_dir(&parked).map(|d| d.filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect()).unwrap_or_default();
+    assert!(!kept.iter().any(|list| list.contains("half a thought")), "{kept:?}");
+}
+
 #[test]
 fn a_turkish_keyboard_types_its_signs_in_the_field() {
     let host = Client::new();

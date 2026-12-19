@@ -160,6 +160,31 @@ pub struct Kept {
     words: Option<String>,
     /// The chat whose draft was put in the field.
     drafted: Option<String>,
+    /// The field's words put aside for a going back not yet answered, by
+    /// when they were put aside: back in the field where it is refused.
+    aside: Option<f64>,
+}
+
+/// When the field's words were put aside just now in its project's list:
+/// the last of this chat's there.
+fn put_aside_last(talk: &Talk) -> Option<f64> {
+    let (computer, project) = talk.composer.project.as_ref()?;
+    let chat = talk.conv.hello.str("chat").unwrap_or_default();
+    let parked = super::chips::Parked::of(computer, project);
+    parked.drafts.iter().rev().find(|d| d.str("chat").unwrap_or_default() == chat)?.num("parked")
+}
+
+/// Takes the words put aside at `at` up into the field again, where it is
+/// still empty: whether they are there.
+fn give_back(talk: &mut Talk, at: f64) -> bool {
+    let Some((computer, project)) = talk.composer.project.clone() else { return false };
+    if !talk.composer.empty() || talk.composer.editing.is_some() {
+        return false;
+    }
+    let parked = super::chips::Parked::of(&computer, &project);
+    let Some(place) = parked.drafts.iter().position(|d| d.num("parked") == Some(at)) else { return false };
+    talk.take_parked(place);
+    !talk.composer.empty()
 }
 
 /// The answer to a request of takeback's, if `request` was one: whether it
@@ -168,8 +193,18 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
     let error = answer.str("error").map(str::to_owned);
     match request.str("do")? {
         "rewind" => {
+            let aside = talk.takeback.aside.take();
             match error {
-                Some(why) => talk.composer.warning = Some(why),
+                // Refused at any step (the other agents, the conversation,
+                // the files): the words put aside come back into the field,
+                // as everything else stays as it was.
+                Some(why) => {
+                    let back = aside.is_some_and(|at| give_back(talk, at));
+                    talk.composer.warning = Some(match aside {
+                        Some(_) if !back => format!("{why} The words that were in the field stay put aside in this project's drafts."),
+                        _ => why,
+                    });
+                }
                 None => {
                     // In place of what stood in the field, which is parked
                     // first; its files come with it as the program keeps
@@ -248,16 +283,20 @@ impl super::Talks {
     /// Nothing is half done: what stands in the field is put aside first,
     /// by write's road (`Talk::park`), and where it cannot be (the list
     /// cannot be read or written, the field edits a message, anything),
-    /// nothing goes back and the field says so.
+    /// nothing goes back and the field says so. Then the chat's program
+    /// asks the other agents, goes back and mends (`chat/host/takeback.rs`);
+    /// where it refuses, the words come back (`answered`).
     pub fn rewind(&mut self, route: &crate::app::connection::Connection, terminal: u32, item: &str, files: bool) {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
-            if talk.composer.editing.is_none() && !talk.composer.empty() {
+            let had = !talk.composer.empty();
+            if talk.composer.editing.is_none() && had {
                 talk.park();
             }
             if talk.composer.editing.is_some() || !talk.composer.empty() {
                 talk.composer.warning = Some(NOT_ASIDE.to_owned());
                 return;
             }
+            talk.takeback.aside = if had { put_aside_last(talk) } else { None };
             let mut request = J::obj().with("do", "rewind").with("id", item);
             if files {
                 request.set("files", true);
