@@ -631,10 +631,13 @@ impl StandIn {
                 let kept: Vec<String> = (0..count.parse::<usize>().map_err(|_| "a count")?).map(kept).collect();
                 let count: usize = count.parse().map_err(|_| "a count")?;
                 let (address, title) = (page.address.clone(), page.title.clone());
-                let picked = [("button", "Sign in", "main > form > button.primary", 150, 46), ("h1", "Welcome back", "main > h1", 328, 56), ("a", "Forgot your password?", "form > a.quiet", 190, 24), ("input", "", "form > input[name=email]", 400, 48)];
+                // The fifth is a strip of words, the sixth a frame of
+                // another site, kept whole.
+                let picked = [("button", "Sign in", "main > form > button.primary", 150, 46), ("h1", "Welcome back", "main > h1", 328, 56), ("a", "Forgot your password?", "form > a.quiet", 190, 24), ("input", "", "form > input[name=email]", 400, 48), ("p", "Plain words of the page under its heading", "main > p.lead", 664, 19), ("iframe", "", "#checkout", 320, 120)];
                 page.elements = (0..count).map(|i| {
                     let (tag, text, selector, w, h) = picked[i % picked.len()];
-                    format!("{{\"number\":{},\"tag\":\"{tag}\",\"selector\":\"{selector}\",\"text\":\"{text}\",\"html\":\"<{tag}>{text}</{tag}>\",\"role\":\"\",\"name\":\"{text}\",\"styles\":{{\"color\":\"rgb(17, 24, 39)\"}},\"rect\":{{\"x\":40,\"y\":{},\"width\":{w},\"height\":{h}}},\"url\":{},\"title\":{},\"picture\":{},\"note\":\"\"}}", i + 1, 80 + 60 * i, crate::json::quoted(&address), crate::json::quoted(&title), crate::json::quoted(&kept[i]))
+                    let (outside, frame) = if tag == "iframe" { (true, "https://pay.example.com/checkout") } else { (false, "") };
+                    format!("{{\"number\":{},\"tag\":\"{tag}\",\"selector\":\"{selector}\",\"text\":\"{text}\",\"html\":\"<{tag}>{text}</{tag}>\",\"role\":\"\",\"name\":\"{text}\",\"styles\":{{\"color\":\"rgb(17, 24, 39)\"}},\"rect\":{{\"x\":40,\"y\":{},\"width\":{w},\"height\":{h}}},\"url\":{},\"title\":{},\"picture\":{},\"note\":\"\",\"outside\":{outside},\"address\":\"{frame}\"}}", i + 1, 80 + 60 * i, crate::json::quoted(&address), crate::json::quoted(&title), crate::json::quoted(&kept[i]))
                 }).collect();
                 page.pointing = false;
                 let number = page.number;
