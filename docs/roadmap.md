@@ -40,6 +40,16 @@ order can change. Tell us in an
 - The keys of a place, as against a menu command’s, can’t be changed yet.
 - The phone apps don’t show the card that allows a repository’s own Git
   programs: allow them in the window on a computer.
+- The phones run, stop, duplicate and delete scheduled tasks, but don’t make
+  or edit them, and a workspace started from a phone doesn’t get an issue’s
+  pictures.
+- On Android a pull request’s page doesn’t yet reply, resolve, request a
+  review, edit, close, delete the branch, merge when checks pass or join the
+  merge queue, and Changes has no amend, switch branch, rebase or fetch.
+- On Android the app can end as its screen closes, in Compose’s own code,
+  after you have left it: nothing typed or shown is lost.
+- Moonship manages no MCP servers of its own: each agent’s are in the MCP
+  Servers panel of its chat.
 - An OpenCode typed into a shell stays a Terminal: start it as a chat from
   the picker. Its chat takes no profile arguments.
 - A PDF opens in the window on a Mac alone.
