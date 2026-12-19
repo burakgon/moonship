@@ -975,9 +975,11 @@ impl Viewer {
         if let Some(card) = &self.browser_more.elements {
             out.push_str(&card.describe(self.size, self.glyphs.scale));
         }
+        // Facts with no place of their own: a word that ends in `-says`, as
+        // every reader of the places passes such a line by.
         if let Some(profiles) = &self.browser_more.profiles {
             for id in profiles.ids() {
-                let _ = writeln!(out, "browser-profile {id} {}{}", profiles.name(&id), if profiles.new_pages == id { " new-pages" } else { "" });
+                let _ = writeln!(out, "browser-profile-says {id} {}{}", profiles.name(&id), if profiles.new_pages == id { " new-pages" } else { "" });
             }
         }
         out
