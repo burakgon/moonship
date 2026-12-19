@@ -166,20 +166,37 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     logs(&ms, "approvalPolicy=never approvalsReviewer=user");
     let started = log(&ms).lines().find(|line| line.starts_with("turn/start ")).map(str::to_owned).unwrap_or_default();
     assert!(started.contains("approvalsReviewer=user") && started.contains(r#"sandboxPolicy={"type":"dangerFullAccess"}"#), "{}", log(&ms));
-    // Planning leaves it as it was and comes back to it.
+    // Planning holds by what the person chose, from the moment they chose
+    // it, whatever Codex told back by then: here it tells it late, after
+    // the message went. Its turns run where nothing can be written,
+    // whatever the model does: Codex's own Plan mode is words to the model
+    // alone.
+    std::fs::write(ms.dir.join("home/codex-settings-late"), "").unwrap();
     let planned = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
     assert!(planned.last().unwrap().contains(r#""ok":true"#), "{planned:?}");
-    // Planned where nothing can be written, whatever the model does: Codex's
-    // own Plan mode is words to the model alone. The thread takes back what
-    // was chosen once the turn ends, and the next turn runs with it.
-    send(&mut client, "plan the frames");
-    turn(&mut client, "done");
+    let full = r#"sandboxPolicy={"type":"dangerFullAccess"}"#;
+    let (read_only, never) = (r#"sandboxPolicy={"type":"readOnly"}"#, "approvalPolicy=never approvalsReviewer=user");
     let lines = |of: &str| log(&ms).lines().filter(|line| line.starts_with(of)).map(str::to_owned).collect::<Vec<_>>();
-    let plan = lines("turn/start ").last().cloned().unwrap_or_default();
-    assert!(plan.contains("approvalPolicy=never approvalsReviewer=user") && plan.contains(r#"sandboxPolicy={"type":"readOnly"}"#), "{}", log(&ms));
-    logs(&ms, r#"approvalPolicy=never approvalsReviewer=user sandboxPolicy={"type":"dangerFullAccess"}"#);
-    let back = lines("thread/settings/update ").last().cloned().unwrap_or_default();
-    assert!(back.contains(r#"sandboxPolicy={"type":"dangerFullAccess"}"#), "{}", log(&ms));
+    let last_turn = || lines("turn/start ").last().cloned().unwrap_or_default();
+    send(&mut client, "sketch the frames");
+    turn(&mut client, "done");
+    assert!(last_turn().contains(never) && last_turn().contains(read_only), "{}", log(&ms));
+    // Another at once: no access given back in between.
+    send(&mut client, "sketch the rest");
+    turn(&mut client, "done");
+    assert!(last_turn().contains("sketch the rest") && last_turn().contains(read_only), "{}", log(&ms));
+    // Once planning is over the thread takes back what was chosen.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !lines("thread/settings/update ").iter().any(|line| line.contains(full)) {
+        assert!(Instant::now() < deadline, "nothing given back:\n{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Switched off, a message at once: the access chosen, not read-only.
+    let off = client.ask_lines(r#"{"do":"option","id":"mode","value":"full"}"#);
+    assert!(off.last().unwrap().contains(r#""ok":true"#), "{off:?}");
+    send(&mut client, "go on drawing");
+    turn(&mut client, "done");
+    assert!(last_turn().contains("go on drawing") && last_turn().contains(full) && !last_turn().contains(read_only), "{}", log(&ms));
 }
 
 #[test]

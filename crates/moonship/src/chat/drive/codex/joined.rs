@@ -63,6 +63,9 @@ enum For {
     Message(String),
     /// Something they chose: told if it was not taken.
     Choice,
+    /// A mode they chose, planning first or not: told if it was not taken,
+    /// and then no longer what decides what a turn may do.
+    Mode,
     Models,
     /// The newest turn Codex keeps after some were taken back.
     Kept,
@@ -184,6 +187,11 @@ pub struct Joined {
     /// A turn of Plan First was begun where nothing can be written, which
     /// the thread keeps until it is told what the person chose again.
     planning: bool,
+    /// The mode the person chose last, "plan" or "default", until Codex
+    /// tells the same: what a turn may do follows it from the moment it is
+    /// chosen, however soon a message follows and whatever Codex told by
+    /// then.
+    wanted: Option<String>,
     /// What the thread was told it may do last, other than in Plan First:
     /// its approval policy, reviewer and sandbox, as Codex said them.
     told: Option<(J, J, J)>,
@@ -300,6 +308,7 @@ impl Joined {
             planned: false,
             reviews: HashMap::new(),
             planning: false,
+            wanted: None,
             told: None,
             asks: HashMap::new(),
             kin: HashMap::new(),
@@ -456,6 +465,11 @@ impl Joined {
         self.effort = effort.or_else(|| config.str("model_reasoning_effort").map(str::to_owned)).unwrap_or_default();
         self.base = config.get("model_reasoning_effort").cloned().unwrap_or_default();
         self.mode = if mode.as_deref() == Some("plan") { "plan" } else { "default" }.to_owned();
+        // Chosen for its start: it holds until Codex tells it, also for a
+        // first message that goes before.
+        if mode.is_some() {
+            self.wanted = Some(self.mode.clone());
+        }
         self.call("model/list", J::obj(), For::Models);
         self.back();
         for message in std::mem::take(&mut self.early) {
@@ -1046,7 +1060,9 @@ impl Joined {
         self.tell_turn(&id);
         // Planned where nothing could be written: the thread takes back
         // what the person chose, for a Codex in a Terminal that shares it.
-        if self.planning && self.socket.is_some() {
+        // A message that waits begins the next turn with what it may do
+        // itself: nothing is given back in between.
+        if self.planning && self.socket.is_some() && !self.out.waits() {
             let mut params = self.thread();
             self.chosen_again(&mut params);
             self.call("thread/settings/update", params, For::Choice);
@@ -1108,7 +1124,14 @@ impl Joined {
     fn chosen(&mut self, settings: &J, effort: Option<&str>) {
         self.model = settings.str("model").unwrap_or_default().to_owned();
         self.effort = effort.unwrap_or_default().to_owned();
-        self.mode = settings.get("collaborationMode").and_then(|m| m.str("mode")).unwrap_or("default").to_owned();
+        // A mode is Codex's where it tells one: a start's answer tells none,
+        // and the mode chosen for it stays.
+        if let Some(mode) = settings.get("collaborationMode").and_then(|m| m.str("mode")) {
+            self.mode = mode.to_owned();
+        }
+        if self.wanted.as_deref() == Some(self.mode.as_str()) {
+            self.wanted = None;
+        }
         if let Some(approval) = settings.get("approvalPolicy") {
             let sandbox = settings.get("sandboxPolicy").or_else(|| settings.get("sandbox")).cloned().unwrap_or_default();
             // Plan First's own, which Moonship set: the person's choice stays.
@@ -1135,11 +1158,17 @@ impl Joined {
         J::obj().with("mode", mode).with("settings", J::obj().with("model", self.model.as_str()).with("reasoning_effort", effort).with("developer_instructions", J::Null))
     }
 
+    /// Whether Plan First holds: as the person chose it last, else as Codex
+    /// told it.
+    fn planning_now(&self) -> bool {
+        self.wanted.as_deref().unwrap_or(self.mode.as_str()) == "plan"
+    }
+
     /// Asks whether to start on the plan, as Codex's own program does, when
     /// that is the last thing that was said.
     fn offer_plan(&mut self) {
         let asks = self.asks.values().any(|ask| ask.request.is_none());
-        if !self.planned || self.active || self.mode != "plan" || asks {
+        if !self.planned || self.active || !self.planning_now() || asks {
             return;
         }
         self.notes += 1;
@@ -1216,6 +1245,14 @@ impl Joined {
             (Some(For::Kept), None) => self.reverted(message.get("result").unwrap_or(&J::Null)),
             (Some(For::Message(uuid)), None) => self.events.extend(self.out.taken(&uuid)),
             (Some(For::Message(uuid)), Some(why)) => self.events.extend(self.out.failed(&uuid, &format!("Codex did not take it: {why}"))),
+            (Some(For::Mode), Some(why)) => {
+                // Not taken: what Codex has holds, and is shown.
+                self.wanted = None;
+                self.tell_state();
+                self.notes += 1;
+                let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
+                self.note(&id, "bad", &format!("Codex did not take it: {why}"));
+            }
             (Some(For::Choice), Some(why)) => {
                 self.notes += 1;
                 let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
@@ -1277,7 +1314,7 @@ impl Joined {
             if let Some(mode) = going.with {
                 params.set("collaborationMode", self.mode_of(mode));
             }
-            if going.with.map_or(self.mode == "plan", |mode| mode == "plan") {
+            if going.with.map_or_else(|| self.planning_now(), |mode| mode == "plan") {
                 // Plan First holds whatever the model does.
                 let (approval, reviewer, sandbox) = PLANNING;
                 params.set("approvalPolicy", approval);
@@ -1429,9 +1466,10 @@ impl Joined {
         if access.is_empty() {
             modes.push(J::obj().with("id", "default").with("name", "Codex’s Settings").with("about", "As Codex's own settings say"));
         }
-        let shown = if self.mode == "plan" { "Plan First".to_owned() } else { ACCESS.iter().find(|(id, ..)| *id == held).map_or("Codex’s Settings", |(_, name, _)| name).to_owned() };
-        let mut mode = J::obj().with("id", "mode").with("name", "Mode").with("value", if self.mode == "plan" { "plan" } else { held.as_str() }).with("shown", shown).with("choices", J::Arr(modes));
-        if self.mode == "plan" {
+        let planning = self.planning_now();
+        let shown = if planning { "Plan First".to_owned() } else { ACCESS.iter().find(|(id, ..)| *id == held).map_or("Codex’s Settings", |(_, name, _)| name).to_owned() };
+        let mut mode = J::obj().with("id", "mode").with("name", "Mode").with("value", if planning { "plan" } else { held.as_str() }).with("shown", shown).with("choices", J::Arr(modes));
+        if planning {
             mode.set("before", held.as_str());
         }
         options.push(mode);
@@ -1807,9 +1845,13 @@ impl Driver for Joined {
                 "effort" => self.effort = value.to_owned(),
                 _ if access => {
                     self.mode = "default".to_owned();
+                    self.wanted = Some("default".to_owned());
                     self.access_next = Some(value.to_owned());
                 }
-                _ => self.mode = if value == "plan" { "plan" } else { "default" }.to_owned(),
+                _ => {
+                    self.mode = if value == "plan" { "plan" } else { "default" }.to_owned();
+                    self.wanted = Some(self.mode.clone());
+                }
             }
             self.tell_state();
             return Ok(());
@@ -1833,16 +1875,26 @@ impl Driver for Joined {
             // keeps for those after; planning, if on, ends.
             "mode" if policy_of(value).is_some() => {
                 self.access_next = (value != self.access).then(|| value.to_owned());
-                if self.mode != "plan" {
+                if !self.planning_now() {
                     self.tell_state();
                     return Ok(());
                 }
                 params.set("collaborationMode", self.mode_of("default"));
+                self.wanted = Some("default".to_owned());
             }
-            "mode" => params.set("collaborationMode", self.mode_of(if value == "plan" { "plan" } else { "default" })),
+            "mode" => {
+                let mode = if value == "plan" { "plan" } else { "default" };
+                params.set("collaborationMode", self.mode_of(mode));
+                self.wanted = Some(mode.to_owned());
+            }
             _ => return Err("Codex has no such option.".into()),
         }
-        self.call("thread/settings/update", params, For::Choice);
+        // A mode holds from now, for the next message too.
+        let mode = id == "mode";
+        self.call("thread/settings/update", params, if mode { For::Mode } else { For::Choice });
+        if mode {
+            self.tell_state();
+        }
         Ok(())
     }
 
