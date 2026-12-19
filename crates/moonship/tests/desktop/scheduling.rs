@@ -97,23 +97,21 @@ fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture()
 #[test]
 fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
     let host = Client::new();
-    // An agent for the issue's picture to go to: else the card says so,
-    // over the note of what it keeps.
-    crate::made_up::claude(&host.0);
     orbit(&host);
     let mut app = window(&host);
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     app.ask("commit Half a thought");
-    // The issue's words take the page, and it says the others are kept.
+    // The issue's words take the page, and it says the others are kept:
+    // one with no picture, which would want an agent to go to.
     app.ask("command 402");
-    see(&mut app, "\nissues row #41 ");
-    app.click("issues row #41");
-    see(&mut app, "#41 · Open · opened");
+    see(&mut app, "\nissues row #38 ");
+    app.click("issues row #38");
+    see(&mut app, "#38 · Open · opened");
     app.click("issues button Start a Workspace");
-    see(&mut app, "new-note plain ");
+    see(&mut app, "Your earlier draft is kept");
     let scene = app.scene();
-    assert!(scene.contains("Your earlier draft is kept") && scene.contains(" text Issue #41: "), "{scene}");
+    assert!(scene.contains(" text Issue #38: "), "{scene}");
     // Left, the page has what was written before it again.
     app.click("workspace local.Orbit");
     until(|| !app.scene().contains("new-workspace page "));
