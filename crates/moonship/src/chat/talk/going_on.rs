@@ -29,6 +29,9 @@ use std::time::{Duration, Instant};
 
 /// What is sent at the reset.
 pub const WORDS: &str = "continue";
+/// Why it does not go on while a message waits; and why what waits does
+/// not go by itself after the turn its plan stopped.
+pub(super) const WAITS: &str = "A message waits to be sent: send it once its plan starts anew.";
 /// Why one whose reset was over when it stopped does not go on.
 const PASSED: &str = "Its plan stopped this turn. The reset time it gave has passed: send a message to go on.";
 /// How long after the reset it goes: the agent's own clock may be a
@@ -241,7 +244,7 @@ impl Talk {
     fn armable(&self) -> Result<f64, &'static str> {
         let stopped = self.standing().ok_or("Only a conversation its plan stopped goes on at the reset.")?;
         if !self.queue().is_empty() {
-            return Err("A message waits to be sent: send it once its plan starts anew.");
+            return Err(WAITS);
         }
         if stopped.unread {
             return Err("Moonship could not read what was said in the Terminal: send a message to go on.");
@@ -691,6 +694,31 @@ mod tests {
         talk.apply(Event::Set(J::obj().with("id", "a4").with("kind", "text").with("turn", "t4").with("text", "Done.")), &mut driver);
         talk.apply(Event::Ended("done"), &mut driver);
         assert!(talk.state().get("usedUp").is_none(), "a turn the model answered left the plan's stop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A turn its plan stopped is no failure: what waits after it says so
+    // in the plan's words, and goes once a later turn ended well (0.29); a
+    // line the person ran is no sign of the plan.
+    #[test]
+    fn what_waits_after_a_plans_stop_says_so_and_goes_once_a_turn_ends_well() {
+        let (mut talk, dir) = kept("waits");
+        talk.going.fixed = Some(false);
+        let mut driver = Taker::default();
+        let turn = |id: &str| Event::Set(J::obj().with("id", id).with("kind", "turn").with("began", js::now_ms()));
+        stopped(&mut talk, &mut driver, "t1", later());
+        let part = Who { inside: true, by: "Pull requests".into() };
+        talk.send(&part, "give-1", &crate::chat::giving("give-1", "The checks failed."), &mut driver).unwrap();
+        assert_eq!(talk.state().str("held"), Some(WAITS));
+        talk.apply(turn("t2"), &mut driver);
+        talk.apply(Event::Set(J::obj().with("id", "s2").with("kind", "step").with("turn", "t2").with("by", "you").with("what", "ls")), &mut driver);
+        talk.apply(Event::Ended("done"), &mut driver);
+        assert_eq!(talk.state().str("held"), Some(WAITS));
+        assert!(driver.0.is_empty(), "{:?}", driver.0);
+        talk.send(&person(), "mine", &J::obj().with("key", "mine").with("text", "Go on"), &mut driver).unwrap();
+        talk.apply(turn("t3"), &mut driver);
+        talk.apply(Event::Ended("done"), &mut driver);
+        assert_eq!(driver.0, ["Go on", "The checks failed."]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
