@@ -12,10 +12,10 @@ import androidx.compose.ui.platform.LocalContext
 internal class EngineWords(table: String) {
     /** A key with its places: its words with a place between each two, and the translation with its places marked. */
     private class Placed(val key: Regex, val said: String, val places: Int, val words: Int = 0) {
-        /** The translation with each place filled by what [found] took there. */
-        fun fill(found: MatchResult): String {
-            if (places == 1) return said.replace("%s", found.groupValues[1])
-            return PLACE.replace(said) { place -> found.groupValues.getOrNull(place.groupValues[1].toInt()) ?: place.value }
+        /** The translation with each place filled by what [found] took there, as [told] says it. */
+        fun fill(found: MatchResult, told: (String) -> String = { it }): String {
+            if (places == 1) return said.replace("%s", told(found.groupValues[1]))
+            return PLACE.replace(said) { place -> found.groupValues.getOrNull(place.groupValues[1].toInt())?.let(told) ?: place.value }
         }
     }
 
@@ -23,6 +23,10 @@ internal class EngineWords(table: String) {
     private val placed = ArrayList<Placed>()
     /** The keys with a place that are more than one sentence: "%s was not started. Its folder is not trusted." */
     private val across = ArrayList<Placed>()
+    /** Who made a task or drafted an issue, in the computer's three forms: said only where a maker stands, as a place of
+     * another key or by [maker], never as a sentence of its own ("Codex in Terminal 3 is working. …" is not a maker). */
+    private val makers = ArrayList<Placed>()
+    private var anyTerminal: String? = null
 
     init {
         for (line in table.lineSequence()) {
@@ -33,6 +37,10 @@ internal class EngineWords(table: String) {
             val said = line.substring(tab + 1).trimEnd('\r')
             if (said.isEmpty()) continue
             val key = read(english, said) ?: continue
+            if (english in MAKERS) {
+                if (key.places == 0) anyTerminal = said else makers += key
+                continue
+            }
             if (key.places == 0) whole[english] = said
             else {
                 placed += key
@@ -43,6 +51,23 @@ internal class EngineWords(table: String) {
         // "%1$s did not start (%2$s).".
         placed.sortByDescending { it.words }
         across.sortByDescending { it.words }
+        makers.sortByDescending { it.words }
+    }
+
+    /** A maker as the computer names it ("A program in Terminal 24", "Codex in Terminal 3", "A program in a Terminal",
+     * its first letter small as "Made by" goes on), in the table's language; null for anything else. Where [older], a
+     * Terminal alone, as a task's maker was named before 0.29, is a program in it. */
+    fun maker(by: String, older: Boolean = false): String? {
+        val named = by.replaceFirstChar { it.uppercase() }.let { if (older && it.startsWith("Terminal ")) "A program in $it" else it }
+        if (named == MAKERS[2]) return anyTerminal
+        for (key in makers) {
+            val found = key.key.matchEntire(named) ?: continue
+            val number = found.groupValues.last()
+            val agent = if (key.places == 2) found.groupValues[1] else "a"
+            if (number.isEmpty() || !number.all(Char::isDigit) || agent.length > 40 || agent.any { it == '.' || it.isISOControl() }) return null
+            return key.fill(found)
+        }
+        return null
     }
 
     /** [text] in the table's language, or as it came. */
@@ -51,7 +76,7 @@ internal class EngineWords(table: String) {
         whole[text]?.let { return it }
         for (key in placed) {
             val found = key.key.matchEntire(text) ?: continue
-            return key.fill(found)
+            return key.fill(found) { place -> maker(place) ?: place }
         }
         return text
     }
@@ -100,6 +125,8 @@ internal class EngineWords(table: String) {
         /** A place of a key of two or more: `%1$s`. */
         private val PLACE = Regex("%(\\d)\\\$s")
         private val NONE = Regex("")
+        /** The computer's three forms of a maker (`tasks::caller`), as the table's keys. */
+        private val MAKERS = listOf("%1\$s in Terminal %2\$s", "A program in Terminal %s", "A program in a Terminal")
 
         /** A row of the table as the reader takes it: none of no place, one `%s`, or `%1$s` … `%n$s` in order, each once in
          * its translation; any other is not read, and its sentence stays as it came. */

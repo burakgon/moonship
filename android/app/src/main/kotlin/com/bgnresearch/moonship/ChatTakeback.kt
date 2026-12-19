@@ -275,7 +275,7 @@ internal fun GoingOn(room: ChatRoom) {
     LaunchedEffect(stop) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
     val clock = planClock(now / 1000)
     val seconds = now / 1000
-    fun time(at: Long) = ResetWords.at(at, now, clock.zone, clock.locale, clock.hours24, ending = false)
+    fun time(at: Long) = ResetWords.at(at, now, clock.zone, clock.locale, ending = false)
     // Whose plan it is: the profile's name, else its agent's ("Claude Code"); the limit's own name is not one.
     val name = profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }
     val until = stop.until.takeIf { it > 0 }

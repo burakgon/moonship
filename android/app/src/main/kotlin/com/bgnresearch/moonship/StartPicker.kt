@@ -147,7 +147,7 @@ internal fun PickerRow(host: Computer, profile: AgentProfile, chosen: Boolean, s
     val usedUp = host.usedUp(profile)
     val instead = usedUp?.let { host.startsInstead(profile) }
     val clock = planClock(System.currentTimeMillis() / 1000)
-    val resets = usedUp?.takeIf { it > 0 }?.let { ResetWords.at(it, System.currentTimeMillis(), clock.zone, clock.locale, clock.hours24, ending = false) }
+    val resets = usedUp?.takeIf { it > 0 }?.let { ResetWords.at(it, System.currentTimeMillis(), clock.zone, clock.locale, ending = false) }
     val outWords = when {
         usedUp == null -> null
         resets != null && instead != null -> t(R.string.picker_until_instead, resets, instead.title)

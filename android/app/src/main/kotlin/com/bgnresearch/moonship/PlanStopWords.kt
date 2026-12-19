@@ -49,5 +49,5 @@ internal fun planLong(stop: PlanStop, now: Long, name: String?, time: (Long) -> 
 @Composable
 internal fun planWords(stop: PlanStop, millis: Long): String {
     val clock = planClock(millis / 1000)
-    return planLine(stop, millis / 1000) { ResetWords.at(it, millis, clock.zone, clock.locale, clock.hours24, ending = false) }
+    return planLine(stop, millis / 1000) { ResetWords.at(it, millis, clock.zone, clock.locale, ending = false) }
 }

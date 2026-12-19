@@ -387,7 +387,7 @@ internal fun Blocked(room: ChatRoom) {
         // On 0.29 the line over the field says it (GoingOn), with what can be done.
         limit != null && limit > System.currentTimeMillis() && chat.planStop == null && "go-on" !in chat.can && "fork" !in chat.can &&
             room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "continue-at-reset" } -> {
-            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(limit))
+            val time = timeOfDay(limit)
             Line(t(R.string.chat_limit, said(chat.limitName ?: ""), time), null, "chat-limit") {}
         }
     }

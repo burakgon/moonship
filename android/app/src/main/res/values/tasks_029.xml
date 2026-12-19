@@ -16,6 +16,7 @@
     <string name="task_no_more">No more runs</string>
     <string name="task_in_folder">In the folder itself</string>
     <string name="task_made_waiting">Made by %1$s. Switch it on to let it run.</string>
+    <string name="task_maker_none">a program</string>
     <string name="task_made_on">%1$s: its agent asks first at most</string>
     <string name="task_reading">Reading…</string>
     <string name="task_gone">This task is no longer there.</string>

@@ -413,12 +413,19 @@ private fun LazyListScope.files(fleet: Fleet, page: ReviewPage, changed: List<Ch
     }
 }
 
+/** The branch the commits are counted since, as the computer names it: none where that is the branch itself, as for a
+ * repository Moonship did not start a workspace in (`"base":"main"` on `main`, no `baseFrom`), or where it names none; the
+ * heading then says the count alone. */
+internal fun commitsSince(status: ShipStatus?): String? =
+    status?.base?.takeIf { it.isNotEmpty() && it != status.branch }
+
 private fun LazyListScope.commits(fleet: Fleet, page: ReviewPage, panel: Boolean) {
     val list = page.desk.commits ?: return
     if (list.isEmpty()) return
     item("commits") {
-        val base = page.desk.status?.base?.ifEmpty { null } ?: "main"
-        Text(pluralStringResource(R.plurals.ship_commits, list.size, list.size, base),
+        val base = commitsSince(page.desk.status)
+        Text(if (base == null) pluralStringResource(R.plurals.ship_commits_alone, list.size, list.size)
+            else pluralStringResource(R.plurals.ship_commits, list.size, list.size, base),
             Modifier.padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 6.dp), color = ink.muted, fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold)
     }

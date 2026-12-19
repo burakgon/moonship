@@ -15,6 +15,7 @@
     <string name="task_no_more">Başka çalıştırma yok</string>
     <string name="task_in_folder">Klasörün kendisinde</string>
     <string name="task_made_waiting">Oluşturan: %1$s. Çalışabilmesi için açın.</string>
+    <string name="task_maker_none">Bir program</string>
     <string name="task_made_on">%1$s: ajanı en çok Önce Sor ile çalışır</string>
     <string name="task_reading">Okunuyor…</string>
     <string name="task_gone">Bu görev artık yok.</string>

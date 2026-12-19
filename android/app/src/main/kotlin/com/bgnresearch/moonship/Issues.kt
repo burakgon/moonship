@@ -315,7 +315,7 @@ internal fun IssuesScreen(fleet: Fleet, page: IssuesPage) {
             page.notice?.let { item("notice") { Note(it, ink.muted) } }
             page.words?.let { item("words") { Note(saidSentences(it), ink.warning) } }
             items(page.drafts, key = { "d/" + it.text("id", 64) }) { draft ->
-                IssueRow(dot = null, title = draft.text("title", 300), second = t(R.string.issue_draft_by, madeBy(draft.text("by", 200).ifEmpty { "A program" })),
+                IssueRow(dot = null, title = draft.text("title", 300), second = t(R.string.issue_draft_by, maker(draft.text("by", 200))),
                     labels = emptyList(), tag = "draft-" + draft.text("id", 64)) { page.notice = null; page.form = IssueForm(draft) }
             }
             val issues = (listing?.opt("issues") as? JSONArray).objects(100)
@@ -424,7 +424,7 @@ private fun Labels(labels: List<JSONObject>) {
 private fun NewIssue(page: IssuesPage, form: IssueForm) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 18.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (form.draft != null) Text(t(R.string.issue_drafted, madeBy(form.by.ifEmpty { "A program" })), color = ink.warning, fontSize = 14.5.sp, lineHeight = 20.sp)
+        if (form.draft != null) Text(t(R.string.issue_drafted, maker(form.by)), color = ink.warning, fontSize = 14.5.sp, lineHeight = 20.sp)
         Caption(t(R.string.issue_title_label))
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.group).padding(horizontal = 14.dp, vertical = 12.dp)) {
             BasicTextField(form.title, Modifier.fillMaxWidth().testTag("issue-title"), lineLimits = TextFieldLineLimits.SingleLine,

@@ -157,6 +157,16 @@ internal fun everyMinutes(words: String): Long? {
 internal fun weekDays(mask: Int): List<Int> = listOf(1, 2, 3, 4, 5, 6, 0).filter { mask and (1 shl it) != 0 }
 
 /** Who made a task or drafted an issue, as a sentence says it inside: "a program in Terminal 3". */
+/** Who made a task or drafted an issue, in the phone's language: in Turkish by the table's maker rows, else as [madeBy];
+ * "a program" where the computer names no one. */
+@androidx.compose.runtime.Composable
+internal fun maker(by: String): String {
+    if (by.isBlank()) return t(R.string.task_maker_none)
+    val language = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    if (language != "tr") return madeBy(by)
+    return EngineWords.of(androidx.compose.ui.platform.LocalContext.current, language)?.maker(by, older = true) ?: madeBy(by)
+}
+
 internal fun madeBy(by: String): String = when {
     by.startsWith("Terminal ") -> "a program in $by"
     by.startsWith("A program") -> "a" + by.removePrefix("A")

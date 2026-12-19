@@ -308,7 +308,7 @@ internal fun SnoozeSheet() {
     val clock = planClock(now)
     Sheet(t(R.string.snooze_title), { ListFoot.snoozing = null }) {
         for ((words, until) in snoozeChoices(now)) {
-            val time = ResetWords.at(until, now * 1000, clock.zone, clock.locale, clock.hours24, ending = false)
+            val time = ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
                 ListFoot.snoozing = null
                 host.board.snooze(row, until - now, time)
@@ -330,7 +330,7 @@ internal fun SnoozeSheet() {
         if (picking) UntilATime(now, { picking = false }) { until ->
             picking = false
             ListFoot.snoozing = null
-            host.board.snooze(row, until - now, ResetWords.at(until, now * 1000, clock.zone, clock.locale, clock.hours24, ending = false))
+            host.board.snooze(row, until - now, ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false))
         }
     }
 }
@@ -342,7 +342,8 @@ internal fun SnoozeSheet() {
 private fun UntilATime(now: Long, dismiss: () -> Unit, snooze: (Long) -> Unit) {
     val clock = planClock(now)
     val later = Calendar.getInstance().apply { timeInMillis = (now + 3600) * 1000 }
-    val state = androidx.compose.material3.rememberTimePickerState(later.get(Calendar.HOUR_OF_DAY), 0, clock.hours24)
+    // Its hours as Moonship writes them, 0 to 23, as the time under it says.
+    val state = androidx.compose.material3.rememberTimePickerState(later.get(Calendar.HOUR_OF_DAY), 0, is24Hour = true)
     val until = Calendar.getInstance().apply {
         timeInMillis = now * 1000
         set(Calendar.HOUR_OF_DAY, state.hour); set(Calendar.MINUTE, state.minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -352,7 +353,7 @@ private fun UntilATime(now: Long, dismiss: () -> Unit, snooze: (Long) -> Unit) {
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 androidx.compose.material3.TimePicker(state)
-                Text(ResetWords.at(until, now * 1000, clock.zone, clock.locale, clock.hours24, ending = false), color = ink.muted, fontSize = 15.sp)
+                Text(ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false), color = ink.muted, fontSize = 15.sp)
             }
         },
         confirmButton = { androidx.compose.material3.TextButton({ snooze(until) }, Modifier.testTag("snooze-at")) { Text(t(R.string.snooze_at)) } },

@@ -17,6 +17,13 @@ class EngineWordsTest {
         assertTrue("the table has its lines", rows.size > 10)
         val numbered = Regex("%(\\d)\\\$s")
         for ((english, turkish) in rows) {
+            if (english in MAKERS) {
+                // A maker is said where a maker stands, never as a sentence of its own.
+                val fill = { text: String -> numbered.replace(text.replace("%s", "24")) { if (it.groupValues[1] == "1") "Codex" else "24" } }
+                assertEquals(english, fill(turkish), words.maker(fill(english)))
+                assertEquals(english, fill(english), words.say(fill(english)))
+                continue
+            }
             val places = english.split("%s").size - 1
             val named = numbered.findAll(english).count()
             when {
@@ -58,6 +65,37 @@ class EngineWordsTest {
             "Kept %1\$s from %2\$s.\t%2\$s içinden %1\$s tutuldu.\n")
         for (text in listOf("Took a.rs as main has it.", "Moved b to a.", "Said x and y.")) assertEquals(text, odd.say(text))
         assertEquals("main içinden a.rs tutuldu.", odd.say("Kept a.rs from main."))
+    }
+
+    /** Who made a task or drafted an issue, in the computer's three forms (`tasks::caller`), said in Turkish wherever a
+     * phone shows one, and nowhere else. */
+    @Test fun aMakerIsSaidWhereAMakerStands() {
+        assertEquals("Terminal 24 içindeki bir program", words.maker("A program in Terminal 24"))
+        assertEquals("Terminal 24 içindeki bir program", words.maker("a program in Terminal 24"))
+        assertEquals("Terminal 3 içindeki Claude Code", words.maker("Claude Code in Terminal 3"))
+        assertEquals("Bir Terminal’deki bir program", words.maker("A program in a Terminal"))
+        // A Core before 0.29 named the Terminal alone.
+        assertEquals("Terminal 7 içindeki bir program", words.maker("Terminal 7", older = true))
+        for (other in listOf("Terminal 7", "Claude Code", "Codex in Terminal three", "It is on its way. Codex in Terminal 3", "")) {
+            assertEquals(other, null, words.maker(other))
+        }
+        // The list's row and a task's page, as the coordinator has them, and a draft's row.
+        val tr = File("src/main/res/values-tr/tasks_029.xml").readText()
+        fun string(name: String) = Regex("<string name=\"$name\">([^<]*)</string>").find(tr)!!.groupValues[1].replace("\\'", "'")
+        assertEquals("Oluşturan: Terminal 24 içindeki bir program. Çalışabilmesi için açın.",
+            String.format(string("task_made_waiting"), words.maker("A program in Terminal 24")))
+        assertEquals("Taslak: Terminal 24 içindeki bir program · gönderilmedi",
+            String.format(string("issue_draft_by"), words.maker("A program in Terminal 24")))
+        // The bell's entry the computer titles, its maker said too.
+        assertEquals("Oluşturan: Terminal 24 içindeki bir program", words.say("Made by a program in Terminal 24"))
+        assertEquals("Oluşturan: Terminal 3 içindeki Codex", words.say("Made by Codex in Terminal 3"))
+        assertEquals("Oluşturan: Bir Terminal’deki bir program", words.say("Made by a program in a Terminal"))
+        // A sentence that names an agent in a Terminal is not taken for a maker.
+        for (sentence in listOf("Codex in Terminal 3 is working. It is sent once it can take it.", "Stopped by Claude Code in Terminal 3.",
+            "Codex in Terminal 3")) {
+            assertEquals(sentence, sentence, words.say(sentence))
+        }
+        assertEquals("Terminal 3 içinde kuruluyor.", words.say("It is being installed in Terminal 3."))
     }
 
     @Test fun aStepIsTitledByItsVerbAndStateWhereItsTitleIsNotInTheTable() {
@@ -108,5 +146,9 @@ class EngineWordsTest {
         for (text in listOf("", "Measure the frames a hidden pane draws", "cargo test render", "Allow github › create_pull_request ")) {
             assertEquals(text, words.say(text))
         }
+    }
+
+    private companion object {
+        val MAKERS = setOf("%1\$s in Terminal %2\$s", "A program in Terminal %s", "A program in a Terminal")
     }
 }

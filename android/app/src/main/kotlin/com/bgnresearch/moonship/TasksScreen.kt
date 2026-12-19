@@ -150,7 +150,7 @@ private fun TaskRow(fleet: Fleet, page: TasksPage, host: Computer, task: JSONObj
         else -> t(R.string.task_no_more)
     }
     val waiting = by.isNotEmpty() && !on
-    val second = if (waiting) t(R.string.task_made_waiting, madeBy(by))
+    val second = if (waiting) t(R.string.task_made_waiting, maker(by))
         else listOfNotNull(next, whenWords(task, clock).ifEmpty { null }, t(R.string.task_in_folder).takeIf { task.optBoolean("notInGit") }).joinToString(" · ")
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp))
         .clickable(role = Role.Button) { fleet.open(TaskPage(host, id)) }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("task-$id"),
@@ -264,7 +264,7 @@ private fun Facts(host: Computer, task: JSONObject, book: TaskBook) {
     val place = task.optJSONObject("place") ?: JSONObject()
     val talk = place.text("kind") == "conversation"
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ink.card).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (by.isNotEmpty() && !on) Fact(t(R.string.task_label_made_by), t(R.string.task_made_waiting, madeBy(by)), ink.warning)
+        if (by.isNotEmpty() && !on) Fact(t(R.string.task_label_made_by), t(R.string.task_made_waiting, maker(by)), ink.warning)
         val next = task.whole("next")
         Fact(t(R.string.task_label_next), when {
             next > 0 -> t(R.string.task_next_words, moment(next, clock), fromNow(next, clock.now))
@@ -297,7 +297,7 @@ private fun Facts(host: Computer, task: JSONObject, book: TaskBook) {
             else -> R.string.task_overlap_skip
         })))
         Fact(t(R.string.task_label_sleep), t(if (task.optBoolean("catchUp")) R.string.task_sleep_catch else R.string.task_sleep_note))
-        if (by.isNotEmpty() && on) Fact(t(R.string.task_label_made_by), t(R.string.task_made_on, madeBy(by).replaceFirstChar { it.uppercase() }), ink.muted)
+        if (by.isNotEmpty() && on) Fact(t(R.string.task_label_made_by), t(R.string.task_made_on, maker(by).replaceFirstChar { it.uppercase() }), ink.muted)
     }
 }
 
