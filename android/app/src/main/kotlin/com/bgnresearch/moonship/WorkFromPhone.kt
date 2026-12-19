@@ -252,6 +252,9 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     var tab by mutableStateOf("conversation")
     var more by mutableStateOf<JSONObject?>(null)
         private set
+    /** `pull-more` is asked and not answered yet. */
+    var readingMore by mutableStateOf(false)
+        private set
     /** Why `pull-more` was not had: an older computer's words. */
     var moreWords by mutableStateOf<String?>(null)
         private set
@@ -277,6 +280,7 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     fun readMore() {
         val n = shown ?: return
         scope.launch {
+            readingMore = true
             try {
                 more = api.answer("pull-more", id, n.toString())
                 moreWords = null
@@ -284,6 +288,8 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
                 throw cancelled
             } catch (error: Exception) {
                 moreWords = host.wordsOf(error)
+            } finally {
+                readingMore = false
             }
         }
     }
@@ -423,6 +429,9 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
             if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { try { uri.openUri(pull.text("url")) } catch (_: Exception) {} }
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // 0.31: GitHub answers through the computer, and slowly at times: after four seconds the page says it still reads.
+        if (slow(page.busy)) Text(t(R.string.pull_still_reading), Modifier.padding(horizontal = 18.dp, vertical = 6.dp).testTag("pull-still-reading"),
+            color = ink.muted, fontSize = 14.sp)
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("pull-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp)) {
             page.words?.let { words -> item("words") { Text(said(words), Modifier.padding(vertical = 8.dp), color = ink.warning, fontSize = 15.sp, lineHeight = 20.sp) } }
             page.told?.let { told -> item("told") { Text(told, Modifier.padding(vertical = 8.dp).testTag("pull-told"), color = ink.muted, fontSize = 15.sp, lineHeight = 20.sp) } }
@@ -797,7 +806,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.checksTab(fleet: Flee
 private fun androidx.compose.foundation.lazy.LazyListScope.filesTab(page: PullPage) {
     val more = page.more
     if (more == null) {
-        item("files-none") { Text(page.moreWords?.let { said(it) } ?: t(R.string.pull_reading), Modifier.padding(top = 16.dp), color = ink.muted, fontSize = 15.sp, lineHeight = 21.sp) }
+        item("files-none") {
+            val words = page.moreWords?.let { said(it) } ?: if (slow(page.readingMore)) t(R.string.pull_still_reading) else t(R.string.pull_reading)
+            Text(words, Modifier.padding(top = 16.dp).testTag("pull-files-reading"), color = ink.muted, fontSize = 15.sp, lineHeight = 21.sp)
+        }
         return
     }
     val files = (more.opt("files") as? JSONArray).objects(3000)
@@ -963,6 +975,7 @@ private fun LineSheet(page: PullPage, path: String) {
     Sheet(visibleText(path), { page.linePath = null }) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(t(R.string.pull_line_about), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+            if (slow(page.busy)) Text(t(R.string.pull_still_reading), Modifier.testTag("pull-line-still-reading"), color = ink.muted, fontSize = 14.sp)
             WordsBox(line, t(R.string.pull_line_number), "pull-line-number") { typed -> line = typed.filter { it in '0'..'9' }.take(7) }
             WordsBox(words, t(R.string.pull_line_words), "pull-line-words") { words = it }
             page.words?.let { Text(said(it), color = ink.danger, fontSize = 14.sp) }
@@ -977,4 +990,18 @@ private fun LineSheet(page: PullPage, path: String) {
             }
         }
     }
+}
+
+/** Whether [waiting] has held for four seconds: then a page says it is still reading from GitHub. */
+@Composable
+internal fun slow(waiting: Boolean): Boolean {
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) {
+        long = false
+        if (waiting) {
+            kotlinx.coroutines.delay(4_000)
+            long = true
+        }
+    }
+    return waiting && long
 }

@@ -366,6 +366,12 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
                 StepsMenu(fleet, page, others, menu) { menu = false }
             }
         }
+        // 0.31: Git may merge, rebase or run hooks there for minutes; after four seconds the page says it still works.
+        if (slow(busy != null)) Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp).testTag("changes-still-working"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(13.dp), color = ink.muted, strokeWidth = 1.5.dp)
+            Text(t(R.string.git_still_working), color = ink.muted, fontSize = 14.sp)
+        }
         desk.discarded?.let { kept -> Discarded(desk, kept) }
         // A computer of 0.29 says one line on the step, or why there is none.
         val line = if (ship.step != null) ship.why.takeIf { ship.paused == null } else ship.reason

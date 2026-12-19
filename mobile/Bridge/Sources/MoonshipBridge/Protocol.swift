@@ -752,3 +752,30 @@ struct Reader {
             model: model, task: task, question: question, key: key, folder: folder, state: state, answer: string())
     }
 }
+
+extension Request {
+    /// The Projects requests a window gives 75 seconds over a Bridge
+    /// (`projects/mod.rs`): GitHub answers them, or another computer reads
+    /// its agents' files first.
+    public var waitsForGitHub: Bool {
+        guard case .projects(let call) = self, let verb = call.args.first else { return false }
+        return Self.longVerbs.contains(verb)
+    }
+
+    /// The Git steps the Core lets run 200 seconds (`projects/mod.rs`).
+    public var waitsForGit: Bool {
+        guard case .projects(let call) = self, let verb = call.args.first else { return false }
+        return Self.gitVerbs.contains(verb)
+    }
+
+    static let gitVerbs: Set<String> = [
+        "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches",
+        "refused",
+    ]
+
+    static let longVerbs: Set<String> = [
+        "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
+        "write-stop", "replace", "replace-undo", "ship", "pr", "pr-choices", "bases", "commits", "delete", "upload-part",
+        "conversations", "resume", "find", "tasks", "issues",
+    ]
+}
