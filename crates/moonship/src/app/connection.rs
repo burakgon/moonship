@@ -256,6 +256,10 @@ impl Connection {
         self.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(agent.to_owned(), Some(Arc::new(models)));
     }
     /// The agent's models, once they are known.
+    /// Whether the agent's models are being asked of the computer now.
+    pub fn asking_models(&self, agent: &str) -> bool {
+        self.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(agent).is_some_and(Option::is_none)
+    }
     pub fn models(&self, agent: &str) -> Option<Arc<Vec<Model>>> {
         self.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(agent).cloned().flatten()
     }

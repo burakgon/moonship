@@ -1406,6 +1406,8 @@ impl Handler for Viewer {
         }
         // What the chats' answers ask of the window (0.29, taking back).
         self.takeback_answered(view);
+        // What a chat's turn or command changed shows in Changes (0.29).
+        self.chats_ended(view);
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
         if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {

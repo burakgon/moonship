@@ -19,6 +19,8 @@ pub mod js;
 pub mod pictures;
 mod play;
 mod show;
+/// Why a message was not sent, as it is shown (0.29).
+pub use show::refusal;
 mod talk;
 pub mod checkpoint;
 mod turns;

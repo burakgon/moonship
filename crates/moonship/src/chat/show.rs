@@ -66,9 +66,7 @@ impl Show {
         for item in items {
             let Some(lines) = render(&item) else { continue };
             let lines = shorten(lines);
-            let id = item.str("id").unwrap_or_default().to_owned();
-            let hash = u64::from_le_bytes(*crate::sys::sha256(lines.as_bytes()).first_chunk().unwrap());
-            if self.printed.insert(id, hash) == Some(hash) {
+            if !self.says_new(&item, &lines) {
                 continue;
             }
             text.push_str(&lines);
@@ -81,6 +79,24 @@ impl Show {
         let _ = write!(out, "\r\x1b[K{text}");
         drop(out);
         self.prompt();
+    }
+
+    /// Whether `item`, printed as `lines`, says something new since it was
+    /// printed last (parity). A turn's fold says so by how the turn ended,
+    /// never by the files counted once it was over, which come later: each
+    /// fold is printed once.
+    fn says_new(&mut self, item: &J, lines: &str) -> bool {
+        let said = if item.str("kind") == Some("turn") {
+            let mut ended = item.clone();
+            for counted in ["files", "add", "del"] {
+                ended.remove(counted);
+            }
+            render(&ended).unwrap_or_default()
+        } else {
+            lines.to_owned()
+        };
+        let hash = u64::from_le_bytes(*crate::sys::sha256(said.as_bytes()).first_chunk().unwrap());
+        self.printed.insert(item.str("id").unwrap_or_default().to_owned(), hash) != Some(hash)
     }
 
     /// Tells the Terminal's Status, when it changed: a chat that waits
@@ -109,6 +125,7 @@ impl Show {
                 return;
             }
         }
+        let stop = crate::plan_stop::PlanStop::of_state(state);
         let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
             "asking" => {
                 let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };
@@ -121,6 +138,12 @@ impl Show {
             // Quiet, but sub-agents still work in the background: not done.
             _ if state.num("background").is_some_and(|n| n > 0.0) => ("working", "", words.unwrap_or("Sub-agents work in the background").to_owned()),
             _ => match last_end {
+                // A plan's stop stands through a line the person ran after
+                // it (0.29): told as it was once the turn it stopped ended.
+                Some("done" | "stopped") if let Some(stop) = &stop => {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    ("error", "", stop.line(now, &crate::plan_stop::clock(now)))
+                }
                 Some("done") => ("done", "", words.unwrap_or("Done").to_owned()),
                 Some("stopped") => ("done", "", "Stopped".to_owned()),
                 Some("failed" | "unknown") => ("error", "", words.unwrap_or("Failed").to_owned()),
@@ -131,7 +154,7 @@ impl Show {
         let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
         // That its plan stopped it is no failure: told beside the error a
         // reader of before shows as it did (0.29).
-        let plan = match crate::plan_stop::PlanStop::of_state(state) {
+        let plan = match stop {
             Some(stop) if status == "error" => format!(":plan={}", stop.osc()),
             _ => String::new(),
         };
@@ -275,6 +298,17 @@ pub fn took(ms: f64) -> String {
     }
 }
 
+/// Why a message was not sent, as the window shows it over "Not sent." and
+/// `read` after it: a why that only says so again adds nothing, and one
+/// that begins so gives what follows.
+pub fn refusal(why: &str) -> Option<String> {
+    let why = why.trim();
+    let rest = why.strip_prefix("It was not sent").map_or(why, |rest| rest.trim_start_matches([':', '.']).trim());
+    let mut chars = rest.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().chain(chars).collect())
+}
+
 /// An item as plain lines, or none while there is nothing to show of it.
 /// What a sub-agent did and said stands under its step, set in.
 pub fn render(item: &J) -> Option<String> {
@@ -291,14 +325,18 @@ fn render_alone(item: &J) -> Option<String> {
     Some(match item.str("kind")? {
         "user" => {
             let state = match item.str("state") {
-                Some("waiting") => " (waiting)",
-                Some("unsure") => " (it may have arrived)",
-                Some("failed") => " (not sent)",
-                _ => "",
+                Some("waiting") => " (waiting)".to_owned(),
+                Some("unsure") => " (it may have arrived)".to_owned(),
+                // Why, where the chat says more than that it was not sent.
+                Some("failed") => match item.str("why").and_then(refusal) {
+                    Some(why) => format!(" (not sent: {})", clean(&why)),
+                    None => " (not sent)".to_owned(),
+                },
+                _ => String::new(),
             };
             let files: Vec<&str> = item.arr("files").iter().filter_map(|f| f.str("name")).collect();
             let files = if files.is_empty() { String::new() } else { format!("\n  {}", dim(&files.join(", "))) };
-            format!("\n\x1b[1m› {}\x1b[0m{}{files}", text.replace('\n', "\n  "), dim(state))
+            format!("\n\x1b[1m› {}\x1b[0m{}{files}", text.replace('\n', "\n  "), dim(&state))
         }
         "text" if !item.flag("open") => format!("\n{text}"),
         "thought" if !item.flag("open") => dim(&format!("  Thought: {}", text.lines().next().unwrap_or_default())),
@@ -452,6 +490,34 @@ mod tests {
         assert_eq!(sentence("## Done\n\nSee [the docs](https://x.y/z) for more"), "Done See the docs for more");
         assert_eq!(sentence("Version 3.5 is out! More later."), "Version 3.5 is out!");
         assert_eq!(sentence(&"word ".repeat(60)).chars().count(), 120);
+    }
+
+    /// The real lab of 0.29 (C10): `read` says why a message was not sent,
+    /// by the window's rule.
+    #[test]
+    fn a_message_not_sent_says_why_where_the_chat_says_more() {
+        let read = |why: Option<&str>| {
+            let mut item = J::obj().with("id", "u").with("kind", "user").with("text", "!ls src").with("state", "failed");
+            if let Some(why) = why {
+                item.set("why", why);
+            }
+            render(&item).unwrap_or_default()
+        };
+        assert!(read(Some("Pi runs a command once it is quiet. Run it again then.")).contains("(not sent: Pi runs a command once it is quiet. Run it again then.)"));
+        assert!(read(Some("It was not sent: nobody had this chat open for a minute while it waited.")).contains("(not sent: Nobody had this chat open for a minute while it waited.)"));
+        assert!(read(Some("It was not sent.")).contains("(not sent)") && read(None).contains("(not sent)"));
+    }
+
+    #[test]
+    fn a_turns_fold_is_printed_once_whatever_is_counted_after_it() {
+        let mut show = Show::new("t", false);
+        let ended = J::obj().with("id", "t1").with("kind", "turn").with("end", "done").with("ms", 2000.0);
+        let counted = ended.clone().with("files", 0.0).with("add", 0.0).with("del", 0.0);
+        let mut says = |item: &J| show.says_new(item, &render(item).unwrap());
+        assert!(says(&ended));
+        assert!(!says(&counted) && !says(&ended));
+        // How it ended is news.
+        assert!(says(&counted.with("end", "stopped")));
     }
 
     #[test]

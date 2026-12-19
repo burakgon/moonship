@@ -162,9 +162,40 @@ impl Talk {
     }
 
     /// Whether the turn its plan stopped is still the last thing that
-    /// happened, in the same conversation.
+    /// happened, in the same conversation: no message since, and no turn
+    /// but a line the person ran with `!`, which the plan has no part in.
     fn still(&self, stopped: &Stopped) -> bool {
-        self.running.is_none() && self.conversation() == stopped.session && self.last_of("turn") == Some(stopped.turn.as_str()) && self.last_of("user") == stopped.user.as_deref()
+        self.conversation() == stopped.session && self.last_of("user") == stopped.user.as_deref() && self.ran_only_since(&stopped.turn)
+    }
+
+    /// Whether every turn after `turn` holds a line the person ran and
+    /// nothing of the agent's: as Codex and Pi run a `!` line, in a turn of
+    /// its own. One that ended holding nothing, or holds anything the model
+    /// said or did, is a turn the model answered; one that runs and holds
+    /// nothing yet is not known to be either.
+    fn ran_only_since(&self, turn: &str) -> bool {
+        let Some(&at) = self.ids.get(turn) else { return false };
+        // The turn since, and whether a line of the person's is in it.
+        let mut since: Option<(&str, bool)> = None;
+        let known = |since: Option<(&str, bool)>| since.is_none_or(|(id, ran)| ran || self.running.as_deref() == Some(id));
+        for entry in &self.entries[at + 1..] {
+            let of = entry.turn.as_deref();
+            if entry.kind == "turn" {
+                if !known(since) {
+                    return false;
+                }
+                since = Some((entry.id.as_str(), false));
+            } else if of == Some(turn) {
+                // Told late, of the turn its plan stopped.
+            } else if entry.kind == "step" && self.item(&entry.id).is_some_and(|item| item.str("by") == Some("you")) {
+                if let Some((_, ran)) = &mut since {
+                    *ran = true;
+                }
+            } else if of.is_some() && of == since.map(|(id, _)| id) {
+                return false;
+            }
+        }
+        known(since)
     }
 
     /// The turn its plan stopped, while that is the last thing that
@@ -368,6 +399,10 @@ impl Talk {
     /// When it goes on, for the program's clock: never now for one that
     /// waits for its agent, but when that is over.
     pub(super) fn going_wake(&self) -> Option<Instant> {
+        // A line the person runs ends first: its end wakes it.
+        if self.running.is_some() {
+            return None;
+        }
         let armed = self.going.armed.as_ref()?;
         let due = armed.at + AFTER;
         let now = js::now_ms();
@@ -400,7 +435,7 @@ impl Talk {
             self.arm(None);
             return;
         }
-        if now < armed.at + AFTER {
+        if now < armed.at + AFTER || self.running.is_some() {
             return;
         }
         if driver.blocked() || self.holds() {
@@ -628,6 +663,34 @@ mod tests {
         assert!(driver.0.is_empty(), "it went on into another conversation");
         let state = talk.state();
         assert!(state.get("goOn").is_none() && state.get("usedUp").is_none(), "{}", state.text());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A line the person runs with `!` after the stop is no answer of the
+    // model's: the plan is still used up, and the chat still goes on at
+    // the reset. A turn the model answers ends the stop.
+    #[test]
+    fn a_line_the_person_ran_keeps_a_plans_stop() {
+        let (mut talk, dir) = kept("ran");
+        talk.going.fixed = Some(false);
+        let mut driver = Taker::default();
+        let turn = |id: &str| Event::Set(J::obj().with("id", id).with("kind", "turn").with("began", js::now_ms()));
+        stopped(&mut talk, &mut driver, "t1", later());
+        talk.go_on(&J::obj().with("at", "reset")).unwrap();
+        // As Codex runs it: a turn of its own, the line in it by "you".
+        talk.apply(turn("t2"), &mut driver);
+        talk.apply(Event::Set(J::obj().with("id", "s2").with("kind", "step").with("turn", "t2").with("by", "you").with("what", "ls")), &mut driver);
+        talk.go_on_if_due(&mut driver);
+        assert!(talk.state().get("usedUp").is_some(), "the plan's stop went while the person's line ran");
+        talk.apply(Event::Ended("done"), &mut driver);
+        reset_came(&mut talk);
+        talk.go_on_if_due(&mut driver);
+        assert_eq!(driver.0, [WORDS], "it did not go on after a line the person ran");
+        stopped(&mut talk, &mut driver, "t3", later());
+        talk.apply(turn("t4"), &mut driver);
+        talk.apply(Event::Set(J::obj().with("id", "a4").with("kind", "text").with("turn", "t4").with("text", "Done.")), &mut driver);
+        talk.apply(Event::Ended("done"), &mut driver);
+        assert!(talk.state().get("usedUp").is_none(), "a turn the model answered left the plan's stop");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
