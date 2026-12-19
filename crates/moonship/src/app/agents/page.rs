@@ -370,7 +370,7 @@ impl Layout {
         if self.tiles || self.list.width < self.px(LIST) || !matches!(page.reading(id), Some(Told::Problem(Problem::SignedOut))) {
             return None;
         }
-        let (w, h) = (self.button_wide("Sign in…"), self.px(24.));
+        let (w, h) = (self.button_wide("Sign In…"), self.px(24.));
         Some(Rect { x: r.x + r.width - self.px(10.) - w, y: r.y + (r.height - h) / 2, width: w, height: h })
     }
 
@@ -1112,7 +1112,10 @@ impl Agents {
                     let name = whose.trim_end_matches("'s").to_owned();
                     entries.push((id, format!("Share {whose} sign-in"), format!("The same account and plan as {name}. Nothing to sign in.")));
                 }
-                entries.push(("own".to_owned(), "Sign in separately".to_owned(), "An account and a plan of its own. It asks you to sign in at its first start.".to_owned()));
+                // Signed in as it is added, where its computer makes it whole
+                // in one request (since 0.27): Add and Sign In… says so.
+                let line = if section.setup { "An account and a plan of its own: Add and Sign In… opens it in a Terminal to sign in." } else { "An account and a plan of its own. It asks you to sign in at its first start." };
+                entries.push(("own".to_owned(), "Sign in separately".to_owned(), line.to_owned()));
                 if setup {
                     entries.push((FOLDER.to_owned(), "Use a folder that is signed in already…".to_owned(), format!("For a setup you made yourself, such as {}.", folder_example(adding.agent))));
                 }
@@ -1294,9 +1297,9 @@ impl Agents {
         caption(&mut parts, &mut y, plan);
         let sign_in = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: String| {
             let row = Rect { x: r.x, y: *y, width: r.width, height: px(LIMIT) };
-            let w = button_w("Sign in…");
+            let w = button_w("Sign In…");
             parts.push((Part::Words(words, Ink::Secondary, Style::Entry), Rect { width: r.width - w - px(12.), ..row }));
-            parts.push((Part::Button(Spot::SignIn(profile.id.clone()), "Sign in…".to_owned(), Look::Plain), Rect { x: r.x + r.width - w, y: row.y + (row.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
+            parts.push((Part::Button(Spot::SignIn(profile.id.clone()), "Sign In…".to_owned(), Look::Plain), Rect { x: r.x + r.width - w, y: row.y + (row.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
             *y += px(LIMIT);
         };
         let why = |words: &str| (Part::Words(words.to_owned(), Ink::Secondary, Style::Entry), Rect { x: r.x, y, width: r.width, height: px(LIMIT) });
@@ -2357,10 +2360,13 @@ impl Agents {
             let mut end = r.x + r.width - p.px(10.);
             if let Some(profile) = profile {
                 if let Some(b) = layout.row_sign_in(self, &profile.id, *r) {
-                    draw_button(&mut p, b, "Sign in…", Look::Plain, lit(&Spot::RowSignIn(profile.id.clone())), false, theme);
+                    draw_button(&mut p, b, "Sign In…", Look::Plain, lit(&Spot::RowSignIn(profile.id.clone())), false, theme);
                     end = b.x - p.px(6.);
                 } else if let Some((left, tone)) = self.row_left(section, &profile.id) {
-                    let words = format!("{left}%");
+                    // As every place says it; a plan used up in the waiting
+                    // colour, which is no failure.
+                    let words = if tone == Tone::Error { "used up".to_owned() } else { format!("{left}% left") };
+                    let tone = if tone == Tone::Error { Tone::Warning } else { tone };
                     let w = wide(Style::Figure, &words, scale);
                     let ink = if tone == Tone::Plain { c.secondary } else { new_tab::ink(tone, theme) };
                     p.text(Rect { x: end - w, width: w, ..*r }, &words, Style::Figure, Align::End, ink);
@@ -2708,7 +2714,7 @@ impl Agents {
                     Tone::Error => "out",
                     _ => "plain",
                 };
-                return format!("{tone} {left}%");
+                return if tone == "out" { "out used up".to_owned() } else { format!("{tone} {left}% left") };
             }
             match section.connection.reading(&profile.id) {
                 Some(Told::Problem(Problem::SignedOut)) => "sign-in".to_owned(),
@@ -3089,9 +3095,9 @@ mod tests {
         assert_eq!(said("agy"), "Not signed in · 1.6.0");
         assert_eq!(page.second_line(section, &Pick::Missing(Agent::OpenCode)), format!("Not installed on {}", section.place()));
         let described = page.describe((2720, 1700), 2.);
-        assert!(described.contains(" | Claude Code · work | Max · 2.1.352 | plain 81%\n"), "{described}");
-        assert!(described.contains(" | Claude Code | Max · 2.1.352 | low 12%\n"), "{described}");
-        assert!(described.contains("agents-account local.codex ") && described.contains(" update | Codex | Plus · 0.178.0 → 0.179.0 | plain 59%\n"), "{described}");
+        assert!(described.contains(" | Claude Code · work | Max · 2.1.352 | plain 81% left\n"), "{described}");
+        assert!(described.contains(" | Claude Code | Max · 2.1.352 | low 12% left\n"), "{described}");
+        assert!(described.contains("agents-account local.codex ") && described.contains(" update | Codex | Plus · 0.178.0 → 0.179.0 | plain 59% left\n"), "{described}");
         assert!(described.contains("\nbutton agents-row-sign-in local.agy "), "{described}");
         assert!(described.contains("\nbutton agents-update-all local ") && described.contains(" | Update 1 agent\n"), "{described}");
         assert!(described.contains("\nagents-tab studio ") && described.contains("\nagents-missing local.opencode "), "{described}");
@@ -3128,7 +3134,8 @@ mod tests {
             let (rings, tiles) = drawn(&|marks| chips.marks(None, theme, marks, 2.));
             assert_eq!((rings, tiles), (left.clone(), vec![Agent::Claude, Agent::Claude, Agent::Codex]), "the chips");
             // The popover's blocks: a tile each; their limits are bars.
-            assert_eq!(drawn(&|marks| popover.draw((2720, 1700), 2., theme, marks)).1, [Agent::Claude, Agent::Claude, Agent::Codex], "the popover");
+            // And the row of the one signed out, with its Sign In… (0.30).
+            assert_eq!(drawn(&|marks| popover.draw((2720, 1700), 2., theme, marks)).1, [Agent::Claude, Agent::Claude, Agent::Codex, Agent::Antigravity], "the popover");
             // A ring on each row of the list, a tile on each row and atop the
             // chosen account.
             let (rings, tiles) = drawn(&|marks| {

@@ -417,6 +417,29 @@ pub fn left_of(window: &crate::usage::Window) -> (f32, Tone) {
     ((100.0 - window.used).floor(), if low(window) { Tone::Warning } else { Tone::Plain })
 }
 
+/// What a window of a plan has left, in the words every place says it in
+/// (0.30): `19% left · resets 18:44`, or `used up until 09:00`; without
+/// when it starts anew where its agent does not say. Begins in small
+/// letters: who writes it first in a line makes its first a capital.
+pub fn left_words(window: &crate::usage::Window, now: u64, offset: i64) -> String {
+    let when = window.resets.map(|at| crate::usage::when(at, now, offset));
+    match (left_of(window), when) {
+        ((_, Tone::Error), Some(when)) => format!("used up until {when}"),
+        ((_, Tone::Error), None) => "used up".to_owned(),
+        ((left, _), Some(when)) => format!("{left}% left · resets {when}"),
+        ((left, _), None) => format!("{left}% left"),
+    }
+}
+
+/// The same, short, where there is no room for when: `19% left`, or
+/// `used up until 09:00`, which says when it is used up for.
+pub fn left_short(window: &crate::usage::Window, now: u64, offset: i64) -> String {
+    match left_of(window) {
+        (_, Tone::Error) => left_words(window, now, offset),
+        (left, _) => format!("{left}% left"),
+    }
+}
+
 /// The window of a plan a profile's row shows: the one its computer says
 /// to show beside a start of it.
 pub fn shown_window(told: &Told) -> Option<&crate::usage::Window> {

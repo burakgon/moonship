@@ -1286,7 +1286,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     let kept = if cfg!(target_os = "macos") { " | Kept on this Mac: every window and phone starts it the same." } else { " | Kept on this computer" };
     holds(&mut app, "agents-says local.claude@work ", kept);
     app.click("button agents-new-sign-in local.own");
-    holds(&mut app, "button agents-new-sign-in local.own ", " chosen | Sign in separately | An account and a plan of its own. It asks you to sign in at its first start.");
+    holds(&mut app, "button agents-new-sign-in local.own ", " chosen | Sign in separately | An account and a plan of its own: Add and Sign In… opens it in a Terminal to sign in.");
     holds(&mut app, "button agents-form-add local", " | Add and Sign In…");
     app.click("button agents-new-sign-in local.claude@work");
     holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen | Share Work's sign-in | ");
@@ -1847,7 +1847,7 @@ fn the_ways_to_sign_in_are_rows_in_words_chosen_by_a_press_or_by_the_arrows_and_
         [
             "Share Personal's sign-in | The same account and plan as Personal. Nothing to sign in.",
             "Share Work's sign-in | The same account and plan as Work. Nothing to sign in.",
-            "Sign in separately | An account and a plan of its own. It asks you to sign in at its first start.",
+            "Sign in separately | An account and a plan of its own: Add and Sign In… opens it in a Terminal to sign in.",
             "Use a folder that is signed in already… | For a setup you made yourself, such as ~/.claude-work."
         ],
         "{}",

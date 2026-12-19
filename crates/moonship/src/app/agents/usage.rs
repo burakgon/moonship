@@ -23,12 +23,16 @@ const HEAD: f64 = 42.;
 const FOOT: f64 = 42.;
 const WHO: f64 = 24.;
 const LIMIT: f64 = 26.;
+/// A row of an account signed out.
+const OUT: f64 = 44.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
     Refresh,
     Block(String),
     Agents,
+    /// Sign In… of an account that is signed out, by its profile.
+    SignIn(String),
 }
 
 pub enum Outcome {
@@ -37,6 +41,8 @@ pub enum Outcome {
     Refresh,
     /// The page, on an account.
     Account(String),
+    /// Its sign-in, in a Terminal, for the account that is signed out.
+    SignIn(String),
     Agents,
     /// A press it leaves to what is under it: a chip of the bar.
     Through,
@@ -68,6 +74,8 @@ struct Layout {
     checked: Option<String>,
     view: Rect,
     blocks: Vec<(String, Rect)>,
+    /// A row for each account signed out, and its Sign In….
+    out: Vec<(String, Rect, Rect)>,
     full: i32,
     foot: Rect,
     agents: Rect,
@@ -105,24 +113,23 @@ impl Popover {
             .collect()
     }
 
-    /// What its foot says of those left out: `Antigravity is not signed
-    /// in. Pi runs on its own key.`
+    /// The accounts that are signed out, each with a row and its Sign In…
+    /// (0.30): a sentence alone gave no way forward.
+    fn signed_out(&self) -> Vec<&Profile> {
+        foot::readings(&self.profiles).filter(|profile| matches!(self.connection.reading(&profile.id), Some(Told::Problem(Problem::SignedOut)))).collect()
+    }
+
+    /// What its foot says of those left out: `Pi runs on its own key.`
     pub fn left_out(&self) -> String {
-        let (mut out, mut keyed) = (Vec::new(), Vec::new());
+        let mut keyed = Vec::new();
         for profile in foot::readings(&self.profiles) {
             match self.connection.reading(&profile.id) {
-                Some(Told::Problem(Problem::SignedOut)) => out.push(profile.title.clone()),
                 Some(Told::Problem(Problem::Unsupported)) => keyed.push(profile.title.clone()),
                 Some(Told::Left(usage, _)) if usage.windows.is_empty() => keyed.push(profile.title.clone()),
                 _ => {}
             }
         }
         let mut said = Vec::new();
-        match out.len() {
-            0 => {}
-            1 => said.push(format!("{} is not signed in.", out[0])),
-            _ => said.push(format!("{} are not signed in.", crate::versions::and(&out))),
-        }
         match keyed.len() {
             0 => {}
             1 => said.push(format!("{} runs on its own key.", keyed[0])),
@@ -140,7 +147,8 @@ impl Popover {
         let w = size.0 as i32;
         let width = px(WIDE).min(w - px(24.)).max(0);
         let shown = self.shown();
-        let blocks_full: i32 = shown.iter().map(|(_, usage)| px(Self::block_high(usage.windows.len()))).sum::<i32>() + px(1.) * (shown.len() as i32 - 1).max(0);
+        let out = self.signed_out();
+        let blocks_full: i32 = shown.iter().map(|(_, usage)| px(Self::block_high(usage.windows.len()))).sum::<i32>() + px(OUT + 1.) * out.len() as i32 + px(1.) * (shown.len() as i32 - 1).max(0);
         let bottom = self.bar_top - px(14.);
         let room = (bottom - px(12.)).max(0);
         let height = (px(HEAD + FOOT) + px(2.) + blocks_full).min(room);
@@ -161,7 +169,15 @@ impl Popover {
             blocks.push((profile.id.clone(), Rect { x: card.x, y, width: card.width, height: high }));
             y += high + px(1.);
         }
-        Layout { card, head, refresh, checked, view, blocks, full: blocks_full, foot, agents }
+        let sign_w = (Style::Entry.wide("Sign In…") * scale).ceil() as i32 + px(22.);
+        let mut rows = Vec::new();
+        for profile in out {
+            let row = Rect { x: card.x, y, width: card.width, height: px(OUT) };
+            let button = Rect { x: card.x + card.width - px(16.) - sign_w, y: y + (row.height - px(28.)) / 2, width: sign_w, height: px(28.) };
+            rows.push((profile.id.clone(), row, button));
+            y += px(OUT + 1.);
+        }
+        Layout { card, head, refresh, checked, view, blocks, out: rows, full: blocks_full, foot, agents }
     }
 
     /// Scrolls the block of the chip pressed into view.
@@ -185,6 +201,9 @@ impl Popover {
         }
         if !layout.view.contains(x, y) {
             return None;
+        }
+        if let Some((id, ..)) = layout.out.iter().find(|(_, _, button)| button.contains(x, y)) {
+            return Some(Spot::SignIn(id.clone()));
         }
         layout.blocks.iter().find(|(_, r)| r.contains(x, y)).map(|(id, _)| Spot::Block(id.clone()))
     }
@@ -230,6 +249,7 @@ impl Popover {
                         Some(Spot::Refresh) => return Outcome::Refresh,
                         Some(Spot::Agents) => return Outcome::Agents,
                         Some(Spot::Block(id)) => return Outcome::Account(id),
+                        Some(Spot::SignIn(id)) => return Outcome::SignIn(id),
                         None => {}
                     },
                     _ => {}
@@ -296,6 +316,21 @@ impl Popover {
                 y += p.px(LIMIT);
             }
         }
+        // Each account signed out, by its name, with the way to sign in.
+        for (id, row, button) in &layout.out {
+            let Some(profile) = self.profiles.iter().find(|profile| profile.id == *id) else { continue };
+            p.fill(Rect { x: row.x, y: row.y - hair, width: row.width, height: hair }, 0., theme.edge());
+            let side = p.px(20.);
+            let x = row.x + p.px(16.);
+            marks::tile(&mut p, Rect { x, y: row.y + (row.height - side) / 2, width: side, height: side }, Some(profile.agent), theme);
+            let words = Rect { x: x + p.px(29.), width: button.x - x - p.px(39.), ..*row };
+            let name_w = (Style::Title.wide(&profile.title) * scale).ceil() as i32;
+            p.text(Rect { width: name_w.min(words.width), ..words }, &visible(&profile.title), Style::Title, Align::Start, c.label);
+            if name_w + p.px(9.) < words.width {
+                p.text(Rect { x: words.x + name_w + p.px(9.), width: words.width - name_w - p.px(9.), ..words }, "Not signed in", Style::Quiet, Align::Start, c.secondary);
+            }
+            crate::app::look::button(&mut p, *button, "Sign In…", None, crate::app::look::Kind::Quiet, crate::app::look::State::hover(lit(&Spot::SignIn(id.clone()))), theme);
+        }
         p.marks.push(Mark::Clip(None));
         // Its foot: those left out, and the page.
         let foot = layout.foot;
@@ -321,6 +356,10 @@ impl Popover {
             for window in &usage.windows {
                 let _ = writeln!(out, "usage-window {computer}.{id} {}", limits::describe(window, clock));
             }
+        }
+        for (id, row, button) in &layout.out {
+            let _ = writeln!(out, "usage-out {computer}.{id} {row} | Not signed in");
+            let _ = writeln!(out, "button usage-sign-in {computer}.{id} {button} | Sign In…");
         }
         let _ = writeln!(out, "usage-foot | {}", self.left_out());
         let _ = writeln!(out, "button usage-agents {}", layout.agents);

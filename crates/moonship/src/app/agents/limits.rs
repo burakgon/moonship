@@ -66,25 +66,19 @@ pub fn name(window: &Window) -> String {
 /// where nothing is.
 pub fn left(window: &Window) -> (String, Tone) {
     match new_tab::left_of(window) {
-        (_, Tone::Error) => ("used up".to_owned(), Tone::Error),
+        // No failure: in the waiting colour (0.30).
+        (_, Tone::Error) => ("used up".to_owned(), Tone::Warning),
         (left, tone) => (format!("{left}% left"), tone),
     }
 }
 
-/// When it starts anew, where its agent says: a window of five hours in
-/// hours and minutes from now, `resets in 2 h 48 m`; any other as the start
-/// card says it, `resets Sun 09:00`.
+/// When it starts anew, where its agent says, as every place says it
+/// (0.30): `resets 18:44`, `resets Sun 09:00`; one used up `until 09:00`,
+/// so that its row reads "used up until 09:00".
 pub fn resets(window: &Window, now: u64, offset: i64) -> Option<String> {
     let at = window.resets?;
-    if window.kind == Kind::FiveHours {
-        let minutes = at.saturating_sub(now).div_ceil(60);
-        return Some(match (minutes / 60, minutes % 60) {
-            (0, minutes) => format!("resets in {} m", minutes.max(1)),
-            (hours, 0) => format!("resets in {hours} h"),
-            (hours, minutes) => format!("resets in {hours} h {minutes} m"),
-        });
-    }
-    Some(format!("resets {}", crate::usage::when(at, now, offset)))
+    let when = crate::usage::when(at, now, offset);
+    Some(if window.used >= 100.0 { format!("until {when}") } else { format!("resets {when}") })
 }
 
 /// How long a window is, ending at `resets`, where that is known: five
@@ -186,6 +180,7 @@ pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (
 pub fn describe(window: &Window, (now, offset): (u64, i64)) -> String {
     let (words, tone) = left(window);
     let tone = match tone {
+        _ if window.used >= 100.0 => "out",
         Tone::Plain => "plain",
         Tone::Warning => "low",
         Tone::Error => "out",
@@ -216,16 +211,16 @@ mod tests {
             let (share, tone) = new_tab::left_of(w);
             assert_eq!(left(w), (format!("{share}% left"), tone));
         }
-        assert_eq!(new_tab::left_of(&out).1, left(&out).1);
+        assert_eq!(left(&out).1, Tone::Warning);
         assert_eq!((name(&opus), left(&opus).0), ("Opus week".into(), "94% left".into()));
         assert_eq!(left(&week), ("24% left".into(), Tone::Warning));
-        assert_eq!(left(&out), ("used up".into(), Tone::Error));
+        assert_eq!(left(&out), ("used up".into(), Tone::Warning));
+        assert_eq!(resets(&out, now, east).unwrap(), "until 16:00");
         // When it starts anew, plenty left or not.
         assert_eq!(resets(&opus, now, east).unwrap(), format!("resets {}", crate::usage::when(now + 3 * 86_400, now, east)));
         assert_eq!(resets(&opus, now, east).unwrap(), "resets Sun 15:00");
-        assert_eq!(resets(&five, now, east).unwrap(), "resets in 2 h 48 m");
-        assert_eq!(resets(&window(Kind::FiveHours, "", 1., Some(now + 3 * 3600)), now, east).unwrap(), "resets in 3 h");
-        assert_eq!(resets(&window(Kind::FiveHours, "", 1., Some(now + 20)), now, east).unwrap(), "resets in 1 m");
+        // Five hours too, by the clock as everywhere.
+        assert_eq!(resets(&five, now, east).unwrap(), "resets 17:48");
         assert_eq!(resets(&window(Kind::FiveHours, "", 1., None), now, east), None);
     }
 
@@ -248,7 +243,7 @@ mod tests {
         assert_eq!(pace(&window(Kind::Other, "", 10., Some(now + 60)), now), None);
         assert_eq!(pace(&window(Kind::Week, "", 10., None), now), None);
         assert_eq!(pace(&window(Kind::Week, "", 10., Some(now - 60)), now), Some(0.));
-        assert_eq!(describe(&window(Kind::FiveHours, "", 10., Some(now + 9000)), (now, 0)), "plain pace 0.50 | 5 hours | 90% left | resets in 2 h 30 m");
+        assert_eq!(describe(&window(Kind::FiveHours, "", 10., Some(now + 9000)), (now, 0)), "plain pace 0.50 | 5 hours | 90% left | resets 14:30");
         assert_eq!(describe(&window(Kind::Other, "Gemini", 90., None), (now, 0)), "low | Gemini limit | 10% left");
     }
 

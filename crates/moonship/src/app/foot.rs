@@ -47,6 +47,8 @@ pub const EVERY: Duration = Duration::from_secs(10 * 60);
 /// How often the window looks for the servers of the computer in front
 /// while it is the key window.
 pub const LOOK: Duration = Duration::from_secs(30);
+/// The cup's word.
+const AWAKE: &str = "Awake";
 /// The air round the cup's mark in its square.
 const INSIDE: f64 = (SQUARE - 16.) / 2.;
 
@@ -67,14 +69,26 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Its number: `12%`.
+    /// What it has left, in the words every place says it in, short:
+    /// `12% left`, or `used up until 09:00`; when it starts anew is under
+    /// the pointer.
     pub fn number(&self) -> String {
-        format!("{}%", self.left)
+        match new_tab::shown_window(&self.told) {
+            Some(window) => new_tab::left_short(window, super::agents::limits::now(), new_tab::offset()),
+            None => format!("{}% left", self.left),
+        }
     }
 
-    /// Its name and its number, as the chip has them.
+    /// How the chip calls it: its own name, or its agent's where it has
+    /// none, so that every chip says whose it is.
+    pub fn called(&self) -> &str {
+        if self.name.is_empty() { self.agent.title() } else { &self.name }
+    }
+
+    /// Its name and what it has left, as the chip has them: `Work 12%
+    /// left`, `Claude Code 80% left`.
     pub fn words(&self) -> String {
-        if self.name.is_empty() { self.number() } else { format!("{} {}", self.name, self.number()) }
+        format!("{} {}", self.called(), self.number())
     }
 
     /// What is told of it under the pointer: the start card's row in words,
@@ -308,8 +322,11 @@ impl Foot {
         // updates, each where it fits after the buttons; the chips end the
         // gap before them.
         let mut end = width - px(AIR);
-        if self.awake.is_some() && end - square + px(INSIDE) >= start {
-            let cup = Rect { x: end + px(INSIDE) - square, y, width: square, height: square };
+        // The cup and its word, as a person reads it at a glance (0.30).
+        let awake_w = wide(AWAKE);
+        if self.awake.is_some() && end - awake_w - px(4.) - square + px(INSIDE) >= start {
+            let x = end - awake_w - px(4.) - (square - px(INSIDE));
+            let cup = Rect { x, y, width: end + px(PAD) - x, height: square };
             laid.awake = Some(cup);
             end = cup.x + px(INSIDE) - px(GAP);
         }
@@ -327,7 +344,7 @@ impl Foot {
         }
         if f64::from(width) >= LEAST * scale && !self.plans.is_empty() {
             let chip = |plan: &Plan| {
-                let name = if plan.name.is_empty() { 0 } else { wide(&plan.name) + px(AFTER_NAME) };
+                let name = wide(plan.called()) + px(AFTER_NAME);
                 px(PAD + MARK + AFTER_MARK + RING + AFTER_RING + PAD) + name + number(&plan.number())
             };
             let more = |folded: usize| px(2. * PAD) + wide(&format!("+{folded}"));
@@ -434,15 +451,17 @@ impl Foot {
             let tile = Rect { x, y: r.y + (r.height - p.px(MARK)) / 2, width: p.px(MARK), height: p.px(MARK) };
             super::marks::tile(&mut p, tile, Some(plan.agent), theme);
             x += p.px(MARK + AFTER_MARK);
-            if !plan.name.is_empty() {
-                let wide = (Style::Note.wide(&plan.name) * scale).ceil() as i32;
-                p.text(Rect { x, width: wide + 1, ..r }, &plan.name, Style::Note, Align::Start, ink);
+            {
+                let wide = (Style::Note.wide(plan.called()) * scale).ceil() as i32;
+                p.text(Rect { x, width: wide + 1, ..r }, plan.called(), Style::Note, Align::Start, ink);
                 x += wide + p.px(AFTER_NAME);
             }
+            // A plan used up is no failure: in the waiting colour.
+            let tone = if plan.tone == Tone::Error { Tone::Warning } else { plan.tone };
             let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
-            super::marks::ring(&mut p, ring, plan.left / 100., plan.tone, theme);
+            super::marks::ring(&mut p, ring, plan.left / 100., tone, theme);
             x += p.px(RING + AFTER_RING);
-            let number = if plan.tone == Tone::Plain { ink } else { new_tab::ink(plan.tone, theme) };
+            let number = if tone == Tone::Plain { ink } else { new_tab::ink(tone, theme) };
             p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Figure, Align::Start, number);
         }
         if let Some((r, folded)) = &laid.more {
@@ -464,7 +483,11 @@ impl Foot {
             if lit {
                 p.fill(r, 8., c.hover);
             }
-            p.icon(r, Icon::Cup, if lit { c.label } else { c.secondary });
+            let ink = if lit { c.label } else { c.secondary };
+            let square = p.px(SQUARE);
+            p.icon(Rect { width: square, ..r }, Icon::Cup, ink);
+            let x = r.x + square - p.px(INSIDE) + p.px(4.);
+            p.text(Rect { x, width: r.x + r.width - x, ..r }, AWAKE, Style::Note, Align::Start, ink);
         }
     }
 
@@ -741,7 +764,7 @@ mod tests {
         };
         let plans = plans(&profiles, reading);
         let said: Vec<_> = plans.iter().map(|plan| (plan.id.as_str(), plan.words(), tone_word(plan.tone))).collect();
-        assert_eq!(said, [("claude", "11%".into(), "waiting"), ("claude@work", "Work 81%".into(), "plain"), ("codex", "0%".into(), "failed")]);
+        assert_eq!(said, [("claude", "Claude Code 11% left".into(), "waiting"), ("claude@work", "Work 81% left".into(), "plain"), ("codex", "Codex used up".into(), "failed")]);
         // As its row on the start card says it, every window after it.
         assert_eq!(plans[1].tip(0, 0), "Claude Code · Work: Week 81% left · Opus week 59% left");
         assert_eq!(plans[2].tip(0, 0), "Codex: Week used up");
@@ -758,10 +781,10 @@ mod tests {
         // At 25 left it is plain, under it the warning's.
         let quarter = plans_of(left(&[(Kind::Week, "", 75.)], Some(0)));
         let under = plans_of(left(&[(Kind::Week, "", 75.5)], Some(0)));
-        assert_eq!((quarter.number(), quarter.tone, under.number(), under.tone), ("25%".into(), Tone::Plain, "24%".into(), Tone::Warning));
+        assert_eq!((quarter.number(), quarter.tone, under.number(), under.tone), ("25% left".into(), Tone::Plain, "24% left".into(), Tone::Warning));
         // A whole window used is red, and a moment before it not yet.
         let almost = plans_of(left(&[(Kind::Week, "", 99.5)], Some(0)));
-        assert_eq!((almost.number(), almost.tone), ("0%".into(), Tone::Warning));
+        assert_eq!((almost.number(), almost.tone), ("0% left".into(), Tone::Warning));
     }
 
     #[test]
@@ -770,7 +793,7 @@ mod tests {
         let profiles = [of("claude", "", "claude"), of("claude@work", "Work", "claude@work"), of("claude@nightly", "Nightly", "claude@work"), of("claude@spare", "Spare", "claude")];
         let reading = |_: &str| Some(left(&[(Kind::Week, "", 40.)], Some(0)));
         let ids = |plans: Vec<Plan>| plans.into_iter().map(|plan| (plan.words(), plan.id)).map(|(words, id)| (id, words)).collect::<Vec<_>>();
-        assert_eq!(ids(plans(&profiles, reading)), [("claude".into(), "60%".into()), ("claude@work".into(), "Work 60%".into())]);
+        assert_eq!(ids(plans(&profiles, reading)), [("claude".into(), "Claude Code 60% left".into()), ("claude@work".into(), "Work 60% left".into())]);
         // A computer of before tells no reading's first: each is its own,
         // as is one whose first is not among those told.
         let before = [of("claude", "", ""), of("claude@work", "Work", ""), of("claude@nightly", "Nightly", "claude@gone")];
@@ -863,11 +886,13 @@ mod tests {
         // The cup's mark ends 12 points before the window's edge, the
         // servers' words 14 before the cup's mark, and the last chip 14
         // before those.
-        assert_eq!(cup, Rect { x: 1000 - 12 + 5 - 26, y: 772, width: 26, height: 26 });
+        // Its word ends where the bar's air begins, the chip's own after it.
+        assert_eq!((cup.x + cup.width, cup.y, cup.height), (1000 - 12 + 7, 772, 26));
         assert_eq!(servers.x + servers.width - 7, cup.x + 5 - 14);
         let (last, _) = laid.more.clone().unwrap();
         assert!(last.x + last.width - 7 <= servers.x + 7 - 14, "{laid:?}");
-        assert!(laid.chips.len() < before.chips.len());
+        // Chips that say what is left in words fold sooner: never more stand.
+        assert!(laid.chips.len() <= before.chips.len());
         assert_eq!(foot.at(f64::from(cup.x + 2), 785.), Some(Piece::Awake));
         assert_eq!(foot.at(f64::from(servers.x + 2), 785.), Some(Piece::Servers));
         assert_eq!(foot.tip(Piece::Servers).unwrap(), "Vite on 5173, Python on 8000");
