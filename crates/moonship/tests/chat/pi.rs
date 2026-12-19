@@ -135,3 +135,35 @@ fn a_pi_typed_into_a_shell_is_shown_as_a_chat_and_a_message_from_it_is_typed_int
     assert_eq!(answered.matches(r#""text":"from the chat""#).count(), answered.lines().filter(|l| l.contains(&format!(r#""id":"{sent}""#)) && l.contains(r#""text":"from the chat""#)).count(), "{answered}");
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("You said: from the chat")));
 }
+
+#[test]
+fn a_command_goes_into_pi_in_its_terminal_only_alone_on_its_line_and_without_files() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    let id = ms.open(&["pi"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (mut client, _) = Client::reach(&ms, &id);
+    // Pi's prompt would run all of either, the file's path too: refused,
+    // nothing typed.
+    let file = field(&client.ask(r#"{"do":"file","name":"run.sh","type":"text/x-sh","bytes":3}"#), "file").unwrap();
+    client.ask(&format!(r#"{{"do":"part","file":"{file}","data":"bHMK"}}"#));
+    // Refused as it is sent: the answer comes after.
+    let with = client.ask_lines(&format!(r#"{{"do":"send","text":"!sh","files":["{file}"]}}"#)).join("\n");
+    assert!(with.contains(r#""why":"Send a command without files.""#), "{with}");
+    let lines = client.ask_lines(r#"{"do":"send","text":"!echo one\necho two"}"#).join("\n");
+    assert!(lines.contains(r#""why":"In its Terminal, Pi runs"#), "{lines}");
+    // One line alone is typed, and Pi runs it.
+    send(&mut client, "!echo alone");
+    let ran = ms.dir.join("home/pi-ran");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !std::fs::read_to_string(&ran).unwrap_or_default().contains("echo alone") {
+        assert!(Instant::now() < deadline, "Pi was given no command");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "echo alone\n");
+}

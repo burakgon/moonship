@@ -62,6 +62,19 @@ while (sysread(STDIN, my $byte, 1)) {
         next if $editor eq '';
         my $text = $editor;
         $editor = '';
+        # As Pi's prompt: all of a trimmed text that begins with ! is one
+        # command (interactive-mode.js). Told where it ran, not run.
+        (my $trimmed = $text) =~ s/^\s+|\s+$//g;
+        if ($trimmed =~ /^!!?(.*)$/s) {
+            (my $command = $1) =~ s/^\s+|\s+$//g;
+            if ($command ne '') {
+                open my $ran, '>>', "$ENV{HOME}/pi-ran" or die;
+                print $ran "$command\n";
+                close $ran;
+                draw();
+                next;
+            }
+        }
         status('working');
         entry({ type => 'message', message => { role => 'user', content => [{ type => 'text', text => $text }] } });
         select(undef, undef, undef, 0.2);

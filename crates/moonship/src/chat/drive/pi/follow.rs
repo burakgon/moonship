@@ -291,6 +291,19 @@ impl Follow {
             return;
         }
         let (step, until) = (out.step, out.until);
+        // Its Terminal gone and nobody here: what was not typed is not, so
+        // the chat can end, also where Pi asked something when it went.
+        if self.watch.left(now)
+            && self.screen().is_err()
+            && let Some(out) = self.out.pop_front()
+        {
+            if step == Step::Lands {
+                self.events.push(Event::Unsure(out.id));
+            } else {
+                self.failed(out, "The Terminal is gone.");
+            }
+            return self.next_at(now);
+        }
         // Held while it asks: the answer is the person's.
         if step == Step::Waits && self.told.status == "blocked" {
             self.out[0].at = now + EVERY;
@@ -479,14 +492,24 @@ impl Driver for Follow {
     /// paths. The turn is the file's.
     fn send(&mut self, message: &Message) -> Result<bool, String> {
         let mut words: String = message.text.trim_end().replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
-        // One that begins with `!` runs as a command in Pi's prompt, as it
-        // does in a chat of Pi's own: the file tells it as a command.
-        let command = words.starts_with('!') && message.files.is_empty();
         for path in message.files.iter().filter_map(|f| f.str("path")) {
             if !words.is_empty() {
                 words.push('\n');
             }
             words.push_str(path);
+        }
+        // Pi's prompt runs all of what begins with `!`, and nothing typed
+        // keeps that words there: only one line with nothing attached goes,
+        // as a command, as in a chat of Pi's own; what else Pi would run is
+        // refused here.
+        let command = message.files.is_empty() && super::bang(&words).is_some();
+        if !command && super::runs(&words).is_some() {
+            return Err(if message.files.is_empty() {
+                "In its Terminal, Pi runs a message that begins with ! as one command. Send the command alone on one line, or begin the message with a word."
+            } else {
+                "Send a command without files."
+            }
+            .into());
         }
         let now = Instant::now();
         if !command {
