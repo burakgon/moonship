@@ -56,6 +56,11 @@ line while it stands beside a Terminal:
 | Full Size, Phone Size, Tablet Size | The page at its own size, 390 × 844 or 768 × 1024. |
 | Developer Tools ⌥⌘I | Chromium's tools for the page. |
 | Put Beside Terminal, Move to Its Own Tab | Where the page stands. |
+| Reload Without Cache ⇧⌘R | The page again, nothing taken from the cache. On macOS. |
+| Find in Page… ⌘F | Chromium's find bar. On macOS. |
+| Mute Page, Unmute Page | The page's sound off or on. On macOS. |
+| In Default, In Work… | The page opens again at its address in that browser profile, where it stood. On macOS. |
+| Browser Profiles… | The sheet where profiles are made and changed. On macOS. |
 
 Stop Recording, Review Capture… and Stop Sharing Capture are there while
 there is something to stop or review.
@@ -68,6 +73,83 @@ Request** puts a request for it on the clipboard, and **Update Share** shares
 your changes. Closing the editor keeps the draft on the page for Review
 Capture…
 
+## Browser profiles
+
+On macOS, a **browser profile** keeps its pages' cookies, storage and cache
+apart from every other one's: a site you are signed in to in one is signed
+out in the others, so you can be signed in to the same site twice, as two
+accounts. Two profiles are always there:
+
+- **Default**, where pages open until you choose otherwise.
+- **Private**, which keeps nothing. Its pages share their sign-ins while any
+  of them is open; when the last one closes, its cookies, storage and cache
+  go.
+
+Open the **Browser Profiles** sheet from **View ▸ Browser Profiles…**,
+**Settings ▸ Browser ▸ Open Profiles**, a page's **…** menu, or Search. The
+profiles are at its left, with **New Profile** at their foot; the one you
+choose is at its right:
+
+- **Name**, at most 48 characters. Leaving the field keeps it.
+- **Colour**, one of eight. The profile's pages show it as a dot on the globe
+  of their tab.
+- **Open new pages in this profile.** A page you open yourself goes there,
+  unless its project has a profile of its own.
+- **Projects: Choose…** ticks the projects whose pages, an agent's too, open
+  in this profile. A project's own menu in the list offers the same choice.
+- **Import Cookies…**, below.
+- **Clear Data…** signs every site of the profile out: its cookies, storage
+  and cache go once you say so. Its pages stay open.
+- **Delete Profile…** asks first and closes its pages. Projects that used it
+  open their pages where new pages open.
+
+A page's tab tells whose it is: the plain globe for Default, a coloured dot
+for a profile of yours, a hat and glasses for Private. Rest the pointer on
+the tab to read the profile's name. To move a page, choose **In Work** (or
+another profile) in its **…** menu: it opens again at its address there.
+
+**A private page** opens with **View ▸ New Private Browser Page** (⇧⌘N) or
+**New Private Page** on the Private profile.
+
+## Bring your sign-ins along
+
+**Import Cookies…** (View, a profile in the sheet, or Search) copies the
+cookies of the sites you choose from another browser of this Mac into a
+profile. Nothing is read until you choose a browser.
+
+1. The browsers that keep cookies are listed, each of their profiles on a
+   row: Chrome, Arc, Brave, Microsoft Edge, Chromium, Vivaldi, Opera,
+   Helium, Safari, Firefox and Zen. A browser Moonship cannot read whole is
+   not listed.
+2. Choose one: its sites are listed with how many cookies each keeps, the
+   most first. **Nothing is ticked.** Tick the sites you want, or search and
+   **Tick All Shown**.
+3. **Import 3 Sites.** The profile's cookies of those sites are replaced,
+   and no others. Its open pages of them load again, signed in.
+
+Chrome and the browsers made like it seal their cookies with a key in your
+keychain: at Import, macOS asks whether Moonship may use it. Choose
+**Allow**; refused, the sheet says so and offers **Try Again**. Safari's
+cookies need **Full Disk Access** for Moonship, and the sheet says where to
+give it. A browser that is running is read as it is on disk, so what it
+signed in to in its last minute may not come yet. The end says how many
+cookies of how many sites came, and which were left out because Chromium
+would not take them. The cookies are copied on this Mac and go nowhere else.
+
+## Sound and errors on a page's tab
+
+On macOS, a page's tab shows a **speaker** while the page plays sound. Press
+it to mute the page; a muted page shows the speaker crossed out, and
+pressing it again lets the sound play. **Mute Page** and **Unmute Page** are
+in the page's and the tab's menus too.
+
+A red **count** on the tab tells how many errors the page logged since it
+loaded. Press it for the list, newest first, with **Copy** for one,
+**Copy All Errors** and **Developer Tools**.
+
+Zoom (⌘+, ⌘−, ⌘0) is kept per site in each profile, and a download asks
+where to save its file.
+
 ## Keys
 
 | To | Press |
@@ -75,6 +157,9 @@ Capture…
 | Go to the page used last, or back to the Terminal | ⇧⌘B |
 | Open a new page while you type in one | ⌘T |
 | Open the page closed last again | ⇧⌘T |
+| Open a private page | ⇧⌘N |
+| Reload without the cache | ⇧⌘R |
+| Find in the page | ⌘F |
 | Select the address | ⌘L |
 | Close the page | ⌘W |
 | Go back or forward | ⌘[ or ⌘] |

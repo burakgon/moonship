@@ -1094,6 +1094,27 @@ impl Link<'_> {
                                     super::preview::serve(write, service);
                                     return Ok(());
                                 }
+                                // Hearing has a thread of its own, and its stream while
+                                // one is heard (`crate::hear::serve`).
+                                if first
+                                    && ch.partial.is_empty()
+                                    && frame.first() == Some(&Request::HEAR_TAG)
+                                    && frame.len() <= 512
+                                    && let Some(Request::Hear(words)) = Request::decode(&frame)
+                                {
+                                    self.pending = self.pending - before + ch.ready.len();
+                                    self.remove(id, false);
+                                    let Ok((read, write)) = UnixStream::pair() else {
+                                        self.packet(CLOSE, id, &[]);
+                                        return Ok(());
+                                    };
+                                    self.add(id, read)?;
+                                    if let Some(ch) = self.channels.get_mut(&id) {
+                                        ch.fresh = false;
+                                    }
+                                    crate::hear::serve(write, words);
+                                    return Ok(());
+                                }
                                 // Resolve the Terminal on the socket already pinned to this
                                 // Keeper. Repository and file work use one-shot streams,
                                 // outside the interactive queue. No shell arguments.
