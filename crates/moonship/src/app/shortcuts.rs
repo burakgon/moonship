@@ -243,6 +243,41 @@ impl Chord {
         self.caps().join(if cfg!(target_os = "linux") { "+" } else { "" })
     }
 
+    /// The keys of a place, held as they are pressed on this computer, as
+    /// `place_keys` gives them (Command not made Ctrl and Shift there).
+    pub fn caps_as_held(&self) -> Vec<String> {
+        let held = if cfg!(target_os = "linux") {
+            [(CONTROL, "Ctrl"), (OPTION, "Alt"), (SHIFT, "Shift"), (COMMAND, "Super")]
+        } else {
+            [(CONTROL, "⌃"), (OPTION, "⌥"), (SHIFT, "⇧"), (COMMAND, "⌘")]
+        };
+        held.into_iter().filter(|(flag, _)| self.held & flag != 0).map(|(_, word)| word.to_owned()).chain([self.caps_key()]).collect()
+    }
+
+    /// Those as one word: ⌥⌘C, Ctrl+Alt+C.
+    pub fn label_as_held(&self) -> String {
+        self.caps_as_held().join(if cfg!(target_os = "linux") { "+" } else { "" })
+    }
+
+    /// The words a place's keys are found by, as `words` for a command's.
+    pub fn words_as_held(&self) -> String {
+        let mut words = vec![self.label_as_held(), self.written(), self.caps_as_held().join(" ")];
+        for (flag, names) in [(COMMAND, "cmd command super ⌘"), (CONTROL, "ctrl control ⌃"), (OPTION, "alt opt option ⌥"), (SHIFT, "shift ⇧")] {
+            if self.held & flag != 0 {
+                words.push(names.into());
+            }
+        }
+        if let Some(named) = self.named() {
+            words.extend(named.names.iter().map(|name| name.replace('_', " ")));
+        }
+        words.join(" ").to_lowercase()
+    }
+
+    /// Whether a key pressed is this one, held as it says: a place's key.
+    pub fn is_pressed(&self, key: &Key) -> bool {
+        self.is_as_pressed(key)
+    }
+
     /// Whether a program in a Terminal has these keys unless Moonship takes
     /// them: on a Mac those without Command, on Linux those without both
     /// Control and Shift, as Linux terminals keep them.
@@ -387,6 +422,31 @@ fn hidden_title(command: Command) -> String {
             words
         }
     }
+}
+
+/// The keys of the menus: their commands' as `map` gives them, and their
+/// actions' (Undo, Copy and the like), as this computer presses them or as
+/// a Mac names them. Each with what the clash test calls it (a command by
+/// its name in the code, an action by its title) and its title.
+pub fn menu_keys(map: &Keymap, mac: bool) -> Vec<(Chord, String, String)> {
+    let here = |chord: Chord| if mac { chord } else { chord.pressed_as() };
+    let mut keys: Vec<(Chord, String, String)> = Vec::new();
+    for row in table() {
+        keys.extend(map.keys(row.command).iter().map(|chord| (here(chord.clone()), format!("{:?}", row.command), row.title.trim_end_matches('…').to_owned())));
+    }
+    // Linux's menus carry these of the Mac's actions alone.
+    let shown = |action: &std::ffi::CStr| mac || !cfg!(target_os = "linux") || [c"copy:", c"paste:", c"toggleFullScreen:", c"performMiniaturize:", c"performZoom:", c"arrangeInFront:"].contains(&action);
+    for item in menus::APP.iter().flat_map(|menu| menu.items.iter()) {
+        if let MenuItem::Action(title, action, key, held) = *item
+            && !key.is_empty()
+            && shown(action)
+            && !keys.iter().any(|(_, name, _)| name == title)
+        {
+            keys.push((here(Chord::of_menu(key, held)), title.to_owned(), title.to_owned()));
+        }
+    }
+    keys.retain(|(chord, ..)| !chord.key.is_empty());
+    keys
 }
 
 /// Every command of the menus once, in their order, and those of no menu
@@ -1084,6 +1144,7 @@ pub fn hint(words: &str, command: Command) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::place_keys;
 
     fn key(code: u16, held: usize, base: &str, characters: &str) -> Key {
         Key { kind: Some(desktop::window::KeyKind::Down), code, modifiers: held, base: base.into(), characters: characters.into(), ..Key::default() }
@@ -1278,18 +1339,35 @@ mod tests {
                 }
             }
         }
-        // The chat's field, as it reads a key here: its ⌘ is Ctrl on Linux.
-        for (key, held, primary, what, means) in FIELD {
-            let mut field = Chord { key: key.into(), held };
-            if cfg!(target_os = "linux") && primary && held & COMMAND != 0 {
-                field.held = (held & !COMMAND) | CONTROL;
-            }
-            for (chord, by) in &given {
-                if Some(by.as_str()) != means && chord.pressed_as() == field {
-                    both.push(format!("{what} and {by}"));
+        // The keys of each place, as this computer presses them and as a
+        // Mac names them: within a place, no two rows have the same keys
+        // unless their conditions differ; and a key a command of the menus
+        // has too says which of the two has it there, as the page says it.
+        let default = Keymap::default();
+        for (mac, menus) in [(false, menu_keys(&default, false)), (true, menu_keys(&default, true))] {
+            for place in &place_keys::PLACES {
+                let keys = |row: &place_keys::Row| if mac { row.mac_keys() } else { row.keys() };
+                for (at, row) in place.rows.iter().enumerate() {
+                    for other in &place.rows[at + 1..] {
+                        if row.when == other.when && keys(row).iter().any(|key| keys(other).contains(key)) {
+                            both.push(format!("{}: {} and {}", place.word, row.does, other.does));
+                        }
+                    }
+                    let shared = place_keys::shared(&keys(row), &menus);
+                    let said = place_keys::says(row, &shared, Chord::label_as_held);
+                    for ((key, name, title), said) in shared.iter().zip(&said) {
+                        let named = matches!(row.over, place_keys::Over::Menu(over) | place_keys::Over::Same(over) if over == *name);
+                        if !named || !said.contains(title) || matches!(row.over, place_keys::Over::Menu(_)) && !said.ends_with("first") {
+                            both.push(format!("{} in {} ({}) is {name}'s{}", key.label_as_held(), place.word, row.does, if mac { " on a Mac" } else { "" }));
+                        }
+                    }
                 }
             }
         }
+        // The chat's field, as the clash test first read it: its keys are
+        // the table's, and Zoom Pane's is not among them.
+        let field = place_keys::place("chat-field").map_or(0, |place| place.rows.len());
+        assert!(field >= 11, "the chat's field has {field} rows");
         // The key the field leaves to a command, as Ghostty's Zoom Pane.
         let zoom = Chord { key: "\r".into(), held: COMMAND | SHIFT };
         assert!(given.iter().any(|(chord, by)| *by == "ZoomPane" && chord.same(&zoom)), "⇧⌘↩ is Zoom Pane's");
@@ -1330,35 +1408,4 @@ mod tests {
         }
         assert!(both.is_empty(), "{both:#?}");
     }
-
-    /// The keys the chat's field takes for itself, and what is over it: a
-    /// card that asks, the drafts put aside, a picture marked up. As a Mac
-    /// names them; whether its ⌘ is the field's own (Ctrl on Linux); what it
-    /// does; the menu's action it is, where it is one. A plain letter or
-    /// digit (the marks' tools and inks, a card's choices) is no command's.
-    /// Read in `talk/writing.rs` (`Talk::key`), `talk/panels/mod.rs`
-    /// (`key`), `talk/asking.rs` (`card_key`), `talk/question.rs`,
-    /// `talk/drafts.rs` and `talk/marking.rs`.
-    const FIELD: [(&str, usize, bool, &str, Option<&str>); 20] = [
-        ("\r", 0, true, "↩ in the chat's field sends", None),
-        ("\r", SHIFT, true, "⇧↩ in the chat's field begins a line", None),
-        ("\r", COMMAND, true, "⌘↩ in the chat's field, the other of ↩ (or Allow on a card that asks)", None),
-        ("\r", COMMAND | OPTION, true, "⌥⌘↩ on a card that asks, Always Allow", None),
-        ("\u{1b}", 0, true, "Esc in the chat's field", None),
-        ("\t", 0, true, "⇥ in the chat's field takes the menu's choice", None),
-        ("\t", SHIFT, true, "⇧⇥ in the chat's field, the next access", None),
-        ("\u{f700}", 0, true, "↑ in the chat's field, a message sent before", None),
-        ("\u{f701}", 0, true, "↓ in the chat's field, a message sent after", None),
-        ("\u{f700}", OPTION, true, "⌥↑ in the chat's field, a waiting message up", None),
-        ("\u{f701}", OPTION, true, "⌥↓ in the chat's field, a waiting message down", None),
-        ("s", COMMAND, true, "⌘S in the chat's field puts the draft aside", None),
-        ("v", if cfg!(target_os = "linux") { COMMAND | OPTION } else { COMMAND | SHIFT }, true, "⇧⌘V in the chat's field (Ctrl+Alt+V on Linux) pastes words as they are", None),
-        ("t", OPTION, true, "⌥T in the chat's field, thinking on or off", None),
-        ("b", CONTROL, true, "⌃B in the chat's field, a command to the background", None),
-        ("t", CONTROL, true, "⌃T in the chat's field, the to-dos", None),
-        ("\u{7f}", COMMAND, true, "⌘⌫ in the drafts put aside (Ctrl+Backspace on Linux) lets one go", None),
-        ("\u{f728}", COMMAND, true, "⌘⌦ in the drafts put aside (Ctrl+Delete on Linux) lets one go", None),
-        ("z", COMMAND, true, "⌘Z on a picture marked up, Undo", Some("Undo")),
-        ("z", COMMAND | SHIFT, true, "⇧⌘Z on a picture marked up, Redo", Some("Redo")),
-    ];
 }
