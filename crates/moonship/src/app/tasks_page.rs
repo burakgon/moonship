@@ -444,17 +444,17 @@ enum Ink {
     Error,
 }
 
-fn px(n: f64, scale: f64) -> i32 {
+pub(super) fn px(n: f64, scale: f64) -> i32 {
     (n * scale).round() as i32
 }
 
-fn wide(style: Style, text: &str, scale: f64) -> i32 {
+pub(super) fn wide(style: Style, text: &str, scale: f64) -> i32 {
     (style.wide(text) * scale).ceil() as i32
 }
 
 /// Words broken into lines of `room`, at most `most` of them, the last cut
 /// with an ellipsis.
-fn lines_of(words: &str, style: Style, room: i32, most: usize, scale: f64) -> Vec<String> {
+pub(super) fn lines_of(words: &str, style: Style, room: i32, most: usize, scale: f64) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for paragraph in words.lines() {
         let mut line = String::new();
@@ -481,7 +481,7 @@ fn lines_of(words: &str, style: Style, room: i32, most: usize, scale: f64) -> Ve
     lines
 }
 
-fn fit(text: &str, style: Style, room: i32, scale: f64) -> String {
+pub(super) fn fit(text: &str, style: Style, room: i32, scale: f64) -> String {
     lines_of(&text.replace('\n', " "), style, room, 1, scale).pop().unwrap_or_default()
 }
 

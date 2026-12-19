@@ -1,0 +1,142 @@
+//! The Issues page in the window: the projects of the computer in front,
+//! and where what is done on it goes.
+use super::*;
+use super::menu::{Menu, Offer};
+use crate::app::issues_page::{IssuesPage, Outcome, Project, Which, Workspace};
+
+impl Viewer {
+    /// Opens the page on the project in front, or the first of the
+    /// computer's that has a folder; asked again, it goes.
+    pub(super) fn open_issues_page(&mut self, view: View, new: Option<(String, String)>) {
+        view.request_frame();
+        if let Some(page) = &mut self.issues_page {
+            match new {
+                Some((title, body)) => page.new_issue(&title, &body),
+                None => self.close_issues_page(view),
+            }
+            return;
+        }
+        let Some(bar) = &self.bar else { return };
+        let mut projects: Vec<Project> = Vec::new();
+        for ws in bar.projects.workspaces.iter().filter(|ws| ws.git) {
+            if !projects.iter().any(|p| p.root == ws.root) {
+                projects.push(Project { root: ws.root.clone(), name: ws.project.clone() });
+            }
+        }
+        let workspaces = bar.projects.workspaces.iter().map(|ws| Workspace { root: ws.root.clone(), name: ws.name.clone(), branch: ws.branch.clone(), terminal: ws.terminals.first().copied() }).collect();
+        let front = bar.creation_source().map(|ws| ws.root.clone());
+        let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+        let computer = if self.connection.name() == "local" { here.to_owned() } else { self.connection.name().to_owned() };
+        self.agent_picker = None;
+        self.agents_card = None;
+        self.tasks_page = None;
+        self.finding = None;
+        self.screen = None;
+        let mut page = IssuesPage::new(self.connection.clone(), computer, projects, workspaces, front.as_deref());
+        page.ask(&view.waker());
+        if let Some((title, body)) = new {
+            page.new_issue(&title, &body);
+        }
+        self.issues_page = Some(page);
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// "Make an Issue of This…" of a message or a note: the form of a new
+    /// issue with its words. For the parts that own those to call.
+    #[allow(dead_code)]
+    pub(super) fn make_issue_of(&mut self, view: View, title: String, body: String) {
+        self.issues_page = None;
+        self.open_issues_page(view, Some((title, body)));
+    }
+
+    pub(super) fn close_issues_page(&mut self, view: View) {
+        self.issues_page = None;
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    pub(super) fn issues_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(page) = &mut self.issues_page else { return false };
+        match event {
+            Event::Frame => return false,
+            Event::Wake => {
+                page.wake(view);
+                return false;
+            }
+            Event::Command(number) => match Command::numbered(*number) {
+                Some(Command::SelectAll) => {
+                    page.select_all();
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::CloseTerminal) => {
+                    self.close_issues_page(view);
+                    return true;
+                }
+                Some(Command::NewIssue) => {
+                    page.new_issue("", "");
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::ClearScrollback) => return true,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::Issues) | None => return false,
+                Some(_) => {
+                    self.close_issues_page(view);
+                    return false;
+                }
+            },
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { .. } => return true,
+            _ => return false,
+        }
+        match page.input(view, event, self.size, self.glyphs.scale) {
+            Outcome::Stay => {}
+            Outcome::Close => self.close_issues_page(view),
+            Outcome::Menu(which, under) => {
+                let mut menu = Menu::new();
+                let choices = page.choices(which);
+                if choices.is_empty() {
+                    menu.heading(if which == Which::Labels || which == Which::Label { "The repository has no labels" } else { "Nothing to choose" });
+                }
+                for (words, value, holds) in choices {
+                    menu.choose(words, holds, Offer::IssueChoice(which, value));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::Start { root, words, files } => {
+                self.close_issues_page(view);
+                self.new_workspace_with(view, &root, words, files);
+            }
+            Outcome::Open(url) => self.open(&url),
+            Outcome::Visit(terminal) => {
+                self.close_issues_page(view);
+                let route = self.connection.clone();
+                self.visit_terminal(view, &route, terminal);
+            }
+        }
+        true
+    }
+
+    pub(super) fn issue_choice(&mut self, view: View, which: Which, value: &str) {
+        if let Some(page) = &mut self.issues_page {
+            page.pick(&view.waker(), which, value);
+            view.request_frame();
+        }
+    }
+
+    pub(super) fn draw_issues_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if let Some(page) = &self.issues_page {
+            if let Some(at) = page.draw(self.size, self.glyphs.scale, &self.theme, over, &view.waker()) {
+                view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+            }
+            if page.turns() {
+                view.waker().wake_after(std::time::Duration::from_millis(400));
+            }
+        }
+    }
+
+    pub(super) fn describe_issues_page(&self) -> String {
+        self.issues_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+    }
+}

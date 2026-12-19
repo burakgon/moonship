@@ -122,10 +122,15 @@ pub enum Command {
     ScheduledTasks = 400,
     /// Its form, for a new task.
     NewScheduledTask = 401,
+    /// The Issues page: the GitHub issues of a project of the computer in
+    /// front.
+    Issues = 402,
+    /// Its form, for a new issue.
+    NewIssue = 403,
 }
 
 impl Command {
-    const ALL: [Command; 71] = [
+    const ALL: [Command; 73] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -197,6 +202,8 @@ impl Command {
         Command::NewTabCard,
         Command::ScheduledTasks,
         Command::NewScheduledTask,
+        Command::Issues,
+        Command::NewIssue,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -240,7 +247,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
-            ScheduledTasks | NewScheduledTask => Reach::Front,
+            ScheduledTasks | NewScheduledTask | Issues | NewIssue => Reach::Front,
         }
     }
 }
@@ -410,6 +417,8 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Scheduled Tasks", Command::ScheduledTasks as isize, "", 0),
             Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),
+            Do("Issues", Command::Issues as isize, "", 0),
+            Do("New Issue…", Command::NewIssue as isize, "", 0),
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),

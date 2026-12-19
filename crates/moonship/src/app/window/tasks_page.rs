@@ -32,6 +32,7 @@ impl Viewer {
         sections.extend(others);
         self.agent_picker = None;
         self.agents_card = None;
+        self.issues_page = None;
         self.finding = None;
         self.screen = None;
         let mut page = TasksPage::new(sections);
@@ -42,6 +43,16 @@ impl Viewer {
         self.tasks_page = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
+    }
+
+    /// "Repeat This…" of a message: the form of a new task with its
+    /// words, going on in its conversation (by its agent and the id the
+    /// agent keeps it by) where it has one. For the parts that own a
+    /// message's actions to call.
+    #[allow(dead_code)]
+    pub(super) fn repeat_as_task(&mut self, view: View, words: String, agent: String, session: String) {
+        self.tasks_page = None;
+        self.open_tasks_page(view, Some((words, agent, session)));
     }
 
     pub(super) fn close_tasks_page(&mut self, view: View) {
