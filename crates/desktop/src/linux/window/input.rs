@@ -76,6 +76,9 @@ library!(c"libgtk-4.so.1",
     gdk_toplevel_lower(surface:Ptr) -> i32;
     gdk_toplevel_show_window_menu(surface:Ptr,event:Ptr) -> i32;
     g_value_unset(v:*mut Value);
+    g_value_set_int(v:*mut Value,n:i32);
+    g_type_name(kind:usize) -> *const c_char;
+    gdk_display_get_default() -> Ptr;
     g_object_set_property(o:Ptr,prop:*const c_char,v:*const Value);
     g_object_get_property(o:Ptr,prop:*const c_char,v:*mut Value);
     gdk_event_get_surface(event:Ptr) -> Ptr;
@@ -182,6 +185,38 @@ pub(super) fn cursor(rect: [usize; 4]) {
 
 const G_TYPE_BOOLEAN: usize = 20;
 const G_TYPE_STRING: usize = 64;
+const G_TYPE_INT: usize = 24;
+/// GTK's font DPI that scales nothing: 96, in its units of 1/1024.
+const UNSCALED_DPI: i32 = 96 * 1024;
+
+/// GTK's own parts (the menus, the dialogs) draw their type at the size
+/// Moonship draws its own. On Wayland the surface already carries the
+/// display's scale; a font DPI is meant for X11, where it is the only scale
+/// there is (Plasma writes 96 x its scale into GTK's settings for its X11
+/// programs), and GTK applies it on top of the surface's: its type came out
+/// twice scaled, 1.45 x 1.45 at 1.45. Moonship's own type takes no font DPI,
+/// so GTK's takes none either, in this process only. Under X11 nothing
+/// changes: there the DPI stays, as it is the scale.
+pub(super) unsafe fn unscale_type() {
+    // SAFETY: GTK is initialized; an instance starts with the pointer to
+    // its class, and a class with its type.
+    unsafe {
+        let display = gdk_display_get_default();
+        let settings = gtk_settings_get_default();
+        if display.is_null() || settings.is_null() || !has_setting(settings, c"gtk-xft-dpi") {
+            return;
+        }
+        let kind = **display.cast::<*const usize>();
+        if text(g_type_name(kind)) != "GdkWaylandDisplay" {
+            return;
+        }
+        let mut v = Value { kind: 0, data: [0; 2] };
+        g_value_init(&mut v, G_TYPE_INT);
+        g_value_set_int(&mut v, UNSCALED_DPI);
+        g_object_set_property(settings, c"gtk-xft-dpi".as_ptr(), &v);
+        g_value_unset(&mut v);
+    }
+}
 const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
 /// GTK 4.20 and later read the desktop's light or dark preference here.
 const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";

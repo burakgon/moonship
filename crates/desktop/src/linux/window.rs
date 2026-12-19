@@ -359,6 +359,7 @@ impl App {
             if gtk_init_check() == 0 {
                 return Err("cannot open Wayland or X11 display".into());
             }
+            input::unscale_type();
             HIDDEN.set(policy == Policy::Prohibited);
             Ok(App(g_main_loop_new(ptr::null_mut(), 0)))
         }
