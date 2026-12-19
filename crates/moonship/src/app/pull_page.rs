@@ -414,6 +414,11 @@ impl PullPage {
         if number != self.number {
             self.number = number;
             self.page = None;
+            // A read still under way is of the pull request before: its
+            // answer is older than what is shown now, and one is asked anew.
+            self.asked += 1;
+            self.shown = self.asked;
+            self.reading = None;
         }
         (self.hover, self.held, self.armed, self.says) = (None, None, None, None);
         self.refresh(view);

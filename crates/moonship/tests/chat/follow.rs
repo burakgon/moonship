@@ -417,7 +417,7 @@ fn words_for_claude_code_stopped_in_its_shell_wait_for_it_and_never_reach_the_sh
     ms.ok(&["write", &id, "\x1a"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")));
     client.ask(r#"{"do":"send","text":"echo landed"}"#);
-    let why = format!(r#""why":"Claude Code in Terminal {id} is stopped or behind another program: bring it to the front and try again.""#);
+    let why = format!(r#""why":"Claude Code in Terminal {id} is stopped or behind another program. It is typed once Claude Code is in front again.""#);
     let waits = client.until(|l| l.contains(r#""text":"echo landed""#) && (l.contains(&why) || l.contains(r#""state":"failed""#))).pop().unwrap();
     assert!(waits.contains(&why) && waits.contains(r#""state":"sending""#), "{waits}");
     let screen = ms.ok(&["read", &id]);
@@ -437,6 +437,40 @@ fn words_for_claude_code_stopped_in_its_shell_wait_for_it_and_never_reach_the_sh
     assert_eq!(log(&ms).matches("pasted").count(), pastes + 1);
 }
 
+/// Words for Claude Code stopped in its shell never go to a second
+/// `claude` started there after it, which has not told Moonship of its
+/// conversation yet: the Terminal still tells of the first.
+#[test]
+fn words_for_claude_code_stopped_in_its_shell_never_go_to_a_second_claude_started_there() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["bash", "--noprofile", "--norc", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "claude\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "\x1a"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")));
+    // The second tells nothing of its conversation, and draws its prompt
+    // over the whole screen.
+    ms.ok(&["write", &id, "env -u OSC7577_TOKEN claude\r"]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while log(&ms).matches("interactive").count() < 2 {
+        assert!(Instant::now() < end, "{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    ms.ok(&["write", &id, "box\r"]);
+    ms.wait_for_screen(&id, |rows| !rows.iter().any(|r| r.contains("Stopped")) && rows.iter().any(|r| r.trim() == "boxed"));
+    let pastes = log(&ms).matches("pasted").count();
+    client.ask(r#"{"do":"send","text":"for the first"}"#);
+    let held = client.until(|l| l.contains(r#""text":"for the first""#) && (l.contains("is stopped or behind another program") || l.contains(r#""state":"sent""#) || l.contains(r#""state":"failed""#))).pop().unwrap();
+    assert!(held.contains("is stopped or behind another program") && held.contains(r#""state":"sending""#), "{held}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(log(&ms).matches("pasted").count(), pastes, "{}", log(&ms));
+}
+
 /// Process `pid` uses less than a tenth of a second of processor time in
 /// the next five seconds.
 fn rests(pid: &str, what: &str) {
@@ -444,6 +478,36 @@ fn rests(pid: &str, what: &str) {
     std::thread::sleep(Duration::from_secs(5));
     let spent = processor_time(pid) - before;
     assert!(spent < 0.1, "{what}: {spent} s of processor time in 5 s");
+}
+
+/// Words a part of Moonship gives for Claude Code while it asks something
+/// wait in its conversation, under that part's name, and nothing is typed
+/// meanwhile; answered, Claude Code gets them.
+#[test]
+fn words_given_for_claude_code_while_it_asks_wait_in_its_conversation_with_nothing_typed() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    let pastes = log(&ms).matches("pasted").count();
+    // A program in a Terminal does not choose whose its words are.
+    let inside = ms.command(&["chat", "give", &id, "--by", "Pull requests", "as someone else"]).env("MOONSHIP_TERMINAL", &id).output().unwrap();
+    assert!(!inside.status.success() && String::from_utf8_lossy(&inside.stderr).contains("--by is not its to choose"), "{inside:?}");
+    let given = ms.ok(&["chat", "give", &id, "--by", "Pull requests", "after your question"]);
+    let given = given.trim();
+    let item = given.strip_prefix("waiting ").and_then(|rest| rest.split(' ').next()).unwrap_or_else(|| panic!("{given}"));
+    assert!(given.ends_with(&format!("Claude Code in Terminal {id} asks something. It is typed once that is answered.")), "{given}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(log(&ms).matches("pasted").count(), pastes);
+    let read = ms.ok(&["chat", "read", &id, "--json"]);
+    let line = read.lines().find(|l| l.contains(&format!(r#""id":"{item}""#))).unwrap_or_else(|| panic!("{read}"));
+    assert!(line.contains(r#""state":"sending""#) && line.contains(r#""by":"Pull requests""#) && !read.contains("as someone else"), "{line}");
+    say(&ms, &id, "status idle", "told", 2);
+    let end = Instant::now() + Duration::from_secs(10);
+    while log(&ms).matches("pasted").count() == pastes {
+        assert!(Instant::now() < end, "the words never went: {}", log(&ms));
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// A message held while Claude Code asks something waits in its follower:
@@ -476,10 +540,11 @@ fn a_follower_whose_words_wait_for_an_answer_rests_a_minute_after_its_client_wen
 }
 
 /// A follower whose words wait for Claude Code, stopped in its shell, rests
-/// meanwhile: with its client there, and a minute after its client went,
-/// when it no longer waits for one. Brought back, Claude Code gets them.
+/// meanwhile with its client there. A minute after its client went they are
+/// not sent, kept with their words for the next chat of the conversation,
+/// and it ends: Claude Code, brought back, gets nothing by itself.
 #[test]
-fn a_follower_whose_words_wait_for_claude_code_rests_with_or_without_its_client() {
+fn a_follower_whose_words_wait_for_claude_code_rests_and_once_nobody_had_its_chat_open_for_a_minute_they_are_not_sent() {
     let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let id = ms.open(&["bash", "--noprofile", "--norc", "-i"]);
@@ -496,18 +561,20 @@ fn a_follower_whose_words_wait_for_claude_code_rests_with_or_without_its_client(
     client.until(|l| l.contains(r#""text":"when you are back""#) && l.contains("is stopped or behind another program"));
     let follower = followers(&ms.dir).pop().expect("a follower runs");
     rests(&follower, "with its client");
-    // Its client gone, it waits for no client after a minute, and still
-    // for Claude Code.
     drop(client);
-    std::thread::sleep(Duration::from_secs(61));
-    rests(&follower, "a minute after its client went");
+    let end = Instant::now() + Duration::from_secs(90);
+    while followers(&ms.dir).contains(&follower) {
+        assert!(Instant::now() < end, "its follower still runs a minute and a half after its client went");
+        std::thread::sleep(Duration::from_millis(500));
+    }
     assert_eq!(log(&ms).matches("pasted").count(), pastes);
     ms.ok(&["write", &id, "fg\r"]);
-    let end = Instant::now() + Duration::from_secs(10);
-    while log(&ms).matches("pasted").count() == pastes {
-        assert!(Instant::now() < end, "the words never went: {}", log(&ms));
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(log(&ms).matches("pasted").count(), pastes, "{}", log(&ms));
+    // The next chat of the conversation shows them as not sent.
+    let (_client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains("when you are back") && first.contains("It was not sent: nobody had this chat open for a minute while it waited."), "{first}");
 }
 
 #[test]
