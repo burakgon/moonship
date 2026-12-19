@@ -121,3 +121,16 @@ fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
     let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
     assert!(words.ends_with(" text Half a thought"), "{words}");
 }
+
+#[test]
+fn each_button_of_the_foot_opens_its_page_and_closes_it_again() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    for (button, page) in [("button issues", "\nissues page "), ("button tasks", "\ntasks page ")] {
+        app.click(button);
+        see(&mut app, page);
+        app.click(button);
+        until(|| !app.scene().contains(page));
+    }
+}
