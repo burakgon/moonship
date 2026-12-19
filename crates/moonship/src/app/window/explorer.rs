@@ -17,8 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How often the tree in sight is listed again by itself.
+/// How often the tree in sight is listed again by itself, at the most:
+/// a project whose listing costs more is listed less often, so that this
+/// takes no more than a fiftieth of what one core can do.
 const AGAIN: Duration = Duration::from_secs(4);
+const SHARE: u32 = 50;
+const LONGEST: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
 struct Source {
@@ -47,7 +51,9 @@ impl Source {
 
 struct Reading {
     source: Source,
-    reply: mpsc::Receiver<files::Result<Catalog>>,
+    /// The list, or none where it is as it was.
+    reply: mpsc::Receiver<files::Result<Option<Catalog>>>,
+    asked: Instant,
     status: mpsc::Receiver<status::Changes>,
     /// Listed again by itself: what shows stays unless it changed.
     quiet: bool,
@@ -94,8 +100,14 @@ pub(super) struct Explorer {
     /// What the folders listed when opened hold, by their path.
     folders: HashMap<String, Vec<(String, Kind)>>,
     listings: Vec<Listing>,
-    /// When the project was last listed.
+    /// When the project was last listed, what that cost, and the stamp of
+    /// the list.
     listed: Option<Instant>,
+    cost: Duration,
+    stamp: Option<files::Key>,
+    /// When it is woken to list again, and whether the window was in front.
+    waking: Option<Instant>,
+    front: bool,
     /// The paths chosen, the one the keys move from, and the one a range
     /// with Shift goes from.
     selected: BTreeSet<String>,
@@ -250,7 +262,14 @@ impl Explorer {
         self.anchor = Some(path.to_owned());
     }
 
+    /// Lists the project whole.
     fn load(&mut self, waker: Waker, quiet: bool) {
+        self.load_since(waker, quiet, None);
+    }
+
+    /// Lists the project; given the stamp of the list it has, a computer
+    /// says only whether that is still it.
+    fn load_since(&mut self, waker: Waker, quiet: bool, known: Option<files::Key>) {
         let Some(source) = &self.source else { return };
         let computer = source.computer.clone();
         let hidden = self.hidden;
@@ -263,7 +282,7 @@ impl Explorer {
         let (tx_badges, rx_badges) = mpsc::channel();
         let at = source.clone();
         self.listed = Some(Instant::now());
-        self.pending = Some(Reading { status: rx_badges, source: source.clone(), reply: rx, quiet });
+        self.pending = Some(Reading { status: rx_badges, source: source.clone(), reply: rx, quiet, asked: Instant::now() });
         if std::thread::Builder::new()
             .name("explorer".into())
             .spawn(move || {
@@ -273,16 +292,17 @@ impl Explorer {
                         .map_err(|_| Issue::Offline)
                         .and_then(|s| files::run(s, computer.remote(), call))
                         .and_then(|answer| match answer {
-                            Answer::List(catalog) => Ok(catalog),
+                            Answer::List(catalog) => Ok(Some(catalog)),
+                            Answer::Unchanged => Ok(None),
                             _ => Err(Issue::Changed),
                         })
                 };
                 // A computer of before 0.29 lists its files alone.
-                let result = match ask(list.clone().act([0; 32], Act::List { hidden })) {
+                let result = match ask(list.clone().act([0; 32], Act::List { hidden, known })) {
                     Err(Issue::Update) => ask(list),
                     other => other,
                 };
-                let root = result.as_ref().ok().filter(|c| c.git).map(|c| c.root.clone());
+                let root = result.as_ref().ok().and_then(Option::as_ref).filter(|c| c.git).map(|c| c.root.clone());
                 if tx.send(result).is_ok() {
                     waker.wake();
                     if let Some(root) = root
@@ -337,7 +357,7 @@ impl Explorer {
         // A file the agent wrote, or one it took away, shows: the list is
         // asked for again, at most every other second.
         if self.catalog.is_some() && self.listed.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
-            self.load(view.waker(), true);
+            self.fresh(view);
             return;
         }
         let Some(catalog) = self.catalog.as_ref().filter(|c| c.git) else { return };
@@ -355,21 +375,43 @@ impl Explorer {
         });
     }
 
-    /// Lists again what shows, as it may have changed, once in a while.
+    /// Lists again what shows, as it may have changed, once in a while:
+    /// as often as what the last listing cost allows, and over a link
+    /// nothing comes back while the project and its index are as they were.
     fn again(&mut self, view: View) {
-        if self.pending.is_none()
-            && self.catalog.is_some()
-            && !self.manage.busy()
-            && self.listed.is_none_or(|at| at.elapsed() >= AGAIN)
-        {
-            self.load(view.waker(), true);
-            let open: Vec<String> = self.folders.keys().filter(|p| p.is_empty() || self.expanded.contains(*p)).cloned().collect();
-            self.folders.retain(|p, _| open.contains(p));
-            for path in open {
-                self.list_folder(view.waker(), &path);
-            }
+        let wait = self.cost.saturating_mul(SHARE).clamp(AGAIN, LONGEST);
+        let due = self.listed.map(|at| at + wait);
+        if self.pending.is_none() && self.catalog.is_some() && !self.manage.busy() && due.is_none_or(|due| Instant::now() >= due) {
+            self.load_since(view.waker(), true, self.stamp);
+            return;
         }
-        view.waker().wake_after(AGAIN);
+        // Woken once for when it is due.
+        if let Some(due) = due.filter(|due| self.waking != Some(*due)) {
+            self.waking = Some(due);
+            view.waker().wake_after(due.saturating_duration_since(Instant::now()) + Duration::from_millis(20));
+        }
+    }
+
+    /// Lists the project whole, and the folders open that it does not go
+    /// into: the window came to the front, or the agent wrote.
+    fn fresh(&mut self, view: View) {
+        if self.pending.is_some() || self.catalog.is_none() || self.manage.busy() {
+            return;
+        }
+        self.load(view.waker(), true);
+        let open: Vec<String> = self.folders.keys().filter(|p| p.is_empty() || self.expanded.contains(*p)).cloned().collect();
+        self.folders.retain(|p, _| open.contains(p));
+        for path in open {
+            self.list_folder(view.waker(), &path);
+        }
+    }
+
+    /// The window came to the front: what shows is listed again.
+    fn in_front(&mut self, view: View, key: bool) {
+        if key && !std::mem::replace(&mut self.front, key) {
+            self.fresh(view);
+        }
+        self.front = key;
     }
 
     fn clear_details(&mut self) {
@@ -489,16 +531,22 @@ impl Explorer {
         }
         if let Some(job) = &self.pending {
             let result = match job.reply.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => Ok(None),
-                Err(mpsc::TryRecvError::Disconnected) => Err(Issue::Offline),
-                Ok(result) => result.map(Some),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(Issue::Offline)),
+                Ok(result) => Some(result),
             };
-            if !matches!(result, Ok(None)) {
+            if let Some(result) = result {
                 let current = job.source.current(computer, bar);
+                self.cost = job.asked.elapsed();
                 if let Some(job) = self.pending.take()
                     && current
                 {
-                    self.listed(view, job, result.map(Option::unwrap_or_default));
+                    match result {
+                        // As it was: nothing to do.
+                        Ok(None) => {}
+                        Ok(Some(catalog)) => self.listed(view, job, Ok(catalog)),
+                        Err(issue) => self.listed(view, job, Err(issue)),
+                    }
                 }
             }
         }
@@ -545,6 +593,9 @@ impl Explorer {
     /// The project's list came: a quiet one changes what shows only where
     /// it differs, and keeps the place, what is open and what is chosen.
     fn listed(&mut self, view: View, job: Reading, result: files::Result<Catalog>) {
+        if let Ok(catalog) = &result {
+            self.stamp = Some(catalog.stamp).filter(|s| *s != [0; 32]);
+        }
         match result {
             Ok(catalog) if job.quiet => {
                 let same = self.catalog.as_deref().is_some_and(|c| c.project == catalog.project && c.paths == catalog.paths && c.lazy == catalog.lazy && c.hidden == catalog.hidden);
@@ -971,6 +1022,7 @@ impl Viewer {
                 } else {
                     self.explorer.revealed = None;
                 }
+                self.explorer.in_front(view, self.key);
                 if self.key {
                     self.explorer.again(view);
                 }

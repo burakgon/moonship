@@ -128,8 +128,9 @@ const COPY_BYTES: u64 = 4 << 30;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
     /// The project whole: its files, empty folders and what Git ignores;
-    /// with `hidden`, also what starts with a dot.
-    List { hidden: bool },
+    /// with `hidden`, also what starts with a dot. With `known`, the stamp
+    /// of a list the window has: the same, nothing more is sent.
+    List { hidden: bool, known: Option<Key> },
     /// What is in a folder the list does not go into.
     Folder { path: String, hidden: bool },
     Open { path: String },
@@ -276,8 +277,8 @@ impl Act {
     pub(super) fn write(&self, w: &mut Writer) {
         w.u32(self.number());
         match self {
-            Act::List { hidden } => {
-                w.u32(u32::from(*hidden));
+            Act::List { hidden, known } => {
+                w.u32(u32::from(*hidden)).u32(u32::from(known.is_some())).bytes(known.as_ref().map_or(&[][..], |k| &k[..]));
             }
             Act::Folder { path, hidden } => {
                 w.str(path).u32(u32::from(*hidden));
@@ -314,7 +315,12 @@ impl Act {
             _ => None,
         };
         Some(match r.u32()? {
-            0 => Act::List { hidden: flag(r)? },
+            0 => {
+                let hidden = flag(r)?;
+                let some = flag(r)?;
+                let known = r.bytes()?;
+                Act::List { hidden, known: if some { Some(known.try_into().ok()?) } else { None } }
+            }
             1 => Act::Folder { path: path(r)?, hidden: flag(r)? },
             2 => Act::Open { path: path(r)? },
             3 => Act::Save { path: path(r)?, revision: r.bytes()?.try_into().ok()?, text: r.str().filter(|t| valid_text(t))? },
@@ -370,6 +376,7 @@ pub(super) fn encode(answer: &Answer, w: &mut Writer) {
             for lazy in &l.lazy {
                 w.str(&lazy.path).u32(u32::from(lazy.folder) | u32::from(lazy.ignored) << 1);
             }
+            w.bytes(&l.stamp);
         }
         Answer::Entries(list) => {
             w.tag(4).u32(list.len() as u32);
@@ -402,6 +409,9 @@ pub(super) fn encode(answer: &Answer, w: &mut Writer) {
             found.info.write(w.tag(12));
             found.write(w);
         }
+        Answer::Unchanged => {
+            w.tag(13);
+        }
         Answer::File(d) => {
             w.tag(2).str(&d.path).bytes(&d.revision).u32(d.editable as u32 | (d.crlf as u32) << 1).str(&d.text);
         }
@@ -411,7 +421,8 @@ pub(super) fn encode(answer: &Answer, w: &mut Writer) {
 /// An answer to `act`, if it is one: a 0.29 Core's.
 pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
     Some(match (tag, act) {
-        (3, Act::List { hidden }) => {
+        (13, Act::List { known: Some(_), .. }) => Answer::Unchanged,
+        (3, Act::List { hidden, .. }) => {
             let (root, project, git) = (r.str()?, r.bytes()?.try_into().ok()?, r.u32()? == 1);
             if root.len() > 4096 || !root.starts_with('/') || root.chars().any(char::is_control) {
                 return None;
@@ -441,7 +452,8 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
                 }
                 lazy.push(Lazy { path, folder: flags & 1 != 0, ignored: flags & 2 != 0 });
             }
-            Answer::List(Catalog { root, project, git, paths, lazy, hidden: *hidden, whole: true })
+            let stamp = r.bytes()?.try_into().ok()?;
+            Answer::List(Catalog { root, project, git, paths, lazy, hidden: *hidden, whole: true, stamp })
         }
         (4, Act::Folder { .. }) => {
             let count = r.u32()? as usize;
@@ -498,8 +510,37 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
 }
 
 /// The project whole, as the tree shows it.
-pub(super) fn whole(folder: &Path, hidden: bool) -> Result<Catalog> {
-    let (root, project, git) = project(folder)?;
+/// What a list of the project depends on, as cheaply as it is known: the
+/// project, its Git index and HEAD, its top folder, and whether what starts
+/// with a dot is listed. A file made where Git does not look is listed when
+/// the agent writes, when the window comes to the front, or by a press.
+fn listing_stamp(root: &Path, project: &Key, git: bool, hidden: bool) -> Key {
+    let mut bytes = project.to_vec();
+    bytes.push(u8::from(hidden));
+    let mut stat = |path: &Path| {
+        if let Ok(m) = fs::metadata(path) {
+            for v in [m.dev(), m.ino(), m.len(), m.mtime() as u64, m.mtime_nsec() as u64] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        } else {
+            bytes.push(0);
+        }
+    };
+    stat(root);
+    if git {
+        // A worktree's .git names where its own index is.
+        let dot = root.join(".git");
+        let git_dir = match fs::read_to_string(&dot) {
+            Ok(said) => said.strip_prefix("gitdir:").map(|d| root.join(d.trim())).unwrap_or(dot),
+            Err(_) => dot,
+        };
+        stat(&git_dir.join("index"));
+        stat(&git_dir.join("HEAD"));
+    }
+    sys::sha256(&bytes)
+}
+
+pub(super) fn whole(root: String, project: Key, git: bool, hidden: bool) -> Result<Catalog> {
     let keep = |p: &str| if hidden { wide(p) } else { name(p) };
     let mut paths = vec![];
     let mut lazy = vec![];
@@ -551,7 +592,7 @@ pub(super) fn whole(folder: &Path, hidden: bool) -> Result<Catalog> {
     }
     lazy.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     lazy.dedup_by(|a, b| a.path == b.path);
-    Ok(Catalog { root, project, git, paths, lazy, hidden, whole: true })
+    Ok(Catalog { root, project, git, paths, lazy, hidden, whole: true, stamp: [0; 32] })
 }
 
 fn missing(e: &io::Error) -> Issue {
@@ -636,8 +677,13 @@ fn nofollow() -> i32 {
 
 /// Does `act` in the project of `folder`, whose key it was given.
 pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
-    if let Act::List { hidden } = act {
-        return whole(folder, *hidden).map(Answer::List);
+    if let Act::List { hidden, known } = act {
+        let (root, project, git) = project(folder)?;
+        let stamp = listing_stamp(Path::new(&root), &project, git, *hidden);
+        if known.is_some_and(|k| k == stamp) {
+            return Ok(Answer::Unchanged);
+        }
+        return whole(root, project, git, *hidden).map(|catalog| Answer::List(Catalog { stamp, ..catalog }));
     }
     let (root, project, git) = project(folder)?;
     if project != key {

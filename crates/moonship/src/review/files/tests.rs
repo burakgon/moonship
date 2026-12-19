@@ -357,19 +357,26 @@ fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
     repo.save("run.log", "log");
     repo.save(".env", "KEY=1");
     fs::create_dir_all(repo.0.join("empty/inner")).unwrap();
-    let Ok(Answer::List(plain)) = act(&repo, Act::List { hidden: false }) else { panic!() };
+    let Ok(Answer::List(plain)) = act(&repo, Act::List { hidden: false, known: None }) else { panic!() };
     assert_eq!(plain.paths, [".gitignore", "src/main.rs"]);
     let lazy = |c: &Catalog| c.lazy.iter().map(|l| (l.path.clone(), l.folder, l.ignored)).collect::<Vec<_>>();
     assert_eq!(lazy(&plain), [("empty".into(), true, false), ("run.log".into(), false, true), ("target".into(), true, true)]);
-    let Ok(Answer::List(all)) = act(&repo, Act::List { hidden: true }) else { panic!() };
+    let Ok(Answer::List(all)) = act(&repo, Act::List { hidden: true, known: None }) else { panic!() };
     assert_eq!(all.paths, [".env", ".gitignore", "src/main.rs"]);
+    // Asked again with its stamp: nothing more, until the index changes.
+    assert_eq!(act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }), Ok(Answer::Unchanged));
+    assert_ne!(all.stamp, plain.stamp);
+    repo.git(&["add", "src/main.rs"]);
+    let Ok(Answer::List(added)) = act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }) else { panic!() };
+    assert_eq!(added.paths, plain.paths);
     let Ok(Answer::Entries(inside)) = act(&repo, Act::Folder { path: "target".into(), hidden: false }) else { panic!() };
     assert_eq!(inside, [("debug".into(), Kind::Folder)]);
     let Ok(Answer::Piece(piece)) = act(&repo, Act::Read { path: "target/debug/app".into(), from: 2, most: 3 }) else { panic!() };
     assert_eq!((piece.data.as_slice(), piece.info.size, piece.info.kind), (&b"nar"[..], 6, Kind::File));
     let call = Call::list(1, "/never-sent");
     let calls = [
-        Act::List { hidden: true },
+        Act::List { hidden: true, known: None },
+        Act::List { hidden: false, known: Some([4; 32]) },
         Act::Folder { path: "a b/ç".into(), hidden: false },
         Act::Save { path: "x".into(), revision: [7; 32], text: "y".into() },
         Act::Read { path: "x".into(), from: 9, most: 10 },
@@ -389,11 +396,15 @@ fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
         assert!(Request::decode(&Request::Document(Box::new(call.clone().act([1; 32], bad))).encode()[4..]).is_none());
     }
     // An answer of before to a call of now is no answer.
-    let list = call.clone().act([0; 32], Act::List { hidden: false });
+    let list = call.clone().act([0; 32], Act::List { hidden: false, known: None });
     let old = protocol::encode(Ok(Answer::List(plain.clone())), &Call::list(1, "/x"));
     assert!(protocol::decode(&old[4..], &list).is_none());
     let new = protocol::encode(Ok(Answer::List(plain.clone())), &list);
     assert_eq!(protocol::decode(&new[4..], &list), Some(Ok(Answer::List(plain))));
+    let asked = call.clone().act([0; 32], Act::List { hidden: false, known: Some([4; 32]) });
+    let same = protocol::encode(Ok(Answer::Unchanged), &asked);
+    assert_eq!(protocol::decode(&same[4..], &asked), Some(Ok(Answer::Unchanged)));
+    assert!(protocol::decode(&same[4..], &list).is_none());
     let gone = protocol::encode(Err(Issue::Gone), &list);
     assert_eq!(protocol::decode(&gone[4..], &list), Some(Err(Issue::Gone)));
     assert!(protocol::decode(&gone[4..], &Call::list(1, "/x")).is_none());

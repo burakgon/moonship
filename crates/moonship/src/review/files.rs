@@ -146,6 +146,9 @@ pub struct Catalog {
     pub hidden: bool,
     /// A 0.29 computer told the project whole, and takes its other calls.
     pub whole: bool,
+    /// How the project and its Git index were when it was listed: asked
+    /// with it, a computer says only whether they are the same.
+    pub stamp: Key,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
@@ -174,6 +177,8 @@ pub enum Answer {
     Lines(Lines),
     /// Where a word is in such a file.
     Found(Found),
+    /// The project listed again is as it was.
+    Unchanged,
 }
 
 fn name(path: &str) -> bool {
