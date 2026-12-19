@@ -683,8 +683,11 @@ impl Host {
                 self.talk.apply(event, self.driver.as_mut());
             }
         }
+        // The turns that began and ended in what it told go to the
+        // checkpoints' thread first, each with what was kept for it.
+        self.checkpoints();
         // One that the turn's end let go goes once its files are kept, as
-        // one sent while nothing ran (0.29).
+        // one sent while nothing ran (0.29): kept after what came before.
         if !self.driver.blocked() {
             self.ahead_of_next();
             self.talk.send_next(self.driver.as_mut());
