@@ -274,3 +274,29 @@ fn a_large_file_settled_by_one_side_comes_back_whole_with_undo() {
         assert!(proceed(resume_preview(root).unwrap()).is_err());
     });
 }
+
+#[test]
+fn a_switch_that_fails_after_keeping_takes_no_other_entry_of_the_stash() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "other"]);
+        repo.save("a", "changed\n");
+        // Something keeps its own changes in the stash meanwhile, as an
+        // agent may, and the switch fails after the branch moved.
+        let hook = repo.0.join(".git/hooks/post-checkout");
+        fs::write(&hook, "#!/bin/sh\necho theirs > theirs.txt\ngit stash push --include-untracked --quiet -m theirs\nexit 1\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(switch(branches(root).unwrap(), "other", false, true).is_err());
+        let list = repo.git(&["stash", "list"]);
+        assert!(list.contains("On topic: theirs") || list.contains(": theirs"), "{list}");
+        assert!(list.contains("Kept on topic when switching to other"), "{list}");
+        // Nothing of either entry was laid on the branch it moved to.
+        assert!(!repo.0.join("theirs.txt").exists());
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "base\n");
+    });
+}

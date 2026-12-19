@@ -84,7 +84,7 @@ pub(crate) fn kept(root: &str, branch: &str) -> Option<(String, String)> {
     })
 }
 
-fn entries(root: &str) -> Vec<(String, String)> {
+pub(super) fn entries(root: &str) -> Vec<(String, String)> {
     let listed = read(root, &["reflog", "show", "--format=%H%x00%gs", "refs/stash", "--"]).unwrap_or_default();
     listed.lines().filter_map(|line| line.split_once('\0')).map(|(id, said)| (id.to_owned(), said.to_owned())).collect()
 }

@@ -11,6 +11,7 @@ const DIFFERS: &str = "Some changed files differ on that branch. Keep them here 
 const KEEP_FAILED: &str = "Git did not keep the changes, so the branch stays as it was.";
 const FAILED: &str = "Git did not switch. Look at the folder in Terminal.";
 const HELD: &str = "That branch is checked out in another folder. Open the workspace of that folder instead.";
+const STASHED: &str = "Git did not switch all the way. The changed files stay in Git’s stash as “Kept on” the branch you left: bring them back with Restore there, or with git stash apply in Terminal.";
 /// How many of each kind are listed.
 const MOST: usize = 300;
 
@@ -121,21 +122,32 @@ pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Resu
         return Err(NO_SUCH);
     }
     let mut kept = String::new();
+    // The entry this switch made, by its commit: another may come on top of
+    // it meanwhile, from an agent or another window.
+    let mut entry = None;
     if keep && preview.changed > 0 {
         kept = format!("Kept on {}{}{label}", preview.current, super::discard::KEPT);
+        let before = super::discard::entries(&root).first().map(|(id, _)| id.clone());
         let mut git = command(&root);
         git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &kept]);
         update(&mut git, None, 60, KEEP_FAILED)?;
+        entry = super::discard::entries(&root).into_iter().find(|(id, said)| Some(id) != before.as_ref() && said.ends_with(&kept)).map(|(id, _)| id);
+        if entry.is_none() {
+            return Err(KEEP_FAILED);
+        }
     }
     let mut git = command(&root);
     git.args(&args);
     if update(&mut git, None, 120, FAILED).is_err() {
-        // Nothing was switched: what was kept comes back where it was.
-        if !kept.is_empty() {
-            let _ = update(command(&root).args(["-c", "core.hooksPath=/dev/null", "stash", "pop", "--index", "--quiet"]), None, 60, FAILED);
+        let Some(entry) = entry else { return Err(if preview.changed > 0 { DIFFERS } else { FAILED }) };
+        // Still on the branch it was kept on: that entry, and only it,
+        // comes back. On another, it stays where it is, and that is said.
+        let current = read(&root, &["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
+        let home = current.trim() == format!("refs/heads/{}", preview.current);
+        if home && super::discard::restore(&root, &entry).is_ok() {
             return Err(FAILED);
         }
-        return Err(if preview.changed > 0 { DIFFERS } else { FAILED });
+        return Err(STASHED);
     }
     Ok(if kept.is_empty() {
         format!("Switched to {label}.")
