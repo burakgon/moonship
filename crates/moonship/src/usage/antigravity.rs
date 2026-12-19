@@ -56,7 +56,7 @@ fn answered(out: &str, code: Option<i32>, errors: &str) -> Result<Usage, Problem
             windows.push(Window { kind: kind.unwrap_or(Kind::Other), scope: scope.to_owned(), used, resets: super::seconds(bucket.get("reset_time")), binds: false });
         }
     }
-    Ok(Usage { plan: String::new(), windows })
+    Ok(Usage { plan: String::new(), windows, ..Default::default() })
 }
 
 #[cfg(test)]
@@ -78,7 +78,7 @@ mod tests {
             Window { kind: Kind::Week, scope: "Gemini Models".into(), used: 2.0, resets: super::super::rfc3339("2026-12-20T03:37:45Z"), binds: false },
             Window { kind: Kind::FiveHours, scope: "Gemini Models".into(), used: 0.0, resets: None, binds: false },
             Window { kind: Kind::Week, scope: "Claude and GPT models".into(), used: 1.0, resets: super::super::rfc3339("2026-12-21T10:00:00Z"), binds: false },
-        ] });
+        ], ..Default::default() });
         // 100 − 100·0.98 in floating point is not 2: it is written as 2.
         assert!(usage.json().contains(r#""used":2,"#), "{}", usage.json());
     }

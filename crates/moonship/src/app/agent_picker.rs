@@ -3263,7 +3263,7 @@ mod tests {
     #[test]
     fn the_end_of_an_accounts_row_says_each_state_of_its_plan_and_nothing_only_where_none_is_coming() {
         use crate::usage::{Kind, Usage, Window};
-        let usage = |used: f32| Usage { plan: "Max".into(), windows: vec![Window { kind: Kind::Week, scope: String::new(), used, resets: None, binds: false }] };
+        let usage = |used: f32| Usage { plan: "Max".into(), windows: vec![Window { kind: Kind::Week, scope: String::new(), used, resets: None, binds: false }], ..Default::default() };
         // Asked for the first time: the ring's track alone.
         assert_eq!(left_by(None, true, Agent::Claude), Left::Asking);
         // Read: the share of the window shown, in its tone, while it is

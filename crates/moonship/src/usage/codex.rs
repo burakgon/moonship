@@ -176,7 +176,29 @@ fn usage(limits: &J) -> Usage {
     for (id, limit) in by_id.iter().filter(|(id, _)| id != "codex") {
         windows.extend(of(limit, limit.str("limitName").unwrap_or(id)));
     }
-    Usage { plan: super::plan(main.str("planType").unwrap_or_default()), windows }
+    // Credits, where it has them and they are counted; banked resets, as
+    // the same answer tells them (Codex 0.178 has `rateLimitResetCredits`).
+    let credits = limits.get("rateLimits").and_then(|limit| limit.get("credits")).or(main.get("credits")).filter(|credits| credits.flag("hasCredits") && !credits.flag("unlimited")).and_then(|credits| {
+        let balance = credits.get("balance")?;
+        balance.as_num().or_else(|| balance.as_str()?.trim().parse::<f64>().ok()).filter(|n| n.is_finite() && *n >= 0.0)
+    });
+    let banked = limits.get("rateLimitResetCredits").and_then(reset_credits);
+    Usage { plan: super::plan(main.str("planType").unwrap_or_default()), windows, extra: None, credits, banked }
+}
+
+/// Codex's banked resets: how many it says are there, and when those still
+/// to use end, as AI Usage reads them (a list that disagrees with the count
+/// gives no ends).
+fn reset_credits(block: &J) -> Option<super::Banked> {
+    let count = block.num("availableCount").filter(|n| n.is_finite() && *n >= 0.0 && *n < f64::from(i32::MAX))? as u32;
+    let now = super::now();
+    let listed: Vec<&J> = block.arr("credits").iter().filter(|credit| credit.str("status").is_none_or(|status| status == "available")).collect();
+    let mut ends: Vec<u64> = listed.iter().filter_map(|credit| super::seconds(credit.get("expiresAt").or_else(|| credit.get("expires_at")))).filter(|&at| at > now).collect();
+    if listed.len() as u32 != count {
+        ends.clear();
+    }
+    ends.sort_unstable();
+    Some(super::Banked { count, ends })
 }
 
 /// Of an `account/rateLimits/updated`, whether Codex's own plan is used
@@ -253,7 +275,7 @@ mod tests {
     #[test]
     fn a_window_is_known_by_how_long_it_is_and_the_plan_by_its_type() {
         let read = usage(&J::parse(PRO).unwrap());
-        assert_eq!(read, Usage { plan: "Pro".into(), windows: vec![Window { kind: Kind::Week, scope: String::new(), used: 100.0, resets: Some(1_797_887_892), binds: false }] });
+        assert_eq!(read, Usage { plan: "Pro".into(), windows: vec![Window { kind: Kind::Week, scope: String::new(), used: 100.0, resets: Some(1_797_887_892), binds: false }], credits: Some(0.0), banked: Some(super::super::Banked { count: 0, ends: vec![] }), ..Default::default() });
         // The five hours may come second, and a month or an odd length first.
         let text = r#"{"rateLimits":{"planType":"plus","primary":{"usedPercent":12.25,"windowDurationMins":10080,"resetsAt":null},"secondary":{"usedPercent":3,"windowDurationMins":300,"resetsAt":1797600000}},
             "rateLimitsByLimitId":null}"#;
@@ -264,7 +286,7 @@ mod tests {
         let read = usage(&J::parse(odd).unwrap());
         assert_eq!(read.windows.iter().map(|window| (window.kind, window.used)).collect::<Vec<_>>(), [(Kind::Month, 50.0), (Kind::Other, 0.0), (Kind::Month, 70.0)]);
         let unlimited = r#"{"rateLimits":{"planType":"self_serve_business_prolite","individualLimit":{"limit":"unlimited","used":"3","remainingPercent":100,"resetsAt":1797600000}}}"#;
-        assert_eq!(usage(&J::parse(unlimited).unwrap()), Usage { plan: "Self serve business prolite".into(), windows: Vec::new() });
+        assert_eq!(usage(&J::parse(unlimited).unwrap()), Usage { plan: "Self serve business prolite".into(), windows: Vec::new(), ..Default::default() });
         assert_eq!(usage(&J::parse(r#"{"rateLimits":{"planType":"unknown"}}"#).unwrap()), Usage::default());
     }
 
@@ -282,6 +304,23 @@ mod tests {
     fn nothing_or_junk_where_the_limits_should_be_is_a_plan_without_windows() {
         for text in [r#"{}"#, r#"{"rateLimits":null}"#, r#"{"rateLimits":7,"rateLimitsByLimitId":[]}"#, r#"{"rateLimits":{"primary":{"usedPercent":"full"},"secondary":{}}}"#, "null"] {
             assert_eq!(usage(&J::parse(text).unwrap()), Usage::default(), "{text}");
+        }
+    }
+
+    #[test]
+    fn credits_and_banked_resets_are_read_from_the_same_answer_and_a_list_that_disagrees_gives_no_ends() {
+        let text = r#"{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":10,"windowDurationMins":300},"credits":{"hasCredits":true,"unlimited":false,"balance":"820"}},
+            "rateLimitResetCredits":{"availableCount":2,"credits":[{"status":"available","expiresAt":"2099-01-02T00:00:00Z"},{"status":"available","expiresAt":"2099-01-01T00:00:00Z"},{"status":"used","expiresAt":"2099-01-03T00:00:00Z"}]}}"#;
+        let read = usage(&J::parse(text).unwrap());
+        assert_eq!(read.credits, Some(820.0));
+        assert_eq!(read.banked, Some(super::super::Banked { count: 2, ends: vec![4_070_908_800, 4_070_995_200] }));
+        let text = r#"{"rateLimits":{"planType":"pro","credits":{"hasCredits":true,"unlimited":true,"balance":"5"}},"rateLimitResetCredits":{"availableCount":3,"credits":[{"expiresAt":"2099-01-01T00:00:00Z"}]}}"#;
+        let read = usage(&J::parse(text).unwrap());
+        assert_eq!((read.credits, read.banked), (None, Some(super::super::Banked { count: 3, ends: vec![] })));
+        // Not there, or not as written: none.
+        for text in [r#"{"rateLimits":{"planType":"pro"}}"#, r#"{"rateLimits":{"planType":"pro","credits":{"hasCredits":true,"balance":"many"}},"rateLimitResetCredits":{"availableCount":-1}}"#] {
+            let read = usage(&J::parse(text).unwrap());
+            assert_eq!((read.credits, read.banked), (None, None), "{text}");
         }
     }
 }

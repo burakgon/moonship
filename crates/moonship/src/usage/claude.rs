@@ -82,11 +82,17 @@ fn answered(answer: &J, account: &Account) -> Result<Usage, Problem> {
     let usage = answer.get("response").cloned().unwrap_or_default();
     let plan = usage.str("subscription_type").or(account.plan.as_deref()).map(super::plan).unwrap_or_default();
     match usage.get("rate_limits").filter(|limits| matches!(limits, J::Obj(_))) {
-        Some(limits) => Ok(Usage { plan, windows: windows(limits) }),
+        Some(limits) => {
+            // What was bought beyond the plan, and banked resets, where it
+            // tells them (AI Usage reads the same from the same answer).
+            let extra = limits.get("extra_usage").or_else(|| usage.get("extra_usage")).and_then(super::Extra::of_claude);
+            let banked = limits.get("cedar_ember").or_else(|| usage.get("cedar_ember")).and_then(grants);
+            Ok(Usage { plan, windows: windows(limits), extra, credits: None, banked })
+        }
         None if usage.flag("rate_limits_available") => Err(Problem::Failed(format!("{TITLE} did not get its limits."))),
         None if plan.is_empty() && account.out() => Err(Problem::SignedOut),
         // A key or a cloud: no plan, so no windows.
-        None => Ok(Usage { plan, windows: Vec::new() }),
+        None => Ok(Usage { plan, ..Usage::default() }),
     }
 }
 
@@ -113,6 +119,33 @@ fn windows(limits: &J) -> Vec<Window> {
         windows.extend(window(Some(scoped), Kind::Week, scoped.str("display_name").unwrap_or_default()));
     }
     windows
+}
+
+/// Claude Code's banked resets (`cedar_ember`), as AI Usage reads them:
+/// none where the block is not there, malformed, or withheld from this
+/// client, so that what is not known is never told as none.
+fn grants(block: &J) -> Option<super::Banked> {
+    let reason = block.str("ineligible_reason");
+    if !block.flag("eligible") && matches!(reason, Some("surface" | "cli_version")) {
+        return None;
+    }
+    let Some(J::Arr(rows)) = block.get("grants") else {
+        return (reason == Some("no_grant")).then(super::Banked::default);
+    };
+    let now = super::now();
+    let mut banked = super::Banked::default();
+    for row in rows {
+        row.str("id")?;
+        let left = row.num("resets_left").filter(|n| n.is_finite() && *n < f64::from(i32::MAX))?.max(0.0) as u32;
+        let ends = super::seconds(row.get("ends_at"));
+        if left == 0 || ends.is_some_and(|at| at <= now) {
+            continue;
+        }
+        banked.count += left;
+        banked.ends.extend(ends.into_iter().flat_map(|at| std::iter::repeat_n(at, left as usize)));
+    }
+    banked.ends.sort_unstable();
+    Some(banked)
 }
 
 /// The kind a limit's words name, the first that names one: "weekly",
@@ -223,7 +256,7 @@ mod tests {
         assert!(matches!(answer(lost, &signed_in()), Err(Problem::Failed(_))));
         // The plan and no windows at all.
         let bare = r#"{"subtype":"success","request_id":"usage","response":{"subscription_type":"team","rate_limits":{"five_hour":null,"seven_day":null,"limits":[]}}}"#;
-        assert_eq!(answer(bare, &signed_in()), Ok(Usage { plan: "Team".into(), windows: Vec::new() }));
+        assert_eq!(answer(bare, &signed_in()), Ok(Usage { plan: "Team".into(), windows: Vec::new(), ..Default::default() }));
         // A version that knows no such request, or refuses it here.
         let refused = r#"{"subtype":"error","request_id":"usage","error":"get_usage is not supported in this context"}"#;
         assert_eq!(answer(refused, &signed_in()), Err(Problem::Unsupported));
@@ -234,7 +267,7 @@ mod tests {
         // Nulls and wrong kinds everywhere.
         for odd in [r#"{"subtype":"success"}"#, r#"{"subtype":"success","response":null}"#, r#"{"subtype":"success","response":{"rate_limits":[1,2]}}"#, r#"{}"#] {
             assert_eq!(answer(odd, &out), Err(Problem::SignedOut), "{odd}");
-            assert_eq!(answer(odd, &signed_in()), Ok(Usage { plan: "Max".into(), windows: Vec::new() }), "{odd}");
+            assert_eq!(answer(odd, &signed_in()), Ok(Usage { plan: "Max".into(), windows: Vec::new(), ..Default::default() }), "{odd}");
         }
     }
 

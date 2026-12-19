@@ -179,6 +179,14 @@ impl Fleet {
         self.others.values().map(|parked| parked.connection.clone()).collect()
     }
 
+    /// Every other computer the list has, in its order, with the way to
+    /// it, its list as last told, and whether it answers now (0.31).
+    pub(super) fn every_bar(&self) -> impl Iterator<Item = (&str, &Connection, &Bar, bool)> {
+        std::iter::once("local")
+            .chain(self.hosts.iter().map(|host| host.name.as_str()))
+            .filter_map(|name| self.others.get(name).filter(|parked| parked.told).map(|parked| (name, &parked.connection, &parked.bar, parked.ready())))
+    }
+
     /// The other computers that answer, in the order of the list.
     pub(super) fn ready_bars(&self) -> impl Iterator<Item = (&str, &Bar)> {
         std::iter::once("local")
@@ -952,9 +960,8 @@ impl Viewer {
             Action::Usage(at) => self.open_usage(view, at),
             Action::ProjectSettings(workspace) => self.open_project_of(view, &workspace),
             Action::Task(index) => self.open_task_row(view, index),
+            Action::CanWork => self.handle(view, Event::Command(Command::ContinueConversation as isize)),
             Action::AddProject => self.handle(view, Event::Command(Command::AddProject as isize)),
-            // The bar's usage opens the Agents page at the plan pressed.
-            Action::Account(id) => self.open_agents(view, id.map_or(crate::app::agents::Show::First, crate::app::agents::Show::Account)),
             Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
             Action::Awake => self.awake_menu(view),
             Action::Notice => self.open_notice(view),

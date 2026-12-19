@@ -79,8 +79,6 @@ pub enum Icon {
     Dot,
     /// An agent that opens as a chat: a bubble of words.
     Chat,
-    /// The computer kept awake: a cup, its steam above it.
-    Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
     /// A value locked, kept apart from the file that names it; and one in
@@ -507,12 +505,6 @@ fn shape(icon: Icon) -> Vec<Part> {
             edge.push((5.0, 2.8));
             vec![stroke(edge)]
         }
-        Icon::Cup => vec![
-            round([(2.6, 6.4), (2.6, 13.0), (10.6, 13.0), (10.6, 6.4), (2.6, 6.4)], 1.4),
-            stroke(arc((10.6, 9.4), 1.9, -0.25, 0.25)),
-            stroke(curve((5.2, 4.6), (4.4, 3.8), (6.0, 2.9), (5.2, 1.9))),
-            stroke(curve((8.0, 4.6), (7.2, 3.8), (8.8, 2.9), (8.0, 1.9))),
-        ],
         Icon::Trash => vec![
             line([(2.8, 4.4), (13.2, 4.4)]),
             round([(6.2, 4.4), (6.2, 2.6), (9.8, 2.6), (9.8, 4.4)], 0.8),
@@ -659,7 +651,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 81] = [
+    const ALL: [Icon; 80] = [
         Icon::Lock,
         Icon::LockOpen,
         Icon::Plus,
@@ -711,7 +703,6 @@ mod tests {
         Icon::Warn,
         Icon::Dot,
         Icon::Chat,
-        Icon::Cup,
         Icon::Eye,
         Icon::Play,
         Icon::Flask,

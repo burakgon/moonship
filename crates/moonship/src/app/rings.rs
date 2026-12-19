@@ -5,19 +5,23 @@
 //! page's, written to the settings file as every setting is.
 use crate::notifications::{Kind, NAMES, Ways, clock};
 
-/// The kinds, as the rows name them: an agent's first.
-pub const RINGS: [(Kind, &str); 6] = [
+/// The kinds, as the rows name them, in their three groups (0.31): an
+/// agent's, a plan's, then pull requests' and tasks'.
+pub const RINGS: [(Kind, &str); 8] = [
     (Kind::Done, "An agent finished"),
     (Kind::Asks, "An agent asks you"),
     (Kind::Failed, "An agent stopped with an error"),
-    (Kind::Limit, "An agent reached its plan's limit"),
+    (Kind::Limit, "A limit ran out"),
+    (Kind::Renewed, "A limit renewed"),
+    (Kind::Resets, "A banked reset is about to end"),
     (Kind::Checks, "Checks of a pull request"),
     (Kind::Tasks, "A scheduled task ran"),
 ];
 
-/// The ways each rings, as their columns are headed. Linux has no Dock:
-/// the number stands in the window's title there.
-pub const WAYS: [(Ways, &str); 3] = [(Ways::SOUND, "Sound"), (Ways::SYSTEM, "Banner"), (Ways::DOCK, if cfg!(target_os = "linux") { "Count" } else { "Dock" })];
+/// The ways each rings, as their columns are headed, in the owner's order
+/// (0.31): whether it enters the list at all first. Linux has no Dock: the
+/// number stands in the window's title there.
+pub const WAYS: [(Ways, &str); 4] = [(Ways::APP, "In App"), (Ways::SYSTEM, "Banner"), (Ways::SOUND, "Sound"), (Ways::DOCK, if cfg!(target_os = "linux") { "Count" } else { "Dock" })];
 
 /// The days after which a finished row left alone is marked Done: never,
 /// or so many.
@@ -49,9 +53,12 @@ mod tests {
             assert_eq!(name.strip_prefix("ring-"), Some(kind.word()));
             let mut rings = crate::notifications::Rings::default();
             for (way, _) in WAYS {
-                assert!(rings.set(name, &Ways::default().with(way, true).words()).is_ok());
+                assert!(rings.set(name, &Ways::APP.with(way, true).words()).is_ok());
                 assert!(rings.ways(kind).has(way));
             }
+            // Not In App: kept so, its other ticks too, and it rings in no way.
+            assert!(rings.set(name, &Ways::SOUND.words()).is_ok());
+            assert!(!rings.ways(kind).has(Ways::APP) && rings.ways(kind).has(Ways::SOUND) && rings.ways(kind).rung() == Ways::default());
         }
         let mut rings = crate::notifications::Rings::default();
         assert!(rings.set("quiet-hours", "22:00-08:00").is_ok());

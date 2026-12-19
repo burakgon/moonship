@@ -56,6 +56,9 @@ struct Inner {
     /// Who is signed in where each profile's reading was made, as its agent's
     /// own program told it with that reading: kept in memory, beside it.
     accounts: Mutex<HashMap<String, String>>,
+    /// The profiles whose last ask could not be read where a reading stood
+    /// before, which stays, dimmed, with when that ask was: by id (0.31).
+    failed: Mutex<HashMap<String, u64>>,
     /// The same of each profile's version.
     versions: Mutex<HashMap<String, Versioned>>,
     reader: Mutex<Option<UnixStream>>,
@@ -316,8 +319,17 @@ impl Connection {
                     let who = parsed.as_ref().and_then(|answer| answer.str("account")).unwrap_or_default().to_owned();
                     let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let reading = readings.entry(asked_of.clone()).or_default();
+                    // A reading that failed where one stood leaves it,
+                    // said to be the last (0.31).
+                    let now = crate::core::seconds();
+                    let failed = matches!(told, Some(Told::Problem(crate::usage::Problem::Failed(_)))) && matches!(reading.0, Some(Told::Left(..)));
+                    match failed {
+                        true => drop(route.0.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(asked_of.clone(), now)),
+                        false if told.is_some() => drop(route.0.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&asked_of)),
+                        false => {}
+                    }
                     // What could not be read leaves what was.
-                    if told.is_some() {
+                    if told.is_some() && !failed {
                         reading.0 = told;
                         let mut accounts = route.0.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         match who.is_empty() {
@@ -362,6 +374,11 @@ impl Connection {
             Reply::Text { text } => Some(text),
             _ => None,
         }
+    }
+    /// When the last ask of the profile's plan failed while an older
+    /// reading stands, in seconds since 1970.
+    pub fn failed_at(&self, profile: &str) -> Option<u64> {
+        self.0.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).copied()
     }
     /// What the profile's plan has left, as read last.
     pub fn reading(&self, profile: &str) -> Option<Told> {

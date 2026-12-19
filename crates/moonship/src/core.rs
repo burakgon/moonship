@@ -1017,6 +1017,9 @@ impl Core {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         crate::chat::sweep_daily(self.restore_path.clone());
         crate::tasks::clock::start(self.exe.clone());
+        // A limit renewed and a banked reset about to end, told by the Core
+        // with the window closed too (0.31).
+        crate::usage::alerts::start();
         crate::projects::watch::start();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {

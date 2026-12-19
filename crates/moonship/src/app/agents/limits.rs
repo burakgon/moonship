@@ -113,6 +113,37 @@ pub fn pace(window: &Window, now: u64) -> Option<f32> {
     Some((resets.saturating_sub(now) as f64 / length as f64).clamp(0., 1.) as f32)
 }
 
+/// `text` as it fits in `room` points: whole, or shortened in its middle
+/// so that both its ends are read, "Claude and … week" (0.31).
+pub fn middle(text: &str, style: Style, room: f64) -> String {
+    if style.wide(text) <= room {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    // As much of both ends as fits, the end a little less than the start.
+    for keep in (2..chars.len()).rev() {
+        let tail = keep * 2 / 5;
+        let head = keep - tail;
+        let head: String = chars[..head].iter().collect::<String>().trim_end().to_owned();
+        let tail: String = chars[chars.len() - tail..].iter().collect::<String>().trim_start().to_owned();
+        let said = format!("{head} … {tail}");
+        if style.wide(&said) <= room {
+            return said;
+        }
+    }
+    chars.first().map(|first| format!("{first}…")).unwrap_or_default()
+}
+
+/// The columns of a card whose rows name `names`: the name's column as
+/// wide as the longest needs, the same for every row so that the bars
+/// stand in one line, up to what leaves the bar its least in `width`
+/// points (0.31).
+pub fn fitted(columns: Columns, names: &[String], width: f64) -> Columns {
+    let widest = names.iter().map(|name| Style::Entry.wide(name).ceil()).fold(columns.name, f64::max);
+    let most = (width - columns.left - columns.resets - 3. * columns.gap - LEAST_BAR).max(columns.name);
+    Columns { name: widest.min(most), ..columns }
+}
+
 /// Where a row's parts lie in `r`, in pixels: the name, what is left, the
 /// bar (none where too narrow) and when it starts anew.
 pub fn lay_out(r: Rect, columns: Columns, scale: f64) -> [Option<Rect>; 4] {
@@ -144,13 +175,28 @@ pub fn lay_out(r: Rect, columns: Columns, scale: f64) -> [Option<Rect>; 4] {
 }
 
 /// Draws a window as a row in `r`.
-pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (now, offset): (u64, i64), theme: &Theme) {
+pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, clock: (u64, i64), theme: &Theme) {
+    draw_as(p, r, window, columns, clock, false, theme);
+}
+
+/// What is left of it, or with `used` what is used, in words, and its
+/// tone: `30% used`; used up is said so either way (0.31).
+pub fn said(window: &Window, used: bool) -> (String, Tone) {
+    let (words, tone) = left(window);
+    if !used || window.used >= 100.0 {
+        return (words, tone);
+    }
+    (format!("{}% used", 100 - new_tab::left_of(window).0.round() as i32), tone)
+}
+
+/// Draws a window as a row in `r`, saying what is used where `used`.
+pub fn draw_as(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (now, offset): (u64, i64), used: bool, theme: &Theme) {
     let c = &theme.chrome;
     let [name_at, left_at, bar_at, resets_at] = lay_out(r, columns, p.scale);
-    let (words, tone) = left(window);
+    let (words, tone) = said(window, used);
     let ink = if tone == Tone::Plain { c.label } else { new_tab::ink(tone, theme) };
     if let Some(at) = name_at {
-        p.text(at, &name(window), Style::Entry, Align::Start, c.secondary);
+        p.text(at, &middle(&name(window), Style::Entry, f64::from(at.width) / p.scale), Style::Entry, Align::Start, c.secondary);
     }
     if let Some(at) = left_at {
         p.text(at, &words, Style::Tab, Align::Start, ink);
@@ -177,8 +223,13 @@ pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (
 
 /// A window as the seam says it: its tone, the pace where it has one, its
 /// name, what is left and when it starts anew.
-pub fn describe(window: &Window, (now, offset): (u64, i64)) -> String {
-    let (words, tone) = left(window);
+pub fn describe(window: &Window, clock: (u64, i64)) -> String {
+    describe_as(window, clock, false)
+}
+
+/// The same, saying what is used where `used`.
+pub fn describe_as(window: &Window, (now, offset): (u64, i64), used: bool) -> String {
+    let (words, tone) = said(window, used);
     let tone = match tone {
         _ if window.used >= 100.0 => "out",
         Tone::Plain => "plain",
@@ -263,5 +314,20 @@ mod tests {
             assert!(lay_out(r(260.), PAGE, scale)[2].is_none());
             assert!(lay_out(r(388.), PAGE, scale)[2].is_some());
         }
+    }
+
+    #[test]
+    fn a_name_too_long_for_its_column_is_shortened_in_its_middle_and_one_that_fits_is_whole() {
+        let name = "Claude and GPT models week";
+        assert_eq!(middle(name, Style::Entry, 500.), name);
+        let short = middle(name, Style::Entry, Style::Entry.wide(name) * 0.7);
+        assert!(short.starts_with("Claude") && short.ends_with("week") && short.contains(" … "), "{short}");
+        // The column is as wide as the longest name, never past the bar's least.
+        let names = ["Week".to_owned(), "Gemini 5 hours".to_owned()];
+        let wide = fitted(POPOVER, &names, 448.);
+        assert!(wide.name >= Style::Entry.wide("Gemini 5 hours").ceil() && wide.name > POPOVER.name);
+        assert_eq!(fitted(POPOVER, &["Week".to_owned()], 448.).name, POPOVER.name);
+        let long = fitted(POPOVER, &[name.repeat(4)], 448.);
+        assert_eq!(long.name, 448. - POPOVER.left - POPOVER.resets - 3. * POPOVER.gap - LEAST_BAR);
     }
 }

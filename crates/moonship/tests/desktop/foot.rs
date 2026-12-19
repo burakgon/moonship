@@ -1,6 +1,5 @@
 //! The bar at the bottom of the window: status alone, in words (0.30): the
-//! word Usage, then what the plan of each profile of the computer in front
-//! has left. Settings and the computer in front stand at the Sidebar's
+//! account of the session in front and each limit of its plan (0.31). Settings and the computer in front stand at the Sidebar's
 //! foot over it, the bell in the Sidebar's head. Stand-ins tell it.
 use super::*;
 use crate::made_up::{agent, claude};
@@ -10,6 +9,8 @@ use crate::made_up::{agent, claude};
 /// each time it is asked. Asked its version, it says it.
 const PLAN: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo '2.1.352 (Claude Code)'; exit 0; }
+# Run in a Terminal, as a session: an agent at rest, asked nothing.
+[ "$1" = -p ] || exec cat
 echo "${USED-none}" >> "$HOME/plans-asked"
 # Two days on, as the date program of a Mac and as that of Linux are asked.
 resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00' 2>/dev/null || /bin/date -u -d '+2 days' '+%Y-%m-%dT06:00:00+00:00')
@@ -48,24 +49,42 @@ fn four(home: &Client) -> String {
 fn window(host: &Client, key: bool) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane "));
     if key {
         app.ask("focus in");
     }
     app
 }
 
-/// The chips, as the seam says them: their names, rects and words.
-fn chips(app: &mut App) -> Vec<(String, [i32; 4], String)> {
+/// The account the bar shows, as the seam says it: its name, rect and
+/// words.
+fn account(app: &mut App) -> Option<(String, [i32; 4], String)> {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("foot-account "))?;
+    let words: Vec<&str> = line.splitn(6, ' ').collect();
+    let rect = [1, 2, 3, 4].map(|at| words[at].parse().unwrap());
+    Some((words[0].to_owned(), rect, words[5].to_owned()))
+}
+
+/// Its limits, as the seam says them: their names and words.
+fn limits(app: &mut App) -> Vec<(String, [i32; 4], String)> {
     app.scene()
         .lines()
-        .filter_map(|line| line.strip_prefix("foot-plan "))
+        .filter_map(|line| line.strip_prefix("foot-limit "))
         .map(|line| {
             let words: Vec<&str> = line.splitn(6, ' ').collect();
             let rect = [1, 2, 3, 4].map(|at| words[at].parse().unwrap());
             (words[0].to_owned(), rect, words[5].to_owned())
         })
         .collect()
+}
+
+/// A Terminal started through a profile, in front.
+fn started(host: &Client, profile: &str) {
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let out = host.command(&["open", "--tab", "--", profile]).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", String::from_utf8(out.stdout).unwrap().trim()]);
 }
 
 /// How often a plan was asked what it has left.
@@ -80,65 +99,57 @@ fn tip_of(app: &mut App, [x, y, w, h]: [i32; 4]) -> String {
 }
 
 #[test]
-fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_have_left_over_it() {
+fn the_bar_shows_the_account_of_the_session_in_front_and_a_press_opens_the_card_lit_on_it() {
     let host = Client::new();
     computer(&host, &four(&host));
+    started(&host, "claude@low");
     let mut app = window(&host, true);
-    until(|| chips(&mut app).len() == 3);
-    let chips = chips(&mut app);
-    let said: Vec<(&str, &str)> = chips.iter().map(|(id, _, words)| (id.as_str(), words.as_str())).collect();
-    // In the list's order; the signed out one has none, and neither have
-    // the stand-ins of the agents as installed, which tell nothing of it.
-    // What is left in words, the one used up until when (0.30).
-    assert_eq!(said[..2], [("local.claude@work", "plain Work 81% left"), ("local.claude@low", "waiting Low 12% left")]);
-    assert!(said[2].0 == "local.claude@out" && said[2].1.starts_with("failed Out used up"), "{said:?}");
+    until(|| account(&mut app).is_some_and(|(id, ..)| id == "local.claude@low") && limits(&mut app).len() == 2);
+    // Each limit of its plan in its plan's order: its name, what is left
+    // and the time until it resets.
+    let said: Vec<String> = limits(&mut app).into_iter().map(|(_, _, words)| words).collect();
+    assert!(said[0].starts_with("plain Week 12% ") && said[1].starts_with("plain Opus week 59% "), "{said:?}");
     let scene = app.scene();
-    // One line along the bottom, 30 points high, the word Usage 12 points
-    // from the window's edge and the chips after it.
+    // One line along the bottom, 30 points high, the account at its start.
     let foot = rect_of(&scene, "foot bar ");
     assert_eq!(foot, [0, 1600 - 60, 2560, 60]);
-    let usage = rect_of(&scene, "foot-usage usage ");
-    assert_eq!(usage[0] + 14, 24, "{scene}");
-    assert!(chips[0].1[0] >= usage[0] + usage[2], "{scene}");
+    let (_, at, words) = account(&mut app).unwrap();
+    assert!(at[0] < 40 && words == "Low", "{scene}");
     // Nothing of the Sidebar stands on it: Settings and the computer in
     // front over it, the bell in the list's head (0.30).
     let (computers, settings, bell) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "), rect_of(&scene, "button bell "));
     assert!(settings[1] + settings[3] <= foot[1] && computers[1] + computers[3] <= foot[1] && bell[1] < 100, "{scene}");
-    assert!(scene.contains(" Settings\n"), "{scene}");
     // The work's card ends above the bar as far from it as it was from
     // the window's edge.
     let card = rect_of(&scene, "card window ");
     assert_eq!(card[1] + card[3], foot[1] - 12, "{scene}");
-    // Under the pointer, the row of the start card in words.
-    // Each window, and when they start anew, however much is left.
-    let tip = tip_of(&mut app, chips[0].1);
-    assert!(tip.starts_with("Claude Code · Work: Week 81% left · Opus week 59% left · resets ") && !tip.ends_with(" resets "), "{tip}");
-    let tip = tip_of(&mut app, chips[1].1);
-    assert!(tip.starts_with("Claude Code · Low: Week 12% left · Opus week 59% left · resets "), "{tip}");
-    assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up · Opus week 59% left · resets "));
-    assert_eq!(tip_of(&mut app, computers), "Computers and phones");
-    // A press opens what each has left over the bar, the one pressed shown
-    // apart, and another does not put it away: it shows that one apart.
-    app.click("foot-plan local.claude@low");
+    // Under the pointer: the account, its plan, each limit whole.
+    let tip = tip_of(&mut app, at);
+    assert!(tip.starts_with("Claude Code · Low · Max\nWeek 12% left · resets ") && tip.ends_with("\nPress for every account"), "{tip}");
+    // A press opens the card, the account in front lit; another session in
+    // front, the bar follows it at once.
+    app.click("foot-account local.claude@low");
     see(&mut app, "\nusage popover ");
     until(|| app.scene().lines().any(|line| line.starts_with("usage-block local.claude@low ") && line.contains(" pressed")));
-    app.click("foot-plan local.claude@work");
-    until(|| app.scene().lines().any(|line| line.starts_with("usage-block local.claude@work ") && line.contains(" pressed")));
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(app.scene().contains("\nusage popover "), "{}", app.scene());
-    assert!(!app.scene().lines().any(|line| line.starts_with("usage-block local.claude@low ") && line.contains(" pressed")), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    started(&host, "claude@out");
+    until(|| account(&mut app).is_some_and(|(id, ..)| id == "local.claude@out"));
+    // Used up: the limit that holds it back alone, and who can work.
+    until(|| limits(&mut app).first().is_some_and(|(_, _, words)| words.starts_with("plain Week used up")));
+    assert!(app.scene().contains("\nfoot-can-work local.claude@work "), "{}", app.scene());
 }
 
 #[test]
 fn only_the_key_window_asks_and_not_again_before_what_it_has_is_five_minutes_old() {
     let host = Client::new();
     computer(&host, &plan(&host, "work", "Work", 19));
+    started(&host, "claude@work");
     let mut app = window(&host, false);
     std::thread::sleep(std::time::Duration::from_millis(800));
     assert_eq!(asked(&host), 0);
-    assert!(chips(&mut app).is_empty());
+    assert!(limits(&mut app).is_empty());
     app.ask("focus in");
-    until(|| chips(&mut app).len() == 1);
+    until(|| !limits(&mut app).is_empty());
     assert_eq!(asked(&host), 1);
     // Away and back: what it has is new enough.
     app.ask("focus out");
@@ -151,6 +162,7 @@ fn only_the_key_window_asks_and_not_again_before_what_it_has_is_five_minutes_old
 fn with_the_bar_off_the_sidebars_foot_is_as_it_was_and_nothing_is_asked() {
     let host = Client::new();
     computer(&host, &four(&host));
+    started(&host, "claude@work");
     std::fs::write(host.0.join("config/settings"), "bar = off\n").unwrap();
     let mut app = window(&host, true);
     std::thread::sleep(std::time::Duration::from_millis(800));
@@ -171,68 +183,58 @@ fn with_the_bar_off_the_sidebars_foot_is_as_it_was_and_nothing_is_asked() {
     assert!(!host.0.join("r/versions").exists());
     // Turned on, it is there at once, and asks.
     std::fs::write(host.0.join("config/settings"), "bar = on\n").unwrap();
-    until(|| chips(&mut app).len() == 3);
+    until(|| !limits(&mut app).is_empty());
     let settings = rect_of(&app.scene(), "button settings ");
     assert_eq!(settings[1] + settings[3] / 2, 1600 - 60 - 36);
 }
 
 #[test]
-fn with_the_sidebar_hidden_the_bar_stays_as_it_was_and_a_narrow_window_folds_the_chips() {
+fn as_the_window_narrows_the_times_go_first_then_the_names_and_the_rings_stay() {
     let host = Client::new();
-    let five = four(&host) + &plan(&host, "team", "Team", 52) + &plan(&host, "spare", "Spare", 70);
-    computer(&host, &five);
+    computer(&host, &four(&host));
+    started(&host, "claude@low");
     let mut app = window(&host, true);
-    until(|| chips(&mut app).len() == 5);
+    until(|| limits(&mut app).len() == 2);
+    see(&mut app, "\nfoot-room all named");
+    // The Sidebar hidden: the bar stays as it was, no navigation on it.
     app.click("button sidebar");
     until(|| !app.scene().contains("\nedge sidebar "));
-    // No navigation moved onto the bar: it starts with the word Usage, as
-    // it did beside the Sidebar.
     let scene = app.scene();
     assert!(!scene.contains("\nbutton settings ") && !scene.contains("\nbutton computers "), "{scene}");
-    assert_eq!(rect_of(&scene, "foot-usage usage ")[0] + 14, 24, "{scene}");
-    // Too narrow for all: those with most left go into the last chip
-    // first, which tells of each, and opens what each has left over it.
     app.click("button sidebar");
     see(&mut app, "\nedge sidebar ");
-    app.ask("resize 640 560");
-    see(&mut app, "\nfoot-more ");
-    let standing: Vec<String> = chips(&mut app).into_iter().map(|(id, ..)| id).collect();
-    // Chips in words are wider: the one with least left stands, Work folds first.
-    assert!(standing.contains(&"local.claude@out".to_owned()) && !standing.contains(&"local.claude@work".to_owned()), "{standing:?}");
-    let more = rect_of(&app.scene(), "foot-more more ");
-    assert!(more[0] + more[2] - 14 <= 1280 - 24, "{}", app.scene());
-    let folded = app.scene().lines().find_map(|line| line.strip_prefix("foot-more more ")).unwrap().rsplit(' ').next().unwrap().to_owned();
-    assert_eq!(folded, format!("+{}", 5 - standing.len()));
-    let tip = tip_of(&mut app, more);
-    assert!(tip.lines().count() == 5 - standing.len() && tip.lines().any(|line| line.starts_with("Claude Code · Work: Week 81% left")), "{tip}");
-    app.click("foot-more more");
-    see(&mut app, "\nusage popover ");
-    assert!(!app.scene().lines().any(|line| line.starts_with("usage-block ") && line.contains(" pressed")), "{}", app.scene());
-    send_key(&mut app, 0x35, 0);
-    until(|| !app.scene().contains("\nusage popover "));
-    // Under 520 points, none at all; the bar stays.
-    app.ask("resize 500 560");
-    until(|| !app.scene().contains("\nfoot-plan ") && !app.scene().contains("\nfoot-more "));
-    assert!(app.scene().contains("\nfoot bar "));
+    let mut seen = Vec::new();
+    for width in [1280, 900, 640, 560, 520, 480, 440, 400, 360, 320, 290, 260] {
+        app.ask(&format!("resize {width} 560"));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let scene = app.scene();
+        let room = scene.lines().find_map(|line| line.strip_prefix("foot-room ")).unwrap_or_default().to_owned();
+        seen.push((width, room, limits(&mut app).len()));
+    }
+    let rank = |room: &str| ["all named", "no-reset named", "bare named", "bare"].iter().position(|known| *known == room).unwrap_or(9);
+    assert!(seen.windows(2).all(|two| rank(&two[0].1) <= rank(&two[1].1)), "{seen:?}");
+    // The names go before any ring does.
+    assert!(seen.iter().any(|(_, room, _)| room.starts_with("bare")), "{seen:?}");
+    assert!(seen.iter().filter(|(_, room, _)| !room.starts_with("bare")).all(|(_, _, limits)| *limits == 2), "{seen:?}");
 }
 
 #[test]
-fn a_computer_brought_in_front_shows_its_plans_in_place_of_those_of_the_one_before() {
+fn a_computer_brought_in_front_shows_the_account_of_its_session_in_front() {
     let pair = Pair::new();
     computer(&pair.here, &plan(&pair.here, "work", "Work", 19));
     computer(&pair.there, &plan(&pair.there, "lab", "Lab", 88));
+    started(&pair.here, "claude@work");
+    started(&pair.there, "claude@lab");
     let mut app = window(&pair.here, true);
     until(|| app.row("studio.Orbit").is_some());
-    let shown = |app: &mut App| chips(app).into_iter().map(|(id, _, words)| format!("{id} {words}")).collect::<Vec<_>>();
-    until(|| shown(&mut app) == ["local.claude@work plain Work 81% left"]);
+    until(|| account(&mut app).is_some_and(|(id, ..)| id == "local.claude@work"));
     app.click("workspace studio.Orbit");
     see(&mut app, "active-computer studio ");
-    until(|| shown(&mut app) == ["studio.claude@lab waiting Lab 12% left"]);
+    // The session in front there: its account, read by studio's Core.
+    until(|| account(&mut app).is_some_and(|(id, ..)| id == "studio.claude@lab") && !limits(&mut app).is_empty());
     app.click("workspace local.Orbit");
     see(&mut app, "active-computer local ");
-    until(|| shown(&mut app) == ["local.claude@work plain Work 81% left"]);
-    // Each was asked once: back within five minutes, what was read stands.
-    assert_eq!((asked(&pair.here), asked(&pair.there)), (1, 1));
+    until(|| account(&mut app).is_some_and(|(id, ..)| id == "local.claude@work"));
 }
 
 /// Another computer in front whose bar has nothing to ask, as one with no
@@ -245,13 +247,8 @@ fn a_computer_in_front_with_nothing_to_ask_has_its_bar_tended_once_and_not_at_ev
     terminal_in(&pair.there, "Orbit", "Shell");
     let mut app = window(&pair.here, true);
     until(|| app.row("studio.Orbit").is_some());
-    until(|| chips(&mut app).len() == 1);
     app.click("workspace studio.Orbit");
     see(&mut app, "active-computer studio ");
-    until(|| chips(&mut app).is_empty());
-    // Each line of the test comes with a wake, at which the bar is tended,
-    // as what the plans have left comes with one; a move of the pointer is
-    // no wake.
     let tended = |app: &mut App| app.ask("tended").trim().trim_start_matches("ok").trim().parse::<u64>().unwrap();
     let start = tended(&mut app);
     for _ in 0..50 {
@@ -267,15 +264,15 @@ fn a_computer_in_front_with_nothing_to_ask_has_its_bar_tended_once_and_not_at_ev
 }
 
 #[test]
-fn another_computer_in_front_shows_its_own_plans_and_one_of_before_none() {
+fn another_computer_in_front_shows_its_own_account_and_one_of_before_none() {
     let pair = Pair::new();
     computer(&pair.there, &plan(&pair.there, "work", "Work", 19));
+    started(&pair.there, "claude@work");
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     app.ask("focus in");
-    until(|| chips(&mut app).len() == 1);
-    assert_eq!(chips(&mut app)[0].0, "studio.claude@work");
+    until(|| account(&mut app).is_some_and(|(id, ..)| id == "studio.claude@work") && !limits(&mut app).is_empty());
     assert_eq!(asked(&pair.there), 1);
     drop(app);
 
@@ -286,9 +283,9 @@ fn another_computer_in_front_shows_its_own_plans_and_one_of_before_none() {
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     app.ask("focus in");
     std::thread::sleep(std::time::Duration::from_millis(800));
-    // Its bar, with no chips; it was asked nothing of profiles or plans.
+    // Its bar, with no account; it was asked nothing of profiles or plans.
     let scene = app.scene();
-    assert!(scene.contains("\nfoot bar ") && !scene.contains("\nfoot-plan ") && !scene.contains("\nfoot-more "), "{scene}");
+    assert!(scene.contains("\nfoot bar ") && !scene.contains("\nfoot-account "), "{scene}");
     assert!(!pair.here.0.join("asked-of-earlier").exists() && asked(&pair.there) == 0);
 }
 

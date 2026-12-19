@@ -115,6 +115,11 @@ pub(super) fn plan_stop(t: &Terminal) -> Option<PlanStop> {
     PlanStop::from_osc(record.plan.as_deref()?)
 }
 
+/// Whether the settings keep a notification of `kind` in the list: In App.
+fn listed(kind: Kind) -> bool {
+    crate::settings::current().rings.ways(kind).has(crate::notifications::Ways::APP)
+}
+
 /// What goes on in an agent, as a row put away cares.
 fn going(phase: Phase) -> Going {
     match phase {
@@ -129,6 +134,10 @@ impl Core {
     /// Posts a notification on this computer: kept, newest last, and told
     /// to every window, which rings it as its settings say.
     pub(super) fn notify(&mut self, new: New) {
+        // A kind not In App is not kept at all (0.31).
+        if !listed(new.kind) {
+            return;
+        }
         let about = crate::notifications::clip(&self.about(&new.workspace, new.terminal), crate::notifications::TITLE);
         self.list.notices.post(new, about, false, seconds());
     }
@@ -577,7 +586,9 @@ impl Core {
                             }
                             new.terminal = if self.terminals.contains_key(&id) { id } else { 0 };
                             new.workspace = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
-                            self.list.notices.post(new, crate::notifications::program_about(id), false, now);
+                            if listed(new.kind) {
+                                self.list.notices.post(new, crate::notifications::program_about(id), false, now);
+                            }
                         }
                     }
                     done("true")

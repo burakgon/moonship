@@ -1965,7 +1965,7 @@ mod tests {
         assert_eq!(checked_words(now - 2 * 86_400, now), "Checked 2 d ago");
         assert_eq!(checked_words(now + 60, now), "Checked just now");
         let connection = Connection::default();
-        let usage = crate::usage::Usage { plan: "Max".into(), windows: vec![] };
+        let usage = crate::usage::Usage { plan: "Max".into(), windows: vec![], ..Default::default() };
         connection.keep("claude", Some(Told::Left(usage.clone(), None)), None);
         connection.keep("claude@work", Some(Told::Left(usage, None)), None);
         let mut section = Section::new("local".into(), "This Mac".into(), connection.clone(), Some(vec![profile("claude", Agent::Claude, ""), profile("claude@work", Agent::Claude, ""), profile("pi", Agent::Pi, "")]));

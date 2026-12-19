@@ -1943,7 +1943,7 @@ mod tests {
         let card = card.signing_in(Some("claude@work"));
         assert_eq!(card.note().map(|(says, _)| says).as_deref(), Some("Not signed in: Return opens its sign-in"));
         // Signed in, it is the profile as ever.
-        card.connection.keep("claude", Some(Told::Left(crate::usage::Usage { plan: "Max".into(), windows: vec![] }, None)), None);
+        card.connection.keep("claude", Some(Told::Left(crate::usage::Usage { plan: "Max".into(), windows: vec![], ..Default::default() }, None)), None);
         assert!(card.signed_out().is_none());
         assert_eq!(card.label(Part::Agent), "Claude Code");
     }

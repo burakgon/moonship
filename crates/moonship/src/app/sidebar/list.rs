@@ -315,6 +315,9 @@ pub enum Action {
     AddProject,
     /// A scheduled task's row: its last run's conversation (0.31).
     Task(usize),
+    /// The bar's "can work": whether to go on with the account that can
+    /// work, as Continue with Another Agent asks (0.31).
+    CanWork,
     Agent { computer: String, terminal: u32 },
     Helper { computer: String, terminal: u32 },
     /// One that is being made, or could not be.
@@ -347,9 +350,6 @@ pub enum Action {
     PullRequests,
     Issues,
     Tasks,
-    /// The Agents page at an account's usage, from the bar: at the first
-    /// where none is named (0.30).
-    Account(Option<String>),
     /// Puts rows where the person chose, from a menu or a key: each row
     /// with its computer.
     Put { rows: Vec<(String, Row)>, how: How },
@@ -1441,11 +1441,12 @@ impl Bar {
         // reach, the list shown or not.
         if let Some(piece) = self.foot.at(x, y) {
             return match piece {
-                // The word opens the Agents page at its first account; a
-                // chip, what each plan has left, over it.
-                Piece::Usage => Some(Action::Account(None)),
+                // The account in front, one of its limits, or its banked
+                // reset's last day: the card.
                 Piece::Plan(at) => Some(Action::Usage(Some(at))),
-                Piece::More => Some(Action::Usage(None)),
+                Piece::ResetEnds => Some(Action::Usage(self.foot.front_plan())),
+                // The account that can work: whether to go on with it.
+                Piece::CanWork(_) => Some(Action::CanWork),
                 Piece::Updates => Some(Action::Agents),
                 Piece::Servers => Some(Action::Servers),
                 // Another computer's is a sign: its setting is its own.

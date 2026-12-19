@@ -162,7 +162,7 @@ pub fn ways(rings: &Rings, kind: Kind, muted: bool, now: u64) -> Ways {
     if muted {
         return Ways::default();
     }
-    let ways = rings.ways(kind);
+    let ways = rings.ways(kind).rung();
     let minute = ((now as i64 + super::new_tab::offset()).rem_euclid(24 * 3600) / 60) as u16;
     if rings.quiet_at(minute) { Ways::default().with(Ways::DOCK, ways.has(Ways::DOCK)) } else { ways }
 }
@@ -493,6 +493,10 @@ pub fn kind_icon(kind: Kind, theme: &Theme) -> (Icon, Option<[u8; 3]>) {
         Kind::Limit => (Icon::Clock, Some(status[2])),
         Kind::Checks => (Icon::PullRequest, None),
         Kind::Tasks => (Icon::Clock, None),
+        // A limit that started anew: work can go on.
+        Kind::Renewed => (Icon::Refresh, Some(status[3])),
+        // A banked reset about to go to waste: in red.
+        Kind::Resets => (Icon::Refresh, Some(status[4])),
     }
 }
 
