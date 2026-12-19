@@ -29,7 +29,9 @@ impl Viewer {
         if self.voice.possible() && self.voice.keyed_for.as_ref() != Some(&want) {
             self.voice.keyed_for = Some(want);
             let server = self.settings.voice.server.clone();
-            self.voice.fetch(format!("keyed {}", self.voice.stamp), &view.waker(), move || talking::Fetched::Keyed(crate::hearing::keyed(&server)));
+            // Named by what it is asked for: a fetch for an older address
+            // still on its way never holds back the one for the new.
+            self.voice.fetch(format!("keyed {} {server}", self.voice.stamp), &view.waker(), move || talking::Fetched::Keyed(crate::hearing::keyed(&server)));
         }
         self.voice.listing = self.screen.is_some();
         self.voice.list_microphones(&view.waker(), Instant::now());
