@@ -30,7 +30,7 @@
 - ↑ in an empty field brings back what you said before, in this conversation first and then anywhere in the project.
 - A draft is never lost. The chat keeps what its field holds, words, quotes, files and pictures, through a switch of tabs, a closed window, an update and a restart. One of more than 1 MB of words, or of quotes, stays in this window on this computer, and the field says so.
 - Nothing you wrote is taken for sent on a guess. A kept draft goes only when this chat sends the same words at your word. Where two versions of a draft differ, the newer stands and the other is put aside, and the field says so.
-- ⌘S puts a draft aside and empties the field. ⌘S in an empty field, or /drafts, lists the drafts put aside in the project, for any of its chats to take up: fifty at most, 4 MB together. One you let go there has Undo until the list closes.
+- ⌘S puts a draft aside and empties the field. ⌘S in an empty field, or /drafts, lists the drafts put aside in the project, for any of its chats to take up: fifty at most, 4 MB together. One you let go there, with ⌘⌫, has Undo until the list closes.
 - Add to Chat (⇧⌘L, in the Edit menu and the right-click menu) quotes what you selected in a terminal, a file, a diff, an answer or a web page, as a chip that says where it is from. Quotes past 1 MB together go as a file of their own. Reply, beside Copy under a message, quotes it.
 - A paste of more than 40 lines or 5,000 characters becomes a chip, “Pasted text · 412 lines”, which you can read or turn back into words. ⇧⌘V pastes words as they are.
 - / lists every command the chat has, Moonship’s own and the agent’s, each with what it does and what may follow it.
@@ -176,7 +176,7 @@
 - Search (⌘P) says what it finds: > commands and settings, @ conversations, #3 a tab, :3000 a server, ? the signs. Settings are found by name.
 - ⌘Z and ⇧⌘Z undo and redo typing in every field of one line.
 - From a shell: moonship projects find, and moonship projects conversations --with.
-- The keys in these notes are the Mac’s. On Linux the menus show each one as it is there: Find in Project is Ctrl+Alt+Shift+F, Find and Replace Ctrl+Alt+Shift+H, and pasting words as they are Ctrl+Alt+V.
+- The keys in these notes are the Mac’s. On Linux the menus show each one as it is there: Find in Project is Ctrl+Alt+Shift+F, Find and Replace Ctrl+Alt+Shift+H, pasting words as they are Ctrl+Alt+V, and letting a draft go Ctrl+Backspace.
 
 ### A new look
 
