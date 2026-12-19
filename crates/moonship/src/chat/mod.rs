@@ -1239,37 +1239,48 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
         Err(why) => return Given::Refused(why),
     };
     let agent = title(line.hello.str("agent").unwrap_or_default());
-    let id = match line.ask(J::obj().with("do", "send").with("text", words).with("when", "now")) {
-        Ok(answer) => answer.str("id").unwrap_or_default().to_owned(),
-        Err(why) => return Given::Refused(why),
-    };
-    if id.is_empty() {
-        return Given::Refused("The chat did not say what it did with them.".into());
+    // Its item is told by the key it is sent with, also before the answer.
+    let Ok(key) = journal::new_id() else { return Given::Refused("The words could not be given a key.".into()) };
+    let request = J::obj().with("key", key.as_str()).with("do", "send").with("text", words).with("when", "now");
+    if line.writer.write_all(format!("{}\n", request.text()).as_bytes()).is_err() {
+        return Given::Refused("The chat ended the connection.".into());
     }
-    let until = Instant::now() + GIVING;
-    let mut state = line.state.clone();
+    let asked = Instant::now() + Duration::from_secs(30);
+    let (mut id, mut until, mut state, mut item) = (None::<String>, asked, line.state.clone(), None::<J>);
     loop {
+        if let (Some(id), Some(item)) = (&id, &item) {
+            let why = item.str("why").filter(|why| !why.trim().is_empty()).map(str::to_owned);
+            match item.str("state").unwrap_or_default() {
+                "sent" | "unsure" => return Given::Sent(id.clone()),
+                "failed" => return Given::Refused(why.unwrap_or_else(|| "It was not sent.".into())),
+                "sending" if why.is_some() => return Given::Waiting(id.clone(), why.unwrap_or_default()),
+                "waiting" => return Given::Waiting(id.clone(), why.unwrap_or_else(|| "It waits in the conversation's queue.".into())),
+                _ => {}
+            }
+        }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || line.reader.get_ref().set_read_timeout(Some(left.max(Duration::from_millis(1)))).is_err() {
             break;
         }
         let Ok(value) = line.next() else { break };
-        if value.arr("gone").iter().any(|gone| gone.as_str() == Some(id.as_str())) {
-            return Given::Refused("They were taken back.".into());
+        if value.str("re") == Some(key.as_str()) {
+            if let Some(error) = value.str("error") {
+                return Given::Refused(error.to_owned());
+            }
+            let Some(given) = value.str("id").filter(|given| !given.is_empty()) else { return Given::Refused("The chat did not say what it did with them.".into()) };
+            (id, until) = (Some(given.to_owned()), Instant::now() + GIVING);
         }
         if let Some(now) = value.get("state") {
             state = now.clone();
         }
-        let Some(item) = value.arr("set").iter().find(|item| item.str("id") == Some(id.as_str())) else { continue };
-        let why = item.str("why").filter(|why| !why.trim().is_empty()).map(str::to_owned);
-        match item.str("state").unwrap_or_default() {
-            "sent" | "unsure" => return Given::Sent(id),
-            "failed" => return Given::Refused(why.unwrap_or_else(|| "It was not sent.".into())),
-            "sending" if let Some(why) = why => return Given::Waiting(id, why),
-            "waiting" => return Given::Waiting(id, why.unwrap_or_else(|| "It waits in the conversation's queue.".into())),
-            _ => {}
+        if id.as_ref().is_some_and(|id| value.arr("gone").iter().any(|gone| gone.as_str() == Some(id.as_str()))) {
+            return Given::Refused("They were taken back.".into());
+        }
+        if let Some(told) = value.arr("set").iter().rfind(|told| told.str("key") == Some(key.as_str()) && told.str("kind") == Some("user")) {
+            item = Some(told.clone());
         }
     }
+    let Some(id) = id else { return Given::Refused("The chat did not answer.".into()) };
     // Still on its way: why, as the chat's state tells it.
     let why = match state.str("phase").unwrap_or_default() {
         "asking" => format!("{agent} in Terminal {terminal} asks something. It is typed once that is answered."),

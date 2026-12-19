@@ -434,8 +434,8 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      `files` (0.29) as in `send`, in place of its own;
                                                                      drop also takes back (0.29) a `sending` message that
                                                                      waits with a `why` for the agent to be in front again,
-                                                                     while nothing of it is typed: else "It is on its way
-                                                                     to the agent already."
+                                                                     while nothing of it is typed: else "It is not waiting
+                                                                     any more."
     {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
                                                                      from 0; past the end it goes last
     {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that

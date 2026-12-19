@@ -794,6 +794,10 @@ impl Talk {
     /// its shell, is taken back: once the chat's program says that nothing
     /// of it was typed, its words go into the field.
     pub(super) fn dont_send(&mut self, id: &str) {
+        if self.composer.editing.is_some() {
+            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            return;
+        }
         let Some(item) = self.conv.get(id) else { return };
         let back = J::obj().with("text", item.str("text")).with("files", J::Arr(item.j.arr("files").to_vec()));
         self.ask(J::obj().with("do", "drop").with("id", id).with("back", back));

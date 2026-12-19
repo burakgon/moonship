@@ -1741,11 +1741,11 @@ impl Talk {
     fn drop_queued(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         // One given to the agent already and waiting there, as for an agent
         // stopped in its shell, goes back if nothing of it was written.
-        let given = self.memory(request.str("id").unwrap_or_default()).filter(|i| i.str("kind") == Some("user") && i.str("state") == Some("sending")).cloned();
+        let id = request.str("id").unwrap_or_default();
+        let given = self.memory(id).filter(|i| i.str("kind") == Some("user") && i.str("state") == Some("sending")).cloned();
         let item = match given {
-            Some(item) if driver.withdraw(item.str("id").unwrap_or_default()) => item,
-            Some(_) => return Err("It is on its way to the agent already.".into()),
-            None => self.waiting(request)?,
+            Some(item) if driver.withdraw(id) => item,
+            _ => self.waiting(request)?,
         };
         if let Some(key) = item.str("key") {
             self.sends.remove(key);
