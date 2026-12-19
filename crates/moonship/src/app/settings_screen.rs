@@ -1169,6 +1169,12 @@ impl SettingsScreen {
         let form = self.form(now, size, scale);
         // The crumb's row is the page's head: its controls between the
         // crumb's words (or the search, in a narrow window) and Esc.
+        if form.narrow {
+            // Under the crumb, as wide as the card: its own head first.
+            let top = form.crumb.y + form.crumb.height + 1;
+            let area = Rect { x: form.card.x + 1, y: top, width: form.card.width - 2, height: (form.card.y + form.card.height - top).max(0) };
+            return Some((self.section, Place { area, head: (56. * scale).round() as i32, from: area.x, to: area.x + area.width - (6. * scale).round() as i32 }));
+        }
         let area = Rect { x: form.crumb.x, y: form.crumb.y, width: form.crumb.width, height: (form.card.y + form.card.height - form.crumb.y).max(0) };
         let from = if form.narrow {
             form.search.x + form.search.width
@@ -1443,7 +1449,10 @@ impl SettingsScreen {
         let height = (h - 2 * margin).min(px(720.)).max(0);
         let card = Rect { x: (w - width) / 2, y: (h - height) / 2, width, height };
         let narrow = width < px(660.);
-        let nav = Rect { width: px(if narrow { NAV_NARROW } else { NAV }), ..card };
+        // In a narrow window a page has the card's whole width: the icons
+        // give way to it, and Search and Esc stay.
+        let bare = narrow && self.section.page() && self.query().is_none();
+        let nav = Rect { width: if bare { 0 } else { px(if narrow { NAV_NARROW } else { NAV }) }, ..card };
         let line = px(1.).max(1);
         let crumb = Rect { x: nav.x + nav.width + line, y: card.y, width: card.width - nav.width - line, height: px(CRUMB) };
         let esc = the::caps_wide(&["Esc"], Cap::Small, scale);
@@ -1473,7 +1482,7 @@ impl SettingsScreen {
         let step = if narrow { ((room - groups * px(8.)) / rows).min(room / rows).clamp(px(12.), px(28.)) } else { px(28.) };
         let gap = if groups > 0 { ((room - step * rows) / groups).clamp(0, px(8.)) } else { 0 };
         let mut under = None;
-        for (section, caption) in listed {
+        for (section, caption) in listed.into_iter().filter(|_| !bare) {
             if caption != under {
                 if let Some(caption) = caption {
                     if narrow {
