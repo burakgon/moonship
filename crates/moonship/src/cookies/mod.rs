@@ -388,7 +388,7 @@ mod tests {
         std::fs::create_dir_all(chrome.join("../evil")).unwrap();
         std::fs::write(chrome.join("Default/Network/Cookies"), include_bytes!("fixtures/chrome-cookies")).unwrap();
         std::fs::write(chrome.join("Profile 1/Cookies"), include_bytes!("fixtures/chrome-cookies")).unwrap();
-        std::fs::write(chrome.join("Local State"), r#"{"profile":{"info_cache":{"Default":{"name":"Burak"},"Profile 1":{"name":" Work "},"../evil":{"name":"x"}}}}"#).unwrap();
+        std::fs::write(chrome.join("Local State"), r#"{"profile":{"info_cache":{"Default":{"name":"Ada"},"Profile 1":{"name":" Work "},"../evil":{"name":"x"}}}}"#).unwrap();
         let profile = firefox.join("Profiles/abc.default");
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::write(profile.join("cookies.sqlite"), include_bytes!("fixtures/firefox.sqlite")).unwrap();
@@ -397,7 +397,7 @@ mod tests {
 
         let found = sources(&home);
         let names: Vec<String> = found.iter().map(|source| source.title(false)).collect();
-        assert_eq!(names, ["Chrome · Burak", "Chrome · Work", "Firefox · default-release"]);
+        assert_eq!(names, ["Chrome · Ada", "Chrome · Work", "Firefox · default-release"]);
 
         let chrome = &found[0];
         let sites = sites(chrome).unwrap();
@@ -412,7 +412,7 @@ mod tests {
         // Each computer opens what its own Chromium seals; the long value
         // comes whole from its overflow pages.
         let mine = if cfg!(target_os = "macos") { "mac-" } else { "linux-" };
-        let sealed: Vec<&Cookie> = read.cookies.iter().filter(|cookie| cookie.site() == "github.com").collect();
+        let sealed: Vec<&Cookie> = read.cookies.iter().filter(|cookie| site(&cookie.host) == "github.com").collect();
         assert_eq!(sealed.len(), 12);
         assert!(sealed.iter().all(|cookie| cookie.value.starts_with(mine)));
         assert_eq!(read.skipped, 12);

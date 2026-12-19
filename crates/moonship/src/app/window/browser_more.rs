@@ -13,6 +13,7 @@ use crate::app::browser_page::{self, BrowserPage, Facts, Step};
 use crate::app::browser_profiles::{DEFAULT, PRIVATE, Profiles};
 use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::{Button, Opening};
+use crate::app::talk::{Fill, Quote};
 use crate::cookies::{self, Failure, Site, Source};
 
 /// What the browser tells of a page beyond `pages::told`, as `browser/Page.h`
@@ -40,8 +41,6 @@ enum Job {
 struct Delivery {
     terminal: u32,
     text: String,
-    pictures: Vec<String>,
-    chat: bool,
     since: Instant,
 }
 
@@ -871,12 +870,20 @@ impl Viewer {
                 let _ = self.browser(view, &format!("note {} {} {}", card.page, element.number, note.replace('\n', " ")));
             }
         }
-        let pictures: Vec<String> = card.elements.iter().map(|e| e.picture.clone()).filter(|p| !p.is_empty()).collect();
-        // A chat takes each picture as a file of its own; a Terminal reads
-        // their paths in the words.
-        let text = browser_elements::message(&card.elements, &notes, !to.chat);
-        self.browser_more.delivery = Some(Delivery { terminal: to.terminal, text, pictures, chat: to.chat, since: Instant::now() });
         let _ = self.browser(view, &format!("perform {} elements-clear", card.page));
+        if to.chat {
+            // A chat: a quote for each element, a chip that says which,
+            // and its picture along as a file of this computer.
+            let quotes = card.elements.iter().zip(&notes).map(|(element, note)| Quote { from: element.from(), text: element.quoted(note), code: None }).collect();
+            let local = card.elements.iter().map(|e| e.picture.clone()).filter(|p| !p.is_empty()).collect();
+            self.talks.fill(&self.connection, to.terminal, Fill { quotes, local, ..Fill::default() });
+            self.look_at(view, to.terminal);
+            view.request_frame();
+            return;
+        }
+        // A Terminal reads the pictures' paths in the words.
+        let text = browser_elements::message(&card.elements, &notes, true);
+        self.browser_more.delivery = Some(Delivery { terminal: to.terminal, text, since: Instant::now() });
         self.look_at(view, to.terminal);
         self.deliver(view);
     }
@@ -894,19 +901,6 @@ impl Viewer {
             view.request_frame();
             return;
         }
-        let Some(bar) = &self.bar else { return };
-        if delivery.chat {
-            if bar.selection() != Some(terminal) || !self.talks.made(&self.connection, terminal) {
-                view.waker().wake_after(Duration::from_millis(100));
-                return;
-            }
-            let Some(delivery) = self.browser_more.delivery.take() else { return };
-            if let Some(bar) = &self.bar {
-                self.fill_chat(view, bar.selection().unwrap_or(terminal), &delivery.text, &delivery.pictures);
-            }
-            view.request_frame();
-            return;
-        }
         let Some(index) = self.panes.iter().position(|pane| pane.id == terminal) else {
             view.waker().wake_after(Duration::from_millis(100));
             return;
@@ -914,19 +908,6 @@ impl Viewer {
         let Some(delivery) = self.browser_more.delivery.take() else { return };
         self.terminal_paste(view, index, delivery.text);
         view.request_frame();
-    }
-
-    /// Puts words and pictures in the field of the chat in front, as if
-    /// pasted and attached: the write part's chips take them once it joins.
-    fn fill_chat(&mut self, view: View, terminal: u32, text: &str, pictures: &[String]) {
-        let Some(bar) = &self.bar else { return };
-        if bar.selection() != Some(terminal) {
-            return;
-        }
-        let _ = self.talks.input(view, &self.connection, bar, &Event::Paste(text.to_owned()), self.glyphs.scale, None);
-        if !pictures.is_empty() {
-            self.talks.attach(&self.connection, bar, pictures);
-        }
     }
 
     // The window's parts.

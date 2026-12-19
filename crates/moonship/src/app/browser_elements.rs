@@ -83,7 +83,30 @@ impl Element {
 
     /// What an agent is given of it, as Markdown.
     pub fn words(&self, at: usize, note: &str, pictures: bool) -> String {
-        let mut out = format!("### {}. {}\n", at + 1, self.called());
+        format!("### {}. {}\n{}", at + 1, self.called(), self.facts(note, pictures))
+    }
+
+    /// Where its chip in a chat's field says it is from: the element, and
+    /// the site of its page.
+    pub fn from(&self) -> String {
+        let host = self.url.split_once("://").map_or(self.url.as_str(), |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+        if host.is_empty() { self.called() } else { format!("{} on {host}", self.called()) }
+    }
+
+    /// What a chat is given of it, as a quote of its own: the page it is
+    /// of, then the rest that a Terminal is given; its picture goes along
+    /// as a file.
+    pub fn quoted(&self, note: &str) -> String {
+        let mut out = String::new();
+        if !self.url.is_empty() {
+            let _ = writeln!(out, "Page: {}{}", if self.title.is_empty() { String::new() } else { format!("{} ", visible(&self.title)) }, self.url);
+        }
+        out.push_str(&self.facts(note, false));
+        out.trim_end().to_owned()
+    }
+
+    fn facts(&self, note: &str, pictures: bool) -> String {
+        let mut out = String::new();
         if !note.trim().is_empty() {
             let _ = writeln!(out, "Note: {}", note.trim());
         }
