@@ -2317,6 +2317,10 @@ impl AgentPicker {
             (_, Some(agent)) => Icon::agent(agent.name()),
             (Row::Resume, _) => Icon::Refresh,
             (Row::Browser, _) => Icon::Browser,
+            // A fallback's none starts nothing; a project's own, the one
+            // started last.
+            (Row::Shell, _) if self.fallback_of().is_some() => Icon::Close,
+            (Row::Shell, _) if self.always_of().is_some() => Icon::Refresh,
             _ => Icon::Prompt,
         };
         marks::tile_of(p, tile, glyph_of, (fade(face), fade(glyph)));

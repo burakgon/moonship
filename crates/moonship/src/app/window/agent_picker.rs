@@ -283,6 +283,20 @@ impl Viewer {
     }
 
     pub(super) fn draw_agent_picker(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        // One the Agents page opened is drawn over it.
+        if self.agents_card.is_none() {
+            self.draw_agent_picker_now(view, over);
+        }
+    }
+
+    /// The picker the Agents page opened, its fallback's, over the page.
+    pub(super) fn draw_agent_picker_over_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if self.agents_card.is_some() {
+            self.draw_agent_picker_now(view, over);
+        }
+    }
+
+    fn draw_agent_picker_now(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if !self.hold_still() {
             return;
         }
