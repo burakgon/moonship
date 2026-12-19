@@ -59,6 +59,8 @@ pub enum Part {
     Profiles,
     /// The profile that writes commit messages and pull requests.
     Writer,
+    /// Whether the computer looks at its workspaces' pull requests.
+    PullWatch,
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
@@ -120,6 +122,7 @@ enum Row {
     OpenAs,
     Profiles,
     Writer,
+    PullWatch,
     /// Moonship's skill and hook in the agents.
     Skill,
     Steps,
@@ -129,7 +132,7 @@ const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
     ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps]),
-    ("Agents", &[Row::Profiles, Row::Writer, Row::Skill]),
+    ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
 ];
 
 impl Row {
@@ -151,6 +154,7 @@ impl Row {
             Row::OpenAs => "Agents open as",
             Row::Profiles => "Profiles",
             Row::Writer => "Writes commit messages and pull requests",
+            Row::PullWatch => "Watch pull requests",
             Row::Skill => "Moonship's skill and hook",
             Row::Steps => "Chats show",
         }
@@ -176,6 +180,7 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
+            Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
         })
@@ -197,6 +202,7 @@ impl Row {
             "agents-open-as" => Row::OpenAs,
             "chat-steps" => Row::Steps,
             "writer" => Row::Writer,
+            "pull-watch" => Row::PullWatch,
             _ => return None,
         })
     }
@@ -218,6 +224,7 @@ impl Row {
             Part::OpenAs => Row::OpenAs,
             Part::Profiles => Row::Profiles,
             Part::Writer => Row::Writer,
+            Part::PullWatch => Row::PullWatch,
             Part::Agents => Row::Skill,
             Part::Steps => Row::Steps,
             Part::Close | Part::File => return None,
@@ -597,7 +604,7 @@ impl SettingsScreen {
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::Close | Part::File => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::Close | Part::File => String::new(),
         }
     }
 
@@ -675,6 +682,7 @@ impl SettingsScreen {
                     Row::Bar => controls.push((Part::Bar, at(right, px(34.), 20.))),
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
+                    Row::PullWatch => controls.push((Part::PullWatch, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
@@ -783,6 +791,7 @@ impl SettingsScreen {
             Part::Steps,
             Part::Profiles,
             Part::Writer,
+            Part::PullWatch,
             Part::Agents,
             Part::File,
         ];
@@ -874,6 +883,7 @@ impl SettingsScreen {
             Part::Bar => write("bar", if settings.bar { "off" } else { "on" }.into()),
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
+            Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
             Part::File => Outcome::File.into(),
@@ -1109,7 +1119,7 @@ impl SettingsScreen {
             }
             for &(part, r) in &laid.controls {
                 if self.focus == Some(part) && !matches!(part, Part::Look(_)) {
-                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake) { 10. } else { 8. }, theme);
+                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch) { 10. } else { 8. }, theme);
                 }
                 if let Some(at) = self.control(part, r, now, theme, &mut p) {
                     caret = Some(at);
@@ -1184,10 +1194,11 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() { (empty.to_owned(), c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Entry, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch => {
                 let on = match part {
                     Part::Bar => now.settings.bar,
                     Part::Awake => now.settings.awake,
+                    Part::PullWatch => now.settings.pull_watch,
                     _ => now.settings.sounds,
                 };
                 p.fill(r, 10., if on { tint(theme.accent(), 0xff) } else { tint(c.label, 0x26) });
@@ -1240,6 +1251,7 @@ impl SettingsScreen {
                 Part::OpenAs => "agents-open-as",
                 Part::Steps => "chat-steps",
                 Part::Writer => "writer",
+                Part::PullWatch => "pull-watch",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
                 Part::File => "open-file",
@@ -1250,6 +1262,7 @@ impl SettingsScreen {
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
+                Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 // The text size is said once, beside the larger.
                 Part::Smaller => String::new(),
                 _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
@@ -1410,7 +1423,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..19 {
+        for _ in 0..20 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1420,8 +1433,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..18], [Part::OpenAs, Part::Steps, Part::Profiles, Part::Writer, Part::Agents, Part::File]);
-        assert_eq!(seen[18], Part::Look(Look::Dark));
+        assert_eq!(seen[12..19], [Part::OpenAs, Part::Steps, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
+        assert_eq!(seen[19], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

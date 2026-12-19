@@ -7188,6 +7188,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "agents-open-as = terminal",
             "agent-updates = check",
             "chat-steps = everything",
+            "pull-watch = on",
             "writer ="
         ]
     );
@@ -7216,6 +7217,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "agents-open-as = terminal",
             "agent-updates = check",
             "chat-steps = everything",
+            "pull-watch = on",
             "writer ="
         ]
     );
@@ -7248,6 +7250,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "agents-open-as = terminal",
             "agent-updates = check",
             "chat-steps = everything",
+            "pull-watch = on",
             "writer ="
         ]
     );
@@ -7640,7 +7643,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     let mut app = AppWindow::open_app(&ms);
     // High enough for the whole card, the line under each row with it:
     // its link at the end, its themes at the top.
-    assert_eq!(app.ask("resize 1280 1180"), "ok");
+    assert_eq!(app.ask("resize 1280 1260"), "ok");
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
@@ -7653,7 +7656,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\nwriter =\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.

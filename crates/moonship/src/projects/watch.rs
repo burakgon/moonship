@@ -3,8 +3,14 @@
 //! to GitHub, notes what changed for the windows to show and alert, and,
 //! where the person opened the eye on its page, tells the workspace's agent
 //! of failed checks and new comments itself: once per change, and never
-//! while the agent works or asks something. It runs on a thread of its own
-//! and asks its own Core as any client would: the Core's loop never waits.
+//! while the agent works or asks something.
+//!
+//! In the Core it is only a clock: every two minutes it starts a process of
+//! its own, `moonship projects pull-watch --once`, gives it a time limit and
+//! reaps it. That process reads what GitHub answers, writes the notes and
+//! tells the agents, and asks the Core as any client would: an answer
+//! nobody foresaw can end that process, never the Core, and the Core's loop
+//! never waits.
 use super::pulls::{Note, ask_checks, ask_conflicts, ask_review, host_of};
 use super::host::{Host, Page};
 use crate::chat::js::J;
@@ -17,7 +23,11 @@ const EVERY: Duration = Duration::from_secs(120);
 /// A pull request that merged or closed is looked at seldom.
 const SELDOM: u64 = 30 * 60;
 
-/// Starts the watcher, unless told not to. A test names how often it looks.
+/// How long one look may take before it is ended.
+const LIMIT: Duration = Duration::from_secs(180);
+
+/// Starts the watcher's clock, unless told not to. A test names how often
+/// it looks; the settings' `pull-watch = off` stops it until it is on again.
 pub(crate) fn start() {
     let every = match std::env::var("MOONSHIP_PULL_WATCH").ok().as_deref() {
         Some("off") => return,
@@ -27,9 +37,41 @@ pub(crate) fn start() {
     let _ = std::thread::Builder::new().name("pull-watch".into()).spawn(move || {
         loop {
             std::thread::sleep(every);
-            look();
+            if crate::settings::current().pull_watch {
+                look_apart();
+            }
         }
     });
+}
+
+/// One look, in a process of its own that ends by itself or at the limit.
+fn look_apart() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(["projects", "pull-watch", "--once"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .env_remove("MOONSHIP_TERMINAL");
+    let Ok(mut child) = command.spawn() else { return };
+    let until = Instant::now() + LIMIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(200)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+        }
+    }
+}
+
+/// The look itself, as `moonship projects pull-watch --once` runs it.
+pub(crate) fn once() {
+    look();
 }
 
 /// A workspace as the list tells it: its id, folder and Terminals.
