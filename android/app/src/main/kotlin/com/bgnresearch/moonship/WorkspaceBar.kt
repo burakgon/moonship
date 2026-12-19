@@ -55,8 +55,8 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 color = ink.muted, overflow = TextOverflow.MiddleEllipsis)
         }
         val ship = row?.id?.let { host.ships.answers[it] }
-        // The pill stands when there is something: changes, commits to push, or a pull request.
-        if (ship != null && (ship.files > 0 || ship.ahead > 0 || ship.pr != null || ship.paused != null) && current != null) {
+        // The pill stands when there is something: changes, commits to push or to pull, a pull request, a merge that waits.
+        if (ship != null && ship.anything && current != null) {
             val label = t(R.string.changes)
             Row(Modifier.height(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
                 .clickable(role = Role.Button) { state.openChanges() }
@@ -81,6 +81,10 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                     pr != null -> {
                         Sign(S.PullRequest, tint = ink.muted, size = 16.dp)
                         Text("#${pr.number}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    ship.ahead == 0 && ship.behind > 0 -> {
+                        Glyph(G.ArrowDown, tint = ink.muted, size = 16.dp)
+                        Text(ship.behind.toString(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     else -> {
                         Sign(S.Commit, tint = ink.muted, size = 16.dp)
@@ -127,7 +131,7 @@ private fun RowScope.WideTools(state: WorkspaceState) {
     val ship = host.projects.active?.id?.let { host.ships.answers[it] }
     val room = LocalPanelRoom.current
     val pr = ship?.pr
-    if ((!fleet.panelOpen || !room) && ship != null && (ship.files > 0 || ship.ahead > 0 || pr != null || ship.paused != null)) {
+    if ((!fleet.panelOpen || !room) && ship != null && ship.anything) {
         Row(Modifier.height(32.dp).clip(RoundedCornerShape(9.dp)).clickable {
             // Without room for the panel, Changes opens over the card.
             if (room) { fleet.panelOpen = true; fleet.panelFiles = false } else state.openChanges()
@@ -147,6 +151,10 @@ private fun RowScope.WideTools(state: WorkspaceState) {
                 pr != null -> {
                     Sign(S.PullRequest, tint = ink.muted, size = 15.dp)
                     Text("#${pr.number}", color = ink.muted, fontSize = 13.sp)
+                }
+                ship.ahead == 0 && ship.behind > 0 -> {
+                    Glyph(G.ArrowDown, tint = ink.muted, size = 15.dp)
+                    Text(ship.behind.toString(), color = ink.muted, fontSize = 13.sp)
                 }
                 else -> {
                     Sign(S.Commit, tint = ink.muted, size = 15.dp)

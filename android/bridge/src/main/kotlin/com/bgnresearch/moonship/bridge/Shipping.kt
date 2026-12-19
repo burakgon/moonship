@@ -31,6 +31,8 @@ data class ShipStatus(
 ) {
     /** The branch it started from, as a person calls it. */
     val baseName get() = base.ifEmpty { baseFrom.substringAfterLast('/') }
+    /** Something for Changes to show: files, commits to push or to pull, a pull request, or a Git operation that waits. */
+    val anything get() = files > 0 || ahead > 0 || behind > 0 || rewritten || pr != null || paused != null
 }
 
 /** What Git is in the middle of (0.29). [kinds] says, for each of [conflicts], what the two sides did to it. */
