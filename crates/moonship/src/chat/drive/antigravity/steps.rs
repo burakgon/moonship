@@ -213,8 +213,14 @@ fn picture(item: &mut J, media: &[J], until: Option<f64>) {
     if !here.is_empty() {
         return pictures::give(item, Some(&J::Arr(here)), None);
     }
-    if let Some(uri) = media.first().and_then(|one| one.str("uri")) {
-        pictures::file(item, Path::new(&path_of(uri)), until);
+    // By their address, `file:///…` or a path, as its transcript and its
+    // server write them (`mime_type` or `mimeType`: the bytes say what each
+    // is). One alone is what the agent saw then; more are each a file.
+    let paths: Vec<std::path::PathBuf> = media.iter().filter_map(|one| one.str("uri")).filter(|uri| uri.starts_with("file:///") || uri.starts_with('/')).map(|uri| std::path::PathBuf::from(path_of(uri))).collect();
+    match paths.as_slice() {
+        [] => {}
+        [one] => pictures::file(item, one, until),
+        more => pictures::files(item, more),
     }
 }
 
@@ -339,6 +345,13 @@ pub fn items(step: &J, id: &str, folder: &str) -> Vec<J> {
         ("LIST_DIRECTORY", _) => Some(made(step, "search", ("Listing", "Listed"), &place("listDirectory", "directoryPathUri"))),
         ("GREP_SEARCH", _) => Some(made(step, "search", ("Searching", "Searched"), &words("grepSearch", "query"))),
         ("FIND", _) => Some(made(step, "search", ("Searching", "Searched"), &words("find", "pattern"))),
+        // As its program names the tool in a step of its own (0.31).
+        ("GENERIC", "generate_image") => {
+            let mut item = made(step, "tool", ("Making a picture", "Made a picture"), line(given(step).str("Prompt").unwrap_or_default()));
+            let media = of(of(step, "generic"), "result").arr("media");
+            picture(&mut item, media, at(step, "completedAt"));
+            Some(item)
+        }
         ("GENERATE_IMAGE", _) => {
             let mut item = made(step, "tool", ("Making a picture", "Made a picture"), line(&words("generateImage", "prompt")));
             let image = of(step, "generateImage");

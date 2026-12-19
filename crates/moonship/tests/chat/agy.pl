@@ -192,6 +192,26 @@ sub acts {
         my $n = step($t, 'ASK_QUESTION', 'PENDING', tool => ['ask_question', {}]);
         return asks($t, $n, 'Which colour?', { askQuestion => { questions => $asked } }, sub { now($t, $n, 'DONE'); ends($t, 'Answers: ' . join '; ', map { $_->{writeInResponse} // ($_->{skipped} ? 'skipped' : join ',', @{ $_->{selectedOptionIds} // [] }) } @{ $_[0]{askQuestion}{responses} }) });
     }
+    if ($word eq 'say') { return ends($t, $rest) }
+    if ($word eq 'draw') {
+        # As Antigravity 1.5's generate_image: a sub-agent makes the picture in its own folder under brain/, its
+        # step's result carries it as `media` with `mime_type` and a file:// address (as the real transcript
+        # does), and the answer names it as a quoted path, as a link, in backticks and with ~.
+        my $child = begun(uuid(), role => 'Designer');
+        step($t, 'INVOKE_SUBAGENT', 'DONE', tool => ['invoke_subagent', { Prompt => 'draw the dashboard' }], invokeSubagent => { subagents => [{ typeName => 'self', role => $child->{role}, initialPrompt => 'draw the dashboard' }], results => [{ conversationId => $child->{id} }] });
+        my $folder = "$data/brain/$child->{id}";
+        mkdir "$data/brain"; mkdir $folder; mkdir "$data/notes";
+        my $name = 'dashboard_alerts_preview_1797713054003.jpg';
+        { open my $in, '<:raw', $rest or die "no picture at $rest"; local $/; my $bytes = <$in>; open my $out, '>:raw', "$folder/$name" or die; print $out $bytes; close $out }
+        { open my $out, '>', "$data/notes/notes.md" or die; print $out "# Notes\nThe red reset row.\n"; close $out }
+        { open my $out, '>', "$folder/fake.jpg" or die; print $out "not a picture\n"; close $out }
+        $child->{run} = uuid();
+        step($child, 'GENERIC', 'DONE', tool => ['generate_image', { Prompt => 'the dashboard', ImageName => 'dashboard_alerts_preview' }], generic => { args => { Prompt => 'the dashboard' }, result => { media => [{ mime_type => 'image/jpeg', uri => "file://$folder/$name" }] } });
+        ended($child, 'NO_TOOL_CALL');
+        my $home = $ENV{HOME};
+        (my $tilde = "$folder/$name") =~ s/^\Q$home\E/~/;
+        return after(0.3, sub { ends($t, "Dashboard red reset row & macOS banners. The preview is saved at \"$folder/$name\".\n\n[$name](file://$folder/$name)\n\nAlso as `$folder/$name` and as $tilde.\n\nThe notes are in [notes.md](file://$data/notes/notes.md), the old one in [gone.jpg](file://$folder/gone.jpg), and [fake.jpg](file://$folder/fake.jpg) is no picture.") });
+    }
     if ($word eq 'spawn') {
         my $child = begun(uuid(), of => $t->{id}, role => 'Command Runner');
         step($t, 'INVOKE_SUBAGENT', 'DONE', tool => ['invoke_subagent', { Prompt => $rest }], invokeSubagent => { subagents => [{ typeName => 'self', role => $child->{role}, initialPrompt => $rest }], results => [{ conversationId => $child->{id} }] });

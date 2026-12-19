@@ -821,6 +821,32 @@ impl Reader<'_> {
         (end > at + scheme).then_some(end)
     }
 
+    /// A whole path to a file standing as it is at `at`, `/…/name.ext` or
+    /// `~/…/name.ext`, and where it ends: a link to that file (0.31).
+    fn path(&self, at: usize, to: usize) -> Option<usize> {
+        let c = self.c;
+        if at > 0 && !(c[at - 1].is_whitespace() || "\"'(“[`".contains(c[at - 1])) {
+            return None;
+        }
+        let from = if c[at] == '~' {
+            (c.get(at + 1) == Some(&'/')).then_some(at + 2)?
+        } else {
+            (c.get(at + 1) != Some(&'/')).then_some(at + 1)?
+        };
+        let mut end = from;
+        while end < to && !c[end].is_whitespace() && !"\"'<>()[]`“”".contains(c[end]) {
+            end += 1;
+        }
+        while end > from && ".,:;!?*_".contains(c[end - 1]) {
+            end -= 1;
+        }
+        let path: String = c[at..end].iter().collect();
+        let name = path.rsplit('/').next()?;
+        let (stem, extension) = name.rsplit_once('.')?;
+        let fits = path[1..].contains('/') && !stem.is_empty() && (1..=8).contains(&extension.len()) && extension.chars().all(|x| x.is_ascii_alphanumeric());
+        fits.then_some(end)
+    }
+
     /// `<scheme:…>`, and where it ends.
     fn autolink(&self, at: usize, to: usize) -> Option<usize> {
         let c = self.c;
@@ -862,6 +888,11 @@ impl Reader<'_> {
                             if inside.len() > 2 && inside[0] == ' ' && inside[inside.len() - 1] == ' ' && inside.iter().any(|y| *y != ' ' && *y != '\n') {
                                 (a, b) = (a + 1, b - 1);
                             }
+                            // A whole path to a file in backticks leads to it
+                            // (0.31).
+                            let whole: String = c[a..b].iter().collect();
+                            let named = (link.is_none() && !deep && (whole.starts_with("~/") || whole.starts_with('/') || whole.starts_with("file:///")) && self.path(a, b).is_some_and(|end| end == b)).then_some(whole);
+                            let link = named.as_deref().or(link);
                             for (k, &ch) in c.iter().enumerate().take(b).skip(a) {
                                 if ch == '\n' {
                                     let at = self.at[k];
@@ -928,6 +959,12 @@ impl Reader<'_> {
                     let end = self.autolink(i, to).unwrap();
                     let target: String = c[i + 1..end - 1].iter().collect();
                     self.push_all(i + 1, end - 1, style, Some(&target));
+                    i = end;
+                }
+                '/' | '~' if !deep && link.is_none() && self.path(i, to).is_some() => {
+                    let end = self.path(i, to).unwrap();
+                    let target: String = c[i..end].iter().collect();
+                    self.push_all(i, end, style, Some(&target));
                     i = end;
                 }
                 'h' if !deep && link.is_none() && self.bare(i, to).is_some() => {

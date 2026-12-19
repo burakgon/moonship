@@ -903,16 +903,8 @@ impl Talk {
             }
             Hit::Link(url) => self.wants.push(Want::Open(url.clone())),
             Hit::File(path, line) => {
-                // A path written whole: in the chat's folder, Files opens
-                // it; elsewhere on this computer, its folder shows it. It
-                // is never run: a link may lead to a program.
-                let folder = self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned();
-                match path.strip_prefix(&format!("{folder}/")).filter(|_| !folder.is_empty()) {
-                    Some(inside) => self.wants.push(Want::File(self.terminal, inside.to_owned(), *line)),
-                    None if path.starts_with('/') && !self.route.remote() => self.wants.push(Want::Show(path.clone())),
-                    None if path.starts_with('/') => {}
-                    None => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
-                }
+                let (path, line) = (path.clone(), *line);
+                self.press_file(&path, line);
             }
             Hit::Copy(text) => self.copy(text.clone(), text.clone()),
             Hit::Picture(id, n) => self.look(id, *n),
@@ -1275,6 +1267,11 @@ fn numbered(text: &str) -> (&str, Option<usize>) {
 fn linked(target: &str) -> Option<(String, usize)> {
     let (place, lines) = target.rsplit_once("#L").map_or((target, None), |(place, lines)| (place, lines.split(|c: char| !c.is_ascii_digit()).next()));
     let line = lines.and_then(|line| line.parse().ok());
+    // In the home of the chat's computer (0.31).
+    if place.starts_with("~/") && !place.split('/').any(|part| part == "..") {
+        let (path, said) = numbered(place);
+        return Some((path.to_owned(), line.or(said).unwrap_or(1).max(1)));
+    }
     if !place.starts_with("file:///") && (!place.starts_with('/') || place.starts_with("//")) {
         return file_of(place).filter(|_| !place.contains("://")).map(|(path, said)| (path, line.unwrap_or(said)));
     }
@@ -1559,7 +1556,10 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
                 return Some(linked(link).map_or_else(|| Hit::Link(link.clone()), |(path, line)| Hit::File(path, line)));
             }
             if run.code
-                && let Some((path, line)) = file_of(&run.text)
+                && let Some((path, line)) = file_of(&run.text).or_else(|| {
+                    let whole = run.text.trim();
+                    (whole.starts_with('/') || whole.starts_with("~/") || whole.starts_with("file:///")).then(|| linked(whole)).flatten()
+                })
             {
                 return Some(Hit::File(path, line));
             }
