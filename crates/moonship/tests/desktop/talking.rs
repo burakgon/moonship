@@ -339,15 +339,16 @@ fn words_a_part_gives_say_who_sent_them_in_their_row_and_over_them_once_they_go(
     assert!(line.ends_with(" Pull requests: Checks failed on pull request #12."), "{line}");
     let read = host.ok(&["chat", "read", &id]);
     assert!(read.contains("› Pull requests: Checks failed on pull request #12."), "{read}");
-    // Sent now by the person: the note goes with them, over them.
+    // Sent now by the person: they are drawn as Moonship's, with the line
+    // that says whose they are over them, never as the person's bubble.
     press(&mut app, 0x24, COMMAND, ["\r"; 3]);
-    see(&mut app, &format!("\ntalk-note {item}-task "));
-    see(&mut app, &format!("\ntalk-said {item} "));
+    see(&mut app, &format!("\ntalk-step {item} "));
+    see(&mut app, &format!("\ntalk-text {item} "));
     let scene = app.scene();
     let at = |prefix: &str| scene.lines().find(|l| l.starts_with(prefix)).map(|l| (l.split(' ').nth(3).and_then(|y| y.parse::<i32>().ok()).unwrap_or_default(), l.to_owned())).unwrap_or_default();
-    let (note, said) = (at(&format!("talk-note {item}-task ")), at(&format!("talk-said {item} ")));
-    assert!(note.1.ends_with(" Pull requests sent this.") && note.0 < said.0, "{note:?} {said:?}");
-    assert!(said.1.contains(" Checks failed on pull request #12.") && !said.1.contains("Pull requests"), "{said:?}");
+    let (head, words) = (at(&format!("talk-step {item} ")), at(&format!("talk-text {item} ")));
+    assert!(head.1.ends_with(" Moonship · Pull requests") && head.0 < words.0, "{head:?} {words:?}");
+    assert!(words.1.contains(" Checks failed on pull request #12.") && !scene.contains(&format!("\ntalk-said {item} ")), "{scene}");
     let read = host.ok(&["chat", "read", &id]);
     let (mark, words) = (read.find("! Pull requests sent this."), read.find("› Checks failed on pull request #12."));
     assert!(mark.is_some() && mark < words, "{read}");
