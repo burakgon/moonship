@@ -31,11 +31,22 @@ def fields(text):
     return [kind for _, kind in placed] + [field for field in plain if field != "%%"] + signs
 
 
+# A place with an ending of its own, or an hour's word beside it: what fills a
+# place may be a name, a number, or a day with its hour ("Sal 09:00"), and no
+# one ending or "saatinde" suits them all. Say "%@ olunca", "%@ olana kadar".
+ENDED = re.compile(r"%(?:\d+\$)?(?:@|l{0,2}d)(?:[’'\w]| saat(?:inde|ine|inden|te)\b)")
+
+
 def check(bundle, tables):
     with (bundle / "Info.plist").open("rb") as stream:
         descriptions = {k for k in plistlib.load(stream) if k.endswith("UsageDescription")}
     if descriptions:
         tables["InfoPlist"].update(descriptions)
+    # The engine's table is no key of Swift's, but it is read the same way.
+    shipped = {path.stem for path in (bundle / "tr.lproj").glob("*.strings")}
+    for table in shipped.difference(tables):
+        tables[table] = set()
+    read = 0
     for table, required in sorted(tables.items()):
         file = bundle / "tr.lproj" / (table + ".strings")
         with file.open("rb") as stream:
@@ -46,7 +57,11 @@ def check(bundle, tables):
         for key, value in entries.items():
             if not value.strip() or fields(key) != fields(value):
                 raise SystemExit(f"Check translation in {file}: {key!r}")
+            if ENDED.search(value):
+                raise SystemExit(f"An ending on a place in {file}: {key!r} = {value!r}")
+        read += len(entries)
         print(f"Turkish • {bundle.name} {table} • {len(required)} Swift and bundle keys, {len(entries)} translations")
+    print(f"Turkish • {bundle.name} • {read} rows read")
 
 
 def main(app):
