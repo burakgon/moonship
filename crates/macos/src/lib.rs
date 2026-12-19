@@ -24,6 +24,7 @@ pub mod objc;
 pub mod plist;
 pub mod png;
 pub mod sound;
+pub mod trash;
 
 pub use frameworks::os;
 
@@ -38,6 +39,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         notify::SIGNATURES,
         notify::DELEGATE_CALLBACKS,
         sound::SIGNATURES,
+        trash::SIGNATURES,
     ]
     .into_iter()
     .flatten()

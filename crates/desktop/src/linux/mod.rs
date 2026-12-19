@@ -87,4 +87,5 @@ pub mod notify;
 pub mod plist;
 pub mod png;
 pub mod sound;
+pub mod trash;
 pub mod window;

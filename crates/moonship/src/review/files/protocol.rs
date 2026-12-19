@@ -13,6 +13,8 @@ pub struct Call {
     folder: Key,
     source: Option<(Key, String)>,
     update: Option<(Key, String)>,
+    /// A 0.29 call, with the key of the project it is about.
+    act: Option<(Key, manage::Act)>,
 }
 impl Call {
     pub fn list(terminal: u32, folder: &str) -> Self {
@@ -21,11 +23,21 @@ impl Call {
             folder: sys::sha256(folder.as_bytes()),
             source: None,
             update: None,
+            act: None,
         }
+    }
+    /// A 0.29 call about the project `project` of the Terminal's folder.
+    pub fn act(mut self, project: Key, act: manage::Act) -> Self {
+        (self.source, self.update, self.act) = (None, None, Some((project, act)));
+        self
+    }
+    pub fn acting(&self) -> Option<&manage::Act> {
+        self.act.as_ref().map(|(_, act)| act)
     }
     pub fn open(mut self, project: Key, path: &str) -> Self {
         self.source = Some((project, path.to_owned()));
         self.update = None;
+        self.act = None;
         self
     }
     pub fn save(mut self, revision: Key, text: String) -> Self {
@@ -33,6 +45,11 @@ impl Call {
         self
     }
     pub fn write(&self, w: &mut Writer) {
+        if let Some((key, act)) = &self.act {
+            w.u32(self.terminal).bytes(&self.folder).u32(3).bytes(key);
+            act.write(w);
+            return;
+        }
         w.u32(self.terminal)
             .bytes(&self.folder)
             .u32(if self.update.is_some() {
@@ -51,7 +68,7 @@ impl Call {
         let terminal = r.u32()?;
         let folder = r.bytes()?.try_into().ok()?;
         let tag = r.u32()?;
-        if tag > 2 || terminal == 0 {
+        if tag > 3 || terminal == 0 {
             return None;
         }
         let mut call = Self {
@@ -59,7 +76,13 @@ impl Call {
             folder,
             source: None,
             update: None,
+            act: None,
         };
+        if tag == 3 {
+            let key = r.bytes()?.try_into().ok()?;
+            call.act = Some((key, manage::Act::read(r)?));
+            return Some(call);
+        }
         if tag > 0 {
             let key = r.bytes()?.try_into().ok()?;
             let path = r.str()?;
@@ -79,6 +102,9 @@ impl Call {
         Some(call)
     }
     pub(super) fn perform(&self, folder: &Path) -> Result<Answer> {
+        if let Some((key, act)) = &self.act {
+            return manage::perform(folder, *key, act);
+        }
         let entries = catalog(folder)?;
         let Some((key, path)) = &self.source else {
             if self.update.is_some() {
@@ -91,15 +117,19 @@ impl Call {
         }
         let entry = entries.open(path)?;
         if let Some((revision, text)) = &self.update {
-            return entry.save(folder, *key, *revision, text).map(Answer::File);
+            return entry.save(folder, *key, *revision, text, false).map(Answer::File);
         }
         Ok(Answer::File(entry.doc))
     }
 }
 
-pub(super) fn encode(answer: Result<Answer>) -> Vec<u8> {
+pub(super) fn encode(answer: Result<Answer>, call: &Call) -> Vec<u8> {
     let mut w = Writer::default();
     match answer {
+        Ok(answer) if call.act.is_some() => {
+            manage::encode(&answer, &mut w);
+            &mut w
+        }
         Ok(Answer::List(l)) => w
             .tag(1)
             .str(&l.root)
@@ -112,6 +142,7 @@ pub(super) fn encode(answer: Result<Answer>) -> Vec<u8> {
             .bytes(&d.revision)
             .u32(d.editable as u32 | (d.crlf as u32) << 1)
             .str(&d.text),
+        Ok(_) => w.tag(0).u32(Issue::Update as u32),
         Err(e) => w.tag(0).u32(e as u32),
     }
     .finish()
@@ -120,25 +151,12 @@ pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
     let mut r = Reader(bytes);
     let answer = match r.u8()? {
         0 => {
-            use Issue::*;
             let code = r.u32()?;
-            Err([
-                Changed,
-                Unsupported,
-                Large,
-                ProjectSize,
-                Access,
-                Conflict,
-                Unknown,
-                Busy,
-                Offline,
-                Update,
-                Protected,
-                Mixed,
-            ]
-            .into_iter()
-            .find(|e| *e as u32 == code)?)
+            // Those of 0.29 come only for its calls.
+            let known = if call.act.is_some() { Issue::ALL.len() } else { 12 };
+            Err(Issue::ALL[..known].iter().copied().find(|e| *e as u32 == code)?)
         }
+        tag if call.act.is_some() => Ok(manage::decode(tag, &mut r, &call.act.as_ref()?.1)?),
         1 if call.source.is_none() => {
             let root = r.str()?;
             let project = r.bytes()?.try_into().ok()?;
@@ -174,6 +192,7 @@ pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
                 project,
                 git,
                 paths,
+                ..Catalog::default()
             }))
         }
         2 => {
@@ -224,14 +243,15 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
         .name("project-file".into())
         .spawn(move || {
             let _ = channel.set_write_timeout(Some(Duration::from_secs(12)));
-            let _ = wire::send(&mut channel, &encode(local(core, call)));
+            let answer = local(core, call.clone());
+            let _ = wire::send(&mut channel, &encode(answer, &call));
         });
 }
 pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     if !remote {
         return local(stream, call);
     }
-    let saving = call.update.is_some();
+    let saving = call.update.is_some() || call.acting().is_some_and(manage::Act::changes);
     let fail = if saving {
         Issue::Unknown
     } else {
@@ -250,7 +270,9 @@ pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     wire::send(&mut stream, &bytes).map_err(|_| fail)?;
     let data = wire::receive(
         &mut stream,
-        if call.source.is_some() {
+        if let Some(act) = call.acting() {
+            act.most()
+        } else if call.source.is_some() {
             REQUEST_LIMIT
         } else {
             NAMES + 4 * COUNT + 8192
