@@ -37,6 +37,9 @@ pub const PARITY: &[Slash] = &[
     Slash { name: "/cost", about: "What this conversation used, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
     Slash { name: "/usage", about: "How much of the plan is left, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
     Slash { name: "/diff", about: "The changes in this workspace", hint: "", agents: &[], offered: |_| true, run: Run::Chat(|talk, _| talk.wants.push(Want::Changes)) },
+    Slash { name: "/stop", about: "Stop the commands Codex runs in the background", hint: "", agents: &["codex"], offered: |f| f.can("shell"), run: Run::Chat(|talk, _| {
+        talk.ask(J::obj().with("do", "background").with("stop", true));
+    }) },
 ];
 
 /// The panels by their names, as the menus and the control channel name them.
