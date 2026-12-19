@@ -1509,6 +1509,8 @@ impl Driver for Joined {
                 let say = now >= since + AWAY && self.own_ref().is_some_and(|own| own.away.is_none());
                 if let Some(own) = self.own_mut().filter(|_| now >= next) {
                     own.find();
+                    // Looked for now: what it finds tells when next.
+                    self.away = Some((since, now + AGAIN));
                 }
                 if say {
                     self.notes += 1;
