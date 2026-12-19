@@ -440,6 +440,148 @@ internal class PhonesTwoTest : ProjectClient() {
         }
     }
 
+    /** 2b: the tour of 0.29, a plain Terminal with the keyboard up and its keys, a plan's stop in the list and the bell,
+     * Scheduled Tasks and a task's history, Issues as the lab's printing stand-in gh answers them, Changes where the
+     * repository has no remote, and a turn a message cut short. With turkish=yes, a task's page and an issue's page. */
+    @Test fun twoB() = shooting("twoB") {
+        home()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        val turkish = options.getString("turkish") == "yes"
+        fun row(name: String) = ui.runOnUiThread { host.projects.listing.workspaces.firstOrNull { it.name == name || it.folder.endsWith("/$name") && it.folder == it.root } }
+        fun tasks() {
+            ui.runOnUiThread { fleet.open(TasksPage(fleet)) }
+            waitFor("the tasks", 30_000) { (host.schedule.tasks?.size ?: 0) >= 4 }
+            Thread.sleep(1_200)
+        }
+        fun task(name: String) {
+            val id = ui.runOnUiThread { host.schedule.tasks!!.first { it.optString("name") == name }.optString("id") }
+            ui.runOnUiThread { fleet.open(TaskPage(host, id)) }
+            waitFor("its history", 30_000) { host.schedule.histories[id]?.isNotEmpty() == true }
+            Thread.sleep(1_200)
+        }
+        fun issues(): IssueProject {
+            val atlas = row("atlas")!!
+            ui.runOnUiThread { fleet.open(IssuesPage(fleet, host, atlas.root)) }
+            waitFor("the issues", 40_000) { (fleet.panel as? IssuesPage)?.listing != null || (fleet.panel as? IssuesPage)?.words != null }
+            Thread.sleep(1_200)
+            return IssueProject(host, atlas)
+        }
+        fun issue(project: IssueProject, number: Long) {
+            ui.runOnUiThread { fleet.open(IssuePage(fleet, project, number)) }
+            waitFor("the issue", 40_000) { (fleet.panel as? IssuePage)?.issue != null || (fleet.panel as? IssuePage)?.words != null }
+            Thread.sleep(1_200)
+        }
+        if (turkish) {
+            tasks()
+            shot("tr-tasks")
+            task("Nightly bench")
+            shot("tr-task-page")
+            node("task-facts").performScrollToNode(hasTestTag("run-${ui.runOnUiThread { host.schedule.histories.values.first { r -> r.size >= 6 }[3].optString("run") }}"))
+            Thread.sleep(700)
+            shot("tr-task-history")
+            ui.runOnUiThread { fleet.back() }
+            ui.runOnUiThread { fleet.back() }
+            val project = issues()
+            issue(project, 41)
+            shot("tr-issue-page")
+            return@shooting
+        }
+        // The tour: the list with its head, a chat, a workspace's Changes, the bell, Scheduled Tasks and Issues.
+        Thread.sleep(1_500)
+        shot("tour-1-list")
+        val room = chat("Measure the hidden panes")
+        waitFor("a turn at work", 30_000) { room.state?.working == true }
+        Thread.sleep(1_000)
+        shot("tour-2-chat")
+        toList()
+        answered(open("Flaky test"))
+        press("workspace-changes")
+        waitFor("changes", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
+        Thread.sleep(1_200)
+        shot("tour-3-changes")
+        ui.runOnUiThread { fleet.back() }
+        Thread.sleep(500)
+        toList()
+        if (exists("bell")) { tap("bell"); Thread.sleep(900); shot("tour-4-bell"); back() }
+        tasks()
+        shot("tour-5-tasks")
+        ui.runOnUiThread { fleet.back() }
+        issues()
+        shot("tour-6-issues")
+        ui.runOnUiThread { fleet.back() }
+        Thread.sleep(500)
+        // A plain Terminal with the keyboard up: the bar above it keeps every key and the direction key in sight.
+        open("notes")
+        Thread.sleep(1_000)
+        if (exists("terminal-keyboard")) press("terminal-keyboard")
+        val end = System.currentTimeMillis() + 8_000
+        while (keyboard() == 0 && System.currentTimeMillis() < end) Thread.sleep(200)
+        Thread.sleep(1_000)
+        val metrics = ui.activity.resources.displayMetrics
+        val screen = ui.runOnUiThread { ui.activity.window.decorView.let { it.width to it.height } }
+        if (exists("arrow-pad")) {
+            val pad = node("arrow-pad").fetchSemanticsNode().boundsInRoot
+            val keyTop = screen.second - keyboard() * metrics.density
+            note("terminal-keys", "keyboard ${keyboard()} dp; the direction key from ${(pad.left / metrics.density).toInt()} to ${(pad.right / metrics.density).toInt()} dp of ${(screen.first / metrics.density).toInt()}, its foot at ${(pad.bottom / metrics.density).toInt()} dp, the keyboard from ${(keyTop / metrics.density).toInt()} dp")
+            assertTrue("the direction key is in sight", pad.right <= screen.first && pad.left >= 0 && pad.bottom <= keyTop + 1)
+        } else note("terminal-keys", "no direction key found")
+        shot("terminal-keys")
+        back()
+        toList()
+        // The plan's stop: its row in the list and its entry in the bell.
+        val limit = row("Go on after the limit")!!.id
+        Thread.sleep(2_000)
+        node("workspace-list").performScrollToNode(hasTestTag("workspace-$limit"))
+        Thread.sleep(800)
+        shot("plan-stop-row")
+        if (exists("bell")) { tap("bell"); Thread.sleep(900); shot("plan-stop-bell"); back() }
+        // Scheduled Tasks: the list, a task's page, its history.
+        tasks()
+        shot("tasks")
+        task("Nightly bench")
+        shot("task-page")
+        val runs = ui.runOnUiThread { host.schedule.histories.values.first { it.size >= 6 } }
+        node("task-facts").performScrollToNode(hasTestTag("run-${runs[3].optString("run")}"))
+        Thread.sleep(700)
+        shot("task-history")
+        ui.runOnUiThread { fleet.back() }
+        task("Monthly changelog")
+        shot("task-paused")
+        ui.runOnUiThread { fleet.back() }
+        task("Rerun the flaky tests")
+        shot("task-program")
+        ui.runOnUiThread { fleet.back() }
+        ui.runOnUiThread { fleet.back() }
+        // Issues: the list with a program's draft first, an issue's page, its comments.
+        val project = issues()
+        shot("issues")
+        issue(project, 41)
+        shot("issue-page")
+        node("issue-list").performScrollToNode(hasTestTag("issue-comment"))
+        Thread.sleep(600)
+        shot("issue-comments")
+        ui.runOnUiThread { fleet.back() }
+        ui.runOnUiThread { fleet.back() }
+        Thread.sleep(500)
+        // Changes where the repository has no remote: Commit, off, and the computer's reason.
+        answered(open("ingest"))
+        if (exists("workspace-changes")) {
+            press("workspace-changes")
+            waitFor("its step", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
+            Thread.sleep(1_200)
+            note("no-remote", "remoteless ${ui.runOnUiThread { (fleet.panel as ReviewPage).desk.status?.remoteless }}")
+            shot("changes-no-remote")
+            ui.runOnUiThread { fleet.back() }
+            Thread.sleep(500)
+        } else note("no-remote", "no Changes button on ingest")
+        toList()
+        // A turn a message sent into it cut short.
+        val cut = chat("Count the hidden frames")
+        waitFor("its turns", 30_000) { cut.items.any { it.id == "i16" } }
+        Thread.sleep(1_200)
+        shot("chat-cut-short")
+    }
+
     private companion object {
         /** A failed job's log as a computer tells it (`pull-log`), for the picture: GitHub is never called here. */
         val LOG = """
