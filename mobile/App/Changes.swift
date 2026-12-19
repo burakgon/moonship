@@ -252,6 +252,15 @@ struct ChangesView: View {
                 quiet(ship.why)
             }
         } else if let line = result ?? ship.flatMap({ ($0.step.isEmpty ? $0.reason : $0.why).nilIfEmpty }) {
+            if ship?.remoteless == true, ship?.paused == nil, result == nil {
+                // As the window's dim step: what would come, and why not now.
+                Button {} label: {
+                    Text("Commit").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(true).foregroundStyle(Ink.secondary).background(Ink.chip, in: .rect(cornerRadius: 12))
+                .buttonStyle(.plain).padding(.horizontal, 4).padding(.bottom, 4)
+                .accessibilityIdentifier("next-step-off")
+            }
             said(line)
             if let ship, !onwardSteps(ship).isEmpty, result == nil {
                 HStack(spacing: 14) {
@@ -380,7 +389,8 @@ struct ChangesView: View {
     private func steps(_ ship: ShipStatus) -> [ShipStatus.Next] {
         var steps = [ShipStatus.Next]()
         if ship.files > 0 { steps.append(.commit) }
-        if ship.ahead > 0 { steps.append(.push) }
+        // Nowhere to push: no step pushes.
+        if ship.ahead > 0 && !ship.remoteless { steps.append(.push) }
         if ship.pr == nil && ship.published && ship.ahead == 0 && !ship.repo.isEmpty { steps.append(.open) }
         if ship.pr != nil { steps.append(.view) }
         if item?.canDelete == true { steps.append(.delete) }

@@ -92,11 +92,14 @@ public struct ShipStatus: ProjectResponse, Equatable {
     /// What was kept in Git's stash when the person switched away from this
     /// branch: Restore brings it back.
     public let keptStash: String?
+    /// The repository has no remote at all (0.29): no step pushes, and
+    /// none counts commits to push.
+    public let remoteless: Bool
 
     private enum Key: String, CodingKey {
         case version, workspace, branch, head, base, files, added, removed, ahead, linesComplete, published, refresh
         case checked, remote, target, repo, reason, pr, next, changes, commits
-        case step, why, behind, baseNew, baseFrom, rewritten, paused, kept
+        case step, why, behind, baseNew, baseFrom, rewritten, paused, kept, remoteless
     }
 
     public init(from decoder: any Decoder) throws {
@@ -138,6 +141,8 @@ public struct ShipStatus: ProjectResponse, Equatable {
         rewritten = ((try? c.decodeIfPresent(Bool.self, forKey: .rewritten)) ?? nil) ?? false
         paused = ((try? c.decodeIfPresent(PausedWire.self, forKey: .paused)) ?? nil)?.paused
         keptStash = ((try? c.decodeIfPresent(KeptWire.self, forKey: .kept)) ?? nil)?.stash
+        // Absent: a remote, or a computer of before it said so.
+        remoteless = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteless)) ?? nil) ?? false
     }
 
     func validate() throws {
