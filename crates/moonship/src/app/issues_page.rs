@@ -192,6 +192,11 @@ pub struct IssuesPage {
     detail_scroll: i32,
     pictures: RefCell<Pictures>,
     fetched: HashMap<String, Option<Option<PathBuf>>>,
+    /// The pictures drawn in sight and not asked for yet, in order; how
+    /// many are being fetched, and what this issue's fetched so far.
+    sighted: RefCell<Vec<String>>,
+    fetching: usize,
+    budget: (usize, u64),
     /// The words of the issue read laid out, for a width.
     laid: RefCell<Option<(u64, i32, Vec<Laid>)>>,
     tell: mpsc::Sender<Answer>,
@@ -267,10 +272,27 @@ fn color(hex: &str) -> [u8; 3] {
     [byte(0), byte(2), byte(4)]
 }
 
-/// Where the pictures of issues are kept once fetched.
-fn picture_folder() -> PathBuf {
-    std::env::temp_dir().join("moonship-issue-pictures")
+/// Where the pictures of issues are kept once fetched: a folder of the
+/// person's own, in Moonship's private runtime folder, emptied once each
+/// time the window starts (by the first fetch, never by the window).
+fn picture_folder() -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    static EMPTIED: std::sync::Once = std::sync::Once::new();
+    let runtime = crate::runtime::Runtime::locate();
+    runtime.ensure_private().ok()?;
+    let folder = runtime.dir.join("issue-pictures");
+    EMPTIED.call_once(|| {
+        let _ = std::fs::remove_dir_all(&folder);
+    });
+    std::fs::DirBuilder::new().mode(0o700).create(&folder).or_else(|e| if folder.is_dir() { Ok(()) } else { Err(e) }).ok()?;
+    Some(folder)
 }
+
+/// How many pictures are fetched at once, and how many an issue's page
+/// fetches at most, with how many bytes in all.
+const FETCHING: usize = 4;
+const PICTURES_SHOWN: usize = 24;
+const PICTURE_BYTES: u64 = 64 << 20;
 
 /// Fetches a picture of GitHub's: a lab's folder stands in for GitHub
 /// where `MOONSHIP_ISSUE_PICTURES` names one.
@@ -284,7 +306,7 @@ fn fetch(url: &str) -> Option<PathBuf> {
     std::hash::Hash::hash(&path_part, &mut hasher);
     // A folder of its own for each address, so that it keeps its name
     // where it goes with a workspace's first words.
-    let folder = picture_folder().join(format!("{:016x}", std::hash::Hasher::finish(&hasher)));
+    let folder = picture_folder()?.join(format!("{:016x}", std::hash::Hasher::finish(&hasher)));
     std::fs::create_dir_all(&folder).ok()?;
     let name = if name.is_empty() || name.starts_with('.') { "picture.png".to_owned() } else { name };
     let to = folder.join(&name);
@@ -297,7 +319,8 @@ fn fetch(url: &str) -> Option<PathBuf> {
     }
     let part = to.with_extension("part");
     let ok = std::process::Command::new("/usr/bin/curl")
-        .args(["--silent", "--fail", "--location", "--proto", "=https", "--max-time", "30", "--max-filesize", "20000000", "--output"])
+        // No globbing of the address, and https alone, also where it leads.
+        .args(["--silent", "--fail", "--globoff", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-time", "30", "--max-filesize", "20000000", "--output"])
         .arg(&part)
         .arg(url)
         .stdin(std::process::Stdio::null())
@@ -350,6 +373,9 @@ impl IssuesPage {
             detail_scroll: 0,
             pictures: RefCell::new(Pictures::default()),
             fetched: HashMap::new(),
+            sighted: RefCell::new(Vec::new()),
+            fetching: 0,
+            budget: (0, 0),
             laid: RefCell::new(None),
             tell,
             answers,
@@ -464,6 +490,9 @@ impl IssuesPage {
     /// Takes in what came; asks the list again now and then.
     pub fn wake(&mut self, view: View) {
         let waker = view.waker();
+        if !self.sighted.borrow().is_empty() {
+            self.fetch_sighted(&waker);
+        }
         while let Ok(answer) = self.answers.try_recv() {
             view.request_frame();
             match answer {
@@ -503,11 +532,8 @@ impl IssuesPage {
                 Answer::Viewed(n, result) if Some(n) == self.chosen => {
                     let read = result.and_then(|text| J::parse(&text).ok_or_else(|| "Its answer could not be read.".to_owned()));
                     if let Ok(told) = &read {
-                        let issue = told.get("issue").cloned().unwrap_or_default();
-                        let urls: Vec<String> = issue.arr("pictures").iter().chain(issue.arr("comments").iter().flat_map(|c| c.arr("pictures"))).filter_map(J::as_str).map(str::to_owned).collect();
-                        for url in urls {
-                            self.want(&waker, url);
-                        }
+                        // Its pictures are fetched as they come into sight.
+                        self.budget = (0, 0);
                         self.labels = told.arr("labels").to_vec();
                     }
                     self.shown = Some((n, read));
@@ -565,7 +591,10 @@ impl IssuesPage {
                     }
                 }
                 Answer::Fetched(url, path) => {
+                    self.fetching = self.fetching.saturating_sub(1);
+                    self.budget.1 += path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
                     self.fetched.insert(url, Some(path));
+                    self.fetch_sighted(&waker);
                 }
                 // A computer of before 0.29 keeps none.
                 Answer::Drafts(Ok(text)) => {
@@ -618,10 +647,32 @@ impl IssuesPage {
         self.ask(waker);
     }
 
+    /// Fetches what came into sight, a few at a time, within the issue's
+    /// budget: past it a picture says it is on GitHub.
+    fn fetch_sighted(&mut self, waker: &Waker) {
+        let sighted = std::mem::take(&mut *self.sighted.borrow_mut());
+        let mut rest = Vec::new();
+        for url in sighted {
+            if self.fetched.contains_key(&url) || rest.contains(&url) {
+                continue;
+            }
+            if self.budget.0 >= PICTURES_SHOWN || self.budget.1 >= PICTURE_BYTES {
+                self.fetched.insert(url, Some(None));
+            } else if self.fetching < FETCHING {
+                self.want(waker, url);
+            } else {
+                rest.push(url);
+            }
+        }
+        self.sighted.borrow_mut().extend(rest);
+    }
+
     fn want(&mut self, waker: &Waker, url: String) {
         if self.fetched.contains_key(&url) {
             return;
         }
+        self.fetching += 1;
+        self.budget.0 += 1;
         self.fetched.insert(url.clone(), None);
         let (tell, waker) = (self.tell.clone(), waker.clone());
         let _ = std::thread::Builder::new().name("issue-picture".into()).spawn(move || {
@@ -1562,6 +1613,12 @@ impl IssuesPage {
                 Part::Picture(n, url) => {
                     let spot = Spot::Picture(*n);
                     p.fill(r, 8., c.tile);
+                    // In sight and not asked for: fetched once the frame is drawn.
+                    let seen = r.y < l.detail.y + l.detail.height && r.y + r.height > l.detail.y;
+                    if seen && !self.fetched.contains_key(url) && !self.sighted.borrow().contains(url) {
+                        self.sighted.borrow_mut().push(url.clone());
+                        waker.wake();
+                    }
                     let key = match self.fetched.get(url) {
                         Some(Some(Some(path))) => self.pictures.borrow_mut().want(waker, &Source::File(path.to_string_lossy().into_owned()), r.width.max(1) as usize, r.height.max(1) as usize, 8. * scale),
                         _ => None,
