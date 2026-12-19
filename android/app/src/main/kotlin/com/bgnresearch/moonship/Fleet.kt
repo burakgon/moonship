@@ -97,6 +97,13 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     var search by mutableStateOf("")
     /** What was typed for a new workspace and not started yet. */
     val startWords = androidx.compose.foundation.text.input.TextFieldState()
+    /** A new scheduled task left with words in it, by its computer's id: New Task brings it back (0.30). */
+    var taskDraft: Pair<String, TaskFields>? = null
+    /** The tab under the list (0.31), and the page of Tasks or Issues it shows. */
+    var tab by mutableStateOf(HomeTab.Agents)
+    var tabPage by mutableStateOf<Panel?>(null)
+    /** The computer the list shows alone, by its id; all of them where none. */
+    var listOnly by mutableStateOf<String?>(null)
     /** Workspaces on their way, shown in the list from the first moment. */
     val starts = mutableStateListOf<Starting>()
     /** Counts what the user did, so a start only takes them along if nothing else happened. */
@@ -105,6 +112,10 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     /** A wide screen's panel: open or put away, and which of Changes | Files it shows. */
     var panelOpen by mutableStateOf(true)
     var panelFiles by mutableStateOf(false)
+    /** What a wide screen's third column shows (0.31): changes, pull, about or files. */
+    var panelOf by mutableStateOf("changes")
+    /** A wide screen has room for a form beside the work (0.31): New Workspace and a task's form stand there, not in a sheet. */
+    var besideRoom by mutableStateOf(false)
     /** The page under a sheet. */
     val below get() = pages.lastOrNull { it !is Overlay }
     var searchFocus by mutableStateOf(false)

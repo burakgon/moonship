@@ -1,13 +1,13 @@
 <resources>
     <string name="add_computer">Bilgisayar ekle</string>
-    <string name="pair_scan">QR kodunu tara</string>
-    <string name="pair_paste">Kod gir veya içe aktar</string>
+    <string name="pair_scan">Bilgisayarınızdaki Kodu Tarayın</string>
+    <string name="pair_paste">Kodu Yazın</string>
     <string name="pair_file">Eşleştirme dosyası seç</string>
     <string name="pair_label">Eşleştirme kodu</string>
     <string name="pair_invalid">Bu kod bir Moonship daveti değil. Bilgisayardan yeni bir kod tarayın veya yapıştırın.</string>
     <string name="pair_expired">Bu davetin süresi doldu. Bilgisayarınızda yeni bir eşleştirme kodu açın.</string>
     <string name="pair_camera">Kodu taramak için kameraya izin verin. Görüntüler bu telefonda kalır.</string>
-    <string name="pair_instructions">Bilgisayarınızdaki Moonship’te Bilgisayarlar menüsünü açıp telefon bağlama seçeneğine dokunun.</string>
+    <string name="pair_instructions">Bilgisayarınızdaki Moonship’te: Bilgisayarlar ▸ Telefon Bağla…</string>
     <string name="pair_review">Bilgisayarı kontrol edin</string>
     <string name="pair_review_hint">Yalnızca bu daveti kullanmak istediğiniz bilgisayardan aldıysanız devam edin.</string>
     <string name="pair_begin">%1$s ile eşleştir</string>
@@ -17,7 +17,6 @@
     <string name="pair_camera_missing">Kamera başlatılamadı. Kod yapıştırın veya dosya seçin.</string>
     <string name="pair_camera_action">Kameraya izin ver</string>
     <string name="pair_direct">Bilgisayarınıza bağlanın</string>
-    <string name="pair_direct_hint">SSH parolası olmadan hızlı ve şifreli erişim</string>
     <string name="pair_verify_ssh">SSH anahtarının bilgisayarınızla eşleştiğini kontrol edin. Moonship eşleştirme kodu bu anahtarı içerir.</string>
     <string name="pair_trust">Güven ve devam et</string>
     <string name="manage_computers">Bilgisayarları yönet</string>
@@ -69,7 +68,7 @@
     <string name="route_prefer">Uygunsa Direct kullan</string>
     <string name="route_prefer_hint">SSH girişinden sonra bilgisayarda Moonship Direct’i denetler.</string>
     <string name="revoke">Erişimi iptal et</string>
-    <string name="revoke_direct">Mac’te Direct erişimi iptal edilsin mi?</string>
+    <string name="revoke_direct">Bu telefonun erişimi bilgisayarda kaldırılsın mı?</string>
     <string name="forget_direct">Bu cihazda Direct’i unut</string>
     <string name="forget_title">%1$s kaldırılsın mı?</string>
     <string name="forget_body">Giriş ve bağlantı bilgileri bu cihazdan silinir. Bilgisayardaki çalışmalarınız korunur.</string>

@@ -117,7 +117,7 @@ internal fun PullMark(host: Computer, workspace: String, open: () -> Unit = {}) 
 /** The funnel at the list's head: All, Needs You, Working, Mine Today; Hide Done; the archived workspaces. Its name stands
  * beside it while one holds. */
 @Composable
-internal fun ListFilter(fleet: Fleet) {
+internal fun ListFilter(fleet: Fleet, words: Boolean = false) {
     val prefs = prefs
     var open by remember { mutableStateOf(false) }
     var archived by remember { mutableStateOf(false) }
@@ -134,8 +134,10 @@ internal fun ListFilter(fleet: Fleet) {
         Row(Modifier.heightIn(min = 44.dp).clip(CircleShape).clickable(role = Role.Button) { open = true }
             .semantics { contentDescription = label + (name?.let { ", $it" } ?: "") }.padding(horizontal = 10.dp).testTag("list-filter"),
             verticalAlignment = Alignment.CenterVertically) {
-            Glyph(G.ListFilter, tint = if (name != null || prefs.hideDone || prefs.hideEmpty) ink.tint else ink.muted, size = 19.dp)
-            if (name != null) Text(name, Modifier.padding(start = 6.dp), color = ink.tint, fontSize = 14.sp, maxLines = 1)
+            val on = name != null || prefs.hideDone || prefs.hideEmpty
+            Glyph(G.ListFilter, tint = if (on) ink.tint else ink.muted, size = 19.dp)
+            // In the list's head (0.31) the button says what it is: "Filter", or the filter that holds.
+            if (name != null || words) Text(name ?: label, Modifier.padding(start = 6.dp), color = if (on) ink.tint else ink.text, fontSize = 15.sp, maxLines = 1)
         }
         Menu(open, { open = false }) {
             for ((value, words) in listOf("all" to R.string.list_filter_all, "needs" to R.string.list_filter_needs,
@@ -204,10 +206,16 @@ internal fun Bell(fleet: Fleet) {
  * read; Mark All Read reads them all. */
 @Composable
 private fun BellSheet(fleet: Fleet, dismiss: () -> Unit) {
+    Sheet(t(R.string.bell_title), dismiss) { InboxList(fleet, dismiss) }
+}
+
+/** The notifications of every computer, newest first, with Mark All Read: the bell's sheet and the Inbox tab (0.31). */
+@Composable
+internal fun InboxList(fleet: Fleet, dismiss: () -> Unit) {
     val hosts = fleet.saved.filter { it.board.able }
     LaunchedEffect(hosts.map { it.board.marks?.notices }) { for (host in hosts) host.board.readNotices() }
     val uri = LocalUriHandler.current
-    Sheet(t(R.string.bell_title), dismiss) {
+    Column {
         val all = hosts.flatMap { host -> host.board.notices?.list.orEmpty().map { host to it } }.sortedByDescending { it.second.at }
         if (all.any { !it.second.read }) Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button) { for (host in hosts) host.board.readAll() }.padding(horizontal = 8.dp).testTag("bell-read-all"),

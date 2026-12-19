@@ -1,5 +1,4 @@
 <resources>
-    <string name="new_space">New workspace</string>
     <string name="from_here">New workspace from here…</string>
     <string name="open_folder_here">Open folder…</string>
     <string name="computer_details">Computer settings…</string>
@@ -25,11 +24,6 @@
     <string name="new_space_menu">New workspace…</string>
     <string name="rename_title">Rename workspace</string>
     <string name="space_ended">Ended</string>
-    <plurals name="back_waiting">
-        <item quantity="one">Back, %1$d waiting</item>
-        <item quantity="other">Back, %1$d waiting</item>
-    </plurals>
-    <string name="key_more">Compose, photo, file or paste</string>
     <string name="key_photo">Photo</string>
     <string name="key_file">File</string>
     <plurals name="file_count">

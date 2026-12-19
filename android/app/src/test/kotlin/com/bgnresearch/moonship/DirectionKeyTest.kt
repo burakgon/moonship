@@ -41,11 +41,14 @@ class DirectionKeyTest {
     }
 
     @Test fun theArrowsLeaveTheDefaultRowButARowSomeoneArrangedStays() {
-        assertEquals(listOf("key-1", "key-3", "mod-4", "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14"), KeyLayout().left)
-        // Saved as it came before the direction key: nobody's arrangement.
-        val older = "key-1,key-3,mod-4,key-9,key-10,key-7,key-8,key-2,key-4,mod-2,mod-1,key-13,key-14:" + KeyLayout().right.joinToString(",") +
-            ":330:70:70:false:false"
+        // 0.31: esc, tab, ⇧tab, ctrl and ^C; the rest behind More.
+        assertEquals(listOf("key-1", "key-3", "key-backtab", "mod-4", "ctrl-C"), KeyLayout().left)
+        val second030 = "ctrl-C,ctrl-D,ctrl-Z,ctrl-L," + "/-|~:_$`\\&*!={}".map { "char-${it.code}" }.joinToString(",")
+        // Saved as it came before the direction key, and as 0.30 had it: nobody's arrangement, so the new one.
+        val older = "key-1,key-3,mod-4,key-9,key-10,key-7,key-8,key-2,key-4,mod-2,mod-1,key-13,key-14:$second030:330:70:70:false:false"
         assertEquals(KeyLayout(), KeyLayout.decode(older))
+        val of030 = "key-1,key-3,mod-4,key-2,key-4,mod-2,mod-1,key-13,key-14:$second030:330:70:70:false:false"
+        assertEquals(KeyLayout(), KeyLayout.decode(of030))
         // Arranged: the arrows stay where the person put them.
         val arranged = KeyLayout(listOf("key-9", "key-10", "key-1"), KeyLayout().right)
         assertEquals(arranged, KeyLayout.decode(arranged.encode()))

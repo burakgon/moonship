@@ -34,7 +34,7 @@ internal val ChatItem.copied: String
 
 /** Copies what stands beside it, and says so for a moment: as large as a finger, in the room of its sign. */
 @Composable
-internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label: String = t(R.string.copy)) {
+internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label: String = t(R.string.copy), named: Boolean = false) {
     val context = LocalContext.current
     var times by remember { mutableIntStateOf(0) }
     var done by remember { mutableStateOf(false) }
@@ -45,6 +45,16 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
         }
     }
     val said = if (done) t(R.string.copied) else label
+    // Under an answer (0.31) the button says its word beside its sign.
+    if (named) {
+        androidx.compose.foundation.layout.Row(modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { context.copy(words); done = true; times++ }
+            .padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+            Glyph(if (done) G.Check else G.Copy, tint = if (done) ink.text else ink.muted, size = 16.dp)
+            androidx.compose.material3.Text(said, color = ink.muted, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
+        }
+        return
+    }
     Box(modifier.size(40.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.requiredSize(48.dp).clip(CircleShape).clickable(role = Role.Button) { context.copy(words); done = true; times++ }
             .semantics { contentDescription = said }, contentAlignment = Alignment.Center) {

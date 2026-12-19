@@ -106,6 +106,7 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
     }
     desk.asking?.let { GitAsk(desk, it) }
     desk.committing?.let { CommitSheet(page, it) }
+    desk.branches?.let { SwitchSheet(page, it) }
     desk.pulling?.let { PullSheet(page, it) }
     desk.pushing?.let { preview ->
         AlertDialog(onDismissRequest = { desk.pushing = null },
@@ -130,9 +131,15 @@ private fun BranchLine(page: ReviewPage) {
     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("changes-branch"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Sign(S.Branch, tint = ink.muted, size = 17.dp)
-        Text(visibleText(branch), Modifier.weight(1f, false), fontSize = 15.sp, fontWeight = FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        if (base != null) Text(t(R.string.ship_from, base), color = ink.quiet, fontSize = 15.sp, maxLines = 1)
+        // The branch whole where it fits, then where it came from under it.
+        Column(Modifier.weight(1f)) {
+            Text(visibleText(branch), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (base != null) Text(t(R.string.ship_from, base), color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // 0.31: Switch Branch… on the branch's line too, where the folder can change its branch: the project's own folder.
+        if (ship?.step != null && ship.paused == null && page.desk.switchable) TextButton({ page.desk.readBranches() }, Modifier.testTag("changes-switch")) {
+            Text(t(R.string.git_switch), maxLines = 1)
+        }
     }
 }
 
@@ -170,12 +177,16 @@ private fun PullLine(pr: PullRequest, open: (() -> Unit)? = null) {
                 WorkSign(size = 14.dp)
                 Text(t(R.string.ship_checks_running), color = ink.muted, fontSize = 14.sp)
             }
+            "passing" -> if (pr.state != "merged") {
+                Box(Modifier.size(7.dp).background(ink.good, CircleShape))
+                Text(t(R.string.ship_checks_passing), color = ink.muted, fontSize = 14.sp)
+            }
         }
     }
 }
 
 /** The step a button names, and its label for this answer. */
-internal enum class Step { Continue, Commit, Push, Pull, Replace, Update, Open, View, Discard, Delete }
+internal enum class Step { Continue, Commit, CommitPush, Amend, Push, Pull, Replace, Update, Fetch, Rebase, Switch, CommitPushOpen, Open, View, Restore, Discard, Delete }
 
 @Composable
 private fun label(step: Step, page: ReviewPage): String {
@@ -191,6 +202,13 @@ private fun label(step: Step, page: ReviewPage): String {
         Step.Replace -> t(R.string.git_replace_step)
         Step.Continue -> t(R.string.git_continue, ship?.paused?.operation.orEmpty()).trim()
         Step.Discard -> t(R.string.git_discard_step)
+        Step.Fetch -> t(R.string.git_fetch_step, visibleText(ship?.remote.orEmpty()))
+        Step.Restore -> t(R.string.git_restore_kept)
+        Step.CommitPush -> t(R.string.git_commit_push)
+        Step.Amend -> t(R.string.git_amend)
+        Step.Rebase -> t(R.string.git_rebase_onto, visibleText(ship?.baseName?.ifEmpty { null } ?: ship?.base.orEmpty()))
+        Step.Switch -> t(R.string.git_switch)
+        Step.CommitPushOpen -> t(R.string.git_commit_push_open)
     }
 }
 
@@ -232,15 +250,26 @@ internal fun ReviewPage.others(main: Step?): List<Step> {
         val stuck = ship.next == "none" && !(ship.reason.isEmpty() && ship.files == 0)
         val paused = ship.paused
         val calm = paused == null
+        // 0.31, in the window's order: Commit and Push, Amend Last Commit, Push, Pull, Fetch, Rebase onto main…, Switch
+        // Branch…, Commit, Push and Open Pull Request…; then what else holds now; Delete workspace… last.
+        val commits = ship.files > 0 && !stuck && calm
+        val remote = ship.remote.isNotEmpty()
         return listOf(
             Step.Continue to (paused != null && paused.unresolved.isEmpty()),
-            Step.Commit to (ship.files > 0 && !stuck && calm),
-            Step.Push to (ship.ahead > 0 && ship.remote.isNotEmpty() && !stuck && calm && ship.behind == 0),
+            Step.Commit to commits,
+            Step.CommitPush to (commits && remote && ship.behind == 0),
+            Step.Amend to (calm && ship.ahead > 0 && ship.head.isNotEmpty()),
+            Step.Push to (ship.ahead > 0 && remote && !stuck && calm && ship.behind == 0),
             Step.Pull to (calm && ship.behind > 0 && !ship.rewritten),
+            Step.Fetch to (calm && remote),
+            Step.Rebase to (calm && ship.head.isNotEmpty() && ship.branch.isNotEmpty() && ship.baseNew > 0),
+            Step.Switch to (calm && desk.switchable),
+            Step.CommitPushOpen to (commits && remote && ship.behind == 0 && ship.pr == null && ship.checked),
             Step.Replace to (calm && ship.behind > 0 && ship.rewritten && ship.ahead > 0),
             Step.Update to (calm && ship.head.isNotEmpty() && ship.branch.isNotEmpty() && ship.baseNew > 0),
             Step.Open to (ship.checked && ship.pr == null && ship.published && ship.ahead == 0 && ship.commits?.list?.isNotEmpty() == true && !stuck),
             Step.View to (ship.pr != null),
+            Step.Restore to (calm && ship.kept != null),
             Step.Discard to (calm && ship.files > 0),
             Step.Delete to (desk.workspace?.deletable == true),
         ).filter { (step, can) -> can && step != main }.map { it.first }
@@ -268,6 +297,13 @@ private fun take(fleet: Fleet, page: ReviewPage, step: Step, open: (String) -> U
         Step.Replace -> desk.replace()
         Step.Continue -> desk.proceed()
         Step.Discard -> desk.discard(desk.status?.changes.orEmpty().flatMap { listOf(it.from, it.path) }.filter { it.isNotEmpty() }.distinct(), all = true)
+        Step.Fetch -> desk.fetch()
+        Step.Restore -> desk.restoreKept()
+        Step.CommitPush -> desk.commit(ShipDesk.After.Push)
+        Step.CommitPushOpen -> desk.commit(ShipDesk.After.Open)
+        Step.Amend -> desk.amend()
+        Step.Rebase -> desk.rebase()
+        Step.Switch -> desk.readBranches()
     }
 }
 
@@ -371,44 +407,87 @@ private fun FileName(file: ChangedFile, modifier: Modifier) {
 }
 
 private fun LazyListScope.files(fleet: Fleet, page: ReviewPage, changed: List<ChangedFile>, panel: Boolean) {
-    item("files") {
-        val ship = page.desk.status
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 6.dp)) {
-            Text(pluralStringResource(R.plurals.file_count, changed.size, changed.size), Modifier.weight(1f),
-                color = ink.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            if (ship != null && ship.linesComplete && (ship.added > 0 || ship.removed > 0)) Counts(ship.added, ship.removed, 13)
+    val ship = page.desk.status
+    // 0.31: two groups, Staged and Changes, a box on each file; a computer before 0.29 has one list, as before.
+    val grouped = ship?.step != null && ship.paused == null
+    if (!grouped) {
+        item("files") {
+            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 6.dp)) {
+                Text(pluralStringResource(R.plurals.file_count, changed.size, changed.size), Modifier.weight(1f),
+                    color = ink.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                if (ship != null && ship.linesComplete && (ship.added > 0 || ship.removed > 0)) Counts(ship.added, ship.removed, 13)
+            }
         }
+        items(changed, key = { "file/" + it.path }) { file -> FileRow(fleet, page, file, panel, null) }
+        return
     }
-    items(changed, key = { "file/" + it.path }) { file ->
-        val counts = page.desk.counts[file.path]
-        val ship = page.desk.status
-        val paused = ship?.paused
-        // A computer of 0.29 discards with a long press, as the window's file menu does; not while Git waits.
-        val discardable = ship?.step != null && paused == null && page.desk.working == null
-        var menu by remember { mutableStateOf(false) }
-        Box {
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-                .combinedClickable(enabled = page.ready, role = Role.Button, onLongClick = if (discardable) ({ menu = true }) else null) {
-                    // From a wide screen's panel the diff opens over the card.
-                    if (panel) fleet.open(ReviewPage(page.terminal, focus = file.path))
-                    else page.preview(file.changes.first { !it.staged || file.changes.size == 1 })
-                }
-                .background(if (page.detail?.file?.path == file.path) activeTab else Color.Transparent)
-                .padding(horizontal = 10.dp).testTag("change-${file.path}"),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                LetterOf(file)
-                FileName(file, Modifier.weight(1f))
-                if (ship != null && paused != null) Settle(page, ship, paused, file.path)
-                else if (counts != null) Counts(counts.first, counts.second, 13)
+    val staged = changed.filter { it.staged }
+    val unstaged = changed.filter { it.unstaged }
+    if (staged.isNotEmpty()) {
+        item("staged") { GroupHead(t(R.string.git_staged, staged.size), t(R.string.git_unstage_all), "unstage-all", page) { page.desk.stageAll(false) } }
+        items(staged, key = { "staged/" + it.path }) { file -> FileRow(fleet, page, file, panel, true) }
+    }
+    if (unstaged.isNotEmpty()) {
+        item("unstaged") { GroupHead(t(R.string.git_unstaged, unstaged.size), t(R.string.git_stage_all), "stage-all", page) { page.desk.stageAll(true) } }
+        items(unstaged, key = { "unstaged/" + it.path }) { file -> FileRow(fleet, page, file, panel, false) }
+    }
+}
+
+@Composable
+private fun GroupHead(title: String, action: String, tag: String, page: ReviewPage, press: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), color = ink.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        TextButton(press, Modifier.testTag(tag), enabled = page.desk.working == null) { Text(action, fontSize = 14.sp) }
+    }
+}
+
+/** What happened to a file, in a word (0.31): Changed, New, Deleted, Renamed, in conflict. */
+@Composable
+private fun statusWord(file: ChangedFile): Pair<String, Color> = when (file.letter) {
+    'A' -> t(R.string.git_file_new) to ink.good
+    'D' -> t(R.string.git_file_deleted) to ink.danger
+    'R', 'C' -> t(R.string.git_file_renamed) to ink.muted
+    'U' -> t(R.string.git_file_conflict) to ink.danger
+    else -> t(R.string.git_file_changed) to ink.warning
+}
+
+/** A changed file: [staged] its box (ticked in Staged, open in Changes), none in the one list of an older computer; its name,
+ * what happened to it in a word, its lines. */
+@Composable
+private fun FileRow(fleet: Fleet, page: ReviewPage, file: ChangedFile, panel: Boolean, staged: Boolean?) {
+    val counts = page.desk.counts[file.path]
+    val ship = page.desk.status
+    val paused = ship?.paused
+    // A computer of 0.29 discards with a long press, as the window's file menu does; not while Git waits.
+    val discardable = ship?.step != null && paused == null && page.desk.working == null
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+            .combinedClickable(enabled = page.ready, role = Role.Button, onLongClick = if (discardable) ({ menu = true }) else null) {
+                // From a wide screen's panel the diff opens over the card.
+                if (panel) fleet.open(ReviewPage(page.terminal, focus = file.path))
+                else page.preview(file.changes.firstOrNull { it.staged == (staged == true) } ?: file.changes.first())
             }
-            Menu(menu, { menu = false }) {
-                DropdownMenuItem(text = { Text(t(R.string.git_discard_file), color = ink.danger) }, modifier = Modifier.testTag("discard-${file.path}"),
-                    onClick = {
-                        menu = false
-                        val row = ship?.changes?.firstOrNull { it.path == file.path }
-                        page.desk.discard(listOfNotNull(row?.from?.takeIf { it.isNotEmpty() }, file.path), all = false)
-                    })
+            .background(if (page.detail?.file?.path == file.path) activeTab else Color.Transparent)
+            .padding(start = if (staged != null) 0.dp else 10.dp, end = 10.dp).testTag((if (staged == true) "staged-" else "change-") + file.path),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (staged != null) Checkbox(staged, { on -> page.desk.stage(listOf(file.path), on) }, Modifier.testTag("stage-box-" + file.path),
+                enabled = page.desk.working == null, colors = CheckboxDefaults.colors(checkedColor = ink.text, checkmarkColor = ink.base, uncheckedColor = ink.quiet))
+            Column(Modifier.weight(1f)) {
+                FileName(file, Modifier)
+                val (word, tone) = statusWord(file)
+                Text(word, color = tone, fontSize = 13.sp, maxLines = 1)
             }
+            if (ship != null && paused != null) Settle(page, ship, paused, file.path)
+            else if (counts != null) Counts(counts.first, counts.second, 13)
+        }
+        Menu(menu, { menu = false }) {
+            DropdownMenuItem(text = { Text(t(R.string.git_discard_file), color = ink.danger) }, modifier = Modifier.testTag("discard-${file.path}"),
+                onClick = {
+                    menu = false
+                    val row = ship?.changes?.firstOrNull { it.path == file.path }
+                    page.desk.discard(listOfNotNull(row?.from?.takeIf { it.isNotEmpty() }, file.path), all = false)
+                })
         }
     }
 }
@@ -423,13 +502,13 @@ private fun LazyListScope.commits(fleet: Fleet, page: ReviewPage, panel: Boolean
     val list = page.desk.commits ?: return
     if (list.isEmpty()) return
     item("commits") {
-        val base = commitsSince(page.desk.status)
-        Text(if (base == null) pluralStringResource(R.plurals.ship_commits_alone, list.size, list.size)
-            else pluralStringResource(R.plurals.ship_commits, list.size, list.size, base),
+        // 0.31: "Commits on this branch · 2", the newest ten first and Show more under them.
+        Text(t(R.string.git_commits_here, list.size),
             Modifier.padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 6.dp), color = ink.muted, fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold)
     }
-    items(list, key = { "commit/" + it.key }) { commit ->
+    val shown = page.desk.shownCommits
+    items(list.take(shown), key = { "commit/" + it.key }) { commit ->
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
             .clickable(enabled = page.ready, role = Role.Button) {
                 if (panel) fleet.open(ReviewPage(page.terminal, start = commit)) else page.refresh(commit)
@@ -446,6 +525,9 @@ private fun LazyListScope.commits(fleet: Fleet, page: ReviewPage, panel: Boolean
                 else -> t(R.string.ship_months, days / 30)
             }, color = ink.quiet, fontSize = 13.sp)
         }
+    }
+    if (list.size > shown) item("commits-more") {
+        TextButton({ page.desk.shownCommits = shown + 20 }, Modifier.padding(start = 2.dp).testTag("commits-more")) { Text(t(R.string.git_show_more)) }
     }
 }
 
@@ -472,6 +554,7 @@ private fun CommitSheet(page: ReviewPage, choice: CommitChoice) {
     ModalBottomSheet({ desk.committing = null }, sheetState = sheet, containerColor = ink.sheet, contentColor = ink.text,
         modifier = Modifier.sheetEdge().testTag("commit-sheet")) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 18.dp).imePadding()) {
+            if (desk.amending) Text(t(R.string.git_amend), Modifier.padding(start = 4.dp, bottom = 4.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)) {
                 Sign(S.Branch, tint = ink.muted, size = 15.dp)
@@ -519,8 +602,13 @@ private fun CommitSheet(page: ReviewPage, choice: CommitChoice) {
             desk.sheetProblem?.let { Text(it, Modifier.padding(start = 6.dp, top = 8.dp), color = ink.danger, fontSize = 14.sp) }
             Spacer(Modifier.height(14.dp))
             val text = message.text.toString()
-            val ready = text.isNotBlank() && Shipping.validText(text) && chosen.isNotEmpty() && desk.working == null
-            val label = pluralStringResource(R.plurals.ship_commit_now, chosen.size, chosen.size)
+            // Amending takes what is staged, or nothing but the words anew.
+            val ready = text.isNotBlank() && Shipping.validText(text) && (desk.amending || chosen.isNotEmpty()) && desk.working == null
+            val label = if (desk.amending) t(R.string.git_amend_now) else when (desk.then) {
+                ShipDesk.After.Push -> t(R.string.git_commit_push)
+                ShipDesk.After.Open -> t(R.string.git_commit_push_open)
+                ShipDesk.After.Nothing -> pluralStringResource(R.plurals.ship_commit_now, chosen.size, chosen.size)
+            }
             Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(15.dp))
                 .background(if (ready) ink.text else ink.text.copy(alpha = .2f))
                 .clickable(enabled = ready, role = Role.Button) {
@@ -782,4 +870,61 @@ internal fun conflictWords(ship: ShipStatus, paused: GitPaused): String {
         "Resolve each conflict so that the result keeps what both sides meant, remove the conflict markers, stage the files and run `git ${paused.operation} --continue`."
     if (paused.operation != "merge") words += " If it stops at another conflict, resolve that one the same way until it is done."
     return words
+}
+
+/** Switch Branch…: the branches of the folder, the one checked out ticked; one checked out in another folder says where; a
+ * new branch from here by its name. Where files are changed they go along, or wait aside in Git's stash. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwitchSheet(page: ReviewPage, branches: com.bgnresearch.moonship.bridge.Branches) {
+    val desk = page.desk
+    var keep by remember(branches) { mutableStateOf(false) }
+    val name = rememberTextFieldState("")
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet({ desk.branches = null }, sheetState = sheet, containerColor = ink.sheet, contentColor = ink.text,
+        modifier = Modifier.sheetEdge().testTag("switch-sheet")) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 18.dp).imePadding()) {
+            Text(t(R.string.git_switch_title), Modifier.padding(start = 4.dp, bottom = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            if (branches.changed) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(keep, role = Role.Switch) { keep = it }
+                .padding(horizontal = 4.dp).testTag("switch-keep"), verticalAlignment = Alignment.CenterVertically) {
+                Text(t(R.string.git_switch_keep), Modifier.weight(1f), color = ink.text, fontSize = 15.sp, lineHeight = 20.sp)
+                Switch(keep, onCheckedChange = null)
+            }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                val local = branches.local
+                val remote = branches.remote.filter { r -> local.none { r.endsWith("/$it") } }
+                items(local + remote, key = { it }) { branch ->
+                    val current = branch == branches.current
+                    val elsewhere = branches.held[branch]
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !current && elsewhere == null && desk.working == null, role = Role.Button) { desk.switch(branch, false, keep) }
+                        .padding(horizontal = 8.dp).testTag("switch-$branch"), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Sign(S.Branch, tint = ink.muted, size = 15.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(visibleText(branch), color = if (elsewhere != null) ink.quiet else ink.text, fontSize = 15.5.sp, maxLines = 1,
+                                overflow = TextOverflow.MiddleEllipsis)
+                            if (elsewhere != null) Text(t(R.string.git_switch_held, visibleText(elsewhere.trimEnd('/').substringAfterLast('/'))),
+                                color = ink.quiet, fontSize = 13.sp, maxLines = 1)
+                        }
+                        if (current) Glyph(G.Check, tint = ink.text, size = 18.dp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            val hint = t(R.string.git_switch_new)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BasicTextField(name, Modifier.weight(1f).heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .06f))
+                    .padding(horizontal = 13.dp, vertical = 12.dp).semantics { contentDescription = hint }.testTag("switch-new-name"),
+                    lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+                    textStyle = TextStyle(color = ink.text, fontSize = 16.sp), cursorBrush = SolidColor(ink.tint),
+                    decorator = { field -> Box { if (name.text.isEmpty()) Text(hint, color = ink.quiet, fontSize = 16.sp); field() } })
+                val typed = name.text.toString().trim()
+                TextButton({ desk.switch(typed, true, keep) }, Modifier.testTag("switch-new"), enabled = typed.isNotEmpty() && desk.working == null) {
+                    Text(t(R.string.git_switch_create))
+                }
+            }
+            desk.sheetProblem?.let { Text(said(it), Modifier.padding(start = 6.dp, top = 8.dp), color = ink.danger, fontSize = 14.sp) }
+        }
+    }
 }

@@ -5,8 +5,6 @@
     <string name="tasks_refresh">Read Again</string>
     <string name="tasks_none">No scheduled tasks yet</string>
     <string name="tasks_about">A scheduled task tells an agent the same words on a clock: every morning, on weekdays, once a month or as a cron line says. Each run starts a new workspace, or goes on in one conversation, on the computer you choose, even with every window closed.</string>
-    <string name="tasks_on_computer">Tasks are made and edited in Moonship on the computer they run on.</string>
-    <string name="tasks_edit_on_computer">This task is edited in Moonship on %1$s.</string>
     <string name="tasks_no_computer">Connect to a computer to see its scheduled tasks.</string>
     <string name="tasks_older">Update Moonship on that computer to use Scheduled Tasks there.</string>
     <string name="task_switch">Switched on</string>

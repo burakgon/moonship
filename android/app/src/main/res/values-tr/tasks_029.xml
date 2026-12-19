@@ -4,8 +4,6 @@
     <string name="tasks_refresh">Yeniden Oku</string>
     <string name="tasks_none">Henüz zamanlanmış görev yok</string>
     <string name="tasks_about">Zamanlanmış bir görev, bir ajana aynı sözleri saate göre söyler: her sabah, hafta içi, ayda bir ya da bir cron satırının dediği gibi. Her çalıştırma yeni bir çalışma alanı başlatır ya da tek bir konuşmada sürer; seçtiğiniz bilgisayarda, bütün pencereler kapalıyken bile.</string>
-    <string name="tasks_on_computer">Görevler, çalıştıkları bilgisayardaki Moonship’te oluşturulur ve düzenlenir.</string>
-    <string name="tasks_edit_on_computer">Bu görev %1$s üzerindeki Moonship’te düzenlenir.</string>
     <string name="tasks_no_computer">Zamanlanmış görevlerini görmek için bir bilgisayara bağlanın.</string>
     <string name="tasks_older">Zamanlanmış Görevleri orada kullanmak için o bilgisayardaki Moonship’i güncelleyin.</string>
     <string name="task_switch">Açık</string>

@@ -301,7 +301,7 @@ internal fun IssuesScreen(fleet: Fleet, page: IssuesPage) {
         val repo = listing?.text("repo", 200).orEmpty()
         Top(if (form != null) t(R.string.issue_new_in, visibleText(repo.ifEmpty { project?.name.orEmpty() })) else t(R.string.issues_title),
             project?.let { visibleText(listOf(it.name, it.host.profile.name).joinToString(" · ")) },
-            { Tool(if (form != null) G.X else G.ArrowLeft, t(R.string.back)) { if (form != null) page.form = null else fleet.back() } }) {
+            if (form == null && LocalAsTab.current) null else ({ Tool(if (form != null) G.X else G.ArrowLeft, t(R.string.back)) { if (form != null) page.form = null else fleet.back() } })) {
             if (form == null && project != null) {
                 Tool(G.RefreshCw, t(R.string.issues_refresh), Modifier.testTag("issues-refresh")) { page.read() }
                 Tool(G.SquarePen, t(R.string.issues_new), Modifier.testTag("issues-new")) { page.notice = null; page.form = IssueForm() }

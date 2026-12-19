@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pull_watch">Ajana Haber Ver</string>
+    <string name="pull_watch_line">Bir denetim başarısız olduğunda ya da bir yorum geldiğinde ajan bunu siz bir şeye basmadan duyar: her değişiklikte bir kez, çalışırken ya da size bir şey sorarken asla.</string>
+    <string name="pull_no_checks">Hiç denetim çalışmadı.</string>
+    <string name="pull_checks_passed">Denetimler geçti</string>
+    <string name="pull_resolve_thread">Çözüldü İşaretle</string>
+    <string name="pull_said">Genel</string>
+    <string name="pull_you">%1$s (siz)</string>
+    <string name="pull_handed">Ajana verildi.</string>
+    <string name="ship_checks_passing">Denetimler geçti</string>
+    <string name="git_fetching">Fetch ediliyor…</string>
+    <string name="git_fetch_step">%1$s uzak deposundan fetch et</string>
+    <string name="git_restore_kept">Saklananları geri getir</string>
+</resources>

@@ -15,5 +15,5 @@
     <string name="direct_ports">Yalnızca Direct’e geçmeden önce etkin SSH yönlendirmelerini ve yerel SSH önizlemelerini kapatın.</string>
     <string name="direct_changed">Bilgisayar veya etkin oturumu değişti. Açık terminalinizi kontrol edip tekrar deneyin.</string>
     <string name="direct_forget_note">%1$s için Direct eşleşmesini bu cihazdan kaldırın. Direct bağlantıları kapanır. Hatırlanmasını seçtiğiniz SSH girişi korunur. Bilgisayardaki izin geri alınana veya süresi dolana kadar geçerli kalır.</string>
-    <string name="direct_unconfirmed">Bilgisayar iznin kaldırıldığını doğrulamadı. Eşleşme bu cihazda korundu. Yeniden denemeden önce Mac’inizde Direct ayarlarını kontrol edin.</string>
+    <string name="direct_unconfirmed">Bilgisayar erişimin kaldırıldığını doğrulamadı. Bu telefon eşleşmeyi korudu. Yeniden denemeden önce bilgisayarınızdaki Moonship’e bakın.</string>
 </resources>

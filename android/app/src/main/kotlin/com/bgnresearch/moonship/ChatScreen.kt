@@ -200,7 +200,7 @@ private fun ChatRowView(
     link: (String) -> Unit,
 ) {
     when (row) {
-        is ChatRow.Said -> Said(room, row.item)
+        is ChatRow.Said -> Said(room, row.item) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(row.item, link)
         is ChatRow.Fold -> Fold(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
@@ -215,7 +215,7 @@ private fun ChatRowView(
                     FilesButton(row.turn) { state.fleet.open(ReviewPage(session, turn = room.turnOf(row.turn, words))) }
                 }
                 // As far in as the words it copies.
-                row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}")) }
+                row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}"), named = true) }
                 // Fork from Here and Continue with Another Agent (0.29), beside Copy.
                 row.words?.let { AnswerTakeback(state, room, it) }
             }
@@ -229,7 +229,7 @@ private fun ChatRowView(
 
 /** What you said: a bubble at the right, with what became of it. */
 @Composable
-private fun Said(room: ChatRoom, item: ChatItem) {
+private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.End) {
         // What went along stands over the words.
         val pictures = remember(item) { ChatPicture.of(item) }
@@ -247,7 +247,7 @@ private fun Said(room: ChatRoom, item: ChatItem) {
                     // Set as the answers are: Material spaces letters wider by itself.
                     color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp)
             }
-            Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu) { menu = false } }
+            Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
         val by = (item.json.opt("by") as? String).orEmpty()
@@ -325,6 +325,8 @@ private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
             .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
             .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // A plan's stop says so with the clock, in the waiting ink: never a failure's mark.
+            if (plan) Glyph(G.Clock3, tint = ink.warning, size = 14.dp)
             Text(label, color = if (plan) ink.warning else ink.muted, fontSize = 14.sp)
             Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = if (plan) ink.warning else ink.quiet, size = 14.dp)
         }
@@ -405,8 +407,10 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
             .testTag("step-${item.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StepIcon(item)
-            Text(stepTitle(item), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(json.optString("short").ifEmpty { json.optString("what") }, Modifier.weight(1f), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+            // A step at work is never cut in its middle (0.31): what it runs stands on its own line under it, on two lines.
+            val doing = item.state == "doing"
+            Text(stepTitle(item), if (doing) Modifier.weight(1f) else Modifier, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            if (!doing) Text(json.optString("short").ifEmpty { json.optString("what") }, Modifier.weight(1f), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val add = json.optInt("add", 0)
             val del = json.optInt("del", 0)
@@ -415,6 +419,10 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
                 if (del > 0) Text("−$del", color = ink.danger, fontSize = 13.sp)
             } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
             if (item.state == "doing" && json.optBoolean("stop")) StepStop(room, item)
+        }
+        if (item.state == "doing") (json.optString("what").ifEmpty { json.optString("short") }).takeIf { it.isNotEmpty() }?.let { what ->
+            Text(what, Modifier.padding(start = 28.dp, bottom = 4.dp).testTag("step-what-${item.id}"), color = ink.muted, fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         // A command that runs shows its last lines as they come.
         if (!open && item.state == "doing" && json.optString("verb") == "run" && item.out.isNotBlank()) LiveLines(item)
@@ -569,7 +577,7 @@ private fun FilesButton(turn: ChatItem, open: () -> Unit) {
     Row(Modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f))
         .clickable(role = Role.Button, onClick = open).padding(horizontal = 13.dp).testTag("files-${turn.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Sign(S.Branch, tint = ink.text, size = 15.dp)
+        Glyph(G.FileText, tint = ink.text, size = 15.dp)
         Text(pluralStringResource(R.plurals.chat_files, files, files), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (add > 0) Text("+$add", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (del > 0) Text("−$del", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)

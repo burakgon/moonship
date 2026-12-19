@@ -83,14 +83,16 @@ private fun Brand(short: Boolean, compact: Boolean = false) {
 
 @Composable
 private fun NewConnection(fleet: Fleet, compact: Boolean = false) {
+    // 0.31: two ways first, in words; SSH, keys and finding computers on the network under "Connect Another Way (SSH)…".
+    var other by remember { mutableStateOf(false) }
     Action(t(R.string.pair_scan), icon = G.ScanQrCode, modifier = Modifier.testTag("welcome-pair")) {
         fleet.open(Pairing(scanner = true))
     }
-    Group {
-        Detail(t(R.string.pair_paste), icon = G.ClipboardPaste, modifier = Modifier.testTag("paste-card")) {
-            fleet.open(Pairing())
-        }
-        Rule()
+    Action(t(R.string.pair_paste), icon = G.TextCursorInput, secondary = true, modifier = Modifier.testTag("paste-card")) {
+        fleet.open(Pairing())
+    }
+    if (!other) TextButton({ other = true }, Modifier.fillMaxWidth().testTag("pair-another-way")) { Text(t(R.string.pair_another_way)) }
+    else Group {
         Detail(t(R.string.discover_title), Modifier.testTag("welcome-discover"),
             subtitle = if (compact) null else t(R.string.discover_hint), icon = G.Wifi,
         ) { fleet.open(DiscoveryPage(fleet)) }
@@ -143,8 +145,6 @@ internal fun Welcome(fleet: Fleet) {
 @Composable
 internal fun Add(fleet: Fleet) {
     Page(t(R.string.add_computer), fleet::back) {
-        Section("Moonship Direct")
-        CopyText(t(R.string.pair_direct_hint))
         NewConnection(fleet)
     }
 }

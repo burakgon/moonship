@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,29 +34,75 @@ import kotlinx.coroutines.launch
 internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifier) {
     val session = host.selectedSession ?: return
     val row = host.projects.active
+    val ship = row?.id?.let { host.ships.answers[it] }
+    val ws = row?.takeIf { it.id.isNotEmpty() && host.board.able }
+    val pull = ws?.let { host.board.pulls[it.id] }
+    val number = (pull?.opt("number") as? Number)?.toLong()
+    val room = host.chat(session.id)?.takeIf { it.state?.form != "terminal" }
+    // 0.31: Changes, the pull request and About (the chat's panels) in one column, each named at its head.
+    val tabs = buildList {
+        if (!session.raw) add("changes" to (t(R.string.changes) + (ship?.files?.takeIf { it > 0 }?.let { " $it" } ?: "")))
+        if (ws != null) add("pull" to (if (number != null) t(R.string.tabs_pull_number, number) else t(R.string.pull_menu)))
+        if (room != null && room.state?.can.orEmpty().any { it in setOf("status", "context", "todos", "mcp") }) add("about" to t(R.string.panel_about))
+        add("files" to t(R.string.files))
+    }
+    val shown = fleet.panelOf.takeIf { want -> tabs.any { it.first == want } } ?: tabs.firstOrNull()?.first ?: "files"
     Column(modifier.testTag("side-panel")) {
-        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            for ((files, label) in listOf(false to R.string.changes, true to R.string.files)) {
-                val on = fleet.panelFiles == files
+            items(tabs, key = { it.first }) { (id, label) ->
+                val on = shown == id
                 Box(Modifier.height(36.dp).clip(RoundedCornerShape(10.dp)).background(if (on) activeTab else Color.Transparent)
-                    .clickable(role = Role.Tab) { fleet.panelFiles = files }.semantics { selected = on }
-                    .testTag(if (files) "panel-files" else "panel-changes").padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
-                    Text(t(label), fontSize = 15.sp, color = if (on) ink.text else ink.muted)
+                    .clickable(role = Role.Tab) { fleet.panelOf = id }.semantics { selected = on }
+                    .testTag("panel-$id").padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    Text(label, fontSize = 14.5.sp, color = if (on) ink.text else ink.muted, maxLines = 1)
                 }
             }
         }
-        key(session.id) {
-            if (fleet.panelFiles) {
-                val folder = session.workspaceFolder
-                if (folder.startsWith('/') && host.canUseFiles) PanelFiles(fleet, session, host.projects.inspector(row?.folder ?: folder))
-                else CopyText(t(R.string.file_sftp_missing), Modifier.padding(14.dp))
-            } else if (!session.raw) {
-                val page = remember(session) { ReviewPage(session) }
-                DisposableEffect(page) { onDispose { page.close() } }
-                ChangesList(fleet, page, panel = true)
+        key(session.id, shown) {
+            when (shown) {
+                "files" -> {
+                    val folder = session.workspaceFolder
+                    if (folder.startsWith('/') && host.canUseFiles) PanelFiles(fleet, session, host.projects.inspector(row?.folder ?: folder))
+                    else CopyText(t(R.string.file_sftp_missing), Modifier.padding(14.dp))
+                }
+                "pull" -> if (ws != null) {
+                    val page = remember(ws.id, number) { PullPage(host, ws, number) }
+                    DisposableEffect(page) { onDispose { page.close() } }
+                    androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { PullScreen(fleet, page) }
+                }
+                "about" -> if (room != null) AboutColumn(room)
+                else -> if (!session.raw) {
+                    val page = remember(session) { ReviewPage(session) }
+                    DisposableEffect(page) { onDispose { page.close() } }
+                    ChangesList(fleet, page, panel = true)
+                }
             }
         }
+    }
+}
+
+/** About: the chat's panels one under the other's choice, Status first, as the window's About. */
+@Composable
+private fun AboutColumn(room: ChatRoom) {
+    val can = room.state?.can.orEmpty()
+    val panels = listOf("status" to R.string.panel_status_menu, "context" to R.string.panel_context, "todos" to R.string.panel_todos,
+        "mcp" to R.string.panel_mcp).filter { it.first in can }
+    var at by remember(room) { mutableStateOf(panels.firstOrNull()?.first) }
+    LaunchedEffect(room, at) { at?.takeIf { it != "todos" }?.let { room.look(it) } }
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((id, words) in panels) {
+                val on = at == id
+                Box(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(9.dp)).background(if (on) activeTab else ink.text.copy(alpha = .06f))
+                    .clickable(role = Role.Tab) { at = id }.semantics { selected = on }.testTag("about-$id").padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(t(words), fontSize = 14.sp, color = if (on) ink.text else ink.muted, maxLines = 1)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        at?.let { PanelBody(room, it) }
     }
 }
 

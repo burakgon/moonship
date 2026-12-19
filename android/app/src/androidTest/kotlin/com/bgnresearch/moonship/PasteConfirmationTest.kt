@@ -13,7 +13,7 @@ internal class PasteConfirmationTest : ProjectClient() {
     private val lines = "printf 'RAN-%s\\n' first\nprintf 'RAN-%s\\n' second"
 
     private fun compose(text: String) {
-        press("terminal-more")
+        press("terminal-attach")
         click("compose")
         ui.onNodeWithTag("draft").performTextReplacement(text)
     }

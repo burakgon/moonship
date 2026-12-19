@@ -30,6 +30,8 @@ data class ShipStatus(
     val paused: GitPaused? = null,
     /** The repository has no remote (0.29's last round): nowhere to push, so no step names a push or its count. */
     val remoteless: Boolean = false,
+    /** Git's stash entry of what was kept when the person last switched away from this branch, while it is there (0.29). */
+    val kept: String? = null,
 ) {
     /** The branch it started from, as a person calls it. */
     val baseName get() = base.ifEmpty { baseFrom.substringAfterLast('/') }
@@ -98,6 +100,15 @@ class CommitChoice internal constructor(
     val choosable get() = unstaged != null
     val paths get() = (staged + unstaged.orEmpty()).distinct()
 }
+
+/** The branches of a workspace's folder as `branches` tells them, the key binding Switch to what was seen (0.29). */
+class Branches internal constructor(
+    val workspace: String, internal val key: String, val current: String, val changed: Boolean,
+    val local: List<String>, val remote: List<String>, val held: Map<String, String>,
+)
+
+/** A commit of the branch as `log` tells it (0.31). */
+data class LogCommit(val hash: String, val subject: String, val time: Long, val author: String, val pushed: Boolean)
 
 /** Commit, push and pull request of a saved workspace through its computer
  * (`road-0170/ship/CONTRACT.md`). Never retries a write. */
@@ -174,10 +185,60 @@ class Shipping(private val send: suspend (Request) -> Reply) {
         }
     }
 
+    /** Asks the remote what it has now, as Fetch does; the computer's sentence on what came. */
+    suspend fun fetch(workspace: String): String = directory.call("fetch", workspace) { optString("message", "").take(1024) }
+
     /** Brings a discard back from Git's stash. */
     suspend fun restore(workspace: String, stash: String): String {
         verify((stash.length == 40 || stash.length == 64) && stash.hexId())
         return directory.call("restore", workspace, stash) { optString("message", "").take(1024) }
+    }
+
+    /** Amend Last Commit's preview: what is staged now and the last commit's message (0.29). */
+    suspend fun amendPreview(workspace: String): CommitChoice = directory.call("amend", workspace) {
+        val message = optString("message", "").takeIf { it.length <= TEXT && '\u0000' !in it }.orEmpty()
+        CommitChoice(workspace, receipt(), text("branch"), text("head"), paths("paths"), null, message, flag("hooks"), flag("signed"))
+    }
+
+    /** The last commit made anew with what is staged and [message]. */
+    suspend fun amend(choice: CommitChoice, message: String): String {
+        verify(message.isNotBlank() && validText(message))
+        return directory.call("amend", choice.workspace, choice.key, message) { text("message") }
+    }
+
+    suspend fun branches(workspace: String): Branches = directory.call("branches", workspace) {
+        val held = HashMap<String, String>()
+        optJSONObject("held")?.let { all -> for (name in all.keys().asSequence().take(1000)) (all.opt(name) as? String)?.let { held[name.take(4096)] = it.take(4096) } }
+        Branches(workspace, receipt(), text("current"), optBoolean("changed"), words("local"), words("remote"), held)
+    }
+
+    /** Switches to [to]: a new branch where [new], the changes kept aside where [keep], else carried along. */
+    suspend fun switch(branches: Branches, to: String, new: Boolean, keep: Boolean): String {
+        verify(to.safeLabel(256) && '\n' !in to)
+        val how = listOfNotNull("new".takeIf { new }, if (keep) "keep" else "carry")
+        return directory.call("switch", branches.workspace, branches.key, to, *how.toTypedArray()) { text("message") }
+    }
+
+    /** 0.31: whole files into the index or out of it; an older computer says it does not know the word. */
+    suspend fun stage(workspace: String, paths: List<String>, on: Boolean): String {
+        verify(paths.isNotEmpty() && paths.size <= 10_000 && paths.all { it.safeLabel(4096) })
+        return directory.call(if (on) "stage" else "unstage", workspace, "--", *paths.toTypedArray()) { optString("message", "").take(1024) }
+    }
+
+    suspend fun stageAll(workspace: String, on: Boolean): String =
+        directory.call(if (on) "stage-all" else "unstage-all", workspace) { optString("message", "").take(1024) }
+
+    /** The branch's commits after the newest [skip], at most [count]; whether there are more. */
+    suspend fun log(workspace: String, skip: Int, count: Int, base: String?): Pair<List<LogCommit>, Boolean> {
+        verify(skip >= 0 && count in 1..200)
+        val args = listOfNotNull("log", workspace, skip.toString(), count.toString(), base?.takeIf { it.isNotEmpty() })
+        return directory.call(*args.toTypedArray()) {
+            val list = optJSONArray("commits") ?: JSONArray()
+            (0 until minOf(list.length(), 200)).mapNotNull { list.optJSONObject(it) }.map { c ->
+                LogCommit(c.optString("hash").take(64), c.optString("subject").take(1024), (c.opt("time") as? Number)?.toLong() ?: 0,
+                    c.optString("author").take(256), c.optBoolean("pushed", true))
+            }.filter { it.hash.isNotEmpty() } to optBoolean("more")
+        }
     }
 
     /** With [paths], exactly those files as they are on disk; without, what is staged. */
@@ -233,6 +294,7 @@ private fun JSONObject.ship(workspace: String): ShipStatus {
         rewritten = opt("rewritten") == true,
         paused = (opt("paused") as? JSONObject)?.paused(),
         remoteless = opt("remoteless") == true,
+        kept = ((opt("kept") as? JSONObject)?.opt("stash") as? String)?.takeIf { (it.length == 40 || it.length == 64) && it.hexId() },
     )
 }
 

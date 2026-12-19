@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +25,9 @@ internal val LocalPanelRoom = androidx.compose.runtime.compositionLocalOf { fals
 /** Width from which the list stays at the left of the workspace: width decides, not the device (a folding phone held
  * wide, a tablet); one column below, and one where the window is too low for a list (a phone on its side). */
 internal val WIDE = 700.dp
+
+/** Room beside the list from which a third column stands at the right of the work (0.31): the inner screen of a folding phone. */
+internal val PANEL_ROOM = 600.dp
 
 /** Whether a window of [width] by [height] has the list at the left of the workspace, [height] taken without the
  * keyboard: its coming up never changes the columns. A change there would let the Terminal that holds the focus go
@@ -62,6 +66,7 @@ internal fun Window(fleet: Fleet, host: Computer?) {
                 .coerceAtLeast(0).toDp()
         }
         if (!twoColumns(maxWidth, maxHeight + keyboard) || fleet.saved.isEmpty()) {
+            SideEffect { fleet.besideRoom = false }
             key(host) { if (host == null) Home(fleet) else Workspace(fleet, host) }
             return@BoxWithConstraints
         }
@@ -69,14 +74,20 @@ internal fun Window(fleet: Fleet, host: Computer?) {
         val list = hinge?.let { with(density) { it.left.toDp() } } ?: if (maxWidth >= 1100.dp) 320.dp else 296.dp
         val gap = hinge?.let { with(density) { it.width().toDp() } } ?: 0.dp
         val room = maxWidth - list - gap
+        // 0.31: no card in the middle. New Workspace and a task's form stand beside the work, in the third column; with no
+        // workspace open, in the work's place.
+        val form = fleet.panel?.takeIf { it is TaskForm || it is StartForm }
+        val beside = host == null || room >= PANEL_ROOM
+        SideEffect { fleet.besideRoom = beside }
         Row(Modifier.fillMaxSize().background(ink.base).testTag("wide")) {
             Box(Modifier.width(list).fillMaxHeight()) { Home(fleet, compact = true) }
             Spacer(Modifier.width(gap))
             val card = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
                 .background(Color(ink.terminal.background or 0xff000000.toInt())).border(1.dp, ink.hairline, RoundedCornerShape(12.dp))
             Box(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp, bottom = 8.dp, end = 8.dp, start = if (hinge != null) 8.dp else 0.dp)) {
-                if (host != null) Box(card) {
-                    androidx.compose.runtime.CompositionLocalProvider(LocalPanelRoom provides (room >= 720.dp)) {
+                if (host == null && form != null && beside) Box(card.background(ink.sheet)) { FormBeside(fleet, form) }
+                else if (host != null) Box(card) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPanelRoom provides (room >= PANEL_ROOM)) {
                         key(host) { Workspace(fleet, host, back = false) }
                     }
                 }
@@ -84,8 +95,22 @@ internal fun Window(fleet: Fleet, host: Computer?) {
                     Text(t(R.string.wide_choose), color = ink.quiet, fontSize = 15.sp)
                 }
             }
-            // The panel needs room beside a terminal that is still worth reading.
-            if (host != null && fleet.panelOpen && room >= 720.dp) SidePanel(fleet, host, Modifier.width(340.dp).fillMaxHeight())
+            // 0.31: the third column (Changes, the pull request, About) from an open folding phone's inner screen on; the work
+            // keeps what is left, the column a third of it at most.
+            val column = Modifier.width(if (room >= 900.dp) 380.dp else 300.dp).fillMaxHeight()
+            if (host != null && form != null && room >= PANEL_ROOM) Box(column.padding(top = 8.dp, bottom = 8.dp, end = 8.dp).clip(RoundedCornerShape(12.dp))
+                .background(ink.sheet).border(1.dp, ink.hairline, RoundedCornerShape(12.dp))) { FormBeside(fleet, form) }
+            else if (host != null && fleet.panelOpen && room >= PANEL_ROOM) SidePanel(fleet, host, column)
         }
+    }
+}
+
+/** New Workspace or a task's form beside the work, as a column of its own (0.31). */
+@Composable
+private fun FormBeside(fleet: Fleet, form: Panel) {
+    when (form) {
+        is TaskForm -> TaskColumn(fleet, form)
+        is StartForm -> StartColumn(fleet, form)
+        else -> Unit
     }
 }

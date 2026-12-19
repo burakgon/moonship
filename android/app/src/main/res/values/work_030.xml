@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A pull request's page (0.30), in the iPhone's words. -->
+    <string name="pull_watch">Tell the Agent</string>
+    <string name="pull_watch_line">When a check fails or a comment comes, the agent hears of it without a press: once for each change, and never while it works or asks you something.</string>
+    <string name="pull_no_checks">No checks ran.</string>
+    <string name="pull_checks_passed">Checks passed</string>
+    <string name="pull_resolve_thread">Resolve</string>
+    <string name="pull_said">On the Whole</string>
+    <string name="pull_you">%1$s (you)</string>
+    <string name="pull_handed">Handed to the agent.</string>
+    <!-- Changes (0.30): what the iPhone's has beside the steps of 0.29. -->
+    <string name="ship_checks_passing">Checks passing</string>
+    <string name="git_fetching">Fetching…</string>
+    <string name="git_fetch_step">Fetch from %1$s</string>
+    <string name="git_restore_kept">Restore what you kept</string>
+</resources>

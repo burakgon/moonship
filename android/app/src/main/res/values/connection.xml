@@ -1,13 +1,13 @@
 <resources>
     <string name="add_computer">Add a computer</string>
-    <string name="pair_scan">Scan QR code</string>
-    <string name="pair_paste">Enter or import a code</string>
+    <string name="pair_scan">Scan the Code on Your Computer</string>
+    <string name="pair_paste">Type the Code</string>
     <string name="pair_file">Choose a pairing file</string>
     <string name="pair_label">Pairing code</string>
     <string name="pair_invalid">That code isn’t a Moonship pairing invitation. Scan or paste a new code from the computer.</string>
     <string name="pair_expired">This invitation expired. Open a new pairing code on your computer.</string>
     <string name="pair_camera">Allow camera access to scan the code. Images stay on this phone.</string>
-    <string name="pair_instructions">In Moonship on your computer, choose Computers, then Connect phone.</string>
+    <string name="pair_instructions">In Moonship on your computer: Computers ▸ Connect a Phone…</string>
     <string name="pair_review">Check the computer</string>
     <string name="pair_review_hint">Continue only if this invitation came from the computer you want to use.</string>
     <string name="pair_begin">Pair with %1$s</string>
@@ -17,7 +17,6 @@
     <string name="pair_camera_missing">Couldn’t start the camera. Paste a code or import a file instead.</string>
     <string name="pair_camera_action">Allow camera access</string>
     <string name="pair_direct">Connect your computer</string>
-    <string name="pair_direct_hint">Quick, encrypted access without an SSH password</string>
     <string name="pair_verify_ssh">Check that the SSH key matches your computer. A pairing code from Moonship includes the key.</string>
     <string name="pair_trust">Trust and continue</string>
     <string name="manage_computers">Manage computers</string>
@@ -69,7 +68,7 @@
     <string name="route_prefer">Use Direct when available</string>
     <string name="route_prefer_hint">After SSH sign-in, check for Moonship Direct on that computer.</string>
     <string name="revoke">Revoke access</string>
-    <string name="revoke_direct">Revoke Direct access on the Mac?</string>
+    <string name="revoke_direct">Take this phone\'s access away on the computer?</string>
     <string name="forget_direct">Forget Direct on this device</string>
     <string name="forget_title">Remove %1$s?</string>
     <string name="forget_body">This removes its login and connection details from this device. Work on the computer stays in place.</string>
