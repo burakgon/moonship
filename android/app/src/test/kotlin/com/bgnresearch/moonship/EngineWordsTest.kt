@@ -33,7 +33,7 @@ class EngineWordsTest {
                     assertTrue(english, named >= 2)
                     assertEquals(english, (1..named).toList(), numbered.findAll(english).map { it.groupValues[1].toInt() }.toList())
                     assertEquals(english, (1..named).toList(), numbered.findAll(turkish).map { it.groupValues[1].toInt() }.toList().sorted())
-                    for (filled in listOf(listOf("Codex", "exit 2", "x"), listOf("src/render.rs", "origin/main", "y"), listOf("İçerik.md", "3 commits", "z"))) {
+                    for (filled in listOf(listOf("Codex", "exit 2", "x", "w"), listOf("src/render.rs", "origin/main", "y", "v"), listOf("İçerik.md", "3 commits", "z", "u"))) {
                         val fill = { text: String -> numbered.replace(text) { filled[it.groupValues[1].toInt() - 1] } }
                         assertEquals(english, fill(turkish), words.say(fill(english)))
                     }
@@ -186,6 +186,47 @@ class EngineWordsTest {
         assertEquals(words.say("Codex was not started. Its folder is not trusted."), words.sentences("Codex was not started. Its folder is not trusted."))
         assertEquals("Claude Code 5 saatlik sınırına ulaştı", words.sentences("Claude Code reached its 5-hour limit"))
         assertEquals("Measure the frames. Then stop.", words.sentences("Measure the frames. Then stop."))
+    }
+
+    /** The two kinds of notification of 0.31 as the Core words them (`usage/alerts.rs`): the limit's name a renewed one
+     * carries and the time a banked reset ends in come out whole in Turkish; a name no row knows stays as the Core wrote it. */
+    @Test fun aRenewedLimitAndABankedResetAreSaidWhole() {
+        for ((english, turkish) in listOf(
+            "Claude Code · second can work again" to "Claude Code · second yeniden çalışabilir",
+            "Its week renewed." to "Haftalık sınırı yenilendi.",
+            "Its 5-hour window renewed." to "5 saatlik sınırı yenilendi.",
+            "Its month renewed." to "Aylık sınırı yenilendi.",
+            "Its limit renewed." to "Sınırı yenilendi.",
+            "Its Fable week renewed." to "Fable haftalık sınırı yenilendi.",
+            "Its Gemini Models 5 hours renewed." to "Gemini Models 5 saatlik sınırı yenilendi.",
+            "Its Codex month renewed." to "Codex aylık sınırı yenilendi.",
+            "Its Claude and GPT models limit renewed." to "Claude and GPT models sınırı yenilendi.",
+            "Its 5-hour window and week renewed." to "5 saatlik ve haftalık sınırları yenilendi.",
+            "Its 5-hour window and month renewed." to "5 saatlik ve aylık sınırları yenilendi.",
+            "Its week and month renewed." to "Haftalık ve aylık sınırları yenilendi.",
+            "Its 5-hour window, week and month renewed." to "5 saatlik, haftalık ve aylık sınırları yenilendi.",
+            "Its week and Fable week renewed." to "Haftalık ve Fable haftalık sınırları yenilendi.",
+            "Its 5-hour window and Fable week renewed." to "5 saatlik ve Fable haftalık sınırları yenilendi.",
+            "Its 5-hour window, week and Fable week renewed." to "5 saatlik, haftalık ve Fable haftalık sınırları yenilendi.",
+            // A name no row knows: as the Core wrote it.
+            "Its quarter renewed." to "quarter yenilendi.",
+            "A banked reset of Codex ends today at 18:24" to "Codex için biriktirilmiş bir sıfırlama bugün saat 18:24 olunca bitiyor",
+            "A banked reset of Codex ends tomorrow at 09:20" to "Codex için biriktirilmiş bir sıfırlama yarın saat 09:20 olunca bitiyor",
+            "A banked reset of Codex ends in 44m" to "Codex için biriktirilmiş bir sıfırlamanın bitmesine 44 dakika kaldı",
+            "A banked reset of Codex ends in 18h" to "Codex için biriktirilmiş bir sıfırlamanın bitmesine 18 saat kaldı",
+            "A banked reset of Codex ends in 23h 10m" to "Codex için biriktirilmiş bir sıfırlamanın bitmesine 23 saat 10 dakika kaldı",
+            "A banked reset of Codex ends in 2d" to "Codex için biriktirilmiş bir sıfırlamanın bitmesine 2 gün kaldı",
+            "A banked reset of Codex ends in 2d 23h" to "Codex için biriktirilmiş bir sıfırlamanın bitmesine 2 gün 23 saat kaldı",
+            "2 banked resets of Claude Code · work end today at 18:24" to "Claude Code · work için biriktirilmiş 2 sıfırlama bugün saat 18:24 olunca bitiyor",
+            "2 banked resets of Codex end tomorrow at 09:20" to "Codex için biriktirilmiş 2 sıfırlama yarın saat 09:20 olunca bitiyor",
+            "2 banked resets of Codex end in 44m" to "Codex için biriktirilmiş 2 sıfırlamanın bitmesine 44 dakika kaldı",
+            "2 banked resets of Codex end in 18h" to "Codex için biriktirilmiş 2 sıfırlamanın bitmesine 18 saat kaldı",
+            "2 banked resets of Codex end in 23h 10m" to "Codex için biriktirilmiş 2 sıfırlamanın bitmesine 23 saat 10 dakika kaldı",
+            "2 banked resets of Codex end in 2d" to "Codex için biriktirilmiş 2 sıfırlamanın bitmesine 2 gün kaldı",
+            "2 banked resets of Codex end in 2d 23h" to "Codex için biriktirilmiş 2 sıfırlamanın bitmesine 2 gün 23 saat kaldı",
+            "3 banked. Use it or it is gone." to "3 biriktirilmiş hak var. Kullanın, yoksa gider.",
+            "3 banked. Use them or they are gone." to "3 biriktirilmiş hak var. Kullanın, yoksa giderler.",
+        )) assertEquals(english, turkish, words.say(english))
     }
 
     @Test fun whatIsNotInTheTableStaysAsItCame() {
