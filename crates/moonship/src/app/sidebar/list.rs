@@ -1302,6 +1302,9 @@ impl Bar {
         }
         let x = r.x + p.px(WORDS);
         let mut end = r.x + r.width - p.px(if beside.adds { 34. } else { 10. });
+        if entry.own && beside.sum.is_none() {
+            end = crate::app::pull_marks::draw(self.pulls.get(&entry.workspace), r, end, theme, p);
+        }
         if let Some(sum) = &beside.sum {
             if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme) {
                 p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..r }, icon, 15., ink);
@@ -1342,7 +1345,10 @@ impl Bar {
             state: if entry.spreads() { State::Quiet } else { entry.state },
             inferred: entry.inferred,
         };
-        self.row_marks(&said, r, theme, p);
+        // Its pull request's mark at the end of its first line.
+        let first = Rect { height: if says { p.px(26.) } else { r.height }, ..r };
+        let end = crate::app::pull_marks::draw(self.pulls.get(&entry.workspace), first, r.x + r.width - p.px(10.), theme, p);
+        self.row_marks(&said, Rect { width: end + p.px(8.) - r.x, ..r }, theme, p);
     }
 
     /// A row under a project: at the left who, at the right how it goes. One

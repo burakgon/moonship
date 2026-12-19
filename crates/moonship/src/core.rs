@@ -939,6 +939,7 @@ impl Core {
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         crate::chat::sweep_daily(self.restore_path.clone());
+        crate::projects::watch::start();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 if let Some(t) = self.terminals.get(&id)

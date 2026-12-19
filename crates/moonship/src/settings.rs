@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 13] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps"];
+pub const NAMES: [&str; 14] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "writer"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -70,6 +70,9 @@ pub struct Settings {
     pub agent_updates: bool,
     /// How much of an agent's work a chat shows.
     pub steps: Steps,
+    /// The profile that writes commit messages and pull requests; none
+    /// for the workspace's own agent.
+    pub writer: String,
 }
 
 impl Default for Settings {
@@ -88,6 +91,7 @@ impl Default for Settings {
             chat: false,
             agent_updates: true,
             steps: Steps::Everything,
+            writer: String::new(),
         }
     }
 }
@@ -217,6 +221,13 @@ impl Settings {
             "chat-steps" => {
                 self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
             }
+            "writer" => {
+                let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_@".contains(&b));
+                if !fine {
+                    return Err(format!("writer is the name of a profile, such as claude or codex@work, or nothing for the workspace's own agent; not {value:?}"));
+                }
+                self.writer = value.into();
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -245,6 +256,7 @@ impl Settings {
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
             "chat-steps" => self.steps = now.steps,
+            "writer" => self.writer.clone_from(&now.writer),
             _ => {}
         }
     }
@@ -274,7 +286,8 @@ impl fmt::Display for Settings {
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
         writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
-        writeln!(f, "chat-steps = {}", self.steps.word())
+        writeln!(f, "chat-steps = {}", self.steps.word())?;
+        if self.writer.is_empty() { writeln!(f, "writer =") } else { writeln!(f, "writer = {}", self.writer) }
     }
 }
 
@@ -709,6 +722,20 @@ mod tests {
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
         assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
+        assert!(Settings::default().to_string().contains("\nwriter =\n"));
+    }
+
+    /// The writer chosen in Settings is a profile as it is named, of the
+    /// agent's own account or of another: both come back from the file.
+    #[test]
+    fn the_writer_named_comes_back_as_written() {
+        for id in ["claude", "codex@work"] {
+            let (settings, problems) = Settings::parse(&format!("writer = {id}\n"), &Settings::default());
+            assert!(problems.is_empty() && settings.writer == id, "{problems:?}");
+            assert_eq!(Settings::parse(&settings.to_string(), &Settings::default()).0.writer, id);
+        }
+        let (settings, problems) = Settings::parse("writer = codex work\n", &Settings::default());
+        assert!(problems.len() == 1 && settings.writer.is_empty(), "{problems:?}");
     }
 
     #[test]

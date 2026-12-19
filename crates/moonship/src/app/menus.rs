@@ -144,10 +144,14 @@ pub enum Command {
     /// actions: Open In, with the editor used last, and the menu of all.
     OpenInEditor = 224,
     OpenInMenu = 225,
+    /// The page of the pull request of the workspace in front.
+    PullRequest = 120,
+    /// Search among the pull requests of the workspaces.
+    PullRequests = 121,
 }
 
 impl Command {
-    const ALL: [Command; 88] = [
+    const ALL: [Command; 90] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -236,6 +240,8 @@ impl Command {
         Command::Action9,
         Command::OpenInEditor,
         Command::OpenInMenu,
+        Command::PullRequest,
+        Command::PullRequests,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -277,7 +283,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests => Reach::Front,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
             RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
@@ -386,6 +392,7 @@ const APP_VIEW: Menu = view!(
     Hidden(Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
+    Do("Pull Request", Command::PullRequest as isize, "", 0),
     Do("Switch Between Chat and Terminal", Command::SwitchForm as isize, "t", COMMAND | OPTION),
     Do("About This Conversation", Command::AboutConversation as isize, "", 0),
     Do("Previous Message", Command::PreviousMessage as isize, "", 0),
@@ -443,6 +450,7 @@ pub const APP: [Menu; 7] = [
         items: &[
             Do("Search…", Command::GoToTerminal as isize, "p", COMMAND),
             Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
+            Do("Pull Requests…", Command::PullRequests as isize, "", 0),
             Do("Next Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Separator,
             Do("Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),

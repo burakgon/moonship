@@ -256,6 +256,9 @@ impl Snapshot {
                 whole += &started.computer();
                 // Since 0.29 a project's actions are listed and run.
                 whole += r#","actions":true"#;
+                // Since 0.29 its workspaces' pull requests, and an agent
+                // that writes a commit message or a pull request.
+                whole += r#","pullRequests":true"#;
             }
         }
         whole.push('}');

@@ -503,6 +503,8 @@ pub struct Bar {
     /// The editor Open In opens the workspace in front with: none where
     /// none is found that reaches it.
     pub editor: Option<&'static str>,
+    /// The pull request of each workspace, as its computer last saw it.
+    pub pulls: super::pull_marks::Marks,
 }
 
 impl Bar {
@@ -560,6 +562,7 @@ impl Bar {
             update: None,
             foot: Default::default(),
             editor: None,
+            pulls: Default::default(),
         }
     }
 

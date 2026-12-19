@@ -92,6 +92,8 @@ pub(super) enum Offer {
     Resume(Connection, crate::app::conversations::Conversation, bool),
     /// What a menu of a project's actions or of Open In does.
     Act(super::actions::Act),
+    /// What a menu of the page of a pull request does, in its word.
+    Pull(String),
 }
 
 /// What a chat's menu does.
@@ -703,6 +705,7 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),

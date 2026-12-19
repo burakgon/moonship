@@ -6,7 +6,13 @@ mod checkout;
 mod creation;
 mod deletion;
 mod github;
+mod github_pull;
+pub(crate) mod host;
 mod names;
+mod pulls;
+mod tail;
+pub(crate) mod watch;
+pub(crate) mod writer;
 mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
@@ -74,6 +80,29 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   push ID [KEY]                         preview a push or confirm with its key
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
+  pull ID [NUMBER]                      the pull request of the branch: its checks,
+                                        review threads and comments
+  pull-log ID JOB                       the end of the log of a failed check's job,
+                                        the step it failed at and its notes on lines
+  pull-ask ID NUMBER checks|review|conflicts|thread THREAD
+                                        what an agent is told of the failed checks,
+                                        the comments that wait for an answer, one
+                                        thread of them or a conflict with the base
+  pull-do ID NUMBER ACTION [WORDS...]   reply THREAD TEXT, resolve THREAD, unresolve
+                                        THREAD, comment TEXT, merge|auto METHOD HEAD,
+                                        auto-off, ready, draft, close, reopen,
+                                        edit TITLE BODY, update merge|rebase HEAD,
+                                        queue HEAD, unqueue, request|unrequest LOGIN,
+                                        rerun failed|all, delete-branch
+  pull-watch ID on|off                  tell the agent of failed checks and new
+                                        comments without a press, or stop
+  pulls                                 what the watcher saw of every pull request
+  write ID commit PROFILE [-- PATH...]  a commit message written by the profile's
+                                        agent, from the diff of these files or of
+                                        what is staged
+  write ID pr PROFILE                   a pull request's title and description
+                                        written by the profile's agent
+  write-stop ID                         stop the agent that writes for the workspace
   forget ID                             forget a closed workspace and keep files
   setup FOLDER [--on [COMMAND] | --off | --set COMMAND | --clear]
                                         show the command a new workspace of the
@@ -117,7 +146,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
@@ -178,9 +207,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
-    if matches!(args.first().copied(), Some("ship" | "push" | "commit" | "pr")) {
+    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command)) {
         if !remote {
-            return shipping::run(stream, args);
+            return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
         }
         // The other Core sees its Bridge as the caller. Check this
         // socket's process tree here too, before sending the request.
@@ -382,10 +411,13 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
+        // An agent writes for two and a half minutes at most.
+        (true, ["write", ..]) => 180,
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
+        (true, ["pull" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
         _ => 10,
@@ -429,7 +461,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "upload-part")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "upload-part" | "write")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

@@ -39,6 +39,9 @@ mod hooking;
 mod pages;
 mod reading;
 mod actions;
+mod pull_marks;
+mod pull_page;
+mod writer;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -527,6 +530,11 @@ fn open(
         review_split: !control && native::remembered(REVIEW_SPLIT),
         pull_request: None,
         pull_requests: Vec::new(),
+        pull_page: None,
+        pull_pages: Vec::new(),
+        commit_writing: None,
+        writer_tip: false,
+        pull_marks: Default::default(),
         foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
@@ -1174,6 +1182,15 @@ struct Viewer {
     /// The card for a pull request, and those closed on their way.
     pull_request: Option<super::pull_request::PullRequest>,
     pull_requests: Vec<super::pull_request::PullRequest>,
+    /// The page of a pull request, and those closed, with what was written.
+    pull_page: Option<super::pull_page::PullPage>,
+    pull_pages: Vec<super::pull_page::PullPage>,
+    /// The agent writing a commit message, and whether the pointer's tip
+    /// over its button is shown.
+    commit_writing: Option<super::writer::Writing>,
+    writer_tip: bool,
+    /// What the computer in front noted of its pull requests.
+    pull_marks: super::pull_marks::Poll,
     /// For each tab to close, how many Terminals the Core is asked about,
     /// and what it has told of them.
     foregrounds: Vec<(usize, pane::Foregrounds)>,
@@ -1633,7 +1650,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1641,7 +1658,7 @@ impl Viewer {
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.chrome_input(view, &event) { return; }
-        if self.shipping_input(view, &event) { return; }
+        if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
         if self.document_input(view,&event) {return;}
         if self.explorer_input(view, &event) { return; }
         if self.file_input(view, &event)
@@ -1703,6 +1720,9 @@ impl Viewer {
                 self.tend_starts(view);
                 self.tend_drops(view);
                 self.tend_requests(view);
+                self.tend_pull_page(view);
+                self.tend_pull_marks(view);
+                self.tend_writer(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
                 self.tend_empty(view);
@@ -1810,6 +1830,8 @@ impl Viewer {
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
+                        Command::PullRequest => self.open_pull_page_in_front(view),
+                        Command::PullRequests => self.search(view, super::finder::Scope::PullRequests),
                         Command::NewTabCard => self.open_agent_picker(view),
                         // A chat's own: nothing where none is in front.
                         Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
@@ -3297,6 +3319,8 @@ impl Viewer {
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_actions_page());
+        rows.push_str(&self.describe_pull_page());
+        rows.push_str(&self.describe_pull_marks());
         rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3563,6 +3587,7 @@ impl Viewer {
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_actions_page(view, &mut over);
+        self.draw_pull_page(view, &mut over);
         self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
@@ -3655,7 +3680,7 @@ impl Viewer {
     /// frame for each step, some 24 a second, and none while it is hidden.
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some()) {
             return;
         }
         let step = icons::STEP.as_micros();

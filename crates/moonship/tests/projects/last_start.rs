@@ -22,10 +22,9 @@ fn says(list: &str, folder: &str) -> Option<String> {
 
 fn computer(list: &str) -> &str {
     let at = list.rfind(r#","lastStart":"#).unwrap_or_else(|| panic!("the computer says nothing of its starts: {list}"));
-    // Since 0.29 the computer says after it that it keeps actions.
-    let end = list.strip_suffix(r#","actions":true}"#).map_or(list.len() - 1, str::len);
-    assert!(list[..end].ends_with('}') && list.ends_with('}'), "{list}");
-    &list[at + 13..end]
+    // Keys added since come after it.
+    let rest = &list[at + 13..];
+    &rest[..=rest.find('}').unwrap_or_else(|| panic!("{list}"))]
 }
 
 #[test]
