@@ -89,6 +89,11 @@ impl Viewer {
     /// where it lets neither be changed.
     pub(super) fn hold_agent_picker(&mut self, view: View, id: u32, chip: Rect) {
         view.request_frame();
+        // What a start of Codex offers stands in where its chat told no
+        // models: asked now, it comes while the picker shows.
+        if self.held_agent(id) == Some(agents::Agent::Codex) {
+            self.connection.ask_models(&[agents::Agent::Codex.name().to_owned()], &view.waker());
+        }
         let Some(held) = self.held_of(id) else { return };
         self.finding = None;
         self.agent_picker = Some(AgentPicker::hold(view, self.connection.clone(), chip, held));
@@ -103,8 +108,22 @@ impl Viewer {
         let state = self.talks.options(&self.connection, id)?;
         let bar = self.bar.as_ref()?;
         let profile = bar.profile_of(id);
-        let agent = profile.map(|profile| profile.agent).or_else(|| bar.agent_in(id));
-        Held::of(id, &state, agent, profile.map(|profile| profile.name.clone()).unwrap_or_default(), profile.map(|profile| profile.id.clone()))
+        let agent = self.held_agent(id);
+        // What a start of it offers, none while that is still asked.
+        let known = agent.and_then(|agent| self.connection.models(agent.name()));
+        let asking = known.is_none() && agent.is_some_and(|agent| self.connection.asking_models(agent.name()));
+        let start: Option<&[crate::models::Model]> = match &known {
+            Some(models) => Some(models),
+            None if asking => None,
+            None => Some(&[]),
+        };
+        Held::of(id, &state, agent, profile.map(|profile| profile.name.clone()).unwrap_or_default(), profile.map(|profile| profile.id.clone()), start)
+    }
+
+    /// The agent of the chat of `id`, where the window knows it.
+    fn held_agent(&self, id: u32) -> Option<agents::Agent> {
+        let bar = self.bar.as_ref()?;
+        bar.profile_of(id).map(|profile| profile.agent).or_else(|| bar.agent_in(id))
     }
 
     /// Reads the chat *fixed* shows anew: whether it is still the chat in
