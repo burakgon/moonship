@@ -523,32 +523,21 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
 }
 
 /// The project whole, as the tree shows it.
-/// What a list of the project depends on, as cheaply as it is known: the
-/// project, its Git index and HEAD, its top folder, and whether what starts
-/// with a dot is listed. A file made where Git does not look is listed when
-/// the agent writes, when the window comes to the front, or by a press.
-fn listing_stamp(root: &Path, project: &Key, git: bool, hidden: bool) -> Key {
-    let mut bytes = project.to_vec();
-    bytes.push(u8::from(hidden));
-    let mut stat = |path: &Path| {
-        if let Ok(m) = fs::metadata(path) {
-            for v in [m.dev(), m.ino(), m.len(), m.mtime() as u64, m.mtime_nsec() as u64] {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-        } else {
-            bytes.push(0);
-        }
-    };
-    stat(root);
-    if git {
-        // A worktree's .git names where its own index is.
-        let dot = root.join(".git");
-        let git_dir = match fs::read_to_string(&dot) {
-            Ok(said) => said.strip_prefix("gitdir:").map(|d| root.join(d.trim())).unwrap_or(dot),
-            Err(_) => dot,
-        };
-        stat(&git_dir.join("index"));
-        stat(&git_dir.join("HEAD"));
+/// What the tree shows of a listing, and nothing else: a listing whose
+/// stamp is the one a window has shows the same rows, so that it is told
+/// it is as it was only where it is.
+fn listing_stamp(catalog: &Catalog) -> Key {
+    let mut bytes = catalog.project.to_vec();
+    bytes.extend_from_slice(catalog.root.as_bytes());
+    bytes.extend_from_slice(&[0, u8::from(catalog.git), u8::from(catalog.hidden)]);
+    for path in &catalog.paths {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+    }
+    bytes.push(1);
+    for lazy in &catalog.lazy {
+        bytes.extend_from_slice(lazy.path.as_bytes());
+        bytes.extend_from_slice(&[0, u8::from(lazy.folder), u8::from(lazy.ignored)]);
     }
     sys::sha256(&bytes)
 }
@@ -709,11 +698,12 @@ fn nofollow() -> i32 {
 pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
     if let Act::List { hidden, known } = act {
         let (root, project, git) = project(folder)?;
-        let stamp = listing_stamp(Path::new(&root), &project, git, *hidden);
+        let catalog = whole(root, project, git, *hidden)?;
+        let stamp = listing_stamp(&catalog);
         if known.is_some_and(|k| k == stamp) {
             return Ok(Answer::Unchanged);
         }
-        return whole(root, project, git, *hidden).map(|catalog| Answer::List(Catalog { stamp, ..catalog }));
+        return Ok(Answer::List(Catalog { stamp, ..catalog }));
     }
     let (root, project, git) = project(folder)?;
     if project != key {

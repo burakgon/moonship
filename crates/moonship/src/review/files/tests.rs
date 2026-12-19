@@ -364,12 +364,14 @@ fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
     assert_eq!(lazy(&plain), [("empty".into(), true, false), ("run.log".into(), false, true), ("target".into(), true, true)]);
     let Ok(Answer::List(all)) = act(&repo, Act::List { hidden: true, known: None }) else { panic!() };
     assert_eq!(all.paths, [".env", ".gitignore", "src/main.rs"]);
-    // Asked again with its stamp: nothing more, until the index changes.
+    // Asked again with its stamp: nothing more while the tree would show
+    // the same; a file made below the top folder, where Git does not look,
+    // is listed.
     assert_eq!(act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }), Ok(Answer::Unchanged));
     assert_ne!(all.stamp, plain.stamp);
-    repo.git(&["add", "src/main.rs"]);
+    repo.save("src/feature/new.rs", "");
     let Ok(Answer::List(added)) = act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }) else { panic!() };
-    assert_eq!(added.paths, plain.paths);
+    assert_ne!(added.stamp, plain.stamp);
     let Ok(Answer::Entries(inside)) = act(&repo, Act::Folder { path: "target".into(), hidden: false }) else { panic!() };
     assert_eq!(inside, [("debug".into(), Kind::Folder)]);
     let Ok(Answer::Piece(piece)) = act(&repo, Act::Read { path: "target/debug/app".into(), from: 2, most: 3 }) else { panic!() };

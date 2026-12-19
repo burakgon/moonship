@@ -714,7 +714,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_notes_file_of_rubbish_or_of_a_newer_moonship_is_read_as_none_and_never_written_over() {
+    fn a_notes_file_of_rubbish_is_none_and_one_of_a_newer_moonship_is_left_alone() {
         let note = |n: usize| Note { path: "src/a b.rs".into(), start: n, end: n + 1, lines: vec!["one".into(), "two ✓".into()], body: "Why?".into(), changed: n == 3 };
         let at = ["local".to_owned(), "/tmp/orbit".to_owned()];
         let bytes = encode(&[note(0), note(3)], &at);
@@ -741,15 +741,22 @@ mod tests {
             book.changed = true;
         });
         assert_eq!(std::fs::read(&file).unwrap(), newer);
-        // One that could not be read is not written over either.
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_notes_file_that_could_not_be_read_is_never_written_over() {
+        let folder = std::env::temp_dir().join(format!("ms-unread-notes-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("rubbish");
         std::fs::write(&file, b"not notes").unwrap();
         assert_eq!(count(&file), 0);
         with(&file, |book| {
-            book.notes.push(note(7));
+            book.notes.push(Note { path: "a.rs".into(), start: 0, end: 0, lines: vec!["one".into()], body: "Why?".into(), changed: false });
             book.changed = true;
         });
-        assert_eq!(std::fs::read(&file).unwrap(), b"not notes");
+        let kept = std::fs::read(&file).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(kept, b"not notes");
     }
 }
