@@ -10,6 +10,7 @@ mod github;
 pub(crate) mod issues;
 mod github_issues;
 mod github_pull;
+mod pull_list;
 pub(crate) mod host;
 mod names;
 mod pulls;
@@ -350,6 +351,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
                 return shipping::run(stream, args);
             }
         }
+    }
+    // Which comments from outside the person was shown is the person's to
+    // say, never a program's in one of the Terminals (0.30).
+    if args.first() == Some(&"pull-shown") {
+        granted_here(&stream, remote, "setup-access")?;
     }
     if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command) || shipping_verb(command)) {
         if !remote {
@@ -701,7 +707,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         // Git can merge, rebase or switch a large tree, and run hooks.
         (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
-        (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
+        (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,

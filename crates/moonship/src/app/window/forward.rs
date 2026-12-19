@@ -35,6 +35,9 @@ impl Viewer {
         if let Some(page) = &mut self.issues_page {
             page.ask(&waker);
         }
+        if self.pulls_page.is_some() {
+            self.pulls.ask(&waker);
+        }
         view.request_frame();
     }
 }

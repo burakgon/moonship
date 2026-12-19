@@ -104,6 +104,8 @@ enum Spot {
     /// Hands over what the watcher did not tell, or did not tell by
     /// itself: never sent without the person.
     Untold,
+    /// The comments from outside the repository, on the Conversation tab.
+    Outside,
 }
 
 impl Spot {
@@ -157,6 +159,9 @@ struct Armed {
     /// What changed on GitHub since, said where it stands: its button then
     /// waits for a fresh press.
     stale: Option<String>,
+    /// A merge past a failed check or changes asked for: its confirmation
+    /// names what it goes past.
+    anyway: bool,
 }
 
 /// The presses that change where the pull request stands: one at a time.
@@ -172,6 +177,8 @@ enum Done {
     Acted(Spot, u64, Sent, Result<Page, String>),
     Asked(Result<String, String>),
     Watch(Result<bool, String>),
+    /// What the computer said of the comments shown: nothing to show.
+    Shown,
 }
 
 pub struct PullPage {
@@ -206,6 +213,9 @@ pub struct PullPage {
     hover: Option<Spot>,
     held: Option<Spot>,
     scroll: f64,
+    /// Read Them was pressed: the body goes to the first comment from
+    /// outside the repository once it is laid out.
+    seek_outside: bool,
     /// The presses whose acts are on their way.
     acting: Vec<Spot>,
     asking: bool,
@@ -245,6 +255,8 @@ struct Scene {
     sheet: Rect,
     body: Rect,
     most: f64,
+    /// Where the first comment from outside the repository begins.
+    outside_at: Option<i32>,
 }
 
 impl Scene {
@@ -280,7 +292,6 @@ fn in_body(spot: Spot) -> bool {
             | Spot::Unrequest(_)
             | Spot::CopyLog(_)
             | Spot::LogSite(_)
-            | Spot::Untold
     )
 }
 
@@ -397,6 +408,7 @@ impl PullPage {
             hover: None,
             held: None,
             scroll: 0.,
+            seek_outside: false,
             acting: Vec::new(),
             asking: false,
             watching: false,
@@ -532,6 +544,27 @@ impl PullPage {
         }
     }
 
+    /// The person was shown the comments from outside the repository: the
+    /// computer is told which, and the line that counts them goes.
+    fn show_outside(&mut self, view: View) {
+        let Some(page) = &self.page else { return };
+        if self.outside == 0 {
+            return;
+        }
+        let threads = page.open_threads().flat_map(|thread| &thread.comments);
+        let ids: Vec<String> = page.comments.iter().chain(threads).filter(|c| c.author != page.viewer && !c.trusted()).map(|c| c.id.clone()).take(300).collect();
+        self.outside = 0;
+        if ids.is_empty() {
+            return;
+        }
+        self.work(view, move |connection, id| {
+            let mut args = vec!["pull-shown", id];
+            args.extend(ids.iter().map(String::as_str));
+            let _ = request(connection, &args);
+            Done::Shown
+        });
+    }
+
     fn turn_watch(&mut self, view: View) {
         if self.watching {
             return;
@@ -646,6 +679,7 @@ impl PullPage {
                         Err(reason) => self.says = Some((reason, true)),
                     }
                 }
+                Done::Shown => {}
                 Done::Watch(answer) => {
                     self.watching = false;
                     match answer {
@@ -751,6 +785,18 @@ impl PullPage {
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, theme: &Theme) -> Outcome {
+        let outcome = self.input_here(view, event, size, scale, theme);
+        // Read Them: the first comment from outside, at the top of the body.
+        if std::mem::take(&mut self.seek_outside) {
+            let scene = self.scene(size, scale, theme, 0);
+            if let Some(y) = scene.outside_at {
+                self.scroll = (f64::from(y - scene.body.y) - 14. * scale).clamp(0., scene.most);
+            }
+        }
+        outcome
+    }
+
+    fn input_here(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, theme: &Theme) -> Outcome {
         let scene = self.scene(size, scale, theme, 0);
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
@@ -924,6 +970,22 @@ impl PullPage {
         }
     }
 
+    /// A hand-over's button: the agent by its name.
+    fn ask_words(&self) -> String {
+        match self.agent.as_deref() {
+            Some(agent) if !agent.starts_with("the ") => format!("Ask {agent}"),
+            _ => "Ask an Agent".to_owned(),
+        }
+    }
+
+    /// The mark of the agent the page hands over to, where it is one: the
+    /// four-point star is the writer's, never a hand-over's (0.30).
+    fn agent_icon(&self) -> Option<Icon> {
+        // By its title's first word, which is its program's: "Claude Code".
+        let agent = self.agent.as_deref().filter(|agent| !agent.starts_with("the "))?;
+        Some(Icon::agent(&agent.split(' ').next().unwrap_or_default().to_lowercase())).filter(|icon| *icon != Icon::Agent)
+    }
+
     fn tip(&self, spot: Spot) -> Option<String> {
         let page = self.page.as_ref()?;
         let agent = self.agent.as_deref().unwrap_or("the agent");
@@ -938,6 +1000,7 @@ impl PullPage {
             Spot::LogSite(_) => format!("Open its whole log on {}", page.host),
             Spot::CopyLog(_) => "Copy what is shown of its log".into(),
             Spot::More => "More".into(),
+            Spot::Close => "Close (Esc)".into(),
             Spot::Rerun(true) => "Runs the checks that failed or were cancelled again".into(),
             Spot::Rerun(false) => "Runs every check again".into(),
             Spot::Update => format!("Merges {} into {} on {}", page.base, page.branch, page.host),
@@ -977,9 +1040,12 @@ impl PullPage {
             Spot::Watch => self.turn_watch(view),
             Spot::Tab(tab) => {
                 (self.tab, self.chosen, self.scroll) = (tab, true, 0.);
+                if tab == Tab::Conversation {
+                    self.show_outside(view);
+                }
             }
             Spot::Files => return Outcome::Files,
-            Spot::Methods => return scene.place(Spot::Merge).map_or(Outcome::Stay, Outcome::Methods),
+            Spot::Methods => return scene.place(Spot::Merge).or_else(|| scene.place(Spot::Methods)).map_or(Outcome::Stay, Outcome::Methods),
             // A merge, and a close, ask for a second press, which does what
             // the first one saw: a merge goes with the head and the method
             // shown then, and where they changed it waits for a fresh press.
@@ -988,8 +1054,10 @@ impl PullPage {
                     let words = if spot == Spot::Merge { vec!["merge".into(), armed.method.unwrap_or(Method::Merge).word().to_owned(), armed.head] } else { vec!["close".into()] };
                     self.act(view, spot, words);
                 }
-                _ => {
-                    self.armed = Some(Armed { spot, at: Instant::now(), head: page.head.clone(), method: self.method, stale: None });
+                before => {
+                    // A merge past what holds it stays one when asked again.
+                    let anyway = before.is_some_and(|armed| armed.anyway && armed.spot == spot);
+                    self.armed = Some(Armed { spot, at: Instant::now(), head: page.head.clone(), method: self.method, stale: None, anyway });
                     view.waker().wake_after(ARMED + Duration::from_millis(5));
                 }
             },
@@ -1000,6 +1068,10 @@ impl PullPage {
             Spot::Reopen => self.act(view, spot, vec!["reopen".into()]),
             Spot::Fix => self.ask(view, vec!["checks".into()]),
             Spot::Untold => self.ask(view, vec!["news".into()]),
+            Spot::Outside => {
+                (self.tab, self.chosen, self.scroll, self.seek_outside) = (Tab::Conversation, true, 0., true);
+                self.show_outside(view);
+            }
             Spot::Answer => self.ask(view, vec!["review".into()]),
             Spot::Conflicts => self.ask(view, vec!["conflicts".into()]),
             Spot::Hand(at) => {
@@ -1131,7 +1203,7 @@ impl PullPage {
             last.push(Some(("Delete Branch", "delete-branch")));
         }
         if page.write && live {
-            last.push(Some(("Close Pull Request", "close")));
+            last.push(Some(("Close Pull Request…", "close")));
         }
         if page.write && page.state == "closed" {
             last.push(Some(("Reopen Pull Request", "reopen")));
@@ -1182,7 +1254,12 @@ impl PullPage {
             "request" => return self.menu_at.map_or(Outcome::Stay, Outcome::People),
             "delete-branch" => self.act(view, Spot::DeleteBranch, act(&["delete-branch"])),
             "close" => {
-                self.armed = Some(Armed { spot: Spot::Shut, at: Instant::now(), head: head.clone(), method: self.method, stale: None });
+                self.armed = Some(Armed { spot: Spot::Shut, at: Instant::now(), head: head.clone(), method: self.method, stale: None, anyway: false });
+                view.waker().wake_after(ARMED + Duration::from_millis(5));
+            }
+            // Past what holds it: its confirmation says what it ignores.
+            "merge-anyway" => {
+                self.armed = Some(Armed { spot: Spot::Merge, at: Instant::now(), head: head.clone(), method: self.method, stale: None, anyway: true });
                 view.waker().wake_after(ARMED + Duration::from_millis(5));
             }
             "reopen" => self.act(view, Spot::Reopen, act(&["reopen"])),
@@ -1205,6 +1282,39 @@ impl PullPage {
             self.method = Some(method);
             self.armed = None;
         }
+    }
+
+    /// What holds a merge back on the page: the failed checks, and who
+    /// asked for changes, said as its confirmation names them; nothing
+    /// where nothing does.
+    fn holds(&self, page: &Page) -> Option<String> {
+        if !matches!(page.state, "open") || !page.write {
+            return None;
+        }
+        let counted: Vec<_> = page.checks.iter().filter(|check| check.failed()).collect();
+        let required = counted.iter().filter(|check| check.required).count();
+        let checks = match (counted.len(), required) {
+            (0, _) => None,
+            (1, 1) => Some("1 required check failed".to_owned()),
+            (n, r) if r == n => Some(format!("{n} required checks failed")),
+            (1, _) => Some("1 check failed".to_owned()),
+            (n, 0) => Some(format!("{n} checks failed")),
+            (n, r) => Some(format!("{n} checks failed, {r} of them required")),
+        };
+        let asked: Vec<&str> = page.reviewers.iter().filter(|r| r.state == "changes").map(|r| r.name.as_str()).collect();
+        let changes = (page.review == "changes").then(|| if asked.is_empty() { "a reviewer asked for changes".to_owned() } else { format!("{} asked for changes", asked.join(" and ")) });
+        match (checks, changes) {
+            (Some(a), Some(b)) => Some(format!("{a} and {b}")),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    /// The last item of the menu under the strip's first button where a
+    /// merge is held back: "Merge Anyway…".
+    pub fn anyway(&self) -> Option<&'static str> {
+        let page = self.page.as_ref()?;
+        (self.holds(page).is_some() && page.mergeable != "no" && page.queue == 0 && page.auto.is_none() && !page.queue_required).then_some("Merge Anyway…")
     }
 
     /// The methods the menu offers, each with whether it is the one.
@@ -1261,10 +1371,6 @@ impl PullPage {
             Some(Spot::Merge) => (Spot::Merge, format!("Confirm {}", method_words(method)), Look::Primary),
             _ => (Spot::Merge, method_words(method).to_owned(), look),
         };
-        let shut = match armed {
-            Some(Spot::Shut) => (Spot::Shut, "Confirm Close".to_owned(), Look::Danger),
-            _ => (Spot::Shut, "Close".to_owned(), Look::Quiet),
-        };
         // Its branch, once it served, is deleted as on GitHub.
         if matches!(page.state, "merged" | "closed") && !page.branch_ref.is_empty() {
             buttons.push((Spot::DeleteBranch, "Delete Branch".to_owned(), Look::Plain));
@@ -1279,7 +1385,7 @@ impl PullPage {
             }
             "draft" => {
                 if page.write {
-                    buttons.extend([shut, (Spot::Ready, "Mark Ready for Review".to_owned(), Look::Primary)]);
+                    buttons.push((Spot::Ready, "Mark Ready for Review".to_owned(), Look::Primary));
                 }
                 (Icon::Pencil, c.secondary, "A draft: not ready for a review yet.".to_owned(), checks)
             }
@@ -1330,7 +1436,6 @@ impl PullPage {
                     } else if page.auto.is_some() {
                         buttons.push((Spot::AutoOff, "Cancel Auto-Merge".to_owned(), Look::Plain));
                     } else {
-                        buttons.push(shut);
                         let behind = page.behind && page.can_update && page.mergeable != "no";
                         if behind {
                             buttons.push((Spot::Update, "Update Branch".to_owned(), if failing == 0 && !running { Look::Primary } else { Look::Plain }));
@@ -1341,6 +1446,10 @@ impl PullPage {
                             buttons.push((Spot::Auto, "Merge When Checks Pass".to_owned(), Look::Primary));
                         } else if page.queue_required && page.mergeable != "no" && !behind {
                             buttons.push((Spot::Enqueue, "Add to Merge Queue".to_owned(), merge_look));
+                        } else if self.holds(page).is_some() && page.mergeable != "no" && !behind {
+                            // What holds it is what the strip offers first;
+                            // a merge past it is in the arrow's menu.
+                            buttons.push(if failing > 0 { (Spot::Fix, "Fix the Failing Checks".to_owned(), Look::Primary) } else { (Spot::Answer, "Answer the Review".to_owned(), Look::Primary) });
                         } else if page.mergeable != "no" && !behind {
                             buttons.push(merge(merge_look));
                         }
@@ -1360,8 +1469,26 @@ impl PullPage {
             second = stale;
         }
         // A press that waits for its second has Cancel beside it, and
-        // nothing else.
-        if let Some(armed) = armed
+        // nothing else. A close from the menu, and a merge past what holds
+        // it, say what they do.
+        let anyway = self.armed.as_ref().is_some_and(|armed| armed.anyway && armed.spot == Spot::Merge);
+        if armed == Some(Spot::Shut) {
+            buttons = vec![(Spot::Disarm, "Cancel".to_owned(), Look::Quiet), (Spot::Shut, "Close Pull Request".to_owned(), Look::Danger)];
+            if self.armed.as_ref().is_some_and(|armed| armed.stale.is_none()) {
+                second = format!("This closes #{} on {} without merging it. It can be reopened.", page.number, page.host);
+            }
+        } else if anyway {
+            buttons = vec![(Spot::Disarm, "Cancel".to_owned(), Look::Quiet), (Spot::Merge, format!("{} Anyway", method_words(method)), Look::Danger)];
+            if self.armed.as_ref().is_some_and(|armed| armed.stale.is_none())
+                && let Some(holds) = self.holds(page)
+            {
+                let mut holds = holds;
+                if let Some(first) = holds.get(..1) {
+                    holds = first.to_uppercase() + holds.get(1..).unwrap_or_default();
+                }
+                second = format!("{holds}. Merge anyway?");
+            }
+        } else if let Some(armed) = armed
             && let Some(at) = buttons.iter().position(|(spot, ..)| *spot == armed)
         {
             let confirm = buttons.swap_remove(at);
@@ -1382,7 +1509,7 @@ impl PullPage {
             y = y.max(px(44.)).min((h - height).max(0));
         }
         let sheet = Rect { x, y, width, height };
-        let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held };
+        let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held, outside_at: None };
         let c = theme.chrome;
         // A page as Settings is.
         super::look::page(&mut Paint { marks: &mut d.marks, scale }, size, sheet, theme);
@@ -1391,7 +1518,7 @@ impl PullPage {
         // The comments the agent is not told of by itself, with Hand to
         // the Agent, have a line of the head's own.
         // Without a pull request the head is its title row alone.
-        let high = if self.page.is_none() { px(HEAD - 24.) } else { px(HEAD) + if self.untold_words().is_some() { px(42.) } else { 0 } };
+        let high = if self.page.is_none() { px(HEAD - 24.) } else { px(HEAD) + px(42.) * self.untold_lines().len() as i32 };
         let head = Rect { height: high, ..sheet };
         let strip = Rect { y: head.y + head.height, height: px(STRIP), ..sheet };
         let tabs = Rect { y: strip.y + strip.height, height: px(TABS), ..sheet };
@@ -1452,7 +1579,7 @@ impl PullPage {
             let at = (f64::from(body.height) - bar) * self.scroll.min(most) / most;
             d.fill(Rect { x: sheet.x + sheet.width - px(9.), y: body.y + at.round() as i32, width: px(4.), height: bar.round() as i32 }, 2., tint(c.secondary, 0x70));
         }
-        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, most }
+        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, most, outside_at: d.outside_at }
     }
 
     fn head(&self, d: &mut Draw<'_>, head: Rect, left: i32, right: i32, step: u8) {
@@ -1460,15 +1587,18 @@ impl PullPage {
         let row = Rect { x: left, y: head.y + d.px(16.), width: right - left, height: d.px(30.) };
         let mut end = right + d.px(6.);
         // esc, Refresh, GitHub: from the end back.
-        if head.width >= d.px(420.) {
-            // Esc in a cap, as Settings has it.
-            let w = super::look::close_wide(d.scale);
-            let r = Rect { x: end - w, y: row.y + (row.height - d.px(24.)) / 2, width: w, height: d.px(24.) };
+        {
+            // A close of its own, a cross that says its key in its tip: the
+            // strip's Close is the pull request's, under More.
+            let r = Rect { x: end - d.px(30.), y: row.y, width: d.px(30.), height: row.height };
             let lit = d.lit(Spot::Close);
-            super::look::close(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, lit, d.theme);
+            if lit {
+                d.fill(r, scale::CONTROL, d.theme.over());
+            }
+            d.icon(r, Icon::Close, 12., if lit { c.label } else { c.secondary });
             d.hit(Spot::Close, r);
             let _ = writeln!(d.words, "pr close {r}");
-            end = r.x - d.px(10.);
+            end = r.x - d.px(8.);
         }
         let refresh = Rect { x: end - d.px(30.), y: row.y, width: d.px(30.), height: row.height };
         if d.lit(Spot::Refresh) {
@@ -1591,22 +1721,35 @@ impl PullPage {
         self.untold_notice(d, Rect { x: left, y: 0, width: right - left, height: 0 }, line.y + line.height + d.px(8.));
     }
 
-    /// What the line of the comments the agent is not told of says, while
-    /// the eye is open and there are any.
-    fn untold_words(&self) -> Option<String> {
-        if !self.watch || (self.untold.is_empty() && self.outside == 0) || self.page.is_none() {
-            return None;
+    /// The lines under the head while the eye is open: what the agent was
+    /// not told and why, with the button that hands it over; and how many
+    /// comments came from outside the repository, with the one that shows
+    /// them. Each is a line of its own, in plain words.
+    fn untold_lines(&self) -> Vec<(String, Spot)> {
+        if !self.watch || self.page.is_none() {
+            return Vec::new();
         }
-        let mut words = Vec::new();
+        let agent = self.agent.clone().filter(|agent| !agent.starts_with("the ")).unwrap_or_else(|| "The agent".to_owned());
+        let mut lines = Vec::new();
         if !self.untold.is_empty() {
-            words.push(self.untold.clone());
+            let why = self.untold.strip_prefix("The agent was not told.").or_else(|| self.untold.strip_prefix("The agent was not told:")).unwrap_or(&self.untold).trim();
+            // "Terminal 1 holds no chat Moonship can give words to. …"
+            let terminal = why.strip_prefix("Terminal ").and_then(|rest| rest.split(' ').next()).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            let words = match terminal {
+                Some(n) if why.contains("holds no chat") => format!("{agent} in Terminal {n} is not a chat, so Moonship can't tell it of the last change."),
+                _ => {
+                    let first = why.split_inclusive(". ").next().unwrap_or(why).trim();
+                    if first.is_empty() { format!("Moonship could not tell {agent} of the last change.") } else { format!("Moonship could not tell {agent} of the last change: {first}") }
+                }
+            };
+            lines.push((words, Spot::Untold));
         }
         match self.outside {
             0 => {}
-            1 => words.push("1 comment is from outside the repository: read it before your agent does.".into()),
-            n => words.push(format!("{n} comments are from outside the repository: read them before your agent does.")),
+            1 => lines.push(("1 comment comes from someone outside the repository.".to_owned(), Spot::Outside)),
+            n => lines.push((format!("{n} comments come from people outside the repository."), Spot::Outside)),
         }
-        Some(words.join(" "))
+        lines
     }
 
     fn strip(&self, d: &mut Draw<'_>, page: &Page, strip: Rect, left: i32, right: i32, step: u8) {
@@ -1618,7 +1761,7 @@ impl PullPage {
         let mid = strip.y + (strip.height - d.px(BUTTON)) / 2;
         let mut placed = Vec::new();
         for (spot, words, look) in buttons.iter().rev() {
-            let split = *spot == Spot::Merge && page.methods.len() > 1 && !self.armed.as_ref().is_some_and(|armed| armed.spot == Spot::Merge);
+            let split = (*spot == Spot::Merge && page.methods.len() > 1 || matches!(spot, Spot::Fix | Spot::Answer) && self.anyway().is_some()) && !self.armed.as_ref().is_some_and(|armed| armed.spot == Spot::Merge);
             let more = if split { d.px(28.) } else { 0 };
             let w = d.wide(Style::Tab, words) + d.px(26.) + more;
             let r = Rect { x: end - w, y: mid, width: w, height: d.px(BUTTON) };
@@ -1642,7 +1785,12 @@ impl PullPage {
                     d.hit(*spot, main);
                     d.hit(Spot::Methods, chevron);
                 }
-                let _ = writeln!(d.words, "pr merge {main} {words}{}", if usable { "" } else { " off" });
+                let name = match spot {
+                    Spot::Fix => "fix-main",
+                    Spot::Answer => "answer-main",
+                    _ => "merge",
+                };
+                let _ = writeln!(d.words, "pr {name} {main} {words}{}", if usable { "" } else { " off" });
                 let _ = writeln!(d.words, "pr methods {chevron} {}", self.method.map_or("", Method::word));
             } else {
                 d.button(*spot, main, words, *look, !self.busy(*spot));
@@ -1661,7 +1809,9 @@ impl PullPage {
         };
         d.text(one, &first, Style::Tab, Align::Start, c.label);
         if let Some(two) = two {
-            d.text(two, &visible(&second), Style::Note, Align::Start, c.secondary);
+            // A merge past what holds it says so in red.
+            let warns = self.armed.as_ref().is_some_and(|armed| armed.anyway && armed.stale.is_none());
+            d.text(two, &visible(&second), Style::Note, Align::Start, if warns { d.theme.danger() } else { c.secondary });
         }
         let _ = writeln!(d.words, "pr standing {strip} {first} | {second}");
     }
@@ -1721,14 +1871,17 @@ impl PullPage {
             }
             _ => None,
         };
-        if let Some((spot, words)) = ask {
+        // Where the strip offers it first, it is not offered twice.
+        let in_strip = ask.is_some_and(|(spot, _)| self.standing(page, d.theme).4.iter().any(|(placed, ..)| *placed == spot));
+        if let Some((spot, words)) = ask.filter(|_| !in_strip) {
             let shown = if self.asking { "Asking…" } else { words };
-            let w = d.wide(Style::Tab, shown) + d.px(26. + 20.);
+            let icon = if self.asking { Some(Icon::Spinner(step)) } else { self.agent_icon() };
+            let w = super::look::button_wide(shown, icon.is_some(), d.scale);
             let r = Rect { x: right - w, y: tabs.y + (tabs.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
             if r.x > x + d.px(12.) {
                 let usable = self.agent.is_some() && !self.asking;
                 let state = super::look::State::hover(d.lit(spot)).off(!usable);
-                super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, shown, Some(if self.asking { Icon::Spinner(step) } else { Icon::Agent }), super::look::Kind::Plain, state, d.theme);
+                super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, shown, icon, super::look::Kind::Plain, state, d.theme);
                 if usable {
                     d.hit(spot, r);
                 }
@@ -1746,23 +1899,33 @@ impl PullPage {
     /// comments it is not told of by itself, with the button that hands
     /// them over: where the next line starts.
     fn untold_notice(&self, d: &mut Draw<'_>, at: Rect, y: i32) -> i32 {
-        let Some(words) = self.untold_words() else { return y };
-        let label = if self.asking { "Asking…" } else { "Hand to the Agent" };
-        let w = super::look::button_wide(label, true, d.scale);
-        let button = Rect { x: at.x + at.width - w, y, width: w, height: d.px(scale::CONTROL_HIGH) };
-        let room = (button.x - at.x - d.px(16.)).max(1);
-        let shown = cut_end(Style::Note, &visible(&words), f64::from(room) / d.scale);
-        let text = Rect { x: at.x, y, width: room, height: button.height };
-        d.text(text, &shown, Style::Note, Align::Start, d.theme.status_label("blocked"));
-        let usable = self.agent.is_some() && !self.asking;
-        let state = super::look::State::hover(d.lit(Spot::Untold)).off(!usable);
-        super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, button, label, Some(Icon::Agent), super::look::Kind::Plain, state, d.theme);
-        if usable {
-            d.hit(Spot::Untold, button);
+        let mut y = y;
+        for (words, spot) in self.untold_lines() {
+            let (label, icon) = match spot {
+                Spot::Untold if self.asking => ("Asking…".to_owned(), Some(Icon::Spinner(0))),
+                Spot::Untold => (self.ask_words().replacen("Ask ", "Hand to ", 1), self.agent_icon()),
+                _ => ("Read Them".to_owned(), None),
+            };
+            let w = super::look::button_wide(&label, icon.is_some(), d.scale);
+            let button = Rect { x: at.x + at.width - w, y, width: w, height: d.px(scale::CONTROL_HIGH) };
+            let room = (button.x - at.x - d.px(16.)).max(1);
+            let shown = cut_end(Style::Note, &visible(&words), f64::from(room) / d.scale);
+            let mark = Rect { x: at.x, y, width: d.px(14.), height: button.height };
+            d.icon(mark, if spot == Spot::Untold { Icon::Eye } else { Icon::Warn }, 12., d.theme.chrome.tertiary);
+            let text = Rect { x: at.x + d.px(22.), y, width: room - d.px(22.), height: button.height };
+            d.text(text, &shown, Style::Note, Align::Start, d.theme.chrome.secondary);
+            let usable = spot == Spot::Outside || self.agent.is_some() && !self.asking;
+            let state = super::look::State::hover(d.lit(spot)).off(!usable);
+            super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, button, &label, icon, super::look::Kind::Plain, state, d.theme);
+            if usable {
+                d.hit(spot, button);
+            }
+            let name = if spot == Spot::Untold { "untold" } else { "outside" };
+            let _ = writeln!(d.words, "pr {name} {} {words}", Rect { x: at.x, y, width: at.width, height: button.height });
+            let _ = writeln!(d.words, "pr {name}-button {button} {label}{}", if usable { "" } else { " off" });
+            y = button.y + button.height + d.px(10.);
         }
-        let _ = writeln!(d.words, "pr untold {} {words}", Rect { x: at.x, y, width: at.width, height: button.height });
-        let _ = writeln!(d.words, "pr tell {button} {label}{}", if usable { "" } else { " off" });
-        button.y + button.height
+        y
     }
 
     fn checks_body(&self, d: &mut Draw<'_>, page: &Page, at: Rect, body: Rect, step: u8) -> i32 {
@@ -2107,10 +2270,14 @@ impl PullPage {
             let resolve_words = if thread.resolved { "Unresolve" } else { "Resolve" };
             let rw = d.wide(Style::Tab, resolve_words) + d.px(22.);
             let resolve = Rect { x: at.x + at.width - d.px(10.) - rw, y: head_y - d.px(2.), width: rw, height: d.px(26.) };
-            // Beside Resolve: GitHub, and the agent.
-            let site = Rect { x: resolve.x - d.px(6. + 26.), width: d.px(26.), ..resolve };
-            let hand = Rect { x: site.x - d.px(2. + 26.), width: d.px(26.), ..resolve };
-            let handy = live && !thread.resolved && self.agent.is_some();
+            // Beside Resolve, in words: GitHub, and the agent by its name.
+            let site_words = format!("Open on {}", page.host);
+            let site_w = super::look::button_wide(&site_words, false, d.scale);
+            let site = Rect { x: resolve.x - d.px(6.) - site_w, width: site_w, ..resolve };
+            let hand_words = self.ask_words();
+            let hand_w = super::look::button_wide(&hand_words, self.agent_icon().is_some(), d.scale);
+            let hand = Rect { x: site.x - d.px(6.) - hand_w, width: hand_w, ..resolve };
+            let handy = live && !thread.resolved && self.agent.is_some() && hand.x > x + d.px(160.);
             let head = Rect { x, y: head_y, width: if handy { hand.x } else { site.x } - x - d.px(8.), height: d.px(22.) };
             inside.push((head, place.clone(), thread.outdated));
             y = head_y + d.px(30.);
@@ -2141,14 +2308,11 @@ impl PullPage {
                     }
                 }
                 d.button(Spot::Resolve(index), resolve, if self.acting.contains(&Spot::Resolve(index)) { "Working…" } else { resolve_words }, Look::Plain, !self.busy(Spot::Resolve(index)));
-                for (spot, rect, icon) in [(Spot::ThreadSite(index), site, Icon::Browser), (Spot::Hand(index), hand, Icon::Agent)] {
-                    if spot == Spot::Hand(index) && !handy {
-                        continue;
-                    }
-                    if d.lit(spot) {
-                        d.fill(rect, 7., c.hover);
-                    }
-                    d.icon(rect, icon, 13., if d.lit(spot) { c.label } else { c.secondary });
+                let (site_state, hand_state) = (super::look::State::hover(d.lit(Spot::ThreadSite(index))), super::look::State::hover(d.lit(Spot::Hand(index))));
+                super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, site, &site_words, None, super::look::Kind::Quiet, site_state, d.theme);
+                if handy {
+                    let icon = self.agent_icon();
+                    super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, hand, &hand_words, icon, super::look::Kind::Plain, hand_state, d.theme);
                 }
                 for (cy, comment, lines) in &said {
                     self.comment_marks(d, comment, lines, Rect { x, y: *cy, width: inner, height: 0 }, now, page);
@@ -2175,10 +2339,10 @@ impl PullPage {
             d.hit(Spot::Field(index), field);
             d.hit(Spot::Resolve(index), resolve);
             d.hit(Spot::ThreadSite(index), site);
-            let _ = writeln!(d.words, "pr thread-site-{index} {site}");
+            let _ = writeln!(d.words, "pr thread-site-{index} {site} {site_words}");
             if handy {
                 d.hit(Spot::Hand(index), hand);
-                let _ = writeln!(d.words, "pr hand-{index} {hand}");
+                let _ = writeln!(d.words, "pr hand-{index} {hand} {hand_words}");
             }
             let _ = writeln!(d.words, "pr thread-{index} {card} {} {place}{}", if thread.resolved { "resolved" } else { "open" }, if thread.outdated { " outdated" } else { "" });
             for (n, (cy, comment, _)) in said.iter().enumerate() {
@@ -2266,6 +2430,19 @@ impl PullPage {
             d.text(tag, word, Style::Age, Align::Center, ink);
             x = tag.x + tag.width + d.px(10.);
         }
+        // Words from outside the repository say so, beside who wrote them.
+        if comment.author != page.viewer && !comment.trusted() && !comment.body.trim().is_empty() {
+            let word = "Outside the repository";
+            let ink = d.theme.status_label("blocked");
+            let tag = Rect { x, y: line.y + d.px(1.), width: d.wide(Style::Age, word) + d.px(12.), height: d.px(18.) };
+            d.fill(tag, 5., tint(ink, 0x24));
+            d.text(tag, word, Style::Age, Align::Center, ink);
+            x = tag.x + tag.width + d.px(10.);
+            if d.outside_at.is_none() {
+                d.outside_at = Some(at.y);
+            }
+            let _ = writeln!(d.words, "pr outside-comment {} {}", Rect { height: d.px(20.), ..at }, comment.author);
+        }
         if comment.at > 0 {
             let age = super::shipping::age(now, comment.at);
             d.text(Rect { x, width: d.wide(Style::Age, &age) + 1, ..line }, &age, Style::Age, Align::Start, c.tertiary);
@@ -2297,6 +2474,7 @@ struct Draw<'t> {
     theme: &'t Theme,
     hover: Option<Spot>,
     held: Option<Spot>,
+    outside_at: Option<i32>,
 }
 
 impl Draw<'_> {

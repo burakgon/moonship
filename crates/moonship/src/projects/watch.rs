@@ -298,7 +298,20 @@ pub(super) fn tellable(page: &Page, note: &Note, gh: &super::github::Github, eve
     if parts.is_empty() {
         return None;
     }
-    let mut text = format!("An update on pull request #{}, which Moonship watches for you:\n\n", page.number);
+    // Its first line says what changed, as the chat's card of it and the
+    // list's row show it: "Pull request #128: 1 check failed."
+    let mut what: Vec<String> = Vec::new();
+    for (key, _) in &parts {
+        match key.split_once(':').map_or("", |(kind, _)| kind) {
+            "checks" => {
+                let failed = page.checks.iter().filter(|check| check.failed()).count();
+                what.push(if failed == 1 { "1 check failed".to_owned() } else { format!("{failed} checks failed") });
+            }
+            "conflict" => what.push(format!("it conflicts with {}", page.base)),
+            _ => what.push("new comments came".to_owned()),
+        }
+    }
+    let mut text = format!("Pull request #{}: {}.\nMoonship watches it for you, and tells you what changed:\n\n", page.number, what.join(", and "));
     text += &parts.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n\n---\n\n");
     Some((parts.into_iter().map(|(key, _)| key).collect(), text, comments_only))
 }

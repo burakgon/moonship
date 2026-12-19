@@ -146,8 +146,10 @@ impl Ship {
         format!("{selected}{}", text.trim()).trim().to_owned()
     }
 
+    /// How often the panel asked GitHub of its branch: the page of pull
+    /// requests' own reading of the open ones is not the panel's.
     fn asked(&self) -> usize {
-        std::fs::read_to_string(self.host.0.join("asked")).map_or(0, |text| text.lines().filter(|line| line.contains("repository(owner:")).count())
+        std::fs::read_to_string(self.host.0.join("asked")).map_or(0, |text| text.lines().filter(|line| line.contains("repository(owner:") && !line.contains("states:OPEN")).count())
     }
 }
 
