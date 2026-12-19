@@ -101,7 +101,10 @@ fn step(p: &ship::Progress, paused: &ship::Paused, next: &str, reason: &str) -> 
     if next == "open" {
         return ("open", String::new());
     }
-    let why = if !reason.is_empty() {
+    let why = if p.remoteless && p.push.is_none() && (reason.is_empty() || reason == ship::NO_ORIGIN) {
+        // No count of commits to push where there is nowhere to push them.
+        "Nothing to commit. This repository has no remote.".into()
+    } else if !reason.is_empty() {
         reason.to_owned()
     } else if p.behind && p.behind_count == 0 {
         "Its remote has commits that this computer has not fetched yet.".into()
@@ -180,7 +183,7 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
             r#"{{"version":1,"workspace":{},"git":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
             r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
             r#""pr":{},"next":"{}","reason":{},"changes":[{}],"commits":{},"#,
-            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{},"recent":[{}]}}"#,
+            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{},"recent":[{}]{}}}"#,
         ),
         quoted(id), git, quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.changes.files.len(),
         p.changes.added, p.changes.removed, p.changes.complete, p.ahead, p.published, quoted(remote), quoted(target),
@@ -190,6 +193,8 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         kept(folder, git, &p.branch),
         // A branch with nothing of its own, as its base is: its newest commits.
         if own.as_ref().is_some_and(|own| !own.commits.is_empty()) || !git { String::new() } else { recent(folder, &p.head) },
+        // Since 0.29's last round, at the end and only where it is so.
+        if git && p.remoteless { r#","remoteless":true"# } else { "" },
     );
     // Since 0.29, at the end: the repository's own settings that run
     // programs: to allow, or, where a person allowed them, to stop.

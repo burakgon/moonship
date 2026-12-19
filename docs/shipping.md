@@ -53,7 +53,10 @@ each with `path`, `took` (`ours`, `theirs`, `deleted` or `edited`),
 `kind`, and `undo`: whether it can be put back without losing what
 someone wrote. `kept` is the stash a switch of branch left on this branch, with
 `stash` and `to`, or `null`. `recent` lists the newest commits of a branch
-with none of its own. `programs`, last, is there only where the
+with none of its own. `remoteless`, after it, is `true` only where the
+repository has no remote at all: no step then pushes or counts commits to
+push, and `why` says "Nothing to commit. This repository has no remote."
+`programs`, last, is there only where the
 repository's own Git settings run programs: the answer of `programs`
 below, with `allowed` true where a person allowed them as they are. A computer before 0.29 leaves all of these out.
 

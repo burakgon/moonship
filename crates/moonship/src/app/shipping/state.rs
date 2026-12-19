@@ -340,6 +340,9 @@ pub struct State {
     pub programs: Option<Programs>,
     /// A person allowed them as they are: the panel offers to stop.
     pub programs_allowed: bool,
+    /// The repository has no remote at all: no step pushes, and none says
+    /// it would. A computer before 0.29 does not tell it.
+    pub remoteless: bool,
 }
 
 /// The settings of a repository that run programs, as its computer tells
@@ -512,6 +515,7 @@ impl State {
             programs_allowed: root
                 .get("programs")
                 .is_some_and(|value| flag(body, value, "allowed") == Some(true) && array(value, "list").is_some_and(|list| !list.is_empty())),
+            remoteless: flag(body, &root, "remoteless") == Some(true),
         })
     }
 
@@ -520,7 +524,7 @@ impl State {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
             next: None, reason: String::new(), commits: None, recent: Vec::new(), behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
-            why: String::new(), kept: None, onward: false, programs: None, programs_allowed: false,
+            why: String::new(), kept: None, onward: false, programs: None, programs_allowed: false, remoteless: false,
         }
     }
 
@@ -654,7 +658,8 @@ impl State {
         match &self.paused {
             Some(paused) => format!("Continue {}", paused.operation.word()),
             None if !self.files.is_empty() => self.says(Step::Commit),
-            None if self.ahead > 0 => self.says(Step::Push),
+            // Nowhere to push: no count of commits to push.
+            None if self.ahead > 0 && !self.remoteless => self.says(Step::Push),
             // Pushed, with commits of its own and no pull request yet: one
             // is what would come, where this computer can open one.
             None if self.published && self.has_commits() && self.pull.is_none() => "Open pull request".into(),
