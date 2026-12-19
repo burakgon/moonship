@@ -2584,6 +2584,7 @@ impl Viewer {
         }
         // A window onto one Terminal closes with it; the App shows another.
         if gone && !self.control && self.bar.is_none() {
+            super::talk::let_go_pending();
             self.app.terminate();
         }
     }
@@ -3758,6 +3759,9 @@ impl Viewer {
     /// Quits, installing first an update that is ready: the next launch
     /// is of it, and the Terminals run on in it.
     fn quit(&self, view: View) {
+        // Drafts let go in a list still open go now: an App that quits, also
+        // for an update, closes its lists (0.29).
+        super::talk::let_go_pending();
         if let Some(updater) = &self.updater {
             updater.install_ready();
         }
