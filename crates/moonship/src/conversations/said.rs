@@ -17,6 +17,7 @@ use crate::chat::js::J;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
 
@@ -226,13 +227,17 @@ fn memory() -> MutexGuard<'static, Memory> {
 /// those in `folders` alone if any is named; from the `from`th of the list,
 /// until `until` or until `FOUND` are found.
 pub fn search(others: &[Elsewhere], words: &Words, folders: &[String], from: usize, until: Instant) -> Searched {
+    // A newer search here stops this one: the words were typed on.
+    static NEWEST: AtomicU64 = AtomicU64::new(0);
+    let mine = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
+    let newer = || NEWEST.load(Ordering::Relaxed) != mine;
     let homes = places(others);
     let all = super::list_in(&homes, &mut super::memo());
-    search_in(&homes, all, words, folders, from, until)
+    search_in(&homes, all, words, folders, from, until, newer)
 }
 
 /// The same, of these conversations, in these folders of their agents.
-fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[String], from: usize, until: Instant) -> Searched {
+fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[String], from: usize, until: Instant, newer: impl Fn() -> bool) -> Searched {
     let within = |folder: &str| folders.is_empty() || folders.iter().any(|here| folder == here || folder.strip_prefix(here.as_str()).is_some_and(|rest| rest.starts_with('/')));
     let all: Vec<Conversation> = all.into_iter().filter(|c| within(&c.folder)).collect();
     let mut searched = Searched { found: Vec::new(), read: from.min(all.len()), of: all.len() };
@@ -241,7 +246,7 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
         return searched;
     }
     for c in all.into_iter().skip(from) {
-        if Instant::now() >= until || searched.found.len() >= FOUND {
+        if Instant::now() >= until || searched.found.len() >= FOUND || newer() {
             break;
         }
         searched.read += 1;
@@ -468,7 +473,7 @@ mod tests {
         let homes: Vec<Place> = vec![(claude, Some(home.join("claude")), String::new()), (antigravity, Some(home.join("agy")), String::new())];
         let all = super::super::list_in(&homes, &mut super::super::Memo::default());
         let until = Instant::now() + std::time::Duration::from_secs(10);
-        let found = search_in(&homes, all.clone(), &Words::of("socket"), &[], 0, until);
+        let found = search_in(&homes, all.clone(), &Words::of("socket"), &[], 0, until, || false);
         assert_eq!((found.read, found.of), (3, 3));
         let mut ids: Vec<&str> = found.found.iter().map(|(c, _)| c.id.as_str()).collect();
         ids.sort_unstable();
@@ -481,8 +486,10 @@ mod tests {
         assert!(hit.str("line").is_some_and(|line| line.contains("socket")) && hit.num("at").is_some() && hit.get("you").is_some());
         assert_eq!(hit.arr("spots")[0].as_arr().len(), 2);
         // Elsewhere, or past the end of the list: nothing.
-        assert!(search_in(&homes, all.clone(), &Words::of("socket"), &["/elsewhere".into()], 0, until).found.is_empty());
-        let past = search_in(&homes, all, &Words::of("socket"), &[], 3, until);
+        assert!(search_in(&homes, all.clone(), &Words::of("socket"), &["/elsewhere".into()], 0, until, || false).found.is_empty());
+        let past = search_in(&homes, all.clone(), &Words::of("socket"), &[], 3, until, || false);
+        // Stopped by a newer one before it read any.
+        assert_eq!(search_in(&homes, all, &Words::of("socket"), &[], 0, until, || true).read, 0);
         assert_eq!((past.found.len(), past.read, past.of), (0, 3, 3));
         let _ = std::fs::remove_dir_all(&home);
     }

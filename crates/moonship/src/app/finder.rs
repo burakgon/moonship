@@ -801,6 +801,8 @@ impl Finder {
                 None if self.typed().is_empty() => "No conversations to resume here yet",
                 None => self.said.first().and_then(|said| said.error.as_deref()).unwrap_or("Nothing found"),
             }
+        } else if self.scope == Scope::Everything && self.typed().is_empty() {
+            "No workspaces yet. Type to find a command, a setting or a conversation"
         } else if self.saying_waits() || self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
             "Looking…"
         } else {
@@ -910,10 +912,13 @@ impl Finder {
         }
         // How far the computers have read, while they read.
         let reading = self.said.iter().filter_map(Saying::reading).next();
-        let told = match &reading {
-            Some(words) => Some(words.as_str()),
-            None if self.chips() && self.typed().len() < 2 => Some("\"two words\" finds them together"),
-            None => None,
+        // Or why a computer could not tell.
+        let failed = self.said.iter().find_map(|said| said.error.as_deref());
+        let told = match (&reading, failed) {
+            (Some(words), _) => Some(words.as_str()),
+            (None, Some(why)) if !self.rows.is_empty() => Some(why),
+            (None, _) if self.chips() && self.typed().len() < 2 => Some("\"two words\" finds them together"),
+            _ => None,
         };
         if let Some(words) = told {
             let w = ((Style::Note.wide(words) * p.scale).ceil() as i32).min(right - x);
