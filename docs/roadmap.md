@@ -63,6 +63,11 @@ order can change. Tell us in an
 - `moonship status` gives a stopped agent the last status it told.
 - Changes is not read again for a chat’s turns while that chat was never
   shown in this window.
+- Messages that waited as Moonship restarted go only with Resume, not by
+  themselves once a later turn ends well.
+- A scheduled task for OpenCode or another agent over ACP runs only in a
+  folder trusted in a chat first: open a chat of that agent there and answer
+  its card.
 - A PDF opens in the window on a Mac alone.
 - A computer with a Moonship before 0.29 works as before: where it is asked
   for something of 0.29, the window says to update Moonship there.
