@@ -45,8 +45,8 @@
 
 - Panels open above the field for what the agent’s own program shows with its commands: Claude Code Status or Codex Status, Context, MCP Servers, Memory Files, Permissions, Sub-agents, To-dos and Review with Codex. Each is in /, in the tab’s menu, in the View menu and in Search, and only where the agent has it.
 - MCP Servers shows each server’s state and tools and signs one in. With Claude Code it turns a server off and on and reconnects it.
-- Memory Files lists the files the agent reads, in its order, and adds a line for it to remember. Permissions lists every rule with where it is kept, and Remove takes one out.
-- A line that begins with ! runs in the workspace, as in the agent’s own program, and the agent is told of it.
+- Memory Files lists the files the agent reads, in its order, and adds a line for it to remember. Permissions lists every rule with where it is kept, and Remove takes one out. A change goes through a link into the file it leads to and leaves every other byte as it was; a read-only file is not changed, and the panel says so.
+- ! typed first in the empty field makes it a line that runs in the workspace, as in the agent’s own program: the field says “↩ runs it in the workspace” before Return, and the agent is told of what ran. A ! that is pasted, dropped or said is words.
 - ⌥T turns Claude Code’s thinking off and on, ⌃T shows the to-dos, and ⌃B puts the command Claude Code runs in the background.
 - /clear begins a new conversation in a chat of Claude Code or Codex. /init and /stop work with Codex.
 
@@ -54,7 +54,7 @@
 
 - Pi is a chat. Choose Chat under it where agents start, or type pi in a shell and press Chat above the tabs. The chat and Pi’s own screen show one conversation.
 - A Pi chat shows Pi’s steps, its edits with their lines, its extensions’ questions as cards, its model and effort, pictures, Stop and the ring of its context. Where Pi is not signed in, Sign In in Terminal opens Pi’s own screen.
-- A line that begins with ! runs as a command in a Pi chat, as in Pi’s prompt, and !! runs it without Pi reading it.
+- In a Pi chat, ! typed first in the empty field runs the line as a command, as in Pi’s prompt, and !! runs it without Pi reading it. A message that begins with ! is words; where Pi goes on in its own Terminal, such a message is refused, with why.
 - OpenCode is a chat, and so are Gemini CLI, Qwen Code, Kimi, Droid, Auggie and Cline where they are installed: each with its plan, its steps and edits, the leave it asks on cards, its models and its modes. A folder it does not trust yet asks first, with Trust and Go On.
 - Resume a Conversation… (⌘Y) lists Pi’s and OpenCode’s conversations too, and resumes one as a chat or in a Terminal.
 - The model picker names Pi’s models as Pi does.
