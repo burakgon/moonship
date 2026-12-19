@@ -6022,7 +6022,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 15), app.debugDescription)
         // The strip scrolls until the tab is whole before New Tab.
         let strip = element("workspace-tabs")
-        for _ in 0..<6 {
+        // A phone shows the tab in front alone (0.31): nothing to scroll.
+        for _ in 0..<(strip.exists ? 6 : 0) {
             let end = app.buttons["workspace-new-tab"].firstMatch
             let limit = end.exists ? end.frame.minX : strip.frame.maxX
             if tab.frame.maxX <= limit + 1 { break }
@@ -6279,7 +6280,7 @@ final class Flows: XCTestCase {
             }
             putAway()
         }
-        app.buttons["home-tab-agents"].firstMatch.tap()
+        homeTab("agents")
         // Repeat This… of a message the person wrote, where a chat has one.
         openPlayed("Waiting")
         keyboardDown()
@@ -6303,6 +6304,17 @@ final class Flows: XCTestCase {
         if element("tasks-page").exists { putAway() }
     }
 
+    /// One of the list's tabs (0.31), back from a page pushed over it first.
+    private func homeTab(_ name: String) {
+        let tab = app.buttons["home-tab-" + name].firstMatch
+        for _ in 0..<3 where !tab.exists {
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            if back.exists { back.tap() } else { putAway() }
+            sleep(1)
+        }
+        if tab.waitForExistence(timeout: 4) { tab.tap() }
+    }
+
     /// 0.31's drawing, screen by screen: the tabs, a chat in words, the
     /// tabs' sheet, a plan's card, a terminal's key bar, Changes and the
     /// third column on a wide screen.
@@ -6318,7 +6330,7 @@ final class Flows: XCTestCase {
                 capture("Tab, " + name + said, fold: false)
             }
         }
-        app.buttons["home-tab-agents"].firstMatch.tap()
+        homeTab("agents")
         sleep(1)
         // A chat at work, said in words, and its tabs' sheet.
         openPlayed("Waiting")

@@ -108,8 +108,8 @@ struct KeyBarTests {
         bar.toggle(.code(4), leftSide: true)
         #expect(bar.reveal(after: original) == "key-4")
         let added = bar
-        bar.toggle(.control("C"), leftSide: true)
-        #expect(bar.reveal(after: added) == "ctrl-C")
+        bar.toggle(.control("A"), leftSide: true)
+        #expect(bar.reveal(after: added) == "ctrl-A")
         let moved = bar
         bar.toggle(.code(4), leftSide: false)
         #expect(bar.reveal(after: moved) == "key-4")
@@ -142,14 +142,14 @@ struct KeyBarTests {
 
     @Test func switchingSidesMovesOneKeyAndPreservesOrderAfterRestart() throws {
         var bar = KeyBarLayout()
-        bar.toggle(.control("C"), leftSide: true)
+        bar.toggle(.control("A"), leftSide: true)
         bar.toggle(.code(1), leftSide: true)
         bar.toggle(.code(21), leftSide: false)
         let count = bar.right.count
         bar.move(IndexSet(integer: count - 1), to: 0, leftSide: false)
         #expect(bar.keys(leftSide: false).first == .code(21))
-        #expect(bar.keys(leftSide: true).last == .control("C"))
-        #expect(!bar.keys(leftSide: false).contains(.control("C")))
+        #expect(bar.keys(leftSide: true).last == .control("A"))
+        #expect(!bar.keys(leftSide: false).contains(.control("A")))
         #expect(!bar.keys(leftSide: true).contains(.code(1)))
         let encoded = try JSONEncoder().encode(bar)
         let loaded = try JSONDecoder().decode(KeyBarLayout.self, from: encoded)

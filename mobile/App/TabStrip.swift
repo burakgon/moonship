@@ -112,14 +112,22 @@ struct TabStrip: View {
         return HStack(spacing: 0) {
             if ends { start }
             if let tab = tabs.first(where: { $0.target == host.selected }), let terminal = host.terminals[tab.target] {
-                HStack(spacing: 7) {
-                    TabIcon(host: host, id: terminal.id)
-                    Text(verbatim: title(tab, terminal)).lineLimit(1).truncationMode(.tail)
+                // The tab in front, by its name: a press opens the tabs too.
+                Button {
+                    host.selectedTerminal?.keyboard = false
+                    showingTabs = true
+                } label: {
+                    HStack(spacing: 7) {
+                        TabIcon(host: host, id: terminal.id)
+                        Text(verbatim: title(tab, terminal)).lineLimit(1).truncationMode(.tail)
+                    }
+                    .font(.subheadline.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .padding(.leading, ends ? 2 : 14).frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
+                    .contentShape(.rect)
                 }
-                .font(.subheadline.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .padding(.leading, ends ? 2 : 14).frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
+                .buttonStyle(.plain)
+                .accessibilityValue(Text(verbatim: host.subtitle(of: terminal.id)))
+                .accessibilityAddTraits(.isSelected)
                 .accessibilityIdentifier("workspace-tab-\(tab.id)")
             } else {
                 Spacer(minLength: 0)

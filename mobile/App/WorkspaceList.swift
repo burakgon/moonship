@@ -355,6 +355,7 @@ struct WorkspaceList: View {
         let _ = minute
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                head
                 ForEach(fleet.computers) { host in
                     let name = fleet.computerName(host)
                     let page = ListPage(
@@ -363,7 +364,8 @@ struct WorkspaceList: View {
                         opened: openedAway, filter: host.keepsList ? filter : .all, hideDone: hideDone)
                     let talks = conversations(on: host, search)
                     if !page.rows.isEmpty || !talks.isEmpty || search.isEmpty || search.score(name) != nil {
-                        heading(host, name: name)
+                        // One computer is named by the head; several each by its heading.
+                        if fleet.computers.count > 1 || !host.online { heading(host, name: name) }
                         ForEach(page.rows) { row in
                             listed(row, of: page, on: host, folded: folded[host.id]?.contains(page.entries[row.entry].root) == true)
                         }
@@ -427,18 +429,12 @@ struct WorkspaceList: View {
         // as the list is read down.
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        // The head is the list's own first line (0.31): the computer's name
+        // and Filter, in sight on every screen, with no empty bar over them.
+        .toolbar(.hidden, for: .navigationBar)
         .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
         // A short screen with a side bar: no bar over the list, its buttons
         // in the first computer's heading.
-        .toolbar(fleet.listBarHidden ? .hidden : .automatic, for: .navigationBar)
-        .toolbar {
-            if !fleet.listBarHidden {
-                ToolbarItem(placement: .topBarLeading) { computerMenu }.sharedBackgroundVisibility(.hidden)
-                if fleet.computers.contains(where: \.keepsList) {
-                    ToolbarItem(placement: .topBarTrailing) { filterMenu }
-                }
-            }
-        }
 
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
@@ -456,6 +452,7 @@ struct WorkspaceList: View {
                         .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 34).contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .background(theme.backdrop)
                     .accessibilityHint(Text("Hides this line"))
                     .accessibilityIdentifier("list-swipe-told")
                 }
@@ -615,6 +612,23 @@ struct WorkspaceList: View {
         .accessibilityIdentifier("list-filter")
     }
 
+    /// The list's head: the computer's name, its usage rings where there is
+    /// one computer, and Filter.
+    private var head: some View {
+        HStack(spacing: 8) {
+            computerMenu
+            if fleet.computers.count == 1, let host = fleet.computers.first {
+                HeadingRings(host: host, name: fleet.computerName(host))
+            }
+            Spacer(minLength: 8)
+            if fleet.computers.contains(where: \.keepsList) { filterMenu }
+            if beside {
+                headButton("Hide list", "sidebar.left", "hide-list") { fleet.visibility = .detailOnly }
+            }
+        }
+        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 44).padding(.top, 4)
+    }
+
     /// The computer in front, by its name: a press chooses another, or
     /// adds one. Its name is never put away to make room.
     private var computerMenu: some View {
@@ -662,15 +676,7 @@ struct WorkspaceList: View {
             // The name first: the rings and the buttons have their own size.
             title(host, name: name).layoutPriority(1)
             HeadingRings(host: host, name: name)
-            if buttons {
-                HStack(spacing: 0) {
-                    if fleet.computers.contains(where: \.keepsList) { filterMenu }
-                    if beside {
-                        headButton("Hide list", "sidebar.left", "hide-list") { fleet.visibility = .detailOnly }
-                    }
-                }
-                .padding(.trailing, -8)
-            }
+
         }
         .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
         .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 32).padding(.top, 8)

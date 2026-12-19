@@ -40,9 +40,12 @@ struct HomeColumn: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        content
-            .environment(\.asTab, true)
-            .safeAreaInset(edge: .bottom, spacing: 0) { HomeTabBar() }
+        // Under the page, never over it: a page's own field at its foot
+        // stands above the bar.
+        VStack(spacing: 0) {
+            content.environment(\.asTab, true).frame(maxHeight: .infinity)
+            HomeTabBar()
+        }
     }
 
     @ViewBuilder private var content: some View {
