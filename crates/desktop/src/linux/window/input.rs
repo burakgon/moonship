@@ -51,6 +51,7 @@ library!(c"libgtk-4.so.1",
     gtk_gesture_single_set_button(gesture:Ptr,button:u32);
     gtk_gesture_single_get_current_button(gesture:Ptr) -> u32;
     gtk_gesture_set_state(gesture:Ptr,state:i32) -> i32;
+    gtk_event_controller_reset(controller:Ptr);
     gtk_im_multicontext_new() -> Ptr;
     gtk_im_context_set_client_widget(im:Ptr,area:Ptr);
     gtk_im_context_set_use_preedit(im:Ptr,use_preedit:i32);
@@ -1243,6 +1244,15 @@ fn mouse(controller: Ptr, kind: MouseKind, count: i32, x: f64, y: f64) {
     let _ = VIEW.mouse(kind, button, x, y, held, count.max(0) as usize);
     s.dragging.set(ptr::null_mut());
     s.drag_clicks.set(0);
+    // The compositor took the press to move the window and ends the move
+    // itself: GTK never hears that button let go. Its press is let go of
+    // here, and the App's with it, as GTK's own title bar does; else the
+    // next press was lost and nothing lit under the pointer until then.
+    if s.moving.replace(false) {
+        s.pressed.set(None);
+        unsafe { gtk_event_controller_reset(controller) };
+        let _ = VIEW.mouse(MouseKind::Up, button, x, y, held, 1);
+    }
     if kind == MouseKind::Down {
         let popup = s.popover.get();
         if !popup.is_null() && unsafe { gtk_widget_get_visible(popup) != 0 } {
@@ -1252,6 +1262,53 @@ fn mouse(controller: Ptr, kind: MouseKind, count: i32, x: f64, y: f64) {
             }
         }
     }
+}
+
+pub(super) fn decoration_layout() -> String {
+    let settings = unsafe { gtk_settings_get_default() };
+    if settings.is_null() || !unsafe { has_setting(settings, c"gtk-decoration-layout") } {
+        return "menu:minimize,maximize,close".into();
+    }
+    unsafe { string_setting(settings, c"gtk-decoration-layout") }
+}
+
+/// A right press (1) or a middle press (2) on the strip's empty room, as
+/// the desktop says for a title bar: GTK's `gtk-titlebar-right-click` and
+/// `gtk-titlebar-middle-click`.
+pub(super) fn title_bar_press(button: usize) -> bool {
+    let s = state();
+    let event = s.dragging.get();
+    let key = match button {
+        1 => c"gtk-titlebar-right-click",
+        2 => c"gtk-titlebar-middle-click",
+        _ => return false,
+    };
+    if event.is_null() || unsafe { gtk_window_is_fullscreen(s.native) != 0 } {
+        return false;
+    }
+    unsafe {
+        let settings = gtk_settings_get_default();
+        let action = if settings.is_null() || !has_setting(settings, key) { String::new() } else { string_setting(settings, key) };
+        let surface = gdk_event_get_surface(event);
+        match action.as_str() {
+            "menu" => {
+                gdk_toplevel_show_window_menu(surface, event);
+            }
+            "minimize" => gtk_window_minimize(s.native),
+            "lower" => {
+                gdk_toplevel_lower(surface);
+            }
+            "toggle-maximize" | "toggle-maximize-horizontally" | "toggle-maximize-vertically" => {
+                if gtk_window_is_maximized(s.native) != 0 {
+                    gtk_window_unmaximize(s.native);
+                } else {
+                    gtk_window_maximize(s.native);
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 pub(super) fn begin_move() -> bool {
@@ -1286,6 +1343,7 @@ pub(super) fn begin_move() -> bool {
             let scale = VIEW.size().2;
             (sx, sy) = (x / scale, y / scale);
         }
+        s.moving.set(true);
         gdk_toplevel_begin_move(
             gdk_event_get_surface(event),
             gdk_event_get_device(event),

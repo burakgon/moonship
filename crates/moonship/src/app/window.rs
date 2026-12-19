@@ -1818,6 +1818,10 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        #[cfg(target_os = "linux")]
+        if self.frame_input(view, &event) {
+            return;
+        }
         self.tree_pointed(view, &event);
         if self.voice_input(view, &event) {
             return;
@@ -3665,6 +3669,8 @@ impl Viewer {
     }
 
     fn draw(&mut self, view: View) {
+        #[cfg(target_os = "linux")]
+        self.sync_frame(view);
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
         // A pull request's diff, laid out while the window may still change.
@@ -3982,6 +3988,22 @@ impl Viewer {
         self.size = (width, height);
         self.place();
         view.request_frame();
+    }
+
+    /// Moonship's strip is the window's top on Linux: the window's own
+    /// buttons as the desktop asks for them now, and the primary menu under
+    /// the button drawn for it.
+    #[cfg(target_os = "linux")]
+    fn sync_frame(&mut self, view: View) {
+        let Some(bar) = &mut self.bar else { return };
+        let frame = sidebar::Frame::from_layout(&view.decoration_layout(), view.maximized());
+        if bar.frame.as_ref() != Some(&frame) {
+            bar.frame = Some(frame);
+            self.place();
+        }
+        if let Some(r) = self.bar.as_ref().and_then(|bar| bar.place_of(Button::MainMenu)) {
+            view.place_main_menu(r.x.max(0) as usize, r.y.max(0) as usize, r.width.max(1) as usize, r.height.max(1) as usize);
+        }
     }
 
     /// Quits, installing first an update that is ready: the next launch

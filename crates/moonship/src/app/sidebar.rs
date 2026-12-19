@@ -12,6 +12,8 @@ pub mod task_lines;
 mod tabs;
 mod actions;
 mod page_marks;
+mod frame;
+pub use frame::{Control, Frame};
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -99,6 +101,10 @@ pub enum Button {
     PageSound(u32),
     /// A page's errors since it loaded: pressed, they are shown.
     PageErrors(u32),
+    /// Where the strip is the window's top (Linux): the primary menu's
+    /// button, and the window's own.
+    MainMenu,
+    Window(Control),
 }
 
 impl Button {
@@ -122,6 +128,10 @@ impl Button {
             Button::Folded => Icon::More,
             Button::PageSound(_) => Icon::Speaker,
             Button::PageErrors(_) => Icon::Warn,
+            Button::MainMenu => Icon::Menu,
+            Button::Window(Control::Minimize) => Icon::Minimize,
+            Button::Window(Control::Maximize) => Icon::Maximize,
+            Button::Window(Control::Close) => Icon::Shut,
         }
     }
 
@@ -147,6 +157,10 @@ impl Button {
             Button::Folded => "actions.folded".into(),
             Button::PageSound(id) => format!("{id}.page-sound"),
             Button::PageErrors(id) => format!("{id}.page-errors"),
+            Button::MainMenu => "main-menu".into(),
+            Button::Window(Control::Minimize) => "minimize".into(),
+            Button::Window(Control::Maximize) => "maximize".into(),
+            Button::Window(Control::Close) => "close-window".into(),
         }
     }
 
@@ -174,6 +188,10 @@ impl Button {
             Button::Folded => "Actions and Open In",
             Button::PageSound(_) => "Mute this page, or let it play sound again",
             Button::PageErrors(_) => "Errors on this page since it loaded: press to see them",
+            Button::MainMenu => "Main menu (F10)",
+            Button::Window(Control::Minimize) => "Minimize",
+            Button::Window(Control::Maximize) => "Maximize or restore",
+            Button::Window(Control::Close) => "Close the window",
         })
     }
 }
@@ -506,6 +524,11 @@ pub struct Bar {
     pub covered: Cell<bool>,
     /// The button whose card stands open under it, lit as while pressed.
     pub lit: Cell<Option<Button>>,
+    /// The button pressed and not yet let go of.
+    pub pressed: Cell<Option<Button>>,
+    /// Where Moonship's strip is the window's top (Linux): the window's own
+    /// buttons as the desktop asks for them.
+    pub frame: Option<Frame>,
     /// Whether the Main area shows the page new work is written on: the
     /// strip has its one tab, and the list lights "New workspace".
     pub new_work: bool,
@@ -577,6 +600,8 @@ impl Bar {
             away: false,
             covered: Cell::new(false),
             lit: Cell::new(None),
+            pressed: Cell::new(None),
+            frame: None,
             new_work: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
@@ -599,6 +624,7 @@ impl Bar {
     pub fn inherit(&mut self, old: &mut Bar) {
         self.width = old.width;
         self.full_screen = old.full_screen;
+        self.frame = old.frame.take();
         self.hidden = old.hidden;
         self.panel = old.panel;
         self.panel_open = old.panel_open;
@@ -780,6 +806,9 @@ impl Bar {
 
     /// How much of the window's left its own buttons take, in points.
     fn lights(&self) -> f64 {
+        if let Some(lights) = self.frame_lights() {
+            return lights;
+        }
         if self.full_screen || cfg!(target_os = "linux") { 12. } else { size::LIGHTS }
     }
 
@@ -818,6 +847,9 @@ impl Bar {
 
     /// The button at a pixel of the window, of those shown.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
+        if let Some(button) = self.frame_button_at(x, y) {
+            return Some(button);
+        }
         if self.owns(x) {
             return None;
         }
@@ -859,6 +891,9 @@ impl Bar {
 
     /// Where a button of the strip is.
     pub fn place_of(&self, button: Button) -> Option<Rect> {
+        if matches!(button, Button::MainMenu | Button::Window(_)) {
+            return self.frame_buttons().into_iter().find(|(found, _)| *found == button).map(|(_, rect)| rect);
+        }
         self.tabs.actions.iter().find(|(found, _)| *found == button).map(|&(_, rect)| rect)
     }
 
@@ -2330,6 +2365,9 @@ impl Bar {
             self.list_marks(theme, &mut marks);
             marks.push(filled(Rect { x: rect.width - self.px(1.).max(1), width: self.px(1.).max(1), ..rect }, 0., self.scale, c.edge));
         }
+        // The window's own buttons over all: also over the list that lies
+        // over a narrow window, and over the panel's.
+        self.frame_marks(theme, &mut marks);
         if let Some(drag) = self.drag {
             let [r, g, b] = theme.accent();
             match drag.drop {
@@ -2372,6 +2410,7 @@ impl Bar {
             let _ = writeln!(text, "edge sidebar {edge}");
         }
         let _ = writeln!(text, "card window {}", self.card());
+        self.describe_frame(&mut text);
         self.describe_tabs(&mut text);
         for (button, rect) in self.sections().into_iter().chain(self.empty_buttons()) {
             let _ = writeln!(text, "button {} {rect}", button.name());

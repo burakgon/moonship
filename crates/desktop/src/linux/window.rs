@@ -34,23 +34,11 @@ library!(c"libgtk-4.so.1",
     gtk_window_unmaximize(win:Ptr);
     gtk_window_is_maximized(win:Ptr) -> i32;
     gtk_window_set_titlebar(win:Ptr,titlebar:Ptr);
-    gtk_header_bar_new() -> Ptr;
-    gtk_header_bar_pack_end(bar:Ptr,child:Ptr);
-    gtk_menu_button_set_has_frame(button:Ptr,has_frame:i32);
-    gtk_widget_add_css_class(widget:Ptr,class:*const c_char);
-    gtk_css_provider_new() -> Ptr;
-    gtk_css_provider_load_from_string(provider:Ptr,css:*const c_char);
-    gtk_style_context_add_provider_for_display(display:Ptr,provider:Ptr,priority:u32);
-    gtk_menu_button_new() -> Ptr;
-    gtk_menu_button_set_icon_name(button:Ptr,icon:*const c_char);
-    gtk_menu_button_set_primary(button:Ptr,primary:i32);
-    gtk_menu_button_set_popover(button:Ptr,popover:Ptr);
-    gtk_menu_button_popup(button:Ptr);
-    gtk_menu_button_popdown(button:Ptr);
+    gtk_window_close(win:Ptr);
+    gtk_box_new(orientation:i32,spacing:i32) -> Ptr;
+    gtk_widget_set_visible(widget:Ptr,visible:i32);
     gtk_widget_set_cursor_from_name(widget:Ptr,name:*const c_char);
-    gtk_widget_set_tooltip_text(widget:Ptr,text:*const c_char);
     gtk_widget_set_focusable(widget:Ptr,enabled:i32);
-    gtk_widget_set_focus_on_click(widget:Ptr,focus_on_click:i32);
     gtk_widget_set_halign(widget:Ptr,align:i32);
     gtk_widget_grab_focus(widget:Ptr) -> i32;
     gtk_widget_get_scale_factor(widget:Ptr) -> i32;
@@ -135,23 +123,14 @@ thread_local! {
     static HIDDEN: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Only sizes: the header bar is a few points lower than GTK's own, and its
-/// actions as small as its window controls. Colors, fonts and shapes stay the
-/// desktop theme's, and the user's own style sheet still comes after this one.
-const COMPACT: &CStr = c"headerbar.moonship { min-height: 38px; }
-headerbar.moonship button, headerbar.moonship menubutton { margin-top: 3px; margin-bottom: 3px; }
-headerbar.moonship menubutton > button { margin-top: 0; margin-bottom: 0; }
-headerbar.moonship button.moonship-action,
-headerbar.moonship menubutton.moonship-action > button { min-width: 30px; min-height: 28px; padding: 0 3px; }";
-const GTK_STYLE_PROVIDER_PRIORITY_APPLICATION: u32 = 600;
-
 struct State {
     native: Ptr,
     area: Ptr,
     overlay: Ptr,
-    menu_button: Ptr,
+    /// The primary menu, under the button Moonship draws for it at the
+    /// strip's start: where that is, in points of the window.
     main_popover: Cell<Ptr>,
-    fallback_popover: Cell<Ptr>,
+    menu_at: Cell<[i32; 4]>,
     menu_model: Cell<Ptr>,
     action_group: Cell<Ptr>,
     menu_dirty: Cell<bool>,
@@ -196,6 +175,8 @@ struct State {
     visible: Cell<bool>,
     dragging: Cell<Ptr>,
     drag_clicks: Cell<usize>,
+    /// A press handed to the compositor to move the window.
+    moving: Cell<bool>,
 }
 
 fn current() -> Option<Rc<State>> {
@@ -279,6 +260,14 @@ extern "C" fn fullscreen(win: Ptr, _: Ptr, _: Ptr) {
         menus::sync_fullscreen();
     }
     emit(Event::FullScreen(full));
+}
+/// The strip draws maximize or restore as the window is.
+extern "C" fn maximized(_: Ptr, _: Ptr, _: Ptr) {
+    if current().is_some() {
+        let (width, height, scale) = VIEW.size();
+        emit(Event::Resized { width, height, scale });
+        VIEW.request_frame();
+    }
 }
 extern "C" fn mapped(area: Ptr, _: Ptr) {
     if let Some(s) = current() {
@@ -422,25 +411,15 @@ impl Window {
         // destroys the parent after the main loop returns.
         unsafe {
             let native = gtk_window_new();
-            // GTK's header bar draws the window controls the desktop asks for,
-            // in the order it asks, and takes its theme. The primary menu ends
-            // the bar, where GNOME has it. What else the window needs is in it.
-            let header = gtk_header_bar_new();
-            let display = gtk_widget_get_display(native);
-            let style = gtk_css_provider_new();
-            gtk_css_provider_load_from_string(style, COMPACT.as_ptr());
-            gtk_style_context_add_provider_for_display(display, style, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-            g_object_unref(style);
-            gtk_widget_add_css_class(header, c"moonship".as_ptr());
-            let menu_button = gtk_menu_button_new();
-            gtk_menu_button_set_icon_name(menu_button, c"open-menu-symbolic".as_ptr());
-            gtk_menu_button_set_primary(menu_button, 1);
-            gtk_menu_button_set_has_frame(menu_button, 0);
-            gtk_widget_set_tooltip_text(menu_button, c"Main Menu (F10)".as_ptr());
-            gtk_widget_set_focus_on_click(menu_button, 0);
-            gtk_widget_add_css_class(menu_button, c"moonship-action".as_ptr());
-            gtk_header_bar_pack_end(header, menu_button);
-            gtk_window_set_titlebar(native, header);
+            // No title bar of GTK's: Moonship's strip is the window's top, as
+            // on the Mac, with the primary menu's button and the window's own
+            // buttons drawn in it. A title bar that is never shown keeps the
+            // decorations the client's: GTK's shadow, round corners and edges
+            // that resize, and no second bar from a desktop that draws frames
+            // itself (KDE's server decorations), as libadwaita's windows do.
+            let titlebar = gtk_box_new(0, 0);
+            gtk_widget_set_visible(titlebar, 0);
+            gtk_window_set_titlebar(native, titlebar);
             let area = gtk_gl_area_new();
             let overlay = gtk_overlay_new();
             gtk_gl_area_set_allowed_apis(area, 1);
@@ -460,9 +439,8 @@ impl Window {
                 native,
                 area,
                 overlay,
-                menu_button,
                 main_popover: Cell::new(null),
-                fallback_popover: Cell::new(null),
+                menu_at: Cell::new([8, 8, 28, 26]),
                 menu_model: Cell::new(null),
                 action_group: Cell::new(null),
                 menu_dirty: Cell::new(false),
@@ -504,12 +482,14 @@ impl Window {
                 visible: Cell::default(),
                 dragging: Cell::new(null),
                 drag_clicks: Cell::new(0),
+                moving: Cell::new(false),
             });
             ACTIVE.with(|active| active.replace(Some(s.clone())));
             connect(native, c"close-request", close as *const ());
             connect(native, c"realize", realized as *const ());
             connect(native, c"notify::is-active", active as *const ());
             connect(native, c"notify::fullscreened", fullscreen as *const ());
+            connect(native, c"notify::maximized", maximized as *const ());
             connect(area, c"map", mapped as *const ());
             connect(area, c"unmap", mapped as *const ());
             connect(area, c"resize", resize as *const ());
@@ -683,6 +663,48 @@ impl View {
     }
     pub fn move_window(self) -> bool {
         input::begin_move()
+    }
+    /// The window's buttons as the desktop asks for them, GTK's
+    /// `gtk-decoration-layout`: those before the colon at the window's
+    /// left, those after it at its right ("menu:minimize,maximize,close").
+    pub fn decoration_layout(self) -> String {
+        input::decoration_layout()
+    }
+    pub fn maximized(self) -> bool {
+        unsafe { gtk_window_is_maximized(state().native) != 0 }
+    }
+    pub fn minimize(self) {
+        unsafe { gtk_window_minimize(state().native) }
+    }
+    pub fn toggle_maximize(self) {
+        let native = state().native;
+        unsafe {
+            if gtk_window_is_maximized(native) != 0 {
+                gtk_window_unmaximize(native);
+            } else {
+                gtk_window_maximize(native);
+            }
+        }
+    }
+    /// Closes the window as its close button does: the App hears Close
+    /// and decides.
+    pub fn close_window(self) {
+        unsafe { gtk_window_close(state().native) }
+    }
+    /// Where the primary menu's button is, in pixels of the window: the
+    /// menu opens under it, by a press there and by F10.
+    pub fn place_main_menu(self, x: usize, y: usize, width: usize, height: usize) {
+        let scale = self.size().2.max(1.);
+        let at = [x, y, width, height].map(|n| (n as f64 / scale).round() as i32);
+        state().menu_at.set(at);
+    }
+    pub fn open_main_menu(self) {
+        menus::open_main_menu();
+    }
+    /// What a right or middle press on the strip's empty room does, as the
+    /// desktop says for a title bar: whether it did something.
+    pub fn title_bar_press(self, button: usize) -> bool {
+        input::title_bar_press(button)
     }
     pub fn set_option(self, o: OptionKey) {
         state().option.set(o);
