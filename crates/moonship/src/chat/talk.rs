@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 mod back;
 pub use back::{Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
+#[cfg(test)]
+pub(crate) use back::copied;
 mod going_on;
 
 /// How long growth is gathered before it goes out.
