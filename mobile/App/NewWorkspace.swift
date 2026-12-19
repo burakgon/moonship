@@ -295,6 +295,12 @@ struct NewWorkspaceSheet: View {
     /// What the card holds, measured: its height, and the height it stands at.
     @State private var height: CGFloat = 0
     @State private var detent: PresentationDetent = .large
+    /// The form's own height, without the conversations over it, and where
+    /// the keyboard's top stands on the screen: the band between them and
+    /// the screen's top holds the project's last conversations.
+    @State private var formHeight: CGFloat = 0
+    @State private var keyboardTop: CGFloat?
+    @State private var refusal: String?
 
     private var draft: StartDraft { fleet.startDraft }
     private var computer: Computer {
@@ -329,7 +335,102 @@ struct NewWorkspaceSheet: View {
         }
     }
 
+    /// The last conversations of the project it starts in, newest first,
+    /// as many as the band above the card holds while the keyboard is up.
+    private var resumable: [Conversation] {
+        guard focused, computer.resumes, let root = source?.root, let top = keyboardTop, formHeight > 0 else { return [] }
+        let folders = Set(computer.projects.catalog?.workspaces.filter { $0.root == root }.map(\.folder) ?? []).union([root])
+        let found = (computer.conversations.rows ?? []).filter { talk in
+            folders.contains { talk.folder == $0 || talk.folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
+        }
+        .sorted { $0.used > $1.used }
+        // What the screen leaves above the card: its safe top and a
+        // margin, a heading and rows of 50 points each.
+        let band = top - formHeight - 28 - 16 - 70 - 34
+        return Array(found.prefix(max(0, min(3, Int(band / 50)))))
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            let resumable = resumable
+            if !resumable.isEmpty {
+                ResumeBand(host: computer, talks: resumable) { talk in
+                    fleet.resume(talk, on: computer) { refusal = $0 }
+                }
+            }
+            form
+        }
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+        // As tall as what it holds, its words growing it line by line; the
+        // card in the middle of a wide screen likewise.
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            let fitted = ceil($0)
+            guard abs(fitted - height) >= 1 else { return }
+            // Kept where the person pulled it; else it follows its words.
+            let following = detent != .large || height == 0
+            height = fitted
+            if following { detent = .height(fitted + 16) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let screen = (note.object as? UIScreen)?.bounds.height ?? end.maxY
+            keyboardTop = end.minY < screen - 1 ? end.minY : nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardTop = nil
+        }
+        .task(id: computer.resumes && focused) {
+            if computer.resumes, focused, computer.conversations.rows == nil { computer.conversations.read(on: computer) }
+        }
+        .alert(
+            "Resume a conversation", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
+        ) {
+            Button("OK") {}
+        } message: {
+            Text(verbatim: refusal ?? "")
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(idealHeight: height > 0 ? height + 16 : nil)
+        .tint(.primary)
+        .presentationDetents(height > 0 ? [.height(height + 16), .large] : [.large], selection: $detent)
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        .presentationDragIndicator(.visible)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            if draft.computer != host.id || draft.source == nil
+                || workspace != nil && draft.source?.id != workspace?.id
+            {
+                let moved = draft.source != nil
+                draft.computer = host.id
+                draft.source = workspace ?? host.projects.start()
+                draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
+                if moved { draft.place = nil }
+            }
+            focused = true
+        }
+        .task(id: source?.id.key) { await readBranches() }
+        .task(id: program) {
+            guard computer.agentProfiles != nil else { return }
+            async let plans: Void = computer.readPlans()
+            if !program.isEmpty { await computer.readModels(program) }
+            await plans
+        }
+        .sheet(isPresented: $picking, onDismiss: { focused = true }) {
+            StartPicker(computer: computer)
+        }
+        .sheet(isPresented: $choosingBranch) {
+            NavigationStack {
+                BranchPicker(bases: listing?.bases ?? []) { name in
+                    draft.place = .from(name)
+                    choosingBranch = false
+                }
+            }
+        }
+    }
+
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             TextField(
                 agent.isEmpty || !tasks
@@ -373,55 +474,7 @@ struct NewWorkspaceSheet: View {
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("start-workspace")
         }
-        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
-        // As tall as what it holds, its words growing it line by line; the
-        // card in the middle of a wide screen likewise.
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-            let fitted = ceil($0)
-            guard abs(fitted - height) >= 1 else { return }
-            // Kept where the person pulled it; else it follows its words.
-            let following = detent != .large || height == 0
-            height = fitted
-            if following { detent = .height(fitted + 16) }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .frame(idealHeight: height > 0 ? height + 16 : nil)
-        .tint(.primary)
-        .presentationDetents(height > 0 ? [.height(height + 16), .large] : [.large], selection: $detent)
-        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
-        .presentationDragIndicator(.visible)
-        .toolbar(.hidden, for: .navigationBar)
-        .onAppear {
-            if draft.computer != host.id || draft.source == nil
-                || workspace != nil && draft.source?.id != workspace?.id
-            {
-                let moved = draft.source != nil
-                draft.computer = host.id
-                draft.source = workspace ?? host.projects.start()
-                draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
-                if moved { draft.place = nil }
-            }
-            focused = true
-        }
-        .task(id: source?.id.key) { await readBranches() }
-        .task(id: program) {
-            guard computer.agentProfiles != nil else { return }
-            async let plans: Void = computer.readPlans()
-            if !program.isEmpty { await computer.readModels(program) }
-            await plans
-        }
-        .sheet(isPresented: $picking, onDismiss: { focused = true }) {
-            StartPicker(computer: computer)
-        }
-        .sheet(isPresented: $choosingBranch) {
-            NavigationStack {
-                BranchPicker(bases: listing?.bases ?? []) { name in
-                    draft.place = .from(name)
-                    choosingBranch = false
-                }
-            }
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = ceil($0) }
     }
 
     private func readBranches() async {
@@ -675,6 +728,44 @@ private struct BranchPicker: View {
         .navigationTitle("Other branch").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+        }
+    }
+}
+
+/// The project's last conversations over the New Workspace card while the
+/// keyboard is up: one press goes on with one, as Resume a Conversation
+/// does, where the band would stand empty.
+private struct ResumeBand: View {
+    let host: Computer
+    let talks: [Conversation]
+    let resume: (Conversation) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Go on with").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+                .frame(height: 28, alignment: .bottom).padding(.horizontal, 4)
+            ForEach(talks, id: \.key) { talk in
+                Button {
+                    resume(talk)
+                } label: {
+                    HStack(spacing: 10) {
+                        ListMark(program: talk.agent == "antigravity" ? "agy" : talk.agent, size: 18)
+                            .foregroundStyle(Ink.secondary).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: talk.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                            Text(verbatim: AgentName.title(talk.agent) + " · " + ConversationAge.words(used: talk.used))
+                                .font(.caption).foregroundStyle(Ink.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.uturn.forward").font(.footnote).foregroundStyle(Ink.tertiary)
+                    }
+                    .frame(minHeight: 50).padding(.horizontal, 4).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(Text("Goes on with this conversation"))
+                .accessibilityIdentifier("new-workspace-resume")
+            }
+            Divider().padding(.top, 4).padding(.bottom, 8)
         }
     }
 }
