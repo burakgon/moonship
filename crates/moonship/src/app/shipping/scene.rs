@@ -494,7 +494,10 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
             }
             None => {}
         }
-        let file = if program.file.is_empty() { String::new() } else { format!("In {}.", visible(&program.file)) };
+        // Where it is written, where that is not the repository's own
+        // settings file: a file it includes, or a worktree's own.
+        let own = program.file.is_empty() || program.file == programs.file || program.file == ".git/config";
+        let file = if own { String::new() } else { format!("In {}.", visible(&program.file)) };
         if !file.is_empty() {
             folded(&mut lines, &file, (Style::Note, c.tertiary), 14., room, 4., Some(file.clone()));
         }

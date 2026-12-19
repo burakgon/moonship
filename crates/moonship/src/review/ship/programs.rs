@@ -106,6 +106,12 @@ fn inside(tops: &[PathBuf], from: &Path, path: &str) -> bool {
     if path.is_empty() || path.starts_with('~') {
         return false;
     }
+    let at = resolved(from, path);
+    tops.iter().any(|top| at.starts_with(top) && !at.starts_with(top.join(".git")))
+}
+
+/// `path` as Git takes it from `from`, with no `.` or `..` in it.
+fn resolved(from: &Path, path: &str) -> PathBuf {
     let joined = from.join(path);
     let mut parts: Vec<std::path::Component> = Vec::new();
     for part in joined.components() {
@@ -117,8 +123,7 @@ fn inside(tops: &[PathBuf], from: &Path, path: &str) -> bool {
             part => parts.push(part),
         }
     }
-    let at: PathBuf = parts.iter().collect();
-    tops.iter().any(|top| at.starts_with(top) && !at.starts_with(top.join(".git")))
+    parts.iter().collect()
 }
 
 /// The settings of a listing of `git config --null --show-origin
@@ -136,15 +141,24 @@ pub(crate) fn listed(raw: &str, tops: &[PathBuf], from: &Path) -> Vec<Program> {
             continue;
         }
         let file = origin.strip_prefix("file:").unwrap_or(origin).to_owned();
-        let written = from.join(&file);
+        let written = resolved(from, &file);
         let folder = written.parent().unwrap_or(from).to_path_buf();
-        let first = value.split_whitespace().next().unwrap_or_default();
+        // The program a command starts, as the shell takes it out of its
+        // quotes.
+        let first = value.split_whitespace().next().unwrap_or_default().trim_matches(['"', '\'']);
         let moves = inside(tops, from, &file)
             || match key {
                 "core.hookspath" => inside(tops, from, value),
                 _ if key == "include.path" || key.starts_with("includeif.") => inside(tops, &folder, value),
                 _ => first.contains('/') && inside(tops, from, first),
             };
+        // Named from the top of the work tree where it is in it, as a
+        // person finds it; else by its whole path.
+        let file = match (written.strip_prefix(tops.first().map_or(from, PathBuf::as_path)), file.is_empty()) {
+            (_, true) => file,
+            (Ok(within), false) => within.to_string_lossy().into_owned(),
+            (Err(_), false) => written.to_string_lossy().into_owned(),
+        };
         out.push(Program { key: key.to_owned(), value: value.to_owned(), file, moves });
     }
     out
@@ -439,9 +453,12 @@ mod tests {
     #[test]
     fn a_setting_written_in_or_naming_a_file_of_the_work_tree_moves_with_what_is_pulled() {
         let top = Path::new("/w/orbit");
-        let raw = "local\0file:.git/config\0core.hookspath\n.husky\0local\0file:.git/config\0include.path\n../shared.gitconfig\0local\0file:.git/../shared.gitconfig\0filter.x.clean\ncat\0local\0file:.git/config\0credential.helper\nstore\0global\0file:/h/.gitconfig\0core.sshcommand\nssh\0";
+        let raw = "local\0file:.git/config\0core.hookspath\n.husky\0local\0file:.git/config\0include.path\n../shared.gitconfig\0local\0file:.git/../shared.gitconfig\0filter.x.clean\ncat\0local\0file:.git/config\0credential.helper\nstore\0global\0file:/h/.gitconfig\0core.sshcommand\nssh\0local\0file:.git/config\0filter.nb.clean\n\"/usr/local/bin/python3\" -m nbstripout\0local\0file:.git/config\0filter.tool.smudge\n\"tools/smudge\" %f\0";
         let listed = listed(raw, &[top.to_path_buf()], top);
         let moves: Vec<(&str, bool)> = listed.iter().map(|p| (p.key.as_str(), p.moves)).collect();
-        assert_eq!(moves, [("core.hookspath", true), ("include.path", true), ("filter.x.clean", true), ("credential.helper", false)]);
+        assert_eq!(
+            moves,
+            [("core.hookspath", true), ("include.path", true), ("filter.x.clean", true), ("credential.helper", false), ("filter.nb.clean", false), ("filter.tool.smudge", true)]
+        );
     }
 }
