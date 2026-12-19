@@ -784,7 +784,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         let id = match Agent::offered(name) {
             Some(agent) => agent.name().to_owned(),
             None if name.contains('@') && crate::profiles::named(name).is_some() => (*name).to_owned(),
-            None => return Err(format!("no agent called {name}: claude, codex, agy, opencode, pi")),
+            None => return Err(format!("no agent called {name}: claude, codex, agy, opencode, pi{}", crate::agents::acp::SPOKEN.iter().map(|s| format!(", {}", s.program)).collect::<String>())),
         };
         if !wanted.iter().any(|(had, _)| *had == id) {
             let known = all.iter().find(|(known, _)| *known == id).map(|(_, title)| title.clone());
