@@ -635,6 +635,8 @@ struct ChatNote: View {
             // "Show Terminal" is the app's own: the view turns, nothing is sent.
             Button(action.id == "terminal" ? String(localized: "Show Terminal") : ChatWords.local(action.name)) {
                 if action.id == "terminal" { return feed.showTerminal() }
+                // Undo of a going back also takes its words from the field.
+                if action.id == "undo" { return feed.undoRewind(note: item.id) }
                 Task { try? await feed.session.request(["do": "act", "id": item.id, "action": action.id]) }
             }
             .buttonStyle(.bordered).chatFont(size: 14.5, weight: .medium).fixedSize()
