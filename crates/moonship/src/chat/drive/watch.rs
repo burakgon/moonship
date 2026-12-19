@@ -9,6 +9,13 @@ use std::time::{Duration, Instant};
 pub const EVERY: Duration = Duration::from_millis(250);
 /// How long a follower waits for a client once the last has gone.
 const ALONE: Duration = Duration::from_secs(60);
+/// Why a message was not typed: its Terminal was closed.
+pub const CLOSED: &str = "The Terminal was closed.";
+/// Why a message was not typed: the Core was out of reach for too long.
+pub const OUT_OF_REACH: &str = "Moonship could not reach the Terminal for a minute.";
+/// How long the Core may be out of reach before the Terminal is taken for
+/// gone with it: longer than any update takes.
+const AWAY: Duration = Duration::from_secs(60);
 
 /// What the Terminal's program does, as the Core tells it.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -31,6 +38,8 @@ pub struct Watch {
     next: Instant,
     clients: usize,
     alone: Option<Instant>,
+    /// Since when the Core could not be reached, every time it was asked.
+    away: Option<Instant>,
 }
 
 /// The ask of the Core, or why there is none.
@@ -53,7 +62,7 @@ impl Watch {
     pub fn open(terminal: u32) -> Result<(Watch, Told), String> {
         let mut core = core().ok_or("Moonship is not running.")?;
         let told = ask(&mut core, terminal).map_err(|e| e.to_string())??;
-        Ok((Watch { terminal, core: Some(core), next: Instant::now(), clients: 0, alone: Some(Instant::now()) }, told))
+        Ok((Watch { terminal, core: Some(core), next: Instant::now(), clients: 0, alone: Some(Instant::now()), away: None }, told))
     }
 
     /// Asks the Core: what it tells, or why there is no conversation any
@@ -64,13 +73,25 @@ impl Watch {
         if self.core.is_none() {
             self.core = core();
         }
-        match ask(self.core.as_mut()?, self.terminal) {
-            Ok(told) => Some(told),
-            Err(_) => {
-                self.core = None;
-                None
-            }
+        let heard = self.core.as_mut().and_then(|core| ask(core, self.terminal).ok());
+        if heard.is_some() {
+            self.away = None;
+        } else {
+            self.core = None;
+            self.away.get_or_insert(now);
         }
+        heard
+    }
+
+    /// Whether the Core has not been reached for longer than an update
+    /// takes, however often it was asked: the Terminal is gone with it.
+    pub fn lost(&self, now: Instant) -> bool {
+        self.away.is_some_and(|since| now >= since + AWAY)
+    }
+
+    /// Whether the Core says Terminal `terminal` is gone, by `reason`.
+    pub fn closed(reason: &str) -> bool {
+        reason.starts_with("no terminal ")
     }
 
     /// Writes into the Terminal, as keys typed there, if `there` holds of
@@ -84,7 +105,10 @@ impl Watch {
         let there = ask(core, self.terminal).map(|told| told.is_ok_and(|told| there(&told)));
         match there.and_then(|there| if there { crate::cli::exchange(core, &Request::Write { id: self.terminal, bytes: bytes.to_vec() }).map(Some) } else { Ok(None) }) {
             Ok(Some(Reply::Failed { .. })) => None,
-            Ok(written) => Some(written.is_some()),
+            Ok(written) => {
+                self.away = None;
+                Some(written.is_some())
+            }
             Err(_) => {
                 self.core = None;
                 None

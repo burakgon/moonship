@@ -10,7 +10,7 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
-use super::watch::{EVERY, Told, Watch};
+use super::watch::{CLOSED, EVERY, OUT_OF_REACH, Told, Watch};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -452,13 +452,16 @@ impl Follow {
     /// Asks the Core what goes on in the Terminal.
     fn hear(&mut self, now: Instant) {
         match self.watch.hear(now) {
-            Some(Ok(told)) if told.pid != self.told.pid => self.end(now),
+            Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
                 self.heard(told);
                 self.landed(now);
                 self.look();
             }
-            Some(Err(_)) => self.end(now),
+            Some(Err(why)) => self.end(if Watch::closed(&why) { CLOSED } else { ELSEWHERE }, now),
+            // Only a Core out of reach for longer than an update takes ends
+            // it: never one read that failed.
+            None if self.watch.lost(now) => self.end(OUT_OF_REACH, now),
             None => return,
         }
         if self.held.is_some() {
@@ -467,14 +470,15 @@ impl Follow {
     }
 
     /// The Terminal, its conversation or its program is gone, or it shows
-    /// another: what was not typed yet never is, and its messages say so.
-    fn end(&mut self, now: Instant) {
+    /// another: what was not typed yet never is, and its messages say
+    /// `why`.
+    fn end(&mut self, why: &str, now: Instant) {
         while let Some(out) = self.out.front() {
             if out.step == Step::Lands {
                 self.events.push(Event::Unsure(out.id.clone()));
                 self.next_out(now);
             } else {
-                self.fail(ELSEWHERE, now);
+                self.fail(why, now);
             }
         }
         self.over = true;
@@ -507,11 +511,6 @@ impl Follow {
                 self.out[0].at = now + STEP;
             }
             return;
-        }
-        // Its Terminal gone and nobody here: what was not typed is not, so
-        // the chat can end.
-        if self.watch.left(now) && self.screen().is_err() {
-            return self.fail("The Terminal is gone.", now);
         }
         // Held while it asks: the answer is the person's.
         if step == Step::Waits && self.told.status == "blocked" {
