@@ -103,6 +103,9 @@ pub struct Claude {
     working: bool,
     stopping: bool,
     result: bool,
+    /// This turn said its plan is used up: its result, which says it too,
+    /// says it not twice.
+    limit_said: bool,
     /// Claude said it runs since this turn's message went: an idle before
     /// that belongs to the turn before.
     running: bool,
@@ -208,6 +211,7 @@ impl Claude {
             begun: false,
             fresh: false,
             limit_until: None,
+            limit_said: false,
             after: None,
             after_since: None,
             background: false,
@@ -1055,6 +1059,9 @@ impl Claude {
     fn failure(&mut self, error: &str, text: &str) {
         match error {
             "rate_limit" => {
+                if std::mem::replace(&mut self.limit_said, true) {
+                    return;
+                }
                 let until = self.limit_until;
                 let words = match until {
                     Some(until) => format!("Your usage limit is used up until {}.", clock(until)),
@@ -1145,6 +1152,7 @@ impl Claude {
         self.stopping = false;
         self.result = false;
         self.own = false;
+        self.limit_said = false;
         let open: Vec<String> = self.tools.iter().filter(|(_, t)| !self.inside_behind(t.inside.as_deref())).map(|(id, _)| id.clone()).collect();
         for id in open {
             let Some(tool) = self.tools.remove(&id) else { continue };
