@@ -1,0 +1,492 @@
+//! The Welcome page in the window: what it is told of the computer in
+//! front, and what it asks the window to do. It lies over the window like
+//! the Agents page; the cards it opens (Computers, the skill's question,
+//! a folder) come over it, and it is there again once they go.
+use super::*;
+use crate::agents::Agent;
+use crate::app::new_tab::Told;
+use crate::app::welcome::{self, Alerts, Found, Is, Now, Outcome, Step, Welcome, catalogue, state};
+
+pub(super) struct WelcomeCard {
+    page: Welcome,
+    /// What its file says now, as last written.
+    saved: state::State,
+    /// Its jobs were started: a card made before the window had its view
+    /// starts them at the first wake.
+    started: bool,
+    conversations: Option<crate::app::conversations::Conversations>,
+    adding: Option<mpsc::Receiver<Result<usize, String>>>,
+    /// The agents whose install's Terminal was open at the last look.
+    installing: Vec<Agent>,
+    /// Put away while an install it started runs in front: it comes back
+    /// when that ends, or where its Terminal never opened.
+    aside: bool,
+    /// The install asked for, until its Terminal is seen.
+    pending: Option<(Agent, Instant)>,
+    /// The profiles whose plans and versions were asked for.
+    asked: Vec<String>,
+    /// The skill's question was asked from it.
+    hooked: bool,
+    fonts: Option<Vec<String>>,
+}
+
+/// Whether this start of the App is a person's first, which opens the
+/// page: told before the window is made, taken as it is.
+static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn first_start(shows: bool) {
+    FIRST.store(shows, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(super) fn at_first_start() -> Option<WelcomeCard> {
+    FIRST.swap(false, std::sync::atomic::Ordering::Relaxed).then(|| WelcomeCard::new(Step::Agents))
+}
+
+impl WelcomeCard {
+    pub(super) fn new(step: Step) -> WelcomeCard {
+        let saved = state::path().map(|path| state::read(&path)).unwrap_or_default();
+        WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), aside: false, pending: None, asked: Vec::new(), hooked: false, fonts: None }
+    }
+}
+
+impl Viewer {
+    /// Opens the page on `step`, or on its first; asked again from the
+    /// menu, it goes.
+    pub(super) fn open_welcome(&mut self, view: View, step: Option<Step>) {
+        if let Some(card) = &mut self.welcome {
+            match step {
+                Some(step) => {
+                    card.page.go(step);
+                    card.aside = false;
+                }
+                None if card.aside => card.aside = false,
+                None => self.close_welcome(view),
+            }
+            view.request_frame();
+            return;
+        }
+        self.agent_picker = None;
+        self.agents_card = None;
+        self.finding = None;
+        self.screen = None;
+        self.usage_popover = None;
+        self.context = None;
+        self.pressed = None;
+        self.welcome = Some(WelcomeCard::new(step.unwrap_or(Step::Agents)));
+        self.start_welcome(view);
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
+    /// Starts what the page reads beside the window.
+    fn start_welcome(&mut self, view: View) {
+        let able = self.bar.as_ref().is_none_or(|bar| bar.projects.conversations || !bar.projects.ready);
+        let Some(card) = &mut self.welcome else { return };
+        card.started = true;
+        card.page.ask(&view.waker(), false);
+        let waker = view.waker();
+        card.conversations = Some(crate::app::conversations::Conversations::new(self.connection.clone(), able, move || waker.wake()));
+        self.ask_welcome_profiles(view);
+    }
+
+    /// Asks the plans and versions of the profiles the page has not asked
+    /// of yet: each agent as it is installed.
+    fn ask_welcome_profiles(&mut self, view: View) {
+        let Some(card) = &mut self.welcome else { return };
+        let Some(profiles) = self.bar.as_ref().filter(|bar| bar.projects.ready).and_then(|bar| bar.projects.profiles.as_ref()) else { return };
+        let ids: Vec<String> = profiles.iter().filter(|profile| profile.name.is_empty() && !card.asked.contains(&profile.id)).map(|profile| profile.id.clone()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        card.asked.extend(ids.iter().cloned());
+        self.connection.ask_usage(&ids, &view.waker(), false);
+        self.connection.ask_versions(&ids, &view.waker(), false);
+    }
+
+    /// Puts the page away, never to show itself again.
+    pub(super) fn close_welcome(&mut self, view: View) {
+        let Some(mut card) = self.welcome.take() else { return };
+        card.page.state.shown = state::Shown::Closed;
+        self.keep_welcome(&mut card);
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    /// Writes its file where what it keeps changed.
+    fn keep_welcome(&self, card: &mut WelcomeCard) {
+        if card.page.state == card.saved {
+            return;
+        }
+        if let Some(path) = state::path()
+            && state::write(&path, &card.page.state).is_ok()
+        {
+            card.saved = card.page.state.clone();
+        }
+    }
+
+    /// Whether the page shows and takes events.
+    pub(super) fn welcome_in_front(&self) -> bool {
+        self.welcome.as_ref().is_some_and(|card| !card.aside)
+    }
+
+    /// A card it opened, or one opened over it, comes first.
+    fn welcome_covered(&self) -> bool {
+        self.computers.is_some() || self.hooking.is_some() || self.screen.is_some() || self.finding.is_some() || self.starting.choosing() || self.notes.is_some() || self.confirmation.is_some()
+    }
+
+    /// The agents whose install's Terminal is open on the computer in front.
+    fn installs_open(&self) -> Vec<Agent> {
+        let Some(bar) = &self.bar else { return Vec::new() };
+        let open: Vec<&str> = bar.ids().into_iter().filter_map(|id| bar.terminal_facts(id)).filter(|facts| facts.exited.is_none() && facts.title != catalogue::ENDED).map(|facts| facts.name.as_str()).collect();
+        catalogue::CATALOGUE.iter().map(|entry| entry.agent).filter(|agent| open.iter().any(|name| name.strip_prefix("Install ") == Some(agent.title()))).collect()
+    }
+
+    /// What the page shows of the computer in front.
+    fn welcome_now(&self) -> Now<'_> {
+        let bar = self.bar.as_ref();
+        let ready = bar.is_some_and(|bar| bar.projects.ready);
+        let profiles = bar.filter(|_| ready).and_then(|bar| bar.projects.profiles.as_ref());
+        let installing = self.installs_open();
+        let connection = &self.connection;
+        let agents = catalogue::CATALOGUE
+            .iter()
+            .map(|entry| {
+                let agent = entry.agent;
+                let profile = profiles.and_then(|profiles| profiles.iter().find(|profile| profile.agent == agent && profile.name.is_empty()).or_else(|| profiles.iter().find(|profile| profile.agent == agent)));
+                let mut found = Found { agent, is: Is::Missing, version: String::new(), plan: String::new(), at: String::new() };
+                if installing.contains(&agent) {
+                    found.is = Is::Installing;
+                    return found;
+                }
+                let Some(profile) = profile else {
+                    // A computer of before profiles tells its agents alone.
+                    found.is = match (ready, profiles.is_some()) {
+                        (false, _) => Is::Checking,
+                        (true, true) => Is::Missing,
+                        (true, false) if connection.available(agent) => Is::Ready,
+                        (true, false) => Is::Missing,
+                    };
+                    return found;
+                };
+                if let Some(told) = connection.version(&profile.id) {
+                    found.version = told.installed.clone();
+                    found.at = welcome::shown_path(std::path::Path::new(&told.program));
+                }
+                found.is = match connection.reading(&profile.id) {
+                    Some(Told::Problem(crate::usage::Problem::SignedOut)) => Is::SignedOut,
+                    Some(Told::Problem(crate::usage::Problem::NotInstalled)) => Is::Missing,
+                    Some(Told::Left(usage, _)) => {
+                        found.plan = usage.plan.clone();
+                        Is::Ready
+                    }
+                    Some(_) => Is::Ready,
+                    None if connection.asking_usage(&profile.id) => Is::Checking,
+                    None => Is::Ready,
+                };
+                found
+            })
+            .collect();
+        let alerts = match self.notifications.auth() {
+            None => Alerts::Unavailable,
+            Some(Auth::NotAsked) => Alerts::NotAsked,
+            Some(Auth::Asking) => Alerts::Asking,
+            Some(Auth::Granted) => Alerts::Granted,
+            Some(Auth::Denied) => Alerts::Denied,
+        };
+        let mut roots: Vec<&str> = bar.map(|bar| bar.projects.workspaces.iter().map(|ws| ws.root.as_str()).collect()).unwrap_or_default();
+        roots.sort_unstable();
+        roots.dedup();
+        let place = match connection.name() {
+            "local" if cfg!(target_os = "macos") => "this Mac".to_owned(),
+            "local" => "this computer".to_owned(),
+            name => name.to_owned(),
+        };
+        Now {
+            agents,
+            listing: !ready,
+            settings: &self.settings,
+            remembered: self.remembered,
+            alerts,
+            projects: roots.len(),
+            computers: self.fleet.machines(&self.connection).len(),
+            here: !connection.remote(),
+            place,
+        }
+    }
+
+    /// What came beside the window, and what changed under the page.
+    fn welcome_woken(&mut self, view: View) {
+        if self.welcome.as_ref().is_some_and(|card| !card.started) {
+            self.start_welcome(view);
+        }
+        let Some(mut card) = self.welcome.take() else { return };
+        if let Some(writes) = card.page.wake() {
+            for (name, value) in writes {
+                if self.write_setting(view, name, &value).is_err() {
+                    break;
+                }
+            }
+        }
+        if let Some(reading) = &mut card.conversations
+            && reading.poll()
+        {
+            let rows = match &reading.error {
+                Some(why) => Err(why.clone()),
+                None => Ok(reading.rows.clone()),
+            };
+            let known: Vec<String> = self.bar.as_ref().map(|bar| bar.projects.workspaces.iter().flat_map(|ws| [ws.root.clone(), ws.folder.clone()]).collect()).unwrap_or_default();
+            card.page.recent_from(rows, &known);
+            card.conversations = None;
+        }
+        if let Some(adding) = &card.adding {
+            match adding.try_recv() {
+                Ok(answer) => {
+                    card.adding = None;
+                    card.page.adding = false;
+                    if answer.is_ok() {
+                        let ticked = std::mem::take(&mut card.page.ticked);
+                        if let Some(Ok(recent)) = &mut card.page.recent {
+                            recent.retain(|folder| !ticked.contains(&folder.folder));
+                        }
+                    }
+                    card.page.added = Some(answer);
+                    if let Some(bar) = &mut self.bar {
+                        bar.projects.refresh();
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    card.adding = None;
+                    card.page.adding = false;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // An install ended: its agent is listed once the computer is asked
+        // again, and the page comes back where it was put away for it.
+        let open = self.installs_open();
+        let lost = card.pending.is_some_and(|(agent, at)| !open.contains(&agent) && at.elapsed() > Duration::from_secs(15));
+        if card.pending.is_some_and(|(agent, _)| open.contains(&agent)) || lost {
+            card.pending = None;
+        }
+        if lost || card.installing.iter().any(|agent| !open.contains(agent)) {
+            if let Some(bar) = &mut self.bar {
+                bar.projects.refresh();
+            }
+            card.aside = false;
+            card.page.go(Step::Agents);
+        }
+        card.installing = open;
+        if card.hooked && self.hooking.is_none() {
+            card.hooked = false;
+            card.page.read_command_again(&view.waker());
+        }
+        self.keep_welcome(&mut card);
+        self.welcome = Some(card);
+        self.ask_welcome_profiles(view);
+        view.request_frame();
+    }
+
+    /// Every event for what is in front, while the page shows.
+    pub(super) fn welcome_input(&mut self, view: View, event: &Event) -> bool {
+        if self.welcome.is_none() {
+            return false;
+        }
+        if matches!(event, Event::Wake) {
+            self.welcome_woken(view);
+            return false;
+        }
+        if !self.welcome_in_front() || self.welcome_covered() {
+            return false;
+        }
+        match event {
+            Event::Command(number) => match Command::numbered(*number) {
+                Some(Command::CloseTerminal | Command::Welcome) => {
+                    self.close_welcome(view);
+                    return true;
+                }
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::Help | Command::Quit) | None => return false,
+                // Anything else takes the window.
+                Some(_) => {
+                    self.close_welcome(view);
+                    return false;
+                }
+            },
+            Event::Mouse(_) | Event::Key(_) | Event::Scroll(_) => {}
+            // Nothing is typed on it.
+            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } | Event::Copy => return true,
+            _ => return false,
+        }
+        let Some(mut card) = self.welcome.take() else { return false };
+        let (outcome, pointer) = {
+            let now = self.welcome_now();
+            let outcome = card.page.input(event, &now, self.size, self.glyphs.scale, &view.waker());
+            let pointer = match event {
+                Event::Mouse(mouse) => Some(card.page.pointer(&now, self.size, self.glyphs.scale, mouse.x, mouse.y)),
+                _ => None,
+            };
+            (outcome, pointer)
+        };
+        if let Some(pointer) = pointer {
+            self.pointer = pointer;
+            native::set_pointer(pointer);
+        }
+        self.welcome = Some(card);
+        view.request_frame();
+        self.welcome_outcome(view, outcome);
+        if let Some(mut card) = self.welcome.take() {
+            self.keep_welcome(&mut card);
+            self.welcome = Some(card);
+        }
+        true
+    }
+
+    fn welcome_outcome(&mut self, view: View, outcome: Outcome) {
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Close => self.close_welcome(view),
+            Outcome::Install(agent) => self.install_agent(view, agent),
+            Outcome::SignIn(agent) => {
+                let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()).and_then(|profiles| profiles.iter().find(|profile| profile.agent == agent && profile.name.is_empty()).cloned());
+                if let Some(profile) = profile {
+                    let computer = self.connection.name().to_owned();
+                    self.close_welcome(view);
+                    self.sign_in_on(view, &computer, &profile);
+                }
+            }
+            Outcome::AgentsPage => self.open_agents(view, crate::app::agents::Show::First),
+            Outcome::Write(name, value) => drop(self.write_setting(view, name, &value)),
+            Outcome::FontMenu(under) => {
+                let Some(card) = &mut self.welcome else { return };
+                card.page.state.choose(Step::Look);
+                let fonts = card.fonts.get_or_insert_with(|| {
+                    let mut fonts = desktop::font::monospaced_families().unwrap_or_default();
+                    fonts.retain(|font| !font.eq_ignore_ascii_case(settings::SYSTEM_FONT));
+                    fonts.insert(0, settings::SYSTEM_FONT.to_owned());
+                    fonts
+                });
+                let mut menu = super::menu::Menu::new();
+                for font in fonts.iter() {
+                    menu.choose(font.clone(), font.eq_ignore_ascii_case(&self.settings.font), super::menu::Offer::Setting("font", font.clone()));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::AskAlerts => {
+                // Asked of the system only now, as the person pressed for
+                // it; a test's window only notes that it would be.
+                self.notifications.request_authorization();
+                view.request_frame();
+            }
+            Outcome::AlertSettings => {
+                if !self.control {
+                    let address = format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={BUNDLE_ID}");
+                    if let Ok(mut open) = std::process::Command::new("/usr/bin/open").arg(address).spawn() {
+                        drop(std::thread::spawn(move || open.wait()));
+                    }
+                }
+            }
+            Outcome::Copy(text) => {
+                if let Err(reason) = view.set_pasteboard_text(&text) {
+                    eprintln!("moonship: cannot copy: {reason}");
+                }
+            }
+            Outcome::InstallCommand => {
+                let said = match (std::env::current_exe(), std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())) {
+                    (Ok(exe), Some(home)) => welcome::command::install(&exe, &home.join(".local").join("bin")).map(|file| file.display().to_string()),
+                    _ => Err("There is no home folder to install the command in.".to_owned()),
+                };
+                if let Some(card) = &mut self.welcome {
+                    card.page.command_said = Some(said);
+                    card.page.read_command_again(&view.waker());
+                }
+            }
+            Outcome::AddLine => {
+                let Some(card) = &mut self.welcome else { return };
+                let Some(command) = card.page.command().cloned() else { return };
+                card.page.command_said = Some(welcome::command::add_line(&command.rc, &command.line).map(|()| command.rc.display().to_string()));
+                card.page.read_command_again(&view.waker());
+            }
+            Outcome::Skill => {
+                if let Some(card) = &mut self.welcome {
+                    card.hooked = true;
+                }
+                self.ask_about_agents(view);
+            }
+            Outcome::OpenFolder => self.want_folder(view, super::starting::Wanted::Project),
+            Outcome::AddFolders(folders) => {
+                let (tx, rx) = mpsc::channel();
+                let (route, waker) = (self.connection.clone(), view.waker());
+                let adding = std::thread::Builder::new().name("welcome-add".into()).spawn(move || {
+                    let mut added = 0;
+                    let mut why = None;
+                    for folder in &folders {
+                        match crate::app::projects::add(&route, folder) {
+                            Ok(_) => added += 1,
+                            Err(reason) => why = why.or(Some(reason)),
+                        }
+                    }
+                    let answer = match (added, why) {
+                        (0, Some(why)) => Err(why),
+                        (added, _) => Ok(added),
+                    };
+                    if tx.send(answer).is_ok() {
+                        waker.wake();
+                    }
+                });
+                if let Some(card) = &mut self.welcome {
+                    match adding {
+                        Ok(_) => card.adding = Some(rx),
+                        Err(_) => card.page.adding = false,
+                    }
+                }
+            }
+            Outcome::AddComputer => {
+                self.open_computers(view, None);
+                if let Some(card) = &mut self.computers {
+                    card.add();
+                }
+            }
+            Outcome::ConnectPhone => self.pair_phone(view),
+        }
+    }
+
+    /// Opens the Terminal that installs `agent` by its makers' line, in
+    /// front, where the person watches it; the page waits aside until it
+    /// ends.
+    fn install_agent(&mut self, view: View, agent: Agent) {
+        if self.connection.remote() {
+            return;
+        }
+        self.set_aside();
+        let (_, start, env) = self.connection.shell(&self.settings);
+        let argv = vec![format!("{}{}", catalogue::INSTALL, agent.name())];
+        let Some(request) = self.agent_request(None, argv, start, env) else { return };
+        let answer = self.begin_opening(view, format!("Install {}", agent.title()), false);
+        self.opening_for(&request);
+        if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
+            self.opening_failed(view, "Could not open terminal.");
+            return;
+        }
+        if let Some(card) = &mut self.welcome {
+            card.aside = true;
+            card.pending = Some((agent, Instant::now()));
+        }
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    pub(super) fn draw_welcome(&self, over: &mut Vec<Mark<'_>>) {
+        let Some(card) = self.welcome.as_ref().filter(|card| !card.aside) else { return };
+        let now = self.welcome_now();
+        card.page.draw(&now, self.size, self.glyphs.scale, &self.theme, over);
+        // The skill's question, asked from it, stands over it.
+        if let Some(hook) = &self.hooking {
+            hook.question.draw(self.size, self.glyphs.scale, &self.theme, over);
+        }
+    }
+
+    pub(super) fn describe_welcome(&self) -> String {
+        let Some(card) = self.welcome.as_ref().filter(|card| !card.aside) else { return String::new() };
+        let now = self.welcome_now();
+        card.page.describe(&now, self.size, self.glyphs.scale)
+    }
+}

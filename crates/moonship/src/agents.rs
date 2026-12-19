@@ -8,7 +8,7 @@ use crate::{claude, hooks};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-mod environment;
+pub(crate) mod environment;
 mod paths;
 pub use environment::{command, resolve};
 pub(crate) use environment::{github_program, publishing_env};

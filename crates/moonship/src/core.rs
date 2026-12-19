@@ -2309,6 +2309,10 @@ impl Core {
         // sees, named for them.
         let update = crate::versions::program_of(exe, argv).transpose().map_err(io::Error::other)?;
         let argv = update.as_ref().map_or(argv, |(argv, _)| &argv[..]);
+        // `install:claude`: an agent installed by its makers' line in a
+        // Terminal the person sees, named for it.
+        let install = crate::app::welcome::catalogue::program_of(exe, argv).transpose().map_err(io::Error::other)?;
+        let argv = install.as_ref().map_or(argv, |(argv, _)| &argv[..]);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
@@ -2413,6 +2417,9 @@ impl Core {
             None => self.layout.add(id),
         }
         if let Some((_, name)) = &update {
+            let _ = self.layout.rename(id, name);
+        }
+        if let Some((_, name)) = &install {
             let _ = self.layout.rename(id, name);
         }
         Ok(id)

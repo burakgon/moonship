@@ -117,10 +117,12 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// The Welcome page: the first minutes, from agents to a first project.
+    Welcome = 360,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 70] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +192,7 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::Welcome,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -210,7 +213,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal
+                | Terminal7 | Terminal8 | LastTerminal | Welcome
         )
     }
 
@@ -223,7 +226,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew => Reach::Window,
+            | CheckForUpdates | WhatsNew | Welcome => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
@@ -426,7 +429,7 @@ pub const APP: [Menu; 7] = [
 ];
 
 /// The Help menu, where AppKit puts its search of the menus.
-const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::Help as isize, "", 0)] };
+const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::Help as isize, "", 0), Do("Welcome…", Command::Welcome as isize, "", 0)] };
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.

@@ -54,6 +54,7 @@ pub mod theme;
 mod text_field;
 mod text_keys;
 mod undo;
+pub(crate) mod welcome;
 pub mod window;
 
 use std::path::Path;

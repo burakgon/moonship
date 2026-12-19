@@ -127,6 +127,7 @@ fn main() -> ExitCode {
         ["agents", "--json"] => directory::show(true),
         ["agents", "versions", args @ ..] => versions::run(args),
         ["agents", "update", args @ ..] => versions::update(args),
+        ["agents", "install", args @ ..] => app::welcome::catalogue::run(args),
         ["usage", args @ ..] => usage::run(args),
         ["status"] => status(),
         ["layout"] => layout(),

@@ -763,6 +763,7 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::Welcome => "welcome start set up onboarding first run install agent sign in getting started hoş geldin kurulum başlangıç",
         _ => "",
     }
 }
