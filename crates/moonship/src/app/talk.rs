@@ -349,6 +349,17 @@ impl Talks {
                     }
                     return Some(None);
                 }
+                // A right click on what is selected: Copy, and Add to Chat,
+                // which quotes it in this chat's field (0.29).
+                let right = m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0;
+                if m.kind == MouseKind::Down && right && !in_dock {
+                    if talk.selection.is_some() {
+                        let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
+                        let at = crate::app::sidebar::Rect { x: m.x as i32, y: m.y as i32, width: 1, height: 1 };
+                        talk.wants.push(Want::Pick(talk.terminal, lines, at));
+                    }
+                    return Some(None);
+                }
                 if (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
                 } else {
                     let hit = talk.hit(&frame, m.x, m.y);

@@ -352,7 +352,8 @@ other conversation there refuses the request (0.19.1). Versions before take it f
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has
-                                                                     "terminal"
+                                                                     "terminal"; a compact may carry "words" (0.29):
+                                                                     what Claude Code is to keep
 
 ## Rules that keep trust
 

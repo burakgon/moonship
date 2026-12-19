@@ -39,6 +39,8 @@ pub struct Menu {
     /// What it offers: what is shown, beside it, and what goes in the field.
     pub items: Vec<(String, String, String)>,
     pub chosen: usize,
+    /// Of a command, what may follow it, shown after its name (0.29).
+    pub hints: Vec<String>,
 }
 
 /// A waiting message taken out of the queue to change in the field.
@@ -108,6 +110,8 @@ pub struct Composer {
     /// How many drafts the project has parked; `usize::MAX` until read.
     pub parked: usize,
     pub parked_seen: u64,
+    /// Every waiting message shown, not the first few (Show All).
+    pub queue_open: bool,
 }
 
 /// What the cards over the field can do, as the chat says now.
@@ -167,6 +171,7 @@ impl Composer {
             return_waits: false,
             parked: usize::MAX,
             parked_seen: 0,
+            queue_open: false,
         };
         if let Some(kept) = kept {
             composer.take(&kept);
@@ -328,6 +333,7 @@ impl Composer {
             return;
         };
         let lower = query.to_lowercase();
+        let mut hints = Vec::new();
         let items: Vec<(String, String, String)> = if is_files {
             files_named(files.unwrap_or_default(), &lower)
         } else {
@@ -338,6 +344,7 @@ impl Composer {
                 // One that takes nothing after it goes as it is chosen.
                 .map(|(name, about, hint)| {
                     let insert = if hint.is_empty() { name.clone() } else { format!("{name} ") };
+                    hints.push(hint);
                     (name, about, insert)
                 })
                 .collect()
@@ -347,7 +354,7 @@ impl Composer {
             let was = m.items.get(m.chosen).and_then(|was| items.iter().position(|item| item.2 == was.2));
             was.unwrap_or(m.chosen).min(items.len().saturating_sub(1))
         });
-        self.menu = Some(Menu { files: is_files, at, query, items, chosen });
+        self.menu = Some(Menu { files: is_files, at, query, items, chosen, hints });
     }
 
     /// Puts the chosen item of the menu in place of what was written for it.
@@ -366,7 +373,7 @@ impl Composer {
     /// the composer. `most` cards of the queue are shown, the rest told in
     /// a line; `held` says the queue's line over them.
     pub fn height(&self, width: f64, queued: usize, most: usize, scale: f64) -> f64 {
-        self.card_height(width, scale) + super::queue::height(queued + usize::from(self.editing.as_ref().is_some_and(|e| e.id.is_none())), most)
+        self.card_height(width, scale) + super::queue::height(queued + usize::from(self.editing.as_ref().is_some_and(|e| e.id.is_none())), most, self.queue_open)
     }
 
     fn field_rows(&self, width: f64, scale: f64) -> f64 {
@@ -462,8 +469,11 @@ pub enum Press {
     Unqueue(String),
     SendNow(String),
     Edit(String),
-    /// Every waiting message into the turn that runs.
+    /// Every waiting message into the turn that runs; every one taken back
+    /// while they are held; all of them shown, or the first few.
     SendAll,
+    ClearAll,
+    MoreQueued,
     /// A file over the field, taken off; pressed, for what it offers.
     Unfile(usize),
     Filed(usize),
@@ -860,7 +870,14 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
             }
             let nw = px(text::wide(Style::Title, name));
             p.text(Rect { x: at, width: nw + 2, ..row }, name, Style::Title, Align::Start, c.label);
-            p.text(Rect { x: at + nw + px(10.), width: row.x + row.width - at - nw - px(18.), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
+            let mut at = at + nw + px(10.);
+            // What may follow a command, as its own field shows it.
+            if let Some(hint) = menu.hints.get(n).filter(|h| !h.is_empty()) {
+                let hw = px(text::wide(Style::Mono, hint)).min(row.x + row.width - at - px(60.)).max(0);
+                p.text(Rect { x: at, width: hw + 1, ..row }, hint, Style::Mono, Align::Start, c.tertiary);
+                at += hw + px(10.);
+            }
+            p.text(Rect { x: at, width: (row.x + row.width - at - px(8.)).max(0), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
             hits.push((Press::Menu(n), row));
         }
         hits
@@ -894,7 +911,10 @@ mod tests {
         c.set("/re");
         c.commands = Some(vec![("/compact".into(), "Keep a summary".into(), String::new()), ("/review".into(), "Review".into(), "pull request".into())]);
         c.follow(None, &facts);
-        assert_eq!(c.menu.as_ref().unwrap().items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["/review"]);
+        assert_eq!(c.menu.as_ref().unwrap().items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["/resume", "/review"]);
+        assert_eq!(c.menu.as_ref().unwrap().hints, ["", "pull request"]);
+        c.set("/rev");
+        c.follow(None, &facts);
         assert!(c.accept());
         assert_eq!(c.text(), "/review ");
         c.set("/com");

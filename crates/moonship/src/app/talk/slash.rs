@@ -73,6 +73,7 @@ pub const MOONSHIP: &[Slash] = &[
     Slash { name: "/btw", about: "Ask on the side, without adding to this conversation", hint: "question", agents: &[], offered: |f| f.can("side"), run: Run::Window },
     Slash { name: "/side", about: "Ask on the side, without adding to this conversation", hint: "question", agents: &[], offered: |f| f.can("side"), run: Run::Window },
     Slash { name: "/drafts", about: "The drafts put aside in this project (⌘S)", hint: "", agents: &[], offered: |_| true, run: Run::Chat(|talk, _| talk.show_parked()) },
+    Slash { name: "/resume", about: "Find a conversation and go on with it (⌘Y)", hint: "", agents: &[], offered: |_| true, run: Run::Window },
 ];
 
 /// Every part's commands: a part adds its own table here, in one line.
@@ -132,7 +133,7 @@ mod tests {
         let agents = vec![("/compact".to_owned(), "Claude's own".to_owned(), String::new()), ("/review".to_owned(), "Review a pull request".to_owned(), String::new())];
         let names = |lower: &str| offered(&agents, &facts, lower).into_iter().map(|c| c.0).collect::<Vec<_>>();
         // No fork or side question here; the agent's /compact is Moonship's.
-        assert_eq!(names(""), ["/clear", "/compact", "/plan", "/model", "/drafts", "/review"]);
+        assert_eq!(names(""), ["/clear", "/compact", "/plan", "/model", "/drafts", "/resume", "/review"]);
         assert_eq!(names("c"), ["/clear", "/compact"]);
         // What it does is looked in too, after the names.
         assert_eq!(names("pull"), ["/review"]);

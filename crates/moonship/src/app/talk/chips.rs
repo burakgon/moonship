@@ -217,12 +217,18 @@ impl Parked {
         crate::app::kept::put(path, &bytes).map_err(|e| format!("It could not be kept ({e})."))
     }
 
-    /// Puts a draft aside; whether it was kept.
+    /// Puts a draft aside; whether it was kept. A full list takes no more
+    /// rather than let the oldest go: a draft is never lost.
     pub fn park(&mut self, draft: J, chat: &str) -> Result<(), String> {
+        if self.drafts.len() >= PARKED_MOST {
+            return Err(format!("{PARKED_MOST} drafts are put aside in this project: take one up or let one go first (/drafts)."));
+        }
         self.drafts.push(draft.with("parked", crate::chat::js::now_ms()).with("chat", chat));
-        let over = self.drafts.len().saturating_sub(PARKED_MOST);
-        self.drafts.drain(..over);
-        self.keep()
+        if let Err(why) = self.keep() {
+            self.drafts.pop();
+            return Err(why);
+        }
+        Ok(())
     }
 
     /// Takes a draft up again, by its place in the list: it leaves the list.

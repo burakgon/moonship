@@ -25,9 +25,13 @@ const MORE: f64 = 24.;
 const QUOTE: f64 = 44.;
 const QUOTE_WIDEST: f64 = 340.;
 
-/// How high the cards are, `most` of `queued` shown, in points.
-pub fn height(queued: usize, most: usize) -> f64 {
-    queued.min(most) as f64 * (CARD + GAP) + if queued > most { MORE } else { 0. }
+/// So many cards show unless all are asked for.
+pub const FEW: usize = 3;
+
+/// How high the cards are, `most` of `queued` shown, in points: and the
+/// line under them that shows the rest, or fewer again.
+pub fn height(queued: usize, most: usize, open: bool) -> f64 {
+    queued.min(most) as f64 * (CARD + GAP) + if queued > most || open && queued > FEW { MORE } else { 0. }
 }
 
 /// Whether the line over the cards is there: while they are held, or
@@ -68,7 +72,7 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
     let showing = cards.len().min(most);
     let held = shown.held.is_some();
     let header = header(shown.queued.len(), held, q);
-    let total = height(cards.len(), most) + if header { HEADER } else { 0. };
+    let total = height(cards.len(), most, composer.queue_open) + if header { HEADER } else { 0. };
     let top = bottom - px(total);
     let mut hits = vec![];
     let mut y = top;
@@ -86,6 +90,7 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
         };
         if held {
             button(p, "Resume", Press::Go, true);
+            button(p, "Clear All", Press::ClearAll, false);
         }
         if shown.queued.len() >= 2 && q.working && q.now && q.moves {
             button(p, "Send All Now", Press::SendAll, !held);
@@ -181,13 +186,34 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
         let line_y = cards_top + at as i32 * row - px(GAP / 2. + 1.);
         p.fill(Rect { x: column.x + px(8.), y: line_y, width: column.width - px(16.), height: px(2.) }, 1., tint(t.accent(), 0xff));
     }
-    if cards.len() > most {
-        let more = match (most, cards.len() - most) {
+    // The rest, a press away; or fewer again.
+    let open = composer.queue_open && cards.len() > FEW;
+    if cards.len() > most || open {
+        let more = match (most, cards.len().saturating_sub(most)) {
+            (_, 0) => String::new(),
             (0, 1) => "A message waits".to_owned(),
             (0, n) => format!("{n} messages wait"),
             (_, n) => format!("{n} more wait"),
         };
-        p.text(Rect { x: column.x + px(12.), y, width: column.width, height: px(MORE - 4.) }, &more, Style::Message, Align::Start, c.tertiary);
+        let line = Rect { x: column.x + px(12.), y, width: column.width - px(24.), height: px(MORE - 4.) };
+        let mut x = line.x;
+        if !more.is_empty() {
+            let w = px(text::wide(Style::Message, &more));
+            p.text(Rect { width: w + 2, ..line }, &more, Style::Message, Align::Start, c.tertiary);
+            x += w + px(10.);
+        }
+        // Where the room is short, all of them cannot show: none to press.
+        let words = if composer.queue_open { "Show Fewer" } else { "Show All" };
+        if composer.queue_open || most >= FEW {
+            let w = px(text::wide(Style::Section, words));
+            let b = Rect { x: x - px(6.), y: line.y, width: w + px(12.), height: line.height };
+            let lit = hover == Some(&Press::MoreQueued);
+            if lit {
+                p.fill(b, 6., tint(c.label, 0x10));
+            }
+            p.text(Rect { x, width: w + 2, ..line }, words, Style::Section, Align::Start, if lit { c.label } else { c.secondary });
+            hits.push((Press::MoreQueued, b));
+        }
     }
     Laid { hits, top, cards_top, row }
 }
