@@ -460,7 +460,6 @@ fn program(start: Start) -> Result<(), String> {
                 // from Claude's own transcript. Its agent starts with the
                 // next message, once the Terminal's is gone.
                 talk.import(drive::claude::said_since(&session, None, &folder));
-                claude.tell_options();
             }
             first = new.message.filter(|m| !m.trim().is_empty());
             // A new chat asks Claude what it offers at once; no turn runs.

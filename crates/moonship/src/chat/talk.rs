@@ -22,8 +22,6 @@ pub const OUT_KEPT: usize = 1 << 20;
 pub const DIFF_SHOWN: usize = 64 << 10;
 /// The most a message may say, and the most a line of `set` should carry.
 pub const TEXT_MAX: usize = 1 << 20;
-/// Why the queue waits after a scheduled task's turn.
-const TASK_HOLD: &str = "A scheduled task sets the mode back first.";
 const SET_BYTES: usize = 1 << 20;
 /// The most a page gives at once.
 pub const PAGE_MAX: usize = 200;
@@ -104,9 +102,6 @@ pub struct Talk {
     gathering: Option<Instant>,
     running: Option<String>,
     held: Option<String>,
-    /// A scheduled task's message, after whose turn the queue is held
-    /// until the task has set the chat back as it was.
-    hold_after: Option<String>,
     /// What the driver told of the state.
     told: J,
     state_text: String,
@@ -222,7 +217,6 @@ impl Talk {
             gathering: None,
             running: None,
             held: None,
-            hold_after: None,
             told: J::obj(),
             state_text: String::new(),
             stopping: None,
@@ -727,6 +721,13 @@ impl Talk {
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);
         }
+        // A scheduled task's says so where it goes, over it.
+        if let Some(name) = item.get("task").and_then(|task| task.str("name")).map(str::to_owned) {
+            let note = format!("{}-task", item.str("id").unwrap_or_default());
+            self.put(J::obj().with("id", note).with("kind", "note").with("tone", "plain").with("text", format!("Scheduled task “{name}” sent this.")));
+            let at = self.new_at();
+            item.set("at", at);
+        }
         // Written before it goes (rule 1): what is not on the disk does not
         // go to the agent at all.
         if !self.put(item.clone()) {
@@ -735,10 +736,6 @@ impl Talk {
         }
         let id = item.str("id").unwrap_or_default().to_owned();
         let key = item.str("key").unwrap_or_default().to_owned();
-        if self.hold_after.as_ref() == Some(&id) {
-            self.hold_after = None;
-            self.held = Some(TASK_HOLD.into());
-        }
         let text = item.str("text").unwrap_or_default().to_owned();
         let files = item.arr("files").to_vec();
         let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
@@ -1061,16 +1058,6 @@ impl Talk {
                 "stop" => self.stop(request.flag("hard"), driver),
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
-                "note" => self.told_note(request),
-                // A scheduled task has set back what it changed: what waits
-                // goes. Another hold stays.
-                "release" => {
-                    if self.held.as_deref() == Some(TASK_HOLD) {
-                        self.held = None;
-                        self.next(driver);
-                    }
-                    Ok(J::obj())
-                }
                 "edit" => self.edit(request),
                 "drop" => self.drop_queued(request),
                 "go" => {
@@ -1159,10 +1146,17 @@ impl Talk {
         if who.inside {
             item.set("by", who.by.as_str());
         }
-        // A scheduled task's: what the person sends meanwhile waits until
-        // it has set the mode back.
-        if request.flag("hold") && !who.inside {
-            self.hold_after = Some(id.clone());
+        // A scheduled task's words, as its run tells them: never a
+        // program's in a Terminal. They wait their turn behind all else,
+        // and never go into one that runs.
+        let task = request.get("task").filter(|_| !who.inside).and_then(|task| {
+            let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
+            let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
+            Some(J::obj().with("id", id).with("name", name))
+        });
+        let when = if task.is_some() { "after" } else { when };
+        if let Some(task) = task {
+            item.set("task", task);
         }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
@@ -1310,18 +1304,6 @@ impl Talk {
             self.head.set(id, value.clone());
             let _ = self.journal.append(&J::obj().with(id, value.clone()).text(), true);
         }
-    }
-
-    /// A line in the conversation of what came to it from outside, as a
-    /// scheduled task says that it runs here and that it has ended.
-    fn told_note(&mut self, request: &J) -> Result<J, String> {
-        let text = request.str("text").unwrap_or_default();
-        if text.trim().is_empty() || text.len() > 1000 || text.chars().any(char::is_control) {
-            return Err("A note is one line of at most 1,000 bytes.".into());
-        }
-        let id = format!("note-told-{}", &crate::chat::journal_id()[..16]);
-        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
-        Ok(J::obj())
     }
 
     fn edit(&mut self, request: &J) -> Result<J, String> {

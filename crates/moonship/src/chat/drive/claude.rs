@@ -122,10 +122,6 @@ pub struct Claude {
     models: Vec<J>,
     commands: Vec<J>,
     current_mode: String,
-    /// The mode Claude Code itself said it is in: at its start, and in its
-    /// answer to each change; and the changes asked and not answered yet.
-    said_mode: Option<String>,
-    modes_asked: Vec<(String, String)>,
     /// The model Claude said answers, in its `system/init`.
     answering: Option<String>,
     before_plan: Option<String>,
@@ -202,8 +198,6 @@ impl Claude {
             models: Vec::new(),
             commands: Vec::new(),
             current_mode: String::new(),
-            said_mode: None,
-            modes_asked: Vec::new(),
             answering: None,
             before_plan: None,
             window: None,
@@ -243,13 +237,6 @@ impl Claude {
             self.begun = true;
             self.events.push(Event::Chosen("begun", "yes".into()));
         }
-    }
-
-    /// Tells what can be chosen before its agent starts, as a conversation
-    /// taken up again does: its agent starts with the next message, in
-    /// the mode chosen meanwhile.
-    pub fn tell_options(&mut self) {
-        self.events.push(Event::State(J::obj().with("options", self.options())));
     }
 
     /// Starts the agent only once process `pid` is gone.
@@ -364,13 +351,6 @@ impl Claude {
             request.set(key, value.clone());
         }
         let id = format!("m{}", self.requests);
-        // What it answers to a change of mode is what it said of its mode.
-        if subtype == "set_permission_mode"
-            && let Some(mode) = request.str("mode")
-        {
-            self.modes_asked.push((id.clone(), mode.to_owned()));
-            self.modes_asked.drain(..self.modes_asked.len().saturating_sub(8));
-        }
         self.say(J::obj().with("type", "control_request").with("request_id", id).with("request", request));
     }
 
@@ -422,14 +402,6 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
-        if let Some(at) = self.modes_asked.iter().position(|(id, _)| response.str("request_id") == Some(id.as_str())) {
-            let (_, mode) = self.modes_asked.remove(at);
-            if response.str("subtype") == Some("success") {
-                self.said_mode = Some(mode);
-            }
-            self.events.push(Event::State(J::obj().with("options", self.options())));
-            return;
-        }
         if response.str("request_id") != Some("initialize") {
             return;
         }
@@ -441,7 +413,6 @@ impl Claude {
         self.commands = answer.arr("commands").to_vec();
         if let Some(mode) = answer.str("current_permission_mode") {
             self.current_mode = mode.to_owned();
-            self.said_mode = Some(mode.to_owned());
         }
         self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", Self::can())));
         let held = std::mem::take(&mut self.held);
@@ -523,18 +494,7 @@ impl Claude {
         }
         let shown = modes.iter().find(|(id, _, _)| *id == mode).map_or(mode.as_str(), |(_, name, _)| name).to_owned();
         let choices: Vec<J> = modes.iter().map(|(id, name, about)| J::obj().with("id", *id).with("name", *name).with("about", *about)).collect();
-        let mut option = J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices));
-        // What Claude Code itself said, for one that must know it is so.
-        if let Some(said) = &self.said_mode {
-            option.set("said", said.as_str());
-        }
-        // No process yet: the mode it starts in, by its own start flag.
-        if self.process.is_none()
-            && let Some(mode) = &self.mode
-        {
-            option.set("starts", mode.as_str());
-        }
-        options.push(option);
+        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
         J::Arr(options)
     }
 
@@ -547,7 +507,6 @@ impl Claude {
                 }
                 if let Some(mode) = frame.str("permissionMode") {
                     self.current_mode = mode.to_owned();
-                    self.said_mode = Some(mode.to_owned());
                 }
                 if let Some(model) = frame.str("model").filter(|m| Some(*m) != self.answering.as_deref()) {
                     self.answering = Some(model.to_owned());
@@ -1220,9 +1179,6 @@ impl Claude {
         let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
         self.ready = false;
         self.booted = None;
-        // The next process says its own.
-        self.said_mode = None;
-        self.modes_asked.clear();
         for (_, ask) in std::mem::take(&mut self.asks) {
             self.events.push(Event::Set(ask.item.with("state", "gone")));
         }

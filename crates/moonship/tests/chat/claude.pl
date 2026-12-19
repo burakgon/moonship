@@ -888,8 +888,6 @@ while (defined(my $in = take())) {
                 models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
                 current_permission_mode => $mode, pid => $$ } } });
-        } elsif ($sub eq 'set_permission_mode' && -e "$ENV{HOME}/refuse-modes") {
-            out({ type => 'control_response', response => { subtype => 'error', request_id => $in->{request_id}, error => 'Cannot set permission mode' } });
         } else {
             $mode = $in->{request}{mode} if $sub eq 'set_permission_mode';
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });

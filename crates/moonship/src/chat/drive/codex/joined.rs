@@ -181,8 +181,6 @@ pub struct Joined {
     model: String,
     effort: String,
     mode: String,
-    /// Whether the mode is as Codex's server last told it, not only asked.
-    mode_said: bool,
     /// How much it thinks in its default mode, which another keeps to itself.
     base: J,
     elsewhere: Elsewhere,
@@ -273,7 +271,6 @@ impl Joined {
             model: String::new(),
             effort: String::new(),
             mode: String::new(),
-            mode_said: false,
             base: J::Null,
             elsewhere: Elsewhere::default(),
             context: None,
@@ -481,6 +478,11 @@ impl Joined {
         if settings.members().len() > 1
             && let Err(why) = self.exchange("thread/settings/update", settings, until)
         {
+            // The mode it was started in, not taken: no word goes in another.
+            if plan {
+                self.events.extend(self.out.refuse(&format!("Codex did not take the mode it was started in: {why}")));
+                return false;
+            }
             self.notes += 1;
             let id = format!("{}-{}", self.notes, self.tag);
             self.note(&id, "bad", &format!("Codex did not take it: {why}"));
@@ -950,7 +952,6 @@ impl Joined {
         self.model = settings.str("model").unwrap_or_default().to_owned();
         self.effort = effort.unwrap_or_default().to_owned();
         self.mode = settings.get("collaborationMode").and_then(|m| m.str("mode")).unwrap_or("default").to_owned();
-        self.mode_said = true;
         if self.mode != "plan" {
             self.base = effort.map_or(J::Null, J::from);
             self.put_away_plan();
@@ -1211,12 +1212,7 @@ impl Joined {
         let mut options = items::options(&self.models, &self.model, &self.effort);
         let choice = |id: &str, name: &str, about: &str| J::obj().with("id", id).with("name", name).with("about", about);
         let modes = vec![choice("default", "Default", "Does what you ask"), choice("plan", "Plan", "Plans first and changes nothing")];
-        let mut mode = J::obj().with("id", "mode").with("name", "Mode").with("value", self.mode.as_str()).with("shown", if self.mode == "plan" { "Plan" } else { "Default" }).with("choices", J::Arr(modes));
-        // What Codex itself said, for one that must know it is so.
-        if self.mode_said {
-            mode.set("said", self.mode.as_str());
-        }
-        options.push(mode);
+        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", self.mode.as_str()).with("shown", if self.mode == "plan" { "Plan" } else { "Default" }).with("choices", J::Arr(modes)));
         // The form of a chat's own is its program's to tell.
         let mut state = J::obj().with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
         if !own {
@@ -1495,7 +1491,7 @@ impl Driver for Joined {
             match id {
                 "model" => self.model = value.to_owned(),
                 "effort" => self.effort = value.to_owned(),
-                _ => (self.mode, self.mode_said) = (if value == "plan" { "plan" } else { "default" }.to_owned(), false),
+                _ => self.mode = if value == "plan" { "plan" } else { "default" }.to_owned(),
             }
             self.tell_state();
             return Ok(());
