@@ -184,10 +184,10 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           in the conversation. An empty `text` with no quotes or files is a field emptied:
                                           a client that holds older words for this chat lets them go rather than bring
                                           them back. A later message of the person's that says the same words (sent,
-                                          sending, waiting or unsure), from any client or the Terminal, takes the draft
-                                          along: the chat tells it emptied, at its start and at that message. What a
-                                          client that keeps no draft (0.28) changed or cleared without sending is not
-                                          known to the chat
+                                          sending, waiting or unsure), from any client or the Terminal, takes a draft of
+                                          words alone along: the chat tells it emptied, at its start and at that message.
+                                          One with quotes or files stays. What a client that keeps no draft (0.28)
+                                          changed or cleared without sending is not known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 

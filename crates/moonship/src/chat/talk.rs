@@ -338,11 +338,13 @@ impl Talk {
     }
 
     /// The kept draft's words, trimmed, and its place in the record: where
-    /// it has both.
+    /// it has both, and nothing else that a message of the same words may
+    /// not have taken along (quotes, files).
     fn draft_words(&self) -> Option<(f64, String)> {
         let draft = self.draft.as_ref()?;
         let words = draft.str("text")?.trim();
-        (!words.is_empty()).then(|| Some((draft.num("after")?, words.to_owned())))?
+        let alone = !words.is_empty() && draft.arr("quotes").is_empty() && draft.arr("files").is_empty();
+        alone.then(|| Some((draft.num("after")?, words.to_owned())))?
     }
 
     /// The kept draft went as a message: an empty one stands in its place,
