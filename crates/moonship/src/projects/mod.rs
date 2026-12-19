@@ -224,6 +224,16 @@ Deleting closes the workspace's terminals. A folder goes only if Moonship made
 it. Uncommitted files move to Git's stash, and commits stay on their branch."#;
 
 pub fn command(args: &[&str]) -> Result<(), String> {
+    // A command of a project's page with too few or too many words after
+    // it: how it goes, on this command line only. Another computer and
+    // the App are told it is unknown, as an earlier Moonship tells them.
+    typed(args).map_err(|why| match asked::usage(args) {
+        Some(usage) if why == UNKNOWN => usage.into(),
+        _ => why,
+    })
+}
+
+fn typed(args: &[&str]) -> Result<(), String> {
     if matches!(args, ["help" | "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
@@ -316,8 +326,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
         }
         // The other Core sees its Bridge as the caller. Check this
-        // socket's process tree here too, before sending the request.
-        granted_here(&stream, true, "ship-access")?;
+        // socket's process tree here too, before sending the request,
+        // where a Core runs: it grants every caller but a Helper's own
+        // provider, so none is started for it.
+        if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
+            exchange(&mut local, false, &["ship-access"])?;
+        }
     }
     if let ["setup", folder, change @ ..] = args {
         // A person changes it, never a program in one of its Terminals.
@@ -487,7 +501,7 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
 }
 
 /// Whether this computer's Core grants `word` to the process that asks, by
-/// its Terminals: a person, for settings, setups and files. Also for another
+/// its Terminals: a person, for settings, setups and files; also for another
 /// computer's project, whose Core sees only its Bridge. Never left unasked:
 /// where no Core runs here, as for a window of another computer alone, one
 /// is started to tell, as any command starts it; where none can be, refused.

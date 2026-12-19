@@ -259,7 +259,7 @@ impl Found {
 
 /// The folders that are a project in Moonship already, or have settings of
 /// one: never where another project moved.
-fn listed(core: &mut std::os::unix::net::UnixStream, store: &super::settings::Store) -> Result<Vec<String>, String> {
+pub(super) fn listed(core: &mut std::os::unix::net::UnixStream, store: &super::settings::Store) -> Result<Vec<String>, String> {
     let listing = super::exchange(core, false, &["list"])?;
     let value = crate::json::parse(&listing).ok_or(super::UPDATE)?;
     let Some(crate::json::Value { kind: crate::json::Kind::Array(items), .. }) = value.get("workspaces") else { return Err(super::UPDATE.into()) };

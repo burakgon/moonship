@@ -5,6 +5,13 @@
 use super::{Route, address::Protocol, cleanup, cloning, making, settings};
 use std::os::unix::net::UnixStream;
 
+/// How this part's commands go, for `args` that begin with one of its
+/// words and have too few or too many after it: none for a shape it
+/// knows, which an earlier computer may not know.
+pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
+    (!ours(args) && args.first().is_some_and(|word| WORDS.contains(word))).then_some(USAGE)
+}
+
 /// The words of this part, the first of a request.
 const WORDS: [&str; 15] = [
     "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove",
@@ -68,8 +75,7 @@ fn root(folder: &str) -> Result<String, String> {
 /// the checks a person's request passes here before it goes to another.
 pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Option<Result<String, String>> {
     if !ours(args) {
-        // One of its words with too few or too many after it: how it goes.
-        return args.first().is_some_and(|word| WORDS.contains(word)).then(|| Err(USAGE.into()));
+        return None;
     }
     let remote = route == Route::Remote;
     let changes = matches!(args, ["settings", _, _, ..] | ["value", ..] | ["relocate", ..] | ["remove", ..]);
@@ -87,10 +93,10 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["cleanup", "all"] => cleanup::propose(stream, "all"),
         ["cleanup", folder] => root(folder).and_then(|root| cleanup::propose(stream, &root)),
         ["cleanup-auto"] => cleanup::by_itself(stream),
-        ["clone", address, parent, options @ ..] => clone(address, parent, options),
-        ["clones"] => Ok(cloning::list()),
-        ["clone-stop", id] => cloning::stop(id),
-        ["clone-dismiss", id] => cloning::dismiss(id),
+        ["clone", address, parent, options @ ..] => clone(stream, address, parent, options),
+        ["clones"] => Ok(cloning::list(stream)),
+        ["clone-stop", id] => cloning::stop(stream, id),
+        ["clone-dismiss", id] => cloning::dismiss(stream, id),
         ["repositories"] => cloning::repositories(),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
@@ -101,7 +107,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
     })
 }
 
-fn clone(address: &str, parent: &str, options: &[&str]) -> Result<String, String> {
+fn clone(stream: &mut UnixStream, address: &str, parent: &str, options: &[&str]) -> Result<String, String> {
     let mut by_owner = false;
     let mut protocol = None;
     for option in options {
@@ -112,7 +118,7 @@ fn clone(address: &str, parent: &str, options: &[&str]) -> Result<String, String
             _ => return Err(USAGE.into()),
         }
     }
-    cloning::begin(address, parent, by_owner, protocol)
+    cloning::begin(stream, address, parent, by_owner, protocol)
 }
 
 fn new(stream: &mut UnixStream, name: &str, parent: &str, options: &[&str]) -> Result<String, String> {
