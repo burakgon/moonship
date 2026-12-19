@@ -192,6 +192,8 @@ internal class Computer(
         val room = ChatRoom(this, id, chat, follows)
         // A conversation begun anew in its Terminal, as "/clear" does: what is being written stays.
         if (before != null && before.follows && follows && before.connected && room.draft.isEmpty()) room.write(before.draft)
+        // What was chosen and written for its questions goes on with the chat of the same Terminal made next (a reconnect).
+        if (before != null) room.takeAnswers(before)
         before?.close()
         rooms[id] = room
         return room

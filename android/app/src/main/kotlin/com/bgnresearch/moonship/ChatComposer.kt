@@ -176,6 +176,9 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
 
     Column(Modifier.fillMaxWidth()) {
         Queue(room)
+        // A question went before it was answered: what was written for it is in the field, and the field says so (0.31).
+        if (room.fieldNote == QuestionKeeper.MOVED) Text(t(R.string.chat_question_moved), Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp)
+            .testTag("chat-field-note"), color = ink.warning, fontSize = 13.5.sp, lineHeight = 18.sp)
         Suggestions(room, session, field, ::run) { value -> field = value; room.write(value.text) }
         // A short window keeps one row while it holds one line: "+", the field, the model as its mark with its ring, send.
         // It grows to five lines; the mode is in "+".

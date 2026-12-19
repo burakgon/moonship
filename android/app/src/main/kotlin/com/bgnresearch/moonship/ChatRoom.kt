@@ -105,6 +105,66 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         draft = text
         keep.draft = text
         tell(text)
+        if (text.isBlank() && fieldNote == QuestionKeeper.MOVED) fieldNote = null
+    }
+
+    // 0.31, as the window's 0.30.2: what is chosen and written for a question is kept here, with the conversation, by what the
+    // question asks and not its id; it outlives the screen, a turn of the phone, the app away and a reconnect.
+    val answers = QuestionKeeper { android.os.SystemClock.elapsedRealtime() }
+    /** Something of [answers] changed that a card shows. */
+    var answersRevision by mutableStateOf(0)
+        private set
+    /** What the field says over its words: that a question went and left them there. */
+    var fieldNote by mutableStateOf<String?>(null)
+    /** The last question asked, shown a moment longer when it is no longer told. */
+    private var lastQuestion: ChatItem? = null
+    private var lingerCheck: Job? = null
+    private val answerField = object : AnswerField {
+        override var text: String
+            get() = draft
+            set(value) = write(value)
+        override var note: String?
+            get() = fieldNote
+            set(value) { fieldNote = value }
+    }
+
+    /** The question card on screen: the one asked now, else the one that stays in sight a moment after it was told. */
+    val question: ChatItem?
+        get() {
+            answersRevision
+            asking?.takeIf { it.json.optString("of") == "choose" }?.let { return it }
+            val lingering = answers.lingeringId() ?: return null
+            return lastQuestion?.takeIf { it.id == lingering }
+        }
+
+    fun questionDraft(id: String): QuestionDraft {
+        answersRevision
+        return answers.draft(id)
+    }
+
+    fun questionChanged(id: String, draft: QuestionDraft) {
+        answers.update(id, draft)
+        answersRevision = answers.revision
+    }
+
+    /** Tells the keeper what the chat asks now, and asks again when a question that is no longer told has lingered. */
+    private fun tellQuestions() {
+        val card = asking?.takeIf { it.json.optString("of") == "choose" }
+        if (card != null) lastQuestion = card
+        val wait = answers.told(card?.id, card?.let { questionPrint(it.json) }, { id -> items.firstOrNull { it.id == id }?.state == "answered" }, answerField)
+        answersRevision = answers.revision
+        lingerCheck?.cancel()
+        lingerCheck = if (wait == null) null else host.scope.launch {
+            kotlinx.coroutines.delay(wait + 50)
+            tellQuestions()
+        }
+    }
+
+    /** All that was chosen and written for questions, from the chat of the same Terminal before this one. */
+    fun takeAnswers(from: ChatRoom) {
+        answers.takeFrom(from.answers)
+        fieldNote = from.fieldNote
+        answersRevision = answers.revision
     }
 
     // The field's words, the same on every client (0.29, `draft`): said a moment after typing stops, at once when emptied.
@@ -258,11 +318,17 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     fun answer(card: ChatItem, answers: Map<String, List<String>>) {
         notTaken.remove(card.id)
+        // While it only stays in sight, the agent does not ask it: it takes no answer, and keeps all.
+        if (this.answers.lingers(card.id) || card.id !in state?.asks.orEmpty()) {
+            notTaken[card.id] = QuestionKeeper.LINGERS
+            return
+        }
+        this.answers.sent(card.id)
         host.scope.launch {
             try { line.answer(card.id, answers) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { refuse(card, refusal.words) }
-            catch (_: Exception) {}
+            catch (refusal: ChatRefusal) { this@ChatRoom.answers.unsent(card.id); refuse(card, refusal.words) }
+            catch (_: Exception) { this@ChatRoom.answers.unsent(card.id) }
         }
     }
 
@@ -397,6 +463,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     private fun changed(change: ChatChange) {
         items = line.items.toList()
         state = line.state
+        tellQuestions()
         // The ids of another conversation may be those of this one.
         if (hello != null && line.hello?.chat != hello?.chat) shelf.clear()
         hello = line.hello

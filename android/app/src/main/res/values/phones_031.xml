@@ -148,4 +148,7 @@
     <string name="slash_on_computer">On your computer</string>
     <string name="pull_still_reading">Still reading from GitHub…</string>
     <string name="git_still_working">Still working on the computer…</string>
+    <!-- A question's own answer kept by what it asks (0.31, the window's 0.30.2). -->
+    <string name="chat_question_moved">The question went before it was answered: what you wrote for it is in the field.</string>
+    <string name="chat_question_lingers">The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.</string>
 </resources>
