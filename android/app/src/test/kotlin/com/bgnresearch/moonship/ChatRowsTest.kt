@@ -179,4 +179,21 @@ class ChatRowsTest {
         assertNull(refusal("It was not sent."))
         assertNull(refusal(""))
     }
+
+    /** Who sent a message the person did not write (0.29): named as the computer names it, and said once, by the note the
+     * computer puts over it; a computer of 0.28 puts none, and the bubble's line says it. */
+    @Test fun whoSentAMessageIsSaidOnce() {
+        val set = """{"id":"m1-task","kind":"note","at":1,"tone":"plain","text":"Pull requests sent this."},""" +
+            """{"id":"m1","kind":"user","at":2,"text":"An update on pull request #128.","by":"Pull requests","state":"sent"},""" +
+            """{"id":"m2","kind":"user","at":3,"text":"Nightly bench.","by":"someone","task":{"id":"t1","name":"Nightly"},"state":"waiting"},""" +
+            """{"id":"m3","kind":"user","at":4,"text":"fix it","by":"Terminal","state":"sent"},""" +
+            """{"id":"m4","kind":"user","at":5,"text":"mine","state":"sent"},""" +
+            """{"id":"m5","kind":"user","at":6,"text":"from 0.28","by":"Terminal 2","state":"sent"}"""
+        val all = items(set)
+        fun of(id: String) = all.first { it.id == id }
+        assertEquals(listOf("Pull requests", "Scheduled task “Nightly”", null, null, "Terminal 2"),
+            listOf("m1", "m2", "m3", "m4", "m5").map { sender(of(it)) })
+        assertEquals(listOf(true, false, false), listOf("m1", "m4", "m5").map { noted(all, of(it)) })
+        assertNull(sender(of("m1-task")))
+    }
 }
