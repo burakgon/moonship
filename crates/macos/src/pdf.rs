@@ -53,8 +53,8 @@ impl Document {
     }
 
     /// Its page `index`, as `page` draws it.
-    pub fn page(&self, index: usize, scale: f64, side: usize) -> Result<(usize, usize, Vec<u8>), String> {
-        draw(&self.0, index, scale, side)
+    pub fn page(&self, index: usize, fit: impl FnOnce(f64, f64) -> Result<Fit, String>) -> Result<(usize, usize, Vec<u8>), String> {
+        draw(&self.0, index, fit)
     }
 }
 
@@ -63,14 +63,18 @@ pub fn pages(bytes: &[u8]) -> Result<usize, String> {
     Document::open(bytes)?.pages()
 }
 
-/// The page `index` (from 0) of the document in `bytes`, drawn on white at
-/// `scale` pixels a point, turned as the page says, no side longer than
-/// `side`: its width, height and pixels as `png::render` gives them.
-pub fn page(bytes: &[u8], index: usize, scale: f64, side: usize) -> Result<(usize, usize, Vec<u8>), String> {
-    draw(&document(bytes)?, index, scale, side)
+/// How a page is drawn: its width and height in pixels, and the pixels for
+/// a point of it.
+pub type Fit = (usize, usize, f64);
+
+/// The page `index` (from 0) of the document in `bytes`, drawn on white,
+/// turned as the page says, as large as `fit` says for its width and height
+/// in points: its width, height and pixels as `png::render` gives them.
+pub fn page(bytes: &[u8], index: usize, fit: impl FnOnce(f64, f64) -> Result<Fit, String>) -> Result<(usize, usize, Vec<u8>), String> {
+    draw(&document(bytes)?, index, fit)
 }
 
-fn draw(document: &Cf, index: usize, scale: f64, side: usize) -> Result<(usize, usize, Vec<u8>), String> {
+fn draw(document: &Cf, index: usize, fit: impl FnOnce(f64, f64) -> Result<Fit, String>) -> Result<(usize, usize, Vec<u8>), String> {
     let os = os()?;
     // SAFETY: the page belongs to the live document and is not released;
     // the context draws into `pixels`, which holds its rows whole and
@@ -87,18 +91,10 @@ fn draw(document: &Cf, index: usize, scale: f64, side: usize) -> Result<(usize, 
         let rect = (os.cg.CGPDFPageGetBoxRect)(page, CROP_BOX);
         let turned = (os.cg.CGPDFPageGetRotationAngle)(page).rem_euclid(180) == 90;
         let (w, h) = if turned { (rect.size.height, rect.size.width) } else { (rect.size.width, rect.size.height) };
-        if !(w.is_finite() && h.is_finite()) || w < 1. || h < 1. {
-            return Err("a page of no size".into());
-        }
-        // However large the page says it is, never more pixels than the
-        // side allows: a page that would be is not drawn.
-        let scale = scale.min(side as f64 / w.max(h));
-        let (width, height) = ((w * scale).round().max(1.), (h * scale).round().max(1.));
-        if !(width <= side as f64 && height <= side as f64) {
-            return Err("a page too large to draw".into());
-        }
-        let (width, height) = (width as usize, height as usize);
-        let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or("a page too large to draw")?;
+        // However large the page says it is, as many pixels as the caller
+        // allows, or none.
+        let (width, height, scale) = fit(w, h)?;
+        let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4)).filter(|&n| n > 0).ok_or("a page too large to draw")?;
         let space = Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB)).ok_or("no sRGB")?;
         let mut pixels = vec![0u8; bytes];
         let context = Cf::take((os.cg.CGBitmapContextCreate)(pixels.as_mut_ptr().cast(), width, height, 8, width * 4, space.as_ptr(), ALPHA_PREMULTIPLIED_LAST))

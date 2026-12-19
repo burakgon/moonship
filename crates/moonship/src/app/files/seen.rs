@@ -33,6 +33,7 @@ const STEPS: [f64; 13] = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1., 1.5, 2., 3., 4.,
 /// says it is.
 const PAGE_SCALE: f64 = 2.;
 const PAGE_SIDE: usize = 4096;
+const PAGE_BYTES: usize = 64 << 20;
 /// How far the wheel goes past a page's end before the next page comes.
 const TURN: f64 = 120.;
 
@@ -423,8 +424,28 @@ fn given(width: usize, height: usize, pixels: Vec<u8>, clear: bool) -> Picture {
 
 /// The page `index` of a PDF, drawn on white.
 fn page_picture(document: &desktop::pdf::Document, index: usize) -> Option<Picture> {
-    let (width, height, pixels) = document.page(index, PAGE_SCALE, PAGE_SIDE).ok()?;
+    let (width, height, pixels) = document.page(index, |w, h| page_fit(w, h, PAGE_SCALE, PAGE_SIDE)).ok()?;
     Some(given(width, height, pixels, false))
+}
+
+/// How a page `w` by `h` points is drawn at `scale` pixels a point and no
+/// side longer than `side`: its width and height in pixels, and the scale
+/// it is drawn at. However large the page says it is, never more than 64 MB
+/// of pixels; a page of no size, or one that would be more, is not drawn.
+fn page_fit(w: f64, h: f64, scale: f64, side: usize) -> Result<desktop::pdf::Fit, String> {
+    if !(w.is_finite() && h.is_finite() && scale.is_finite()) || w < 1. || h < 1. || scale <= 0. {
+        return Err("a page of no size".into());
+    }
+    let scale = scale.min(side as f64 / w.max(h));
+    let (width, height) = ((w * scale).round().max(1.), (h * scale).round().max(1.));
+    if !(width <= side as f64 && height <= side as f64) {
+        return Err("a page too large to draw".into());
+    }
+    let (width, height) = (width as usize, height as usize);
+    if width.checked_mul(height).and_then(|n| n.checked_mul(4)).is_none_or(|n| n > PAGE_BYTES) {
+        return Err("a page too large to draw".into());
+    }
+    Ok((width, height, scale))
 }
 
 /// A picture no wider nor taller than the screen takes, each pixel the
@@ -821,34 +842,19 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
-    /// A PDF of one page of `side` points a side.
-    fn pdf(side: &str) -> Vec<u8> {
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] >>"),
-        ];
-        let mut out = b"%PDF-1.4\n".to_vec();
-        let mut at = vec![];
-        for (i, o) in objects.iter().enumerate() {
-            at.push(out.len());
-            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
-        }
-        let xref = out.len();
-        out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
-        for a in at {
-            out.extend_from_slice(format!("{a:010} 00000 n \n").as_bytes());
-        }
-        out.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-        out
-    }
-
     #[test]
-    fn a_page_of_any_size_is_drawn_no_larger_than_the_side_or_not_at_all() {
-        for side in ["1000000000", "900000", "3e38", "612"] {
-            if let Ok((width, height, pixels)) = desktop::pdf::page(&pdf(side), 0, 2., 512) {
-                assert!(width <= 512 && height <= 512 && pixels.len() == width * height * 4, "{side}: {width} × {height}");
-            }
+    fn a_page_of_any_size_is_drawn_in_no_more_than_64_mb_or_not_at_all() {
+        let fit = |w: f64, h: f64| super::page_fit(w, h, super::PAGE_SCALE, super::PAGE_SIDE);
+        // A page box that is no number, infinite, or under a point.
+        for (w, h) in [(f64::NAN, 612.), (612., f64::INFINITY), (f64::NEG_INFINITY, 612.), (0.5, 792.), (612., 0.), (-612., 792.)] {
+            assert!(fit(w, h).is_err(), "{w} × {h}");
         }
+        assert!(super::page_fit(612., 792., f64::NAN, super::PAGE_SIDE).is_err());
+        // However large it says it is: no more than the side, nor 64 MB.
+        for (w, h) in [(1e9, 1e9), (1e9, 1.), (1., 1e9), (3e38, 3e38), (f64::MAX, f64::MAX), (900_000., 2.), (612., 792.), (1., 1.)] {
+            let (width, height, scale) = fit(w, h).unwrap();
+            assert!(width <= 4096 && height <= 4096 && width * height * 4 <= 64 << 20 && scale <= 2., "{w} × {h}: {width} × {height}");
+        }
+        assert_eq!(fit(612., 792.).unwrap(), (1224, 1584, 2.));
     }
 }
