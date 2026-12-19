@@ -9,6 +9,7 @@
 //! functions are copied from the SDK's headers.
 
 pub mod appkit;
+pub mod audio;
 pub mod block;
 pub mod browser;
 pub mod cf;
@@ -18,6 +19,7 @@ mod dispatch;
 mod dl;
 pub mod font;
 pub mod frameworks;
+pub mod keychain;
 pub mod metal;
 pub mod notify;
 pub mod objc;
@@ -49,6 +51,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         speech::newer(),
         svg::SIGNATURES,
         trash::SIGNATURES,
+        keychain::SIGNATURES,
     ]
     .into_iter()
     .flatten()

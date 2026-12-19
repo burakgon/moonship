@@ -75,6 +75,13 @@ pub(super) enum Offer {
     Secure(bool),
     /// A setting, and its value as the file says it.
     Setting(&'static str, String),
+    /// Settings of talking written together: who hears and its model.
+    Voice(Vec<(&'static str, String)>),
+    /// A key for a service of another computer, typed next: the computer
+    /// and the service.
+    VoiceKey(String, String),
+    /// Settings, at talking.
+    VoiceSettings,
     /// What the file in front does of itself.
     File(crate::app::files::Item),
     /// What is done to a computer of the card, and the network its code is
@@ -486,6 +493,9 @@ impl Viewer {
 
     /// What a control of the settings card chooses from.
     pub(super) fn settings_menu(&mut self, view: View, part: crate::app::settings_screen::Part, under: Rect) {
+        if let crate::app::settings_screen::Part::Model(i) = part {
+            return self.voice_model_menu(view, i, under);
+        }
         let mut menu = Menu::new();
         for (title, holds, name, value) in self.settings_choices(part) {
             menu.choose(title, holds, Offer::Setting(name, value));
@@ -974,6 +984,15 @@ impl Viewer {
             Offer::Takeback(id, command) => self.takeback_for(view, id, command),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
+            Offer::Voice(writes) => {
+                for (name, value) in writes {
+                    if self.write_setting(view, name, &value).is_err() {
+                        break;
+                    }
+                }
+            }
+            Offer::VoiceKey(computer, service) => self.voice_remote_key(view, computer, service),
+            Offer::VoiceSettings => drop(self.settings_section(view, "voice")),
             Offer::File(item) => {
                 if let Some(file) = &mut self.files {
                     file.choose(view, item);

@@ -15,12 +15,13 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 37] = [
+pub const NAMES: [&str; 42] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
     "ring-limit", "chat-width",
+    "voice-hears", "voice-models", "voice-server", "voice-microphone", "voice-tidy",
 ];
 
 /// How wide a chat's column may be, by the names the settings give it, in
@@ -317,7 +318,7 @@ impl Settings {
                 };
             }
             _ if crate::notifications::NAMES.contains(&name) => self.rings.set(name, value)?,
-            "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" => self.voice.set(name, value)?,
+            "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.set(name, value)?,
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -345,7 +346,7 @@ impl Settings {
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
-            "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" => self.voice.keep(name, &now.voice),
+            "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.keep(name, &now.voice),
             _ => self.rings.keep(name, &now.rings),
         }
     }
@@ -382,10 +383,8 @@ impl fmt::Display for Settings {
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
         write!(f, "{}", self.rings)?;
-        // Talking is a Mac's alone: a Linux file does not offer it.
-        if cfg!(target_os = "macos") {
-            write!(f, "{}", self.voice)?;
-        }
+        // Talking, on a Mac and on Linux since 0.30.
+        write!(f, "{}", self.voice)?;
         // Keys are told only where they are not Moonship's own.
         if self.ghostty_keys {
             writeln!(f, "ghostty-keys = on")?;

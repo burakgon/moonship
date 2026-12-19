@@ -1129,6 +1129,22 @@ impl Link<'_> {
                                 // What a plan has left is asked of the agent's own
                                 // program, for seconds: the same way; and its
                                 // version, of its program and the network.
+                                // Talking heard here for the window there (0.30): a
+                                // recording and a service, for seconds; the same way.
+                                if frame.first() == Some(&Request::VOICE_TAG)
+                                    && let Some(Request::Voice { words, payload }) = Request::decode(&frame)
+                                {
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                    self.remove(id, false);
+                                    let (read, mut write) = UnixStream::pair()?;
+                                    self.add(id, read)?;
+                                    std::thread::spawn(move || {
+                                        use crate::wire::Reply;
+                                        let reply = crate::hearing::serve(&words, &payload).map_or_else(|reason| Reply::Failed { reason }, |text| Reply::Text { text });
+                                        let _ = write.write_all(&reply.encode());
+                                    });
+                                    return Ok(());
+                                }
                                 let slow = Some(&frame).filter(|frame| frame.len() <= 512).and_then(|frame| Request::decode(frame));
                                 if let Some(request @ (Request::Models { .. } | Request::Usage { .. } | Request::Versions { .. })) = slow {
                                     self.pending = self.pending - before + ch.ready.len() + ch.partial.len();

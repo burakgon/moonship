@@ -60,6 +60,23 @@ impl Drop for Cf {
     }
 }
 
+/// The bytes of a `CFData`, copied; none of anything else.
+pub fn bytes(data: &Cf) -> Vec<u8> {
+    let Ok(os) = os() else { return Vec::new() };
+    // SAFETY: a live object, asked its kind before it is read as data; its
+    // bytes are read within their length while it lives.
+    unsafe {
+        if (os.cf.CFGetTypeID)(data.as_ptr()) != (os.cf.CFDataGetTypeID)() {
+            return Vec::new();
+        }
+        let (start, length) = ((os.cf.CFDataGetBytePtr)(data.as_ptr()), (os.cf.CFDataGetLength)(data.as_ptr()));
+        if start.is_null() || length <= 0 {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(start, length as usize).to_vec()
+    }
+}
+
 /// A string, which is also an `NSString`.
 pub fn string(text: &str) -> Result<Cf, String> {
     let os = os()?;

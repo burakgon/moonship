@@ -222,6 +222,12 @@ pub enum Request {
     /// own file where the Core is older (`forward`). A Core of before 0.29
     /// answers `Failed`.
     CoreVersion,
+    /// Talking, heard on this computer for another (0.30): `offers` (who
+    /// hears here, as JSON), `hear SERVICE MODEL LANGUAGE` with a WAV,
+    /// `models SERVICE`, `key set SERVICE` with the key, `key remove
+    /// SERVICE`; answered `Text`. The bridge at this end answers it, beside
+    /// the Core; a Moonship of before 0.30 answers `Failed`.
+    Voice { words: Vec<String>, payload: Vec<u8> },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -520,6 +526,7 @@ impl Request {
     pub const WRITE_FOR_TAG: u8 = 67;
     pub const WHO_TAG: u8 = 68;
     pub const CORE_VERSION_TAG: u8 = 69;
+    pub const VOICE_TAG: u8 = 75;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -581,6 +588,7 @@ impl Request {
             Request::WriteFor { id, pid, bytes } => w.tag(Self::WRITE_FOR_TAG).u32(*id).u32(*pid as u32).bytes(bytes),
             Request::Who { pid } => w.tag(Self::WHO_TAG).u32(*pid),
             Request::CoreVersion => w.tag(Self::CORE_VERSION_TAG),
+            Request::Voice { words, payload } => w.tag(Self::VOICE_TAG).strs(words).bytes(payload),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -735,6 +743,7 @@ impl Request {
             Self::WRITE_FOR_TAG => Request::WriteFor { id: r.u32()?, pid: r.u32()? as i32, bytes: r.bytes()?.to_vec() },
             Self::WHO_TAG => Request::Who { pid: r.u32()? },
             Self::CORE_VERSION_TAG => Request::CoreVersion,
+            Self::VOICE_TAG => Request::Voice { words: r.strs()?, payload: r.bytes()?.to_vec() },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1248,6 +1257,7 @@ mod tests {
             (130, Request::List(vec!["snooze".into(), "0123456789abcdef0123456789abcdef".into(), "1766400000".into()])),
             (67, Request::WriteFor { id: 7, pid: 4242, bytes: b"\x1b[200~hi\x1b[201~".to_vec() }),
             (69, Request::CoreVersion),
+            (75, Request::Voice { words: vec!["hear".into(), "openai".into(), "gpt-transcribe".into(), "tr".into()], payload: b"RIFF".to_vec() }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),

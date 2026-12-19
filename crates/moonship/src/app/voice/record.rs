@@ -1,0 +1,242 @@
+//! Listening on Linux: the sound alone, recorded by the system's own
+//! recorder (`pw-record` of PipeWire, `parec` of PulseAudio, or `arecord`
+//! of ALSA), 16-bit mono at 16 kHz on its standard output, for a hearer to
+//! make words of. Linux has no recognizer of the system's, so a person
+//! there chooses who hears in Settings, Voice.
+#![cfg(target_os = "linux")]
+
+use super::ear::{Access, Ear, Failure, Hearing, Heard, How, Language};
+use desktop::window::Waker;
+use std::io::Read;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// The recorders this computer has, the first found used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Program {
+    PipeWire,
+    Pulse,
+    Alsa,
+}
+
+impl Program {
+    fn name(self) -> &'static str {
+        match self {
+            Program::PipeWire => "pw-record",
+            Program::Pulse => "parec",
+            Program::Alsa => "arecord",
+        }
+    }
+
+    /// Its arguments, recording from `microphone` or the system's own.
+    fn arguments(self, microphone: Option<&str>) -> Vec<String> {
+        let mut args: Vec<String> = match self {
+            Program::PipeWire => ["--rate", "16000", "--channels", "1", "--format", "s16"].map(String::from).to_vec(),
+            Program::Pulse => ["--raw", "--rate=16000", "--channels=1", "--format=s16le"].map(String::from).to_vec(),
+            Program::Alsa => ["-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"].map(String::from).to_vec(),
+        };
+        if let Some(device) = microphone {
+            match self {
+                Program::PipeWire => args.extend(["--target".to_owned(), device.to_owned()]),
+                Program::Pulse => args.push(format!("--device={device}")),
+                Program::Alsa => args.extend(["-D".to_owned(), device.to_owned()]),
+            }
+        }
+        if self == Program::PipeWire {
+            args.push("-".to_owned());
+        }
+        args
+    }
+}
+
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
+#[derive(Debug)]
+pub struct Recorders {
+    program: Program,
+}
+
+impl Recorders {
+    /// The recorder there is, if any.
+    pub fn found() -> Option<Recorders> {
+        [Program::PipeWire, Program::Pulse, Program::Alsa].into_iter().find(|p| on_path(p.name())).map(|program| Recorders { program })
+    }
+}
+
+impl Ear for Recorders {
+    fn access(&self) -> (Access, Access) {
+        // Linux asks nothing of the person to record.
+        (Access::Allowed, Access::Allowed)
+    }
+
+    fn ask(&mut self, _waker: &Waker) {}
+
+    fn keyboard(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn preferred(&self) -> Vec<String> {
+        std::env::var("LANG").ok().map(|l| l.split('.').next().unwrap_or_default().replace('_', "-")).filter(|l| !l.is_empty() && l != "C").into_iter().collect()
+    }
+
+    fn region(&self) -> Option<String> {
+        self.preferred().first().and_then(|l| l.split('-').nth(1).map(str::to_owned))
+    }
+
+    fn languages(&self) -> Box<dyn FnOnce() -> Vec<Language> + Send> {
+        Box::new(Vec::new)
+    }
+
+    fn listen(&mut self, how: How<'_>, microphone: Option<&str>, waker: &Waker) -> Result<Box<dyn Hearing>, Failure> {
+        if matches!(how, How::Recognize { .. }) {
+            return Err(Failure::Unavailable);
+        }
+        let mut child = Command::new(self.program.name())
+            .args(self.program.arguments(microphone))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| Failure::NoMicrophone)?;
+        let mut out = child.stdout.take().ok_or(Failure::NoMicrophone)?;
+        let shared = Arc::new(Shared::default());
+        let (into, waker) = (shared.clone(), waker.clone());
+        let reading = std::thread::Builder::new().name("voice-record".into()).spawn(move || {
+            let mut buffer = [0u8; 3200];
+            let mut odd: Option<u8> = None;
+            loop {
+                let n = match out.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                let mut bytes: Vec<u8> = odd.take().into_iter().collect();
+                bytes.extend_from_slice(buffer.get(..n).unwrap_or_default());
+                if bytes.len() % 2 == 1 {
+                    odd = bytes.pop();
+                }
+                let samples: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                into.keep(&samples);
+                waker.wake();
+            }
+            into.ended.store(true, Ordering::Release);
+            waker.wake();
+        });
+        if reading.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Failure::Microphone);
+        }
+        Ok(Box::new(Recording { child: Some(child), shared }))
+    }
+
+    fn recognizes(&self) -> bool {
+        false
+    }
+
+    /// PulseAudio's and PipeWire's sources that are microphones, not the
+    /// sound of a speaker played back.
+    fn microphones(&self) -> Vec<(String, String)> {
+        if self.program == Program::Alsa || !on_path("pactl") {
+            return Vec::new();
+        }
+        let Ok(out) = Command::new("pactl").args(["list", "sources", "short"]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return Vec::new() };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| line.split('\t').nth(1))
+            .filter(|name| !name.ends_with(".monitor"))
+            .map(|name| (name.to_owned(), name.trim_start_matches("alsa_input.").replace(['_', '-', '.'], " ")))
+            .collect()
+    }
+}
+
+/// What the recorder's reader and the window share.
+#[derive(Default)]
+struct Shared {
+    pcm: Mutex<Vec<i16>>,
+    rms: AtomicU32,
+    peak: AtomicU32,
+    moments: AtomicU64,
+    ended: AtomicBool,
+}
+
+/// Ten minutes at most.
+const MOST: usize = 16_000 * 600;
+
+impl Shared {
+    fn keep(&self, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        let (mut sum, mut peak) = (0f64, 0f32);
+        for &s in samples {
+            let v = f32::from(s) / f32::from(i16::MAX);
+            sum += f64::from(v) * f64::from(v);
+            peak = peak.max(v.abs());
+        }
+        self.rms.store((((sum / samples.len() as f64).sqrt()) as f32).to_bits(), Ordering::Release);
+        self.peak.store(peak.min(1.).to_bits(), Ordering::Release);
+        self.moments.fetch_add(1, Ordering::AcqRel);
+        let mut pcm = self.pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let room = MOST.saturating_sub(pcm.len());
+        pcm.extend_from_slice(samples.get(..room.min(samples.len())).unwrap_or_default());
+    }
+}
+
+struct Recording {
+    child: Option<Child>,
+    shared: Arc<Shared>,
+}
+
+impl Recording {
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Hearing for Recording {
+    fn take(&mut self) -> Vec<Heard> {
+        Vec::new()
+    }
+
+    fn level(&self) -> (f32, f32, u64) {
+        let s = &self.shared;
+        (f32::from_bits(s.rms.load(Ordering::Acquire)), f32::from_bits(s.peak.load(Ordering::Acquire)), s.moments.load(Ordering::Acquire))
+    }
+
+    fn running(&self) -> bool {
+        self.child.is_none() || !self.shared.ended.load(Ordering::Acquire)
+    }
+
+    fn moved(&self) -> bool {
+        false
+    }
+
+    fn again(&mut self) -> Result<(), Failure> {
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        self.stop();
+    }
+
+    fn cancel(&mut self) {
+        self.stop();
+        self.shared.pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    }
+
+    fn recorded(&mut self) -> Vec<i16> {
+        std::mem::take(&mut *self.shared.pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+}

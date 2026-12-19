@@ -22,6 +22,7 @@ mod forward;
 mod core;
 mod crash;
 mod handoff;
+mod hearing;
 mod hooks;
 mod json;
 mod keeper;

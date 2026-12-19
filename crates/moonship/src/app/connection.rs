@@ -488,6 +488,20 @@ impl Connection {
             _ => Err("This computer did not answer.".into()),
         }
     }
+    /// Asks this computer's bridge about talking (`Request::Voice`),
+    /// waiting at most `seconds` for its answer.
+    pub fn voice(&self, words: &[String], payload: &[u8], seconds: u64) -> Result<String, String> {
+        let mut stream = self.stream(false).map_err(|_| "it cannot be reached".to_owned())?;
+        let lost = |_| "it did not answer".to_owned();
+        stream.set_read_timeout(Some(Duration::from_secs(seconds.max(5)))).map_err(lost)?;
+        wire::send(&mut stream, &Request::Voice { words: words.to_vec(), payload: payload.to_vec() }.encode()).map_err(lost)?;
+        match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
+            Some(Reply::Text { text }) => Ok(text),
+            Some(Reply::Failed { reason }) if reason.contains("malformed") || reason.contains("through its bridge") => Err("its Moonship is older than 0.30; update it to hear there".into()),
+            Some(Reply::Failed { reason }) => Err(reason),
+            _ => Err("it did not answer".into()),
+        }
+    }
     pub fn available(&self, agent: Agent) -> bool {
         if self.remote() {
             self.0.programs.get().is_some_and(|names| names.iter().any(|n| n == agent.name()))

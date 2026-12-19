@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const SYSTEM_FONT_SETTING: &str = if cfg!(target_os = "linux") { "font = monospace" } else { "font = SF Mono" };
-/// Talking's lines, by default: a Mac's settings file holds them, a
-/// Linux one does not (voice, 0.29).
+/// Talking's lines, by default: on a Mac the Mac's own recognizer hears;
+/// on Linux nobody is chosen yet (voice, 0.30).
 const VOICE_SETTINGS: &[&str] = if cfg!(target_os = "macos") {
-    &["voice = on", "voice-language = keyboard", "voice-key = press-or-hold", "voice-sends = off", "voice-silence = 30", "voice-words ="]
+    &["voice = on", "voice-language = keyboard", "voice-key = press-or-hold", "voice-sends = off", "voice-silence = 30", "voice-words =", "voice-hears = apple", "voice-models =", "voice-server =", "voice-microphone =", "voice-tidy = fillers"]
 } else {
-    &[]
+    &["voice = on", "voice-language = keyboard", "voice-key = press-or-hold", "voice-sends = off", "voice-silence = 30", "voice-words =", "voice-hears =", "voice-models =", "voice-server =", "voice-microphone =", "voice-tidy = fillers"]
 };
 
 /// One isolated Moonship: its own copy of the binary and its own runtime
