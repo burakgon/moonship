@@ -90,6 +90,10 @@ impl Viewer {
             Event::Frame => return false,
             Event::Wake => {
                 page.wake(view);
+                if let Some((root, words, files)) = page.take_start() {
+                    self.close_issues_page(view);
+                    self.new_workspace_with(view, &root, words, files);
+                }
                 return false;
             }
             Event::Command(number) => match Command::numbered(*number) {

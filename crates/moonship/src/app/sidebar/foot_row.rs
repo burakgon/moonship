@@ -39,7 +39,7 @@ impl Button {
     pub fn icon(self) -> Icon {
         match self {
             Button::Computers => Icon::Computers,
-            Button::Issues => Icon::Problem,
+            Button::Issues => Icon::Issue,
             Button::Tasks => Icon::Clock,
             Button::Bell => Icon::Bell,
             Button::Settings => Icon::Settings,

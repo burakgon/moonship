@@ -1561,7 +1561,7 @@ impl PullPage {
                     d.fill(issue, 7., c.hover);
                 }
                 let ink = if lit { c.label } else { c.secondary };
-                d.icon(Rect { x: issue.x + d.px(7.), width: d.px(14.), ..issue }, Icon::Problem, 12., ink);
+                d.icon(Rect { x: issue.x + d.px(7.), width: d.px(14.), ..issue }, Icon::Issue, 12., ink);
                 d.text(Rect { x: issue.x + d.px(24.), width: issue.width - d.px(26.), ..line }, &words, Style::Note, Align::Start, ink);
                 d.hit(Spot::Issue, issue);
                 let _ = writeln!(d.words, "pr issue {issue} {number}");
