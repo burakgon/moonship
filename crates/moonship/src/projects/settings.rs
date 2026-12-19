@@ -339,7 +339,9 @@ pub fn update<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result
 }
 
 /// The lock beside the settings, held while one change reads and writes.
-fn hold(path: &Path) -> Result<std::fs::File, String> {
+/// Where the disk keeps no locks, or the lock cannot be made, the change
+/// goes on without one, as before there was a lock: never refused for good.
+fn hold(path: &Path) -> Result<Option<std::fs::File>, String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let busy = "Another change of the projects’ settings did not end. Try again.";
     let mut name = path.as_os_str().to_owned();
@@ -347,13 +349,14 @@ fn hold(path: &Path) -> Result<std::fs::File, String> {
     if let Some(folder) = path.parent() {
         let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
     }
-    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(PathBuf::from(name)).map_err(|_| busy)?;
+    let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(PathBuf::from(name)) else { return Ok(None) };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(Some(file)),
             Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
-            Err(_) => return Err(busy.into()),
+            Err(std::fs::TryLockError::WouldBlock) => return Err(busy.into()),
+            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
         }
     }
 }
