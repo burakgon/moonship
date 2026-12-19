@@ -128,8 +128,9 @@ fn lines_within(file: &File, info: Info, from: Mark, time: Duration) -> Result<L
         if began.elapsed() > time {
             return Err(Issue::Slow);
         }
+        // Stopped for a newer one: asked again later, if still wanted.
         if stopped() {
-            return Err(Issue::Changed);
+            return Err(Issue::Busy);
         }
         let got = read(file, base, &mut buffer[..CHUNK.min((info.size - base) as usize)])?;
         if got == 0 {

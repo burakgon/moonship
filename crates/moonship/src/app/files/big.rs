@@ -361,11 +361,16 @@ impl Big {
         }
     }
 
-    /// A scan out that a newer one replaces stops, where it can.
-    fn stop_scan(&mut self) {
-        if matches!(self.out, Some((_, Asked::Lines(_) | Asked::Find(_))))
-            && let Some(stop) = &self.stop
-        {
+    /// A scan out that a newer one replaces stops, where it can: a count
+    /// of its lines only where the file is another (`lines` too), a Find
+    /// where another word is looked for.
+    fn stop_scan(&mut self, lines: bool) {
+        let replaced = match self.out {
+            Some((_, Asked::Lines(_))) => lines,
+            Some((_, Asked::Find(_))) => true,
+            _ => false,
+        };
+        if replaced && let Some(stop) = &self.stop {
             stop.store(true, Ordering::Relaxed);
         }
     }
@@ -658,7 +663,7 @@ impl Big {
         self.pieces.clear();
         self.laid.clear();
         self.wanted.clear();
-        self.stop_scan();
+        self.stop_scan(true);
         self.lines = None;
         self.slow = false;
         (self.seg, self.row) = (0, 0.);
@@ -858,7 +863,7 @@ impl Big {
         (f.asked, f.done, f.looking) = (Some((query.clone(), n)), false, true);
         // The word looked for before is no longer wanted.
         self.finding = Some((query, n, 0));
-        self.stop_scan();
+        self.stop_scan(false);
         self.next();
     }
 
