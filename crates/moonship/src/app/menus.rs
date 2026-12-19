@@ -117,10 +117,15 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// The Scheduled Tasks page: what each computer's Core tells agents on
+    /// a clock, and how each run ended.
+    ScheduledTasks = 400,
+    /// Its form, for a new task.
+    NewScheduledTask = 401,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 71] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +195,8 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::ScheduledTasks,
+        Command::NewScheduledTask,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -210,7 +217,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal
+                | Terminal7 | Terminal8 | LastTerminal | ScheduledTasks
         )
     }
 
@@ -233,6 +240,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            ScheduledTasks | NewScheduledTask => Reach::Front,
         }
     }
 }
@@ -400,6 +408,8 @@ pub const APP: [Menu; 7] = [
             Do("Pane Above", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Pane Below", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
             Separator,
+            Do("Scheduled Tasks", Command::ScheduledTasks as isize, "", 0),
+            Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),

@@ -353,7 +353,6 @@ pub fn widens(profile: &str) -> Option<String> {
     let found = profiles.list.iter().find(|p| p.id() == profile)?;
     let words = crate::settings::words(&found.arguments)?;
     let kept = crate::profiles::chat_words(found.agent, &words);
-    const WIDE: [&str; 5] = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--settings"];
     let wide: Vec<&str> = kept.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| WIDE.contains(w)).collect();
     (!wide.is_empty()).then(|| wide.join(" "))
 }
@@ -408,6 +407,7 @@ fn told(task: &Task, now: i64) -> J {
         None => "No more runs".into(),
     };
     j.set("nextWords", words);
+    j.set("nextShort", next.map_or_else(String::new, |t| schedule::short(&Local, t, now)));
     j.set("whenWords", task.when.words(&Local, now));
     let running = run::running(&task.id);
     j.set("running", running);
@@ -417,8 +417,34 @@ fn told(task: &Task, now: i64) -> J {
     if let Some(wide) = widens(if task.profile.is_empty() { "claude" } else { &task.profile }) {
         j.set("widens", wide);
     }
+    j.set("shape", shape_of(&task.when));
+    j.set("filePaths", J::Arr(task.file_paths().iter().map(|p| J::from(p.to_string_lossy().into_owned())).collect()));
     j
 }
+
+/// The schedule in the form's parts, read on this computer's clock: its
+/// kind, time of day, date, interval, days, day of the month, cron line.
+fn shape_of(when: &When) -> J {
+    use schedule::{EVERY_DAY, WEEKDAYS};
+    let j = J::obj();
+    match when {
+        When::Once { at } => {
+            let wall = schedule::wall(&Local, *at);
+            j.with("kind", "once").with("date", format!("{}-{:02}-{:02}", wall.date.year, wall.date.month, wall.date.day)).with("at", wall.clock.text())
+        }
+        When::Every { minutes, .. } if minutes % 60 == 0 => j.with("kind", "every").with("every", format!("{}h", minutes / 60)),
+        When::Every { minutes, .. } => j.with("kind", "every").with("every", format!("{minutes}m")),
+        When::Days { days, at } if *days == EVERY_DAY => j.with("kind", "daily").with("at", at.text()),
+        When::Days { days, at } if *days == WEEKDAYS => j.with("kind", "weekdays").with("at", at.text()),
+        When::Days { days, at } => j.with("kind", "weekly").with("days", u64::from(*days)).with("at", at.text()),
+        When::Monthly { day, at } => j.with("kind", "monthly").with("day", u64::from(*day)).with("at", at.text()),
+        When::Cron(cron) => j.with("kind", "cron").with("cron", cron.text.as_str()),
+    }
+}
+
+/// Of a profile's arguments, those that let its agent do more than its
+/// mode says, as the form warns of them.
+pub const WIDE: [&str; 5] = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--settings"];
 
 fn capital(text: &str) -> String {
     let mut chars = text.chars();

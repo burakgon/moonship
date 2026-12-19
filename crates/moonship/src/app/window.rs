@@ -25,6 +25,7 @@ mod finding;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
+mod tasks_page;
 mod usage_popover;
 mod resuming;
 mod upkeep;
@@ -491,6 +492,7 @@ fn open(
         finding: None,
         agent_picker: None,
         agents_card: None,
+        tasks_page: None,
         usage_popover: None,
         started_last: HashMap::new(),
         linked: None,
@@ -1123,6 +1125,7 @@ struct Viewer {
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    tasks_page: Option<super::tasks_page::TasksPage>,
     usage_popover: Option<super::agents::usage::Popover>,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
@@ -1627,7 +1630,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1804,6 +1807,8 @@ impl Viewer {
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::NewTabCard => self.open_agent_picker(view),
+                        Command::ScheduledTasks => self.open_tasks_page(view, None),
+                        Command::NewScheduledTask => self.open_tasks_page(view, Some(Default::default())),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2592,6 +2597,7 @@ impl Viewer {
             self.finding = None;
             self.agent_picker = None;
             self.agents_card = None;
+            self.tasks_page = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3282,6 +3288,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_tasks_page());
         rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3547,6 +3554,7 @@ impl Viewer {
         }
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_tasks_page(view, &mut over);
         self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {

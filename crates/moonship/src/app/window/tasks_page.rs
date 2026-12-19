@@ -1,0 +1,204 @@
+//! The Scheduled Tasks page in the window: the computers it shows, and
+//! where what is chosen on it goes.
+use super::*;
+use super::menu::{Menu, Offer};
+use crate::app::tasks_page::{Outcome, S, Section, TasksPage};
+
+impl Viewer {
+    /// Opens the page, a section for each computer the window reaches: the
+    /// one in front first. Asked again, it goes; `new` opens its form, with
+    /// words a conversation gives where there are any.
+    pub(super) fn open_tasks_page(&mut self, view: View, new: Option<(String, String, String)>) {
+        view.request_frame();
+        if let Some(page) = &mut self.tasks_page {
+            match new {
+                Some(words) => page.new_task(&view.waker(), Some(words).filter(|(text, _, _)| !text.is_empty())),
+                None => self.close_tasks_page(view),
+            }
+            return;
+        }
+        let mut sections = vec![section(&self.connection, self.bar.as_ref())];
+        let routes = self.fleet.routes();
+        let mut others: Vec<Section> = Vec::new();
+        for (name, bar) in self.fleet.ready_bars() {
+            if name == self.connection.name() {
+                continue;
+            }
+            if let Some(route) = routes.iter().find(|route| route.name() == name) {
+                others.push(section(route, Some(bar)));
+            }
+        }
+        others.sort_by_key(|section| section.computer != "local");
+        sections.extend(others);
+        self.agent_picker = None;
+        self.agents_card = None;
+        self.finding = None;
+        self.screen = None;
+        let mut page = TasksPage::new(sections);
+        page.ask(&view.waker());
+        if let Some(words) = new {
+            page.new_task(&view.waker(), Some(words).filter(|(text, _, _)| !text.is_empty()));
+        }
+        self.tasks_page = Some(page);
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    pub(super) fn close_tasks_page(&mut self, view: View) {
+        self.tasks_page = None;
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    pub(super) fn tasks_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(page) = &mut self.tasks_page else { return false };
+        match event {
+            Event::Frame => return false,
+            Event::Files(paths) if page.asked_files => {
+                page.asked_files = false;
+                page.files_chosen(&view.waker(), paths.clone());
+                view.request_frame();
+                return true;
+            }
+            Event::Wake => {
+                page.wake(view);
+                return false;
+            }
+            Event::Command(number) => match Command::numbered(*number) {
+                Some(Command::SelectAll) => {
+                    page.select_all();
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::CloseTerminal) => {
+                    self.close_tasks_page(view);
+                    return true;
+                }
+                Some(Command::NewScheduledTask) => {
+                    page.new_task(&view.waker(), None);
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::ClearScrollback) => return true,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::ScheduledTasks) | None => return false,
+                Some(_) => {
+                    self.close_tasks_page(view);
+                    return false;
+                }
+            },
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { items, .. } => {
+                let files: Vec<String> = items.iter().filter_map(|item| if let desktop::window::Dropped::File(path) = item { Some(path.clone()) } else { None }).collect();
+                if page.form.is_some() && !files.is_empty() {
+                    page.files_chosen(&view.waker(), files);
+                    view.request_frame();
+                }
+                return true;
+            }
+            _ => return false,
+        }
+        match page.input(view, event, self.size, self.glyphs.scale) {
+            Outcome::Stay => {}
+            Outcome::Close => self.close_tasks_page(view),
+            Outcome::Menu(which, under) => {
+                let mut menu = Menu::new();
+                let choices = page.choices(which);
+                if choices.is_empty() {
+                    let words = match which {
+                        S::Conversation => "No conversation there goes on as a chat",
+                        S::Project => "Open a folder there first",
+                        S::Model | S::Effort => "Its agent names none",
+                        _ => "Nothing to choose",
+                    };
+                    menu.heading(words);
+                }
+                for (words, value, holds) in choices {
+                    menu.choose(words, holds, Offer::TaskChoice(which, value));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::ChooseFiles => {
+                page.asked_files = true;
+                if !self.control
+                    && let Err(reason) = view.choose_files("Choose files to go with the task's words", "Add")
+                {
+                    page.asked_files = false;
+                    eprintln!("moonship: cannot ask for files: {reason}");
+                }
+            }
+            Outcome::Open { section, terminal, agent, session } => {
+                let Some(route) = page.sections.get(section).map(|section| section.connection.clone()) else { return true };
+                let open = if route.same(&self.connection) { self.bar.as_ref() } else { self.fleet.bar(&route) };
+                let shown = terminal != 0 && open.is_some_and(|bar| bar.ids().contains(&terminal));
+                if shown {
+                    self.close_tasks_page(view);
+                    self.visit_terminal(view, &route, terminal);
+                } else if session.is_empty() {
+                    page.say("Its Terminal is closed, and its agent kept no conversation to go on with.");
+                } else if !route.same(&self.connection) {
+                    page.say("Its Terminal is closed: bring that computer in front to go on with its conversation.");
+                } else {
+                    self.close_tasks_page(view);
+                    let conversation = crate::app::conversations::Conversation {
+                        agent,
+                        id: session,
+                        title: String::new(),
+                        folder: String::new(),
+                        used: 0,
+                        chat: true,
+                        running: false,
+                        terminal: None,
+                        profile: String::new(),
+                    };
+                    self.resume_conversation(view, route, conversation, Some(true));
+                }
+            }
+        }
+        true
+    }
+
+    /// A choice of a menu the page offered.
+    pub(super) fn task_choice(&mut self, view: View, which: S, value: &str) {
+        if let Some(page) = &mut self.tasks_page {
+            page.pick(&view.waker(), which, value);
+            view.request_frame();
+        }
+    }
+
+    pub(super) fn draw_tasks_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if let Some(page) = &self.tasks_page {
+            if let Some(at) = page.draw(self.size, self.glyphs.scale, &self.theme, over) {
+                view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+            }
+            if page.turns() {
+                view.waker().wake_after(std::time::Duration::from_millis(500));
+            }
+        }
+    }
+
+    pub(super) fn describe_tasks_page(&self) -> String {
+        self.tasks_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+    }
+}
+
+/// The page's section of the computer of `connection`, whose list is
+/// `bar`: its profiles that start as a chat, and its projects.
+fn section(connection: &Connection, bar: Option<&Bar>) -> Section {
+    let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+    let title = if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() };
+    let (profiles, projects) = match bar.filter(|bar| bar.projects.ready) {
+        Some(bar) => {
+            let chats = &bar.projects.chat_agents;
+            let profiles = bar.projects.profiles.clone().unwrap_or_default().into_iter().filter(|profile| chats.iter().any(|name| name == profile.agent.name())).collect();
+            let mut projects: Vec<(String, String)> = Vec::new();
+            for ws in &bar.projects.workspaces {
+                if !projects.iter().any(|(root, _)| *root == ws.root) {
+                    projects.push((ws.root.clone(), ws.project.clone()));
+                }
+            }
+            (profiles, projects)
+        }
+        None => (Vec::new(), Vec::new()),
+    };
+    Section::new(connection.name().to_owned(), title, connection.clone(), profiles, projects)
+}

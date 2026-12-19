@@ -387,15 +387,6 @@ pub fn instant_of(zone: &dyn Zone, date: Date, clock: Clock) -> i64 {
     instant(zone, days_from_civil(date.year, date.month, date.day), clock)
 }
 
-/// The days since 1970 of a date: for the form, which counts days.
-pub fn days_of(date: Date) -> i64 {
-    days_from_civil(date.year, date.month, date.day)
-}
-
-pub fn date_of_days(days: i64) -> Date {
-    civil_from_days(days)
-}
-
 fn ordinal(n: u8) -> String {
     let suffix = match (n % 10, n % 100) {
         (_, 11..=13) => "th",
@@ -438,6 +429,21 @@ pub fn moment(zone: &dyn Zone, at: i64, now: i64) -> String {
         2..=6 => format!("on {} at {clock}", DAYS[then.weekday]),
         _ if then.date.year == today.date.year => format!("on {} {} {} at {clock}", DAYS[then.weekday], then.date.day, MONTHS[usize::from(then.date.month - 1)]),
         _ => format!("on {} {} {} at {clock}", then.date.day, MONTHS[usize::from(then.date.month - 1)], then.date.year),
+    }
+}
+
+/// A moment as a list's narrow column says it: "Today 09:00", "Mon
+/// 09:00", "3 Jan 09:00".
+pub fn short(zone: &dyn Zone, at: i64, now: i64) -> String {
+    let (then, today) = (wall(zone, at), wall(zone, now));
+    let clock = then.clock.text();
+    let day = |name: &str| name.get(..3).unwrap_or(name).to_owned();
+    match then.days - today.days {
+        0 => format!("Today {clock}"),
+        1 => format!("Tomorrow {clock}"),
+        2..=6 => format!("{} {clock}", day(DAYS[then.weekday])),
+        _ if then.date.year == today.date.year => format!("{} {} {clock}", then.date.day, day(MONTHS[usize::from(then.date.month - 1)])),
+        _ => format!("{} {} {}", then.date.day, day(MONTHS[usize::from(then.date.month - 1)]), then.date.year),
     }
 }
 

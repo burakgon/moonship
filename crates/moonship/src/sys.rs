@@ -842,7 +842,7 @@ struct Tm {
     wday: c_int,
     yday: c_int,
     isdst: c_int,
-    gmtoff: std::ffi::c_long,
+    gmtoff: i64,
     zone: *const c_char,
 }
 
@@ -859,7 +859,7 @@ pub fn utc_offset(time: i64) -> Option<i64> {
     // SAFETY: localtime_r reads one time_t and fills the one `struct tm` it
     // is given; it keeps neither.
     let done = unsafe { localtime_r(&time, &mut tm) };
-    (!done.is_null()).then_some(i64::from(tm.gmtoff))
+    (!done.is_null()).then_some(tm.gmtoff)
 }
 
 /// Reads the computer's time zone again, as it may have changed since this

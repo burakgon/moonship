@@ -148,10 +148,11 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     let folder = match &task.place {
         Place::New { folder, .. } | Place::Conversation { folder, .. } => folder.clone(),
     };
-    if run.how != "now" && !task.check.trim().is_empty() {
-        if let Err(why) = check(&task.check, &folder) {
-            return Ok((End::Skipped, why));
-        }
+    if run.how != "now"
+        && !task.check.trim().is_empty()
+        && let Err(why) = check(&task.check, &folder)
+    {
+        return Ok((End::Skipped, why));
     }
     if let Some(why) = asked_to_stop(&task.id) {
         return Ok((End::Stopped, why));
@@ -161,6 +162,7 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
         Place::Conversation { agent, id, .. } => resume(agent, id)?,
     };
     run.terminal = terminal;
+    run.workspace = workspace_of(terminal).unwrap_or_default();
     let _ = store::note(&task.id, run);
     let mut chat = Chat::reach(terminal)?;
     run.chat = chat.hello.str("chat").unwrap_or_default().chars().take(64).collect();
@@ -273,6 +275,14 @@ fn create(task: &Task, folder: &str, branch: &str) -> Result<u32, String> {
     let mut args = vec!["create", id.as_str(), name.as_str(), if remote { "--latest" } else { "--base" }, key.as_str()];
     args.extend(&chosen);
     terminal(ask(&args)?)
+}
+
+/// The workspace a Terminal is in, by its id: what the run made.
+fn workspace_of(terminal: u32) -> Option<String> {
+    let stream = crate::cli::connect().ok()?;
+    let list = J::parse(&crate::projects::run(stream, false, &["list"]).ok()?)?;
+    let found = list.arr("workspaces").iter().find(|w| w.arr("terminals").iter().any(|t| t.as_num() == Some(f64::from(terminal))))?;
+    Some(found.str("id")?.chars().take(64).collect())
 }
 
 /// The Terminal of the conversation: where it is open, or a new one that

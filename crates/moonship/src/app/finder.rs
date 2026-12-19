@@ -763,6 +763,7 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::ScheduledTasks | Command::NewScheduledTask => "schedule scheduled task cron timer daily nightly every morning automation recurring routine repeat zamanlanmış görev",
         _ => "",
     }
 }

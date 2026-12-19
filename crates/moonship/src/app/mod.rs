@@ -46,6 +46,7 @@ mod sidebar;
 pub mod sounds;
 mod sprites;
 mod talk;
+mod tasks_page;
 mod sending;
 mod servers;
 mod trail;

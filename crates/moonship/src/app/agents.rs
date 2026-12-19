@@ -24,6 +24,8 @@ mod page;
 pub mod usage;
 
 pub use page::{Outcome, Spot};
+/// The sheet, the scrim under it and the buttons, for the other pages.
+pub(crate) use page::{Look, draw_button, scrim, sheet_frame};
 
 /// A computer's part of the page: its tab.
 pub struct Section {

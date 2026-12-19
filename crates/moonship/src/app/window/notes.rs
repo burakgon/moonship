@@ -208,6 +208,7 @@ impl Viewer {
         self.finding = None;
         self.agent_picker = None;
         self.agents_card = None;
+        self.tasks_page = None;
         if !check && let Some(bar) = &mut self.bar {
             bar.read_notes();
         }

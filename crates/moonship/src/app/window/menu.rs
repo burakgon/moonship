@@ -90,6 +90,8 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// A choice of the Scheduled Tasks page's form.
+    TaskChoice(crate::app::tasks_page::S, String),
 }
 
 /// What a chat's menu does.
@@ -120,6 +122,11 @@ impl Menu {
     pub(super) fn add(&mut self, title: impl Into<String>, offer: Offer) {
         self.items.push(MenuItem::Choice(title.into(), FIRST + self.offers.len() as isize));
         self.offers.push(offer);
+    }
+
+    /// Words above the choices, that choose nothing.
+    pub(super) fn heading(&mut self, title: impl Into<String>) {
+        self.items.push(MenuItem::Heading(title.into()));
     }
 
     /// One of several, with a tick where it holds.
@@ -672,6 +679,7 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::TaskChoice(which, value) => self.task_choice(view, which, &value),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
