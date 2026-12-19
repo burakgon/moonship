@@ -411,8 +411,13 @@ It could not compact the conversation.	Konuşmayı özetleyemedi.
 Answer each question.	Her soruyu yanıtlayın.
 Sign in with %s in a Terminal, then send again.	Bir Terminal’de %s ile giriş yapın, sonra yeniden gönderin.
 %s does not do that in a chat.	%s bunu sohbette yapmaz.
-Asks before it edits a file or runs a command	Bir dosyayı düzenlemeden ya da bir komut çalıştırmadan önce sorar
-Edits files without asking, asks before commands	Dosyaları sormadan düzenler, komutlardan önce sorar
+Asks before it edits a file or runs a command, except commands Claude Code itself counts as safe	Bir dosyayı düzenlemeden ya da bir komut çalıştırmadan önce sorar; Claude Code’un kendi güvenli saydığı komutları sormadan çalıştırır
+Edits files without asking; asks before commands, except those Claude Code itself counts as safe	Dosyaları sormadan düzenler; komutlardan önce sorar, Claude Code’un kendi güvenli saydıkları dışında
+Edits and runs commands in the workspace and the temporary folders; asks before going beyond them	Çalışma alanında ve geçici klasörlerde düzenler ve komut çalıştırır; bunların dışına çıkmadan önce sorar
+Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you	Çalışma alanında ve geçici klasörlerde çalışır; gerisine Codex’in denetçisi size sormadan izin verir ya da vermez
+Cut short by the message you sent.	Gönderdiğiniz mesaj yarıda kesti.
+A moment: the files are being kept for the message before it.	Bir an: önceki mesaj için dosyalar saklanıyor.
+This repository’s own Git settings run programs. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later.	Bu deponun kendi Git ayarları program çalıştırıyor. Bir bilgisayardaki Moonship penceresinde (Moonship 0.29 ya da sonrası) izin verene kadar Moonship bunların hiçbirini çalıştırmaz.
 Decides what is safe to do unasked, asks about the rest	Neyin sormadan yapılabileceğine kendisi karar verir, gerisini sorar
 Plans and changes nothing until you agree	Plan yapar; siz onaylayana kadar hiçbir şeyi değiştirmez
 Edits and runs anything without asking	Her şeyi sormadan düzenler ve çalıştırır
@@ -438,8 +443,6 @@ Ask First	Önce Sor
 Accept Edits	Düzenlemeleri Kabul Et
 Full Access	Tam Erişim
 Reads and runs what changes nothing; asks before anything else	Hiçbir şeyi değiştirmeyenleri okur ve çalıştırır; başka her şeyden önce sorar
-Edits and runs commands in the workspace; asks before going outside it	Çalışma alanında düzenler ve komut çalıştırır; dışına çıkmadan önce sorar
-Works in the workspace; its reviewer allows what is routine and asks you the rest	Çalışma alanında çalışır; denetçisi olağan olanlara izin verir, gerisini size sorar
 Edits any file, runs anything and uses the network without asking	Sormadan her dosyayı düzenler, her şeyi çalıştırır ve ağı kullanır
 It goes on in the Terminal already.	Zaten Terminal’de devam ediyor.
 It goes on in the Terminal: begin anew there.	Terminal’de devam ediyor: orada baştan başlayın.
@@ -726,3 +729,188 @@ An agent needs your approval	Bir ajan onayınızı bekliyor
 An agent asks you	Bir ajan size soruyor
 An agent finished	Bir ajan bitirdi
 An agent stopped with an error	Bir ajan bir hatayla durdu
+Moonship's folder for temporary files, %1$s, could not be written (%2$s).	Moonship’in geçici dosyalar klasörü, %1$s, yazılamadı (%2$s).
+Git's tree of the files held %1$s of the %2$s it should, so it was not kept.	Git dosya ağacında olması gereken %2$s dosyanın yalnızca %1$s tanesi vardı, bu yüzden tutulmadı.
+%1$s could not be read (%2$s).	%1$s okunamadı (%2$s).
+A folder for the files could not be made in %1$s (%2$s).	Dosyalar için %1$s içinde bir klasör oluşturulamadı (%2$s).
+Forked from a conversation with %1$s after this answer, into a workspace of its own on branch %2$s, with the files as they were then. What is said here does not go there.	%1$s ile bir konuşmadan, bu yanıttan sonra, %2$s dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle fork’landı. Burada söylenenler oraya gitmez.
+%1$s did not start (%2$s).	%1$s başlamadı (%2$s).
+%1$s is not signed in on this computer. Sign in with %2$s in a Terminal, then send again.	%1$s bu bilgisayarda giriş yapmamış. Bir Terminal’de %2$s ile giriş yapın, sonra yeniden gönderin.
+%1$s did not start: %2$s	%1$s başlamadı: %2$s
+%1$s could not open this conversation: %2$s	%1$s bu konuşmayı açamadı: %2$s
+%1$s reached a usage limit of its model's provider: %2$s	%1$s, modelinin sağlayıcısının bir kullanım sınırına ulaştı: %2$s
+It tries again%1$s: %2$s	Yeniden deniyor%1$s: %2$s
+%1$s ended unexpectedly (%2$s).	%1$s beklenmedik biçimde sona erdi (%2$s).
+%1$s ended as it started (%2$s).	%1$s başlarken sona erdi (%2$s).
+%1$s ended as it started. It said: %2$s	%1$s başlarken sona erdi. Şunu söyledi: %2$s
+%1$s waits: %2$s	%1$s bekliyor: %2$s
+%1$s did not run: %2$s	%1$s çalışmadı: %2$s
+The conversation was compacted, from %1$s to about %2$s tokens.	Konuşma özetlendi: %1$s token yerine yaklaşık %2$s token.
+Pi ended unexpectedly (%1$s). It said: %2$s	Pi beklenmedik biçimde sona erdi (%1$s). Şunu söyledi: %2$s
+The files are put back as they were, but for %1$s that stay as the going back left them: %2$s.	Dosyalar eski hâllerine getirildi; geri dönüşün bıraktığı gibi kalan %1$s dosya dışında: %2$s.
+%1$s is larger than %2$s MB.	%1$s, %2$s MB’tan büyük.
+%1$s and %2$s more	%1$s ve %2$s tane daha
+Took %1$s as %2$s has it.	%1$s, %2$s tarafındaki gibi alındı.
+Switched to %1$s. The changed files are in Git’s stash as “%2$s”.	%1$s dalına geçildi. Değişen dosyalar stash içinde “%2$s” adıyla duruyor.
+The %1$s stopped at conflicts in %2$s files.	%1$s, %2$s dosyadaki çakışmalarda durdu.
+Pulled %1$s from %2$s.	%1$s, %2$s kaynağından çekildi.
+Pulled %1$s from %2$s and rebased onto them.	%1$s, %2$s kaynağından çekildi ve üzerlerine rebase edildi.
+Pulled %1$s from %2$s and merged them.	%1$s, %2$s kaynağından çekildi ve birleştirildi.
+Brought in %1$s from %2$s.	%1$s, %2$s kaynağından alındı.
+This branch was rewritten: it takes the place of the %1$s on %2$s.	Bu dal yeniden yazıldı: %2$s üzerindeki %1$s yerine geçer.
+%1$s has %2$s new: update first.	%1$s üzerinde %2$s yeni: önce güncelleyin.
+Discarded %1$s. They are in Git’s stash as “%2$s”.	%1$s silindi. Stash içinde “%2$s” adıyla duruyorlar.
+%1$s ran in Terminal %2$s, which this computer no longer tells of.	%1$s, Terminal %2$s içinde çalıştı; bu bilgisayar artık o Terminal’den söz etmiyor.
+%1$s ended with %2$s.	%1$s, %2$s ile bitti.
+%1$s could not start: %2$s	%1$s başlayamadı: %2$s
+%1$s and %2$s more failed.	%1$s ve %2$s tane daha başarısız oldu.
+Update Moonship on that computer to use Scheduled Tasks there.	Zamanlanmış Görevleri orada kullanmak için o bilgisayardaki Moonship’i güncelleyin.
+Update Moonship on that computer to see its issues here.	Issue’larını burada görmek için o bilgisayardaki Moonship’i güncelleyin.
+This computer's Moonship is still an earlier version: restart it to use scheduled tasks.	Bu bilgisayardaki Moonship hâlâ eski bir sürüm: zamanlanmış görevleri kullanmak için yeniden başlatın.
+This computer's Moonship does not run scheduled tasks: its clock has not started. Restart Moonship to run them.	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: saati başlamadı. Çalıştırmak için Moonship’i yeniden başlatın.
+This computer's Moonship does not run scheduled tasks: %s	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: %s
+Its agent's plan stopped it, which is no failure.	Ajanının planı durdurdu; bu bir başarısızlık değil.
+%s runs now. Stop it first, or wait for it to end.	%s şu an çalışıyor. Önce durdurun ya da bitmesini bekleyin.
+%s runs now. Stop it first.	%s şu an çalışıyor. Önce durdurun.
+%s does not run now.	%s şu an çalışmıyor.
+There is no task %s here.	Burada %s adlı bir görev yok.
+A computer keeps at most %s tasks. Remove one first.	Bir bilgisayar en fazla %s görev tutar. Önce birini kaldırın.
+%s waits for a person to switch it on in the App.	%s, uygulamada bir kişinin onu açmasını bekliyor.
+Stopped by you.	Siz durdurdunuz.
+Stopped by a program in a Terminal.	Bir Terminal’deki bir program durdurdu.
+Stopped in its conversation.	Konuşmasında durduruldu.
+Taken out of the queue by you.	Siz kuyruktan çıkardınız.
+This task has no place to run from.	Bu görevin çalışacağı bir yer yok.
+A run starts only as the clock of this computer's Moonship starts it.	Bir çalıştırma yalnızca bu bilgisayardaki Moonship’in saati başlatınca başlar.
+The last run still went.	Önceki çalıştırma hâlâ sürüyordu.
+It changed nothing, so its workspace was deleted.	Hiçbir şeyi değiştirmedi, bu yüzden çalışma alanı silindi.
+It failed three times in a row, so it switched itself off. Switch it on once what failed is put right.	Üst üste üç kez başarısız oldu, bu yüzden kendini kapattı. Başarısız olan düzeltilince açın.
+%s of its workspaces wait for you, so it switched itself off. Delete or keep what they hold, then switch it on.	Çalışma alanlarından %s tanesi sizi bekliyor, bu yüzden kendini kapattı. İçlerindekini silin ya da tutun, sonra açın.
+Trust this folder for %1$s first: open a chat of it in %2$s and answer its card.	Önce bu klasöre %1$s için güvenin: %2$s içinde onun bir sohbetini açın ve kartını yanıtlayın.
+Its conversation goes on in Terminal %s in the agent's own program, where a task cannot add a message. Go on with it as a chat there.	Konuşması Terminal %s içinde ajanın kendi programında sürüyor ve görev oraya mesaj ekleyemez. Konuşmayı orada sohbet olarak sürdürün.
+The chat did not take the words.	Sohbet sözleri almadı.
+The chat did not show the words.	Sohbet sözleri göstermedi.
+The chat did not take the file.	Sohbet dosyayı almadı.
+The chat did not answer.	Sohbet yanıt vermedi.
+The chat ended.	Sohbet sona erdi.
+Its folder is gone: %s.	Klasörü artık yok: %s.
+Its check wrote more than a megabyte, so it was stopped	Denetimi bir megabayttan fazla yazdı, bu yüzden durduruldu
+Its check took longer than a minute	Denetimi bir dakikadan uzun sürdü
+Its check ended with %s	Denetimi şu kodla bitti: %s
+Its check was ended by a signal	Denetimi bir sinyalle sonlandırıldı
+Its check was ended by a signal: %s	Denetimi bir sinyalle sonlandırıldı: %s
+Moonship does not answer on this computer.	Bu bilgisayarda Moonship yanıt vermiyor.
+Moonship gave an answer this run cannot read.	Moonship bu çalıştırmanın okuyamadığı bir yanıt verdi.
+%s is no longer a project here.	%s artık burada bir proje değil.
+The workspace was made, but its Terminal did not open.	Çalışma alanı oluşturuldu ama Terminal’i açılmadı.
+The project has no branch to start from.	Projenin başlanacak bir dalı yok.
+The branch %s is no longer there.	%s dalı artık yok.
+Nine workspaces of this task's runs of this minute still stand: delete some first.	Bu görevin bu dakikaki çalıştırmalarından dokuz çalışma alanı hâlâ duruyor: önce bazılarını silin.
+The conversation did not open.	Konuşma açılmadı.
+Its Terminal was closed while its words waited: they went with it, unsent.	Sözleri beklerken Terminal’i kapatıldı: sözler gönderilmeden onunla gitti.
+Its Terminal was closed while its words waited: they wait in that conversation for you to send or take out.	Sözleri beklerken Terminal’i kapatıldı: göndermeniz ya da çıkarmanız için o konuşmada bekliyorlar.
+Its Terminal was closed before the turn ended.	Tur bitmeden Terminal’i kapatıldı.
+Its words did not go.	Sözleri gitmedi.
+Its agent stopped with an error.	Ajanı bir hatayla durdu.
+Its agent ended before its words could go.	Ajanı, sözleri gidemeden sona erdi.
+Its agent ended before the turn did.	Ajanı, tur bitmeden sona erdi.
+It was switched off while its words waited, so they were taken out of the queue.	Sözleri beklerken kapatıldı, bu yüzden sözler kuyruktan çıkarıldı.
+Its time limit passed in your turn, which goes on.	Süre sınırı sizin turunuzda doldu; turunuz sürüyor.
+Its conversation is open in a chat of an earlier Moonship, which would not show the words as the task's: close its Terminal, and the next run opens it anew.	Konuşması daha eski bir Moonship’in sohbetinde açık ve o sohbet sözleri görevin sözleri olarak göstermez: Terminal’ini kapatın, sonraki çalıştırma onu yeniden açar.
+%s did not start in two minutes.	%s iki dakikada başlamadı.
+%s here has no modes, so a task cannot say what it may do.	Buradaki %s ajanının modları yok, bu yüzden görev ne yapabileceğini söyleyemez.
+Its mode cannot change now, so the task cannot say what the agent may do.	Modu şu an değişemez, bu yüzden görev ajanın ne yapabileceğini söyleyemez.
+%1$s offers no mode that does no more than %2$s.	%1$s, şundan fazlasını yapmayan bir mod sunmuyor: %2$s.
+%s did not say it took the mode it was started in, so the words were not sent.	%s, başlatıldığı modu aldığını söylemedi, bu yüzden sözler gönderilmedi.
+%s is no longer kept with the task.	%s artık görevle birlikte tutulmuyor.
+It waits for your answer.	Yanıtınızı bekliyor.
+Moonship stopped before it could start this run.	Moonship bu çalıştırmayı başlatamadan durdu.
+It had no token.	Belirteci yoktu.
+It ended unseen: Moonship or this computer stopped while it ran.	Görülmeden sona erdi: o çalışırken Moonship ya da bu bilgisayar durdu.
+It ended unseen while its words waited in its conversation.	Sözleri konuşmasında beklerken görülmeden sona erdi.
+It ended unseen while its words waited in its conversation, so they were taken out of the queue.	Sözleri konuşmasında beklerken görülmeden sona erdi, bu yüzden sözler kuyruktan çıkarıldı.
+It ended unseen while its words waited in its conversation, and the chat held them back, unsent.	Sözleri konuşmasında beklerken görülmeden sona erdi ve sohbet onları gönderilmeden tuttu.
+It ended unseen while its words waited in its conversation, and they went before they could be taken out.	Sözleri konuşmasında beklerken görülmeden sona erdi ve sözler çıkarılamadan gitti.
+It ended unseen while its words waited in its conversation, and they no longer wait there.	Sözleri konuşmasında beklerken görülmeden sona erdi ve sözler artık orada beklemiyor.
+It ended unseen while its words waited in its conversation, and they could not be taken out: they are in the conversation's queue, for you to send or take out.	Sözleri konuşmasında beklerken görülmeden sona erdi ve sözler çıkarılamadı: göndermeniz ya da çıkarmanız için konuşmanın kuyruğundalar.
+Run Now came while the last run still went.	Önceki çalıştırma sürerken Şimdi Çalıştır geldi.
+This computer slept or was off at its time.	Zamanı geldiğinde bu bilgisayar uykudaydı ya da kapalıydı.
+This computer slept or was off at %s of its times.	Bu bilgisayar, zamanlarından %s tanesinde uykudaydı ya da kapalıydı.
+This computer slept or was off at %s of its times: one run went for them when it woke.	Bu bilgisayar, zamanlarından %s tanesinde uykudaydı ya da kapalıydı: uyanınca onlar için bir çalıştırma yapıldı.
+%s of its times passed while this computer slept or was off.	Bu bilgisayar uykudayken ya da kapalıyken zamanlarından %s tanesi geçti.
+A run already waited for the last one to end.	Öncekinin bitmesini bekleyen bir çalıştırma zaten vardı.
+A newer run took its place.	Yerini daha yeni bir çalıştırma aldı.
+The new run is left out, and its history says so.	Yeni çalıştırma atlanır ve geçmişinde bu yazar.
+One run waits and starts when the last one ends; never more than one.	Bir çalıştırma bekler ve önceki bitince başlar; hiçbir zaman birden fazla değil.
+The last run's turn is stopped, and the new one starts.	Önceki çalıştırmanın turu durdurulur ve yenisi başlar.
+The tasks are being changed elsewhere. Try again.	Görevler başka bir yerde değiştiriliyor. Tekrar deneyin.
+This task has no place for its history.	Bu görevin geçmişi için bir yer yok.
+The tasks file of this computer could not be read, so no task of it runs and it is kept as it is: %s. Move it away to make tasks here again.	Bu bilgisayarın görevler dosyası okunamadı, bu yüzden hiçbir görevi çalışmıyor ve dosya olduğu gibi tutuluyor: %s. Burada yeniden görev oluşturmak için onu başka bir yere taşıyın.
+The tasks file of this computer could not be read, so it is kept as it is: %s. Move it away to make tasks here again.	Bu bilgisayarın görevler dosyası okunamadı, bu yüzden olduğu gibi tutuluyor: %s. Burada yeniden görev oluşturmak için onu başka bir yere taşıyın.
+%s switched itself off	%s kendini kapattı
+%s failed	%s başarısız oldu
+%s was stopped	%s durduruldu
+%s asks you something	%s size bir şey soruyor
+%s did not start	%s başlamadı
+This profile starts its agent with %1$s, which Moonship cannot vouch for in %2$s: choose Full Access or another profile.	Bu profil ajanını şununla başlatıyor: %1$s. Moonship buna şurada kefil olamaz: %2$s. Tam Erişim’i ya da başka bir profili seçin.
+This profile gives its agent %1$s, which Moonship cannot vouch for in %2$s: choose Full Access or another profile.	Bu profil ajanına şunu veriyor: %1$s. Moonship buna şurada kefil olamaz: %2$s. Tam Erişim’i ya da başka bir profili seçin.
+This project has no GitHub repository among its remotes.	Bu projenin uzak depoları arasında bir GitHub deposu yok.
+A comment needs words, at most 65,536 characters of them.	Bir yorumun sözleri olmalı, en fazla 65.536 karakter.
+An issue needs a title of at most 256 characters, and words of at most 65,536.	Bir issue’nun en fazla 256 karakterlik bir başlığı ve en fazla 65.536 karakterlik sözleri olmalı.
+%s is not a folder on this computer.	%s bu bilgisayarda bir klasör değil.
+%s is not a draft.	%s bir taslak değil.
+%s is not an issue's number.	%s bir issue numarası değil.
+%s is not a filter of issues.	%s bir issue süzgeci değil.
+GitHub did not answer about its issues. Check this computer's connection and try again.	GitHub issue’ları hakkında yanıt vermedi. Bu bilgisayarın bağlantısını denetleyin ve tekrar deneyin.
+GitHub gave an answer about its issues that could not be read.	GitHub issue’ları hakkında okunamayan bir yanıt verdi.
+%1$s has no issue #%2$s.	%1$s içinde #%2$s numaralı issue yok.
+%1$s has no label %2$s.	%1$s içinde %2$s adlı etiket yok.
+GitHub is busy on this computer, so wait a moment and refresh.	GitHub bu bilgisayarda meşgul; biraz bekleyin ve yenileyin.
+Choose a project folder on this computer.	Bu bilgisayarda bir proje klasörü seçin.
+Nothing to commit. This repository has no remote.	Commit edilecek bir şey yok. Bu deponun uzak deposu yok.
+It tries again: %s	Yeniden deniyor: %s
+Its time limit of 1 minute passed.	Süre sınırı (1 dakika) doldu.
+Its time limit of %s minutes passed.	Süre sınırı (%s dakika) doldu.
+Its time limit of 1 minute passed while its words waited, so they were taken out of the queue.	Sözleri beklerken süre sınırı (1 dakika) doldu, bu yüzden sözler kuyruktan çıkarıldı.
+Its time limit of %s minutes passed while its words waited, so they were taken out of the queue.	Sözleri beklerken süre sınırı (%s dakika) doldu, bu yüzden sözler kuyruktan çıkarıldı.
+Its time limit of 1 minute passed: its turn was asked to stop, as your Stop asks it.	Süre sınırı (1 dakika) doldu: sizin Durdur’unuzun istediği gibi turunun durması istendi.
+Its time limit of %s minutes passed: its turn was asked to stop, as your Stop asks it.	Süre sınırı (%s dakika) doldu: sizin Durdur’unuzun istediği gibi turunun durması istendi.
+The turn of yours its words went into goes on.	Sözlerinin girdiği sizin turunuz sürüyor.
+No more runs	Başka çalıştırma yok
+Waiting for You	Sizi Bekliyor
+Done, Nothing to Say	Bitti, Söylenecek Bir Şey Yok
+Every minute	Her dakika
+Every hour	Her saat
+Every %s minutes	Her %s dakika
+Every %s hours	Her %s saat
+Every %s days	Her %s gün
+Every day at %s	Her gün %s
+Weekdays at %s	Hafta içi her gün %s
+Weekends at %s	Hafta sonları %s
+Mondays at %s	Pazartesi günleri %s
+Tuesdays at %s	Salı günleri %s
+Wednesdays at %s	Çarşamba günleri %s
+Thursdays at %s	Perşembe günleri %s
+Fridays at %s	Cuma günleri %s
+Saturdays at %s	Cumartesi günleri %s
+Sundays at %s	Pazar günleri %s
+Monthly on the %1$sst at %2$s	Her ay, ayın %1$s. günü %2$s
+Monthly on the %1$snd at %2$s	Her ay, ayın %1$s. günü %2$s
+Monthly on the %1$srd at %2$s	Her ay, ayın %1$s. günü %2$s
+Monthly on the %1$sth at %2$s	Her ay, ayın %1$s. günü %2$s
+Monthly on the %1$sst at %2$s, or the month's last day	Her ay, ayın %1$s. günü %2$s; o gün olmayan ayda ayın son günü
+Monthly on the %1$sth at %2$s, or the month's last day	Her ay, ayın %1$s. günü %2$s; o gün olmayan ayda ayın son günü
+As the cron line %s says	Cron satırına göre: %s
+Once, today at %s	Bir kez: bugün %s
+Once, tomorrow at %s	Bir kez: yarın %s
+Once, yesterday at %s	Bir kez: dün %s
+Once, on Monday at %s	Bir kez: Pazartesi %s
+Once, on Tuesday at %s	Bir kez: Salı %s
+Once, on Wednesday at %s	Bir kez: Çarşamba %s
+Once, on Thursday at %s	Bir kez: Perşembe %s
+Once, on Friday at %s	Bir kez: Cuma %s
+Once, on Saturday at %s	Bir kez: Cumartesi %s
+Once, on Sunday at %s	Bir kez: Pazar %s
+This repository’s own Git settings run programs: %s. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow for This Repository, in the Changes panel.	Bu deponun kendi Git ayarları program çalıştırıyor: %s. Bir bilgisayardaki Moonship penceresinde (Moonship 0.29 ya da sonrası) izin verene kadar Moonship bunların hiçbirini çalıştırmaz: Changes panelinde Allow for This Repository.
+This repository’s own Git hooks run programs: %s. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow for This Repository, in the Changes panel.	Bu deponun kendi Git kancaları program çalıştırıyor: %s. Bir bilgisayardaki Moonship penceresinde (Moonship 0.29 ya da sonrası) izin verene kadar Moonship bunların hiçbirini çalıştırmaz: Changes panelinde Allow for This Repository.
+This repository’s own Git settings and hooks run programs: %s. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow for This Repository, in the Changes panel.	Bu deponun kendi Git ayarları ve kancaları program çalıştırıyor: %s. Bir bilgisayardaki Moonship penceresinde (Moonship 0.29 ya da sonrası) izin verene kadar Moonship bunların hiçbirini çalıştırmaz: Changes panelinde Allow for This Repository.

@@ -1519,7 +1519,7 @@
 "%@; %@" = "%1$@; %2$@";
 "A time missed while asleep runs once at wake" = "Uykudayken kaçırılan zaman uyanınca bir kez çalışır";
 "A time missed while asleep is noted, not run" = "Uykudayken kaçırılan zaman not edilir, çalıştırılmaz";
-"%@: its agent asks first at most" = "%@: ajanı en fazla önce sorabilir";
+"%@: its agent asks first at most" = "%@: ajanı en çok Önce Sor ile çalışır";
 "Runs with what that conversation has when the time comes" = "Zamanı gelince o konuşmada ne varsa onunla çalışır";
 "%@; what it has now could not be read." = "%@; şu an ne olduğu okunamadı.";
 "%@. It is closed now, and opens as its agent's own settings say." = "%@. Şu an kapalı; ajanının kendi ayarlarının dediği gibi açılır.";

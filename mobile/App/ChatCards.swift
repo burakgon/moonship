@@ -178,7 +178,9 @@ struct ChatWords: Sendable {
             }
         }
         self.whole = whole
-        // The longest first; of the same length, by key, as each run the same.
+        // The most words of its own first, its places left out, as Android's
+        // reader: "It did not start (%@)." before "%1$@ did not start (%2$@).";
+        // of as many, by key, as each run the same.
         self.patterns = patterns.sorted { $0.length != $1.length ? $0.length > $1.length : $0.key < $1.key }
         across = self.patterns.filter { Self.sentences(of: $0.key).count > 1 }
     }

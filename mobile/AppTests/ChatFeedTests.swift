@@ -292,6 +292,8 @@ import Testing
             "Kept %1$@ and %@.": "%1$@ %@",
             "Searching %@": "Aranıyor: %@",
             "Searching the web for %@": "Web’de aranıyor: %@",
+            "It did not start (%@).": "Başlamadı (%@).",
+            "%1$@ did not start (%2$@).": "%1$@ başlamadı (%2$@).",
         ])
         #expect(words.local("Pulled main from origin.") == "main, origin kaynağından çekildi.")
         // The Turkish turns them round.
@@ -310,6 +312,10 @@ import Testing
         // The longest first, as before.
         #expect(words.local("Searching the web for cats") == "Web’de aranıyor: cats")
         #expect(words.local("Searching src") == "Aranıyor: src")
+        // By the key's own words, its places left out, as Android's reader:
+        // "It did not start (%@)." before "%1$@ did not start (%2$@).".
+        #expect(words.local("It did not start (no such file).") == "Başlamadı (no such file).")
+        #expect(words.local("Codex did not start (no such file).") == "Codex başlamadı (no such file).")
         // A place is at least one character.
         #expect(words.local("Pulled  from origin.") == "Pulled  from origin.")
         // What a place holds is never read as a place.
