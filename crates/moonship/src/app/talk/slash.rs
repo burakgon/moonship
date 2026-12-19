@@ -132,7 +132,8 @@ mod tests {
         let agents = vec![("/compact".to_owned(), "Claude's own".to_owned(), String::new()), ("/review".to_owned(), "Review a pull request".to_owned(), String::new())];
         let names = |lower: &str| offered(&agents, &facts, lower).into_iter().map(|c| c.0).collect::<Vec<_>>();
         // No fork or side question here; the agent's /compact is Moonship's.
-        assert_eq!(names(""), ["/clear", "/compact", "/plan", "/model", "/drafts", "/review"]);
+        // The agent's own panels that need no word of `can` (part `parity`).
+        assert_eq!(names(""), ["/clear", "/compact", "/plan", "/model", "/drafts", "/todos", "/diff", "/review"]);
         assert_eq!(names("c"), ["/clear", "/compact"]);
         // What it does is looked in too, after the names.
         assert_eq!(names("pull"), ["/review"]);
