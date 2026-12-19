@@ -252,6 +252,8 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
         command.env_remove(name);
     }
     command.envs(profile.variables());
+    // Its locked values too: it signs in as the profile does.
+    command.envs(profile.secret_values()?);
     match agent {
         // Haiku writes this well and soon, in every plan.
         Agent::Claude => {

@@ -46,6 +46,9 @@ pub struct Profile {
     /// The colour it is marked with wherever it is named: its place among
     /// `crate::profiles::COLOURS`, which the theme's hues follow.
     pub colour: Option<usize>,
+    /// Since 0.30: which of `environment` are locked, their values kept
+    /// apart on its computer.
+    pub secret: Vec<String>,
 }
 
 impl Default for Profile {
@@ -66,6 +69,7 @@ impl Default for Profile {
             fallback: String::new(),
             hidden: false,
             colour: None,
+            secret: Vec::new(),
         }
     }
 }
@@ -123,6 +127,7 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
             fallback: said("fallback"),
             hidden,
             colour: hue_of(&said("colour")),
+            secret: array(v, "secret").unwrap_or_default().iter().filter_map(|name| name.as_str().filter(|name| !name.is_empty() && !name.chars().any(char::is_control))).map(str::to_owned).collect(),
         })
     };
     Some(listed.iter().filter_map(profile).take(64).collect())

@@ -260,7 +260,7 @@ pub(crate) fn runs(profile: &str) -> Result<Runs, String> {
     let told = match crate::cli::ask_running(&Request::Runs { profile: profile.to_owned() }) {
         Ok(Some(Reply::Text { text })) => text,
         Ok(Some(Reply::Failed { reason })) if reason != "malformed request" => return Err(reason),
-        _ => crate::profiles::runs(profile)?,
+        _ => crate::profiles::runs(profile, true)?,
     };
     let mut lines = told.lines();
     let agent = lines.next().and_then(Agent::offered).ok_or("Moonship did not say which agent that is.")?;

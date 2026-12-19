@@ -18,12 +18,16 @@
 //! started where its plan is used up (`fallback`), whether pickers leave it
 //! out (`hidden`), and the colour it is marked with wherever it is named.
 //! None of these changes what a start runs.
+//!
+//! Since 0.30 a variable may be locked: its name stands under `secret`, and
+//! its value is kept apart from the file (see `secrets`), read by the Core
+//! of this computer only to start the profile's agent, and told to nobody.
 
 use crate::agents::{Agent, OFFERED};
 use std::path::PathBuf;
 
 /// What a profile may say, in the order the file is written in.
-pub const KEYS: [&str; 10] = ["name", "program", "home", "arguments", "environment", "model", "effort", "fallback", "hidden", "colour"];
+pub const KEYS: [&str; 11] = ["name", "program", "home", "arguments", "environment", "secret", "model", "effort", "fallback", "hidden", "colour"];
 
 /// The colours a profile may be marked with, in the order a person is
 /// offered them: the window draws each as the project colour of its place.
@@ -54,6 +58,9 @@ pub struct Profile {
     pub arguments: String,
     /// What is added to its environment, as written: `NAME=value` words.
     pub environment: String,
+    /// Since 0.30: the names of the variables it adds whose values are kept
+    /// apart, as words.
+    pub secret: String,
     /// What it starts with unless told otherwise.
     pub model: String,
     pub effort: String,
@@ -196,6 +203,7 @@ impl Profile {
             home: String::new(),
             arguments: String::new(),
             environment: String::new(),
+            secret: String::new(),
             model: String::new(),
             effort: String::new(),
             fallback: String::new(),
@@ -217,6 +225,7 @@ impl Profile {
             "home" => &self.home,
             "arguments" => &self.arguments,
             "environment" => &self.environment,
+            "secret" => &self.secret,
             "model" => &self.model,
             "effort" => &self.effort,
             "fallback" => &self.fallback,
@@ -242,7 +251,7 @@ impl Profile {
 
     /// Whether it starts the agent just as it is installed.
     pub fn plain(&self) -> bool {
-        [&self.program, &self.home, &self.arguments, &self.environment, &self.model, &self.effort].iter().all(|said| said.is_empty())
+        [&self.program, &self.home, &self.arguments, &self.environment, &self.secret, &self.model, &self.effort].iter().all(|said| said.is_empty())
     }
 
     /// The program it runs in place of the one found.
@@ -264,6 +273,31 @@ impl Profile {
         kept_by(self.agent, &self.variables())
     }
 
+    /// The names of its locked variables, each once.
+    pub fn secret_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for name in crate::settings::words(&self.secret).unwrap_or_default() {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// The values of its locked variables, as they are kept on this
+    /// computer: one that is not kept any more is left out. Read only where
+    /// its agent starts, or its plan is read for a person.
+    pub fn secret_values(&self) -> Result<Vec<(String, String)>, String> {
+        let id = self.id();
+        let mut values = Vec::new();
+        for name in self.secret_names() {
+            if let Some(value) = crate::secrets::get(&id, &name)? {
+                values.push((name, value));
+            }
+        }
+        Ok(values)
+    }
+
     /// What it adds to the environment: its home, then what it names.
     pub fn variables(&self) -> Vec<(String, String)> {
         let home = home_variable(self.agent).zip(self.lives()).map(|(name, home)| (name.to_owned(), home.to_string_lossy().into_owned()));
@@ -281,7 +315,14 @@ impl Profile {
     /// The same for a start that was given `extras` of its own: they follow
     /// the profile's arguments.
     pub fn environment_with(&self, extras: &str) -> Vec<(String, String)> {
+        self.environment_kept(extras, Vec::new())
+    }
+
+    /// The same with the values of its locked variables, `secrets`, after
+    /// the others.
+    fn environment_kept(&self, extras: &str, secrets: Vec<(String, String)>) -> Vec<(String, String)> {
         let mut env = self.variables();
+        env.extend(secrets);
         let keep = env.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",");
         env.push((VARIABLE.to_owned(), self.id()));
         env.extend(self.runs().map(|program| (PROGRAM.to_owned(), program.to_string_lossy().into_owned())));
@@ -299,6 +340,7 @@ impl Profile {
             "home" => &mut self.home,
             "arguments" => &mut self.arguments,
             "environment" => &mut self.environment,
+            "secret" => &mut self.secret,
             "model" => &mut self.model,
             "fallback" => &mut self.fallback,
             "hidden" => &mut self.hidden,
@@ -393,6 +435,13 @@ pub fn check(agent: Agent, key: &str, value: &str) -> Result<(), String> {
             Some(words) => words.iter().try_for_each(|word| match word.split_once('=') {
                 Some((name, _)) => variable_name(name),
                 None => Err("environment is words as NAME=value".into()),
+            }),
+        },
+        "secret" => match crate::settings::words(value) {
+            None => Err("secret has a quote or a backslash left open".into()),
+            Some(words) => words.iter().try_for_each(|name| match name.as_str() {
+                "HOME" | "CLAUDE_CONFIG_DIR" | "CODEX_HOME" => Err(format!("{name} says where the agent keeps its own: it is not locked")),
+                _ => variable_name(name),
             }),
         },
         "model" | "effort" if value.contains(char::is_whitespace) => Err(format!("{key} is one word")),
@@ -569,10 +618,13 @@ impl Profiles {
     /// What runs the agent of profile `id` on this computer, a line each:
     /// the agent, its program (empty where it is not installed), the model
     /// the profile starts with, then each variable its environment adds.
-    pub fn runs(&self, id: &str) -> Result<String, String> {
+    /// Its locked ones too, where `secrets` says: asked by a person, never
+    /// by a program in a Terminal.
+    pub fn runs(&self, id: &str, secrets: bool) -> Result<String, String> {
         let profile = self.offered(&OFFERED).into_iter().find(|profile| profile.id() == id).ok_or_else(|| format!("There is no profile called {id} on this computer."))?;
         let program = profile.runs().or_else(|| profile.agent.program()).map(|program| program.to_string_lossy().into_owned()).unwrap_or_default();
-        let variables = profile.variables().into_iter().map(|(name, value)| format!("{name}={value}"));
+        let locked = if secrets { profile.secret_values()? } else { Vec::new() };
+        let variables = profile.variables().into_iter().chain(locked).map(|(name, value)| format!("{name}={value}"));
         Ok([profile.agent.name().to_owned(), program, profile.model.clone()].into_iter().chain(variables).map(|line| line + "\n").collect())
     }
 
@@ -596,18 +648,15 @@ impl Profiles {
     /// where the file changes how it starts. None for anything else: a
     /// shell, another program, an agent as it is installed.
     pub fn start(&self, argv: &[String], through: Option<Through>, opener: &str) -> Result<Option<Start>, String> {
-        let started = |profile: &Profile, argv: Vec<String>, extras: &str, chosen| Start {
-            id: profile.id(),
-            extras: extras.to_owned(),
-            chosen,
-            argv,
-            env: profile.environment_with(extras),
-            home: profile.lives(),
-            keeps: profile.keeps(),
+        // A locked value is read here, where its agent starts, and a start
+        // without it is none: it would sign in as nobody, or as another.
+        let started = |profile: &Profile, argv: Vec<String>, extras: &str, chosen| -> Result<Start, String> {
+            let secrets = profile.secret_values().map_err(|why| format!("{} did not start: {why}", profile.title()))?;
+            Ok(Start { id: profile.id(), extras: extras.to_owned(), chosen, argv, env: profile.environment_kept(extras, secrets), home: profile.lives(), keeps: profile.keeps() })
         };
         if let Some(through) = through {
             // One that is gone since leaves the agent as it is installed.
-            return Ok(self.kept(through).map(|profile| started(&profile, argv.to_vec(), through.extras, Vec::new())));
+            return self.kept(through).map(|profile| started(&profile, argv.to_vec(), through.extras, Vec::new())).transpose();
         }
         let Some(first) = argv.first() else { return Ok(None) };
         // `agent:` says that the words after it are Moonship's, as a chat's are.
@@ -632,7 +681,7 @@ impl Profiles {
             // The agent by its own word, which the launcher finds, or by the
             // path it was checked at: every word after it is the agent's.
             let first = if path { first.clone() } else { agent.name().to_owned() };
-            return Ok(Some(started(profile, std::iter::once(first).chain(profile.chosen(false, rest)).chain(rest.iter().cloned()).collect(), "", Vec::new())));
+            return started(profile, std::iter::once(first).chain(profile.chosen(false, rest)).chain(rest.iter().cloned()).collect(), "", Vec::new()).map(Some);
         }
         let said = Said::read(chat, word, rest)?;
         let own = Profile::new(agent, "");
@@ -681,7 +730,7 @@ impl Profiles {
         let flags = if said.model.is_some() || said.effort.is_some() { told.flags(chat) } else { told.chosen(chat, said.others) };
         let first = if chat { format!("chat:{}", agent.chat_name()) } else { agent.name().to_owned() };
         let task = said.first.map(|text| crate::review::workspaces::first_words(agent.name(), text)).unwrap_or_default();
-        Ok(Some(started(profile, std::iter::once(first).chain(flags).chain(said.others.iter().cloned()).chain(task).collect(), &extras, chosen)))
+        started(profile, std::iter::once(first).chain(flags).chain(said.others.iter().cloned()).chain(task).collect(), &extras, chosen).map(Some)
     }
 }
 
@@ -866,7 +915,7 @@ pub fn without(text: &str, id: &str) -> String {
 }
 
 /// What the file begins with when Moonship makes it.
-pub const HEADER: &str = "# The agents as you set them up on this computer. A profile begins with its\n# heading, [claude] for the agent as it is installed or [claude@work] for\n# another; under it name = value lines: name, program, home, arguments,\n# environment, model, effort, fallback, hidden, colour. `moonship profiles`\n# tells what is wrong.\n";
+pub const HEADER: &str = "# The agents as you set them up on this computer. A profile begins with its\n# heading, [claude] for the agent as it is installed or [claude@work] for\n# another; under it name = value lines: name, program, home, arguments,\n# environment, secret, model, effort, fallback, hidden, colour. `moonship profiles`\n# tells what is wrong.\n";
 
 /// Where the profiles are: beside the settings.
 pub fn path() -> Option<PathBuf> {
@@ -1037,22 +1086,32 @@ fn named_values(text: &str, id: &str) -> Result<Vec<(String, String)>, String> {
 /// variables, as JSON: each by its name with its value, or, where it may be
 /// a key (`hidden`), as hidden. The list every client gets names them
 /// alone; this is asked for one profile at a time.
+///
+/// Since 0.30 a locked one is told as `"secret":true` and `"hidden":true`,
+/// so that a window of before dots it, and never with its value; and the
+/// answer says where they are kept, after the list.
 pub fn values(text: &str, id: &str) -> Result<String, String> {
     use crate::json::quoted;
-    let told: Vec<String> = named_values(text, id)?
+    let mut told: Vec<String> = named_values(text, id)?
         .iter()
         .map(|(name, value)| match hidden(name, value) {
-            true => format!(r#"{{"name":{},"hidden":true}}"#, quoted(name)),
+            true => format!(r#"{{"name":{},"hidden":true,"value":{}}}"#, quoted(name), quoted(value)),
             false => format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)),
         })
         .collect();
-    Ok(format!(r#"{{"values":[{}]}}"#, told.join(",")))
+    for name in secret_names(text, id) {
+        told.push(format!(r#"{{"name":{},"hidden":true,"secret":true}}"#, quoted(&name)));
+    }
+    Ok(format!(r#"{{"values":[{}],"keptIn":{}}}"#, told.join(","), quoted(crate::secrets::kept_in())))
 }
 
 /// The value of the variable `name` of the profile `id` of `text`, as JSON,
 /// whatever its name: asked for that one alone, as its eye is pressed.
 pub fn value(text: &str, id: &str, name: &str) -> Result<String, String> {
     use crate::json::quoted;
+    if secret_names(text, id).iter().any(|known| known == name) {
+        return Err(format!("{name} is locked: its value is never told, only replaced."));
+    }
     let values = named_values(text, id)?;
     let (_, value) = values.iter().find(|(known, _)| known == name).ok_or_else(|| format!("{id} has no variable {name}"))?;
     Ok(format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)))
@@ -1085,9 +1144,30 @@ pub fn renamed(text: &str, id: &str, old: &str, new: &str) -> Result<String, Str
     with(text, id, "environment", &join(&kept))
 }
 
-/// Calls the variable `old` of the profile `id` `new` in the file.
+/// Calls the variable `old` of the profile `id` `new` in the file; a
+/// locked one is kept apart under its new name before the old goes.
 pub fn rename(id: &str, old: &str, new: &str) -> Result<(), String> {
     let text = text();
+    let (old, new) = (old.trim(), new.trim());
+    let names = secret_names(&text, id);
+    if names.iter().any(|name| name == old) {
+        if new == old {
+            return Ok(());
+        }
+        variable_name(new)?;
+        if names.iter().any(|name| name == new) || named_values(&text, id)?.iter().any(|(name, _)| name == new) {
+            return Err(format!("{new} is set already: give it its value in its own row"));
+        }
+        let value = crate::secrets::get(id, old)?.unwrap_or_default();
+        let renamed: Vec<String> = names.into_iter().map(|name| if name == old { new.to_owned() } else { name }).collect();
+        let changed = with(&text, id, "secret", &join(&renamed))?;
+        crate::secrets::put(id, new, &value)?;
+        put(&text, &changed)?;
+        return crate::secrets::remove(id, old);
+    }
+    if names.iter().any(|name| name == new) {
+        return Err(format!("{new} is set already: give it its value in its own row"));
+    }
     let changed = renamed(&text, id, old, new)?;
     put(&text, &changed)
 }
@@ -1128,8 +1208,85 @@ fn looked(value: &str, limit: std::time::Duration, look: impl FnOnce() -> bool +
 /// what it is where Moonship makes it.
 pub fn set(id: &str, key: &str, value: &str) -> Result<(), String> {
     let old = text();
+    match key {
+        // Since 0.30: a locked variable's value, kept apart and named in
+        // the file; a variable locked or made plain text again, its value
+        // moved by this computer alone.
+        "secret" => return set_secret(&old, id, value),
+        "lock" => return lock(&old, id, value),
+        "unlock" => return unlock(&old, id, value),
+        // One taken away goes from where it is kept too.
+        "variable" if !value.contains('=') && secret_names(&old, id).iter().any(|name| name == value) => {
+            put(&old, &locked(&old, id, value, false)?)?;
+            return crate::secrets::remove(id, value);
+        }
+        // Given a value in plain text, it is not locked any more.
+        "variable" if let Some((name, _)) = value.split_once('=') && secret_names(&old, id).iter().any(|known| known == name) => {
+            let new = changed(&locked(&old, id, name, false)?, id, key, value)?;
+            put(&old, &new)?;
+            return crate::secrets::remove(id, name);
+        }
+        _ => {}
+    }
     let new = changed(&old, id, key, value)?;
     put(&old, &new)
+}
+
+/// The names of the locked variables of the profile `id` of `text`.
+fn secret_names(text: &str, id: &str) -> Vec<String> {
+    Profiles::parse(text).of(id).map(Profile::secret_names).unwrap_or_default()
+}
+
+/// `text` with the variable `name` of the profile `id` named among its
+/// locked ones, or not, and gone from those in plain text where it is.
+fn locked(text: &str, id: &str, name: &str, lock: bool) -> Result<String, String> {
+    variable_name(name)?;
+    let mut names = secret_names(text, id);
+    names.retain(|known| known != name);
+    if lock {
+        names.push(name.to_owned());
+    }
+    let new = with(text, id, "secret", &join(&names))?;
+    if !lock {
+        return Ok(new);
+    }
+    let environment = Profiles::parse(&new).of(id).map(|profile| profile.environment.clone()).unwrap_or_default();
+    with(&new, id, "environment", &varied(&environment, name)?)
+}
+
+/// Keeps `NAME=value` as a locked variable of the profile `id`: its value
+/// apart first, then its name in the file.
+fn set_secret(old: &str, id: &str, variable: &str) -> Result<(), String> {
+    let (name, value) = variable.split_once('=').ok_or("secret is NAME=value")?;
+    check(named(id).map(|(agent, _)| agent).ok_or_else(|| format!("not a profile: {id:?}"))?, "secret", name).map_err(|why| about("secret", &why))?;
+    if value.chars().any(|c| c == '\0') {
+        return Err("secret: a value has no NUL in it".into());
+    }
+    let new = locked(old, id, name, true)?;
+    crate::secrets::put(id, name, value)?;
+    put(old, &new)
+}
+
+/// Locks the variable `name` of the profile `id`: its value, as the file
+/// says it, is kept apart, and the file names it alone.
+fn lock(old: &str, id: &str, name: &str) -> Result<(), String> {
+    let values = named_values(old, id)?;
+    let (_, value) = values.iter().find(|(known, _)| known == name).ok_or_else(|| format!("{id} has no variable {name}"))?;
+    let new = locked(old, id, name, true)?;
+    crate::secrets::put(id, name, value)?;
+    put(old, &new)
+}
+
+/// Makes the locked variable `name` of the profile `id` plain text in the
+/// file again, with the value kept apart, which then goes.
+fn unlock(old: &str, id: &str, name: &str) -> Result<(), String> {
+    if !secret_names(old, id).iter().any(|known| known == name) {
+        return Err(format!("{name} of {id} is not locked"));
+    }
+    let value = crate::secrets::get(id, name)?.unwrap_or_default();
+    let new = changed(&locked(old, id, name, false)?, id, "variable", &format!("{name}={value}"))?;
+    put(old, &new)?;
+    crate::secrets::remove(id, name)
 }
 
 /// Writes `new` in place of `old`, with the word Moonship begins the file
@@ -1151,7 +1308,19 @@ fn about(key: &str, why: &str) -> String {
 /// profile of that agent, whose all but its name it then has first, the
 /// values of its environment and its sign-in too. Its id, and the text;
 /// where one value is refused, nothing, and why, beginning with its key.
+#[cfg(test)]
 pub fn made(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Result<(String, String), String> {
+    made_with(text, agent, name, said).map(|(id, new, _)| (id, new))
+}
+
+/// The same, with the values of the variables it locks, `secret
+/// NAME=value`, which are kept apart where it is written; one it is like
+/// locks keeps its own locked, and `variable NAME` takes one away, locked
+/// or not.
+/// A profile made: its id, the text, and the values it locks.
+type Made = (String, String, Vec<(String, String)>);
+
+fn made_with(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Result<Made, String> {
     let agent = OFFERED.into_iter().find(|offered| offered.name() == agent).ok_or_else(|| format!("{agent} is no agent: one is {}.", OFFERED.map(Agent::name).join(", ")))?;
     let name = name.trim();
     if name.is_empty() {
@@ -1170,17 +1339,37 @@ pub fn made(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Resul
         // change, and only one the request says is looked for.
         // What goes on in its place too, but not its colour, nor whether
         // pickers leave it out: a copy is made to be told apart, and found.
-        for (key, value) in [("program", &like.program), ("home", &like.home), ("arguments", &like.arguments), ("environment", &like.environment), ("model", &like.model), ("effort", &like.effort), ("fallback", &like.fallback)] {
+        for (key, value) in [("program", &like.program), ("home", &like.home), ("arguments", &like.arguments), ("environment", &like.environment), ("secret", &like.secret), ("model", &like.model), ("effort", &like.effort), ("fallback", &like.fallback)] {
             new = with(&new, &id, key, value).map_err(|why| about(key, &why))?;
         }
     }
+    let mut secrets: Vec<(String, String)> = Vec::new();
     for (key, value) in said.iter().filter(|(key, _)| *key != "like") {
         if *key == "name" {
             return Err(about(key, "it is said once, after the agent"));
         }
-        new = changed(&new, &id, key, value.trim()).map_err(|why| about(key, &why))?;
+        let value = value.trim();
+        let variable = value.split_once('=').map_or(value, |(name, _)| name);
+        let was_locked = secret_names(&new, &id).iter().any(|known| known == variable);
+        match *key {
+            "secret" => {
+                let (variable, kept) = value.split_once('=').ok_or_else(|| about(key, "secret is NAME=value"))?;
+                check(agent, "secret", variable).map_err(|why| about(key, &why))?;
+                new = locked(&new, &id, variable, true).map_err(|why| about(key, &why))?;
+                secrets.retain(|(known, _)| known != variable);
+                secrets.push((variable.to_owned(), kept.to_owned()));
+            }
+            "variable" if was_locked => {
+                new = locked(&new, &id, variable, false).map_err(|why| about(key, &why))?;
+                secrets.retain(|(known, _)| known != variable);
+                if value.contains('=') {
+                    new = changed(&new, &id, key, value).map_err(|why| about(key, &why))?;
+                }
+            }
+            _ => new = changed(&new, &id, key, value).map_err(|why| about(key, &why))?,
+        }
     }
-    Ok((id, new))
+    Ok((id, new, secrets))
 }
 
 /// Takes a profile out of the file.
@@ -1189,9 +1378,14 @@ pub fn remove(id: &str) -> Result<(), String> {
     if Profiles::parse(&old).of(id).is_none() {
         return Err(format!("There is no profile called {id} on this computer."));
     }
+    let names = secret_names(&old, id);
     let new = unfallen(&without(&old, id), id);
     write(&new)?;
     left(&old, &new);
+    // What it kept apart goes after it; one left behind starts nothing.
+    for name in names {
+        crate::secrets::remove(id, &name)?;
+    }
     Ok(())
 }
 
@@ -1221,8 +1415,8 @@ fn left(old: &str, new: &str) {
 
 /// What runs the agent of profile `id` on this computer, as
 /// `Profiles::runs` tells it.
-pub fn runs(id: &str) -> Result<String, String> {
-    read().runs(id)
+pub fn runs(id: &str, secrets: bool) -> Result<String, String> {
+    read().runs(id, secrets)
 }
 
 /// The folders this computer's profiles have their agents keep their own
@@ -1254,6 +1448,11 @@ pub const SETUP: &str = "profileSetup";
 /// those keys and words.
 pub const CARRY: &str = "profileCarry";
 
+/// What a computer tells with its profiles since 0.30: that it locks a
+/// variable, keeping its value apart (`set ID secret|lock|unlock`). An
+/// earlier one keeps every value in the file.
+pub const SECRETS: &str = "profileSecrets";
+
 impl Profiles {
     /// What a window or a phone is told of the profiles of `installed`: all
     /// but the values of their environments, which may be keys.
@@ -1261,7 +1460,8 @@ impl Profiles {
         use crate::json::quoted;
         let offered = self.offered(installed);
         let profiles: Vec<String> = offered.iter().map(|profile| {
-            let names: Vec<String> = profile.variables().iter().skip(usize::from(profile.lives().is_some())).map(|(name, _)| quoted(name)).collect();
+            let secret = profile.secret_names();
+            let names: Vec<String> = profile.variables().iter().skip(usize::from(profile.lives().is_some())).map(|(name, _)| name).chain(&secret).map(|name| quoted(name)).collect();
             // Since 0.29, at the end and only where the file says them, so
             // that what an earlier window reads is as it was.
             let mut after = String::new();
@@ -1274,6 +1474,10 @@ impl Profiles {
             if !profile.colour.is_empty() {
                 after += &format!(r#","colour":{}"#, quoted(&profile.colour));
             }
+            // Since 0.30: which of them are locked.
+            if !secret.is_empty() {
+                after += &format!(r#","secret":[{}]"#, secret.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(","));
+            }
             format!(
                 r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{},"signIn":{},"usageOf":{}{after}}}"#,
                 quoted(&profile.id()), quoted(profile.agent.name()), quoted(&profile.title()), quoted(&profile.name), quoted(&profile.program), quoted(&profile.home),
@@ -1281,11 +1485,11 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true}}"#, profiles.join(","), problems.join(","))
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{SECRETS}":true}}"#, profiles.join(","), problems.join(","))
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]] [--json]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the one used last, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> secret <NAME>=<value>\nmoonship profiles set <id> lock|unlock <NAME>\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]] [--json]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, secret, model,\neffort, fallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsecret NAME=value adds or replaces a locked one, whose value is kept in the\nKeychain (on Linux in a file only you can read) and never shown; lock moves\na variable's value there, unlock back into the profiles file.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the one used last, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.";
 
 /// Makes another profile of `agent`, called `name`, whole as `said` says
 /// (see `made`), in one write or not at all, and tells its id.
@@ -1295,7 +1499,20 @@ pub fn add(agent: &str, name: &str, said: &[String]) -> Result<String, String> {
     }
     let said: Vec<(&str, &str)> = said.chunks(2).map(|pair| (pair[0].as_str(), pair[1].as_str())).collect();
     let old = text();
-    let (id, new) = made(&old, agent, name, &said)?;
+    let (id, new, said_secrets) = made_with(&old, agent, name, &said)?;
+    // Its locked values first: a copy has those the one it is like keeps
+    // apart, then what was said.
+    let names = secret_names(&new, &id);
+    if let Some((_, like)) = said.iter().find(|(key, _)| *key == "like") {
+        for name in names.iter().filter(|name| !said_secrets.iter().any(|(said, _)| said == *name)) {
+            if let Some(value) = crate::secrets::get(like, name)? {
+                crate::secrets::put(&id, name, &value)?;
+            }
+        }
+    }
+    for (name, value) in &said_secrets {
+        crate::secrets::put(&id, name, value)?;
+    }
     put(&old, &new).map(|()| id)
 }
 
@@ -1780,13 +1997,13 @@ mod tests {
     #[test]
     fn what_runs_a_profile_is_told_a_line_each_with_the_model_it_starts_with() {
         let profiles = Profiles::parse("[claude@work]\nprogram = /opt/next/claude\nhome = /homes/work\nenvironment = NOTE=\"a b\" KEY=1\nmodel = fable\neffort = high\n");
-        assert_eq!(profiles.runs("claude@work").unwrap(), "claude\n/opt/next/claude\nfable\nCLAUDE_CONFIG_DIR=/homes/work\nNOTE=a b\nKEY=1\n");
+        assert_eq!(profiles.runs("claude@work", false).unwrap(), "claude\n/opt/next/claude\nfable\nCLAUDE_CONFIG_DIR=/homes/work\nNOTE=a b\nKEY=1\n");
         // An agent's own, of which the file says nothing: as it is installed, if it is.
-        let own = profiles.runs("codex").unwrap();
+        let own = profiles.runs("codex", false).unwrap();
         let lines: Vec<&str> = own.lines().collect();
         assert!(lines.len() == 3 && lines[0] == "codex" && lines[2].is_empty() && (lines[1].is_empty() || lines[1].starts_with('/')), "{own}");
-        assert_eq!(profiles.runs("claude@gone").unwrap_err(), "There is no profile called claude@gone on this computer.");
-        assert!(profiles.runs("nobody").is_err());
+        assert_eq!(profiles.runs("claude@gone", false).unwrap_err(), "There is no profile called claude@gone on this computer.");
+        assert!(profiles.runs("nobody", false).is_err());
     }
 
     #[test]
@@ -1996,18 +2213,60 @@ mod tests {
             assert!(!hidden("SERVICE_URL", value), "{value}");
         }
         let text = "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x OPENAI_BASE=sk-1 GH_PAT=y\n";
-        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"x"},{"name":"OPENAI_BASE","hidden":true},{"name":"GH_PAT","hidden":true}]}"#);
+        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"x"},{"name":"OPENAI_BASE","hidden":true,"value":"sk-1"},{"name":"GH_PAT","hidden":true,"value":"y"}],"keptIn":"In a private file"}"#);
+    }
+
+    #[test]
+    fn a_locked_value_is_never_in_the_file_nor_told_and_only_a_start_or_a_person_gets_it() {
+        crate::secrets::tests::KEPT.with(|kept| kept.borrow_mut().clear());
+        let text = "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x ANTHROPIC_API_KEY=sk-1\n";
+        // Locked: gone from the plain words, named under secret alone.
+        let locked = locked(text, "claude@work", "ANTHROPIC_API_KEY", true).unwrap();
+        assert!(!locked.contains("sk-1") && locked.contains("secret = ANTHROPIC_API_KEY"), "{locked}");
+        assert!(super::locked(text, "claude@work", "HOME", true).is_err());
+        assert!(check(Agent::Claude, "secret", "HOME").is_err() && check(Agent::Claude, "secret", "CLAUDE_CONFIG_DIR").is_err());
+        crate::secrets::put("claude@work", "ANTHROPIC_API_KEY", "sk-2").unwrap();
+        // Told by its name, never its value, also asked alone.
+        let told = values(&locked, "claude@work").unwrap();
+        assert!(told.contains(r#"{"name":"ANTHROPIC_API_KEY","hidden":true,"secret":true}"#) && !told.contains("sk-2"), "{told}");
+        assert!(value(&locked, "claude@work", "ANTHROPIC_API_KEY").is_err());
+        let listed = Profiles::parse(&locked).json(&[Agent::Claude]);
+        assert!(listed.contains(r#""environment":["HTTPS_PROXY","ANTHROPIC_API_KEY"]"#) && listed.contains(r#""secret":["ANTHROPIC_API_KEY"]"#) && !listed.contains("sk-2"), "{listed}");
+        // A start gets it, after the plain ones, and keeps it as the profile's.
+        let profiles = Profiles::parse(&locked);
+        let start = profiles.start(&["claude@work".to_owned()], None, "").unwrap().unwrap();
+        assert!(start.env.contains(&("ANTHROPIC_API_KEY".to_owned(), "sk-2".to_owned())), "{:?}", start.env);
+        assert!(start.env.iter().any(|(name, value)| name == KEEP && value.contains("ANTHROPIC_API_KEY")));
+        // A program asks for what runs it and does not get it; a person does.
+        assert!(!profiles.runs("claude@work", false).unwrap().contains("sk-2"));
+        assert!(profiles.runs("claude@work", true).unwrap().contains("ANTHROPIC_API_KEY=sk-2"));
+        // A copy names it locked too, and what is said locked comes back to be kept.
+        let (id, made, said) = made_with(&locked, "claude", "Spare", &[("like", "claude@work"), ("secret", "OPENAI_API_KEY=sk-3"), ("variable", "HTTPS_PROXY")]).unwrap();
+        let copy = Profiles::parse(&made).of(&id).cloned().unwrap();
+        assert_eq!(copy.secret_names(), ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]);
+        assert_eq!(said, [("OPENAI_API_KEY".to_owned(), "sk-3".to_owned())]);
+        assert!(!made.contains("sk-3") && !copy.environment.contains("HTTPS_PROXY"), "{made}");
+        // Unlocked, it is plain text again and named no more.
+        let plain = locked_back(&locked);
+        assert!(!plain.contains("secret ="), "{plain}");
+    }
+
+    /// `text` with ANTHROPIC_API_KEY of claude@work no longer locked.
+    fn locked_back(text: &str) -> String {
+        super::locked(text, "claude@work", "ANTHROPIC_API_KEY", false).unwrap()
     }
 
     #[test]
     fn a_window_is_told_the_values_of_a_profiles_variables_and_a_keys_only_alone_and_the_list_names_them_alone_as_before() {
         let text = "[claude@work]\nname = Work\nhome = ~/w\nenvironment = HTTPS_PROXY=http://proxy:3128 ANTHROPIC_API_KEY=sk-1 'NOTE=a \"b\"' NOTE=c\n\n[codex]\nenvironment = CODEX_HOME=/c\n";
         // Each once, where it first stands, with the last value of its name;
-        // the home's variable is not one of them; a key's is hidden.
-        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"http://proxy:3128"},{"name":"ANTHROPIC_API_KEY","hidden":true},{"name":"NOTE","value":"c"}]}"#);
-        assert_eq!(values(text, "codex").unwrap(), r#"{"values":[{"name":"CODEX_HOME","value":"/c"}]}"#);
+        // the home's variable is not one of them; one that looks like a
+        // key's is marked so, its value told since 0.30: plain text is what
+        // the person chose, and a window of before dots it as ever.
+        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"http://proxy:3128"},{"name":"ANTHROPIC_API_KEY","hidden":true,"value":"sk-1"},{"name":"NOTE","value":"c"}],"keptIn":"In a private file"}"#);
+        assert_eq!(values(text, "codex").unwrap(), r#"{"values":[{"name":"CODEX_HOME","value":"/c"}],"keptIn":"In a private file"}"#);
         // A profile the file says nothing of has none; what is no profile, an answer of no.
-        assert_eq!(values(text, "claude").unwrap(), r#"{"values":[]}"#);
+        assert_eq!(values(text, "claude").unwrap(), r#"{"values":[],"keptIn":"In a private file"}"#);
         assert!(values(text, "claude@").is_err() && values(text, "nobody").is_err());
         // Asked alone, a key's too.
         assert_eq!(value(text, "claude@work", "ANTHROPIC_API_KEY").unwrap(), r#"{"name":"ANTHROPIC_API_KEY","value":"sk-1"}"#);
@@ -2018,7 +2277,7 @@ mod tests {
         let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex]);
         assert_eq!(
             listed,
-            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true}"#
+            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"profileSecrets":true}"#
         );
         assert!(!listed.contains("sk-1") && !listed.contains("proxy:3128"), "{listed}");
     }
@@ -2092,7 +2351,7 @@ mod tests {
         assert_eq!(refused(&[("variable", "TERM=x")]), "variable: TERM is the Terminal's own");
         assert_eq!(refused(&[("environment", "MOONSHIP_X=1")]), "environment: MOONSHIP_X is Moonship's own");
         assert_eq!(refused(&[("sign-in", "codex")]), "sign-in: codex is a profile of Codex, not of Claude Code");
-        assert_eq!(refused(&[("speed", "fast")]), "speed: a profile has name, program, home, arguments, environment, model, effort, fallback, hidden, colour, not \"speed\"");
+        assert_eq!(refused(&[("speed", "fast")]), "speed: a profile has name, program, home, arguments, environment, secret, model, effort, fallback, hidden, colour, not \"speed\"");
         assert_eq!(refused(&[("name", "Other")]), "name: it is said once, after the agent");
         assert_eq!(made(text, "claude", " ", &[]).unwrap_err(), "name: A profile needs a name, as Work.");
         assert!(made(text, "agy", "Key", &[("sign-in", "own")]).unwrap_err().starts_with("sign-in: a home of its own is for Claude Code and Codex"));
