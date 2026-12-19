@@ -239,6 +239,18 @@ moonship projects upload NAME BYTES
 moonship projects upload-part ID OFFSET BASE64
 moonship projects conversations
 moonship projects resume AGENT ID [chat]
+moonship projects settings FOLDER|all [KEY VALUE]
+moonship projects value FOLDER NAME
+moonship projects about FOLDER
+moonship projects clone owner/name '~/Developer' [--by-owner] [--ssh|--https]
+moonship projects clones
+moonship projects repositories
+moonship projects new "Weather Station" '~/Developer' --ignore node --github private
+moonship projects publish FOLDER private|public [NAME]
+moonship projects cleanup FOLDER|all
+moonship projects find FOLDER
+moonship projects relocate FOLDER NEW
+moonship projects remove FOLDER
 ```
 
 - `bases` lists the branches to start from, each with a key, and the agents
@@ -293,6 +305,50 @@ moonship projects resume AGENT ID [chat]
   the Terminal as `open` does, with `"open":true` where it was open already.
   It refuses one that runs elsewhere. `list` says `"conversations":true` where
   the computer has them.
+- `settings` says a project's own settings with what all projects follow
+  (`all`) and Moonship's own (`defaults`), or with `all` those of every
+  project on the computer, and changes one: `name`, `color`, `mark`,
+  `workspaces`, `branch` (a pattern such as `{user}/{name}`), `start`,
+  `share PATH copy|link|off`, `variable NAME=value`, `variable NAME` to
+  take one away, `rename-variable OLD NEW`, `cleanup-merged on|off`,
+  `cleanup-days N|never` and `cleanup-auto on|off`; for all projects
+  also `projects` and `by-owner`. `--follow` (or `follow`, or empty)
+  leaves a setting to the one above. A value whose name says it is a
+  secret, such as `STRIPE_SECRET_KEY`, comes back as `"hidden":true`;
+  `value` says it. Only a person changes settings, reads a value with
+  `value`, moves or removes a project: a program in a Terminal, an agent
+  too, reads the rest.
+- `about` says a project's remote, its default and other branches, the
+  folders Git ignores that a new workspace could bring along with their
+  size, and whether this disk copies them sharing its blocks
+  (`"copying":"cheap"`) or whole (`"plain"`); for a folder that is gone,
+  `"missing":true` and a clone of the same repository it `found`.
+- `clone` takes an HTTPS or SSH address, or `owner/name` for GitHub, and
+  clones it in the background into a folder named after it, or after its
+  host, owner and name with `--by-owner`. `clones` tells how far each is:
+  `{"id","address","folder","state","stage","percent","said"}`, where
+  `state` is `running`, `done`, `failed` or `stopped` and `said` is what
+  Git said last. A refused SSH address is tried again over HTTPS.
+  `clone-stop` ends one and takes away the folder it made;
+  `clone-dismiss` forgets one that ended. The project is added once it is
+  there. `repositories` lists yours on GitHub through `gh`, last pushed
+  first.
+- `new` makes a folder with Git, a README, a `.gitignore` of a kind
+  (`general`, `node`, `python`, `rust`, `go`, `swift` or `none`) and a
+  first commit, adds it, and with `--github` makes its repository there
+  and pushes. `publish` does the same later for a project with no remote.
+- `cleanup` lists the workspaces of a project, or of all, with what each
+  holds, when it last changed, whether its branch is merged here or on
+  GitHub, its size and `"safe":true` for one that is proposed and holds
+  nothing found nowhere else. Each has the key `delete` takes:
+  `delete ID KEY` deletes it as **Delete…** does. `cleanup-auto` deletes
+  the merged ones that hold nothing and have no Terminal open, for the
+  projects whose rule says so, and nothing else.
+- `find` looks for a moved project's folder by its first commit and its
+  remote. `relocate` moves the project, its settings and its workspaces to
+  the new folder and joins the workspaces to it where Git can. `remove`
+  takes it out of the list with its settings; its folder and its
+  workspaces stay on the disk.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked
@@ -309,6 +365,11 @@ or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
 within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
 the workspaces that share a folder. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
+`restore.projects.settings` holds each project's own settings and
+those of all projects, its variables too, readable by you alone; they
+never go into the repository or to a phone. `restore.projects.clones`
+holds the clones in the making and those that ended, one file each, and
+`restore.projects.cleaned` what the last cleanup by itself deleted.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 
