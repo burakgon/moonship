@@ -7,10 +7,11 @@ import SwiftUI
 /// with Undo. Each is asked of the computer with the key of the preview it
 /// was built from; "changed while you were asked" shows the fresh state.
 enum OnwardStep: Hashable {
-    case pull, update, `continue`, abort, discard, fetch, restore
+    case pull, update, `continue`, abort, discard, fetch, restore, replace
 
     var words: String {
         switch self {
+        case .replace: "push"
         case .pull: "pull"
         case .update: "update"
         case .continue: "continue"
@@ -22,17 +23,15 @@ enum OnwardStep: Hashable {
     }
 }
 
-/// What the person is asked before a step changes the files.
+/// What the person is asked before a step changes the files, and the
+/// request a yes sends: with the key of the preview it was built from.
 struct OnwardQuestion: Identifiable {
     let step: OnwardStep
-    let key: String
+    let words: [String]
     let title: String
     let message: String
     let button: String
-    /// Run after it, for discard and resolve: the paths it names.
-    var path: String?
-    var how: String?
-    var id: String { key + (path ?? "") + (how ?? "") }
+    var id: String { words.joined(separator: " ") }
 }
 
 enum Onward {

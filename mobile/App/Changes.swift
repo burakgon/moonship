@@ -226,7 +226,7 @@ struct ChangesView: View {
                     }
                     .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .disabled(busy || !host.canInteract || ship.step == "replace")
+                .disabled(busy || !host.canInteract)
                 .accessibilityIdentifier("next-step")
                 let others = steps(ship).filter { onwardLabel != nil || $0 != ship.next }
                 let more = onwardSteps(ship)
@@ -246,9 +246,7 @@ struct ChangesView: View {
             }
             .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 12))
             .buttonStyle(.plain).padding(.horizontal, 4).padding(.bottom, 4)
-            if ship.step == "replace" {
-                quiet(String(localized: "\(ship.why) Replace it from the window, which asks first."))
-            } else if let result {
+            if let result {
                 said(result)
             } else if !ship.why.isEmpty, onwardLabel != nil {
                 quiet(ship.why)
@@ -502,6 +500,7 @@ struct ChangesView: View {
         case "pull": onward(.pull)
         case "update": onward(.update)
         case "continue": onward(.continue)
+        case "replace": onward(.replace)
         default: break
         }
     }
@@ -537,15 +536,34 @@ struct ChangesView: View {
             }
             guard let key = preview["key"]?.string else { return }
             let operation = Onward.operationWord(preview["operation"]?.string ?? "merge")
+            let yes = [step.words, id, key]
             switch step {
+            case .replace:
+                // As the window asks: how many commits of the remote it
+                // takes the place of, and only where the remote stood then.
+                let lease = preview["lease"]?.string ?? ""
+                let remote = [preview["remote"]?.string, preview["target"]?.string].compactMap { $0 }
+                    .joined(separator: "/")
+                let count = preview["replacing"]?.int ?? 0
+                guard preview["replaces"]?.bool == true, !lease.isEmpty else {
+                    await finish(yes)
+                    return
+                }
+                asking = OnwardQuestion(
+                    step: step, words: yes + ["replace", lease],
+                    title: String(localized: "Replace \(remote)?"),
+                    message: count == 1
+                        ? String(localized: "The push takes the place of 1 commit on \(remote) that this branch no longer has. It stays only where someone else has it.")
+                        : String(localized: "The push takes the place of \(count) commits on \(remote) that this branch no longer has. They stay only where someone else has them."),
+                    button: String(localized: "Push and Replace"))
             case .continue where preview["hooks"]?.bool == true:
                 asking = OnwardQuestion(
-                    step: step, key: key, title: String(localized: "Continue the \(operation)?"),
+                    step: step, words: yes, title: String(localized: "Continue the \(operation)?"),
                     message: String(localized: "The repository's hooks run on \(fleet.computerName(host)) as it commits."),
                     button: String(localized: "Continue"))
             case .abort:
                 asking = OnwardQuestion(
-                    step: step, key: key, title: String(localized: "Abort the \(operation)?"),
+                    step: step, words: yes, title: String(localized: "Abort the \(operation)?"),
                     message: String(
                         localized: "The branch goes back to before it began. The files settled meanwhile go back with it."),
                     button: String(localized: "Abort"))
@@ -553,42 +571,45 @@ struct ChangesView: View {
                 let paths = preview["paths"]?.strings ?? []
                 let named = paths.prefix(6).joined(separator: "\n") + (paths.count > 6 ? "\n…" : "")
                 asking = OnwardQuestion(
-                    step: step, key: key,
+                    step: step, words: yes,
                     title: paths.count == 1
                         ? String(localized: "Discard 1 File?") : String(localized: "Discard \(paths.count) Files?"),
                     message: named + "\n\n"
                         + String(localized: "They are kept in Git's stash first, and Undo brings them back."),
                     button: String(localized: "Discard"))
             default:
-                await finish([step.words, id, key])
+                await finish(yes)
             }
         }
     }
 
     private func answer(_ question: OnwardQuestion) {
-        guard let item else { return }
         asking = nil
         busy = true
         Task {
             defer { busy = false }
-            if let how = question.how, let path = question.path {
-                await finish(["resolve", item.id.word, question.key, how, path])
-            } else {
-                await finish([question.step.words, item.id.word, question.key])
+            // What changed while it was asked is asked again, as it is now.
+            if await finish(question.words) {
+                busy = false
+                onward(question.step)
             }
         }
     }
 
-    /// Takes a step with its key, and says what it did.
-    private func finish(_ words: [String]) async {
+    /// Takes a step with its key, and says what it did; true where the
+    /// workspace or its remote changed since the preview.
+    @discardableResult private func finish(_ words: [String]) async -> Bool {
+        var changed = false
         switch await host.projectAnswer(words) {
         case .success(let answer):
             result = answer["message"]?.string
             if words.first == "discard" { discarded = answer["kept"]?.string }
         case .failure(let refusal):
-            issue = refusal.words
+            changed = refusal.words.contains("changed since the preview") || refusal.words.contains("changed while you were asked")
+            if changed { result = refusal.words } else { issue = refusal.words }
         }
-        refresh(github: words.first == "pull")
+        refresh(github: words.first == "pull" || words.first == "push")
+        return changed
     }
 
     private func settle(_ path: String, _ how: String) {
