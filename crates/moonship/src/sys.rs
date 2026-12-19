@@ -150,6 +150,8 @@ unsafe extern "C" {
     fn getpgrp() -> Pid;
     fn getpid() -> Pid;
     fn getsid(pid: Pid) -> Pid;
+    #[link_name = "getpgid"]
+    fn group_id(pid: Pid) -> Pid;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
@@ -182,6 +184,13 @@ pub fn session(pid: Pid) -> Option<Pid> {
     // SAFETY: getsid takes no pointer.
     let sid = unsafe { getsid(pid) };
     (sid > 0).then_some(sid)
+}
+
+/// The process group process `pid` is in.
+pub fn group_of(pid: Pid) -> Option<Pid> {
+    // SAFETY: getpgid takes no pointer.
+    let group = unsafe { group_id(pid) };
+    (pid > 0 && group > 0).then_some(group)
 }
 
 /// Fills `bytes` from the kernel's random source, at most 256 of them.

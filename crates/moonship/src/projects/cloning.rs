@@ -46,18 +46,29 @@ pub(crate) struct Job {
     pub said: String,
     pub workspace: String,
     pub started: u64,
+    /// The clone's own process, and when it began, as the kernel tells
+    /// it: a process given its number later is never taken for it.
     pub pid: i32,
-    /// Git's process, which leads a group of its own, while it runs.
+    pub pid_started: u64,
+    /// Git's process while it runs, when it began, and the group it leads,
+    /// which nothing outside the clone is ever in.
     pub git: i32,
+    pub git_started: u64,
+    pub group: i32,
     /// The folder above the clone was made for it.
     pub made_parent: bool,
+    /// The folder Git made, by its disk, number and birth: only that very
+    /// folder is ever taken away again.
+    pub device: u64,
+    pub inode: u64,
+    pub born: u64,
 }
 
 impl Job {
     fn text(&self) -> String {
         format!(
-            r#"{{"id":{},"url":{},"shown":{},"folder":{},"chosen":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"pid":{},"git":{},"madeParent":{}}}"#,
-            quoted(&self.id), quoted(&self.url), quoted(&self.shown), quoted(&self.folder), self.chosen, quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started, self.pid, self.git, self.made_parent
+            r#"{{"id":{},"url":{},"shown":{},"folder":{},"chosen":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"pid":{},"pidStarted":{},"git":{},"gitStarted":{},"group":{},"madeParent":{},"device":{},"inode":{},"born":{}}}"#,
+            quoted(&self.id), quoted(&self.url), quoted(&self.shown), quoted(&self.folder), self.chosen, quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started, self.pid, self.pid_started, self.git, self.git_started, self.group, self.made_parent, self.device, self.inode, self.born
         )
     }
 
@@ -87,8 +98,14 @@ impl Job {
             workspace: string("workspace"),
             started: number("started").max(0) as u64,
             pid: number("pid") as i32,
+            pid_started: number("pidStarted").max(0) as u64,
             git: number("git") as i32,
+            git_started: number("gitStarted").max(0) as u64,
+            group: number("group") as i32,
             made_parent: value.get("madeParent").is_some_and(|v| &text[v.start..v.end] == "true"),
+            device: number("device").max(0) as u64,
+            inode: number("inode").max(0) as u64,
+            born: number("born").max(0) as u64,
         })
     }
 
@@ -151,6 +168,7 @@ pub(super) fn begin(input: &str, parent: &str, by_owner: bool, protocol: Option<
     match crate::sys::detached(&mut command) {
         Ok(mut child) => {
             job.pid = child.id() as i32;
+            job.pid_started = crate::sys::process(job.pid).map_or(0, |process| process.started);
             // Its own process notes its pid too; this one is for a Stop
             // that comes before it does.
             if Job::load(&id).is_some_and(|saved| saved.pid == 0 && saved.state == "running") {
@@ -199,43 +217,84 @@ pub(super) fn list() -> String {
     format!(r#"{{"version":1,"clones":[{}]}}"#, shown.join(","))
 }
 
-/// Whether process `pid` began at `started` or later: not another given
-/// its number since.
-fn runs_since(pid: i32, started: u64) -> bool {
-    pid > 0 && crate::sys::process(pid).is_some_and(|process| process.started / 1_000_000 + 2 >= started)
+/// Whether process `pid` is the very one that began at `started`, by the
+/// kernel's word: within a second, so that no other given its number
+/// since is taken for it. Without a start noted, none is.
+fn same(pid: i32, started: u64) -> bool {
+    pid > 1 && started > 0 && crate::sys::process(pid).is_some_and(|process| process.started.abs_diff(started) <= 1_000_000)
+}
+
+/// Whether Git, as the job notes it, still runs: the same process, leading
+/// the group it was given.
+fn git_runs(job: &Job) -> bool {
+    job.group == job.git && same(job.git, job.git_started) && crate::sys::group_of(job.git) == Some(job.group)
+}
+
+/// Sends `signal` to the clone's Git group, and to no other: never to no
+/// group or init's, nor to this process's group or its parent's, nor to the
+/// group of the Core or the Keeper, whatever the caller took it for.
+fn end(group: i32, signal: i32) -> bool {
+    if group <= 1 || group == crate::sys::own_group() {
+        return false;
+    }
+    let parent = std::os::unix::process::parent_id() as i32;
+    let runtime = crate::runtime::Runtime::locate();
+    let kept = [runtime.pid_file(), runtime.keeper_pid_file()]
+        .into_iter()
+        .filter_map(|file| fs::read_to_string(file).ok()?.trim().parse::<i32>().ok());
+    let theirs = |pid: i32| pid == group || crate::sys::group_of(pid) == Some(group);
+    if std::iter::once(parent).chain(kept).any(theirs) {
+        return false;
+    }
+    crate::sys::signal_group(group, signal).is_ok()
 }
 
 /// A clone whose process ended before the clone did, as a crash ends it:
-/// its Git is ended with its group, and the folder Git began is taken away,
-/// so that it can be tried again. It failed.
+/// its Git is ended, where it is the very process the clone began, and the
+/// very folder Git made is taken away, so that it can be tried again. It
+/// failed. Where the clone's notes do not tell, nothing is signalled and
+/// no folder is taken away.
 fn settle(job: &mut Job) {
-    if job.state != "running" || job.pid <= 0 || runs_since(job.pid, job.started) {
+    if job.state != "running" {
+        return;
+    }
+    // Being begun: its process notes itself at once.
+    if job.pid <= 0 && now().saturating_sub(job.started) < 60 {
+        return;
+    }
+    if same(job.pid, job.pid_started) {
         return;
     }
     // Read again: it may have ended well a moment ago.
-    if !Job::load(&job.id).is_some_and(|again| again.state == "running") {
+    let Some(again) = Job::load(&job.id).filter(|again| again.state == "running") else { return };
+    *job = again;
+    if same(job.pid, job.pid_started) {
         return;
     }
-    if runs_since(job.git, job.started) {
-        let _ = crate::sys::signal_group(job.git, 15);
+    if job.git > 0 && git_runs(job) {
+        end(job.group, 15);
         let deadline = Instant::now() + Duration::from_secs(3);
-        while crate::sys::signal_group(job.git, 0).is_ok() && Instant::now() < deadline {
+        while git_runs(job) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
-        let _ = crate::sys::signal_group(job.git, 9);
+        if git_runs(job) {
+            end(job.group, 9);
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
-    // Only a folder made since the clone began: Git's, not one of a person.
     let folder = PathBuf::from(&job.folder);
-    let made = |path: &Path| path.symlink_metadata().ok().and_then(|meta| meta.created().or_else(|_| meta.modified()).ok()).and_then(|at| at.duration_since(UNIX_EPOCH).ok()).is_some_and(|at| at.as_secs() + 2 >= job.started);
-    if job.git > 0 && made(&folder) {
-        let parent = folder.parent().map(Path::to_path_buf).filter(|_| job.made_parent);
-        take_away(&folder, parent.as_ref());
-    }
+    let parent = folder.parent().map(Path::to_path_buf).filter(|_| job.made_parent);
+    let stays = take_away(job, parent.as_deref());
     job.git = 0;
     job.state = "failed".into();
     job.url.clear();
-    job.said = "The clone stopped before it ended. Nothing was kept.".into();
+    job.said = if stays { format!("The clone stopped before it ended. {}", left(&folder)) } else { "The clone stopped before it ended. Nothing was kept.".into() };
     job.save();
+}
+
+/// What is said of a folder at the clone's place that is not Git's.
+fn left(folder: &Path) -> String {
+    format!("A folder is at {} already. Moonship left it as it is.", tilde(folder))
 }
 
 /// Stops a clone: its process ends Git and takes away what it made.
@@ -277,6 +336,7 @@ pub(super) fn dismiss(id: &str) -> Result<String, String> {
 pub fn run(id: &str) -> Result<(), String> {
     let mut job = Job::load(id).ok_or("No such clone.")?;
     job.pid = std::process::id() as i32;
+    job.pid_started = crate::sys::process(job.pid).map_or(0, |process| process.started);
     job.save();
     let folder = PathBuf::from(&job.folder);
     let parent = folder.parent().ok_or("No folder.")?.to_path_buf();
@@ -300,12 +360,20 @@ pub fn run(id: &str) -> Result<(), String> {
         match outcome {
             Outcome::Done => break,
             Outcome::Stopped => {
-                take_away(&folder, made_parent.then_some(&parent));
-                finish(&mut job, "stopped", "Stopped. Nothing was kept.");
-        return Ok(());
+                let stays = take_away(&job, made_parent.then_some(parent.as_path()));
+                let said = if stays { format!("Stopped. {}", left(&folder)) } else { "Stopped. Nothing was kept.".into() };
+                finish(&mut job, "stopped", &said);
+                return Ok(());
             }
             Outcome::Failed(said) => {
-                take_away(&folder, None);
+                if take_away(&job, None) {
+                    if made_parent {
+                        let _ = fs::remove_dir(&parent);
+                    }
+                    let said = if said.is_empty() { "Git did not say why.".to_owned() } else { said };
+                    finish(&mut job, "failed", &format!("{said} {}", left(&folder)));
+                    return Ok(());
+                }
                 let next = address.as_ref().filter(|_| protocol.is_some_and(|p| address::refused(&said, p)) && tried.is_empty()).and_then(|a| address::fallback(a, job.chosen));
                 if let Some((other, over)) = next {
                     tried.push(said);
@@ -326,7 +394,7 @@ pub fn run(id: &str) -> Result<(), String> {
                     None => said,
                 };
                 finish(&mut job, "failed", &told);
-        return Ok(());
+                return Ok(());
             }
         }
     }
@@ -364,17 +432,49 @@ fn finish(job: &mut Job, state: &str, said: &str) {
     job.save();
 }
 
-/// Takes away a clone that did not end: the folder Git began, which was
-/// not there before, and the folder made for it.
-fn take_away(folder: &Path, parent: Option<&PathBuf>) {
-    if folder.join(".git").symlink_metadata().is_ok() {
-        let _ = Command::new("/bin/rm").args(["-rf", "--"]).arg(folder).stdin(Stdio::null()).status();
-    } else {
-        let _ = fs::remove_dir(folder);
-    }
+/// Takes away a clone that did not end: the very folder Git made, as the
+/// job notes it, and the folder made for it while it is empty. Whether a
+/// folder stays at the clone's place that is not Git's: one a person made,
+/// or one the notes do not tell of, is left as it is.
+fn take_away(job: &Job, parent: Option<&Path>) -> bool {
+    let folder = Path::new(&job.folder);
+    let stays = match folder.symlink_metadata() {
+        Err(_) => false,
+        Ok(meta) if gits(job, &meta) => {
+            let _ = Command::new("/bin/rm").args(["-rf", "--"]).arg(folder).stdin(Stdio::null()).status();
+            false
+        }
+        Ok(_) => true,
+    };
     if let Some(parent) = parent {
         let _ = fs::remove_dir(parent);
     }
+    stays
+}
+
+/// Notes the folder at the clone's place, which Git made while it ran:
+/// before it, nothing was there.
+fn note_folder(job: &mut Job, folder: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    if job.inode == 0
+        && let Ok(meta) = folder.symlink_metadata()
+        && meta.is_dir()
+    {
+        (job.device, job.inode, job.born) = (meta.dev(), meta.ino(), born(&meta));
+        job.save();
+    }
+}
+
+/// When a folder was born, in nanoseconds, where its disk tells: 0 if not.
+fn born(meta: &fs::Metadata) -> u64 {
+    meta.created().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |at| at.as_nanos() as u64)
+}
+
+/// Whether `meta` is of the very folder Git made for `job`: the same disk
+/// and number, and the same birth where the disk tells one.
+fn gits(job: &Job, meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    job.inode != 0 && meta.is_dir() && meta.dev() == job.device && meta.ino() == job.inode && (job.born == 0 || born(meta) == job.born)
 }
 
 enum Outcome {
@@ -399,10 +499,14 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     crate::agents::publishing_env(&mut command, false);
+    // A folder of an earlier try is gone: the one this Git makes is noted.
+    (job.device, job.inode, job.born) = (0, 0, 0);
     let Ok(mut child) = command.spawn() else { return Outcome::Failed("Git could not be started.".into()) };
     // Noted at once: should this process end before Git does, Git is ended
-    // by its group from outside.
+    // by its group from outside, and only while it is this very process.
     job.git = child.id() as i32;
+    job.group = job.git;
+    job.git_started = crate::sys::process(job.git).map_or(0, |process| process.started);
     job.save();
     let Some(mut err) = child.stderr.take() else { return Outcome::Failed("Git could not be started.".into()) };
     let (send, receive) = std::sync::mpsc::channel::<Vec<u8>>();
@@ -423,6 +527,7 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
     let mut line = Vec::new();
     let mut saved = Instant::now();
     loop {
+        note_folder(job, folder);
         while let Ok(bytes) = receive.try_recv() {
             for byte in bytes {
                 if byte == b'\r' || byte == b'\n' {
@@ -455,13 +560,15 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
             saved = Instant::now();
         }
         if stop.exists() {
-            let _ = crate::sys::signal_group(child.id() as i32, 15);
+            end(child.id() as i32, 15);
             let _ = child.wait();
+            note_folder(job, folder);
             let _ = fs::remove_file(&stop);
             return Outcome::Stopped;
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                note_folder(job, folder);
                 std::thread::sleep(Duration::from_millis(30));
                 while let Ok(bytes) = receive.try_recv() {
                     said.push_str(&String::from_utf8_lossy(&bytes));

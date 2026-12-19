@@ -368,6 +368,9 @@ mod cleanup;
 #[path = "projects/kept.rs"]
 mod kept;
 
+#[path = "projects/clones.rs"]
+mod clones;
+
 #[path = "projects/removed.rs"]
 mod removed;
 
