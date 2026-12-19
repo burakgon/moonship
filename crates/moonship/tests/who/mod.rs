@@ -70,6 +70,7 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
         script += &format!(
             "export MOONSHIP_RUNTIME_DIR='{run}'\n\
              run {name}.hear '{exe}' hear download tiny\n\
+             run {name}.fetch '{exe}' hear fetch tiny\n\
              run {name}.unlock '{exe}' profiles set claude@work unlock API_KEY\n\
              run {name}.rename '{exe}' profiles set claude@work name Taken\n\
              '{exe}' layout > /dev/null 2>&1\n\
@@ -90,7 +91,7 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     let read = |name: &str| String::from_utf8_lossy(&std::fs::read(out.join(name)).unwrap_or_default()).into_owned();
     const REFUSED: &str = "cannot tell a person from a program";
     for name in ["empty", "other"] {
-        for asked in ["hear", "unlock", "rename"] {
+        for asked in ["hear", "fetch", "unlock", "rename"] {
             let said = read(&format!("{name}.{asked}"));
             eprintln!("{name}, {asked}: {}", said.trim());
             assert!(said.contains(REFUSED) && !said.contains("exit 0"), "{name} {asked}: {said}");
