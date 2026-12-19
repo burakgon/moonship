@@ -168,6 +168,96 @@ _Avoid_: keystroke, broadcast, job
 How a computer tells the user that a **Notification** came, as Settings says for each kind: a sound, a banner or the number on the Dock. Alerts never speak. A **Muted** row and **Quiet hours** ring none.
 _Avoid_: ping, beep; notification (for the sound or the banner)
 
+### In a chat
+
+**Head**:
+The band at the top of a **Chat**: its name, and at the right how much of the Agent's work shows.
+_Avoid_: title bar, header
+
+**Card about the conversation**:
+What a **Chat**'s name, or the ring of its context, opens: the Agent and Profile, model, folder, plan, context and tokens, as far as the Agent tells them. Not a **Card**, which asks the user something.
+_Avoid_: info panel, details
+
+**Chats show**:
+The setting of how much of an Agent's work every **Chat** shows: Everything, Hide What Worked or Only Messages.
+_Avoid_: verbosity, filter
+
+**Rail**:
+The marks of the user's messages at a **Chat**'s right edge: pointing at one shows it, pressing it goes there.
+_Avoid_: minimap, scrollbar
+
+**Strip**:
+The line above a **Chat**'s field with the **Sub-agents** and shells that go on by themselves, and the step of the plan on now.
+_Avoid_: status line, tray
+
+**Waiting message**:
+A message written while the Agent works: it waits above the field and is sent when the turn comes, or is added to the turn now where the user chose that.
+_Avoid_: queued message, queue, steer
+
+**Paused**:
+The **Waiting messages** of a **Chat** whose Agent the user stopped: they wait until the user resumes them, sends them all now or writes another.
+_Avoid_: held, blocked (Blocked is a Status)
+
+**Draft put aside**:
+The words of a **Chat**'s field kept in its Project's list with ⌘S, for any Chat of that Project to take up.
+_Avoid_: saved prompt, snippet, template
+
+**Quote**:
+A selection that goes with the next message as a quoted block, shown in the field as a chip that says where it is from. Add to Chat makes one.
+_Avoid_: reference, mention
+
+**Access**:
+What an Agent may do in a **Chat** without asking: Ask First, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them and never lands on Full Access (ADR-0035).
+_Avoid_: permission mode, sandbox, YOLO
+
+**Mark up**:
+Drawing on a picture before it goes to an Agent; the marked picture takes the place of the first.
+_Avoid_: annotate, edit (for the user's word)
+
+**Checkpoint**:
+The files of a **Chat**'s folder as a turn began or ended, kept as a Git tree under refs of Moonship's own, out of the user's way (ADR-0031).
+_Avoid_: snapshot, savepoint, backup
+
+**Edit from Here**:
+Going back in a **Chat** to before a message of the user's, with its words in the field, and with its **Checkpoints** the files too, where the user chose that. Undo brings it all back until something is sent.
+_Avoid_: rewind, revert, undo (for the whole)
+
+**Fork**:
+A new **Chat** that goes on from an answer of another, with the same Agent, while the first stays as it was. A fork stays in its workspace.
+_Avoid_: branch (for a conversation), clone, copy
+
+**Side question**:
+A **Fork** opened beside its **Chat**, with Ask on the Side, `/btw` or `/side`, whose words never go back into the chat unless the user adds one with Add to the Chat. Not a **Consultation**, which is a Helper's.
+_Avoid_: aside, btw (for the whole)
+
+**Continuation**:
+A new **Chat** in which another Agent, or a plan's **Fallback**, goes on from a conversation, given what was said: Continue with Another Agent… Not a **Resume**, which is the same conversation coming back.
+_Avoid_: handoff (the Core's), transfer
+
+**Agent Client Protocol** (ACP):
+The protocol an agent's chat mode speaks. Any agent that speaks it can be a **Chat**, as Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid are.
+_Avoid_: ACP server (for the agent)
+
+**Command line** (in a chat):
+A message that begins with `!` in a Pi **Chat**, run as a command as Pi's own prompt runs it; with `!!` its output is kept from the Agent.
+_Avoid_: shell escape, bang command
+
+**Panel** (of a chat):
+What opens above a **Chat**'s field to show or change one thing of the Agent's, as its own program's command does: its MCP servers, memory, permissions, sub-agents, status and more. Not the **Right panel**.
+_Avoid_: popup, overlay, dialog
+
+**Memory file**:
+A file the Agent reads at the start of each conversation, such as `CLAUDE.md` or `AGENTS.md`.
+_Avoid_: instructions, system prompt
+
+**Rule** (of an agent):
+A line of an Agent's settings that lets it do a thing unasked, makes it ask first, or never lets it.
+_Avoid_: permission (for the line), allowlist
+
+**Sub-agent**:
+An agent that Claude Code hands part of the work to, set up in a file of its own. Not a **Helper**, which is a Terminal of Moonship's.
+_Avoid_: child agent, helper
+
 ### What runs underneath
 
 **Core**:
