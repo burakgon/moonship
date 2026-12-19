@@ -1036,13 +1036,14 @@ impl Chat {
         if self.end_of(turn).is_some() {
             return;
         }
-        let _ = self.ask(J::obj().with("do", "stop"));
+        // What the person queued behind it goes on, as after a turn that ended.
+        let _ = self.ask(J::obj().with("do", "stop").with("goOn", true));
         let until = Instant::now() + STOP_LIMIT;
         let mut hard = !own;
         while self.end_of(turn).is_none() && Instant::now() < until {
             if !hard && self.state.arr("can").iter().any(|c| c.as_str() == Some("hard")) {
                 hard = true;
-                let _ = self.ask(J::obj().with("do", "stop").with("hard", true));
+                let _ = self.ask(J::obj().with("do", "stop").with("hard", true).with("goOn", true));
             }
             if !matches!(self.pump(Duration::from_millis(500)), Ok(true)) {
                 break;

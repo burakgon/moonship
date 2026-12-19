@@ -1326,7 +1326,9 @@ impl Talk {
         } else {
             match what {
                 "send" => self.send(who, &key, request, driver),
-                "stop" => self.stop(request.flag("hard"), driver),
+                // A scheduled run that stops its own turn at its time limit
+                // leaves the queue to go on, as an ended turn does.
+                "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
                 "edit" => self.edit(who, request),
@@ -1436,6 +1438,7 @@ impl Talk {
             Some(J::obj().with("id", id).with("name", name))
         });
         let when = if task.is_some() { "after" } else { when };
+        let of_task = task.is_some();
         if let Some(task) = task {
             item.set("task", task);
         }
@@ -1443,8 +1446,9 @@ impl Talk {
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
-        // The chat's own "continue" at its plan's reset is no person's.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() {
+        // The chat's own "continue" at its plan's reset is no person's, and
+        // a scheduled task's words are not the person's either.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() && !of_task {
             self.held = None;
             if self.running.is_none() && waiting && !self.holds(driver) {
                 item.set("state", "waiting");
@@ -1474,7 +1478,7 @@ impl Talk {
         Ok(J::obj().with("id", id))
     }
 
-    fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
+    fn stop(&mut self, hard: bool, go_on: bool, driver: &mut dyn Driver) -> Result<J, String> {
         self.going_stopped();
         if self.running.is_none() {
             // A new workspace's setup under way, or a Terminal's program at
@@ -1490,7 +1494,7 @@ impl Talk {
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
-        if !self.queue().is_empty() && self.held.is_none() {
+        if !self.queue().is_empty() && self.held.is_none() && !go_on {
             self.held = Some(PAUSED.into());
         }
         Ok(J::obj())

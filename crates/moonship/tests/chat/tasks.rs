@@ -186,10 +186,14 @@ fn a_run_in_a_persons_conversation_adds_its_words_as_a_waiting_message_and_chang
         assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
         std::thread::sleep(Duration::from_millis(100));
     }
-    // Never into the person's turn: it goes once that turn ended.
+    // Never into the person's turn, nor past the pause their stop begins:
+    // it goes once they let the queue go on.
     std::thread::sleep(Duration::from_secs(1));
     assert!(!log(&ms).contains("Fix it"), "{}", log(&ms));
     person.ask(r#"{"do":"stop"}"#);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!log(&ms).contains("Fix it"), "{}", log(&ms));
+    person.ask(r#"{"do":"go"}"#);
     let run = ended(&ms, &task);
     assert!(run.contains(r#""end":"done""#) && run.contains(r#""waits":false"#), "{run}\n{}", log(&ms));
     // It ran with what the conversation had, and set nothing of it.
