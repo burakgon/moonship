@@ -1,0 +1,177 @@
+//! What 0.29 does to a branch and its files, where a mistake would lose
+//! someone's work: discard and undo, a push that replaces, a paused merge.
+use super::super::tests::Repo;
+use super::tests::isolated;
+use super::*;
+use super::paused::Operation;
+
+/// The test's own Git settings are no change of the work.
+fn quiet(repo: &Repo) {
+    fs::write(repo.0.join(".git/info/exclude"), ".gitconfig\n").unwrap();
+}
+
+/// A remote beside the repository, and a second clone of it, as a teammate
+/// has. Both live in Git's own folder, where no status sees them.
+fn remote(repo: &Repo) -> (String, Repo) {
+    let server = repo.0.join(".git/server.git");
+    let name = server.to_str().unwrap().to_owned();
+    repo.git(&["init", "--bare", "-q", &name]);
+    repo.git(&["remote", "add", "origin", &name]);
+    let other = Repo::new();
+    other.git(&["remote", "add", "origin", &name]);
+    (name, other)
+}
+
+#[test]
+fn discarded_files_are_kept_in_the_stash_and_undo_brings_them_back_as_they_were() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "one\n");
+        repo.save("b", "two\n");
+        repo.git(&["add", "a", "b"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.save("a", "one changed\n");
+        repo.git(&["add", "a"]);
+        repo.save("a", "one changed twice\n");
+        repo.save("b", "two changed\n");
+        repo.save("new", "a new file\n");
+
+        // Only the named files go, both kept.
+        let preview = discard_preview(root).unwrap();
+        assert_eq!(preview.paths, ["a", "b", "new"]);
+        let (kept, count) = discard(preview, Some(&["a", "new"]), "Search tests").unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "one\n");
+        assert!(!repo.0.join("new").exists());
+        assert_eq!(fs::read_to_string(repo.0.join("b")).unwrap(), "two changed\n");
+        assert!(repo.git(&["stash", "list"]).contains("Discarded from Search tests"));
+
+        // Undo waits while a file it holds changed again, and loses nothing.
+        repo.save("a", "typed meanwhile\n");
+        assert!(restore(root, &kept).is_err());
+        repo.git(&["checkout", "--", "a"]);
+        assert_eq!(restore(root, &kept).unwrap(), 2);
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "one changed twice\n");
+        assert_eq!(repo.git(&["show", ":a"]), "one changed\n");
+        assert_eq!(fs::read_to_string(repo.0.join("new")).unwrap(), "a new file\n");
+        assert_eq!(repo.git(&["stash", "list"]), "");
+        // A key of before is no key: the files moved since.
+        let old = discard_preview(root).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        repo.save("b", "moved on\n");
+        assert_eq!(discard(old, None, "x"), Err(STALE));
+        assert_eq!(fs::read_to_string(repo.0.join("b")).unwrap(), "moved on\n");
+    });
+}
+
+#[test]
+fn a_rewritten_branch_replaces_its_remote_copy_only_when_asked_and_while_the_lease_holds() {
+    isolated(|repo, root| {
+        quiet(repo);
+        let (_, other) = remote(repo);
+        repo.save("a", "one\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "first"]);
+        push(push_preview(root).unwrap()).unwrap();
+        repo.git(&["commit", "--amend", "-qm", "first, better"]);
+
+        let preview = push_preview(root).unwrap();
+        assert!(preview.replaces);
+        let p = progress(root).unwrap();
+        assert!(p.rewritten && p.behind_count == 1 && p.ahead == 1);
+        // Without the word it never forces.
+        assert!(push(preview.clone()).is_err());
+        assert_eq!(repo.git(&["log", "-1", "--format=%s", "origin/topic"]).trim(), "first");
+        replace(preview).unwrap();
+        assert!(repo.git(&["ls-remote", "origin", "refs/heads/topic"]).starts_with(repo.git(&["rev-parse", "HEAD"]).trim()));
+        repo.git(&["commit", "--amend", "-qm", "first, best"]);
+        let preview = push_preview(root).unwrap();
+        assert!(preview.replaces);
+
+        // Someone pushed meanwhile: the lease of the preview no longer holds.
+        other.git(&["fetch", "-q", "origin"]);
+        other.git(&["checkout", "-q", "-B", "topic", "origin/topic"]);
+        other.save("theirs", "theirs\n");
+        other.git(&["add", "theirs"]);
+        other.git(&["commit", "-qm", "theirs"]);
+        other.git(&["push", "-q", "origin", "topic"]);
+        assert!(replace(preview).is_err());
+        let server = repo.git(&["ls-remote", "origin", "refs/heads/topic"]);
+        assert!(server.starts_with(other.git(&["rev-parse", "HEAD"]).trim()));
+
+        // Seen, the remote has commits the branch never had: that is a pull.
+        repo.git(&["fetch", "-q", "origin"]);
+        let p = progress(root).unwrap();
+        assert!(!p.rewritten && p.behind_count == 2);
+    });
+}
+
+#[test]
+fn an_update_that_meets_a_conflict_pauses_and_goes_on_or_back_as_asked() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        let mine = repo.git(&["rev-parse", "HEAD"]);
+
+        let p = progress(root).unwrap();
+        assert_eq!((p.base_new, p.base_from.as_str()), (1, "main"));
+        let preview = bring_preview(root, Way::Update).unwrap();
+        assert_eq!((preview.incoming, preview.outgoing), (1, 1));
+        assert!(bring(preview, false).unwrap().contains("conflict in 1 file"));
+        let held = paused(root);
+        assert_eq!(held.operation, Some(Operation::Merge));
+        assert_eq!((held.onto.as_str(), held.unresolved.as_slice()), ("main", &["a".to_owned()][..]));
+        // Not before the conflict is resolved.
+        assert!(proceed(resume_preview(root).unwrap()).is_err());
+
+        // Back to where it was, nothing of the branch lost.
+        abort(resume_preview(root).unwrap()).unwrap();
+        assert_eq!(paused(root).operation, None);
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), mine);
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "mine\n");
+
+        // Again, resolved this time: the merge is made with what was written.
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+        repo.save("a", "mine and theirs\n");
+        let resume = resume_preview(root).unwrap();
+        assert!(resume.unresolved.is_empty() && resume.resolved == ["a"]);
+        proceed(resume).unwrap();
+        assert_eq!(paused(root).operation, None);
+        assert_eq!(repo.git(&["show", "HEAD:a"]), "mine and theirs\n");
+        assert_eq!(repo.git(&["rev-list", "--count", "HEAD^@"]).trim(), "3");
+    });
+}
+
+#[test]
+fn a_switch_keeps_the_changes_in_the_stash_or_takes_them_along() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "other"]);
+        repo.save("a", "changed\n");
+
+        let listed = branches(root).unwrap();
+        assert_eq!((listed.current.as_str(), listed.local.as_slice(), listed.changed), ("topic", &["other".to_owned()][..], 1));
+        switch(listed, "other", false, true).unwrap();
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]).trim(), "other");
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "base\n");
+        assert!(repo.git(&["stash", "list"]).contains("Kept on topic when switching to other"));
+
+        repo.save("a", "carried\n");
+        switch(branches(root).unwrap(), "fresh", true, false).unwrap();
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]).trim(), "fresh");
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "carried\n");
+    });
+}

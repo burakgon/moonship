@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 
 mod form;
 pub(super) mod merged;
+mod onward;
 mod remote;
 mod status;
 
@@ -67,21 +68,22 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 None => ship::commit(p, text)?,
             }))
         }
-        ("push", [] | [_]) => {
+        ("push", [] | [_] | [_, "replace"]) => {
             let p = ship::push_preview(&folder)?;
             let seen = key(action, id, &p.fingerprint());
-            if let [given] = rest {
+            if let [given, how @ ..] = rest {
                 if *given != seen || super::saved_folder(&mut core, id)? != folder {
                     return Err(CHANGED.into());
                 }
-                return Ok(message(ship::push(p)?));
+                // A push takes another's place only when that is asked for.
+                return Ok(message(if how.is_empty() { ship::push(p)? } else { ship::replace(p)? }));
             }
             Ok(format!(
-                r#"{{"version":1,"key":"{seen}","branch":{},"head":"{}","remote":{},"target":{},"destination":{},"setUpstream":{},"hooks":{},"signed":{}}}"#,
+                r#"{{"version":1,"key":"{seen}","branch":{},"head":"{}","remote":{},"target":{},"destination":{},"setUpstream":{},"hooks":{},"signed":{},"replaces":{},"lease":"{}"}}"#,
                 quoted(&p.branch), p.head, quoted(&p.remote), quoted(&p.target), quoted(&p.destination),
-                p.set_upstream, p.hooks, p.signed,
+                p.set_upstream, p.hooks, p.signed, p.replaces, p.lease,
             ))
         }
-        _ => Err(super::UNKNOWN.into()),
+        (action, rest) => onward::run(&mut core, id, &folder, action, rest),
     }
 }

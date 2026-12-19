@@ -1,0 +1,120 @@
+//! The verbs of 0.29 that take a workspace's work the rest of the way: a
+//! look at its remote, pull, update from the base, go on with or abort a
+//! paused operation, discard and undo, amend, the words of a refused hook,
+//! and another branch in a project's own folder. Each one that changes
+//! something has its preview and key, as commit and push do.
+use super::{CHANGED, TEXT, key, message, quoted};
+use crate::review::ship;
+use std::os::unix::net::UnixStream;
+
+fn list(paths: &[String]) -> String {
+    paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",")
+}
+
+/// The key a preview gave, and whether the folder is still the one it was.
+fn confirmed(core: &mut UnixStream, id: &str, folder: &str, given: &str, seen: &str) -> Result<(), String> {
+    if given != seen || super::super::saved_folder(core, id)? != folder {
+        return Err(CHANGED.into());
+    }
+    Ok(())
+}
+
+fn way(action: &str) -> ship::Way {
+    if action == "pull" { ship::Way::Pull } else { ship::Way::Update }
+}
+
+pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, rest: &[&str]) -> Result<String, String> {
+    match (action, rest) {
+        ("fetch", []) => Ok(message(ship::fetch(folder)?)),
+        ("pull" | "update", []) => {
+            let p = ship::bring_preview(folder, way(action))?;
+            let how = if p.outgoing == 0 { "fast-forward" } else if p.rebases { "rebase" } else { "merge" };
+            Ok(format!(
+                r#"{{"version":1,"key":"{}","branch":{},"from":{},"base":{},"tip":"{}","incoming":{},"outgoing":{},"how":"{how}","published":{},"rebase":{},"touching":[{}]}}"#,
+                key(action, id, &p.fingerprint()), quoted(&p.branch), quoted(&p.from), quoted(&p.base), p.tip(), p.incoming, p.outgoing,
+                p.published, action == "update" && !p.published, list(&p.touching),
+            ))
+        }
+        ("pull", [given]) | ("update", [given] | [given, "merge" | "rebase"]) => {
+            let p = ship::bring_preview(folder, way(action))?;
+            confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
+            Ok(message(ship::bring(p, rest.get(1) == Some(&"rebase"))?))
+        }
+        ("continue" | "abort", []) => {
+            let p = ship::resume_preview(folder)?;
+            Ok(format!(
+                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"resolved":[{}],"unresolved":[{}]}}"#,
+                key(action, id, &p.fingerprint()), p.operation.word(), quoted(&p.onto), quoted(&p.branch), list(&p.resolved), list(&p.unresolved),
+            ))
+        }
+        ("continue" | "abort", [given]) => {
+            let p = ship::resume_preview(folder)?;
+            confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
+            Ok(message(if action == "continue" { ship::proceed(p)? } else { ship::abort(p)? }))
+        }
+        ("discard", []) => {
+            let p = ship::discard_preview(folder)?;
+            Ok(format!(
+                r#"{{"version":1,"key":"{}","branch":{},"paths":[{}]}}"#,
+                key(action, id, &p.fingerprint()), quoted(&p.branch), list(&p.paths),
+            ))
+        }
+        ("discard", [given] | [given, "--", _, ..]) => {
+            let p = ship::discard_preview(folder)?;
+            confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
+            let name = super::super::exchange(core, false, &["ship-name", id]).unwrap_or_default();
+            let (kept, count) = ship::discard(p, rest.get(2..), &name)?;
+            let files = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
+            let label = format!("Discarded from {}", name.trim());
+            Ok(format!(
+                r#"{{"version":1,"message":{},"kept":"{kept}","stash":{}}}"#,
+                quoted(&format!("Discarded {files}. They are in Git's stash as “{}”.", label.trim_end_matches(' '))), quoted(&label),
+            ))
+        }
+        ("restore", [stash]) => {
+            let count = ship::restore(folder, stash)?;
+            Ok(message(if count == 1 { "Brought back 1 file.".into() } else { format!("Brought back {count} files.") }))
+        }
+        ("amend", []) => {
+            let p = ship::amend_preview(folder)?;
+            let c = &p.staged;
+            Ok(format!(
+                r#"{{"version":1,"key":"{}","branch":{},"head":"{}","message":{},"on":{},"paths":[{}],"unstaged":[{}],"hooks":{},"signed":{}}}"#,
+                key(action, id, &c.fingerprint()), quoted(&c.branch), c.head, quoted(&p.message), quoted(&p.on), list(&c.paths),
+                list(&p.unstaged), c.hooks, c.signed,
+            ))
+        }
+        ("amend", [given, text] | [given, text, "--", ..]) => {
+            if text.len() > TEXT || text.trim().is_empty() || text.contains('\0') {
+                return Err("Write a commit message of up to 24 KB.".into());
+            }
+            let p = ship::staged(folder)?;
+            confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
+            Ok(message(ship::amend(p, text, rest.get(3..))?))
+        }
+        ("refused", []) => {
+            let said = ship::refused(folder);
+            Ok(format!(r#"{{"version":1,"output":{}}}"#, said.as_deref().map_or_else(|| "null".into(), quoted)))
+        }
+        ("branches", []) => {
+            let p = ship::branches(folder)?;
+            Ok(format!(
+                r#"{{"version":1,"key":"{}","current":{},"changed":{},"local":[{}],"remote":[{}]}}"#,
+                key("switch", id, &p.fingerprint()), quoted(&p.current), p.changed, list(&p.local), list(&p.remote),
+            ))
+        }
+        ("switch", [given, to, how @ ..]) => {
+            let (new, keep) = match how {
+                [] | ["carry"] => (false, false),
+                ["keep"] => (false, true),
+                ["new"] | ["new", "carry"] => (true, false),
+                ["new", "keep"] => (true, true),
+                _ => return Err(super::super::UNKNOWN.into()),
+            };
+            let p = ship::branches(folder)?;
+            confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
+            Ok(message(ship::switch(p, to, new, keep)?))
+        }
+        _ => Err(super::super::UNKNOWN.into()),
+    }
+}
