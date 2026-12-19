@@ -194,6 +194,13 @@ impl Viewer {
             self.talks.takeback_refused(&self.connection, terminal, "A side question cannot have a side question of its own.");
             return;
         }
+        // Antigravity forks nothing, nor an agent that never began this
+        // conversation: another agent can go on with it.
+        let needs = if way == Way::Side { "side" } else { "fork" };
+        if way != Way::Continue && !self.talks.can(&self.connection, terminal, needs) {
+            self.talks.takeback_refused(&self.connection, terminal, "This chat's agent cannot go on from a copy of it: Continue with Another Agent can.");
+            return;
+        }
         let Some(bar) = &self.bar else { return };
         let profile = bar.profile_of(terminal).cloned();
         let from = match self.talks.start_of(&self.connection, terminal, item) {
