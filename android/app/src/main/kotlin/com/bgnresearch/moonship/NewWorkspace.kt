@@ -379,6 +379,12 @@ internal fun StartSheet(fleet: Fleet, form: StartForm) {
         dragHandle = if (crowded) null else ({ BottomSheetDefaults.DragHandle() })) {
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()
             .then(if (crowded) Modifier.padding(top = 12.dp).verticalScroll(rememberScrollState()) else Modifier)) {
+            // 0.31: what the sheet is, in words, with Cancel.
+            if (!form.picking && !crowded) Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(t(R.string.new_workspace_title), Modifier.weight(1f).semantics { heading() }, color = ink.text, fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+                TextButton({ if (fleet.panel === form) fleet.back() }, Modifier.testTag("start-cancel")) { Text(t(R.string.cancel), color = ink.tint) }
+            }
             if (form.picking) BranchList(form) else Form(fleet, form)
         }
     }
@@ -449,6 +455,9 @@ private fun Form(fleet: Fleet, form: StartForm) {
     Spacer(Modifier.height(14.dp))
     val start = t(R.string.start)
     MainButton(start, "new-start", form.ready) { fleet.start(form) }
+    // Under it, the way to what was said before (0.31).
+    if (host.conversations.able) TextButton({ if (fleet.panel === form) fleet.back(); fleet.resume(host) }, Modifier.fillMaxWidth().padding(top = 4.dp)
+        .testTag("start-recent")) { Text(t(R.string.start_recent)) }
 }
 
 @Composable

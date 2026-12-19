@@ -141,4 +141,5 @@
     <string name="task_last_asks">Son: sizi bekliyor</string>
     <string name="new_workspace_title">Yeni Çalışma Alanı</string>
     <string name="pair_another_way">Başka Yolla Bağlan (SSH)…</string>
+    <string name="start_recent">Ya da yakın zamandaki bir konuşmayla sürdürün</string>
 </resources>

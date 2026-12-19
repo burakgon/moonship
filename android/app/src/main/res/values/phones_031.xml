@@ -141,4 +141,5 @@
     <string name="task_last_asks">Last: asks you</string>
     <string name="new_workspace_title">New Workspace</string>
     <string name="pair_another_way">Connect Another Way (SSH)…</string>
+    <string name="start_recent">Or go on with a recent conversation</string>
 </resources>
