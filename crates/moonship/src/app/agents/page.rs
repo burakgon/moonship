@@ -2465,11 +2465,7 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
 
 /// What dims the window under the Agents page: the mock-up's scrim.
 fn scrim(theme: &Theme) -> [u8; 4] {
-    match (theme.is_dark(), theme.background == [0, 0, 0]) {
-        (true, true) => [0, 0, 0, 0x9e],
-        (true, false) => [10, 11, 14, 0x8c],
-        (false, _) => [40, 46, 60, 0x47],
-    }
+    theme.scrim()
 }
 
 /// A tile, its colours halved where its agent is not installed.
@@ -2489,32 +2485,20 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, t
 
 /// A button: plain on the tile's ground, the accent's, quiet, or red.
 fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
-    let c = &theme.chrome;
-    if focused {
-        card::ring(p, r, 8., theme);
-    }
-    let white = [0xff, 0xff, 0xff];
-    let (ground, ink, style) = match look {
-        Look::Plain => (Some(if lit { c.tab } else { c.tile }), c.label, Style::Entry),
-        Look::Primary => (Some(tint(theme.accent(), if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-        Look::Danger => (Some(tint(c.status[4], if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-        Look::Quiet => (lit.then_some(c.hover), if lit { c.label } else { c.secondary }, Style::Entry),
+    use crate::app::look::{self as the, Kind, State};
+    let kind = match look {
+        Look::Plain => Kind::Plain,
+        Look::Primary => Kind::Primary,
+        Look::Danger => Kind::Danger,
+        Look::Quiet => Kind::Quiet,
     };
-    if let Some(ground) = ground {
-        p.fill(r, 8., ground);
-    }
-    p.text(r, words, style, Align::Center, ink);
+    the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
 }
 
-/// The sheet: its shadow, a hairline edge, and its face, `radius` round.
+/// The sheet: as anything that floats, `radius` round.
 pub(super) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let dark = theme.is_dark();
-    let far = if dark { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };
-    marks.push(Mark::Shadow { x: sheet.x, y: sheet.y + px(18.), width: sheet.width.max(0) as u16, height: sheet.height.max(0) as u16, radius: px(radius) as u16, soft: px(60.) as u16, color: far });
-    let ring = px(0.5).max(1);
-    marks.push(card::filled(Rect { x: sheet.x - ring, y: sheet.y - ring, width: sheet.width + 2 * ring, height: sheet.height + 2 * ring }, radius + 0.5, scale, theme.chrome.edge));
-    marks.push(card::filled(sheet, radius, scale, tint(theme.chrome.card, 0xff)));
+    let mut p = Paint { marks, scale };
+    crate::app::look::surface(&mut p, sheet, radius, theme.plane(2), true, theme);
 }
 
 #[cfg(test)]

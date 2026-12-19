@@ -49,7 +49,8 @@ pub fn place_under(size: (usize, usize), scale: f64, height: i32, under: Rect) -
 
 /// What lies behind a card: the window, a little out of reach.
 pub fn behind(size: (usize, usize), theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let color = if theme.is_dark() { [0, 0, 0, 0x4d] } else { [0x1a, 0x26, 0x40, 0x22] };
+    let [r, g, b, a] = theme.scrim();
+    let color = [r, g, b, a / 2];
     marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., color));
 }
 

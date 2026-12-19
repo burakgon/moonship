@@ -1066,6 +1066,9 @@ fn jump(frame: &Frame) -> Rect {
 pub fn composer_face(t: &Theme) -> [u8; 3] {
     match (t.is_dark(), t.background == [0, 0, 0]) {
         (true, true) => [0x16, 0x16, 0x18],
+        // Dark's planes are neutral since 0.29; Slate and themes made from
+        // a palette keep the blue-grey.
+        (true, false) if t.name == "dark" => [0x23, 0x23, 0x26],
         (true, false) => [0x2a, 0x2b, 0x31],
         (false, _) => [0xff, 0xff, 0xff],
     }

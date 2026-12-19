@@ -180,7 +180,8 @@ pub enum Kind {
 /// How wide a button is with `words` and an icon before them.
 pub fn button_wide(words: &str, icon: bool, scale_: f64) -> i32 {
     let px = |n: f64| (n * scale_).round() as i32;
-    (Style::Title.wide(words) * scale_).ceil() as i32 + px(22.) + if icon { px(21.) } else { 0 }
+    // Measured in the weight of the primary button's words, the widest.
+    (Style::Heading.wide(words) * scale_).ceil() as i32 + px(22.) + if icon { px(21.) } else { 0 }
 }
 
 /// A button: 28 points high, 13-point words.
@@ -307,7 +308,7 @@ pub fn switch(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &Th
         if state.hover && !state.off {
             p.fill(r, radius, theme.over());
         }
-        edge(p, r, radius, theme.edge());
+        edge(p, r, radius, theme.strong_edge());
     }
     let knob = p.px(scale::KNOB);
     let gap = (r.height - knob) / 2;
@@ -381,28 +382,64 @@ pub fn search(p: &mut Paint<'_, '_>, r: Rect, hint: &str, typed: bool, key: &str
     text
 }
 
+/// How large a key's cap is: in a row of a page, or inside a menu, a
+/// tooltip or a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cap {
+    Row,
+    Small,
+}
+
+impl Cap {
+    fn high(self) -> f64 {
+        match self {
+            Cap::Row => 20.,
+            Cap::Small => scale::CAP_HIGH,
+        }
+    }
+    fn style(self) -> Style {
+        match self {
+            Cap::Row => Style::Message,
+            Cap::Small => Style::Count,
+        }
+    }
+    fn radius(self) -> f64 {
+        match self {
+            Cap::Row => 5.,
+            Cap::Small => 4.,
+        }
+    }
+}
+
 /// How wide the caps of `keys` are, side by side.
-pub fn caps_wide(keys: &[&str], scale_: f64) -> i32 {
+pub fn caps_wide(keys: &[&str], cap: Cap, scale_: f64) -> i32 {
     let px = |n: f64| (n * scale_).round() as i32;
-    keys.iter().map(|key| cap_wide(key, scale_) + px(4.)).sum::<i32>() - if keys.is_empty() { 0 } else { px(4.) }
+    keys.iter().map(|key| cap_wide(key, cap, scale_) + px(4.)).sum::<i32>() - if keys.is_empty() { 0 } else { px(4.) }
 }
 
-fn cap_wide(key: &str, scale_: f64) -> i32 {
+fn cap_wide(key: &str, cap: Cap, scale_: f64) -> i32 {
     let px = |n: f64| (n * scale_).round() as i32;
-    ((Style::Count.wide(key) * scale_).ceil() as i32 + px(10.)).max(px(scale::CAP_HIGH))
+    ((cap.style().wide(key) * scale_).ceil() as i32 + px(10.)).max(px(cap.high()))
 }
 
-/// Keys in caps, the last ending at `end`, their middle at `mid`: where
-/// the first begins.
+/// Keys in small caps, the last ending at `end`, their middle at `mid`:
+/// where the first begins.
 pub fn caps(p: &mut Paint<'_, '_>, end: i32, mid: i32, keys: &[&str], theme: &Theme) -> i32 {
+    caps_in(p, end, mid, keys, Cap::Small, theme)
+}
+
+/// Keys in caps of a size: a faint face and an edge, the key in the
+/// second ink. The one cap every screen draws a key with.
+pub fn caps_in(p: &mut Paint<'_, '_>, end: i32, mid: i32, keys: &[&str], cap: Cap, theme: &Theme) -> i32 {
     let c = &theme.chrome;
-    let high = p.px(scale::CAP_HIGH);
+    let high = p.px(cap.high());
     let mut x = end;
     for key in keys.iter().rev() {
-        let w = cap_wide(key, p.scale);
+        let w = cap_wide(key, cap, p.scale);
         let r = Rect { x: x - w, y: mid - high / 2, width: w, height: high };
-        edge(p, r, 4., theme.edge());
-        p.text(r, key, Style::Count, Align::Center, c.secondary);
+        p.fill(r, cap.radius(), theme.over());
+        edge(p, r, cap.radius(), theme.edge());
+        p.text(r, key, cap.style(), Align::Center, c.secondary);
         x = r.x - p.px(4.);
     }
     x + p.px(4.)
@@ -418,6 +455,9 @@ pub fn check(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &The
         p.sized(r, Icon::Check, 11., [0xff, 0xff, 0xff]);
     } else {
         face(p, r, 4., theme.plane(2), state, theme);
+        if !state.focus {
+            edge(p, r, 4., theme.strong_edge());
+        }
     }
 }
 
@@ -426,7 +466,7 @@ pub fn check(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &The
 pub fn tooltip(p: &mut Paint<'_, '_>, size: (usize, usize), anchor: Rect, name: &str, key: &str, theme: &Theme) -> Rect {
     let c = &theme.chrome;
     let words = (Style::Message.wide(name) * p.scale).ceil() as i32;
-    let keys = if key.is_empty() { 0 } else { cap_wide(key, p.scale) + p.px(8.) };
+    let keys = if key.is_empty() { 0 } else { cap_wide(key, Cap::Small, p.scale) + p.px(8.) };
     let width = words + keys + p.px(16.);
     let high = p.px(26.);
     let (w, h) = (size.0 as i32, size.1 as i32);
@@ -486,8 +526,9 @@ pub fn dialog_at(size: (usize, usize), high: i32, scale_: f64) -> Rect {
     let px = |n: f64| (n * scale_).round() as i32;
     let (w, h) = (size.0 as i32, size.1 as i32);
     let width = px(420.).min(w - 2 * px(16.)).max(0);
-    let height = high.min(h - 2 * px(16.)).max(0);
-    Rect { x: (w - width) / 2, y: ((h - height) * 2 / 5).max(px(16.)), width, height }
+    // A low window keeps a little of itself round it, never the answers.
+    let height = high.min(h - 2 * px(8.)).max(0);
+    Rect { x: (w - width) / 2, y: ((h - height) * 2 / 5).max(px(8.)), width, height }
 }
 
 #[cfg(test)]

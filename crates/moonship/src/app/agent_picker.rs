@@ -2610,20 +2610,10 @@ fn draw_meters(p: &mut Paint<'_, '_>, theme: &Theme, room: Rect, told: Option<&T
     }
 }
 
-/// The card it is drawn on: a popover's, 13 points round, with the shadow
-/// and the hairline edge the other cards have.
+/// The card it is drawn on: a popover's, as anything that floats.
 fn frame(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let dark = theme.is_dark();
-    let far = if dark { [0, 0, 0, 0xa0] } else { [0x14, 0x1e, 0x3c, 0x30] };
-    let near = if dark { [0, 0, 0, 0x50] } else { [0x14, 0x1e, 0x3c, 0x14] };
-    for (down, soft, color) in [(18.0, 40.0, far), (2.0, 6.0, near)] {
-        marks.push(Mark::Shadow { x: card.x, y: card.y + px(down), width: card.width as u16, height: card.height as u16, radius: px(RADIUS) as u16, soft: px(soft) as u16, color });
-    }
-    let ring = px(0.5).max(1);
-    let edge = Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring };
-    marks.push(super::card::filled(edge, RADIUS + 0.5, scale, theme.chrome.edge));
-    marks.push(super::card::filled(card, RADIUS, scale, tint(theme.chrome.card, 0xff)));
+    let mut p = Paint { marks, scale };
+    super::look::surface(&mut p, card, RADIUS, theme.plane(2), true, theme);
 }
 
 #[cfg(test)]

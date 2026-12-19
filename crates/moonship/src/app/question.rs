@@ -2,10 +2,8 @@
 //! is, what goes with it, and two answers; or what was done, and one. Every
 //! question of the window looks and answers alike.
 use super::{
-    card::{self, Paint, tint},
+    card::{Paint, tint},
     glyphs::Style,
-    icons::Icon,
-    picker,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::Theme,
@@ -177,9 +175,9 @@ impl Question {
         let px = |n: f64| (n * scale).round() as i32;
         // Wider for a command that would not fit, as far as is readable.
         let code = self.block.iter().map(|line| Style::Code.wide(line)).fold(0., f64::max);
-        let width = px((code + 60.).clamp(400., 480.)).min(size.0 as i32 - 2 * px(12.)).max(0);
-        let wide = width - 2 * px(20.);
-        let mut high = px(20. + 24. + 8.);
+        let width = px((code + 60.).clamp(420., 480.)).min(size.0 as i32 - 2 * px(12.)).max(0);
+        let wide = width - 2 * px(18.);
+        let mut high = px(18. + 22. + 6.);
         let said = |lines: &[(Tone, String)], high: &mut i32| {
             let mut laid = Vec::new();
             for (tone, text) in lines {
@@ -202,22 +200,23 @@ impl Question {
         if check.is_some() {
             high += px(26.);
         }
-        high += px(14.);
+        high += px(11.);
         let buttons = high;
-        high += px(30. + 18.);
+        high += px(28. + 14.);
         let most = size.1 as i32 - 2 * px(8.);
         // A very low window gives up lines, never the answers.
         let cut = (high - most).max(0);
-        let place = picker::place(size, scale, high.min(most));
-        let card = Rect { x: (size.0 as i32 - width) / 2, width, ..place };
-        let (x, y) = (card.x + px(20.), card.y);
+        // In the middle of the window, a little over it, as dialogs stand.
+        let card = super::look::dialog_at(size, high.min(most), scale);
+        let card = Rect { x: (size.0 as i32 - width) / 2, width, ..card };
+        let (x, y) = (card.x + px(18.), card.y);
         let buttons = y + buttons - cut;
-        let label = |text: &str| ((Style::Heading.wide(text) * scale).ceil() as i32 + px(28.)).max(px(76.));
+        let label = |text: &str| super::look::button_wide(text, false, scale).max(px(72.));
         let half = if self.other.is_some() { (wide - 2 * px(8.)) / 3 } else { (wide - px(8.)) / 2 };
         // Of two, a long answer may take what a short one leaves.
         let beside = |text: &str| if self.other.is_some() { half } else { half.max(wide - px(8.) - label(text)) };
         let accept = label(&self.accept).min(self.cancel.as_deref().map_or(wide, beside));
-        let accept = Rect { x: card.x + width - px(20.) - accept, y: buttons, width: accept, height: px(30.) };
+        let accept = Rect { x: card.x + width - px(18.) - accept, y: buttons, width: accept, height: px(28.) };
         let cancel = self.cancel.as_deref().map(|text| {
             let width = label(text).min(beside(&self.accept));
             Rect { x: accept.x - px(8.) - width, width, ..accept }
@@ -331,13 +330,14 @@ impl Question {
     }
 
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        use super::look::{self, Float, Kind, State};
         let c = &theme.chrome;
         let layout = self.lay_out(size, scale);
-        picker::behind(size, theme, marks);
-        card::frame(layout.card, scale, theme, marks);
         let mut p = Paint { marks, scale };
-        let title = Rect { x: layout.card.x + p.px(20.), y: layout.card.y + p.px(18.), width: layout.card.width - p.px(40.), height: p.px(24.) };
-        p.text(title, &self.title, Style::Dialog, Align::Start, c.label);
+        look::scrim(&mut p, size, theme);
+        look::float(&mut p, layout.card, Float::Dialog, theme);
+        let title = Rect { x: layout.card.x + p.px(18.), y: layout.card.y + p.px(18.), width: layout.card.width - p.px(36.), height: p.px(22.) };
+        p.text(title, &self.title, Style::Headline, Align::Start, c.label);
         if let Some(block) = layout.block {
             p.fill(block, 8., tint(c.label, 0x0c));
         }
@@ -350,39 +350,28 @@ impl Question {
                 Tone::Busy => theme.status_label("blocked"),
                 Tone::Lost | Tone::Failed => theme.status_label("error"),
             };
-            p.text(*r, text, Style::Entry, Align::Start, ink);
+            p.text(*r, text, Style::Quiet, Align::Start, ink);
         }
         if let (Some(r), Some((label, ticked))) = (layout.check, &self.check) {
             let side = p.px(16.);
             let square = Rect { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
-            if self.focus == Some(Part::Check) {
-                let edge = p.px(2.);
-                p.fill(Rect { x: square.x - edge, y: square.y - edge, width: side + 2 * edge, height: side + 2 * edge }, 6.5, tint(theme.accent(), 0x70));
-            }
-            p.fill(square, 4.5, if *ticked { tint(theme.accent(), 255) } else { tint(c.label, 0x30) });
-            if *ticked {
-                p.sized(square, Icon::Check, 14., [0xff; 3]);
-            }
-            p.text(Rect { x: r.x + p.px(24.), width: r.width - p.px(24.), ..r }, label, Style::Entry, Align::Start, c.label);
+            let state = State::hover(self.hover == Some(Part::Check)).focused(self.focus == Some(Part::Check));
+            look::check(&mut p, square, *ticked, state, theme);
+            p.text(Rect { x: r.x + p.px(24.), width: r.width - p.px(24.), ..r }, label, Style::Quiet, Align::Start, c.label);
         }
         let answers = layout.cancel.zip(self.cancel.as_deref()).map(|(r, label)| (Part::Cancel, r, label));
         let other = layout.other.zip(self.other.as_ref()).map(|(r, (label, _))| (Part::Other, r, label.as_str()));
         for (part, r, label) in answers.into_iter().chain(other).chain([(Part::Accept, layout.accept, self.accept.as_str())]) {
-            let over = self.hover == Some(part);
-            if self.focus == Some(part) {
-                let edge = p.px(2.);
-                p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 11., tint(theme.accent(), 0xa0));
-                p.fill(r, 9., tint(c.card, 255));
-            }
-            let (under, ink) = match part {
-                Part::Accept if self.waits => (tint(c.label, 0x30), c.card),
-                // White on the red of every theme.
-                Part::Accept if self.danger() => (tint([0xd7, 0x2f, 0x27], if over { 0xdd } else { 0xff }), [0xff; 3]),
-                Part::Accept => (tint(c.label, if over { 0xdd } else { 0xff }), c.card),
-                _ => (tint(c.label, if over { 0x20 } else { 0x12 }), c.label),
+            let state = State { hover: self.hover == Some(part), pressed: self.held == Some(part), off: part == Part::Accept && self.waits, focus: self.focus == Some(part) };
+            // What destroys is said in red; the one answer the dialog is
+            // for stands in the label's ink.
+            let kind = match part {
+                Part::Accept if self.danger() => Kind::Danger,
+                Part::Accept if self.waits => Kind::Plain,
+                Part::Accept => Kind::Primary,
+                _ => Kind::Plain,
             };
-            p.fill(r, 9., under);
-            p.text(r, label, Style::Heading, Align::Center, ink);
+            look::button(&mut p, r, label, None, kind, state, theme);
         }
     }
 
@@ -512,7 +501,8 @@ mod tests {
                 let between = long.cancel.unwrap();
                 assert!(between.x >= long.card.x && between.x + between.width <= long.accept.x, "{w}x{h}");
                 if w > 400. {
-                    assert!(long.accept.width >= ((Style::Heading.wide("Stop and Show Terminal") + 28.) * scale) as i32, "{w}x{h}");
+                    // Its words and 11 points either side, as the drawing's buttons have.
+                    assert!(long.accept.width >= ((Style::Heading.wide("Stop and Show Terminal") + 22.) * scale) as i32, "{w}x{h}");
                 }
                 // A third answer keeps its distance too.
                 let three = asked(&[(Tone::Plain, "In Orbit.")]).with_other("Don't Save", "discard").lay_out(size, scale);

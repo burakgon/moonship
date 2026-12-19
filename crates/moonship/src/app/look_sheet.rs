@@ -11,7 +11,7 @@ use super::{
     popup::{Anchor, Layout, Line, Popup, Row, What, draw_lines},
     renderer::{Align, Mark},
     sidebar::Rect,
-    theme::{DARK, LIGHT, NEUTRAL, OLED, Theme, scale},
+    theme::{DARK, LIGHT, OLED, SLATE, Theme, scale},
 };
 
 /// The look a sheet is drawn in, by the word that names it.
@@ -20,7 +20,7 @@ pub fn theme(word: &str) -> Option<Theme> {
         "dark" => DARK,
         "light" => LIGHT,
         "oled" => OLED,
-        "neutral" => NEUTRAL,
+        "slate" => SLATE,
         _ => return None,
     })
 }
@@ -82,8 +82,8 @@ pub fn draw(size: (usize, usize), scale_: f64, theme: &Theme, marks: &mut Vec<Ma
     let px = |n: f64| (n * scale_).round() as i32;
     p.fill(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., tint(theme.plane(0), 0xff));
     let name = match theme.name {
-        "dark" if theme.chrome.window == NEUTRAL.chrome.window => "Dark, its greys neutral",
         "dark" => "Dark",
+        "slate" => "Slate",
         "light" => "Light",
         _ => "OLED",
     };
@@ -350,7 +350,10 @@ fn controls(p: &mut Paint<'_, '_>, area: Rect, size: (usize, usize), theme: &The
     let x = area.x + label_w;
     let at = look::stepper_at(x + px(90.), y + high / 2, p.scale);
     look::stepper(p, at, "13", Some(true), State::REST, theme);
-    look::caps(p, x + px(90. + 16.) + look::caps_wide(&["⌘", "⇧", "K"], p.scale), y + high / 2, &["⌘", "⇧", "K"], theme);
+    let keys = ["⌘", "⇧", "K"];
+    let end = x + px(90. + 16.) + look::caps_wide(&keys, look::Cap::Row, p.scale);
+    look::caps_in(p, end, y + high / 2, &keys, look::Cap::Row, theme);
+    look::caps(p, end + px(16.) + look::caps_wide(&keys, look::Cap::Small, p.scale), y + high / 2, &keys, theme);
     // A tooltip under a button with an icon only, and a toast.
     let x = x + px(260.);
     let button = Rect { x, y, width: high, height: high };

@@ -4,8 +4,8 @@ use super::renderer::Mark;
 use super::sidebar::Rect;
 use super::theme::{Rgba, Theme};
 
-/// Its corners, in points.
-pub const RADIUS: f64 = 16.0;
+/// Its corners, in points: a card's and a group's of the one scale.
+pub const RADIUS: f64 = super::theme::scale::GROUP;
 
 /// A rectangle filled with `color`, its corners `radius` points round.
 pub fn filled<'a>(rect: Rect, radius: f64, scale: f64, color: Rgba) -> Mark<'a> {
@@ -13,64 +13,25 @@ pub fn filled<'a>(rect: Rect, radius: f64, scale: f64, color: Rgba) -> Mark<'a> 
     Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius, color }
 }
 
-/// The card: its shadow, a hairline ring, and its face.
+/// The card: as anything that floats, its shadow, its face and a
+/// one-pixel edge.
 pub fn frame(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    // Far and soft, as of something held well above the window, and a close
-    // one that parts its edge from what is right behind it.
-    let dark = theme.is_dark();
-    let far = if dark { [0, 0, 0, 0x90] } else { [0x1a, 0x26, 0x40, 0x2c] };
-    let near = if dark { [0, 0, 0, 0x50] } else { [0x1a, 0x26, 0x40, 0x14] };
-    for (down, soft, color) in [(16.0, 44.0, far), (2.0, 8.0, near)] {
-        marks.push(Mark::Shadow {
-            x: card.x,
-            y: card.y + px(down),
-            width: card.width as u16,
-            height: card.height as u16,
-            radius: px(RADIUS) as u16,
-            soft: px(soft) as u16,
-            color,
-        });
-    }
-    let ring = px(0.5).max(1);
-    marks.push(filled(
-        Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring },
-        RADIUS + 0.5,
-        scale,
-        theme.chrome.edge,
-    ));
-    let [r, g, b] = theme.chrome.card;
-    marks.push(filled(card, RADIUS, scale, [r, g, b, 255]));
+    let mut p = Paint { marks, scale };
+    super::look::float(&mut p, card, super::look::Float::Card, theme);
 }
 
-/// A smaller one, as for a word about what goes on: an edge and a close
-/// shadow.
+/// A smaller one, as for a word about what goes on, `radius` round.
 pub fn small(card: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let alpha = if theme.is_dark() { 0x80 } else { 0x20 };
-    marks.push(Mark::Shadow {
-        x: card.x,
-        y: card.y + px(4.0),
-        width: card.width as u16,
-        height: card.height as u16,
-        radius: px(radius) as u16,
-        soft: px(16.0) as u16,
-        color: [0, 0, 0, alpha],
-    });
-    let ring = px(0.5).max(1);
-    let edge = Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring };
-    marks.push(filled(edge, radius + 0.5, scale, theme.chrome.edge));
-    marks.push(filled(card, radius, scale, tint(theme.chrome.card, 255)));
+    let mut p = Paint { marks, scale };
+    super::look::surface(&mut p, card, radius, theme.plane(2), true, theme);
 }
 
-/// Round the control that keys go to.
+/// Round the control that keys go to: the ring, the control's face and
+/// the ink's edge, what it says drawn over them.
 pub fn ring(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
-    // Four thin edges would leave the corners open: a larger shape behind
-    // does not, and the control is drawn over it.
-    let edge = p.px(2.);
-    let around = Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge };
-    p.fill(around, radius + 2., tint(theme.accent(), 0xc0));
+    super::look::ring(p, r, radius, theme);
     p.fill(r, radius, tint(theme.chrome.card, 0xff));
+    super::look::edge(p, r, radius, tint(theme.accent(), 0xff));
 }
 
 /// What a field says a moment once what was typed in it is kept, and how

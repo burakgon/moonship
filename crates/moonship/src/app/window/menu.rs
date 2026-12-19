@@ -110,11 +110,80 @@ pub(super) struct Offers {
 pub(super) struct Menu {
     items: Vec<MenuItem>,
     offers: Vec<Offer>,
+    /// How items look beyond their words, by their place among the items.
+    looks: Vec<(usize, floating::Look)>,
 }
 
 impl Menu {
     pub(super) fn new() -> Self {
-        Self { items: Vec::new(), offers: Vec::new() }
+        Self { items: Vec::new(), offers: Vec::new(), looks: Vec::new() }
+    }
+
+    /// How the last item looks, to be told more.
+    fn last_look(&mut self) -> Option<&mut floating::Look> {
+        let at = self.items.len().checked_sub(1)?;
+        if self.looks.last().is_none_or(|(of, _)| *of != at) {
+            self.looks.push((at, floating::Look::default()));
+        }
+        self.looks.last_mut().map(|(_, look)| look)
+    }
+
+    /// The last item's icon, in the column before the words.
+    pub(super) fn icon(&mut self, icon: crate::app::icons::Icon) {
+        if let Some(look) = self.last_look() {
+            look.icon = Some(icon);
+        }
+    }
+
+    /// The last item's key or value, dim at its right, as "⌘D" or "19:00".
+    pub(super) fn key(&mut self, key: &str) {
+        if let Some(look) = self.last_look() {
+            look.key = Some(key.to_owned());
+        }
+    }
+
+    /// The last item destroys something: in red.
+    pub(super) fn danger(&mut self) {
+        if let Some(look) = self.last_look() {
+            look.danger = true;
+        }
+    }
+
+    /// The last item, a choice that needs saying, says what it does under
+    /// its name.
+    pub(super) fn line(&mut self, line: &str) {
+        if let Some(look) = self.last_look() {
+            look.line = line.to_owned();
+        }
+    }
+
+    /// The last item is shown, not to be chosen now.
+    pub(super) fn off(&mut self) {
+        if let Some(look) = self.last_look() {
+            look.off = true;
+        }
+    }
+
+    /// What the items under it have in common, in small dim type.
+    pub(super) fn heading(&mut self, title: impl Into<String>) {
+        self.items.push(MenuItem::Heading(title.into()));
+    }
+
+    /// An item that opens `sub` beside it.
+    pub(super) fn sub(&mut self, title: impl Into<String>, sub: Menu) {
+        let offset = self.offers.len() as isize;
+        let mut items = sub.items;
+        for item in &mut items {
+            if let MenuItem::Choice(_, number) | MenuItem::Chosen(_, number) | MenuItem::Command(_, number, ..) = item {
+                *number += offset;
+            }
+        }
+        let lines = floating::lines(&items, &sub.looks);
+        self.offers.extend(sub.offers);
+        self.items.push(MenuItem::Heading(title.into()));
+        if let Some(look) = self.last_look() {
+            look.sub = Some((lines, items));
+        }
     }
 
     pub(super) fn add(&mut self, title: impl Into<String>, offer: Offer) {
@@ -160,10 +229,18 @@ impl Viewer {
             return;
         }
         self.offers = Offers { computer: Some(self.connection.clone()), offers: menu.offers };
-        match under {
-            _ if self.control => self.context = Some(menu.items),
-            Some(r) => view.pop_up_menu_at(menu.items, f64::from(r.x), f64::from(r.y + r.height) + 5. * self.glyphs.scale),
-            None => view.pop_up_menu(menu.items),
+        // Every menu is the one menu, drawn: under its button, or where the
+        // pointer is.
+        let lines = floating::lines(&menu.items, &menu.looks);
+        self.show_menu(view, lines, under);
+        if self.control {
+            let mut items = menu.items;
+            for (_, look) in menu.looks {
+                if let Some((_, sub)) = look.sub {
+                    items.extend(sub);
+                }
+            }
+            self.context = Some(items);
         }
     }
 
@@ -613,6 +690,7 @@ impl Viewer {
         }
         let chosen = std::mem::take(&mut self.offers);
         self.context = None;
+        self.close_menu(view);
         let current = chosen.computer.is_some_and(|computer| computer.same(&self.connection));
         if let Some(offer) = chosen.offers.into_iter().nth((number - FIRST) as usize).filter(|_| current) {
             self.take_offer(view, offer);

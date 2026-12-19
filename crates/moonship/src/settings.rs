@@ -903,7 +903,7 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(
             problems[0].1,
-            "theme is light, dark, oled, Alpha Light, Zeta, or two for the system's light and dark appearances, such as light/oled; not \"Missing\""
+            "theme is light, dark, slate, oled, Alpha Light, Zeta, or two for the system's light and dark appearances, such as light/oled; not \"Missing\""
         );
 
         let (_, problems) = Settings::parse_in("theme = Broken\n", &Settings::default(), Some(&dir));
