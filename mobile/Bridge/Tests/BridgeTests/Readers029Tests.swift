@@ -556,4 +556,62 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(ScheduledTask.maker("Terminal 3") == "A program in Terminal 3")
         #expect(ScheduledTask.maker("") == "A program")
     }
+
+    /// Why a message was not sent, as the window shows it over "Not sent.",
+    /// and said in Turkish by the table's rows of the engine's reasons.
+    @Test func aMessageNotSentSaysWhyAsTheWindowDoes() throws {
+        let pi =
+            "In its Terminal, Pi runs a message that begins with ! as a command. Type ! first in the empty field to run one, or begin the message with a word."
+        #expect(ChatRefusal.why(pi) == pi)
+        #expect(
+            ChatRefusal.why("It was not sent: nobody had this chat open for a minute while it waited.")
+                == "Nobody had this chat open for a minute while it waited.")
+        for nothing in ["It was not sent.", "It was not sent", "  ", "", nil] as [String?] {
+            #expect(ChatRefusal.why(nothing) == nil, "\(nothing ?? "nil")")
+        }
+        let words = try turkish
+        let away = try #require(
+            ChatRefusal.why(
+                "It was not sent: Claude Code was not in front again within ten minutes. Its words stand unsent in Claude Code's prompt."
+            ))
+        #expect(
+            words.sentences(away)
+                == "Claude Code on dakika içinde yeniden öne gelmedi. Sözleri Claude Code istem satırında gönderilmeden duruyor.")
+        let nobody = try #require(
+            ChatRefusal.why("It was not sent: nobody had this chat open for a minute while it waited."))
+        #expect(words.sentences(nobody) == "Beklerken bir dakika boyunca bu sohbeti kimse açık tutmadı.")
+        // A provider's refusal is its own, and stays as it came.
+        let quota = "OpenAI: You exceeded your current quota, please check your plan and billing details."
+        #expect(words.sentences(quota) == quota)
+    }
+
+    /// An agent its shell holds stopped with Ctrl-Z: there, at rest, and
+    /// nothing rings; its line in the phone's language.
+    @Test func anAgentStoppedWithCtrlZIsThereAndAsksNothing() throws {
+        var facts = Facts(id: 3)
+        facts.status = "idle"
+        facts.message = "Stopped with Ctrl-Z · type fg"
+        #expect(facts.stopped && !facts.needsAttention)
+        #expect(try turkish.local(Facts.stoppedJob) == "Ctrl-Z ile durduruldu · fg yazın")
+        facts.exitStatus = 0
+        #expect(!facts.stopped)
+        facts.exitStatus = nil
+        facts.message = "Waiting for input"
+        #expect(!facts.stopped)
+    }
+
+    /// The titles of a step Codex or its reviewer did not let go, and the
+    /// lines of Codex's access as reworded, in Turkish.
+    @Test func whatCodexDidNotRunIsSaidAsTold() throws {
+        let words = try turkish
+        #expect(words.local("Not run") == "Çalıştırılmadı")
+        #expect(words.local("Refused by Codex’s reviewer") == "Codex’in denetçisi reddetti")
+        #expect(words.local("Not made, its review was stopped") == "Yapılmadı, denetimi durduruldu")
+        #expect(words.local("Running, kept from Pi") == "Çalıştırıyor, Pi’den gizli")
+        #expect(
+            words.local(
+                "Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network"
+            ).hasPrefix("Çalışma alanında"))
+        #expect(words.local("Reads and runs what changes nothing; asks before anything else") == "Reads and runs what changes nothing; asks before anything else")
+    }
 }
