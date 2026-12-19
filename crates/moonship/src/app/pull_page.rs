@@ -52,6 +52,10 @@ const MERGED: Rgb = [0xa3, 0x71, 0xf7];
 pub enum Tab {
     Checks,
     Conversation,
+    /// Its files, with the reader's Viewed ticks (0.31).
+    Files,
+    /// Its commits, each with its checks (0.31).
+    Commits,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,9 +63,7 @@ enum Spot {
     Close,
     Refresh,
     Site,
-    Watch,
     Tab(Tab),
-    Files,
     Merge,
     Methods,
     Auto,
@@ -106,11 +108,38 @@ enum Spot {
     Untold,
     /// The comments from outside the repository, on the Conversation tab.
     Outside,
+    // 0.31, the tab of a pull request:
+    /// "+ Label", and a label's × in the head.
+    AddLabel,
+    Unlabel(usize),
+    /// "Tell Claude Code: Failures ▾".
+    Tell,
+    /// Review ▾, its words, its three verdicts, Submit review, and away.
+    Review,
+    ReviewField,
+    Verdict(u8),
+    Submit,
+    ReviewAway,
+    /// A reaction's chip on the description (0) or a comment (1 + its
+    /// place among the conversation's), and the "+" that adds one.
+    Reaction(usize, usize),
+    AddReaction(usize),
+    /// The "…" of one's own comment, its field while it is changed, and
+    /// its second press on Delete.
+    CommentMenu(usize),
+    EditField,
+    EditSave,
+    EditCancel,
+    DeleteYes,
+    DeleteNo,
+    /// A file's Viewed tick, and a commit's row.
+    Viewed(usize),
+    CommitRow(usize),
 }
 
 impl Spot {
     fn field(self) -> bool {
-        matches!(self, Spot::Field(_) | Spot::CommentField | Spot::TitleField | Spot::BodyField)
+        matches!(self, Spot::Field(_) | Spot::CommentField | Spot::TitleField | Spot::BodyField | Spot::ReviewField | Spot::EditField)
     }
 }
 
@@ -120,8 +149,6 @@ pub enum Outcome {
     Stay,
     Close,
     Url(String),
-    /// The diff of the branch, as the panel shows it.
-    Files,
     /// The menu of merge methods, under the button.
     Methods(Rect),
     /// Words for the workspace's agent.
@@ -132,6 +159,9 @@ pub enum Outcome {
     People(Rect),
     /// The Issues page on the issue its workspace works on.
     Issue(u64),
+    /// A menu under a button (0.31): each item its title, whether it is
+    /// ticked, and the word `pick` takes; None is a rule.
+    Menu(Rect, Vec<Option<(String, bool, String)>>),
 }
 
 enum Log {
@@ -176,7 +206,10 @@ enum Done {
     Log(String, Result<Read, String>),
     Acted(Spot, u64, Sent, Result<Page, String>),
     Asked(Result<String, String>),
-    Watch(Result<bool, String>),
+    /// Whether it is watched, what it tells, and whether it says so itself.
+    Watch(Result<(bool, String, bool), String>),
+    /// What the tab shows beyond the page (0.31).
+    More(Result<tab::More, String>),
     /// What the computer said of the comments shown: nothing to show.
     Shown,
 }
@@ -239,7 +272,21 @@ pub struct PullPage {
     editing: Option<(Editor, Editor)>,
     /// Where its menu opened, for the menu of people that follows.
     menu_at: Option<Rect>,
+    /// What the tab shows beyond the page (0.31, `pull-more`), and whether
+    /// it is being read.
+    more: Option<tab::More>,
+    reading_more: bool,
+    /// What its agent is told, and whether this one says so itself.
+    tell: String,
+    tell_own: bool,
+    /// The review being written, while its card is open.
+    review: Option<tab::Review>,
+    /// One's own comment being changed, by id; one about to be deleted.
+    changing: Option<(String, Editor)>,
+    deleting: Option<String>,
 }
+
+mod tab;
 
 /// Where a pull request stands: its icon and ink, a sentence and a second,
 /// and the buttons for what can be done.
@@ -292,6 +339,16 @@ fn in_body(spot: Spot) -> bool {
             | Spot::Unrequest(_)
             | Spot::CopyLog(_)
             | Spot::LogSite(_)
+            | Spot::Reaction(..)
+            | Spot::AddReaction(_)
+            | Spot::CommentMenu(_)
+            | Spot::EditField
+            | Spot::EditSave
+            | Spot::EditCancel
+            | Spot::DeleteYes
+            | Spot::DeleteNo
+            | Spot::Viewed(_)
+            | Spot::CommitRow(_)
     )
 }
 
@@ -318,6 +375,10 @@ struct Seen {
     /// How many comments of people outside the repository it is not told
     /// of by itself.
     outside: u64,
+    /// What it tells, and whether this one says so itself (0.31; empty from
+    /// a computer of before).
+    tell: String,
+    own: bool,
 }
 
 fn parse_read(body: &str) -> Option<Seen> {
@@ -330,7 +391,8 @@ fn parse_read(body: &str) -> Option<Seen> {
         pull => Some(Page::read(pull)?),
     };
     let outside = root.num("outside").filter(|n| *n >= 0. && *n < 1e6).unwrap_or(0.) as u64;
-    Some(Seen { page, watch: root.flag("watch"), untold: visible(root.str("untold").unwrap_or_default()), outside })
+    let tell = root.str("tell").filter(|t| matches!(*t, "off" | "failures" | "everything")).unwrap_or_default().to_owned();
+    Some(Seen { page, watch: root.flag("watch"), untold: visible(root.str("untold").unwrap_or_default()), outside, tell, own: root.flag("own") })
 }
 
 fn failed(reason: String) -> String {
@@ -423,6 +485,13 @@ impl PullPage {
             wraps: RefCell::default(),
             editing: None,
             menu_at: None,
+            more: None,
+            reading_more: false,
+            tell: String::new(),
+            tell_own: false,
+            review: None,
+            changing: None,
+            deleting: None,
         };
         page.refresh(view);
         page
@@ -565,15 +634,16 @@ impl PullPage {
         });
     }
 
-    fn turn_watch(&mut self, view: View) {
+    /// What this pull request's agent is told: off, failures, everything,
+    /// or `default` for what Settings say (0.31).
+    fn set_tell(&mut self, view: View, level: &'static str) {
         if self.watching {
             return;
         }
-        let on = if self.watch { "off" } else { "on" };
         if self.work(view, move |connection, id| {
-            Done::Watch(request(connection, &["pull-watch", id, on]).map_err(failed).and_then(|body| {
+            Done::Watch(request(connection, &["pull-watch", id, level]).map_err(failed).and_then(|body| {
                 let root = J::parse(&body).ok_or(UPDATE)?;
-                Ok(root.flag("watch"))
+                Ok((root.flag("watch"), root.str("tell").unwrap_or_default().to_owned(), root.flag("own")))
             }))
         }) {
             self.watching = true;
@@ -593,8 +663,9 @@ impl PullPage {
                         // A read asked before the act whose page shows is
                         // older than it.
                         Ok(_) if asked < self.shown => {}
-                        Ok(Seen { page, watch, untold, outside }) => {
-                            (self.watch, self.untold, self.outside) = (watch, untold, outside);
+                        Ok(Seen { page, watch, untold, outside, tell, own }) => {
+                            (self.watch, self.untold, self.outside, self.tell, self.tell_own) = (watch, untold, outside, tell, own);
+                            self.read_more(view);
                             // What a press did is said until the page is read anew.
                             if self.says.as_ref().is_some_and(|(_, wrong)| !wrong) {
                                 self.says = None;
@@ -615,6 +686,7 @@ impl PullPage {
                     self.acting.retain(|acting| *acting != spot);
                     match answer {
                         Ok(page) => {
+                            self.read_more(view);
                             // What was sent goes from its field; words typed
                             // since, and a field the person went on to, stay.
                             match sent {
@@ -680,10 +752,24 @@ impl PullPage {
                     }
                 }
                 Done::Shown => {}
+                Done::More(answer) => {
+                    self.reading_more = false;
+                    match answer {
+                        Ok(more) => self.more = Some(more),
+                        // Its extras wait; the page shows without them, and
+                        // the Files and Commits tabs say why.
+                        Err(reason) => self.more = Some(tab::More::failed(reason)),
+                    }
+                }
                 Done::Watch(answer) => {
                     self.watching = false;
                     match answer {
-                        Ok(watch) => self.watch = watch,
+                        Ok((watch, tell, own)) => {
+                            self.watch = watch;
+                            if !tell.is_empty() {
+                                (self.tell, self.tell_own) = (tell, own);
+                            }
+                        }
                         Err(reason) => self.says = Some((reason, true)),
                     }
                 }
@@ -765,6 +851,8 @@ impl PullPage {
             Spot::CommentField => Some(&mut self.comment),
             Spot::TitleField => self.editing.as_mut().map(|(title, _)| title),
             Spot::BodyField => self.editing.as_mut().map(|(_, body)| body),
+            Spot::ReviewField => self.review.as_mut().map(|review| &mut review.editor),
+            Spot::EditField => self.changing.as_mut().map(|(_, editor)| editor),
             Spot::Field(at) => {
                 let id = self.page.as_ref()?.threads.get(at)?.id.clone();
                 Some(self.replies.entry(id).or_insert_with(|| Editor::commit(String::new())))
@@ -806,6 +894,10 @@ impl PullPage {
                 if !key.composing {
                     match key.code {
                         0x35 if self.armed.take().is_some() => return Outcome::Stay,
+                        0x35 if self.review.take().is_some() => {
+                            self.focus = None;
+                            return Outcome::Stay;
+                        }
                         0x35 if self.typing() => {
                             self.focus = None;
                             return Outcome::Stay;
@@ -816,6 +908,8 @@ impl PullPage {
                                 Some(Spot::Field(at)) => return self.press(view, Spot::Reply(at), &scene),
                                 Some(Spot::CommentField) => return self.press(view, Spot::Comment, &scene),
                                 Some(Spot::TitleField | Spot::BodyField) => return self.press(view, Spot::Save, &scene),
+                                Some(Spot::ReviewField) => return self.press(view, Spot::Submit, &scene),
+                                Some(Spot::EditField) => return self.press(view, Spot::EditSave, &scene),
                                 _ => {}
                             }
                             return Outcome::Stay;
@@ -990,7 +1084,9 @@ impl PullPage {
         let page = self.page.as_ref()?;
         let agent = self.agent.as_deref().unwrap_or("the agent");
         Some(match spot {
-            Spot::Watch => format!("When a check fails or a comment comes, {agent} hears of it without a press: once for each change, and never while it works or asks you something."),
+            Spot::Tell => format!("What {agent} hears of this pull request without a press: once for each change, and never while it works or asks you something. Settings › Git and Pull Requests sets it for all."),
+            Spot::Review => "Comment, approve or ask for changes, with your line comments".into(),
+            Spot::AddLabel => "Add or remove a label".into(),
             Spot::Fix => format!("Puts the failed checks, their failed steps and the end of their logs before {agent}, with a request to fix what this branch caused. You read it and send it."),
             Spot::Answer => format!("Puts the open comments with their files and lines before {agent}, with a request to answer them. You read it and send it."),
             Spot::Conflicts => format!("Puts a request to bring {} in and resolve the conflicts before {agent}. You read it and send it.", page.base),
@@ -1008,7 +1104,6 @@ impl PullPage {
             Spot::Site => format!("Open #{} on {}", page.number, page.host),
             Spot::Issue => "The issue this workspace works on, on the Issues page".into(),
             Spot::Refresh => "Read it again (R)".into(),
-            Spot::Files => "The diff of this branch, in the window".into(),
             Spot::Auto => "The host merges it once every required check passed.".into(),
             Spot::Methods => "How it is merged".into(),
             _ => return None,
@@ -1031,20 +1126,27 @@ impl PullPage {
         if !matches!(spot, Spot::Merge | Spot::Shut | Spot::Refresh) {
             self.armed = None;
         }
+        // A press away from the review's card puts it away, its words kept
+        // for the next open.
+        if self.review.is_some() && !matches!(spot, Spot::Review | Spot::ReviewField | Spot::Verdict(_) | Spot::Submit | Spot::ReviewAway) {
+            self.review = None;
+        }
+        if let Some(outcome) = self.press_tab(view, spot, scene) {
+            view.request_frame();
+            return outcome;
+        }
         let method = self.method.unwrap_or(Method::Merge).word().to_owned();
         match spot {
             Spot::Close => return Outcome::Close,
             Spot::Refresh => self.refresh(view),
             Spot::Site => return Outcome::Url(page.url.clone()),
             Spot::Issue => return self.issue.map_or(Outcome::Stay, Outcome::Issue),
-            Spot::Watch => self.turn_watch(view),
             Spot::Tab(tab) => {
                 (self.tab, self.chosen, self.scroll) = (tab, true, 0.);
                 if tab == Tab::Conversation {
                     self.show_outside(view);
                 }
             }
-            Spot::Files => return Outcome::Files,
             Spot::Methods => return scene.place(Spot::Merge).or_else(|| scene.place(Spot::Methods)).map_or(Outcome::Stay, Outcome::Methods),
             // A merge, and a close, ask for a second press, which does what
             // the first one saw: a merge goes with the head and the method
@@ -1165,6 +1267,8 @@ impl PullPage {
                 }
             }
             Spot::Field(_) | Spot::CommentField | Spot::TitleField | Spot::BodyField => self.focus = Some(spot),
+            // The tab's own, which `press_tab` took.
+            _ => {}
         }
         view.request_frame();
         Outcome::Stay
@@ -1236,6 +1340,9 @@ impl PullPage {
             return if word == "site" && !self.url.is_empty() { Outcome::Url(self.url.clone()) } else { Outcome::Stay };
         };
         view.request_frame();
+        if let Some(outcome) = self.pick_tab(view, word) {
+            return outcome;
+        }
         let head = page.head.clone();
         let act = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<String>>();
         match word {
@@ -1312,6 +1419,15 @@ impl PullPage {
 
     /// The last item of the menu under the strip's first button where a
     /// merge is held back: "Merge Anyway…".
+    /// The first item of the arrow's menu where the strip asks the agent to
+    /// fix the checks and a review waits too (0.31).
+    pub fn answer_item(&self) -> Option<String> {
+        let page = self.page.as_ref()?;
+        let fixing = page.checks.iter().any(|check| check.failed());
+        let answering = page.review == "changes" || page.open_threads().next().is_some();
+        (fixing && answering && self.agent.is_some()).then(|| format!("Ask {} to answer the review", self.agent_name()))
+    }
+
     pub fn anyway(&self) -> Option<&'static str> {
         let page = self.page.as_ref()?;
         (self.holds(page).is_some() && page.mergeable != "no" && page.queue == 0 && page.auto.is_none() && !page.queue_required).then_some("Merge Anyway…")
@@ -1449,7 +1565,8 @@ impl PullPage {
                         } else if self.holds(page).is_some() && page.mergeable != "no" && !behind {
                             // What holds it is what the strip offers first;
                             // a merge past it is in the arrow's menu.
-                            buttons.push(if failing > 0 { (Spot::Fix, "Fix the Failing Checks".to_owned(), Look::Primary) } else { (Spot::Answer, "Answer the Review".to_owned(), Look::Primary) });
+                            let agent = self.agent_name();
+                            buttons.push(if failing > 0 { (Spot::Fix, format!("Ask {agent} to fix the checks"), Look::Primary) } else { (Spot::Answer, format!("Ask {agent} to answer the review"), Look::Primary) });
                         } else if page.mergeable != "no" && !behind {
                             buttons.push(merge(merge_look));
                         }
@@ -1518,7 +1635,7 @@ impl PullPage {
         // The comments the agent is not told of by itself, with Hand to
         // the Agent, have a line of the head's own.
         // Without a pull request the head is its title row alone.
-        let high = if self.page.is_none() { px(HEAD - 24.) } else { px(HEAD) + px(42.) * self.untold_lines().len() as i32 };
+        let high = if self.page.is_none() { px(HEAD - 24.) } else { px(HEAD + 38.) + px(42.) * self.untold_lines().len() as i32 };
         let head = Rect { height: high, ..sheet };
         let strip = Rect { y: head.y + head.height, height: px(STRIP), ..sheet };
         let tabs = Rect { y: strip.y + strip.height, height: px(TABS), ..sheet };
@@ -1531,6 +1648,8 @@ impl PullPage {
             let top = body.y + px(14.) - self.scroll.round() as i32;
             let end = match self.tab {
                 Tab::Checks => self.checks_body(&mut d, page, Rect { x: left, y: top, width: right - left, height: 0 }, body, step),
+                Tab::Files => self.files_body(&mut d, Rect { x: left, y: top, width: right - left, height: 0 }, body),
+                Tab::Commits => self.commits_body(&mut d, Rect { x: left, y: top, width: right - left, height: 0 }, body),
                 Tab::Conversation => {
                     let (end, at) = self.conversation_body(&mut d, page, Rect { x: left, y: top, width: right - left, height: 0 }, body);
                     caret = at;
@@ -1571,6 +1690,12 @@ impl PullPage {
             if self.page.is_some() || at == head.y + head.height {
                 d.fill(Rect { x: sheet.x, y: at - hair, width: sheet.width, height: hair }, 0., theme.edge());
             }
+        }
+        // The review's card, over all, under Review.
+        if let (Some(page), Some(under)) = (&self.page, d.hits.iter().find(|(spot, _)| *spot == Spot::Review).map(|(_, r)| *r))
+            && let Some(at) = self.review_card(&mut d, page, under, sheet)
+        {
+            caret = Some(at);
         }
         // The body's scroll bar.
         if most > 0. && body.height > px(40.) {
@@ -1664,21 +1789,20 @@ impl PullPage {
         d.text(badge, word, Style::Note, Align::Center, ink);
         let mut eye_x = right;
         if matches!(page.state, "open" | "draft") {
-            let words = "Tell the agent";
-            let w = d.px(22.) + d.wide(Style::Entry, words) + d.px(10.) + d.px(scale::SWITCH.0) + d.px(8.);
+            // What its agent is told, for this one alone or as Settings say
+            // (0.31: "Tell Claude Code: Failures ▾" in place of the eye).
+            let words = self.tell_words();
+            let w = d.px(22.) + d.wide(Style::Entry, &words) + d.px(26.);
             let eye = Rect { x: right - w + d.px(6.), y: line.y - d.px(4.), width: w, height: d.px(30.) };
-            if d.lit(Spot::Watch) {
+            if d.lit(Spot::Tell) {
                 d.fill(eye, scale::CONTROL, d.theme.over());
             }
             let on = self.watch;
             d.icon(Rect { x: eye.x + d.px(8.), width: d.px(14.), ..eye }, Icon::Eye, 14., if on { d.theme.accent() } else { c.secondary });
-            d.text(Rect { x: eye.x + d.px(28.), width: d.wide(Style::Entry, words) + d.px(2.), ..eye }, words, Style::Entry, Align::Start, if on { c.label } else { c.secondary });
-            // The window's switch.
-            let track = super::look::switch_at(eye.x + eye.width - d.px(8.), eye.y + eye.height / 2, d.scale);
-            let state = super::look::State::hover(d.lit(Spot::Watch));
-            super::look::switch(&mut Paint { marks: &mut d.marks, scale: d.scale }, track, on, state, d.theme);
-            d.hit(Spot::Watch, eye);
-            let _ = writeln!(d.words, "pr watch {eye} {}{}", if on { "on" } else { "off" }, if self.watching { " turning" } else { "" });
+            d.text(Rect { x: eye.x + d.px(28.), width: d.wide(Style::Entry, &words) + d.px(2.), ..eye }, &words, Style::Entry, Align::Start, if on { c.label } else { c.secondary });
+            d.icon(Rect { x: eye.x + eye.width - d.px(20.), width: d.px(14.), ..eye }, Icon::Down, 10., c.secondary);
+            d.hit(Spot::Tell, eye);
+            let _ = writeln!(d.words, "pr watch {eye} {}{} {words}", if on { "on" } else { "off" }, if self.watching { " turning" } else { "" });
             eye_x = eye.x - d.px(12.);
         }
         let mut x = badge.x + badge.width + d.px(12.);
@@ -1718,7 +1842,10 @@ impl PullPage {
         d.text(Rect { x, width: room(x), ..line }, &rest, Style::Note, Align::Start, c.tertiary);
         let _ = writeln!(d.words, "pr state {line} {} {} into {} +{} -{} {} checks {}", page.state, page.branch, page.base, page.added, page.removed, page.files, page.checks_state());
         // The comments the agent is not told of, on a line of the head's.
-        self.untold_notice(d, Rect { x: left, y: 0, width: right - left, height: 0 }, line.y + line.height + d.px(8.));
+        // Its labels and reviewers, on a row of their own (0.31).
+        let people = Rect { x: left, y: line.y + line.height + d.px(10.), width: right - left, height: d.px(28.) };
+        self.people_row(d, page, people);
+        self.untold_notice(d, Rect { x: left, y: 0, width: right - left, height: 0 }, people.y + people.height + d.px(8.));
     }
 
     /// The lines under the head while the eye is open: what the agent was
@@ -1820,16 +1947,18 @@ impl PullPage {
         let c = d.theme.chrome;
         let open = page.open_threads().count() + page.comments.len();
         let count = |n: usize| if n == 0 { String::new() } else { n.to_string() };
-        // Where checks failed, the Checks tab counts those, in red, as
-        // the sentence above says them; else it counts all, in grey.
+        // The Checks tab counts the failed ones alone, in red; none where
+        // none failed (0.31).
         let failed = page.checks.iter().filter(|check| check.failed()).count();
+        let commits = self.more.as_ref().map_or(0, |more| more.commits.len());
         let mut x = left - d.px(10.);
         for (spot, title, n) in [
-            (Spot::Tab(Tab::Checks), "Checks", count(if failed > 0 { failed } else { page.checks.len() })),
             (Spot::Tab(Tab::Conversation), "Conversation", count(open)),
-            (Spot::Files, "Files", count(page.files as usize)),
+            (Spot::Tab(Tab::Checks), "Checks", count(failed)),
+            (Spot::Tab(Tab::Files), "Files", count(page.files as usize)),
+            (Spot::Tab(Tab::Commits), "Commits", count(commits)),
         ] {
-            let w = d.wide(Style::Tab, title) + if n.is_empty() { 0 } else { d.wide(Style::Count, &n) + d.px(8.) } + d.px(20.) + if spot == Spot::Files { d.px(18.) } else { 0 };
+            let w = d.wide(Style::Tab, title) + if n.is_empty() { 0 } else { d.wide(Style::Count, &n) + d.px(8.) } + d.px(20.);
             let r = Rect { x, y: tabs.y + d.px(6.), width: w, height: tabs.height - d.px(6.) };
             let chosen = spot == Spot::Tab(self.tab);
             if d.lit(spot) && !chosen {
@@ -1847,9 +1976,6 @@ impl PullPage {
                 d.fill(pill, 8., if failing { tint(d.theme.danger(), 0x2a) } else { d.theme.over() });
                 d.text(pill, &n, Style::Count, Align::Center, if failing { d.theme.danger() } else { c.secondary });
             }
-            if spot == Spot::Files {
-                d.icon(Rect { x: r.x + r.width - d.px(24.), width: d.px(14.), ..r }, Icon::Right, 11., c.tertiary);
-            }
             if chosen {
                 d.fill(Rect { x: r.x + d.px(8.), y: tabs.y + tabs.height - d.px(2.5), width: r.width - d.px(16.), height: d.px(2.5) }, 1., tint(d.theme.accent(), 0xff));
             }
@@ -1857,24 +1983,29 @@ impl PullPage {
             let name = match spot {
                 Spot::Tab(Tab::Checks) => "checks",
                 Spot::Tab(Tab::Conversation) => "conversation",
+                Spot::Tab(Tab::Commits) => "commits",
                 _ => "files",
             };
             let _ = writeln!(d.words, "pr tab-{name} {r}{} {n}", if chosen { " chosen" } else { "" });
             x += w + d.px(2.);
         }
-        // What the agent is asked from here.
+        // Review, at the tabs' right end; before it, what the agent is
+        // asked from here where the strip does not offer it first.
+        self.review_button(d, page, tabs, right);
+        let right = right - d.px(140.);
+        let agent = self.agent_name();
         let ask = match self.tab {
-            Tab::Checks if page.checks.iter().any(|check| check.failed()) && matches!(page.state, "open" | "draft") => Some((Spot::Fix, "Fix the Failing Checks")),
-            Tab::Checks if page.mergeable == "no" && matches!(page.state, "open" | "draft") => Some((Spot::Conflicts, "Resolve the Conflicts")),
+            Tab::Checks if page.checks.iter().any(|check| check.failed()) && matches!(page.state, "open" | "draft") => Some((Spot::Fix, format!("Ask {agent} to fix the checks"))),
+            Tab::Checks if page.mergeable == "no" && matches!(page.state, "open" | "draft") => Some((Spot::Conflicts, format!("Ask {agent} to resolve the conflicts"))),
             Tab::Conversation if (page.open_threads().next().is_some() || page.comments.iter().any(|comment| comment.author != page.viewer)) && matches!(page.state, "open" | "draft") => {
-                Some((Spot::Answer, "Answer the Review"))
+                Some((Spot::Answer, format!("Ask {agent} to answer the review")))
             }
             _ => None,
         };
         // Where the strip offers it first, it is not offered twice.
-        let in_strip = ask.is_some_and(|(spot, _)| self.standing(page, d.theme).4.iter().any(|(placed, ..)| *placed == spot));
+        let in_strip = ask.as_ref().is_some_and(|(spot, _)| self.standing(page, d.theme).4.iter().any(|(placed, ..)| placed == spot));
         if let Some((spot, words)) = ask.filter(|_| !in_strip) {
-            let shown = if self.asking { "Asking…" } else { words };
+            let shown = if self.asking { "Asking…" } else { words.as_str() };
             let icon = if self.asking { Some(Icon::Spinner(step)) } else { self.agent_icon() };
             let w = super::look::button_wide(shown, icon.is_some(), d.scale);
             let r = Rect { x: right - w, y: tabs.y + (tabs.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
@@ -2188,60 +2319,9 @@ impl PullPage {
                 d.hit(Spot::Edit, edit);
             }
             let _ = writeln!(d.words, "pr description {card} {} lines | {}", lines.len(), visible(lines.first().map_or("", String::as_str)));
-            y = card.y + card.height + d.px(14.);
-        }
-        // Who reviews it, and who is asked.
-        {
-            let row = Rect { y, height: d.px(26.), ..at };
-            let label_w = d.wide(Style::Note, "Reviewers") + d.px(14.);
-            d.text(Rect { width: label_w, ..row }, "Reviewers", Style::Note, Align::Start, c.tertiary);
-            let mut x = row.x + label_w;
-            let mut line_y = row.y;
-            let mut said = String::new();
-            let room = at.x + at.width;
-            for (n, reviewer) in page.reviewers.iter().enumerate() {
-                let (word, ink) = match reviewer.state {
-                    "approved" => ("approved", d.theme.status_label("done")),
-                    "changes" => ("asks for changes", d.theme.status_label("error")),
-                    "requested" => ("asked", d.theme.status_label("blocked")),
-                    "dismissed" => ("dismissed", c.tertiary),
-                    _ => ("commented", c.secondary),
-                };
-                let text = format!("{} · {word}", reviewer.name);
-                let removable = live && page.write && reviewer.state == "requested" && page.people.contains(&reviewer.name);
-                let w = d.wide(Style::Note, &text) + d.px(20.) + if removable { d.px(18.) } else { 0 };
-                if x + w > room && x > row.x + label_w {
-                    (x, line_y) = (row.x + label_w, line_y + d.px(30.));
-                }
-                let chip = Rect { x, y: line_y, width: w, height: d.px(24.) };
-                d.fill(chip, 12., tint(ink, 0x1e));
-                d.text(Rect { x: chip.x + d.px(10.), width: w - d.px(20.), ..chip }, &visible(&text), Style::Note, Align::Start, ink);
-                if removable {
-                    let close = Rect { x: chip.x + chip.width - d.px(24.), width: d.px(20.), ..chip };
-                    d.icon(close, Icon::Close, 9., if d.lit(Spot::Unrequest(n)) { c.label } else { ink });
-                    d.hit(Spot::Unrequest(n), close);
-                    let _ = writeln!(d.words, "pr unrequest-{n} {close} {}", reviewer.name);
-                }
-                let _ = write!(said, " {}:{}", reviewer.name, reviewer.state);
-                x += w + d.px(6.);
-            }
-            if page.reviewers.is_empty() {
-                let none = "No one is asked yet.";
-                d.text(Rect { x, y: line_y, width: (room - x).max(0), height: d.px(24.) }, none, Style::Note, Align::Start, c.tertiary);
-                x += d.wide(Style::Note, none) + d.px(10.);
-            }
-            if live && page.write && !page.people.is_empty() {
-                let words = "Request Review";
-                let w = d.wide(Style::Tab, words) + d.px(22.);
-                if x + w > room {
-                    (x, line_y) = (row.x + label_w, line_y + d.px(30.));
-                }
-                let r = Rect { x, y: line_y - d.px(1.), width: w, height: d.px(26.) };
-                d.button(Spot::Request, r, words, Look::Quiet, !self.busy(Spot::Request));
-            }
-            let all = Rect { height: line_y + d.px(26.) - row.y, ..row };
-            let _ = writeln!(d.words, "pr reviewers {all}{said}");
-            y = line_y + d.px(26.) + d.px(16.);
+            y = card.y + card.height + d.px(8.);
+            // Its reactions, and "+" for one's own (0.31).
+            y = self.reaction_row(d, 0, at.x, y, live) + d.px(6.);
         }
         let mut order: Vec<usize> = (0..page.threads.len()).collect();
         order.sort_by_key(|&index| page.threads[index].resolved);
@@ -2355,27 +2435,91 @@ impl PullPage {
             d.hit(Spot::Reply(index), Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) });
             y += d.px(12.);
         }
-        // What was said of the whole.
-        let others: Vec<_> = page.comments.iter().filter(|comment| !comment.body.trim().is_empty() || comment.kind != "comment").collect();
-        if !others.is_empty() {
-            if !page.threads.is_empty() {
-                y += d.px(6.);
+        // What was said of the whole, and what happened to it, in the order
+        // it came (0.31: the timeline, with reactions, and one's own
+        // comments changed or deleted).
+        let others = self.whole();
+        let events = self.more.as_ref().map(tab::More::events).unwrap_or_default();
+        let mut order: Vec<(u64, bool, usize)> = others.iter().enumerate().map(|(n, c)| (c.at, true, n)).chain(events.iter().enumerate().map(|(n, e)| (e.at, false, n))).collect();
+        order.sort_by_key(|(at, comment, n)| (*at, !*comment, *n));
+        if !order.is_empty() && !page.threads.is_empty() {
+            y += d.px(6.);
+        }
+        for (place, (_, is_comment, n)) in order.iter().enumerate() {
+            if !is_comment {
+                let Some(event) = events.get(*n) else { continue };
+                let row = Rect { y, height: d.px(24.), ..at };
+                if row.y + row.height >= body.y && row.y <= body.y + body.height {
+                    let icon = match event.kind.as_str() {
+                        "commits" | "force-pushed" => Icon::Commit,
+                        "labeled" | "unlabeled" => Icon::Dot,
+                        "merged" => Icon::PullRequest,
+                        "closed" => Icon::Close,
+                        _ => Icon::Dot,
+                    };
+                    d.icon(Rect { width: d.px(16.), ..row }, icon, 12., c.tertiary);
+                    let words = format!("{} {} · {}", event.actor, event.words, tab::age_of(now, event.at));
+                    d.text(Rect { x: row.x + d.px(24.), width: row.width - d.px(24.), ..row }, &cut_end(Style::Note, &visible(&words), f64::from(row.width - d.px(24.)) / d.scale), Style::Note, Align::Start, c.secondary);
+                }
+                let _ = writeln!(d.words, "pr event-{n} {row} {} {} {}", event.kind, event.actor, event.words);
+                y += d.px(32.);
+                continue;
             }
-            let r = Rect { y, height: d.px(20.), ..at };
-            d.text(r, "On the whole", Style::Note, Align::Start, c.tertiary);
-            y += d.px(28.);
-            for (n, comment) in others.iter().enumerate() {
-                let lines = if comment.body.trim().is_empty() { Vec::new() } else { self.lines(&comment.body, Style::Quiet, at.width, d.scale) };
-                let top = y;
-                if y + d.px(200.) >= body.y && y <= body.y + body.height {
-                    self.comment_marks(d, comment, &lines, Rect { y, ..at }, now, page);
+            let Some(comment) = others.get(*n) else { continue };
+            let changing = self.changing.as_ref().filter(|(id, _)| *id == comment.id);
+            let lines = if comment.body.trim().is_empty() || changing.is_some() { Vec::new() } else { self.lines(&comment.body, Style::Quiet, at.width, d.scale) };
+            let top = y;
+            if y + d.px(200.) >= body.y && y <= body.y + body.height {
+                self.comment_marks(d, comment, &lines, Rect { y, ..at }, now, page);
+            }
+            // One's own has a "…" with Edit and Delete.
+            if self.own_comment(&comment.id) && changing.is_none() {
+                let dots = Rect { x: at.x + at.width - d.px(30.), y: y - d.px(4.), width: d.px(30.), height: d.px(26.) };
+                if d.lit(Spot::CommentMenu(*n)) {
+                    d.fill(dots, 6., c.hover);
                 }
-                y += d.px(20.) + d.px(LINE) * lines.len() as i32 + d.px(14.);
-                let _ = writeln!(d.words, "pr comment-{n} {} {} {}: {}", Rect { y: top, height: y - top, ..at }, comment.kind, comment.author, visible(&comment.body.replace('\n', "⏎")));
-                // A rule between them.
-                if n + 1 < others.len() {
-                    d.fill(Rect { y: y - d.px(8.), height: d.px(1.).max(1), ..at }, 0., c.rule);
+                d.icon(dots, Icon::More, 13., c.secondary);
+                d.hit(Spot::CommentMenu(*n), dots);
+                let _ = writeln!(d.words, "pr comment-menu-{n} {dots}");
+            }
+            y += d.px(20.) + d.px(LINE) * lines.len() as i32 + d.px(8.);
+            if let Some((_, editor)) = changing {
+                let field_h = editor.height(at.width, d.scale).clamp(d.px(60.), d.px(240.));
+                let field = Rect { x: at.x, y: y + d.px(4.), width: at.width, height: field_h };
+                let well = d.field_frame(field);
+                let focused = self.focus == Some(Spot::EditField);
+                let at_caret = d.editor(editor, well, "Its words", focused, body);
+                if focused {
+                    caret = Some(at_caret);
                 }
+                d.hit(Spot::EditField, field);
+                let _ = writeln!(d.words, "pr edit-comment {field}{} text {}", if focused { " focus" } else { "" }, visible(&editor.field.value.replace('\n', "⏎")));
+                y = field.y + field.height + d.px(8.);
+                let saving = self.acting.contains(&Spot::EditSave);
+                let save_w = d.wide(Style::Tab, "Save") + d.px(32.);
+                let save = Rect { x: at.x + at.width - save_w, y, width: save_w, height: d.px(BUTTON) };
+                let cancel_w = d.wide(Style::Tab, "Cancel") + d.px(26.);
+                d.button(Spot::EditCancel, Rect { x: save.x - d.px(8.) - cancel_w, width: cancel_w, ..save }, "Cancel", Look::Quiet, !saving);
+                d.button(Spot::EditSave, save, if saving { "Saving…" } else { "Save" }, Look::Primary, !saving && !editor.field.value.trim().is_empty());
+                y += d.px(BUTTON + 10.);
+            }
+            if self.deleting.as_deref() == Some(comment.id.as_str()) {
+                let row = Rect { y, height: d.px(BUTTON), ..at };
+                d.text(row, "Delete this comment? It goes from GitHub for everyone.", Style::Note, Align::Start, d.theme.danger());
+                let yes_w = d.wide(Style::Tab, "Delete") + d.px(26.);
+                let yes = Rect { x: at.x + at.width - yes_w, width: yes_w, ..row };
+                let no_w = d.wide(Style::Tab, "Cancel") + d.px(26.);
+                d.button(Spot::DeleteNo, Rect { x: yes.x - d.px(8.) - no_w, width: no_w, ..row }, "Cancel", Look::Quiet, true);
+                d.button(Spot::DeleteYes, yes, "Delete", Look::Danger, !self.acting.contains(&Spot::DeleteYes));
+                y += d.px(BUTTON + 10.);
+            }
+            y = self.reaction_row(d, n + 1, at.x, y, matches!(page.state, "open" | "draft"));
+            let _ = writeln!(d.words, "pr comment-{n} {} {} {}: {}", Rect { y: top, height: y - top, ..at }, comment.kind, comment.author, visible(&comment.body.replace('\n', "⏎")));
+            y += d.px(6.);
+            // A rule between them.
+            if place + 1 < order.len() {
+                d.fill(Rect { y: y - d.px(4.), height: d.px(1.).max(1), ..at }, 0., c.rule);
+                y += d.px(6.);
             }
         }
         if page.threads.is_empty() && others.is_empty() {

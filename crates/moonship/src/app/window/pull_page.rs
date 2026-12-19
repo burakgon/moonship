@@ -151,20 +151,17 @@ impl Viewer {
     /// Does what the page asked of the window.
     fn pulled(&mut self, view: View, outcome: Pulled) {
         let Some(page) = &self.pull_page else { return };
-        let (id, methods, more, people, anyway) = (page.id.clone(), page.methods(), page.more(), page.people(), page.anyway());
+        let (id, methods, more, people, anyway, answer) = (page.id.clone(), page.methods(), page.more(), page.people(), page.anyway(), page.answer_item());
         match outcome {
             Pulled::Stay => {}
             Pulled::Close => self.close_pull_page(view),
             Pulled::Url(url) => self.open(&url),
-            Pulled::Files => {
-                let branch = self.shipping.branch();
-                self.close_pull_page(view);
-                if let Some((what, name)) = branch {
-                    self.open_change(view, what, &name);
-                }
-            }
             Pulled::Methods(under) => {
                 let mut menu = Menu::new();
+                if let Some(title) = answer {
+                    menu.add(title, Offer::Pull("answer".to_owned()));
+                    menu.rule();
+                }
                 // Where something holds the merge back, the methods are how
                 // a merge past it goes, which the last item asks for.
                 if anyway.is_some() && methods.len() > 1 {
@@ -204,6 +201,17 @@ impl Viewer {
             Pulled::Tell(text) => {
                 self.close_pull_page(view);
                 self.tell_workspace_agent(view, &id, text);
+            }
+            Pulled::Menu(under, items) => {
+                let mut menu = Menu::new();
+                for item in items {
+                    match item {
+                        Some((title, _, word)) if word == "none" => menu.heading(title),
+                        Some((title, ticked, word)) => menu.choose(title, ticked, Offer::Pull(word)),
+                        None => menu.rule(),
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
             }
             Pulled::Issue(number) => {
                 self.close_pull_page(view);
