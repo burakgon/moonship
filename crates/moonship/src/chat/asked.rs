@@ -178,6 +178,9 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
                     status.set(name, value);
                 }
             }
+            if let Some(place) = status.str("folder").map(|f| super::holds::homely(std::path::Path::new(f))) {
+                status.set("place", place);
+            }
             return Some(Ok(status));
         }
         _ => {

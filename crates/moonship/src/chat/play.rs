@@ -17,7 +17,8 @@
 //!     {"after":0,"looks":{"mcp":{…},"context":{…}}}
 //!                                           what the chat's panels are answered (0.29),
 //!                                           by what they look at; a change is answered
-//!                                           with the look of its panel
+//!                                           with the look of its panel, and a look the
+//!                                           script has not is never answered
 //!     {"after":0,"sent":"i8"}               the agent took a scripted message
 //!     {"after":0,"end":"failed"}            the turn that runs ends: done, stopped,
 //!                                           failed or unknown, and all in it with it
@@ -210,6 +211,7 @@ impl Driver for Player {
     fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
         let at = match what {
             "look" => request.str("at").unwrap_or_default(),
+            "mcp" if request.str("act") == Some("signin") => "signin",
             "mcp" => "mcp",
             "listed-agents" => "listed-agents",
             "shell" => {
@@ -220,7 +222,9 @@ impl Driver for Player {
             }
             _ => return Ok(Some(J::obj())),
         };
-        self.looks.get(at).cloned().map(Some).ok_or_else(|| "A play does not know that.".into())
+        // What the script does not answer is never answered, as an agent
+        // that is slow: the panel says so in its time.
+        Ok(self.looks.get(at).cloned())
     }
 
     fn stop(&mut self, _hard: bool) -> Result<(), String> {
@@ -235,6 +239,14 @@ impl Driver for Player {
         let J::Arr(options) = &mut self.options else { return Err("This play has no options.".into()) };
         let option = options.iter_mut().find(|o| o.str("id") == Some(id)).ok_or("This play has no such option.")?;
         let shown = option.arr("choices").iter().find(|c| c.get("id") == Some(value)).and_then(|c| c.str("name")).map(str::to_owned);
+        // Planning first, it goes back to the mode it was in, as Claude's
+        // driver tells it.
+        let plans = option.arr("choices").iter().any(|c| c.get("id") == Some(value) && c.flag("plan"));
+        let was = option.get("value").cloned().unwrap_or(J::Null);
+        let planned = option.arr("choices").iter().any(|c| c.get("id") == Some(&was) && c.flag("plan"));
+        if plans && !planned {
+            option.set("before", was);
+        }
         option.set("value", value.clone());
         if let Some(shown) = shown {
             option.set("shown", shown);

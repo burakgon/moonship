@@ -53,10 +53,16 @@ fn repository(folder: &Path) -> Option<PathBuf> {
 }
 
 /// A path as a person reads it: from the chat's folder, or from home.
-fn shown(path: &Path, folder: &Path) -> String {
+/// A file's path as a person reads it: inside the folder, under home, or whole.
+pub fn shown(path: &Path, folder: &Path) -> String {
     if let Ok(rest) = path.strip_prefix(folder) {
         return rest.display().to_string();
     }
+    homely(path)
+}
+
+/// A path as a person reads it: under home with `~`.
+pub fn homely(path: &Path) -> String {
     if let Some(home) = home()
         && let Ok(rest) = path.strip_prefix(&home)
     {
@@ -96,10 +102,13 @@ pub fn memory(agent: &str, folder: &str, homes: &Homes) -> Result<J, String> {
             }
             let mut above: Vec<&Path> = folder.ancestors().filter(|dir| dir.parent().is_some()).collect();
             above.reverse();
+            // The home folder is above most projects: its .claude/CLAUDE.md
+            // is the person's own, listed once as such.
+            let own = homes.claude.as_ref().map(|own| own.join("CLAUDE.md"));
             for dir in above {
                 for (name, kind, about) in [("CLAUDE.md", "project", "Shared with the project"), (".claude/CLAUDE.md", "project", "Shared with the project"), ("CLAUDE.local.md", "local", "Yours, in this project")] {
                     let path = dir.join(name);
-                    if path.is_file() {
+                    if path.is_file() && own.as_deref() != Some(path.as_path()) {
                         files.push(file(&path, folder, kind, about));
                     }
                 }

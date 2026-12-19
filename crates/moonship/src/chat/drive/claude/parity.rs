@@ -129,7 +129,7 @@ impl Claude {
             }
             Ok(match what {
                 "mcp" => mcp_servers(&answer),
-                "context" => context(&answer),
+                "context" => context(&answer, &self.folder),
                 "background" if answer.get("backgrounded").is_some_and(|b| *b == J::Bool(false)) => return self.answer_panel(key, Err("Claude Code could not put it in the background.".into())),
                 "signin" => {
                     let mut told = J::obj();
@@ -385,7 +385,7 @@ fn mcp_servers(answer: &J) -> J {
 }
 
 /// What fills Claude Code's context, as `/context` tells it.
-fn context(answer: &J) -> J {
+fn context(answer: &J, folder: &str) -> J {
     let used = answer.num("totalTokens").unwrap_or(0.0);
     let of = answer.num("rawMaxTokens").filter(|n| *n > 0.0).or(answer.num("maxTokens")).unwrap_or(0.0);
     let kinds: Vec<J> = answer
@@ -409,7 +409,14 @@ fn context(answer: &J) -> J {
     {
         told.set("compacts", at);
     }
-    let files: Vec<J> = answer.arr("memoryFiles").iter().filter_map(|f| Some(J::obj().with("path", f.str("path")?).with("tokens", f.num("tokens").unwrap_or(0.0)))).collect();
+    let files: Vec<J> = answer
+        .arr("memoryFiles")
+        .iter()
+        .filter_map(|f| {
+            let path = f.str("path")?;
+            Some(J::obj().with("path", path).with("shown", crate::chat::holds::shown(std::path::Path::new(path), std::path::Path::new(folder))).with("tokens", f.num("tokens").unwrap_or(0.0)))
+        })
+        .collect();
     if !files.is_empty() {
         told.set("files", J::Arr(files));
     }
@@ -429,10 +436,10 @@ mod tests {
         assert_eq!(rows[2].str("why"), Some("spawn ENOENT"));
         // Nothing, or something else, is an empty list and no panic.
         assert!(mcp_servers(&J::parse("[1,2]").unwrap()).arr("servers").is_empty());
-        let told = context(&J::parse(r#"{"totalTokens":84000,"maxTokens":200000,"categories":[{"name":"System  prompt","tokens":3000},{"name":"Free space"},{"name":"MCP tools","tokens":9000,"isDeferred":true}],"isAutoCompactEnabled":true,"autoCompactThreshold":167000}"#).unwrap());
+        let told = context(&J::parse(r#"{"totalTokens":84000,"maxTokens":200000,"categories":[{"name":"System  prompt","tokens":3000},{"name":"Free space"},{"name":"MCP tools","tokens":9000,"isDeferred":true}],"isAutoCompactEnabled":true,"autoCompactThreshold":167000}"#).unwrap(), "/p");
         assert_eq!((told.num("used"), told.num("of"), told.num("compacts")), (Some(84000.0), Some(200000.0), Some(167000.0)));
         assert_eq!(told.arr("kinds").iter().filter_map(|k| k.str("name")).collect::<Vec<_>>(), ["System prompt", "MCP tools"]);
-        assert!(context(&J::Null).arr("kinds").is_empty());
+        assert!(context(&J::Null, "/p").arr("kinds").is_empty());
     }
 
     #[test]
