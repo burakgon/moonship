@@ -18,6 +18,15 @@ const STEPS: usize = 20_000;
 
 /// Said when a pattern cannot be read, as the field says it.
 pub const INVALID: &str = "Not a valid regular expression";
+/// Said of a line a pattern takes too long on (0.31).
+pub const TOO_LONG: &str = "This pattern takes too long";
+/// The most steps a pattern takes on one line, where nothing smaller is
+/// asked: a few tenths of a second at worst.
+pub const STEPS_A_LINE: u64 = 20_000_000;
+
+/// A pattern spent the steps it was allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLong;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Item {
@@ -369,42 +378,54 @@ struct Run<'a> {
     pattern: &'a Pattern,
     line: &'a [char],
     seen: Vec<u32>,
+    /// Steps still allowed: none left, the run stops (0.31).
+    left: u64,
 }
 
 impl Run<'_> {
     /// Adds the way on from `pc` at `at`, through the steps that take no
-    /// character, each once at a place (`mark`).
-    fn add(&mut self, list: &mut Threads, mark: u32, pc: usize, mut slots: Vec<usize>, at: usize) {
-        if self.seen[pc] == mark {
-            return;
-        }
-        self.seen[pc] = mark;
+    /// character, each once at a place (`mark`), the preferred way first;
+    /// by a list of its own, never by calling itself, so that no pattern
+    /// goes deep. False once its steps are spent.
+    fn add(&mut self, list: &mut Threads, mark: u32, pc: usize, slots: Vec<usize>, at: usize) -> bool {
         let line = self.line;
-        match &self.pattern.steps[pc] {
-            Step::Jump(to) => self.add(list, mark, *to, slots, at),
-            Step::Split(a, b) => {
-                let (a, b) = (*a, *b);
-                self.add(list, mark, a, slots.clone(), at);
-                self.add(list, mark, b, slots, at);
+        let mut ways = vec![(pc, slots)];
+        while let Some((pc, mut slots)) = ways.pop() {
+            if self.left == 0 {
+                return false;
             }
-            Step::Save(n) => {
-                if let Some(slot) = slots.get_mut(*n) {
-                    *slot = at;
+            self.left -= 1;
+            if self.seen[pc] == mark {
+                continue;
+            }
+            self.seen[pc] = mark;
+            match &self.pattern.steps[pc] {
+                Step::Jump(to) => ways.push((*to, slots)),
+                Step::Split(a, b) => {
+                    // The first is taken first: it goes on top.
+                    ways.push((*b, slots.clone()));
+                    ways.push((*a, slots));
                 }
-                self.add(list, mark, pc + 1, slots, at);
-            }
-            Step::Start if at == 0 => self.add(list, mark, pc + 1, slots, at),
-            Step::End if at == line.len() => self.add(list, mark, pc + 1, slots, at),
-            Step::Boundary(yes) => {
-                let before = at > 0 && wordy(line[at - 1]);
-                let after = at < line.len() && wordy(line[at]);
-                if (before != after) == *yes {
-                    self.add(list, mark, pc + 1, slots, at);
+                Step::Save(n) => {
+                    if let Some(slot) = slots.get_mut(*n) {
+                        *slot = at;
+                    }
+                    ways.push((pc + 1, slots));
                 }
+                Step::Start if at == 0 => ways.push((pc + 1, slots)),
+                Step::End if at == line.len() => ways.push((pc + 1, slots)),
+                Step::Boundary(yes) => {
+                    let before = at > 0 && wordy(line[at - 1]);
+                    let after = at < line.len() && wordy(line[at]);
+                    if (before != after) == *yes {
+                        ways.push((pc + 1, slots));
+                    }
+                }
+                Step::Start | Step::End => {}
+                _ => list.push((pc, slots)),
             }
-            Step::Start | Step::End => {}
-            _ => list.push((pc, slots)),
         }
+        true
     }
 }
 
@@ -435,18 +456,18 @@ impl Pattern {
     }
 
     /// The first match that begins at `from` or after, by characters: of
-    /// those beginning first, the one the pattern prefers.
-    fn first(&self, line: &[char], from: usize) -> Option<Vec<usize>> {
+    /// those beginning first, the one the pattern prefers. Err once `left`
+    /// steps are spent.
+    fn first(&self, line: &[char], from: usize, left: &mut u64) -> Result<Option<Vec<usize>>, TooLong> {
         let unset = usize::MAX;
-        let mut run = Run { pattern: self, line, seen: vec![0u32; self.steps.len()] };
+        let mut run = Run { pattern: self, line, seen: vec![0u32; self.steps.len()], left: *left };
         // The mark of the place the list `now` is at.
         let mut mark = 1u32;
         let (mut now, mut next): (Threads, Threads) = (Vec::new(), Vec::new());
         let mut matched: Option<Vec<usize>> = None;
         for at in from..=line.len() {
-            if matched.is_none() {
-                // A new start has the least say: one begun earlier wins.
-                run.add(&mut now, mark, 0, vec![unset; (self.groups + 1) * 2], at);
+            if matched.is_none() && !run.add(&mut now, mark, 0, vec![unset; (self.groups + 1) * 2], at) {
+                return Err(TooLong);
             }
             if now.is_empty() {
                 break;
@@ -465,19 +486,26 @@ impl Pattern {
                     }
                     _ => false,
                 };
-                if takes {
-                    run.add(&mut next, ahead, pc + 1, slots, at + 1);
+                if takes && !run.add(&mut next, ahead, pc + 1, slots, at + 1) {
+                    return Err(TooLong);
                 }
             }
             std::mem::swap(&mut now, &mut next);
             next.clear();
             mark = ahead;
         }
-        matched
+        *left = run.left;
+        Ok(matched)
     }
 
     /// Every match in a line, one after another, none empty: by bytes.
     pub fn all(&self, line: &str) -> Vec<Found> {
+        self.within(line, STEPS_A_LINE).unwrap_or_default()
+    }
+
+    /// The same in at most `steps` steps: none where the pattern takes
+    /// longer on this line.
+    pub fn within(&self, line: &str, mut steps: u64) -> Option<Vec<Found>> {
         let chars: Vec<char> = line.chars().collect();
         let mut bytes = Vec::with_capacity(chars.len() + 1);
         let mut at = 0;
@@ -489,7 +517,7 @@ impl Pattern {
         let mut found = Vec::new();
         let mut from = 0;
         while from <= chars.len() {
-            let Some(slots) = self.first(&chars, from) else { break };
+            let Some(slots) = self.first(&chars, from, &mut steps).ok()? else { break };
             let (start, end) = (slots[0], slots[1]);
             if end > start {
                 let groups = (1..=self.groups).map(|n| {
@@ -502,7 +530,7 @@ impl Pattern {
                 from = start + 1;
             }
         }
-        found
+        Some(found)
     }
 }
 
@@ -559,6 +587,14 @@ mod tests {
         for bad in ["(", "a)", "[z-a]", "*a", "a{3,1}", r"\q", "(?x)", "a**"] {
             assert!(Pattern::new(bad, true).is_err(), "{bad}");
         }
+        // At the size limit, on a long line: its steps run out, and it
+        // says so; on a small stack, as nothing goes deep.
+        let heavy = Pattern::new("(?:(?:a?){10}){600}", true).unwrap();
+        let line = "a".repeat(3000);
+        let begun = std::time::Instant::now();
+        let ran = std::thread::Builder::new().stack_size(128 << 10).spawn(move || heavy.within(&line, 2_000_000)).unwrap().join().unwrap();
+        assert_eq!(ran, None);
+        assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{:?}", begun.elapsed());
         let p = Pattern::new(r"(\w+)=(\d+)", true).unwrap();
         let line = "x=12 y=7";
         let found = p.all(line);

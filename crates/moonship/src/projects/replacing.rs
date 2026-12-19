@@ -37,6 +37,7 @@ const GONE: &str = "is not there any more";
 const LARGE: &str = "is larger than a search reads";
 const OUTSIDE: &str = "is outside the project";
 const UNWRITTEN: &str = "could not be written";
+const SLOW: &str = "takes the pattern too long";
 
 /// A file as Replace is asked to change it: its path, the digest it had
 /// when it was searched, and its lines to change (none: all).
@@ -99,14 +100,16 @@ fn undo_folder() -> Option<PathBuf> {
     Some(crate::restore::path()?.parent()?.join("replaced"))
 }
 
-/// One line's new words: each match in it replaced, and how many.
-fn line_replaced(line: &str, query: &Query, with: &str) -> (String, usize) {
+/// One line's new words: each match in it replaced, and how many; Err
+/// where the pattern takes too long on it.
+fn line_replaced(line: &str, query: &Query, with: &str) -> Result<(String, usize), super::pattern::TooLong> {
     let mut out = String::with_capacity(line.len());
     let mut at = 0;
     let mut count = 0;
     match &query.pattern {
         Some(pattern) => {
-            for found in pattern.all(line).into_iter().filter(|f| !query.word || finding::alone(line, f.start, f.end)) {
+            let all = pattern.within(line, super::pattern::STEPS_A_LINE).ok_or(super::pattern::TooLong)?;
+            for found in all.into_iter().filter(|f| !query.word || finding::alone(line, f.start, f.end)) {
                 out.push_str(&line[at..found.start]);
                 out.push_str(&super::pattern::expand(with, line, &found));
                 at = found.end;
@@ -123,12 +126,12 @@ fn line_replaced(line: &str, query: &Query, with: &str) -> (String, usize) {
         }
     }
     out.push_str(&line[at..]);
-    (out, count)
+    Ok((out, count))
 }
 
 /// A file's text with the matches on its lines replaced (on `lines`
 /// alone, when any are named), its line endings as they were.
-pub(crate) fn text_replaced(text: &str, query: &Query, with: &str, lines: &[usize]) -> (String, usize) {
+pub(crate) fn text_replaced(text: &str, query: &Query, with: &str, lines: &[usize]) -> Result<(String, usize), super::pattern::TooLong> {
     let mut out = String::with_capacity(text.len());
     let mut count = 0;
     for (i, piece) in text.split_inclusive('\n').enumerate() {
@@ -138,12 +141,12 @@ pub(crate) fn text_replaced(text: &str, query: &Query, with: &str, lines: &[usiz
             out.push_str(piece);
             continue;
         }
-        let (new, n) = line_replaced(body, query, with);
+        let (new, n) = line_replaced(body, query, with)?;
         out.push_str(&new);
         out.push_str(ending);
         count += n;
     }
-    (out, count)
+    Ok((out, count))
 }
 
 /// Why a file asked for cannot be changed, or its bytes and its real
@@ -211,7 +214,10 @@ pub(crate) fn replace_in(root: &Path, query: &Query, with: &str, asked: &[Asked]
             }
         };
         let text = String::from_utf8_lossy(&bytes);
-        let (new, count) = text_replaced(&text, query, with, &one.lines);
+        let Ok((new, count)) = text_replaced(&text, query, with, &one.lines) else {
+            left.push((one.path.clone(), SLOW));
+            continue;
+        };
         if count == 0 {
             continue;
         }

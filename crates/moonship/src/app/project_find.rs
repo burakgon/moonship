@@ -207,6 +207,11 @@ pub struct ProjectFind {
     replaced: Option<Replaced>,
     undoes: bool,
     folded: HashSet<usize>,
+    /// What a pattern's groups make of each match, made off the window's
+    /// thread for the answer and the replacing words they are of; and which
+    /// answer is in view (0.31).
+    previews: Arc<std::sync::Mutex<Previews>>,
+    answers: u64,
     /// The line with the keyboard: its file, and its place there.
     at: Option<(usize, usize)>,
     top: f64,
@@ -241,6 +246,8 @@ impl ProjectFind {
             replaced: None,
             undoes: false,
             folded: HashSet::new(),
+            previews: Arc::default(),
+            answers: 0,
             at: None,
             top: 0.,
             hover: None,
@@ -392,6 +399,8 @@ impl ProjectFind {
                 self.answer = Some(answer);
                 self.answered = Some(self.question());
                 self.folded.clear();
+                self.answers += 1;
+                self.preview(view);
             }
             Ok(None) => self.failed = Some("The answer could not be read. Check the Moonship version on that computer.".into()),
             Err(why) if why == crate::projects::finding::STOPPED => {}
@@ -647,7 +656,52 @@ impl ProjectFind {
         if matches!(event, Event::Key(key) if key.kind == Some(KeyKind::Down)) {
             self.reveal(area, scale);
         }
+        self.preview(view);
         outcome
+    }
+
+    /// Has what a pattern's groups make of each match made, off the
+    /// window's thread, where the words are a pattern and something
+    /// replaces them, unless it is made for this answer and these words.
+    fn preview(&mut self, view: View) {
+        let (Some(Ok(pattern)), Some(answer)) = (self.pattern(), self.answer.as_ref()) else { return };
+        if self.with.value.is_empty() {
+            return;
+        }
+        let key = (self.answers, self.with.value.clone(), self.words.value.clone(), self.case);
+        {
+            let mut previews = self.previews.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if previews.key.as_ref() == Some(&key) {
+                return;
+            }
+            (previews.key, previews.rows) = (Some(key.clone()), Default::default());
+        }
+        let (files, with, previews, waker) = (answer.files.clone(), self.with.value.clone(), self.previews.clone(), view.waker());
+        let _ = std::thread::Builder::new().name("find-previews".into()).spawn(move || {
+            let rows = made(&files, &pattern, &with);
+            let mut held = previews.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Only for what is still asked.
+            if held.key.as_ref() == Some(&key) {
+                held.rows = rows;
+                drop(held);
+                waker.wake();
+            }
+        });
+    }
+
+    /// What replaces the matches of line `l` of file `f`, as shown.
+    fn shows<'a>(&'a self, replacing: bool, previews: &'a Previews, f: usize, l: usize) -> Shows<'a> {
+        if !replacing {
+            return Shows::Nothing;
+        }
+        if !self.regex {
+            return Shows::Each(&self.with.value);
+        }
+        match previews.rows.get(&(f, l)) {
+            Some(Some(words)) => Shows::Made(words),
+            Some(None) => Shows::Slow,
+            None => Shows::Waiting,
+        }
     }
 
     fn key(&mut self, view: View, key: &window::Key, form: &Form, scale: f64) -> Outcome {
@@ -907,8 +961,8 @@ impl ProjectFind {
         let answer = self.answer.as_ref();
         let stale = !self.current();
         let with = &self.with.value;
-        let preview = (!with.is_empty() || self.focus == Focus::With && keys).then_some(with.as_str());
-        let compiled = self.pattern().and_then(Result::ok);
+        let replacing = !with.is_empty() || self.focus == Focus::With && keys;
+        let previews = self.previews.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (row, r) in &form.rows {
             if r.y + r.height < form.list.y || r.y > form.list.y + form.list.height {
                 continue;
@@ -947,7 +1001,8 @@ impl ProjectFind {
                     let one = matches!(self.hover, Some(Part::Line(hf, hl) | Part::ReplaceLine(hf, hl)) if (hf, hl) == (f, l)) && can;
                     let end = if one { Self::one_at(*r, scale).x - p.px(4.) } else { r.x + r.width - p.px(6.) };
                     let text = Rect { x: r.x + gutter, width: end - r.x - gutter, ..*r };
-                    draw_line(&mut p, text, line, preview, compiled.as_ref(), stale, theme);
+                    let shows = self.shows(replacing, &previews, f, l);
+                    draw_line(&mut p, text, line, shows, stale, theme);
                     if one {
                         let b = Self::one_at(*r, scale);
                         p.fill(b, scale::HIGHLIGHT, if self.hover == Some(Part::ReplaceLine(f, l)) { theme.over() } else { tint(c.label, 0x10) });
@@ -1006,8 +1061,8 @@ impl ProjectFind {
         let rows: Vec<Row> = form.rows.iter().map(|(row, _)| *row).collect();
         let chosen = self.chosen(&rows);
         let seen = |r: &Rect| r.y >= form.list.y && r.y + r.height <= form.list.y + form.list.height;
-        let preview = (!self.with.value.is_empty()).then_some(self.with.value.as_str());
-        let compiled = self.pattern().and_then(Result::ok);
+        let replacing = !self.with.value.is_empty();
+        let previews = self.previews.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (row, r) in form.rows.iter().filter(|(_, r)| seen(r)) {
             match *row {
                 Row::Head(f) => {
@@ -1018,7 +1073,8 @@ impl ProjectFind {
                 Row::Line(f, l) => {
                     if let Some((file, line)) = self.line_of(f, l) {
                         let marked: Vec<&str> = line.spots.iter().filter_map(|(at, end)| line.text.get(*at..*end)).collect();
-                        let becomes = preview.map(|with| format!(" → {}", previewed(line, with, compiled.as_ref()))).unwrap_or_default();
+                        let shows = self.shows(replacing, &previews, f, l);
+                        let becomes = if replacing { format!(" → {}", previewed(line, shows)) } else { String::new() };
                         let _ = writeln!(out, "find-in-files-line {}:{} {r}{} {} | {}{becomes}", file.path, line.number, if chosen == Some((f, l)) { " chosen" } else { "" }, line.text, marked.join(" "));
                         let _ = writeln!(out, "find-in-files-replace {}:{} {}", file.path, line.number, Self::one_at(*r, scale));
                     }
@@ -1033,6 +1089,18 @@ impl ProjectFind {
         out
     }
 }
+
+/// What a pattern's groups make of each match: of an answer, the words
+/// replacing, the words found and their case; by line, none where the
+/// pattern takes too long.
+#[derive(Default)]
+struct Previews {
+    key: Option<(u64, String, String, bool)>,
+    rows: std::collections::HashMap<(usize, usize), Option<Vec<String>>>,
+}
+
+/// The most steps a preview's pattern takes on one line.
+const PREVIEW_STEPS: u64 = 2_000_000;
 
 /// The three switches, with their names.
 const SWITCHES: [(Part, &str); 3] = [(Part::Case, "Aa  Match case"), (Part::Word, "Whole word"), (Part::Regex, ".*  Regular expression")];
@@ -1054,29 +1122,66 @@ struct Form {
     most: i32,
 }
 
-/// What a match becomes: `with`, its groups read where the words are a
-/// pattern.
-fn becomes(line: &Line, at: usize, end: usize, with: &str, compiled: Option<&Pattern>) -> String {
-    let Some(pattern) = compiled else { return with.to_owned() };
-    pattern.all(&line.text).into_iter().find(|f| (f.start, f.end) == (at, end)).map_or_else(|| with.to_owned(), |found| pattern::expand(with, &line.text, &found))
+/// What replaces the matches of a line, as the list shows it.
+#[derive(Clone, Copy)]
+enum Shows<'a> {
+    Nothing,
+    /// The same words for each match.
+    Each(&'a str),
+    /// Words made for each match by a pattern's groups, off the window's
+    /// thread.
+    Made(&'a [String]),
+    /// Not made yet: the matches struck through, nothing after them.
+    Waiting,
+    /// The pattern took too long on the line.
+    Slow,
 }
 
-/// A line as it will read once replaced.
-fn previewed(line: &Line, with: &str, compiled: Option<&Pattern>) -> String {
+impl Shows<'_> {
+    fn new_words(self, spot: usize) -> Option<String> {
+        match self {
+            Shows::Each(with) => Some(with.to_owned()),
+            Shows::Made(all) => all.get(spot).cloned(),
+            _ => None,
+        }
+    }
+}
+
+/// A line as it will read once replaced; where it cannot be told, why.
+fn previewed(line: &Line, shows: Shows<'_>) -> String {
+    if let Shows::Slow = shows {
+        return pattern::TOO_LONG.to_owned();
+    }
     let mut out = String::new();
     let mut from = 0;
-    for &(at, end) in &line.spots {
+    for (n, &(at, end)) in line.spots.iter().enumerate() {
         out.push_str(line.text.get(from..at).unwrap_or_default());
-        out.push_str(&becomes(line, at, end, with, compiled));
+        out.push_str(&shows.new_words(n).unwrap_or_else(|| line.text.get(at..end).unwrap_or_default().to_owned()));
         from = end;
     }
     out.push_str(line.text.get(from..).unwrap_or_default());
     out
 }
 
+/// For each line found, the words a pattern's groups make of each of its
+/// matches; none for a line it takes too long on. Run off the window's
+/// thread, every match in a number of steps.
+fn made(answer: &[Found], pattern: &Pattern, with: &str) -> std::collections::HashMap<(usize, usize), Option<Vec<String>>> {
+    let mut out = std::collections::HashMap::new();
+    for (f, file) in answer.iter().enumerate() {
+        for (l, line) in file.lines.iter().enumerate() {
+            let words = pattern.within(&line.text, PREVIEW_STEPS).map(|all| {
+                line.spots.iter().map(|&(at, end)| all.iter().find(|found| (found.start, found.end) == (at, end)).map_or_else(|| with.to_owned(), |found| pattern::expand(with, &line.text, found))).collect()
+            });
+            out.insert((f, l), words);
+        }
+    }
+    out
+}
+
 /// A line found: its words marked, and where something replaces them, the
 /// words struck through with what replaces them after, in green.
-fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, preview: Option<&str>, compiled: Option<&Pattern>, stale: bool, theme: &Theme) {
+fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, shows: Shows<'_>, stale: bool, theme: &Theme) {
     let c = &theme.chrome;
     let scale = p.scale;
     let wide = |words: &str| (Style::Code.wide(words) * scale).round() as i32;
@@ -1085,6 +1190,14 @@ fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, preview: Option<&str>,
     let added = c.status[3];
     let mut x = r.x;
     let end = r.x + r.width;
+    // Where the pattern took too long, the row says so at its end.
+    let end = if let Shows::Slow = shows {
+        let w = (Style::Note.wide(pattern::TOO_LONG) * scale).ceil() as i32;
+        p.text(Rect { x: end - w, width: w, ..r }, pattern::TOO_LONG, Style::Note, Align::End, c.tertiary);
+        end - w - p.px(8.)
+    } else {
+        end
+    };
     let piece = |p: &mut Paint<'_, '_>, words: &str, color, x: &mut i32| {
         if *x >= end || words.is_empty() {
             return;
@@ -1093,8 +1206,9 @@ fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, preview: Option<&str>,
         p.text(Rect { x: *x, width: (end - *x).max(0), ..r }, words, Style::Code, Align::Start, color);
         *x += w;
     };
+    let struck = !matches!(shows, Shows::Nothing | Shows::Slow);
     let mut from = 0;
-    for &(at, stop) in &line.spots {
+    for (n, &(at, stop)) in line.spots.iter().enumerate() {
         let (Some(before), Some(found)) = (line.text.get(from..at), line.text.get(at..stop)) else { continue };
         piece(p, before, ink, &mut x);
         if x >= end {
@@ -1104,9 +1218,9 @@ fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, preview: Option<&str>,
         p.fill(Rect { x, y: r.y + p.px(3.), width: w, height: r.height - p.px(6.) }, 3., tint(mark, if theme.is_dark() { 0x55 } else { 0x88 }));
         let at_x = x;
         piece(p, found, ink, &mut x);
-        if let Some(with) = preview {
+        if struck {
             p.fill(Rect { x: at_x, y: r.y + r.height / 2, width: (x - at_x).min(end - at_x), height: p.px(1.).max(1) }, 0., tint(ink, 0xd0));
-            let new = becomes(line, at, stop, with, compiled);
+            let new = shows.new_words(n).unwrap_or_default();
             if !new.is_empty() && x < end {
                 let w = wide(&new).min(end - x);
                 p.fill(Rect { x, y: r.y + p.px(3.), width: w, height: r.height - p.px(6.) }, 3., tint(added, 0x40));

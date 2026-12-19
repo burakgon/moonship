@@ -23,7 +23,9 @@ pub mod head;
 
 /// The kind of the store's file, and the version of what it holds.
 pub const KIND: &str = "line-notes";
-const VERSION: u8 = 1;
+/// 2 keeps each note's id, so that every process that reads the store knows
+/// a note by the same id (0.31).
+const VERSION: u8 = 2;
 /// The kinds of the files before 0.31: a project's files' notes, and a
 /// workspace's diff's.
 pub const OLD_FILES: &str = "file-notes";
@@ -108,10 +110,14 @@ impl PartialEq for Note {
 
 impl Eq for Note {}
 
-/// The next note's name for this run of the App.
+/// A new note's id: kept in the store, and the same in every process that
+/// reads it, as no two processes make the same one.
 pub fn fresh() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let digest = crate::sys::sha256(format!("{}\0{now}\0{n}", std::process::id()).as_bytes());
+    u64::from_le_bytes(digest[..8].try_into().unwrap_or([1; 8])) | 1
 }
 
 impl Note {
@@ -189,10 +195,10 @@ impl Note {
                 w.u32(at.lost.into()).str(&at.title).str(&at.within).str(&at.quote);
             }
         }
-        w.str(&self.body).u32(self.resolved.into()).u64(self.sent).u64(self.written);
+        w.str(&self.body).u32(self.resolved.into()).u64(self.sent).u64(self.written).u64(self.id);
     }
 
-    fn read(r: &mut Reader<'_>) -> Option<Note> {
+    fn read(r: &mut Reader<'_>, version: u8) -> Option<Note> {
         let at = match r.u32()? {
             0 => {
                 let path = r.str().filter(|p| crate::review::files::wide(p))?;
@@ -215,7 +221,9 @@ impl Note {
             }
             _ => return None,
         };
-        Some(Note { id: fresh(), at, body: r.str()?, resolved: flag(r)?, sent: r.u64()?, written: r.u64()? })
+        let (body, resolved, sent, written) = (r.str()?, flag(r)?, r.u64()?, r.u64()?);
+        let id = if version >= 2 { r.u64().filter(|id| *id != 0)? } else { fresh() };
+        Some(Note { id, at, body, resolved, sent, written })
     }
 }
 
@@ -250,6 +258,9 @@ pub struct Book {
     changed: bool,
     /// It only rises: every time there is something else to show.
     pub edition: u64,
+    /// The file as it was read or written last, by its length and time:
+    /// another process that wrote it since is read again first.
+    stamp: Option<(u64, std::time::SystemTime)>,
 }
 
 impl Book {
@@ -312,17 +323,17 @@ fn decode(bytes: &[u8]) -> Kept {
         return Kept::Rubbish;
     }
     let mut r = Reader(body);
-    match r.u8() {
+    let version = match r.u8() {
         Some(v) if v > VERSION => return Kept::Newer,
-        Some(VERSION) => {}
+        Some(v @ 1..=VERSION) => v,
         _ => return Kept::Rubbish,
-    }
+    };
     let read = |mut r: Reader<'_>| {
         let _at = [r.str()?, r.str()?];
         let some = |r: &mut Reader<'_>| {
             let count = r.u32()? as usize;
             (count <= r.0.len() / 40).then_some(())?;
-            (0..count).map(|_| Note::read(r)).collect::<Option<Vec<_>>>()
+            (0..count).map(|_| Note::read(r, version)).collect::<Option<Vec<_>>>()
         };
         let (notes, drafts) = (some(&mut r)?, some(&mut r)?);
         r.end(Kept::Notes { notes, drafts })
@@ -378,12 +389,34 @@ fn place_of(place: &Path) -> [String; 2] {
 }
 
 fn load(place: &Path) -> Book {
-    match kept::read(place).map(|bytes| bytes.map(|bytes| decode(&bytes))) {
+    let stamp = stamp_of(place);
+    let book = match kept::read(place).map(|bytes| bytes.map(|bytes| decode(&bytes))) {
         Ok(None) => Book::default(),
         Ok(Some(Kept::Notes { notes, drafts })) => Book { notes, drafts, ..Book::default() },
         Ok(Some(Kept::Newer)) => Book { newer: true, ..Book::default() },
         Ok(Some(Kept::Rubbish)) | Err(_) => Book { unreadable: true, ..Book::default() },
-    }
+    };
+    Book { stamp, ..book }
+}
+
+/// The store's file by its length and the time it was written.
+fn stamp_of(place: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(place).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// Holds the store's lock file while one change is read, made and written:
+/// another process waits for it, and so changes never cross. None where
+/// the lock cannot be had (a folder not there yet): the change goes on.
+fn hold(place: &Path) -> Option<std::fs::File> {
+    // One for all the stores, beside their folder: no file of its own
+    // stays among the notes.
+    let folder = place.parent()?;
+    let path = folder.with_extension("lock");
+    let _ = std::fs::create_dir_all(folder.parent()?);
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+    file.lock().ok()?;
+    Some(file)
 }
 
 /// Writes the book down, where it may be: whether it is on the disk.
@@ -395,14 +428,19 @@ fn save(place: &Path, book: &mut Book) -> bool {
     let written = kept::put(place, &encode(book, &place_of(place))).is_ok();
     if written {
         book.changed = false;
+        book.stamp = stamp_of(place);
     }
     written
 }
 
 /// Does `f` to the notes kept at `place`, which are read first if they
 /// were not, and written down after if it changed them.
+/// Each call is one change: the file read again first where another
+/// process wrote it since, the change made to what is there now, and
+/// written, all under the store's lock.
 pub fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
     let mut books = BOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let _held = hold(place);
     let at = match books.iter().position(|(p, _)| p == place) {
         Some(at) => at,
         None => {
@@ -411,6 +449,11 @@ pub fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
         }
     };
     let book = &mut books[at].1;
+    if !book.changed && book.stamp != stamp_of(place) {
+        let now = load(place);
+        (book.notes, book.drafts, book.newer, book.unreadable, book.stamp) = (now.notes, now.drafts, now.newer, now.unreadable, now.stamp);
+        book.edition += 1;
+    }
     let out = f(book);
     if book.changed {
         save(place, book);
@@ -468,6 +511,7 @@ pub fn bring_in(place: &Path, old: &Path, which: Old) {
         // nothing a person wrote is left out on the way.
         let written = kept::put(place, &encode(book, &place_of(place))).is_ok();
         book.changed = !written;
+        book.stamp = stamp_of(place);
         written
     });
     if written {
@@ -804,6 +848,31 @@ mod tests {
             });
             assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
         }
+        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_change_is_made_to_what_another_process_wrote_since_and_ids_stay_the_same() {
+        let folder = own("other-process");
+        let place = folder.join("store");
+        let first = with(&place, |book| {
+            book.notes.push(file_note(0, "Mine"));
+            book.touch();
+            book.notes[0].id
+        });
+        // Another process adds one, on the disk, under the lock.
+        let theirs = Book { notes: vec![Note { id: first, ..file_note(0, "Mine") }, file_note(4, "Theirs")], ..Book::default() };
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        kept::put(&place, &encode(&theirs, &["local".into(), "/tmp/orbit".into()])).unwrap();
+        with(&place, |book| {
+            book.notes.push(file_note(8, "Mine too"));
+            book.touch();
+        });
+        let Kept::Notes { notes, .. } = decode(&std::fs::read(&place).unwrap()) else { panic!() };
+        assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Mine", "Theirs", "Mine too"]);
+        // Each process knows a note by the same id.
+        assert_eq!(notes[0].id, first);
         BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
         let _ = std::fs::remove_dir_all(&folder);
     }

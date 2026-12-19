@@ -60,7 +60,9 @@ impl Changes {
                 self.sections.get(at).and_then(|section| section.gaps.get(which)).map(|gap| gap.key).hash(&mut hasher);
             }
             Action::Note(at) | Action::Remove(at) => {
-                self.review.notes.get(at).map(|note| (&note.place.path, note.start, &note.body)).hash(&mut hasher);
+                // By the note's id in the store as well (0.31), so that a
+                // like note in the same place is never taken for it.
+                self.review.notes.get(at).map(|note| (note.id, &note.place.path, note.start, &note.body)).hash(&mut hasher);
             }
             _ => {}
         }
