@@ -235,6 +235,7 @@
 - Done, Snooze and Archive of its rows say that it “runs a Moonship before 0.29, which cannot do this.”
 - A chat there has none of the agent’s panels, and /mcp typed goes to the agent as words.
 - Its actions, its Projects page, Find in Project, finding what was said, taking a turn back, Scheduled Tasks and Issues each say to update Moonship there first.
+- If you go back to 0.28 for a while, words you changed or cleared there without sending can show on a phone as they were, until a window of 0.29 opens that chat.
 
 ### Repairs
 
@@ -242,6 +243,9 @@
 - A Terminal opened from a shell, an agent or a phone comes to the front among its workspace’s tabs at once.
 - Another computer’s row stays connected, with its Open Folder, while the window hears its list again within two seconds of losing it.
 - A chat of an agent that cannot go on in a Terminal offers no Terminal above its tabs.
+- A chat that follows a Terminal no longer keeps a processor busy while a message waits and no window or phone has it open.
+- A message kept as Not sent is no longer lost when the chat that showed it ends: the next chat of the conversation shows it.
+- Run asked from a phone starts the action and answers with its Terminal. Before, the phone was told that it failed.
 
 ### Not in this release
 
