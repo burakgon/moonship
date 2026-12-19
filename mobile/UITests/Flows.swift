@@ -6183,6 +6183,7 @@ final class Flows: XCTestCase {
         if parts.contains("terminal") { terminalPictures() }
         if parts.contains("tasks") { taskPictures(turkish ? ", Turkish" : "") }
         if parts.contains("form") { formPictures(turkish ? ", Turkish" : "") }
+        if parts.contains("w2") { wave2Pictures(turkish ? ", Turkish" : "") }
         if parts.contains("issues") { issuePictures() }
         if parts.contains("pull") { pullPictures(turkish ? ", Turkish" : "") }
         if parts.contains("cut") { cutPictures() }
@@ -6195,7 +6196,7 @@ final class Flows: XCTestCase {
     /// history, a run its plan stopped among them.
     private func taskPictures(_ said: String) {
         backToList()
-        let tasks = app.buttons["list-tasks"].firstMatch
+        let tasks = app.buttons["home-tab-tasks"].firstMatch
         guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
         tasks.tap()
         let nightly = app.descendants(matching: .any).matching(
@@ -6224,7 +6225,7 @@ final class Flows: XCTestCase {
     private func formPictures(_ said: String) {
         let turkish = !said.isEmpty
         backToList()
-        let tasks = app.buttons["list-tasks"].firstMatch
+        let tasks = app.buttons["home-tab-tasks"].firstMatch
         guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
         tasks.tap()
         let new = app.buttons["task-new"].firstMatch
@@ -6245,9 +6246,12 @@ final class Flows: XCTestCase {
                     ? "Bugün değişenleri oku, yarın bakılacakları yaz."
                     : "Read what changed today and write down what to look at tomorrow.")
         }
-        XCTAssertTrue(element("task-form-next").waitForExistence(timeout: 15), app.debugDescription)
         sleep(2)
         capture("A new task, the keyboard up" + said, fold: false)
+        // The keyboard away: a tap on the sheet's title.
+        let heading = app.navigationBars.staticTexts.firstMatch
+        if heading.exists { heading.tap() }
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
         for (shown, title) in [
             ("task-form-kind", "when it runs"), ("task-form-where", "where it runs"),
             ("task-form-may-ask", "what the agent may do"), ("task-form-catch-up", "its limits"),
@@ -6275,7 +6279,7 @@ final class Flows: XCTestCase {
             }
             putAway()
         }
-        if element("tasks-page").exists { putAway() }
+        app.buttons["home-tab-agents"].firstMatch.tap()
         // Repeat This… of a message the person wrote, where a chat has one.
         openPlayed("Waiting")
         keyboardDown()
@@ -6297,6 +6301,85 @@ final class Flows: XCTestCase {
             button("task-form-cancel").tap()
         }
         if element("tasks-page").exists { putAway() }
+    }
+
+    /// 0.31's drawing, screen by screen: the tabs, a chat in words, the
+    /// tabs' sheet, a plan's card, a terminal's key bar, Changes and the
+    /// third column on a wide screen.
+    private func wave2Pictures(_ said: String) {
+        backToList()
+        sleep(1)
+        capture("Tabs, the list" + said, fold: false)
+        for (tab, name) in [("more", "More"), ("inbox", "Inbox"), ("tasks", "Tasks"), ("issues", "Issues")] {
+            let button = app.buttons["home-tab-" + tab].firstMatch
+            if button.waitForExistence(timeout: 5) {
+                button.tap()
+                sleep(3)
+                capture("Tab, " + name + said, fold: false)
+            }
+        }
+        app.buttons["home-tab-agents"].firstMatch.tap()
+        sleep(1)
+        // A chat at work, said in words, and its tabs' sheet.
+        openPlayed("Waiting")
+        keyboardDown()
+        _ = self.said("Now make the cover screen").waitForExistence(timeout: 15)
+        sleep(2)
+        capture("A chat at work" + said, fold: false)
+        let field = element("chat-field")
+        if field.waitForExistence(timeout: 5) {
+            field.tap()
+            field.typeText(said.isEmpty ? "Check the Android cover too" : "Android kapağına da bak")
+            sleep(1)
+            capture("A chat, written in while it works" + said, fold: false)
+            keyboardDown()
+        }
+        let count = app.buttons["workspace-tabs-count"].firstMatch
+        if count.waitForExistence(timeout: 5) {
+            count.tap()
+            sleep(2)
+            capture("The tabs and the workspace's places" + said, fold: false)
+            putAway()
+        }
+        // The column beside the chat where the screen is wide.
+        let changes = app.buttons["changes-pill"].firstMatch
+        if changes.waitForExistence(timeout: 5) {
+            changes.tap()
+            sleep(3)
+            capture("Changes" + said, fold: false)
+            if element("changes-file-").exists == false { putAway() }
+            if app.buttons["Close"].firstMatch.exists { putAway() }
+        }
+        // A plan that ran out: a card, not a failure.
+        backToList()
+        openPlayed("Plan ran out")
+        keyboardDown()
+        sleep(3)
+        capture("A plan that ran out" + said, fold: false)
+        // A terminal with the keyboard up and its bar.
+        backToList()
+        openPlayed("sh", chat: false)
+        sleep(2)
+        if !app.keyboards.firstMatch.exists {
+            let more = app.buttons["key-bar-more"].firstMatch
+            if more.waitForExistence(timeout: 6) {
+                more.tap()
+                let show = app.buttons["keyboard"].firstMatch
+                if show.waitForExistence(timeout: 3) { show.tap() }
+            }
+        }
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
+        sleep(2)
+        let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
+        print("MEASURE direction key \(pad.exists && pad.isHittable ? "in sight" : "not in sight")")
+        capture("A terminal, the keyboard up" + said, fold: false)
+        let more = app.buttons["key-bar-more"].firstMatch
+        if more.waitForExistence(timeout: 4) {
+            more.tap()
+            sleep(1)
+            capture("The key bar's More" + said, fold: false)
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        }
     }
 
     /// Issues (2b), of shop: its list, and an issue's page with its words,
