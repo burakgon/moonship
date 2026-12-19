@@ -324,9 +324,10 @@ fn who_of(ms: &Moonship, pid: u32) -> Option<(u8, String)> {
 
 /// Right after an update put this version in place, and before its Core
 /// was handed off, a chat of this version runs under a Core of 0.28, which
-/// knows no request of who asked: a chat's client is taken for a program
-/// and told why, a program's too, and each is asked again, until the Core
-/// is handed off and answers. The older binary is named by MOONSHIP_OLDER.
+/// knows no request of who asked: the chat judges its clients as 0.28 did
+/// then, so that the person's window answers and a program in a Terminal
+/// does not, and asks the Core again until it is handed off and answers.
+/// The older binary is named by MOONSHIP_OLDER.
 #[test]
 #[ignore = "needs a Moonship 0.28.0 binary: MOONSHIP_OLDER=PATH cargo test --test e2e -- --ignored --nocapture older_core"]
 fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
@@ -353,11 +354,12 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     let core = ms.core_pid().trim().to_owned();
     let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
     eprintln!("[1] Keeper {keeper} and Core {core} run: {}", std::fs::read_link(format!("/proc/{core}/exe")).map(|p| p.display().to_string()).unwrap_or_default());
-    // 2. A chat of this version in a Terminal of that Core, at once: the
-    // request it asks of who a client is, and what that Core answers.
-    let script = ms.dir.join("card.jsonl");
-    // Shown as a chat, as the window shows one, card and all.
-    std::fs::write(&script, CARD.replacen(r#""can":["stop"],"#, r#""can":["stop"],"form":"chat","#, 1)).unwrap();
+    // 2. A chat of this version in a Terminal of that Core, at once, shown
+    // as a chat, with three cards one after another.
+    let more = |id: &str, code: &str| format!(r#"{{"after":0,"hold":true,"set":[{{"id":"{id}","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":"{code}","choices":[{{"id":"allow","name":"Allow","main":true}},{{"id":"deny","name":"Don't Allow","no":true}}],"state":"open"}}]}}"#);
+    let played = CARD.replacen(r#""can":["stop"],"#, r#""can":["stop"],"form":"chat","#, 1).replacen(r#"{"after":0,"set":[{"id":"i5""#, &format!("{}\n{}\n{}", more("i6", "cargo test"), more("i7", "cargo build"), r#"{"after":0,"set":[{"id":"i5""#), 1);
+    let script = ms.dir.join("cards.jsonl");
+    std::fs::write(&script, played).unwrap();
     let id = ms.open(&[new.to_str().unwrap(), "chat", "--play", script.to_str().unwrap()]);
     let (mut watcher, _) = {
         let mut client = Client::connect_from(&ms, &new, &id);
@@ -370,52 +372,60 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     eprintln!("[2] Who (68) of the Core of 0.28.0: tag {tag}, {words:?}");
     assert!(tag == 4 && words.contains("malformed request"), "{tag} {words}");
     let given = ms.command_from(&new, &["chat", "give", &id, "from outside"]).output().unwrap();
-    eprintln!("[2] chat give, outside every Terminal: exit {:?}, {:?}", given.status.code(), String::from_utf8_lossy(&given.stderr).trim());
-    // 3. The person: a window of this version, then the request it sends
-    // from a client of this version outside every Terminal.
-    // The whole App of this version, as it opens after an update.
+    eprintln!("[2] chat give, outside every Terminal: exit {:?}, {:?} {:?}", given.status.code(), String::from_utf8_lossy(&given.stdout).trim(), String::from_utf8_lossy(&given.stderr).trim());
+    let gave = watcher.until(|l| l.contains("from outside")).pop().unwrap();
+    eprintln!("[2] its words: {gave}");
+    // 3. The person: the whole App of this version, as it opens after an
+    // update, answers the first card.
     let mut window = AppWindow::attend(&mut ms.command_from(&new, &["app", "--control"]));
     window.ask("resize 1280 800");
-    let card = |window: &mut AppWindow, seconds: u64| -> Result<String, String> {
-        let deadline = Instant::now() + Duration::from_secs(seconds);
+    let card = |window: &mut AppWindow, code: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let scene = window.ask("describe").replace("\\n", "\n");
-            if scene.contains("\ntalk-card choice-allow ") {
-                return Ok(scene);
+            if scene.contains("\ntalk-card choice-allow ") && scene.contains(code) {
+                // A card shown a moment ago takes no press yet, as a
+                // person's double click is for the one it began on.
+                std::thread::sleep(Duration::from_secs(2));
+                return;
             }
-            if Instant::now() > deadline {
-                return Err(scene);
-            }
+            assert!(Instant::now() < deadline, "the window never showed the card of {code}:\n{scene}");
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    match card(&mut window, 15) {
-        Ok(_) => {
-            let clicked = window.ask("click-on talk-card choice-allow");
-            std::thread::sleep(Duration::from_secs(2));
-            let scene = window.ask("describe").replace("\\n", "\n");
-            let seen: Vec<&str> = scene.lines().filter(|l| l.contains("restarted") || l.contains("talk-card") || l.contains("-says")).collect();
-            eprintln!("[3] the window's Allow: {clicked}; it shows:\n{}", seen.join("\n"));
-        }
-        Err(scene) => eprintln!("[3] the window of this version shows Terminal {id} under the Core of 0.28.0 as:\n{}", scene.trim_end()),
-    }
-    let chats = |ms: &Moonship| ms.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ") || l.starts_with("talks ")).collect::<Vec<_>>().join(" | ");
-    eprintln!("[3] the chats the Core's layout names: {:?}", chats(&ms));
-    let read = ms.command_from(&new, &["chat", "read", &id, "--json"]).output().unwrap();
-    let ask = String::from_utf8_lossy(&read.stdout).lines().find(|l| l.contains(r#""id":"i4""#)).unwrap_or_default().to_owned();
-    eprintln!("[3] the card now: {ask}");
+    card(&mut window, "cargo bench");
+    eprintln!("[3] the window's Allow: {}", window.ask("click-on talk-card choice-allow"));
+    let answered = watcher.until(|l| l.contains(r#""id":"i4""#) && l.contains(r#""state":"answered""#)).pop().unwrap();
+    eprintln!("[3] the card: {answered}");
+    assert!(answered.contains(r#""choice":"allow""#) && !answered.contains("Terminal ") && !answered.contains("A program"), "{answered}");
+    // A program in a Terminal of that Core, at the second: by the command,
+    // which says no by itself, without the Terminal's environment, and
+    // through connect.
+    watcher.until(|l| l.contains(r#""asks":["i6"]"#));
+    let exe = new.display();
+    let lines = r#"'{"hello":1,"app":"x","last":0}' '{"key":"k1","do":"answer","ask":"i6","choice":"allow"}'"#;
+    let agent = ms.open(&["sh", "-c", &format!("'{exe}' chat answer {id} i6 allow; echo exit $?; env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i6 allow; echo done $?; {{ printf '%s\\n' {lines}; sleep 2; }} | '{exe}' chat connect {id} | grep '\"re\":\"k1\"'; echo over")]);
+    let screen = shown(&agent, "over");
+    eprintln!("[3] a program in a Terminal of that Core:\n{}", screen.trim_end());
+    // The screen breaks lines where its rows end: read without spaces.
+    let flat = |text: &str| text.split_whitespace().collect::<String>();
+    let said = flat(&screen);
+    assert!(said.contains(&flat("so nothing there can answer this. Answer in a window or on a phone. exit 1")), "{screen}");
+    assert!(said.contains(&flat("moonship: Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone. done 1")), "{screen}");
+    assert!(said.contains(&flat(r#"{"re":"k1","error":"Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone."}"#)), "{screen}");
+    // The same request the window sends, from a client of this version
+    // outside every Terminal, answers the second.
     let mut person = Client::connect_from(&ms, &new, &id);
     person.say(r#"{"hello":1,"app":"mac 0.29","by":"MacBook","last":0}"#);
     person.until(|l| l.starts_with(r#"{"ready":true"#));
-    let refused = person.ask(r#"{"do":"answer","ask":"i4","choice":"allow"}"#);
-    eprintln!("[3] the same answer from a client outside every Terminal: {refused}");
-    // A program in a Terminal of that Core: by the command, which says no
-    // by itself, without the Terminal's environment, and through connect.
-    let exe = new.display();
-    let lines = r#"'{"hello":1,"app":"x","last":0}' '{"key":"k1","do":"answer","ask":"i4","choice":"allow"}'"#;
-    let agent = ms.open(&["sh", "-c", &format!("'{exe}' chat answer {id} i4 allow; echo exit $?; env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i4 allow; echo done $?; {{ printf '%s\\n' {lines}; sleep 2; }} | '{exe}' chat connect {id} | grep '\"re\":\"k1\"'; echo over")]);
-    eprintln!("[3] a program in a Terminal of that Core:\n{}", shown(&agent, "over").trim_end());
+    let taken = person.ask(r#"{"do":"answer","ask":"i6","choice":"allow"}"#);
+    eprintln!("[3] the same answer from a client outside every Terminal: {taken}");
+    assert!(taken.contains(r#""ok":true"#), "{taken}");
+    let answered = watcher.until(|l| l.contains(r#""id":"i6""#) && l.contains(r#""state":"answered""#)).pop().unwrap();
+    eprintln!("[3] the card: {answered}");
+    assert!(answered.contains(r#""by":"MacBook","choice":"allow""#), "{answered}");
     // 4. The Core handed off under the running Keeper, as an update does.
+    watcher.until(|l| l.contains(r#""asks":["i7"]"#));
     ms.install_update();
     ms.ok(&["handoff"]);
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -429,33 +439,31 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     eprintln!("[4] the Core's program now: {}", std::fs::read_link(format!("/proc/{}/exe", ms.core_pid().trim())).map(|p| p.display().to_string()).unwrap_or_default());
     eprintln!("[4] Keeper {} still, Core {} now; Who (68): tag {tag}, {words:?}", std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim(), ms.core_pid().trim());
     assert!(tag == 18, "{tag} {words}");
-    let agent = ms.open(&["sh", "-c", &format!("env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i4 allow; echo done $?")]);
+    let agent = ms.open(&["sh", "-c", &format!("env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i7 allow; echo done $?")]);
     let screen = shown(&agent, "done ");
     eprintln!("[4] a program in a Terminal, without its environment:\n{}", screen.trim_end());
     assert!(screen.contains("may read, send and stop") && screen.contains("done 1"), "{screen}");
-    // The same connections as before: asked again, the person's now.
-    let by_window = match card(&mut window, 20) {
-        Ok(_) => {
-            eprintln!("[4] the window's Allow: {}", window.ask("click-on talk-card choice-allow"));
-            true
-        }
-        Err(scene) => {
-            eprintln!("[4] the window shows Terminal {id} as:\n{}", scene.trim_end());
-            eprintln!("[4] the chats the Core's layout names: {:?}", chats(&ms));
-            let answer = person.ask(r#"{"do":"answer","ask":"i4","choice":"allow"}"#);
-            eprintln!("[4] the client of before, asked again, answers: {answer}");
-            assert!(answer.contains(r#""ok":true"#), "{answer}");
-            false
-        }
+    // The same connections as before: asked again, the person's.
+    card(&mut window, "cargo build");
+    eprintln!("[4] the window's Allow: {}", window.ask("click-on talk-card choice-allow"));
+    let read = || {
+        let read = ms.command_from(&new, &["chat", "read", &id, "--json"]).output().unwrap();
+        String::from_utf8_lossy(&read.stdout).lines().find(|l| l.contains(r#""id":"i7""#)).unwrap_or_default().to_owned()
     };
-    let answered = watcher.until(|l| l.contains(r#""state":"answered""#)).pop().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !read().contains(r#""state":"answered""#) {
+        if Instant::now() > deadline {
+            let scene = window.ask("describe").replace("\\n", "\n");
+            panic!("the card of cargo build was not answered: {}\n{scene}", read());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let answered = watcher.until(|l| l.contains(r#""id":"i7""#) && l.contains(r#""state":"answered""#)).pop().unwrap();
     eprintln!("[4] the card: {answered}");
     assert!(answered.contains(r#""choice":"allow""#) && !answered.contains("Terminal "), "{answered}");
-    if by_window {
-        let late = person.ask(r#"{"do":"answer","ask":"i4","choice":"deny"}"#);
-        eprintln!("[4] the client of before, asked again: {late}");
-        assert!(!late.contains("restarted") && !late.contains("cannot tell"), "{late}");
-    }
+    let late = person.ask(r#"{"do":"answer","ask":"i7","choice":"deny"}"#);
+    eprintln!("[4] the client of before, asked again: {late}");
+    assert!(late.contains("answered it already"), "{late}");
 }
 
 #[test]

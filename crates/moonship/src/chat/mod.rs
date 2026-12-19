@@ -1359,7 +1359,7 @@ fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, Str
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
     // Who asked, as this computer's Core places this very process: the
     // chat names a program's words by its Terminal again, whatever it says.
-    let who = crate::who::told(Some(std::process::id()));
+    let (_, who) = crate::who::told_and_judged(Some(std::process::id()));
     if who == crate::who::Who::Older {
         return Err(crate::who::OLDER.into());
     }
