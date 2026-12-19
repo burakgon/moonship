@@ -279,6 +279,31 @@ fn store(all: &BTreeMap<String, Kept>) -> Result<(), String> {
     crate::restore::write(&path, encode(all).as_bytes()).map_err(|_| "Moonship could not save the actions.".to_owned())
 }
 
+/// What is kept is changed by one program at a time, each reading it again
+/// under the lock, so that no Deny is lost to a write in between. One that
+/// would wait longer than `wait` gives up.
+fn lock(wait: std::time::Duration) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    const FAILED: &str = "Moonship could not save the actions.";
+    let path = path().ok_or("Moonship cannot keep actions on this computer.")?;
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
+    }
+    let mut name = path.into_os_string();
+    name.push(".lock");
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&name).map_err(|_| FAILED.to_owned())?;
+    let until = std::time::Instant::now() + wait;
+    loop {
+        if crate::sys::try_lock(&file).map_err(|_| FAILED.to_owned())? {
+            return Ok(file);
+        }
+        if std::time::Instant::now() >= until {
+            return Err("Moonship is saving this computer's actions just now. Try again.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// A file of the project's main checkout, if it is a plain file of a size
 /// to read: never through a link.
 fn read(root: &Path, name: &str) -> Option<String> {
@@ -308,8 +333,7 @@ struct Shared {
 /// The actions the repository's file holds, in its order: none where it
 /// is not there or not read cleanly.
 fn shared(root: &Path) -> Vec<Shared> {
-    let Some(body) = read(root, FILE) else { return vec![] };
-    shared_of(&body)
+    read(root, FILE).map(|body| shared_of(&body)).unwrap_or_default()
 }
 
 /// Whether the repository's file is there but cannot be read as a list
@@ -324,24 +348,32 @@ fn broken(root: &Path) -> bool {
 }
 
 fn shared_of(body: &str) -> Vec<Shared> {
+    entries(body).into_iter().filter_map(|(at, action)| Some(Shared { action: action?, text: body.get(at)?.to_owned() })).collect()
+}
+
+/// Each entry of the repository's list, where it is in the file, with the
+/// action this version reads of it: none of one it leaves, which cannot be
+/// read, has a name an entry before it has, or comes after the first
+/// [`MOST`].
+fn entries(body: &str) -> Vec<(std::ops::Range<usize>, Option<Action>)> {
     let Some(value) = json::parse(body) else { return vec![] };
     let Some(Value { kind: Kind::Array(items), .. }) = value.get("actions") else { return vec![] };
-    let mut out: Vec<Shared> = vec![];
-    for item in items.iter().take(MOST) {
-        let Some(action) = Action::read(body, item) else { continue };
-        if out.iter().any(|s| s.action.name.eq_ignore_ascii_case(&action.name)) {
-            continue;
-        }
-        let text = body.get(item.start..item.end).unwrap_or_default().to_owned();
-        out.push(Shared { action, text });
+    let mut names: Vec<String> = vec![];
+    let mut out = vec![];
+    for (at, item) in items.iter().enumerate() {
+        let action = Action::read(body, item).filter(|action| at < MOST && !names.iter().any(|name| name.eq_ignore_ascii_case(&action.name)));
+        names.extend(action.as_ref().map(|action| action.name.clone()));
+        out.push((item.start..item.end, action));
     }
     out
 }
 
 /// Writes the repository's file anew with `actions`: those it held as
-/// they were written, the rest as Moonship writes them; and takes it away
-/// where none is left and Moonship wrote it.
-fn write_shared(root: &Path, old: &[Shared], actions: &[Action]) -> Result<(), String> {
+/// they were written, the rest as Moonship writes them. What this version
+/// does not read stays as it was: entries it leaves, each after the one it
+/// followed, and the rest of the file round the list. The file goes where
+/// nothing else is left in it.
+fn write_shared(root: &Path, body: Option<&str>, actions: &[Action]) -> Result<(), String> {
     let folder = root.join(".moonship");
     let file = root.join(FILE);
     for at in [&folder, &file] {
@@ -349,7 +381,22 @@ fn write_shared(root: &Path, old: &[Shared], actions: &[Action]) -> Result<(), S
             return Err(format!("{} is a link: Moonship writes no file through it.", at.display()));
         }
     }
-    if actions.is_empty() {
+    let body = body.unwrap_or_default();
+    let entries = entries(body);
+    // Each left entry, after how many read ones it came.
+    let mut left: Vec<(usize, &str)> = vec![];
+    let mut old: Vec<Shared> = vec![];
+    for (at, action) in entries {
+        let text = body.get(at).unwrap_or_default().trim();
+        match action {
+            Some(action) => old.push(Shared { action, text: text.to_owned() }),
+            None => left.push((old.len(), text)),
+        }
+    }
+    let value = json::parse(body);
+    let list = value.as_ref().and_then(|v| v.get("actions")).filter(|list| matches!(list.kind, Kind::Array(_)));
+    let more = matches!(value.as_ref().map(|v| &v.kind), Some(Kind::Object(members)) if members.iter().any(|m| !matches!(m.name.as_str(), "version" | "actions")));
+    if actions.is_empty() && left.is_empty() && !more {
         if file.exists() {
             std::fs::remove_file(&file).map_err(|e| format!("Could not take {FILE} away: {e}"))?;
             // The folder goes too where nothing else is in it.
@@ -357,21 +404,48 @@ fn write_shared(root: &Path, old: &[Shared], actions: &[Action]) -> Result<(), S
         }
         return Ok(());
     }
-    let rows: Vec<String> = actions
-        .iter()
-        .map(|action| match old.iter().find(|s| s.action == *action) {
-            Some(s) => format!("    {}", s.text.trim()),
+    let mut rows: Vec<String> = vec![];
+    let lefts = |rows: &mut Vec<String>, after: &dyn Fn(usize) -> bool| rows.extend(left.iter().filter(|(n, _)| after(*n)).map(|(_, text)| format!("    {text}")));
+    for (at, action) in actions.iter().enumerate() {
+        lefts(&mut rows, &|n| n == at);
+        rows.push(match old.iter().find(|s| s.action == *action) {
+            Some(s) => format!("    {}", s.text),
             None => format!("    {}", action.json()),
-        })
-        .collect();
-    let text = format!("{{\n  \"version\": 1,\n  \"actions\": [\n{}\n  ]\n}}\n", rows.join(",\n"));
+        });
+    }
+    lefts(&mut rows, &|n| n >= actions.len());
+    let array = if rows.is_empty() { "[]".to_owned() } else { format!("[\n{}\n  ]", rows.join(",\n")) };
+    let text = match list.and_then(|list| Some((body.get(..list.start)?, body.get(list.end..)?))) {
+        Some((before, after)) => format!("{before}{array}{after}"),
+        None => format!("{{\n  \"version\": 1,\n  \"actions\": {array}\n}}\n"),
+    };
     std::fs::create_dir_all(&folder).map_err(|e| format!("Could not make {}: {e}", folder.display()))?;
-    let partial = folder.join(format!(".actions.json.{}", std::process::id()));
-    std::fs::write(&partial, text.as_bytes()).map_err(|e| format!("Could not write {FILE}: {e}"))?;
-    std::fs::rename(&partial, &file).map_err(|e| {
+    let (partial, mut written) = partial(&folder).map_err(|e| format!("Could not write {FILE}: {e}"))?;
+    let wrote = std::io::Write::write_all(&mut written, text.as_bytes()).and_then(|()| std::fs::rename(&partial, &file));
+    wrote.map_err(|e| {
         let _ = std::fs::remove_file(&partial);
         format!("Could not write {FILE}: {e}")
     })
+}
+
+/// A new file beside the repository's to write it in first: never one that
+/// stands there, so never through a link a repository holds in its place.
+/// What an earlier Moonship that stopped left there is a plain file, and
+/// goes first.
+fn partial(folder: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut failed = std::io::Error::other("no name is free");
+    for n in 0..4 {
+        let at = folder.join(format!(".actions.json.{}{}", std::process::id(), if n == 0 { String::new() } else { format!("-{n}") }));
+        if std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.file_type().is_file()) {
+            let _ = std::fs::remove_file(&at);
+        }
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o666).open(&at) {
+            Ok(file) => return Ok((at, file)),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
 }
 
 /// Every action of the project at `root`: its setup first, then the
@@ -532,9 +606,13 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
     if needs_person(args) && !person {
         return Err(PERSON.into());
     }
+    // What is kept is read again under the lock, and written before it
+    // goes.
+    let _lock = lock(std::time::Duration::from_secs(2))?;
     let mut all = load();
     let mut kept = all.get(root).cloned().unwrap_or_default();
-    let old = shared(Path::new(root));
+    let body = read(Path::new(root), FILE);
+    let old = body.as_deref().map(shared_of).unwrap_or_default();
     let mut repository: Vec<Action> = old.iter().map(|s| s.action.clone()).collect();
     let setups = super::setup::load();
     let listed = list_with(root, Some(&kept), &setups);
@@ -641,7 +719,7 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
         if unread {
             return Err(format!("{FILE} cannot be read: correct it or take it away, and Moonship writes it again. It writes nothing over it."));
         }
-        write_shared(Path::new(root), &old, &repository)?;
+        write_shared(Path::new(root), body.as_deref(), &repository)?;
     }
     // Consents to what the repository no longer says go; while its file
     // cannot be read, say in the middle of a merge, they stay.
@@ -692,8 +770,11 @@ pub fn find(folder: &str, id: &str) -> Option<(Listed, String)> {
     listed.into_iter().find(|l| l.id == id || l.action.name.eq_ignore_ascii_case(id)).map(|l| (l, root))
 }
 
-/// Notes the action run last of a project, for its button.
+/// Notes the action run last of a project, for its button. The Core waits
+/// for no one: while another program changes what is kept, it is not
+/// noted.
 pub fn note_last(root: &str, id: &str) {
+    let Ok(_lock) = lock(std::time::Duration::ZERO) else { return };
     let mut all = load();
     let kept = all.entry(root.to_owned()).or_default();
     if kept.last != id {
@@ -1338,19 +1419,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join(".moonship")).unwrap();
         let file = folder.join(FILE);
-        std::fs::write(&file, r#"{"version":1,"actions":[{"name":"Dev","command":"pnpm dev","icon":"play","team":"web"},{"name":"Lint","command":"pnpm lint"}]}"#).unwrap();
+        // Besides what it reads: a member of the team's, an entry it
+        // cannot read, and a twin of a name.
+        let long = "n".repeat(NAME_MOST + 1);
+        let body = format!(
+            r#"{{"version":1,"owner":"web team","actions":[{{"name":"Dev","command":"pnpm dev","icon":"play","team":"web"}},{{"name":"{long}","command":"x"}},{{"name":"Lint","command":"pnpm lint"}},{{"name":"dev","command":"twin"}}]}}"#
+        );
+        std::fs::write(&file, &body).unwrap();
         let old = shared(&folder);
         assert_eq!(old.len(), 2);
         let mut actions: Vec<Action> = old.iter().map(|s| s.action.clone()).collect();
         actions[1].command = "pnpm lint --fix".into();
         actions.push(Action { name: "Test".into(), command: "pnpm test".into(), icon: "test".into(), ..Action::default() });
-        write_shared(&folder, &old, &actions).unwrap();
+        write_shared(&folder, Some(&body), &actions).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains(r#""team":"web""#), "{text}");
+        for kept in [r#""team":"web""#, r#""owner":"web team""#, &format!(r#"{{"name":"{long}","command":"x"}}"#), r#"{"name":"dev","command":"twin"}"#] {
+            assert!(text.contains(kept), "{text}");
+        }
         let again: Vec<Action> = shared(&folder).into_iter().map(|s| s.action).collect();
         assert_eq!(again, actions);
         assert!(!broken(&folder));
-        write_shared(&folder, &shared(&folder), &[]).unwrap();
+        // With none of its own left, what it did not read stays.
+        let body = std::fs::read_to_string(&file).unwrap();
+        write_shared(&folder, Some(&body), &[]).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(shared(&folder).iter().map(|s| s.action.command.as_str()).eq(["twin"]) && text.contains(r#""owner":"web team""#), "{text}");
+        std::fs::write(&file, r#"{"version":1,"actions":[{"name":"Dev","command":"pnpm dev"}]}"#).unwrap();
+        let body = std::fs::read_to_string(&file).unwrap();
+        write_shared(&folder, Some(&body), &[]).unwrap();
         assert!(!file.exists() && !folder.join(".moonship").exists());
         assert!(!broken(&folder));
         // A file in the middle of a merge is not read, and nothing is
@@ -1358,6 +1454,26 @@ mod tests {
         std::fs::create_dir_all(folder.join(".moonship")).unwrap();
         std::fs::write(&file, "{\"actions\":[\n<<<<<<< HEAD\n").unwrap();
         assert!(broken(&folder) && shared(&folder).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_link_planted_where_the_file_is_first_written_is_not_written_through() {
+        let folder = std::env::temp_dir().join(format!("ms-actions-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join(".moonship")).unwrap();
+        let victim = folder.join("victim");
+        std::fs::write(&victim, "kept\n").unwrap();
+        // A repository commits links where Moonship would write first.
+        for n in 0..2 {
+            let at = folder.join(format!(".moonship/.actions.json.{}{}", std::process::id(), if n == 0 { String::new() } else { format!("-{n}") }));
+            std::os::unix::fs::symlink(&victim, at).unwrap();
+        }
+        let dev = Action { name: "Dev".into(), command: "pnpm dev".into(), icon: "play".into(), ..Action::default() };
+        write_shared(&folder, None, std::slice::from_ref(&dev)).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
+        assert_eq!(shared(&folder).into_iter().map(|s| s.action).collect::<Vec<_>>(), [dev]);
+        assert!(std::fs::symlink_metadata(folder.join(format!(".moonship/.actions.json.{}", std::process::id()))).unwrap().file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&folder);
     }
 
