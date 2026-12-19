@@ -181,24 +181,60 @@ impl Viewer {
             self.voice.forget_offers(&computer);
             return;
         }
-        let done = if key.is_empty() { crate::hearing::keys::remove(id) } else { crate::hearing::keys::set(id, key) };
+        if key.is_empty() {
+            return;
+        }
+        let done = crate::hearing::keys::set(id, key);
         match done {
             Ok(()) => {
                 self.voice.stamp += 1;
                 self.voice.forget_catalog(id);
-                if key.is_empty() {
-                    self.voice.check(id, "The key is forgotten.".into());
-                } else {
-                    // Given a key, it is who hears: the person chose it.
-                    if self.settings.voice.hears.is_empty() || !self.voice.ready.contains(&id) {
-                        let _ = self.write_setting(view, "voice-hears", id);
-                    }
-                    self.voice_check(view, id);
+                // Given a key, it is who hears: the person chose it.
+                if self.settings.voice.hears.is_empty() || !self.voice.ready.contains(&id) {
+                    let _ = self.write_setting(view, "voice-hears", id);
                 }
+                self.voice_check(view, id);
             }
             Err(why) => self.voice.check(id, format!("Could not keep the key: {why}")),
         }
         self.voice_sync(view);
+    }
+
+    /// A model named by hand: the service's model from now on, and the
+    /// service who hears.
+    pub(super) fn voice_named_model(&mut self, view: View, name: &str, model: &str) -> Result<(), ()> {
+        use crate::app::settings_screen::MODEL_FIELDS;
+        let Some(id) = MODEL_FIELDS.iter().position(|n| *n == name).and_then(|i| talking::HEARS.get(i).copied()) else { return Err(()) };
+        let models = self.settings.voice.with_model(id, model);
+        self.write_setting(view, "voice-models", &models)?;
+        self.write_setting(view, "voice-hears", id)
+    }
+
+    /// Asks once before a service's key is forgotten.
+    pub(super) fn voice_forget(&mut self, view: View, i: u8) {
+        use crate::app::question::{Question, Tone, Words};
+        let Some(p) = talking::HEARS.get(usize::from(i)).and_then(|id| crate::hearing::providers::of(id)) else { return };
+        let words = Words { card: "forget-key card", cancel: "cancel", accept: "forget" };
+        let mut lines = vec![(Tone::Plain, format!("Moonship forgets your {} key here. The key itself stays valid at {}.", p.name, p.name))];
+        if self.settings.voice.hears == p.id {
+            lines.push((Tone::Plain, "Nobody hears your words until you choose who does.".to_owned()));
+        }
+        let question = Question::new(words, format!("Forget your {} key?", p.name), lines, "Forget Key");
+        self.ask(view, super::confirm::Matter::ForgetKey(p.id), question);
+    }
+
+    /// The key forgotten, once the person said so.
+    pub(super) fn voice_forgotten(&mut self, view: View, id: &'static str) {
+        match crate::hearing::keys::remove(id) {
+            Ok(()) => {
+                self.voice.stamp += 1;
+                self.voice.forget_catalog(id);
+                self.voice.check(id, "The key is forgotten.".into());
+            }
+            Err(why) => self.voice.check(id, format!("Could not forget the key: {why}")),
+        }
+        self.voice_sync(view);
+        view.request_frame();
     }
 
     /// Checks a service by reading its list of models: said under its row.
@@ -374,6 +410,10 @@ impl Viewer {
         for (model, name) in p.models {
             choose(&mut menu, model, name);
         }
+        // One it does not list, or does not know yet: by its name.
+        if !p.models.iter().any(|(m, _)| *m == held) && !held.is_empty() {
+            choose(&mut menu, &held, &held);
+        }
         match self.voice.catalog(p.id).cloned() {
             None => {
                 let server = choices.server.clone();
@@ -398,6 +438,8 @@ impl Viewer {
                 }
             }
         }
+        menu.rule();
+        menu.add("Type a Model's Name…", Offer::VoiceTypeModel(i));
         self.offer_at(view, menu, Some(under));
     }
 

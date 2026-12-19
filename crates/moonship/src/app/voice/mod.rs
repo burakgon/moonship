@@ -21,7 +21,6 @@
 pub mod ear;
 mod paint;
 pub mod stream;
-#[cfg(target_os = "linux")]
 mod record;
 pub mod words;
 

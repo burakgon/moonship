@@ -150,6 +150,7 @@ impl Viewer {
             Outcome::Shortcuts => self.open_shortcuts(view, true),
             Outcome::VoiceTest => self.voice_test(view),
             Outcome::VoiceModel => self.voice_model(view),
+            Outcome::VoiceForget(i) => self.voice_forget(view, i),
         }
         true
     }
@@ -157,10 +158,14 @@ impl Viewer {
     /// Writes a setting to the file, its own line and no other, and applies
     /// what the file says then. Why it could not is said on the card.
     pub(super) fn write_setting(&mut self, view: View, name: &'static str, value: &str) -> Result<(), ()> {
-        // A key is kept where keys are, never in the file.
+        // A key is kept where keys are, never in the file; a model named by
+        // hand is the service's, in the file's own line of models.
         if name.starts_with("voice-key") {
             self.voice_key(view, name, value);
             return Ok(());
+        }
+        if name.starts_with("voice-model-") {
+            return self.voice_named_model(view, name, value);
         }
         let written = match settings::path() {
             Some(path) => settings::write_setting(&path, name, value).map_err(|problem| problem.briefly()),

@@ -132,17 +132,16 @@ pub fn ear() -> Option<Box<dyn Ear>> {
     if let Some(path) = std::env::var_os("MOONSHIP_VOICE_SCRIPT") {
         return Some(Box::new(Script::new(path.into())));
     }
-    mac().or_else(linux)
+    // A recorder named in the environment comes first: a lab's stand-in.
+    if std::env::var_os("MOONSHIP_RECORDER").is_some_and(|v| v != "none") {
+        return recorder();
+    }
+    mac().or_else(recorder)
 }
 
-#[cfg(target_os = "linux")]
-fn linux() -> Option<Box<dyn Ear>> {
+/// The system's recorder program on Linux, or the one named.
+fn recorder() -> Option<Box<dyn Ear>> {
     super::record::Recorders::found().map(|r| Box::new(r) as Box<dyn Ear>)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn linux() -> Option<Box<dyn Ear>> {
-    None
 }
 
 #[cfg(target_os = "macos")]

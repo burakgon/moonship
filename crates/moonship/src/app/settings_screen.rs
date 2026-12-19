@@ -104,8 +104,12 @@ pub enum Part {
     /// and its test; how the words are tidied.
     Pick(u8),
     Model(u8),
+    /// A model named by hand, where a service lists none or not the one
+    /// wanted; and a key forgotten, asked once.
+    ModelField(u8),
     AddKey(u8),
     KeyField(u8),
+    Forget(u8),
     Server,
     Microphone,
     Test,
@@ -168,6 +172,9 @@ pub enum Outcome {
     /// The model chosen on this computer downloaded, or its download
     /// stopped.
     VoiceModel,
+    /// A service's key to forget, by its place in `voice::HEARS`, once
+    /// the person said so.
+    VoiceForget(u8),
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -685,7 +692,7 @@ impl Row {
             Part::Sends => Row::Sends,
             Part::Silence => Row::Silence,
             Part::Words => Row::Words,
-            Part::Pick(i) | Part::Model(i) | Part::AddKey(i) | Part::KeyField(i) => Row::Hears(i),
+            Part::Pick(i) | Part::Model(i) | Part::ModelField(i) | Part::AddKey(i) | Part::KeyField(i) | Part::Forget(i) => Row::Hears(i),
             Part::Server => Row::Hears(9),
             Part::Microphone | Part::Test => Row::Microphone,
             Part::Tidy => Row::Tidy,
@@ -1030,7 +1037,7 @@ impl Part {
 
     /// Whether it is a field typed in.
     fn field(self) -> bool {
-        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet | Part::Server | Part::KeyField(_))
+        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet | Part::Server | Part::KeyField(_) | Part::ModelField(_))
     }
 
     /// The setting a field writes.
@@ -1042,15 +1049,20 @@ impl Part {
             Part::Quiet => "quiet-hours",
             Part::Server => "voice-server",
             Part::KeyField(i) => KEY_FIELDS.get(usize::from(i)).copied().unwrap_or("voice-key"),
+            Part::ModelField(i) => MODEL_FIELDS.get(usize::from(i)).copied().unwrap_or("voice-model"),
             _ => "folder",
         }
     }
 
     /// The part of a field by the setting it writes.
     fn of_field(name: &str) -> Option<Part> {
-        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server].into_iter().chain((0..10).map(Part::KeyField)).find(|part| part.field_name() == name)
+        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server].into_iter().chain((0..10).map(Part::KeyField)).chain((0..10).map(Part::ModelField)).find(|part| part.field_name() == name)
     }
 }
+
+/// The names a model typed by hand writes, by the same places: the window
+/// makes them the service's model in `voice-models`.
+pub const MODEL_FIELDS: [&str; 10] = ["voice-model", "voice-model-model", "voice-model-computer", "voice-model-openrouter", "voice-model-openai", "voice-model-groq", "voice-model-mistral", "voice-model-elevenlabs", "voice-model-grok", "voice-model-server"];
 
 /// The names a key's field writes, by its place in `voice::HEARS`: never
 /// to the settings file; the window keeps the key where keys are kept.
@@ -1345,6 +1357,12 @@ impl SettingsScreen {
         self.reveal(now, size, scale);
     }
 
+    /// Opens the field of a model named by hand, by its place.
+    pub fn type_model(&mut self, i: u8, now: &Now) {
+        self.show_section(Section::Voice);
+        self.open(Part::ModelField(i), now);
+    }
+
     /// Opens the field for a key of who hears, by its place.
     pub fn type_key(&mut self, i: u8, now: &Now) {
         self.show_section(Section::Voice);
@@ -1503,7 +1521,7 @@ impl SettingsScreen {
             Part::Light => look(now.settings) != Look::Dark,
             Part::Dark => look(now.settings) != Look::Light,
             // Talking off, its choices wait.
-            Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words | Part::Pick(_) | Part::Model(_) | Part::AddKey(_) | Part::KeyField(_) | Part::Server | Part::Microphone | Part::Test | Part::Tidy => {
+            Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words | Part::Pick(_) | Part::Model(_) | Part::ModelField(_) | Part::AddKey(_) | Part::KeyField(_) | Part::Forget(_) | Part::Server | Part::Microphone | Part::Test | Part::Tidy => {
                 now.settings.voice.on
             }
             // Sounds off, what a sound is waits.
@@ -1565,6 +1583,8 @@ impl SettingsScreen {
             }
             Part::Server => visible(&settings.voice.server),
             Part::KeyField(_) => String::new(),
+            Part::ModelField(i) => crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| settings.voice.model(id)).unwrap_or_default(),
+            Part::Forget(_) => "Forget Key…".into(),
             Part::Microphone => microphone_label(settings),
             Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
             Part::Tidy => tidy_label(&settings.voice.tidy),
@@ -1757,7 +1777,7 @@ impl SettingsScreen {
                         for part in self.hears_parts(i, now).into_iter().rev() {
                             let width = match part {
                                 Part::Pick(_) => px(22.),
-                                Part::KeyField(_) => px(240.).min(room).max(px(160.).min(room)),
+                                Part::KeyField(_) | Part::ModelField(_) => px(240.).min(room).max(px(160.).min(room)),
                                 Part::Server => px(220.).min(room).max(px(150.).min(room)),
                                 Part::Model(_) => the::select_wide(&Self::shows(part, now), scale).max(px(120.)).min(px(260.)).min(room),
                                 _ => the::button_wide(&self.button(part, now), false, scale),
@@ -1978,12 +1998,15 @@ impl SettingsScreen {
         let Some((part, field)) = &self.typing else { return Ok(None) };
         let (name, held) = (part.field_name(), &Self::held(*part, now));
         let text = field.value.clone();
-        // A key goes where keys are kept, as typed; empty, it is forgotten.
-        if let Part::KeyField(_) = *part {
+        // A key goes where keys are kept, as typed; a model named by hand
+        // becomes the service's. Empty, nothing is written: a key is
+        // forgotten by its own button.
+        if let Part::KeyField(_) | Part::ModelField(_) = *part {
             self.left = Some((*part, String::new()));
             self.typing = None;
             (self.refused, self.told) = (None, None);
-            return Ok(Some((name, text.trim().to_owned())));
+            let text = text.trim().to_owned();
+            return Ok((!text.is_empty() && !text.chars().any(char::is_control)).then_some((name, text)));
         }
         let kept = match *part {
             _ if text == *held => Ok(held.clone()),
@@ -2022,6 +2045,7 @@ impl SettingsScreen {
             Part::Quiet => quiet_words(settings.rings.quiet),
             Part::Server => settings.voice.server.clone(),
             Part::KeyField(_) => String::new(),
+            Part::ModelField(i) => crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| settings.voice.model(id)).unwrap_or_default(),
             _ => settings.folder.clone(),
         }
     }
@@ -2032,6 +2056,8 @@ impl SettingsScreen {
         let id = crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default();
         let ready = crate::app::voice::known().ready.contains(&id);
         let typing = matches!(self.typing, Some((Part::KeyField(j), _)) if j == i);
+        let naming = matches!(self.typing, Some((Part::ModelField(j), _)) if j == i);
+        let model = if naming { Part::ModelField(i) } else { Part::Model(i) };
         let mut parts = Vec::new();
         match id {
             crate::app::voice::APPLE => {}
@@ -2052,12 +2078,19 @@ impl SettingsScreen {
             "server" => {
                 parts.push(Part::Server);
                 if crate::hearing::providers::root(&now.settings.voice.server).is_some() {
-                    parts.push(Part::Model(i));
-                    parts.push(if typing { Part::KeyField(i) } else { Part::AddKey(i) });
+                    if typing {
+                        parts.push(Part::KeyField(i));
+                        if crate::hearing::keys::has(id) {
+                            parts.push(Part::Forget(i));
+                        }
+                    } else {
+                        parts.extend([model, Part::AddKey(i)]);
+                    }
                 }
             }
+            _ if typing && ready => parts.extend([Part::KeyField(i), Part::Forget(i)]),
             _ if typing => parts.push(Part::KeyField(i)),
-            _ if ready => parts.extend([Part::Model(i), Part::AddKey(i)]),
+            _ if ready => parts.extend([model, Part::AddKey(i)]),
             _ => parts.push(Part::AddKey(i)),
         }
         parts.push(Part::Pick(i));
@@ -2131,6 +2164,10 @@ impl SettingsScreen {
                 Answer::default()
             }
             Part::Test => Outcome::VoiceTest.into(),
+            Part::Forget(i) => {
+                self.typing = None;
+                Outcome::VoiceForget(i).into()
+            }
             menu if menu.menu() => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
@@ -2621,6 +2658,7 @@ impl SettingsScreen {
                 let key_shape = |i: u8| crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| crate::hearing::providers::of(id)).map_or("Your key", |p| if p.key_shape.is_empty() { "Your key" } else { p.key_shape });
                 let empty = match part {
                     Part::KeyField(i) => key_shape(i),
+                    Part::ModelField(_) => "The model's name, as the service writes it",
                     Part::Server => "http://localhost:8000/v1",
                     Part::Command => "Login shell",
                     Part::Words => "None yet",
@@ -2660,7 +2698,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Test => {
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Test | Part::Forget(_) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             Part::Pick(i) => {
@@ -2766,6 +2804,8 @@ impl SettingsScreen {
                 Part::Model(i) => format!("voice-model.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
                 Part::AddKey(i) => format!("voice-key.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
                 Part::KeyField(i) => format!("voice-key-field.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::ModelField(i) => format!("voice-model-field.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::Forget(i) => format!("voice-forget.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
                 Part::Server => "voice-server".to_owned(),
                 Part::Microphone => "voice-microphone".to_owned(),
                 Part::Test => "voice-test".to_owned(),

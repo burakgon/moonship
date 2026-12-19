@@ -84,6 +84,8 @@ pub(super) enum Offer {
     VoiceSettings,
     /// A model deleted from this computer.
     VoiceDelete(String),
+    /// The field of a model named by hand, by its place.
+    VoiceTypeModel(u8),
     /// What the file in front does of itself.
     File(crate::app::files::Item),
     /// What is done to a computer of the card, and the network its code is
@@ -996,6 +998,12 @@ impl Viewer {
             Offer::VoiceKey(computer, service) => self.voice_remote_key(view, computer, service),
             Offer::VoiceSettings => drop(self.settings_section(view, "voice")),
             Offer::VoiceDelete(id) => self.voice_delete(view, &id),
+            Offer::VoiceTypeModel(i) => {
+                let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
+                if let Some(card) = &mut self.screen {
+                    card.type_model(i, &now);
+                }
+            }
             Offer::File(item) => {
                 if let Some(file) = &mut self.files {
                     file.choose(view, item);

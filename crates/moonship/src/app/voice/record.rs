@@ -3,7 +3,10 @@
 //! of ALSA), 16-bit mono at 16 kHz on its standard output, for a hearer to
 //! make words of. Linux has no recognizer of the system's, so a person
 //! there chooses who hears in Settings, Voice.
-#![cfg(target_os = "linux")]
+//!
+//! `MOONSHIP_RECORDER` names a program to record with in their place, on
+//! any computer: a lab's stand-in that plays a recording, so that nothing
+//! asks for a microphone or hears one. `none` names no recorder at all.
 
 use super::ear::{Access, Ear, Failure, Hearing, Heard, How, Language};
 use desktop::window::Waker;
@@ -13,25 +16,29 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The recorders this computer has, the first found used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Program {
     PipeWire,
     Pulse,
     Alsa,
+    /// The program `MOONSHIP_RECORDER` names: its output is the sound.
+    Given(std::path::PathBuf),
 }
 
 impl Program {
-    fn name(self) -> &'static str {
+    fn name(&self) -> String {
         match self {
-            Program::PipeWire => "pw-record",
-            Program::Pulse => "parec",
-            Program::Alsa => "arecord",
+            Program::PipeWire => "pw-record".into(),
+            Program::Pulse => "parec".into(),
+            Program::Alsa => "arecord".into(),
+            Program::Given(path) => path.to_string_lossy().into_owned(),
         }
     }
 
     /// Its arguments, recording from `microphone` or the system's own.
-    fn arguments(self, microphone: Option<&str>) -> Vec<String> {
+    fn arguments(&self, microphone: Option<&str>) -> Vec<String> {
         let mut args: Vec<String> = match self {
+            Program::Given(_) => return Vec::new(),
             Program::PipeWire => ["--rate", "16000", "--channels", "1", "--format", "s16"].map(String::from).to_vec(),
             Program::Pulse => ["--raw", "--rate=16000", "--channels=1", "--format=s16le"].map(String::from).to_vec(),
             Program::Alsa => ["-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"].map(String::from).to_vec(),
@@ -41,9 +48,10 @@ impl Program {
                 Program::PipeWire => args.extend(["--target".to_owned(), device.to_owned()]),
                 Program::Pulse => args.push(format!("--device={device}")),
                 Program::Alsa => args.extend(["-D".to_owned(), device.to_owned()]),
+                Program::Given(_) => {}
             }
         }
-        if self == Program::PipeWire {
+        if *self == Program::PipeWire {
             args.push("-".to_owned());
         }
         args
@@ -64,10 +72,18 @@ impl Recorders {
     /// `MOONSHIP_RECORDER=none`, as tests of the window say it, finds none:
     /// their window is laid out as one with no talking.
     pub fn found() -> Option<Recorders> {
-        if std::env::var_os("MOONSHIP_RECORDER").is_some_and(|v| v == "none") {
+        match std::env::var_os("MOONSHIP_RECORDER") {
+            Some(v) if v == "none" => return None,
+            Some(v) => {
+                let path = std::path::PathBuf::from(v);
+                return (path.is_absolute() && path.is_file()).then_some(Recorders { program: Program::Given(path) });
+            }
+            None => {}
+        }
+        if !cfg!(target_os = "linux") {
             return None;
         }
-        [Program::PipeWire, Program::Pulse, Program::Alsa].into_iter().find(|p| on_path(p.name())).map(|program| Recorders { program })
+        [Program::PipeWire, Program::Pulse, Program::Alsa].into_iter().find(|p| on_path(&p.name())).map(|program| Recorders { program })
     }
 }
 
@@ -144,7 +160,7 @@ impl Ear for Recorders {
     /// PulseAudio's and PipeWire's sources that are microphones, not the
     /// sound of a speaker played back.
     fn microphones(&self) -> Vec<(String, String)> {
-        if self.program == Program::Alsa || !on_path("pactl") {
+        if matches!(self.program, Program::Alsa | Program::Given(_)) || !on_path("pactl") {
             return Vec::new();
         }
         let Ok(out) = Command::new("pactl").args(["list", "sources", "short"]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return Vec::new() };
