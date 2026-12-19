@@ -1,3 +1,8 @@
+//! Not in 0.30.0, where nothing is locked (`profiles::LOCKING`): every
+//! start's locked names are none, so nothing here reads, waits or parks;
+//! it comes back with locking. What a client waits for still goes with it,
+//! and is known by its connection's serial.
+//!
 //! The locked values of profiles (0.30), which live in the Keychain on a
 //! Mac: macOS may ask the person, or the keychain may be locked, and the
 //! Core never waits for either. So whatever reads or writes them runs on a
@@ -47,17 +52,6 @@ pub(super) enum Waits {
     /// The values of the profile `id` for a start, which is asked again
     /// from `frame`, as the client sent it, once they are read.
     Start { id: String, frame: Vec<u8> },
-    /// Every reading in flight, before `frame` is asked at all.
-    Reads { frame: Vec<u8> },
-    /// The answer of what runs on a thread, and what the Core does after.
-    Reply(Receiver<Reply>, After),
-}
-
-/// What the Core does once the answer came.
-pub(super) enum After {
-    Nothing,
-    /// The profiles changed: their values read anew, and looked at anew.
-    Profiles,
 }
 
 impl Core {
@@ -76,11 +70,6 @@ impl Core {
         if let Some(serial) = self.serial(fd) {
             self.parked.push(Parked { fd, serial, waits });
         }
-    }
-
-    /// Whether a profile's locked values are being read now.
-    pub(super) fn reading_locked(&self) -> bool {
-        self.locked.values().any(|read| matches!(read, Read::Reading(..)))
     }
 
     /// The locked values of the profile `id`, named `names` now, for a
@@ -140,37 +129,6 @@ impl Core {
         self.locked.insert(id.to_owned(), read);
     }
 
-    /// Reads, here and now, the locked values of the profiles `ids`, each
-    /// in one look bounded by `secrets`: Restore's, which opens nothing it
-    /// cannot open as it was, once at the Core's start.
-    pub(super) fn read_locked_now(&mut self, ids: &[String]) {
-        let profiles = crate::profiles::read();
-        for id in ids {
-            let Some(profile) = profiles.of(id).filter(|profile| !profile.secret_names().is_empty()) else { continue };
-            if matches!(self.locked.get(id), Some(Read::Done(Ok(_)))) {
-                continue;
-            }
-            self.locked.insert(id.clone(), Read::Done(profile.secret_values()));
-        }
-    }
-
-    /// Answers the client `fd` with what `job` gives on a thread of its
-    /// own; then `after`.
-    pub(super) fn park_reply(&mut self, fd: RawFd, job: impl FnOnce() -> Reply + Send + 'static, after: After) {
-        let (tell, told) = mpsc::channel();
-        if std::thread::Builder::new().name("profiles-change".into()).spawn(move || drop(tell.send(job()))).is_err() {
-            self.send(fd, &Reply::Failed { reason: "Moonship could not do that now.".into() });
-            return;
-        }
-        self.park(fd, Waits::Reply(told, after));
-    }
-
-    /// Holds `request` of the client `fd` until no profile's locked values
-    /// are being read, before it does anything.
-    pub(super) fn park_until_read(&mut self, fd: RawFd, request: Request) {
-        self.park(fd, Waits::Reads { frame: request.encode() });
-    }
-
     /// Parks the client `fd` whose start waits for the locked values the
     /// last `locked_values` found still read, where `again` says its
     /// request is asked again safely: its start is the first thing it does.
@@ -214,52 +172,24 @@ impl Core {
                 self.parked.remove(at);
                 continue;
             }
-            // What ended: a read the start waits for, every read, or a
-            // thread's answer.
-            let answer = match &self.parked[at].waits {
-                Waits::Start { id, .. } if matches!(self.locked.get(id), Some(Read::Reading(..))) => {
-                    at += 1;
-                    continue;
-                }
-                Waits::Reads { .. } if self.reading_locked() => {
-                    at += 1;
-                    continue;
-                }
-                Waits::Start { .. } | Waits::Reads { .. } => None,
-                Waits::Reply(told, _) => match told.try_recv() {
-                    Ok(reply) => Some(reply),
-                    Err(TryRecvError::Empty) => {
-                        at += 1;
-                        continue;
-                    }
-                    Err(TryRecvError::Disconnected) => Some(Reply::Failed { reason: "Moonship could not do that now.".into() }),
-                },
-            };
-            let parked = self.parked.remove(at);
-            // Only a start that is the first thing its request does is
-            // asked again; what makes something first is asked once.
-            let again = matches!(parked.waits, Waits::Start { .. });
-            match (parked.waits, answer) {
-                (Waits::Start { frame, .. } | Waits::Reads { frame }, _) => match Request::decode(&frame) {
-                    // Asked now, the values at hand: a start made once.
-                    Some(request) => {
-                        self.waits_for = None;
-                        let reply = self.dispatch(fd, Some(request));
-                        if !self.park_start(fd, frame, again)
-                            && let Some(reply) = reply
-                        {
-                            self.send(fd, &reply);
-                        }
-                    }
-                    None => self.send(fd, &Reply::Failed { reason: "malformed request".into() }),
-                },
-                (Waits::Reply(_, after), answer) => {
-                    self.send(fd, &answer.unwrap_or_else(|| Reply::Failed { reason: "Moonship could not do that now.".into() }));
-                    if let After::Profiles = after {
-                        self.read_locked();
-                        self.look_at_profiles();
+            let Waits::Start { id, .. } = &self.parked[at].waits;
+            if matches!(self.locked.get(id), Some(Read::Reading(..))) {
+                at += 1;
+                continue;
+            }
+            let Waits::Start { frame, .. } = self.parked.remove(at).waits;
+            match Request::decode(&frame) {
+                // Asked again, the values at hand: a start made once.
+                Some(request) => {
+                    self.waits_for = None;
+                    let reply = self.dispatch(fd, Some(request));
+                    if !self.park_start(fd, frame, true)
+                        && let Some(reply) = reply
+                    {
+                        self.send(fd, &reply);
                     }
                 }
+                None => self.send(fd, &Reply::Failed { reason: "malformed request".into() }),
             }
             if !self.parked(fd) {
                 self.serve_inbox(fd);

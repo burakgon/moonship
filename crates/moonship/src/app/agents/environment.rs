@@ -17,7 +17,7 @@ pub const DOTS: &str = "••••••••••••";
 /// What is said under the rows: of a computer that locks a variable, and
 /// of one before 0.30, which keeps every value in the profiles file.
 pub const NOTE: &str = "API keys, base URLs and other settings for every start of this profile. A locked value is kept out of the profiles file and never shown: type a new one to replace it.";
-pub const NOTE_BEFORE: &str = "Set for every start of this profile. This computer keeps every value in its profiles file: update its Moonship to lock one.";
+pub const NOTE_BEFORE: &str = "API keys, base URLs and other settings for every start of this profile. They are kept in its profiles file.";
 const NO_NAME: &str = "A variable needs a name, as HTTPS_PROXY.";
 /// The most lines of a paste made rows at once.
 pub const MOST_PASTED: usize = 200;
@@ -102,6 +102,8 @@ pub struct Values {
     /// locked.
     pub kept_in: Option<String>,
     pub looks: Vec<String>,
+    /// Those a test build locked, with no value here: to be given again.
+    pub unkept: Vec<String>,
     /// Its computer did not answer: when to ask again, and whether the
     /// window is woken for it.
     again: Option<(Instant, bool)>,
@@ -129,7 +131,7 @@ impl Values {
     /// Values told of the profile `id` of the section `section`, as its
     /// computer's answer gives them.
     pub(super) fn told(section: usize, id: &str, told: Vec<(String, Option<String>)>) -> Self {
-        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, answered: true, one: Vec::new(), earlier: false, shown: Vec::new(), kept_in: None, looks: Vec::new(), again: None }
+        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, answered: true, one: Vec::new(), earlier: false, shown: Vec::new(), kept_in: None, looks: Vec::new(), unkept: Vec::new(), again: None }
     }
 }
 
@@ -363,7 +365,7 @@ impl Agents {
     /// The variables held in plain text that look like keys, as its
     /// computer told: offered to be locked at once.
     pub(super) fn plain_keys(&self) -> Vec<String> {
-        if !self.can_lock() || self.adding.is_some() {
+        if self.adding.is_some() {
             return Vec::new();
         }
         let Some(values) = self.values_of_chosen() else { return Vec::new() };
@@ -401,6 +403,12 @@ impl Agents {
             let words = vec![vec!["set".to_owned(), id.clone(), "lock".to_owned(), name.clone()]];
             self.queue(&id, Control::Variable, words, false, name, waker);
         }
+    }
+
+    /// The variables of the profile shown that a test build locked, with
+    /// no value here, while they are still so.
+    pub(super) fn unkept(&self) -> Vec<String> {
+        self.values_of_chosen().map(|values| values.unkept.iter().filter(|name| self.env.iter().any(|row| row.held.as_deref() == Some(name.as_str()))).cloned().collect()).unwrap_or_default()
     }
 
     /// Shows the row to type a variable in, and gives its name the keys.
@@ -503,7 +511,7 @@ impl Agents {
             return;
         }
         let asking = Some(ask(connection, vec!["values".to_owned(), profile.id.clone()], waker));
-        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, answered: false, one: Vec::new(), earlier: false, shown: Vec::new(), kept_in: None, looks: Vec::new(), again: None });
+        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, answered: false, one: Vec::new(), earlier: false, shown: Vec::new(), kept_in: None, looks: Vec::new(), unkept: Vec::new(), again: None });
     }
 
     /// Takes what came of the values asked; whether anything did.
@@ -522,6 +530,7 @@ impl Agents {
                 let listed = root.as_ref().and_then(|root| array(root, "values")).unwrap_or_default();
                 let secret = |name: &str| listed.iter().any(|v| text(v, "name").as_deref() == Some(name) && flag(body, v, "secret"));
                 values.looks = told_all(body).unwrap_or_default().into_iter().filter(|(name, _, hidden)| *hidden && !secret(name)).map(|(name, ..)| name).collect();
+                values.unkept = listed.iter().filter(|v| flag(body, v, "unkept")).filter_map(|v| text(v, "name")).collect();
             }
             match body.as_deref().and_then(told_values) {
                 // It did not answer: asked again after a while, as one that

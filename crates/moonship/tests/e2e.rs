@@ -153,8 +153,6 @@ impl Moonship {
             // And for as long after the last agent stopped as `awake-after`
             // says, in milliseconds, or a minute.
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.dir.join("awake-after")).unwrap_or_default().trim())
-            // And a keychain as slow as `secrets-wait` says, in ms.
-            .env("MOONSHIP_TEST_SECRETS_WAIT_MS", std::fs::read_to_string(self.dir.join("secrets-wait")).unwrap_or_default().trim())
             .env("HOME", &home)
             .env("SHELL", self.shell.map_or(shell, PathBuf::from))
             // A folder for the addresses that tell the newest version of
@@ -9888,125 +9886,9 @@ echo "reported $id as $$"
 read line
 "#;
 
-#[test]
-fn a_start_through_a_profile_with_a_locked_value_waits_for_it_and_is_made_once_with_it() {
-    let ms = Moonship::with_agents();
-    let dir = ms.dir.display().to_string();
-    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
-    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
-    // A locked value: named in the profiles file, kept apart from it, read
-    // by the Core away from its loop; the starts that come while it is
-    // read wait for it, and each is made once.
-    std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {dir}/homes/work\nenvironment = HTTPS_PROXY=http://proxy\nsecret = NOTE\n")).unwrap();
-    std::fs::write(ms.dir.join("config/profile-secrets"), "claude@work NOTE locked value\n").unwrap();
-    let ran = || std::fs::read_to_string(ms.dir.join("home/ran")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
-    let reported = |id: &str| ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
-    let (a, b) = (ms.open(&["claude@work"]), ms.open(&["claude@work"]));
-    assert_ne!(a, b);
-    reported(&a);
-    reported(&b);
-    let ran = ran();
-    assert_eq!(ran.len(), 2, "{ran:?}");
-    assert!(ran.iter().all(|line| line.contains(" note=locked value proxy=http://proxy profile=claude@work ")), "{ran:?}");
-    // The file every client reads names it, and never holds its value.
-    assert!(!std::fs::read_to_string(ms.dir.join("config/profiles")).unwrap().contains("locked value"));
-    assert!(!ms.ok(&["profiles", "--json"]).contains("locked value"));
-}
-
-/// Asks the Core for what runs a profile's agent, in the wire's words, on
-/// a connection of its own.
-fn ask_runs(stream: &mut std::os::unix::net::UnixStream, profile: &str) {
-    let mut frame = vec![63u8];
-    frame.extend((profile.len() as u32).to_le_bytes());
-    frame.extend(profile.as_bytes());
-    let mut sent = (frame.len() as u32).to_le_bytes().to_vec();
-    sent.extend(frame);
-    stream.write_all(&sent).unwrap();
-}
-
-/// The locked profile of the tests of locked values, its value kept apart,
-/// and the keychain's stand-in as slow as `wait` ms.
-fn locked_lab(ms: &Moonship, wait: u64) {
-    let dir = ms.dir.display().to_string();
-    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
-    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
-    std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {dir}/homes/work\nenvironment = HTTPS_PROXY=http://proxy\nsecret = NOTE\n")).unwrap();
-    std::fs::write(ms.dir.join("config/profile-secrets"), "claude@work NOTE locked value\n").unwrap();
-    std::fs::write(ms.dir.join("secrets-wait"), wait.to_string()).unwrap();
-}
-
-#[test]
-fn what_a_client_waited_for_goes_with_it_and_never_reaches_the_next_on_its_number() {
-    use std::os::unix::net::UnixStream;
-    let ms = Moonship::with_agents();
-    locked_lab(&ms, 1500);
-    // The Core runs once a Terminal is open.
-    ms.open(&["cat"]);
-    let connect = || {
-        let stream = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        stream
-    };
-    // A person who stays is told them, once its slow keychain answered.
-    let mut stays = connect();
-    ask_runs(&mut stays, "claude@work");
-    // Meanwhile the Core answers everyone else: it never waits for the
-    // keychain itself.
-    let mut other = connect();
-    let mut sent = 1u32.to_le_bytes().to_vec();
-    sent.push(69); // CoreVersion
-    let asked = std::time::Instant::now();
-    other.write_all(&sent).unwrap();
-    read_frame(&mut other);
-    assert!(asked.elapsed() < Duration::from_millis(700), "the Core waited {:?} for the keychain", asked.elapsed());
-    let (_, told) = read_frame(&mut stays);
-    assert!(String::from_utf8_lossy(&told).contains("NOTE=locked value"), "{}", String::from_utf8_lossy(&told));
-    // One who goes while it waits: whoever connects next, on its number or
-    // not, is told nothing of it, and only what it asked itself.
-    let mut goes = connect();
-    ask_runs(&mut goes, "claude@work");
-    std::thread::sleep(Duration::from_millis(100));
-    drop(goes);
-    // The Core has seen it go: its number is free for one of the next,
-    // which take the lowest free numbers in turn.
-    std::thread::sleep(Duration::from_millis(300));
-    let mut next: Vec<UnixStream> = (0..8).map(|_| connect()).collect();
-    for stream in &mut next {
-        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let mut sent = 1u32.to_le_bytes().to_vec();
-        sent.push(69); // CoreVersion
-        stream.write_all(&sent).unwrap();
-    }
-    for stream in &mut next {
-        let (_, first) = read_frame(stream);
-        assert!(!String::from_utf8_lossy(&first).contains("locked value"), "{}", String::from_utf8_lossy(&first));
-    }
-    // Nothing more comes to any after the keychain answered.
-    std::thread::sleep(Duration::from_millis(2000));
-    for stream in &mut next {
-        stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
-        let mut more = [0u8; 1];
-        assert!(stream.read(&mut more).is_err(), "something more came to a next client");
-    }
-}
-
-#[test]
-fn a_terminal_of_a_locked_profile_comes_back_after_a_reboot_with_its_value() {
-    let ms = Moonship::with_agents();
-    locked_lab(&ms, 1500);
-    let ran = || std::fs::read_to_string(ms.dir.join("home/ran")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
-    let a = ms.open(&["claude@work"]);
-    ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with("reported")));
-    // After a reboot its values are still being read as it is restored:
-    // read first, it comes back, resumed, as itself.
-    ms.reboot();
-    let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
-    assert_eq!(ids.len(), 1, "{ids:?}");
-    ms.wait_for_screen(&ids[0], |rows| rows.iter().any(|row| row.starts_with("reported")));
-    let ran = ran();
-    assert_eq!(ran.len(), 2, "{ran:?}");
-    assert!(ran[1].contains("<--resume>") && ran[1].contains(" note=locked value "), "{ran:?}");
-}
+// The tests of locked values (a start that waits for them, a waiting
+// client that goes, a restore that reads them first) went with locking,
+// which leaves 0.30.0; `profiles` tests that a `secret` line starts nothing.
 
 #[test]
 fn an_agent_starts_as_its_profile_says_wherever_it_is_started_and_goes_on_so_after_a_reboot() {

@@ -157,11 +157,6 @@ fn read() -> Vec<(String, String, String)> {
     }
     #[cfg(not(test))]
     {
-        // A test's stand-in for a keychain that is slow to answer: the
-        // file store only, which no person's keychain is.
-        if let Some(wait) = std::env::var("MOONSHIP_TEST_SECRETS_WAIT_MS").ok().and_then(|ms| ms.trim().parse::<u64>().ok()) {
-            std::thread::sleep(std::time::Duration::from_millis(wait.min(10_000)));
-        }
         let text = file().and_then(|file| std::fs::read(file).ok()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
         parse(&text)
     }

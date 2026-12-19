@@ -863,10 +863,6 @@ impl Core {
         self.kept = Some(bytes);
         let Some((_, saved)) = saved else { return Reply::Restored { ids: Vec::new() } };
         let profiles = crate::profiles::read();
-        // The locked values of the profiles it brings back, read first, in
-        // one bounded look each (0.30): a Terminal is never lost for them.
-        let named: Vec<String> = saved.terminals().into_iter().map(|old| saved.profile(old).to_owned()).filter(|id| !id.is_empty()).collect();
-        self.read_locked_now(&named);
         let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());
         for old in saved.terminals() {
             let folder = saved.folder(old).filter(|folder| Path::new(folder).is_dir()).unwrap_or(cwd).to_owned();
@@ -900,16 +896,7 @@ impl Core {
             let parent = saved.opener(old).and_then(|p| opened.get(&p));
             let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
                 .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
-            // Where its profile's locked values could not be read, it comes
-            // back as its shell, in its folder: never dropped, and never
-            // as another account.
-            let opened_in = match self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
-                Err(_) if through.is_some_and(|through| profiles.of(through.profile).is_some_and(|profile| !profile.secret_names().is_empty())) => {
-                    self.open_in(argv, &folder, &env, None, workspace.as_deref(), None)
-                }
-                made => made,
-            };
-            if let Ok(id) = opened_in {
+            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
                 // Keep the name of the lasting program, not the sh that
                 // waits for Resume and then execs it.
                 if let Some(name) = argv.first().and_then(|s| Path::new(s).file_name()) {
@@ -1144,12 +1131,6 @@ impl Core {
                 self.send(fd, &Reply::Failed { reason });
                 continue;
             }
-            // What may reach the Keychain runs on a thread (0.30).
-            let request = match request.map(|request| self.away(fd, request)) {
-                Some(Ok(request)) => Some(request),
-                Some(Err(())) => return,
-                None => None,
-            };
             self.waits_for = None;
             // Asked again once its locked values are read only where its
             // start is the first thing it does: nothing is made twice.
@@ -1198,39 +1179,6 @@ impl Core {
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
             }
-        }
-    }
-
-    /// A request that may reach the Keychain, given to a thread: a change
-    /// of profiles, which may lock, unlock or move a locked value, and what
-    /// runs a profile's agent with its locked values, for a person. Its
-    /// client is answered once the thread ends (`Err`); any other request
-    /// is given back.
-    fn away(&mut self, fd: RawFd, request: Request) -> Result<Request, ()> {
-        match request {
-            Request::Profiles { words } if matches!(words.first().map(String::as_str), Some("add" | "set" | "remove" | "rename")) => {
-                self.park_reply(fd, move || match crate::profiles::asked(&words) {
-                    Ok(text) => Reply::Text { text },
-                    Err(reason) => Reply::Failed { reason },
-                }, locked::After::Profiles);
-                Err(())
-            }
-            Request::Runs { profile } if self.who_asks(fd).person() && crate::profiles::read().of(&profile).is_some_and(|known| !known.secret_names().is_empty()) => {
-                self.park_reply(fd, move || match crate::profiles::runs(&profile, true) {
-                    Ok(text) => Reply::Text { text },
-                    Err(reason) => Reply::Failed { reason },
-                }, locked::After::Nothing);
-                Err(())
-            }
-            // What may start an agent after it makes something (a workspace,
-            // a scheduled run, a consultation) waits, before it does
-            // anything, for the locked values read now (0.30): it is never
-            // asked twice.
-            request @ (Request::Projects(_) | Request::Workspace(_) | Request::Consult(_) | Request::LegacyConsult(_) | Request::ToolCall { .. }) if self.reading_locked() => {
-                self.park_until_read(fd, request);
-                Err(())
-            }
-            request => Ok(request),
         }
     }
 
