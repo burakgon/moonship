@@ -30,7 +30,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude|codex|antigravity [--model M] [--effort E] [--mode M] [--resume SESSION] [--from CHAT --at ITEM [--as side|own|continue]] [--first TEXT]
+const USAGE: &str = "moonship chat --agent claude|codex|antigravity [--model M] [--effort E] [--mode M] [--resume SESSION] [--from CHAT --at ITEM [--as side|own|continue] [--draft TEXT]] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
@@ -153,6 +153,10 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         [flag, text] if flag == "--first" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
             program.extend([flag.clone(), text.clone()]);
         }
+        // Words for the field of a copy, unsent: a side question's quote.
+        [flag, text] if flag == "--draft" && program.iter().any(|word| word == "--from") && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
+            program.extend([flag.clone(), text.clone()]);
+        }
         _ => return wrong(),
     }
     Some(Ok(program))
@@ -170,7 +174,11 @@ fn copy_of(new: &New, chat: &str, folder: &mut String) -> Result<Option<copy::Co
     if from.is_empty() || at.is_empty() {
         return Err("--from names a chat and --at an item of it.".into());
     }
-    copy::of(from, at, how.as_deref(), new.agent, chat, folder)
+    let mut copy = copy::of(from, at, how.as_deref(), new.agent, chat, folder)?;
+    if let Some(copy) = &mut copy {
+        copy.draft = new.draft.clone().filter(|draft| !draft.trim().is_empty() && draft.len() <= talk::TEXT_MAX);
+    }
+    Ok(copy)
 }
 
 /// How a chat begins as a copy of another: a side question beside it, a
@@ -280,6 +288,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--after" => new.after = Some(value.parse().map_err(|_| "--after takes a process")?),
                     // The first words, as they are: also "-".
                     "--first" => new.message = Some(value),
+                    // Words for the field of a copy, unsent (0.29).
+                    "--draft" => new.draft = Some(value),
                     // A new workspace's setup, run first.
                     "--setup" => new.setup.get_or_insert_with(Default::default).command = value,
                     "--setup-root" => new.setup.get_or_insert_with(Default::default).root = value,
@@ -347,6 +357,8 @@ struct New<'a> {
     /// turn of an item of it; and whether that is a side question.
     /// The chat, the item, and how (`--as`).
     from: Option<Box<(String, String, Option<String>)>>,
+    /// Words its field begins with, unsent: a copy's alone.
+    draft: Option<String>,
 }
 
 /// The program of a chat's Terminal.

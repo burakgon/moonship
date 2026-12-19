@@ -222,6 +222,8 @@ pub struct Talk {
     pub(super) waker: desktop::window::Waker,
     /// The head, the rail, the strip and the card about the conversation.
     pub(super) reading: super::reading::Reading,
+    /// What taking back keeps of this chat (0.29).
+    pub(super) takeback: super::takeback::Kept,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -249,6 +251,8 @@ pub enum Want {
     Picture(String, std::sync::Arc<Vec<u8>>),
     /// What reading a conversation asks: a menu, a new name.
     Reading(super::reading::Read),
+    /// What taking back asks of the window (0.29).
+    Takeback(super::takeback::Ask),
 }
 
 impl Talk {
@@ -321,6 +325,7 @@ impl Talk {
             look_hover: None,
             look_pressed: None,
             reading: Default::default(),
+            takeback: Default::default(),
             waker: view.waker(),
             files: None,
             files_coming: None,
@@ -445,6 +450,7 @@ impl Talk {
             self.follow = true;
             self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
             self.pictures.renew();
+            super::takeback::opened(self);
         }
         self.follow_ask();
         // An approval past 64 KB came as its beginning: it is fetched whole

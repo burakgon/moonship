@@ -59,6 +59,7 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     let mut all = vec![Action { id: COPY.into(), icon: Icon::Copy, words: None, tip: "Copy".into() }];
     let _ = item;
     // Further actions go here, each with an id of its own part.
+    all.extend(super::takeback::actions(conv, item, under));
     all.retain(|a| !a.id.is_empty());
     all
 }
@@ -74,5 +75,7 @@ pub fn width(actions: &[Action]) -> f64 {
 pub fn press(talk: &mut Talk, item: &str, id: &str) {
     if id == COPY {
         talk.copy_item(item);
+    } else {
+        super::takeback::press(talk, item, id);
     }
 }

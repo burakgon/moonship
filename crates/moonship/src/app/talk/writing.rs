@@ -268,6 +268,9 @@ impl Talk {
 
     /// Takes an answer to something asked; whether to draw again.
     pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
+        if let Some(changed) = super::takeback::answered(self, request, answer) {
+            return changed;
+        }
         let error = answer.str("error").map(str::to_owned);
         match request.str("do").unwrap_or_default() {
             "picture" => {
@@ -372,7 +375,7 @@ impl Talk {
             self.composer.keep();
             return;
         }
-        if self.composer.empty() {
+        if self.composer.empty() || super::takeback::slash(self) {
             return;
         }
         if !self.composer.files.iter().all(File::ready) {

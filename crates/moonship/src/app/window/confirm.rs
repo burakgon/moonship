@@ -27,6 +27,9 @@ pub(super) enum Matter {
     /// there, while agents of theirs are at work: by the computer's name,
     /// the profiles' ids and the Terminal's name.
     Update { computer: String, ids: Vec<String>, label: String },
+    /// A chat that goes back to before message `item`, the files too where
+    /// the other answer is chosen (0.29).
+    Rewind { route: Connection, terminal: u32, item: String, files: bool },
 }
 
 pub(super) struct Asked {
@@ -219,8 +222,11 @@ impl Viewer {
         let answer = asked.question.input(event, self.size, self.glyphs.scale);
         view.request_frame();
         let Some(answer) = answer else { return true };
+        if let Some(Asked { matter: Matter::Rewind { files, .. }, .. }) = &mut self.confirmation {
+            *files = answer == Part::Other;
+        }
         if let Some(asked) = self.confirmation.take()
-            && answer == Part::Accept
+            && matches!(answer, Part::Accept | Part::Other)
         {
             self.go_on(view, asked);
         }
@@ -249,6 +255,7 @@ impl Viewer {
             Matter::Delete(deletion) => self.delete_now(view, deletion),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
+            Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
         }
     }
 }

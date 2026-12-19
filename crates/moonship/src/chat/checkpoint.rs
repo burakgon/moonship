@@ -370,8 +370,21 @@ impl Repo {
         {
             brought = self.brought_in(old, new, began).unwrap_or_default();
         }
-        if !brought.is_empty() {
-            from = self.laid_over(before, after, &brought)?;
+        // In a folder of a larger repository, what changed outside it is
+        // not this conversation's either: the person's own work there,
+        // staged or committed meanwhile, is laid over as a pull's is.
+        let mut outside = Vec::new();
+        if !self.scope.is_empty() {
+            let exclude = format!(":(exclude,literal){}", self.scope.trim_end_matches('/'));
+            let names = self.git(&["diff-tree", "-r", "-z", "--name-only", "--no-renames", before, after, "--", ".", &exclude], &[], None)?;
+            outside = names.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect();
+        }
+        if !brought.is_empty() || !outside.is_empty() {
+            let mut laid = brought.clone();
+            laid.extend(outside);
+            laid.sort();
+            laid.dedup();
+            from = self.laid_over(before, after, &laid)?;
             if from != before {
                 let laid = Taken { tree: from.clone(), head: head_after.map(str::to_owned), ..Taken::default() };
                 self.keep(conversation, &laid, "what a pull or a merge brought in")?;

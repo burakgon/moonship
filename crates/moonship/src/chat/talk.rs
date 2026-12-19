@@ -1037,6 +1037,18 @@ impl Talk {
             .with("agent", self.head.str("agent").unwrap_or_default())
             .with("name", self.head.str("name").unwrap_or_default())
             .with("folder", self.head.str("folder").unwrap_or_default());
+        // A copy of another chat says of which, and how (0.29).
+        let mut head = head;
+        if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {
+            head.set("from", from.clone());
+            // Words for its field, until a message of the person went.
+            let since = self.entries.iter().rev().find(|e| e.id.starts_with("from-")).map_or(f64::MAX, |e| e.at);
+            if let Some(draft) = self.head.str("draft")
+                && !self.entries.iter().any(|e| e.kind == "user" && e.at > since)
+            {
+                head.set("draft", draft);
+            }
+        }
         let mut lines = vec![head.text()];
         let items: Vec<J> = match since {
             Some((epoch, seen)) if epoch == self.epoch && seen <= n => {

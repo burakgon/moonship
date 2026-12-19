@@ -19,6 +19,9 @@ pub struct Copy {
     carry: Option<String>,
     /// The branch of a workspace of its own.
     branch: Option<String>,
+    /// Words its field begins with, unsent: told in the hello until the
+    /// first message goes.
+    pub draft: Option<String>,
 }
 
 impl Copy {
@@ -34,6 +37,9 @@ impl Copy {
         }
         if let Some(carry) = &self.carry {
             head.set(talk::CARRY, carry.as_str());
+        }
+        if let Some(draft) = &self.draft {
+            head.set("draft", draft.as_str());
         }
     }
 
@@ -95,7 +101,7 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
         *folder = place;
     }
     let record = J::obj().with("chat", from).with("at", at).with("as", kind).with("agent", theirs.as_str()).with("name", name.as_str());
-    Ok(Some(Copy { copied, from: record, fork, carry, branch }))
+    Ok(Some(Copy { copied, from: record, fork, carry, branch, draft: None }))
 }
 
 /// A workspace of its own for a fork of chat `from`: a work tree on a new

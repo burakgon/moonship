@@ -90,6 +90,8 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// What goes on from the chat of a Terminal (0.29).
+    Takeback(u32, Command),
 }
 
 /// What a chat's menu does.
@@ -468,6 +470,7 @@ impl Viewer {
             if self.talks.can(&self.connection, id, "clear") {
                 menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
             }
+            self.takeback_items(&mut menu, id);
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
@@ -673,6 +676,7 @@ impl Viewer {
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
+            Offer::Takeback(id, command) => self.takeback_for(view, id, command),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::File(item) => {

@@ -237,9 +237,14 @@ fn a_conversation_in_one_folder_keeps_counts_and_takes_back_only_that_folders_fi
     // Someone else's work in another folder of the same repository.
     lab.write("lib/util.rs", "pub fn u() { 2 }\n");
     lab.write("lib/other.rs", "theirs\n");
+    // Staged meanwhile, so that it is in the checkpoint's tree as well.
+    lab.git(&["add", "lib/util.rs"]);
     let after = repo.take("c1", "turn i1 ended").unwrap();
     let turn = repo.turn("c1", &before.tree, before.head.as_deref(), &after.tree, after.head.as_deref(), 0).unwrap();
     assert_eq!(turn.files, 2);
+    // What the turn shows between its trees is the folder's alone.
+    let shown = lab.git(&["diff-tree", "-r", "--name-only", &turn.from, &turn.to]);
+    assert_eq!(shown.lines().collect::<Vec<_>>(), ["app/main.rs", "app/new.rs"], "{shown}");
     repo.restore("c1", &before.tree, "back").unwrap();
     assert_eq!(lab.read("app/main.rs").as_deref(), Some("fn main() {}\n"));
     assert_eq!(lab.read("app/new.rs"), None);

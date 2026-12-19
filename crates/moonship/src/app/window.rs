@@ -38,6 +38,7 @@ mod setting_card;
 mod hooking;
 mod pages;
 mod reading;
+mod takeback;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -488,6 +489,7 @@ fn open(
         told: false,
         upkeep: Default::default(),
         confirmation: None,
+        takeback: Default::default(),
         notes: None,
         finding: None,
         agent_picker: None,
@@ -1116,6 +1118,7 @@ struct Viewer {
     /// what the Core tells of the programs in Terminals to close.
     upkeep: upkeep::Upkeep,
     confirmation: Option<confirm::Asked>,
+    takeback: takeback::Taking,
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
@@ -1607,6 +1610,7 @@ impl Viewer {
                     super::talk::Want::Clipboard(_) => {}
                     super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
                     super::talk::Want::Reading(read) => self.reading_asks(view, read),
+                    super::talk::Want::Takeback(ask) => self.takeback(view, ask),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1808,6 +1812,7 @@ impl Viewer {
                         Command::NewTabCard => self.open_agent_picker(view),
                         // A chat's own: nothing where none is in front.
                         Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
+                        Command::ForkConversation | Command::AskOnTheSide | Command::ContinueConversation => self.takeback_command(view, command),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),

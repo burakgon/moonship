@@ -59,6 +59,8 @@ pub enum Shown {
     File(String),
     Commit([u8; 32]),
     Branch([u8; 32]),
+    /// What one turn of a chat changed (0.29).
+    Turn(crate::review::Trees),
 }
 
 /// What the panel has told since: how often it looked, and the commits of
@@ -114,6 +116,9 @@ struct Source {
     name: String,
     /// All commits of the branch together.
     branch: bool,
+    /// What one turn of a chat changed, between the trees its checkpoints
+    /// kept: the key is then theirs, for the panel to tell one from another.
+    turn: Option<crate::review::Trees>,
 }
 
 /// What a diff is of. A branch has one for all its commits, whichever they
@@ -252,8 +257,12 @@ impl Changes {
     pub fn show(&mut self, view: View, what: Option<Shown>, name: &str) {
         let (source, want) = match what {
             Some(Shown::File(path)) => (None, Want::File(path, None)),
-            Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false }), Want::First),
-            Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true }), Want::First),
+            Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false, turn: None }), Want::First),
+            Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true, turn: None }), Want::First),
+            Some(Shown::Turn(trees)) => {
+                let key = crate::sys::sha256(format!("turn {} {}", trees.began_hex(), trees.ended_hex()).as_bytes());
+                (Some(Source { key, name: name.into(), branch: false, turn: Some(trees) }), Want::First)
+            }
             None => (None, Want::First),
         };
         if want == Want::First && self.source == source && self.file.is_some() {
@@ -269,6 +278,7 @@ impl Changes {
     /// What is in view, or is about to be.
     pub fn shown(&self) -> Option<Shown> {
         Some(match &self.source {
+            Some(Source { turn: Some(trees), .. }) => Shown::Turn(*trees),
             Some(source) if source.branch => Shown::Branch(source.key),
             Some(source) => Shown::Commit(source.key),
             None => Shown::File(match self.reading.as_ref().map(|reading| &reading.want) {
@@ -331,7 +341,11 @@ impl Changes {
     }
 
     fn call(&self) -> Call {
-        self.source.as_ref().map_or(self.home.call, |source| self.home.call.compare(source.key))
+        match self.source.as_ref() {
+            Some(Source { turn: Some(trees), .. }) => self.home.call.turn(*trees),
+            Some(source) => self.home.call.compare(source.key),
+            None => self.home.call,
+        }
     }
 
     /// Reads a file that changed: from the list that is here, or from one

@@ -22,7 +22,7 @@ pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
-pub use transport::{Answer, Call, in_words, run, serve};
+pub use transport::{Answer, Call, Trees, in_words, run, serve};
 #[cfg(test)]
 mod tests;
 
