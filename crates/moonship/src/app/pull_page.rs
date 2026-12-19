@@ -1068,7 +1068,7 @@ impl PullPage {
     fn ask_words(&self) -> String {
         match self.agent.as_deref() {
             Some(agent) if !agent.starts_with("the ") => format!("Ask {agent}"),
-            _ => "Ask an Agent".to_owned(),
+            _ => "Ask an agent".to_owned(),
         }
     }
 

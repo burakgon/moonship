@@ -20,7 +20,7 @@ const NOTE: usize = 64 << 10;
 
 /// The commands of this file, as `projects` names them.
 pub(crate) fn ours(command: &str) -> bool {
-    matches!(command, "pull-page" | "pull-more" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "pull-shown" | "write" | "write-stop")
+    matches!(command, "pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "pull-shown" | "write" | "write-stop")
 }
 
 /// The host of a workspace's branch, and the branch there.
@@ -127,6 +127,24 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let _permit = github::Permit::acquire()?;
             let (gh, _) = host_of(&folder)?;
             super::pull_more::more(&gh, number)
+        }
+        // 0.31: what a pull request changes, whole or of one of its
+        // commits, as GitHub prints it, for its Files tab.
+        ("pull-diff", [number, rest @ ..]) => {
+            let number = number.parse::<u64>().map_err(|_| "Name a pull request by its number.")?;
+            let commit = match rest {
+                [] => None,
+                [oid] if (7..=64).contains(&oid.len()) && oid.bytes().all(|b| b.is_ascii_hexdigit()) => Some(*oid),
+                _ => return Err("Name a commit by its hash.".into()),
+            };
+            let _permit = github::Permit::acquire()?;
+            let (gh, _) = host_of(&folder)?;
+            let path = match commit {
+                Some(oid) => format!("repos/{}/commits/{oid}", gh.repo),
+                None => format!("repos/{}/pulls/{number}", gh.repo),
+            };
+            let text = gh.diff(&path)?;
+            Ok(J::obj().with("version", 1u64).with("number", number).with("commit", commit.map_or(J::Null, J::from)).with("diff", text.as_str()).text())
         }
         ("pull-log", [job]) => {
             let _permit = github::Permit::acquire()?;

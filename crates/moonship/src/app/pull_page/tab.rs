@@ -396,6 +396,7 @@ impl PullPage {
             }
             d.text(r, words, Style::Note, Align::Center, c.secondary);
             d.hit(Spot::AddLabel, r);
+            let _ = writeln!(d.words, "pr add-label {r} + Label");
             x += w + d.px(16.);
         }
         let _ = writeln!(d.words, "pr labels {} {}", Rect { width: x - row.x, ..row }, said.trim());
@@ -443,6 +444,7 @@ impl PullPage {
             }
             d.text(r, words, Style::Note, Align::Center, c.secondary);
             d.hit(Spot::Request, r);
+            let _ = writeln!(d.words, "pr add-reviewer {r} + Reviewer");
         }
         let _ = writeln!(d.words, "pr reviewers {row}{who}");
     }
