@@ -2227,3 +2227,20 @@ fn a_program_in_a_terminal_here_never_answers_a_card_there() {
     pair.run(&["--on", "studio", "chat", "answer", &asking, "i1", "allow"]);
     assert!(pair.there.ok(&["chat", "read", &asking, "--json"]).contains(r#""state":"answered""#));
 }
+
+#[test]
+fn a_scheduled_task_made_with_on_is_kept_and_run_by_the_other_computer_alone() {
+    let pair = Pair::new();
+    let folder = pair.there.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let folder = folder.to_str().unwrap();
+    pair.there.ok(&["projects", "add", folder]);
+    // Made by a person here, outside every Terminal: on over there.
+    let made = pair.run(&["--on", "studio", "tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "Fix it", "--project", folder]);
+    assert!(made.contains(r#""name":"Nightly""#) && made.contains(r#""on":true"#), "{made}");
+    let there = pair.there.ok(&["tasks", "list"]);
+    assert!(there.contains(r#""name":"Nightly""#) && there.contains(folder), "{there}");
+    assert!(pair.run(&["--on", "studio", "tasks", "list"]).contains(r#""name":"Nightly""#));
+    assert!(!pair.here.ok(&["tasks", "list"]).contains("Nightly"));
+}

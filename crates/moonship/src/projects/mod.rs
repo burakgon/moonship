@@ -214,12 +214,16 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         if !remote {
             return crate::tasks::serve(stream, rest);
         }
-        // The other end sees its Bridge as the caller: this one tells who.
-        let mut local = crate::cli::local_connection(false).map_err(|_| UPDATE)?;
-        let person = local.as_mut().is_some_and(|local| access(local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+        // The other end sees its Bridge as the caller: this one tells who,
+        // for a word that changes something; one it cannot tell of is a
+        // program's.
+        let reads = matches!(rest.first(), Some(&("list" | "show" | "history" | "when")));
         let mut owned = args.to_vec();
-        if !person && !owned.contains(&"--by-program") {
-            owned.push("--by-program");
+        if !reads {
+            let person = crate::cli::local_connection(false).ok().flatten().is_some_and(|mut local| access(&mut local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+            if !person && !owned.contains(&"--by-program") {
+                owned.push("--by-program");
+            }
         }
         return transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { crate::tasks::OLDER.into() } else { e });
     }
@@ -232,8 +236,14 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label")));
         // An issue a program reads comes with who wrote each of its words.
         let viewed = rest.first() == Some(&"view");
+        // A draft is the person's to send or throw away.
+        let discards = rest.first() == Some(&"drop-draft");
+        let public = public || discards;
         if !remote {
             if (public || viewed) && let crate::tasks::Caller::Program(by) = crate::tasks::caller(&mut stream, program) {
+                if discards {
+                    return Err("A program in a Terminal cannot discard a draft: the person does, on the Issues page of the App.".into());
+                }
                 return if viewed { issues::serve(&rest).map(|text| issues::marked(&text)) } else { issues::by_program(&mut stream, &rest, &by) };
             }
             return issues::serve(&rest);
