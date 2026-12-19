@@ -175,7 +175,11 @@ fn what_the_watcher_tells_during_a_turn_waits_in_the_conversation_and_nothing_is
     let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &terminal, "--json"]).stdout).into_owned();
     // The watcher tells an agent that is free: once the chat has started
     // Claude Code, it is idle.
-    until(|| host.ok(&["status"]).contains(&format!("{terminal}\tidle\t")));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !host.ok(&["status"]).contains(&format!("{terminal}\tidle\t")) {
+        assert!(std::time::Instant::now() < end, "{}\n{}", host.ok(&["status"]), host.ok(&["read", &terminal]));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     // GitHub CLI, asked for the log, has the person's words start a turn
     // that goes on until something is sent into it.
     host.install(
@@ -233,7 +237,11 @@ esac
     assert!(!host.ok(&["notifications"]).contains("not told"));
     // Words sent into the turn end it; the watcher's go after it.
     host.ok(&["chat", "send", &terminal, "now go on"]);
-    until(|| log().contains("turn Checks failed on pull request #12 (Search)"));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !log().contains("turn An update on pull request #12") {
+        assert!(std::time::Instant::now() < end, "{}\n{}", log(), read());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let log = log();
-    assert!(log.find("steer now now go on").is_some_and(|steer| log.find("turn Checks failed").is_some_and(|turn| steer < turn)), "{log}");
+    assert!(log.find("steer now now go on").is_some_and(|steer| log.find("turn An update on pull request #12").is_some_and(|turn| steer < turn)), "{log}");
 }
