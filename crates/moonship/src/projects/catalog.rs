@@ -351,8 +351,10 @@ impl Snapshot {
                 // belongs to, where keeping it makes a workspace there.
                 if self.temps {
                     let rows: Vec<_> = self.temp().map(|(w, ids)| {
-                        let checkout = super::checkout::describe(&w.folder);
+                        // The repository the folder is in, a folder
+                        // inside one too: its root and its branch.
                         let own = super::checkout::folder(Path::new(&w.folder));
+                        let checkout = own.to_str().and_then(super::checkout::describe);
                         let mut flags = String::from(r#","temp":true"#);
                         if let Some((project, _)) = self.saved().find(|(saved, _)| !saved.additional && Path::new(&saved.folder) == own) {
                             flags += &format!(r#","keepIn":{}"#, quoted(&project.id));
