@@ -323,13 +323,16 @@ moonship projects remove FOLDER
   background too), and takes a process it cannot place for a program.
   Where a parent cannot be read, as root's `sshd` is where `/proc` hides
   others' processes, it goes by the session and the terminal alone. A
-  process with tmux, screen, zellij, dtach or abduco among its parents is
-  a program wherever that server began, as its panes have sessions and
+  process with tmux, tmate, screen, zellij, dtach, abduco or WezTerm's
+  `wezterm-mux-server` among its parents is a program wherever that server
+  began, as its panes have sessions and
   terminals of their own: a shell inside tmux or screen counts as a
   program here, so use the App, or a shell outside it. A change, a setup
-  or a file asked of another computer is checked by this computer's
-  Moonship, which is started for it where none runs, and refused where it
-  cannot start. This keeps an agent's own
+  or a file asked of another computer, and anything shipped there, is
+  checked by this computer's Moonship, which is started for it where none
+  runs, and refused where it cannot start. `publish` asks for no person:
+  it makes the repository with your own `gh`, which a program in a Terminal
+  can run itself. This keeps an agent's own
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.
@@ -366,8 +369,9 @@ moonship projects remove FOLDER
   `state` is `running`, `done`, `failed` or `stopped` and `said` is what
   Git said last. A refused SSH address is tried again over HTTPS.
   `clone-stop` ends one and takes away the very folder its Git made, by
-  its disk and number; a folder there that Git did not make stays, and
-  `said` names it;
+  its disk, number and birth, while Git has not ended well; a folder
+  there that Git did not make stays, as does one on a disk that tells no
+  birth, and `said` names it;
   `clone-dismiss` forgets one that ended. The project is added once it is
   there. `repositories` lists yours on GitHub through `gh`, last pushed
   first.
@@ -426,8 +430,13 @@ whose process ended before Git did has its Git ended and the folder it
 began taken away, so that it can be tried again: only the very Git it
 started, by its number, its start to the second and its group, and never
 the group of the Core, the Keeper or the one that looks; and only the very
-folder Git made, by its disk, number and birth. Where the clone's file
-does not tell, nothing is ended and the folder stays as it is.
+folder Git made, by its disk, number and birth, and only while Git has not
+ended well. Where the clone's file does not tell, or the disk tells no
+birth, nothing is ended and the folder stays as it is. A clone Git
+finished stays whatever became of its process; where that ended before
+the project was added, `said` says so and Add Project… takes the folder.
+A command of these with too few or too many words after it answers how
+it goes.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 
