@@ -161,6 +161,8 @@ A Whisper model is downloaded from its row, with its size and how far it has com
 
 A service takes your key in its row, masked while you type it and never shown again: in the Keychain on a Mac, in a file only you can read on Linux, never sent to a phone. The row then says how many of its models hear, or why not, and its menu lists them as the service tells them, with **Type a Model's Name…** for one it does not list. **Forget Key…** asks once, then forgets it here; the key stays valid at the service. Moonship calls a service with the system's `curl`, the key on its standard input, never on its command line.
 
+Moonship refuses a program inside a Terminal what only a person may do here (changing the keys of speech services, downloading or deleting speech models, hearing), and tells the two apart by where the program runs. A program that sets out to leave its Terminal, such as one started anew by the system's own launcher, is not told apart yet.
+
 Beside the field's microphone it says who hears, and a press there changes it. While you talk it says whether the words come as you talk or when you stop, “Transcribing…” after. Where a service fails, the recording is kept for **Try Again**; a key it refused leads to Settings.
 
 | Setting | What it does |
