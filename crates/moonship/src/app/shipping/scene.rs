@@ -169,6 +169,20 @@ fn cut(style: Style, text: &str, room: f64) -> Cow<'_, str> {
     Cow::Owned(keep(low))
 }
 
+/// A sentence says most at its start: cut at its end.
+fn ended(style: Style, text: &str, room: f64) -> String {
+    if wide(style, text) <= room {
+        return text.to_owned();
+    }
+    let parts: Vec<&str> = vt::graphemes(text).collect();
+    let (mut low, mut high) = (0, parts.len());
+    while low < high {
+        let count = (low + high).div_ceil(2);
+        if style.wide(&format!("{}…", parts[..count].concat().trim_end())) <= room { low = count } else { high = count - 1 }
+    }
+    format!("{}…", parts[..low].concat().trim_end())
+}
+
 /// A folder says most at its end.
 fn tail(style: Style, text: &str, room: f64) -> Cow<'_, str> {
     if wide(style, text) <= room {
@@ -566,7 +580,7 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, 
         y = restorable(d, area, y, &state.branch, to);
     }
     // While Git waits, the block above says what there is to do.
-    if trouble.is_none() && work.unread.is_none() && !why.is_empty() && state.paused.is_none() && !publish {
+    if trouble.is_none() && work.unread.is_none() && !why.is_empty() && state.paused.is_none() && !publish && state.programs.is_none() {
         let top = y;
         y = d.sentence(area, y, why, c.secondary);
         d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, why);
@@ -993,6 +1007,7 @@ fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize
     d.p.sized(Rect { x: row.x + d.px(8.), width: d.px(14.), ..row }, Icon::Commit, 14., c.tertiary);
     let mut end = row.x + row.width - d.px(SIDE);
     let mut said = Vec::new();
+    let mut menu = None;
     // The "…" stays where it is under the pointer: the menu is under it.
     if over && !commit.hash.is_empty() {
         let dots = Rect { x: end - d.px(22.), y: row.y + (row.height - d.px(20.)) / 2, width: d.px(22.), height: d.px(20.) };
@@ -1001,7 +1016,7 @@ fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize
         }
         d.p.sized(dots, Icon::More, 14., c.label);
         d.say(format_args!("ship-commit-menu {at}"), dots, "More");
-        d.hit(Action::CommitMenu(at), dots);
+        menu = Some(dots);
         let short = &commit.hash[..7.min(commit.hash.len())];
         let width = d.wide(Style::Age, short);
         end = dots.x - d.px(6.);
@@ -1029,10 +1044,14 @@ fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize
     let x = row.x + d.px(30.);
     let subject = visible(&commit.subject);
     let room = (end - x).max(0);
-    let shown_subject = cut(Style::Entry, &subject, f64::from(room) / d.p.scale).into_owned();
+    let shown_subject = ended(Style::Entry, &subject, f64::from(room) / d.p.scale);
     d.p.text(Rect { x, width: room, ..row }, &shown_subject, Style::Entry, Align::Start, c.label);
     d.say(format_args!("ship-commit {at}"), row, &format!("{subject} | {}{}", said.join(" | "), if shown { " front" } else { "" }));
     d.hit(Action::Single(at), row);
+    // Over the row: a press finds the last that was hit first.
+    if let Some(dots) = menu {
+        d.hit(Action::CommitMenu(at), dots);
+    }
 }
 
 /// A group's head: its name in small capitals, how many, and its buttons
@@ -1461,6 +1480,16 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
         Action::Hand => "The agent of this workspace gets it as a message: you send it".into(),
         Action::Undo => "Bring the discarded files back from Git’s stash".into(),
         Action::Restore => "Bring back the changes kept when you switched branches".into(),
+        Action::OpenFile(_) => "Open File".into(),
+        Action::DiscardFile(_) => "Discard Changes…".into(),
+        Action::Stage(_) => "Stage".into(),
+        Action::Unstage(_) => "Unstage".into(),
+        Action::StageAll => "Stage every changed file".into(),
+        Action::UnstageAll => "Take every file out of the commit".into(),
+        Action::BranchFirst => format!("Commits go on {}, made where you are now", work.new_branch(state)),
+        Action::CommitMenu(_) => "Copy, revert, cherry-pick or check out this commit".into(),
+        Action::Details => "What each of them is, and when Git runs it".into(),
+        Action::Write => return None,
         _ => return None,
     })
 }

@@ -350,6 +350,9 @@ impl Work {
         let state = self.state.as_ref()?;
         match state.next {
             Some(step) => Some(step),
+            // Waiting for the repository's own programs: the step stays, and
+            // asks at its press (the banner says why).
+            None if state.programs.is_some() && state.paused.is_none() && !state.files.is_empty() => Some(Step::Commit),
             None if state.git && state.remoteless && state.files.is_empty() && state.paused.is_none() && !state.branch.is_empty() && !state.head.is_empty() => Some(Step::Publish),
             None => None,
         }
@@ -2246,8 +2249,18 @@ impl Shipping {
                 None
             }
             MouseKind::Down if second => {
+                // A commit's right-click is its "…" menu, at its row.
+                if let Some(Action::Single(at) | Action::CommitMenu(at)) = at {
+                    let work = self.work()?;
+                    let commit = work.commits_shown().get(at).cloned()?;
+                    let row = scene.place(Action::Single(at))?;
+                    let under = Rect { y: row.y + row.height, height: 0, ..row };
+                    return Some(Outcome::Commit(commit, work.web(), under));
+                }
                 let row = match at {
-                    Some(Action::File(at) | Action::Turn(at) | Action::Take(at, _) | Action::Resolve(at) | Action::Unsettle(at)) => self.work()?.state.as_ref()?.files.get(at),
+                    Some(
+                        Action::File(at) | Action::Turn(at) | Action::Take(at, _) | Action::Resolve(at) | Action::Unsettle(at) | Action::Staged(at) | Action::OpenFile(at) | Action::DiscardFile(at) | Action::Stage(at) | Action::Unstage(at),
+                    ) => self.work()?.state.as_ref()?.files.get(at),
                     _ => None,
                 };
                 Some(row.map_or(Outcome::Stay, |row| Outcome::About(row.path.clone(), row.status == 'D')))
@@ -2256,7 +2269,7 @@ impl Shipping {
                 self.held = at;
                 view.request_frame();
                 // A menu opens on the press, as everywhere.
-                if let Some(action @ (Action::More | Action::Resolve(_))) = at {
+                if let Some(action @ (Action::More | Action::Resolve(_) | Action::CommitMenu(_) | Action::Group)) = at {
                     self.held = None;
                     return Some(self.press(view, action, &scene));
                 }
