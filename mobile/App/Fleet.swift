@@ -44,6 +44,9 @@ enum Panel: Identifiable {
 
     enum Presentation { case sheet, fullScreen }
 
+    /// New Workspace stands in a wide screen's third column (0.31).
+    var inColumn: Bool { if case .newWorkspace = self { true } else { false } }
+
     var presentation: Presentation {
         switch self {
         case .browser, .live: .fullScreen
@@ -102,6 +105,18 @@ final class Fleet {
 
     /// What is being written in New workspace, kept while the sheet is closed.
     let startDraft = StartDraft()
+    /// A scheduled task's form as it is being written (0.30), and each
+    /// computer's tasks as last read.
+    let taskDraft = TaskDraft()
+    /// The tab in front at the list's foot (0.31).
+    var homeTab = HomeTab.agents
+    /// "New Tab" of the tabs' sheet: the strip opens its chooser once the
+    /// sheet is away.
+    var newTabRequested = false
+    /// A wide screen's work stands beside the list: a task's form opens in
+    /// its third column there, not as a card over everything (0.31).
+    var formInColumn = false
+    var taskBooks = [UUID: TaskBook]()
     var pendingClose: DeferredClose?
     var panel: Panel? {
         didSet {

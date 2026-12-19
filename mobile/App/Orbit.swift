@@ -73,7 +73,11 @@ struct Welcome: View {
     private func option(
         _ title: LocalizedStringKey, _ icon: String, _ hint: LocalizedStringKey, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        Button(action: action) { optionLabel(title, icon, hint) }
+            .buttonStyle(.plain).accessibilityLabel(Text(title)).accessibilityHint(Text(hint))
+    }
+
+    private func optionLabel(_ title: LocalizedStringKey, _ icon: String, _ hint: LocalizedStringKey) -> some View {
             HStack(spacing: 14) {
                 if !type.isAccessibilitySize {
                     Image(systemName: icon).font(.title3).foregroundStyle(.primary)
@@ -95,8 +99,6 @@ struct Welcome: View {
             }
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .padding(.horizontal, 16).padding(.vertical, 10).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityLabel(Text(title)).accessibilityHint(Text(hint))
     }
 
     private func credentials(_ computer: Computer) -> some View {
@@ -152,23 +154,27 @@ struct Welcome: View {
                         fleet.panel = .connections
                     }
                 } else {
-                    option("Scan a code", "qrcode.viewfinder", "Moonship on a Mac shows one in Computers") {
+                    // Two ways first (0.31); SSH, keys and fingerprints behind the third.
+                    option(
+                        "Scan the Code on Your Computer", "qrcode.viewfinder",
+                        "In Moonship there: Computers ▸ Connect a Phone…"
+                    ) {
                         fleet.panel = .pairing
                     }
                     .accessibilityIdentifier("welcome-pair")
                     Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                    option("Enter a code", "keyboard", "Paste the code the computer shows") {
+                    option("Type the Code", "keyboard", "Copy Code there, then paste it here") {
                         fleet.panel = .pairingCode
                     }
                     Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                    option("Find one nearby", "dot.radiowaves.left.and.right", "On this network or Tailscale") {
-                        fleet.panel = .discover
+                    Menu {
+                        Button("Find One Nearby", systemImage: "dot.radiowaves.left.and.right") { fleet.panel = .discover }
+                            .accessibilityIdentifier("discover-computers")
+                        Button("Enter an Address (SSH)", systemImage: "network") { fleet.panel = .computer(nil) }
+                    } label: {
+                        optionLabel("Connect Another Way (SSH)…", "network", "Nearby, or an address, an account and a key")
                     }
-                    .accessibilityIdentifier("discover-computers")
-                    Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                    option("SSH", "network", "An address, an account and a key") {
-                        fleet.panel = .computer(nil)
-                    }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("add-first-computer")
                 }
             }

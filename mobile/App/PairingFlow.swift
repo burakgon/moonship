@@ -181,9 +181,9 @@ struct PairingFlow: View {
             Text("On your computer").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Group {
                 if camera == .ready {
-                    Text("Open Moonship, choose Computers → Connect phone, then scan the code.")
+                    Text("In Moonship on your computer: Computers ▸ Connect a Phone…, then scan the code.")
                 } else {
-                    Text("Open Moonship and choose Computers → Connect phone → Copy code.")
+                    Text("In Moonship on your computer: Computers ▸ Connect a Phone… ▸ Copy Code.")
                 }
             }.font(.body).foregroundStyle(theme.muted)
         }
@@ -346,7 +346,7 @@ struct PairingFlow: View {
                         .accessibilityIdentifier("pair-error")
                 } else {
                     if !typing || !type.isAccessibilitySize {
-                        Text("Choose Copy code in Computers → Connect phone.")
+                        Text("In Moonship on your computer: Computers ▸ Connect a Phone… ▸ Copy Code.")
                             .font(.subheadline).foregroundStyle(theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -438,12 +438,12 @@ struct PairingFlow: View {
                     }
                 }
                 if let comparison {
-                    Text("Confirm on your Mac").font(.headline)
+                    Text("Confirm on your computer").font(.headline)
                     Text(verbatim: comparison.prefix(3) + " " + comparison.suffix(3))
                         .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.52).padding(.vertical, 8)
                         .accessibilityIdentifier("pair-code")
-                    Text("Allow terminal access on your Mac only if both codes match.").foregroundStyle(theme.muted)
+                    Text("Allow terminal access on your computer only if both codes match.").foregroundStyle(theme.muted)
                 } else if joining != nil {
                     ProgressView("Connecting…")
                 } else {

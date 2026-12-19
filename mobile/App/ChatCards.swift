@@ -352,7 +352,12 @@ struct ChatApprovalCard: View {
     @ViewBuilder private var titleRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
-            let title = ChatVisible.text(ChatWords.local(asked["title"]?.string ?? ""))
+            // A folder's trust (0.31), as drawn: who asks, and where.
+            let folder = (asked["what"]?.string ?? "").split(separator: "/").last.map(String.init) ?? ""
+            let title =
+                asked["trust"]?.bool == true && !folder.isEmpty
+                ? String(localized: "\(feed.agentName) asks whether it may work in \(folder).")
+                : ChatVisible.text(ChatWords.local(asked["title"]?.string ?? ""))
             Text(verbatim: title)
                 .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                 // Who asks, to VoiceOver: "Claude Code asks: Run this command?"
@@ -883,7 +888,10 @@ enum PlanStopWords {
     /// The fold of a turn its plan stopped: for how long it worked, where
     /// that can be told (`plan_stop::fold`).
     static func fold(_ ms: Int?, words: ChatWords = .shared) -> String {
-        words.local(ms.flatMap(ChatTime.duration).map { "Plan ran out after \($0)" } ?? "Plan ran out")
+        // The phone's own words since 0.31, as the drawing has them: it
+        // stopped, nothing failed.
+        ms.flatMap(ChatTime.duration).map { String(localized: "Stopped at its plan's limit after \($0)") }
+            ?? String(localized: "Stopped at its plan's limit")
     }
 }
 
@@ -954,29 +962,39 @@ struct ChatBlocked: View {
         let clock = { (at: UInt64) in PlanStopWords.when(at, now: now) }
         let whose = plan.map { String(localized: "\($0)'s plan") } ?? String(localized: "Its plan")
         let (words, presses) = stop.map { Self.going($0, whose: whose, now: now, can: can, clock: clock) } ?? ("", [.carry])
+        let state = stop?.caseAt(now)
+        let goesOn = state == .goesOn
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                PlanRing(left: .share(0, .failed), size: 15)
-                Text(verbatim: words).chatFont(size: 14.5).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("chat-going-on")
+            // A plan's stop is no failure (0.31): a clock in the waiting ink,
+            // never "Failed".
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "clock").foregroundStyle(Ink.waitingText).chatFont(size: 14)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: words).chatFont(size: 14.5, weight: .medium).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("chat-going-on")
+                    Text("Nothing failed; the turn waits.").chatFont(size: 13.5).foregroundStyle(Ink.secondary)
+                }
             }
-            HStack(spacing: 8) {
-                ForEach(presses, id: \.self) { press in
-                    switch press {
-                    case .off:
-                        button(String(localized: "Don't Go On"), id: "off") { feed.ask(["do": "go-on", "at": "off"]) }
-                    case .now:
-                        button(String(localized: "Go On Now"), id: "now", main: true) {
-                            feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
-                        }
-                    case .at:
-                        button(String(localized: "Go On at \(until.map(clock) ?? "")"), id: "at", main: true) {
-                            feed.ask(["do": "go-on", "at": "reset"])
-                        }
-                    case .carry:
-                        if feed.lastWholeTurn != nil { carry }
+            if let until, can, state == .usedUp || goesOn {
+                Toggle(isOn: Binding(
+                    get: { goesOn },
+                    set: { feed.ask(["do": "go-on", "at": $0 ? "reset" : "off"]) }
+                )) {
+                    Text("Go on by itself at \(clock(until))").chatFont(size: 14.5)
+                }
+                .toggleStyle(GreenSwitch())
+                .accessibilityIdentifier("chat-going-switch")
+            }
+            ChipFlow(spacing: 8) {
+                if presses.contains(.now) || state == .usedUp || goesOn {
+                    button(String(localized: "Go on now"), id: "now", main: true) {
+                        feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
                     }
                 }
+                if goesOn || presses.contains(.off) {
+                    button(String(localized: "Don't go on"), id: "off") { feed.ask(["do": "go-on", "at": "off"]) }
+                }
+                if presses.contains(.carry) || presses.contains(.at), feed.lastWholeTurn != nil { carry }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -992,7 +1010,7 @@ struct ChatBlocked: View {
             button(
                 String(
                     localized:
-                        "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)"
+                        "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)…"
                 ), id: "carry"
             ) {
                 if let at = feed.lastWholeTurn,

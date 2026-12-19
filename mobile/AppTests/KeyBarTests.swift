@@ -59,15 +59,22 @@ struct KeyBarTests {
         #expect(try read(arranged).keys(leftSide: true).map(\.id) == arranged)
     }
 
-    @Test func defaultKeysPutEscTabControlAndReturnFirst() throws {
+    @Test func defaultKeysPutEscTabShiftTabControlAndControlCInSight() throws {
         let bar = KeyBarLayout.standard
-        // Return answers a question asked with a list while the keyboard is down.
-        #expect(
-            bar.keys(leftSide: true).map { $0.cap(symbols: false) } == [
-                "esc", "tab", "ctrl", "↩", "opt", "⇧",
-            ])
-        #expect(bar.keys(leftSide: false).map { $0.cap(symbols: false) }.joined() == "⌃C⌃D⌃Z⌃L/-|~:_$\u{60}\\&*!={}")
+        // As drawn for 0.31: shift-tab changes Claude Code's mode; the rest under "More".
+        #expect(bar.keys(leftSide: true).map { $0.cap(symbols: false) } == ["esc", "tab", "⇧tab", "ctrl", "⌃C"])
+        #expect(bar.keys(leftSide: false).map { $0.cap(symbols: false) }.joined() == "↩opt⇧⌃D⌃Z⌃L/-|~:_$\u{60}\\&*!={}")
         #expect(bar == bar.validated())
+        // The row a person kept untouched from 0.18 to 0.30 becomes this one; nothing is lost from it.
+        var before = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(bar)) as? [String: Any])
+        before["left"] = ["key-1", "key-3", "mod-4", "key-2", "mod-2", "mod-1"]
+        before["right"] = ["ctrl-C", "ctrl-D", "ctrl-Z", "ctrl-L"] + StripKey.characters.prefix(15).map(\.id)
+        let moved = try JSONDecoder().decode(KeyBarLayout.self, from: JSONSerialization.data(withJSONObject: before))
+            .validated()
+        #expect(moved.keys(leftSide: true) == bar.keys(leftSide: true))
+        #expect(Set((moved.keys(leftSide: true) + moved.keys(leftSide: false)).map(\.id))
+            .isSuperset(of: (before["left"] as? [String] ?? []) + (before["right"] as? [String] ?? [])))
         let keys = StripKey.common + StripKey.navigation + StripKey.functions + StripKey.controls + StripKey.characters
         let codes = keys.compactMap { if case .code(let n) = $0 { Int(n) } else { nil as Int? } }
         #expect(codes.sorted() == Array(1...14) + Array(21...55))
@@ -101,8 +108,8 @@ struct KeyBarTests {
         bar.toggle(.code(4), leftSide: true)
         #expect(bar.reveal(after: original) == "key-4")
         let added = bar
-        bar.toggle(.control("C"), leftSide: true)
-        #expect(bar.reveal(after: added) == "ctrl-C")
+        bar.toggle(.control("A"), leftSide: true)
+        #expect(bar.reveal(after: added) == "ctrl-A")
         let moved = bar
         bar.toggle(.code(4), leftSide: false)
         #expect(bar.reveal(after: moved) == "key-4")
@@ -135,14 +142,14 @@ struct KeyBarTests {
 
     @Test func switchingSidesMovesOneKeyAndPreservesOrderAfterRestart() throws {
         var bar = KeyBarLayout()
-        bar.toggle(.control("C"), leftSide: true)
+        bar.toggle(.control("A"), leftSide: true)
         bar.toggle(.code(1), leftSide: true)
         bar.toggle(.code(21), leftSide: false)
         let count = bar.right.count
         bar.move(IndexSet(integer: count - 1), to: 0, leftSide: false)
         #expect(bar.keys(leftSide: false).first == .code(21))
-        #expect(bar.keys(leftSide: true).last == .control("C"))
-        #expect(!bar.keys(leftSide: false).contains(.control("C")))
+        #expect(bar.keys(leftSide: true).last == .control("A"))
+        #expect(!bar.keys(leftSide: false).contains(.control("A")))
         #expect(!bar.keys(leftSide: true).contains(.code(1)))
         let encoded = try JSONEncoder().encode(bar)
         let loaded = try JSONDecoder().decode(KeyBarLayout.self, from: encoded)

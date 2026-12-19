@@ -31,15 +31,20 @@ final class StartDraft {
     /// The words typed before an issue's came in (0.29): given back once
     /// this start is made or left.
     var kept: String?
+    /// An issue's pictures, fetched by the phone as the window fetches
+    /// them (0.30): they go with the words, and with them when left.
+    var files = [Attachment]()
 
     /// The field with words to start from, the earlier ones kept aside.
-    func put(_ words: String) {
+    func put(_ words: String, files: [Attachment] = []) {
         if kept == nil { kept = self.words }
         self.words = words
+        self.files = files
     }
 
     /// Back to the words typed before, where some were kept aside.
     func giveBack() {
+        files = []
         guard let kept else { return }
         words = kept
         self.kept = nil
@@ -64,7 +69,14 @@ struct StartOrder {
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
-    var task: Bool { tasks && !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Pictures that go with the words: an issue's.
+    var files = [Attachment]()
+    var task: Bool {
+        tasks && !agent.isEmpty && (!words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
+    }
+    /// A chat gets the pictures with its first message, once it is there,
+    /// as its composer sends them (the window's `by_line`).
+    var byLine: Bool { task && !files.isEmpty && program.hasPrefix("chat:") }
     /// What the computer is told to start: `chat:claude` for a chat.
     var program: String { profile.map { AgentStarts.program($0, chat: chat) } ?? Self.program(agent, chat: chat) }
     static func program(_ agent: String, chat: Bool) -> String {
@@ -204,6 +216,17 @@ extension Fleet {
                     show(host)
                     host.selectOpened(made.terminal)
                 }
+                if order.byLine {
+                    let (words, files, terminal) = (order.words, order.files, made.terminal)
+                    Task {
+                        do {
+                            try await ChatFirstMessage.send(words, files: files, to: terminal, over: bridge)
+                        } catch {
+                            let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                            notice = String(localized: "The first message did not reach the chat: \(why)")
+                        }
+                    }
+                }
                 try? await Task.sleep(for: .seconds(2))
                 host.projects.starts.removeAll { $0 === start }
             } catch {
@@ -221,6 +244,7 @@ extension Fleet {
             for _ in 0..<50 where host.projects.awaited { try await Task.sleep(for: .milliseconds(100)) }
         }
         let named = !host.projects.older
+        let task = try await firstTask(order, on: host)
         var key: Data?
         var listing: WorkspaceProject?
         if order.place != .folder && order.source.isGit {
@@ -236,7 +260,7 @@ extension Fleet {
             guard let base else {
                 if project.bases.isEmpty && named {
                     key = nil
-                    return try await share(order, on: host, bridge: bridge)
+                    return try await share(order, task: task, on: host, bridge: bridge)
                 }
                 throw BridgeFailure.remote(String(localized: "That branch is gone. Choose another one to start from."))
             }
@@ -252,27 +276,53 @@ extension Fleet {
             }
         }
         _ = listing
-        guard let key else { return try await share(order, on: host, bridge: bridge) }
+        guard let key else { return try await share(order, task: task, on: host, bridge: bridge) }
         return try await attempt(order, on: host) { name in
             try await bridge.start(
                 from: order.source, name: name, base: key, latest: order.tasks, agent: order.program,
-                task: order.task ? order.words : nil, choice: order.choice)
+                task: task, choice: order.choice)
         }
     }
 
-    private func share(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
+    private func share(_ order: StartOrder, task: String?, on host: Computer, bridge: Bridge) async throws
+        -> StartedWorkspace
+    {
         try await attempt(order, on: host) { name in
             try await bridge.start(
                 from: order.source, name: name, base: nil, latest: false, agent: order.program,
-                task: order.task ? order.words : nil, choice: order.choice)
+                task: task, choice: order.choice)
         }
     }
 
+    /// The first message as the computer is told it: the words, and for an
+    /// agent in a Terminal the paths its pictures got there behind them, as
+    /// a drop writes them. Nothing is made if one does not get there. A
+    /// chat gets them with its first message, once it is there.
+    private func firstTask(_ order: StartOrder, on host: Computer) async throws -> String? {
+        guard order.task, !order.byLine else { return nil }
+        guard !order.files.isEmpty else { return order.words }
+        guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
+        var paths = [String]()
+        for file in order.files {
+            do {
+                paths.append(try Shell.pathForPaste(try await session.upload(file.bytes, name: file.name)))
+            } catch {
+                let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                throw BridgeFailure.remote(String(localized: "\(why) Press Start to send it again."))
+            }
+        }
+        var words = order.words
+        while words.last?.isWhitespace == true { words.removeLast() }
+        return ((words.isEmpty ? [] : [words]) + paths).joined(separator: " ")
+    }
+
     /// Only a name that is taken is tried again: nothing was made then.
+    /// The computer names one after its first message, where no pictures'
+    /// paths stand in it.
     private func attempt(
         _ order: StartOrder, on host: Computer, _ call: (String) async throws -> StartedWorkspace
     ) async throws -> StartedWorkspace {
-        if order.task { return try await call("") }
+        if order.task && order.files.isEmpty { return try await call("") }
         let used = Set(
             (host.projects.catalog?.workspaces ?? []).filter { $0.root == order.source.root }.map {
                 $0.name.lowercased()
@@ -295,6 +345,7 @@ extension Fleet {
         draft.agent = start.order.agent
         draft.model = start.order.selection
         draft.place = start.order.place
+        draft.files = start.order.files
         draft.problem = start.failure
         panel = .newWorkspace(host.id, start.order.source)
     }
@@ -449,7 +500,10 @@ struct NewWorkspaceSheet: View {
             await plans
         }
         .sheet(isPresented: $picking, onDismiss: { focused = true }) {
-            StartPicker(computer: computer)
+            StartPicker(
+                computer: computer,
+                agent: Binding(get: { fleet.startAgent(on: computer, in: draft.source?.root) }, set: { draft.agent = $0 }),
+                model: Binding(get: { draft.model }, set: { draft.model = $0 }))
         }
         .sheet(isPresented: $choosingBranch) {
             NavigationStack {
@@ -464,15 +518,26 @@ struct NewWorkspaceSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Its name and Cancel (0.31), as every sheet of the app.
+            HStack {
+                Text("New Workspace").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Cancel") { fleet.panel = nil }.accessibilityIdentifier("new-workspace-cancel")
+            }
+            .padding(.horizontal, 4).padding(.bottom, 4)
             TextField(
                 agent.isEmpty || !tasks
-                    ? "Name this workspace" : "What should \(agentTitle) do?",
+                    ? "Name" : "What should \(agentTitle) do?",
                 text: Binding(get: { draft.words }, set: { draft.words = $0 }), axis: .vertical
             )
             .font(.title3).lineLimit(1...8).focused($focused)
             .padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 16)
             .accessibilityIdentifier("new-workspace-task")
-            if !tasks, computer.projects.catalog != nil {
+            if !draft.files.isEmpty { files }
+            if let says = filesStay {
+                Text(verbatim: says).font(.footnote).foregroundStyle(Ink.failed).padding(.bottom, 10)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !tasks, computer.projects.catalog != nil {
                 Text("Update Moonship on \(fleet.computerName(computer)) to start its agents with a task.")
                     .font(.footnote).foregroundStyle(Ink.secondary).padding(.bottom, 10)
             }
@@ -508,11 +573,39 @@ struct NewWorkspaceSheet: View {
                 .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
             }
             .buttonStyle(.plain).padding(.top, 14)
-            .disabled(source == nil || !computer.canInteract || waits)
+            .disabled(source == nil || !computer.canInteract || waits || filesStay != nil)
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("start-workspace")
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = ceil($0) }
+    }
+
+    /// The pictures that go with the words, each to be taken off.
+    private var files: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(draft.files) { file in
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo").font(.footnote)
+                        Text(verbatim: file.name).font(.footnote).lineLimit(1)
+                        Button("Remove", systemImage: "xmark") { draft.files.removeAll { $0.id == file.id } }
+                            .labelStyle(.iconOnly).font(.caption2)
+                    }
+                    .padding(.horizontal, 10).frame(minHeight: 30)
+                    .background(Ink.chip, in: .capsule)
+                }
+            }
+        }
+        .padding(.bottom, 12)
+    }
+
+    /// Why the pictures cannot go, as the window says it: an agent takes
+    /// them, with its first message.
+    private var filesStay: String? {
+        guard !draft.files.isEmpty else { return nil }
+        if agent.isEmpty { return String(localized: "Choose an agent for the files to go to.") }
+        if !tasks { return String(localized: "Update Moonship on \(fleet.computerName(computer)) to start its agents with files.") }
+        return nil
     }
 
     private func readBranches() async {
@@ -537,6 +630,7 @@ struct NewWorkspaceSheet: View {
         var order = StartOrder(
             computer: computer.id, source: source, row: draft.row, words: draft.words, agent: agent,
             place: git ? place : .folder, tasks: tasks)
+        order.files = draft.files
         if computer.canChat(program) {
             order.chat = chat
             if let chosen = draft.chat {
@@ -789,7 +883,7 @@ private struct ResumeBand: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Go on with").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+            Text("Or go on with a recent conversation").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
                 .frame(height: 28, alignment: .bottom).padding(.horizontal, 4)
             ForEach(talks, id: \.key) { talk in
                 Button {

@@ -97,6 +97,9 @@ struct PaneOptions: View, Equatable {
 struct TerminalMenu: View {
     let host: Computer
     let id: TerminalID
+    /// The workspace's places too; on a phone they are in the tabs' sheet
+    /// (0.31), and this menu holds what is the chat's and the tab's.
+    var places = true
     @Environment(Fleet.self) private var fleet
     var body: some View {
         if let terminal = host.terminals[id], terminal.showsChatView {
@@ -108,10 +111,12 @@ struct TerminalMenu: View {
         }
         // The project's files on a Moonship computer, as the desktop's panel;
         // elsewhere the computer's folders.
-        Button("Files", systemImage: "folder") {
-            fleet.panel = host.profile.mode == .moonship ? .project(host.id, id) : .files(host.id, id)
+        if places || host.profile.mode != .moonship {
+            Button("Files", systemImage: "folder") {
+                fleet.panel = host.profile.mode == .moonship ? .project(host.id, id) : .files(host.id, id)
+            }
+            Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
         }
-        Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
         Button("Screens", systemImage: "display") { fleet.panel = .live(host.id, nil) }
         Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
         Divider()
@@ -144,6 +149,8 @@ enum ConversationForm: String {
         return self == .chat ? "Stop and Show as Chat" : "Stop and Show Terminal"
     }
     var symbol: String { self == .chat ? "bubble.left.and.text.bubble.right" : "apple.terminal" }
+    /// Its one word on the bar (0.31): "Chat", "Terminal".
+    var word: LocalizedStringKey { self == .chat ? "Chat" : "Terminal" }
 }
 
 extension Terminal {
@@ -321,13 +328,20 @@ struct FormButton: View {
         Group {
             // A followed conversation: the view only, at once, also offline.
             if let form = terminal.talkSwitch {
-                Button(form.shown, systemImage: form.symbol) { host.showTalk(terminal.id, as: form) }
-                    .tint(.primary)
+                Button {
+                    host.showTalk(terminal.id, as: form)
+                } label: {
+                    FormWord(form: form)
+                }
+                .tint(.primary).accessibilityLabel(Text(form.shown))
             } else if let form = host.otherForm(of: terminal.id) {
-                Button(form.title(chat: terminal.chatID != nil), systemImage: form.symbol) {
+                Button {
                     fleet.changeForm(host, terminal.id)
+                } label: {
+                    FormWord(form: form)
                 }
                 .tint(.primary).disabled(!host.canInteract)
+                .accessibilityLabel(Text(form.title(chat: terminal.chatID != nil)))
             }
         }
         .accessibilityIdentifier("change-form")
@@ -342,6 +356,18 @@ struct FormButton: View {
         } message: { _ in
             Text("This stops what it does now. The conversation goes on from there.")
         }
+    }
+}
+
+/// A form's symbol and its word, as a bar's button shows them.
+private struct FormWord: View {
+    let form: ConversationForm
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: form.symbol)
+            Text(form.word)
+        }
+        .fixedSize()
     }
 }
 

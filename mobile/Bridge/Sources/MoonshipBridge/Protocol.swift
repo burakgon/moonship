@@ -199,6 +199,9 @@ public enum Request: Sendable {
     case text(TerminalID)
     case programs
     case models(String)
+    /// The version of the computer's Moonship, "0.30.1": a Core of 0.29 and
+    /// later answers it; asked of no older one.
+    case coreVersion
     /// The computer's profiles anew, or with `set ID KEY VALUE` one changed
     /// first (0.25).
     case profiles([String])
@@ -372,6 +375,8 @@ public enum Request: Sendable {
         case .models(let agent):
             w.tag(41)
             w.string(agent)
+        case .coreVersion:
+            w.tag(69)
         case .profiles(let words):
             w.tag(62, UInt32(words.count))
             for word in words { w.string(word) }

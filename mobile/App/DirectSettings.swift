@@ -109,7 +109,7 @@ struct DirectSettings: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(
-                            "On your Mac, choose Computers → Connect phone in Moonship. Or authorize this device using a verified SSH connection."
+                            "In Moonship on your computer: Computers ▸ Connect a Phone…. Or authorize this device using a verified SSH connection."
                         )
                         addressHelp
                     }

@@ -7,6 +7,8 @@ struct ChatCopyButton: View {
     /// What VoiceOver calls it.
     var name: LocalizedStringKey = "Copy"
     let words: String
+    /// Its word beside its symbol (0.31: under an answer, "Copy").
+    var worded = false
     @State private var times = 0
     @State private var done = false
 
@@ -16,10 +18,14 @@ struct ChatCopyButton: View {
             done = true
             times += 1
         } label: {
-            Image(systemName: done ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
-                .chatFont(size: 13.5, weight: .medium)
-                .foregroundStyle(done ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
-                .frame(width: 44, height: 44).contentShape(.rect)
+            HStack(spacing: 6) {
+                Image(systemName: done ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+                if worded { done ? Text("Copied") : Text(name) }
+            }
+            .chatFont(size: 13.5, weight: .medium)
+            .foregroundStyle(done ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
+            .padding(.horizontal, worded ? 8 : 0)
+            .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

@@ -316,9 +316,25 @@ page = {"data": {"viewer": {"login": "mira"}, "repository": {"nameWithOwner": "s
         "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"state": "FAILURE",
                                                                             "contexts": {"nodes": [check]}}}}]},
         "reviewThreads": {"nodes": [thread]}, "comments": {"nodes": []}, "reviews": {"nodes": []}}}}}
-for name, value in (("gh-reply", reply), ("gh-page", page)):
+# 0.31: the pull request's extras (pull-more) and its changes (pull-diff).
+commit = {"oid": head, "messageHeadline": "Draw less", "committedDate": "2026-12-19T09:00:00Z",
+          "authors": {"nodes": [{"user": {"login": "mira"}}]}, "statusCheckRollup": {"state": "FAILURE"}}
+more = {"data": {"viewer": {"login": "mira"}, "repository": {
+    "labels": {"nodes": [{"id": "L_perf", "name": "performance", "color": "a371f7"}]},
+    "pullRequest": {"id": "PR_1", "labels": {"nodes": []}, "reactionGroups": [],
+        "comments": {"nodes": []}, "reviewThreads": {"nodes": [{"id": "PRRT_1", "comments": {"nodes": [
+            {"id": "C_1", "viewerDidAuthor": False, "viewerCanUpdate": False, "viewerCanDelete": False, "reactionGroups": []}]}}]},
+        "reviews": {"nodes": []}, "commits": {"nodes": [{"commit": commit}]},
+        "files": {"nodes": [{"path": "draw.rs", "additions": 1, "deletions": 1, "changeType": "MODIFIED",
+                             "viewerViewedState": "UNVIEWED"}]},
+        "timelineItems": {"nodes": [{"__typename": "PullRequestCommit", "commit": commit}]}}}}}
+diff = ("diff --git a/draw.rs b/draw.rs\nindex 5626abf..f719efd 100644\n--- a/draw.rs\n+++ b/draw.rs\n"
+        "@@ -1 +1 @@\n-one\n+two\n")
+for name, value in (("gh-reply", reply), ("gh-page", page), ("gh-more", more)):
     with open(os.path.join(sys.argv[1], name), "w", encoding="utf-8") as out:
         json.dump(value, out)
+with open(os.path.join(sys.argv[1], "gh-diff"), "w", encoding="utf-8") as out:
+    out.write(diff)
 PULL
             # Its Terminal is a row of the list: an agent done in it.
             talk "$shop" claude-code done "Draw less" "Draws only the rows that changed" "" "" >/dev/null

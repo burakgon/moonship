@@ -147,7 +147,7 @@ struct ChatRowView: View {
     var body: some View {
         switch row {
         case .user(let item):
-            ChatBubble(item: item, terminal: terminal, feed: feed)
+            ChatBubble(item: item, terminal: terminal, feed: feed, repeatThis: repeats(item) ? { repeatAsTask(item) } : nil)
         case .turn(let item, let open, let pictures, let steps):
             if let ms = item["ms"]?.int, item["end"] != nil {
                 VStack(alignment: .leading, spacing: 4) {
@@ -230,7 +230,8 @@ struct ChatRowView: View {
                 if files > 0 { changes(files, of: turn).padding(.trailing, 15) }
                 if let words {
                     // As far in as the words it copies.
-                    ChatCopyButton(words: words.copied).padding(.leading, -15).padding(.vertical, files > 0 ? -4 : -10)
+                    ChatCopyButton(words: words.copied, worded: true).padding(.leading, -8)
+                        .padding(.vertical, files > 0 ? -4 : -10)
                         .accessibilityIdentifier("chat-copy")
                     if feed.forkable(words),
                         let fork = feed.goOnWords(host: host, terminal: terminal, at: words.id, way: nil)
@@ -238,8 +239,13 @@ struct ChatRowView: View {
                         Button {
                             host.openAgent(words: fork)
                         } label: {
-                            Image(systemName: "arrow.triangle.branch").chatFont(size: 13.5, weight: .medium)
-                                .foregroundStyle(Ink.secondary).frame(width: 44, height: 44).contentShape(.rect)
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.branch")
+                                Text("Fork")
+                            }
+                            .chatFont(size: 13.5, weight: .medium)
+                            .foregroundStyle(Ink.secondary).padding(.horizontal, 8)
+                            .frame(minHeight: 44).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .padding(.vertical, files > 0 ? -4 : -10)
@@ -256,7 +262,7 @@ struct ChatRowView: View {
             fleet.panel = .changes(host.id, terminal.id)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch").chatFont(size: 13)
+                Image(systemName: "doc.on.doc").chatFont(size: 13)
                 files == 1 ? Text("1 file") : Text("\(files) files")
                 if let add = turn["add"]?.int, add > 0 {
                     Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
@@ -290,6 +296,19 @@ struct ChatRowView: View {
     private func toggle(_ id: String) {
         if feed.opened.contains(id) { feed.opened.remove(id) } else { feed.opened.insert(id) }
     }
+
+    /// What a person said, offered as a scheduled task's words where its
+    /// computer keeps tasks and this agent goes on as a chat there, as the
+    /// window offers it.
+    private func repeats(_ item: ChatItem) -> Bool {
+        guard host.profile.mode == .moonship, let agent = feed.hello?.agent, host.canChat(agent) else { return false }
+        return !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func repeatAsTask(_ item: ChatItem) {
+        guard let agent = feed.hello?.agent else { return }
+        fleet.repeatAsTask(item.text, on: host, terminal: terminal.id, agent: agent)
+    }
 }
 
 /// What a person said: on the right, at most 84 % wide.
@@ -297,6 +316,9 @@ struct ChatBubble: View {
     let item: ChatItem
     let terminal: Terminal
     let feed: ChatFeed
+    /// "Repeat This…": a scheduled task with its words (0.30), where the
+    /// computer can add a task's message to this conversation.
+    var repeatThis: (() -> Void)? = nil
     @Environment(\.theme) private var theme
     @Environment(\.chatWidth) private var width
 
@@ -320,6 +342,10 @@ struct ChatBubble: View {
                         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
                         if feed.editable(item) {
                             Button("Edit from Here", systemImage: "pencil") { feed.rewinding = item }
+                        }
+                        if let repeatThis {
+                            Divider()
+                            Button("Repeat This…", systemImage: "clock.arrow.circlepath", action: repeatThis)
                         }
                     }
                     // At most 84 % of the feed's width.
@@ -521,10 +547,14 @@ struct ChatStep: View {
                     // The verb keeps its width; what it acted on takes the rest, cut in its middle.
                     Text(verbatim: ChatWords.local(item["title"]?.string ?? "")).chatFont(size: 14.5, weight: .medium)
                         .fixedSize()
-                    Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
-                        size: 13.5, design: .monospaced
-                    )
-                    .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
+                    // Running (0.31): what it runs has a line of its own under it,
+                    // whole on two lines; never cut in its middle.
+                    if !running {
+                        Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
+                            size: 13.5, design: .monospaced
+                        )
+                        .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.tail)
+                    }
                     Spacer(minLength: 6)
                     // Counts and times on one line, whole: what the step acted on gives way.
                     if let add = item["add"]?.int, add > 0 {
@@ -543,6 +573,13 @@ struct ChatStep: View {
             .accessibilityValue(running ? Text("Working") : item.state == "failed" ? Text("Failed") : Text(""))
             // A step that stops alone, the conversation going on.
             if running, item["stop"]?.bool == true { ChatStopStep(item: item, feed: feed) }
+            }
+            if running {
+                Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "")
+                    .chatFont(size: 13.5, design: .monospaced).foregroundStyle(Ink.secondary)
+                    .lineLimit(2).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, mark + 10).padding(.top, -6)
+                    .accessibilityIdentifier("chat-step-running-what")
             }
             // A command that runs: its last lines as they come.
             if running, !open, item["verb"]?.string == "run", let out = item["out"]?.string,
@@ -719,8 +756,18 @@ struct ChatAskLine: View {
     let whole: Bool
     let toggle: () -> Void
 
+    /// A folder trusted says nothing at the chat's head (0.31): only one not
+    /// trusted leaves its line.
+    private var trustedQuietly: Bool {
+        guard item["trust"]?.bool == true, item.state == "answered" else { return false }
+        let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == item["answer"]?["choice"]?.string }
+        return named?["no"]?.bool != true
+    }
+
     var body: some View {
-        if item.state == "answered", item["of"]?.string == "choose" {
+        if trustedQuietly {
+            EmptyView()
+        } else if item.state == "answered", item["of"]?.string == "choose" {
             questions
         } else if item.state == "answered" || item.state == "gone" {
             VStack(alignment: .leading, spacing: 8) {

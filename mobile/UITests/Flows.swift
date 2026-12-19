@@ -110,7 +110,16 @@ final class Flows: XCTestCase {
     private func showList() {
         let back = app.buttons["BackButton"].firstMatch
         let line = app.buttons["workspace-back"].firstMatch
-        if back.exists && back.isHittable { back.tap() } else if line.exists && line.isHittable { line.tap() }
+        if back.exists && back.isHittable { back.tap() } else if line.exists && line.isHittable {
+            // Its middle, not its corner: on a Duo's cover the corner is the display's rounded edge.
+            line.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).tap()
+        }
+        if !app.buttons["new-workspace"].waitForExistence(timeout: 3) {
+            // Back as a thumb goes: from the screen's left edge.
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -6000,10 +6009,13 @@ final class Flows: XCTestCase {
     /// from the list in the window's scene, else among the fixture's tabs.
     private func openPlayed(_ name: String, chat: Bool = true) {
         // By its title, not by a state that holds the same word ("Waiting for you").
+        // A shell's tab says its folder too since 0.31 ("orbit sh").
+        let named = NSPredicate(format: "label == %@ OR label ENDSWITH %@", name, " " + name)
         let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
-            .containing(NSPredicate(format: "label == %@", name)).firstMatch
-        if !tab.exists, !app.buttons["new-workspace"].exists { showList() }
-        if !tab.exists, app.buttons["new-workspace"].exists {
+            .containing(named).firstMatch
+        let listShown = { self.app.buttons["new-workspace"].firstMatch.exists && self.app.buttons["new-workspace"].firstMatch.isHittable }
+        if !tab.exists || !tab.isHittable, !listShown() { showList() }
+        if !tab.exists || !tab.isHittable, listShown() {
             // From the list: its row, else the workspace it was opened in.
             let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
                 .containing(NSPredicate(format: "label == %@", name)).firstMatch
@@ -6019,10 +6031,34 @@ final class Flows: XCTestCase {
                 }
             }
         }
+        // On a phone the workspace shows its front tab alone: another is
+        // chosen in the tabs' sheet (0.31).
+        if !tab.waitForExistence(timeout: 8) {
+            let count = app.buttons["workspace-tabs-count"].firstMatch
+            if count.waitForExistence(timeout: 4) {
+                count.tap()
+                // A row says its icon, its name and its line: "›_, orbit sh, Idle".
+                let row = app.descendants(matching: .any).matching(NSPredicate(
+                    format: "identifier BEGINSWITH 'tabs-row-' AND (label == %@ OR label ENDSWITH %@)", name, " " + name)).firstMatch
+                // The idle tabs stand further down the sheet: up it goes until one is seen.
+                let sheet = element("workspace-tabs-sheet")
+                for _ in 0..<4 where !row.waitForExistence(timeout: 3) {
+                    if sheet.exists { sheet.swipeUp() } else { app.swipeUp() }
+                }
+                if row.exists {
+                    if !row.isHittable { app.swipeUp() }
+                    row.tap()
+                } else {
+                    print("MEASURE tabs sheet rows: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs-row-'")).allElementsBoundByIndex.map(\.label))")
+                    putAway()
+                }
+            }
+        }
         XCTAssertTrue(tab.waitForExistence(timeout: 15), app.debugDescription)
         // The strip scrolls until the tab is whole before New Tab.
         let strip = element("workspace-tabs")
-        for _ in 0..<6 {
+        // A phone shows the tab in front alone (0.31): nothing to scroll.
+        for _ in 0..<(strip.exists ? 6 : 0) {
             let end = app.buttons["workspace-new-tab"].firstMatch
             let limit = end.exists ? end.frame.minX : strip.frame.maxX
             if tab.frame.maxX <= limit + 1 { break }
@@ -6182,6 +6218,12 @@ final class Flows: XCTestCase {
         if parts.contains("work") { workPictures() }
         if parts.contains("terminal") { terminalPictures() }
         if parts.contains("tasks") { taskPictures(turkish ? ", Turkish" : "") }
+        if parts.contains("form") { formPictures(turkish ? ", Turkish" : "") }
+        if parts.contains("keys") { keyPictures() }
+        if parts.contains("pull2") { pullRequestPictures() }
+        if parts.contains("git") { gitPictures() }
+        if parts.contains("w2") { wave2Pictures(turkish ? ", Turkish" : "") }
+        if parts.contains("ipad") { iPadPictures() }
         if parts.contains("issues") { issuePictures() }
         if parts.contains("pull") { pullPictures(turkish ? ", Turkish" : "") }
         if parts.contains("cut") { cutPictures() }
@@ -6194,7 +6236,7 @@ final class Flows: XCTestCase {
     /// history, a run its plan stopped among them.
     private func taskPictures(_ said: String) {
         backToList()
-        let tasks = app.buttons["list-tasks"].firstMatch
+        let tasks = app.buttons["home-tab-tasks"].firstMatch
         guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
         tasks.tap()
         let nightly = app.descendants(matching: .any).matching(
@@ -6214,6 +6256,351 @@ final class Flows: XCTestCase {
         capture("A task's history" + said, fold: false)
         putAway()
         if element("tasks-page").exists { putAway() }
+    }
+
+    /// The task form (0.30): a new task with the keyboard up on its words,
+    /// then further down When with the next runs its computer gives, Where,
+    /// what the agent may do and its limits; a task opened with Edit; and a
+    /// chat's message repeated as a task.
+    private func formPictures(_ said: String) {
+        let turkish = !said.isEmpty
+        backToList()
+        let tasks = app.buttons["home-tab-tasks"].firstMatch
+        guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
+        tasks.tap()
+        let new = app.buttons["task-new"].firstMatch
+        guard new.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
+        new.tap()
+        let form = element("task-form")
+        guard form.waitForExistence(timeout: 10) else { return XCTFail(app.debugDescription) }
+        let name = element("task-form-name")
+        if name.waitForExistence(timeout: 5) {
+            name.tap()
+            name.typeText(turkish ? "Gece incelemesi" : "Nightly review")
+        }
+        let words = element("task-form-words")
+        if words.waitForExistence(timeout: 5) {
+            words.tap()
+            words.typeText(
+                turkish
+                    ? "Bugün değişenleri oku, yarın bakılacakları yaz."
+                    : "Read what changed today and write down what to look at tomorrow.")
+        }
+        sleep(2)
+        capture("A new task, the keyboard up" + said, fold: false)
+        // The keyboard away: a tap on the sheet's title.
+        let heading = app.navigationBars.staticTexts.firstMatch
+        if heading.exists { heading.tap() }
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        for (shown, title) in [
+            ("task-form-kind", "when it runs"), ("task-form-where", "where it runs"),
+            ("task-form-may-ask", "what the agent may do"), ("task-form-catch-up", "its limits"),
+        ] {
+            let row = element(shown)
+            for _ in 0..<5 where !(row.exists && row.isHittable && row.frame.maxY < form.frame.maxY - 80) {
+                form.swipeUp(velocity: .slow)
+            }
+            sleep(1)
+            capture("A new task, " + title + said, fold: false)
+        }
+        button("task-form-cancel").tap()
+        let nightly = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'task-' AND label CONTAINS 'Nightly tests'")
+        ).firstMatch
+        if nightly.waitForExistence(timeout: 10) {
+            nightly.tap()
+            let edit = app.buttons["task-edit"].firstMatch
+            if edit.waitForExistence(timeout: 10) {
+                edit.tap()
+                XCTAssertTrue(form.waitForExistence(timeout: 10), app.debugDescription)
+                sleep(3)
+                capture("Editing a task" + said, fold: false)
+                button("task-form-cancel").tap()
+            }
+            putAway()
+        }
+        homeTab("agents")
+        // Repeat This… of a message the person wrote, where a chat has one.
+        openPlayed("Waiting")
+        keyboardDown()
+        let message = self.said("Now make the cover screen")
+        guard message.waitForExistence(timeout: 15) else { return }
+        message.press(forDuration: 1.2)
+        let again = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Repeat This…", "Bunu Tekrarla…")
+        ).firstMatch
+        guard again.waitForExistence(timeout: 5) else {
+            capture("A message's menu" + said, fold: false)
+            return putAway()
+        }
+        capture("A message's menu" + said, fold: false)
+        again.tap()
+        if form.waitForExistence(timeout: 10) {
+            sleep(3)
+            capture("A message repeated as a task" + said, fold: false)
+            button("task-form-cancel").tap()
+        }
+        if element("tasks-page").exists { putAway() }
+    }
+
+    /// The terminal with the keyboard up (0.31): the key bar with the
+    /// direction key in sight, and its More opened.
+    private func keyPictures() {
+        backToList()
+        openPlayed("sh", chat: false)
+        sleep(2)
+        let grid = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'terminal-'")).firstMatch
+        if !app.keyboards.firstMatch.exists {
+            let more = app.buttons["key-bar-more"].firstMatch
+            if more.waitForExistence(timeout: 6) {
+                more.tap()
+                let show = app.buttons["keyboard"].firstMatch
+                if show.waitForExistence(timeout: 3) { show.tap() }
+            }
+        }
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 6), grid.exists { grid.tap() }
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
+        sleep(2)
+        let window = app.windows.firstMatch.frame
+        let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
+        print("MEASURE direction key \(pad.exists && pad.isHittable && window.contains(pad.frame) ? "in sight" : "not in sight"), keyboard \(app.keyboards.firstMatch.exists ? "up" : "down")")
+        XCTAssertTrue(pad.exists && pad.isHittable, app.debugDescription)
+        capture("A terminal, the keyboard up", fold: false)
+        let more = app.buttons["key-bar-more"].firstMatch
+        if more.waitForExistence(timeout: 4) {
+            more.tap()
+            sleep(1)
+            capture("The key bar's More", fold: false)
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            sleep(1)
+        }
+    }
+
+    /// The pull request of shop's branch (0.31): Conversation with a reply,
+    /// Review opened, the merge dimmed with why, Files with Viewed and a
+    /// comment under a line.
+    private func pullRequestPictures() {
+        backToList()
+        openPlayed("Draw less", chat: false)
+        let count = app.buttons["workspace-tabs-count"].firstMatch
+        if count.waitForExistence(timeout: 6) {
+            count.tap()
+            let pull = app.buttons["tabs-pull"].firstMatch
+            if pull.waitForExistence(timeout: 8) { pull.tap() } else { putAway() }
+        }
+        if !element("pull-page").waitForExistence(timeout: 8) {
+            guard openChanges() else { return XCTFail(app.debugDescription) }
+            let line = app.buttons["changes-pull-request"].firstMatch
+            guard line.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
+            line.tap()
+        }
+        let page = element("pull-page")
+        XCTAssertTrue(page.waitForExistence(timeout: 15), app.debugDescription)
+        sleep(4)
+        capture("The pull request, Conversation", fold: false)
+        let reply = element("pull-reply-field")
+        if reply.waitForExistence(timeout: 5) {
+            reply.tap()
+            reply.typeText("One pass now; see the next commit.")
+            sleep(1)
+            capture("The pull request, a reply", fold: false)
+            let heading = app.navigationBars.staticTexts.firstMatch
+            if heading.exists { heading.tap() }
+        }
+        for _ in 0..<3 where !app.buttons["pull-review"].firstMatch.isHittable { page.swipeUp() }
+        let review = app.buttons["pull-review"].firstMatch
+        if review.waitForExistence(timeout: 4) {
+            review.tap()
+            sleep(1)
+            capture("The pull request, Review", fold: false)
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+            sleep(1)
+        }
+        for _ in 0..<3 { page.swipeDown() }
+        let files = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Files'")).firstMatch
+        if files.waitForExistence(timeout: 5) {
+            files.tap()
+            sleep(3)
+            capture("The pull request, Files", fold: false)
+            let file = app.buttons.matching(NSPredicate(format: "label CONTAINS 'draw.rs'")).firstMatch
+            if file.waitForExistence(timeout: 5) {
+                file.tap()
+                let line = app.buttons.matching(NSPredicate(format: "label CONTAINS '+ two'")).firstMatch
+                if line.waitForExistence(timeout: 10) {
+                    line.tap()
+                    let field = element("pull-line-field")
+                    if field.waitForExistence(timeout: 5) {
+                        field.tap()
+                        field.typeText("Name this check, it reads twice")
+                    }
+                    sleep(1)
+                    capture("The pull request, a comment under a line", fold: false)
+                } else {
+                    capture("The pull request, a file", fold: false)
+                }
+            }
+        }
+        putAway()
+    }
+
+    /// Changes' Amend Last Commit and Switch Branch sheets (0.31).
+    private func gitPictures() {
+        backToList()
+        openPlayed("Draw less", chat: false)
+        guard openChanges() else { return XCTFail(app.debugDescription) }
+        sleep(3)
+        capture("Changes, Staged and Changes", fold: false)
+        let steps = app.buttons["next-steps"].firstMatch
+        if steps.waitForExistence(timeout: 6) {
+            steps.tap()
+            let amend = app.buttons["changes-amend"].firstMatch
+            if amend.waitForExistence(timeout: 4) {
+                amend.tap()
+                sleep(3)
+                capture("Amend Last Commit", fold: false)
+                let cancel = app.buttons["Cancel"].firstMatch
+                if cancel.waitForExistence(timeout: 3) { cancel.tap() }
+                sleep(1)
+            } else {
+                capture("Changes, its steps", fold: false)
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+            }
+        }
+        let switching = app.buttons["Switch Branch…"].firstMatch
+        if switching.waitForExistence(timeout: 5) {
+            switching.tap()
+            sleep(3)
+            capture("Switch Branch", fold: false)
+            let cancel = app.buttons["Cancel"].firstMatch
+            if cancel.waitForExistence(timeout: 3) { cancel.tap() }
+        }
+        putAway()
+    }
+
+    /// An iPad on its side (0.31): the third column, Changes and then the
+    /// pull request.
+    private func iPadPictures() {
+        // Turned in a test the app keeps its upright layout and the picture
+        // comes out sideways: the large iPad upright has room for the column.
+        sleep(2)
+        capture("iPad, the list", fold: false)
+        openPlayed("Draw less", chat: false)
+        // The computer reached and the workspace's bar in place first.
+        let changes = app.buttons["changes-pill"].firstMatch
+        _ = changes.waitForExistence(timeout: 40)
+        sleep(3)
+        let segment = app.buttons["panel-changes"].firstMatch
+        if !segment.exists {
+            let toggle = app.buttons["toggle-panel"].firstMatch
+            if toggle.waitForExistence(timeout: 5) { toggle.tap() } else if changes.exists { changes.tap() }
+        } else {
+            segment.tap()
+        }
+        sleep(4)
+        print("MEASURE iPad column \(app.buttons["panel-changes"].firstMatch.exists ? "shown" : "not shown")")
+        capture("iPad, Changes in the third column", fold: false)
+        let pull = app.buttons["panel-pull"].firstMatch
+        if pull.waitForExistence(timeout: 6) {
+            pull.tap()
+        } else {
+            let button = app.buttons["workspace-pull-column"].firstMatch
+            if button.waitForExistence(timeout: 4) { button.tap() }
+        }
+        sleep(4)
+        capture("iPad, the pull request in the third column", fold: false)
+        openPlayed("Waiting")
+        sleep(3)
+        capture("iPad, a chat at work", fold: false)
+    }
+
+    /// One of the list's tabs (0.31), back from a page pushed over it first.
+    private func homeTab(_ name: String) {
+        let tab = app.buttons["home-tab-" + name].firstMatch
+        for _ in 0..<3 where !tab.exists {
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            if back.exists { back.tap() } else { putAway() }
+            sleep(1)
+        }
+        if tab.waitForExistence(timeout: 4) { tab.tap() }
+    }
+
+    /// 0.31's drawing, screen by screen: the tabs, a chat in words, the
+    /// tabs' sheet, a plan's card, a terminal's key bar, Changes and the
+    /// third column on a wide screen.
+    private func wave2Pictures(_ said: String) {
+        backToList()
+        sleep(1)
+        capture("Tabs, the list" + said, fold: false)
+        for (tab, name) in [("more", "More"), ("inbox", "Inbox"), ("tasks", "Tasks"), ("issues", "Issues")] {
+            let button = app.buttons["home-tab-" + tab].firstMatch
+            if button.waitForExistence(timeout: 5) {
+                button.tap()
+                sleep(3)
+                capture("Tab, " + name + said, fold: false)
+            }
+        }
+        homeTab("agents")
+        sleep(1)
+        // A chat at work, said in words, and its tabs' sheet.
+        openPlayed("Waiting")
+        keyboardDown()
+        _ = self.said("Now make the cover screen").waitForExistence(timeout: 15)
+        sleep(2)
+        capture("A chat at work" + said, fold: false)
+        let field = element("chat-field")
+        if field.waitForExistence(timeout: 5) {
+            field.tap()
+            field.typeText(said.isEmpty ? "Check the Android cover too" : "Android kapağına da bak")
+            sleep(1)
+            capture("A chat, written in while it works" + said, fold: false)
+            keyboardDown()
+        }
+        let count = app.buttons["workspace-tabs-count"].firstMatch
+        if count.waitForExistence(timeout: 5) {
+            count.tap()
+            sleep(2)
+            capture("The tabs and the workspace's places" + said, fold: false)
+            putAway()
+        }
+        // The column beside the chat where the screen is wide.
+        let changes = app.buttons["changes-pill"].firstMatch
+        if changes.waitForExistence(timeout: 5) {
+            changes.tap()
+            sleep(3)
+            capture("Changes" + said, fold: false)
+            if element("changes-file-").exists == false { putAway() }
+            if app.buttons["Close"].firstMatch.exists { putAway() }
+        }
+        // A plan that ran out: a card, not a failure.
+        backToList()
+        openPlayed("Plan ran out")
+        keyboardDown()
+        sleep(3)
+        capture("A plan that ran out" + said, fold: false)
+        // A terminal with the keyboard up and its bar.
+        backToList()
+        openPlayed("sh", chat: false)
+        sleep(2)
+        if !app.keyboards.firstMatch.exists {
+            let more = app.buttons["key-bar-more"].firstMatch
+            if more.waitForExistence(timeout: 6) {
+                more.tap()
+                let show = app.buttons["keyboard"].firstMatch
+                if show.waitForExistence(timeout: 3) { show.tap() }
+            }
+        }
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
+        sleep(2)
+        let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
+        print("MEASURE direction key \(pad.exists && pad.isHittable ? "in sight" : "not in sight")")
+        capture("A terminal, the keyboard up" + said, fold: false)
+        let more = app.buttons["key-bar-more"].firstMatch
+        if more.waitForExistence(timeout: 4) {
+            more.tap()
+            sleep(1)
+            capture("The key bar's More" + said, fold: false)
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        }
     }
 
     /// Issues (2b), of shop: its list, and an issue's page with its words,
@@ -6490,9 +6877,11 @@ final class Flows: XCTestCase {
 
     /// Back to the list, from wherever a step left the app.
     private func backToList() {
-        if app.buttons["new-workspace"].exists { return }
+        // The list stays alive under a pushed workspace: in sight, not merely there.
+        let list = app.buttons["new-workspace"].firstMatch
+        if list.exists && list.isHittable { return }
         putAway()
-        if !app.buttons["new-workspace"].exists { showList() }
+        if !app.buttons["new-workspace"].firstMatch.isHittable { showList() }
     }
 
     private func chatPictures() {

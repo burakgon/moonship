@@ -7,8 +7,10 @@ enum StripKey: Hashable, Identifiable {
     case modifier(UInt8)
     case control(String)
     case character(String)
+    /// Shift and Tab, which Claude Code takes to change its mode (0.31).
+    case backTab
 
-    static let common: [Self] = [.code(1), .code(3), .modifier(4), .modifier(2), .modifier(1)]
+    static let common: [Self] = [.code(1), .code(3), .backTab, .modifier(4), .modifier(2), .modifier(1)]
     static let navigation = [7, 8, 9, 10, 13, 14, 11, 12, 5, 6, 4, 2].map { Self.code(UInt16($0)) }
     static let functions = (21...55).map { Self.code(UInt16($0)) }
     static let controls = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { Self.control(String($0)) }
@@ -29,6 +31,7 @@ enum StripKey: Hashable, Identifiable {
         case .modifier(let bit): "mod-\(bit)"
         case .control(let letter): "ctrl-" + letter
         case .character(let text): "char-" + text
+        case .backTab: "backtab"
         }
     }
 
@@ -63,6 +66,7 @@ enum StripKey: Hashable, Identifiable {
         case .modifier: "⇧"
         case .control(let letter): "⌃" + letter
         case .character(let text): text == " " ? "␣" : text
+        case .backTab: "⇧tab"
         case .code(1) where symbols: "⎋"
         case .code(11) where symbols: "⇞"
         case .code(12) where symbols: "⇟"
@@ -92,6 +96,7 @@ enum StripKey: Hashable, Identifiable {
         case .code(13): String(localized: "Home")
         case .code(14): String(localized: "End")
         case .character(" "): String(localized: "Space")
+        case .backTab: String(localized: "Shift Tab")
         default: cap(symbols: false)
         }
     }
@@ -106,11 +111,18 @@ struct KeyBarLayout: Equatable, Codable {
     /// What a person reaches for first. The rest come by scrolling. The
     /// arrows have a key of their own beside the row, always in sight
     /// (``DirectionKey``); one that is wanted in the row can be added.
+    /// In sight (0.31): esc, tab, shift-tab, ctrl and ^C; the rest are
+    /// under "More ›" on a phone, beside them where the screen is wide.
     private(set) var left =
-        [StripKey.code(1), .code(3), .modifier(4), .code(2), .modifier(2), .modifier(1)].map(\.id)
+        [StripKey.code(1), .code(3), .backTab, .modifier(4), .control("C")].map(\.id)
     private(set) var right =
-        ("CDZL".map { StripKey.control(String($0)).id }
+        ([StripKey.code(2), .modifier(2), .modifier(1)].map(\.id) + "DZL".map { StripKey.control(String($0)).id }
             + StripKey.characters.prefix(15).map(\.id))
+    /// The row as 0.18 to 0.30 came, untouched: it becomes the drawn one.
+    private static let before030 = (
+        left: [StripKey.code(1), .code(3), .modifier(4), .code(2), .modifier(2), .modifier(1)].map(\.id),
+        right: "CDZL".map { StripKey.control(String($0)).id } + StripKey.characters.prefix(15).map(\.id)
+    )
     var symbols = false
     var keepKeyboard = false
     var manual = false
@@ -150,6 +162,10 @@ struct KeyBarLayout: Equatable, Codable {
         // One that somebody arranged stays as it is.
         let before = ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { .code($0) })
         if copy.left == (before + [.modifier(2), .modifier(1)]).map(\.id) { copy.left = Self.standard.left }
+        if copy.left == Self.before030.left && copy.right == Self.before030.right {
+            copy.left = Self.standard.left
+            copy.right = Self.standard.right
+        }
         copy.delay = min(800, max(150, delay))
         copy.horizontal = min(220, max(30, horizontal))
         copy.vertical = min(220, max(30, vertical))

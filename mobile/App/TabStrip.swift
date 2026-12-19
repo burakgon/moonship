@@ -40,6 +40,7 @@ struct TabStrip: View {
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var choosing = false
+    @State private var showingTabs = false
     @State private var after: (() -> Void)?
     /// How wide the column of the tabs is: the popover is no wider.
     @State private var column: CGFloat = 400
@@ -100,6 +101,87 @@ struct TabStrip: View {
     private var chip: CGFloat { short ? 30 : 34 }
 
     var body: some View {
+        if wide { strip } else { phoneLine }
+    }
+
+    /// A phone's line (0.31): back, the tab in front with its whole name
+    /// cut only at its end, "N tabs" for the rest and the workspace's
+    /// places, and the chat's and the tab's menu.
+    private var phoneLine: some View {
+        let count = tabs.count
+        return HStack(spacing: 0) {
+            if ends { start }
+            if let tab = tabs.first(where: { $0.target == host.selected }), let terminal = host.terminals[tab.target] {
+                // The tab in front, by its name: a press opens the tabs too.
+                Button {
+                    host.selectedTerminal?.keyboard = false
+                    showingTabs = true
+                } label: {
+                    HStack(spacing: 7) {
+                        TabIcon(host: host, id: terminal.id)
+                        Text(verbatim: title(tab, terminal)).lineLimit(1).truncationMode(.tail)
+                    }
+                    .font(.subheadline.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .padding(.leading, ends ? 2 : 14).frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(Text(verbatim: host.subtitle(of: terminal.id)))
+                .accessibilityAddTraits(.isSelected)
+                .accessibilityIdentifier("workspace-tab-\(tab.id)")
+            } else {
+                Spacer(minLength: 0)
+            }
+            if host.selectedTerminal?.pendingOpen != nil || host.workspaceOpening != nil {
+                ProgressView().controlSize(.small).frame(width: 36, height: line)
+                    .accessibilityLabel("Opening workspace").accessibilityIdentifier("terminal-opening")
+            }
+            Button {
+                host.selectedTerminal?.keyboard = false
+                showingTabs = true
+            } label: {
+                Text(count == 1 ? "1 tab" : "\(count) tabs").font(.subheadline.weight(.medium))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .padding(.horizontal, 12).frame(height: chip)
+                    .background(theme.onGround, in: .capsule)
+                    .frame(minHeight: line).contentShape(.rect)
+            }
+            .buttonStyle(.plain).padding(.horizontal, 4)
+            .accessibilityHint(Text("The workspace's tabs and its places"))
+            .accessibilityIdentifier("workspace-tabs-count")
+            if ends, let terminal = host.selectedTerminal {
+                WorkspaceMenu(host: host, terminal: terminal, places: false).labelStyle(.iconOnly)
+                    .font(.system(size: 17)).frame(width: 40, height: line).contentShape(.rect)
+                    .padding(.trailing, 4)
+            }
+        }
+        .frame(height: line)
+        .sheet(isPresented: $showingTabs, onDismiss: {
+            let next = after
+            after = nil
+            next?()
+        }) {
+            WorkspaceTabsSheet(host: host) { after = $0 }
+        }
+        .sheet(isPresented: $choosing) {
+            NewTabSheet(host: host, popover: nil) { next in
+                after = next
+                choosing = false
+            }
+            .onDisappear {
+                let next = after
+                after = nil
+                next?()
+            }
+        }
+        .onChange(of: fleet.newTabRequested) { _, asked in
+            guard asked else { return }
+            fleet.newTabRequested = false
+            if host.profile.mode == .moonship { choosing = true } else { fleet.newTerminal(on: host) }
+        }
+    }
+
+    private var strip: some View {
         HStack(spacing: 0) {
             if ends { start }
             ScrollViewReader { reader in
@@ -165,7 +247,7 @@ struct TabStrip: View {
     }
 
     private func title(_ item: Tab, _ terminal: Terminal) -> String {
-        let name = terminal.facts.displayName
+        let name = TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder)
         return item.panes > 1 ? "\(name) +\(item.panes - 1)" : name
     }
 
@@ -203,7 +285,6 @@ struct TabStrip: View {
             } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                    if waiting > 0 { Text(verbatim: waiting.formatted()).font(.subheadline.weight(.semibold)) }
                 }
                 .padding(.leading, 10).padding(.trailing, 6).frame(minWidth: 40, minHeight: line).contentShape(.rect)
             }
