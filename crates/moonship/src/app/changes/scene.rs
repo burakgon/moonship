@@ -276,7 +276,9 @@ impl Changes {
         let number = 10. + digits * cell;
         let card = f64::from(code.width) / scale - 2. * INSET - 6.;
         let side = if paired { card / 2. } else { card };
-        let columns = ((side - 2. * number - SIGN - 12.) / cell).floor().max(8.) as usize;
+        // Broken, a row that goes on leaves room for its mark.
+        let mark = if Self::wrap() { 2. * cell } else { 0. };
+        let columns = ((side - 2. * number - SIGN - 12. - mark) / cell).floor().max(8.) as usize;
         let room = Room { columns, paired, wrap: Self::wrap() };
         Geometry { area, bar, list, code, scale, number: px(number), room, cell: cell * scale }
     }
@@ -508,7 +510,7 @@ impl Changes {
             let summary = self.summary();
             let totals = self.totals();
             let counts: Vec<(String, [u8; 3])> = match totals {
-                Some((plus, minus)) => [(format!("+{plus}"), chrome.status[3]), (format!("−{minus}"), chrome.status[4])].into_iter().filter(|(text, _)| text.len() > 1).collect(),
+                Some((plus, minus)) => [(plus, format!("+{plus}"), chrome.status[3]), (minus, format!("−{minus}"), chrome.status[4])].into_iter().filter(|(count, _, _)| *count > 0).map(|(_, text, ink)| (text, ink)).collect(),
                 None => vec![("…".into(), chrome.tertiary)],
             };
             let words = format!("{summary} ·");
@@ -890,8 +892,12 @@ impl Changes {
             }
             Kind::Info => c.p.text(Rect { x: text_x, width: body.width + shift, ..body }, line.text.trim_start_matches("\\ "), Style::Message, Align::Start, chrome.tertiary),
             _ => {
+                // A row a line goes on in starts with its mark.
+                let mut text_x = text_x;
                 if row.from > 0 {
-                    c.p.text(Rect { x: body.x - c.px(SIGN), width: c.px(SIGN), ..band }, "↳", Style::Diff, Align::Center, chrome.tertiary);
+                    let mark = (2. * g.cell).round() as i32;
+                    c.p.text(Rect { x: text_x, width: mark, ..band }, "↳", Style::Diff, Align::Start, chrome.tertiary);
+                    text_x += mark;
                 }
                 let text = line.text.get(..row.to).unwrap_or(&line.text);
                 syntax::draw_row(&mut c.p, c.theme, Rect { x: text_x, width: body.width + shift, ..body }, text, row.from, syntax::language(&diff.patch.file.path));

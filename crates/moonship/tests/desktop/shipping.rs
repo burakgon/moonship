@@ -663,12 +663,18 @@ fn an_offline_computer_keeps_its_last_answer_and_takes_no_step() {
     assert!(!app.scene().contains("\nship away "), "{}", app.scene());
 }
 
-/// The names and the lines of the diff in front, with their signs.
+/// The heads and the lines of the files on the diff's page, with their
+/// signs, as they are one under the other.
 fn diff(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     let line = |line: &str| {
-        let rest = line.strip_prefix("change-line ").or(line.strip_prefix("change name "))?;
-        Some(rest.splitn(if line.starts_with("change-line") { 6 } else { 5 }, ' ').last()?.to_owned())
+        let (rest, words) = match line.strip_prefix("change-line ") {
+            // "change-line 2 in 1 x y w h words": a line of a file after the first.
+            Some(rest) if rest.split(' ').nth(1) == Some("in") => (rest, 7),
+            Some(rest) => (rest, 5),
+            None => (line.strip_prefix("change head ")?, 5),
+        };
+        Some(rest.splitn(words + 1, ' ').last()?.to_owned())
     };
     scene.lines().filter_map(line).collect()
 }
@@ -684,21 +690,17 @@ fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
     ship.see("\nship-file 1 ");
     ship.app.click("ship-file 0");
     see(&mut ship.app, " +on disk\n");
-    assert_eq!(diff(&mut ship.app), ["−one", "+two", "+staged", "+on disk", "README.md +3 −1"]);
-    // Each file comes once, in the order the panel has them.
-    see(&mut ship.app, " 1 of 2\n");
-    ship.app.click("change next");
     see(&mut ship.app, " +new\n");
-    assert!(ship.panel().contains(&"file 1 A notes.txt +1 front".to_owned()), "{:?}", ship.panel());
-    ship.app.click("change next");
-    see(&mut ship.app, " +on disk\n");
+    // Each file comes once, one under the other, in the order the panel
+    // has them (0.31: the diff is one page).
+    assert_eq!(diff(&mut ship.app), ["M README.md +3 −1", "−one", "+two", "+staged", "+on disk", "A notes.txt new file +1", "+new"]);
     // It goes on being written, and nobody presses anything. What is in
     // view stays until the newer is there.
     ship.write("README.md", "two\nstaged\non disk\nand more\n");
     ship.stir();
     until(|| {
         let scene = ship.app.scene();
-        for part in ["\nchange next ", "\nchange find ", "\nchange place ", " +staged\n", " README.md +"] {
+        for part in ["\nchange next ", "\nchange search ", "\nchange summary ", " +staged\n", " README.md +"] {
             assert!(scene.contains(part), "{part} was gone for a moment: {scene}");
         }
         scene.contains(" +and more\n")
@@ -707,11 +709,11 @@ fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
     ship.git(&["add", "."]);
     ship.git(&["commit", "-qm", "Both"]);
     ship.stir();
-    see(&mut ship.app, " README.md has no changes any more.\n");
+    see(&mut ship.app, " Nothing is changed and not committed. Changes show here as soon as a file is edited.\n");
     ship.see("\nship-commit 0 ");
     ship.app.click("ship-commit 0");
     see(&mut ship.app, " README.md +4 −1\n");
-    // The arrows go through the files.
+    // The arrows go from file to file.
     ship.app.ask("key down 7c 0 - - -");
     see(&mut ship.app, " +new\n");
     ship.app.ask("key down 7b 0 - - -");
@@ -737,7 +739,6 @@ fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
     // A press beside it keeps it.
     ship.app.click("ship-file 1");
     see(&mut ship.app, " src/draw.rs +1\n");
-    assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
     ship.app.click("ship-file 0");
     see(&mut ship.app, " README.md +2 −1\n");
     see(&mut ship.app, " Three⏎of what?\n");
@@ -748,7 +749,7 @@ fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
     ship.stir();
     see(&mut ship.app, " +more\n");
     ship.app.click("change more");
-    assert_eq!(ship.app.menu(), ["Copy Patch", "Copy Path", "Open File", "Next Change", "Previous Change", "Hide Whitespace", "Show Whole File", "README.md#3   Three of what?", "Delete Note"]);
+    assert_eq!(ship.app.menu(), ["Split", "Word Wrap", "Hide Whitespace", "Whole File", "Next Change", "Previous Change", "Find in All Files", "Hide File List", "Copy Patch", "Copy Path", "README.md#3   Three of what?", "Delete Note"]);
     ship.app.choose("Delete Note");
     assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
     ship.app.click("change more");
@@ -772,21 +773,21 @@ fn find_goes_through_every_file_that_changed_also_past_one_without_lines() {
     see(&mut ship.app, " This file has no lines to show.\n");
     ship.app.ask("command 8");
     ship.app.ask("commit active");
-    see(&mut ship.app, " active | 1 of 3+\n");
+    see(&mut ship.app, " active | 1 of 3 · 2 files\n");
     // The match is in sight, in its file, and the panel marks that.
     see(&mut ship.app, " +Active here\n");
     assert!(ship.panel().iter().any(|line| line.starts_with("file 1 ") && line.ends_with(" front")), "{:?}", ship.panel());
     ship.app.ask("find-next");
     ship.app.ask("find-next");
-    see(&mut ship.app, " active | 3 of 3+\n");
+    see(&mut ship.app, " active | 3 of 3 · 2 files\n");
     see(&mut ship.app, " +active()\n");
     ship.app.ask("find-next");
-    see(&mut ship.app, " active | 1 of 3+\n");
+    see(&mut ship.app, " active | 1 of 3 · 2 files\n");
     ship.app.ask("select-all");
     ship.app.ask("commit nowhere");
     see(&mut ship.app, " nowhere | No match\n");
     ship.app.ask(ESCAPE);
-    assert!(!ship.app.scene().contains("change search"), "{}", ship.app.scene());
+    assert!(!ship.app.scene().contains(" nowhere | "), "{}", ship.app.scene());
     assert_eq!(ship.host.ok(&["read", "1"]).matches("active").count(), 0);
 }
 
@@ -808,16 +809,14 @@ fn a_commit_and_the_branch_are_read_on_the_computer_they_are_on() {
     see(&mut app, "\nship-commit 1 ");
     app.click("ship-commit 1");
     see(&mut app, " +there\n");
-    assert_eq!(diff(&mut app), ["−one", "+there", "README.md +1 −1"]);
+    assert_eq!(diff(&mut app), ["M README.md +1 −1", "−one", "+there"]);
     app.click("change-line 2");
     app.click("change comment");
     app.ask("commit Why this word?");
     app.ask("key down 24 0 0d 0d 0d");
     app.click("ship commits");
-    see(&mut app, " 1 of 2\n");
+    see(&mut app, " 2 files against ");
     assert!(!app.scene().contains("draft") && !app.scene().contains("change-note"), "{}", app.scene());
-    app.click("change more");
-    assert!(!app.menu().contains(&"Open File".to_owned()), "a commit is not on disk");
     app.ask("command 7");
     // From the note back to what it is about.
     app.click("ship-commit 1");
