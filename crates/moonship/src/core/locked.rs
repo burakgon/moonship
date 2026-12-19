@@ -3,17 +3,22 @@
 //! Core never waits for either. So whatever reads or writes them runs on a
 //! thread of its own, and the client that asked is answered once it ends:
 //! nothing else it asked is served before, as for a Find, and every other
-//! client goes on meanwhile.
+//! client goes on meanwhile. A client is known by its connection's serial,
+//! never by its socket's number alone, and what it waits for goes with it:
+//! nothing is answered to, or made for, whoever gets that number next.
 //!
 //! The values are read ahead: each locked profile's once its file is read
-//! and again after every change of it, so that a start finds them at hand.
-//! One that comes while they are still read waits for them where its start
-//! is the first thing it does (opening a Terminal or a tab), and is asked
-//! again once they are; anything that makes something first (a workspace
-//! shared or made) is never asked twice, and says that they are being read.
-//! A keychain that does not answer, or refuses, ends the start with its
-//! words (`secrets::SLOW`, or why), and is asked again at the next start;
-//! each look at it is bounded there.
+//! and again after every change of it, one reading of a profile at a time
+//! (a change meanwhile reads it once more after), so that a start finds them
+//! at hand. A request whose start is the first thing it does (opening a
+//! Terminal or a tab) and comes while they are read waits for them and is
+//! asked again once they are; one that makes something first (a workspace,
+//! a scheduled run, a consultation) waits before it does anything, while
+//! any is read, so that nothing is made twice. Restore reads those of its
+//! profiles first, in one bounded look each, and never drops a Terminal for
+//! them. A keychain that does not answer, or refuses, ends the start with
+//! its words (`secrets::SLOW`, or why), and is asked again at the next
+//! start; each look at it is bounded there.
 
 use super::*;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -22,15 +27,19 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 /// waits for them: one the Core makes of itself.
 pub(super) const READING: &str = "Its locked values are being read from the Keychain: open it again in a moment.";
 
-/// What has been read of a profile's locked values.
+type Values = Result<Vec<(String, String)>, String>;
+
+/// What has been read of a profile's locked values: being read, and
+/// whether the file changed meanwhile, which reads them once more; or read.
 pub(super) enum Read {
-    Reading(Receiver<Result<Vec<(String, String)>, String>>),
-    Done(Result<Vec<(String, String)>, String>),
+    Reading(Receiver<Values>, bool),
+    Done(Values),
 }
 
-/// A client that waits, and for what.
+/// A client that waits, by its socket and its connection, and for what.
 pub(super) struct Parked {
     pub fd: RawFd,
+    pub serial: u64,
     pub waits: Waits,
 }
 
@@ -38,6 +47,8 @@ pub(super) enum Waits {
     /// The values of the profile `id` for a start, which is asked again
     /// from `frame`, as the client sent it, once they are read.
     Start { id: String, frame: Vec<u8> },
+    /// Every reading in flight, before `frame` is asked at all.
+    Reads { frame: Vec<u8> },
     /// The answer of what runs on a thread, and what the Core does after.
     Reply(Receiver<Reply>, After),
 }
@@ -45,9 +56,8 @@ pub(super) enum Waits {
 /// What the Core does once the answer came.
 pub(super) enum After {
     Nothing,
-    /// The profiles changed: looked at anew, and the projects told where
-    /// what a project starts with changed.
-    Profiles { projects: bool },
+    /// The profiles changed: their values read anew, and looked at anew.
+    Profiles,
 }
 
 impl Core {
@@ -56,20 +66,41 @@ impl Core {
         self.parked.iter().any(|parked| parked.fd == fd)
     }
 
-    /// The locked values of the profile `id`, named `names`, for a start,
-    /// as they were read; none while they are, the start then waiting for
-    /// them (`waits_for`). One the keychain refused is read anew next time.
-    pub(super) fn locked_values(&mut self, id: &str, names: &[String]) -> Option<Result<Vec<(String, String)>, String>> {
+    /// The serial of the connection on `fd`, where there is one.
+    fn serial(&self, fd: RawFd) -> Option<u64> {
+        self.clients.get(&fd).map(|peer| peer.serial)
+    }
+
+    /// Waits for `waits` on behalf of the client `fd`.
+    fn park(&mut self, fd: RawFd, waits: Waits) {
+        if let Some(serial) = self.serial(fd) {
+            self.parked.push(Parked { fd, serial, waits });
+        }
+    }
+
+    /// Whether a profile's locked values are being read now.
+    pub(super) fn reading_locked(&self) -> bool {
+        self.locked.values().any(|read| matches!(read, Read::Reading(..)))
+    }
+
+    /// The locked values of the profile `id`, named `names` now, for a
+    /// start, as they were read: those alone, whatever was read before;
+    /// none while they are, the start then waiting for them (`waits_for`).
+    /// One the keychain refused is read anew next time.
+    pub(super) fn locked_values(&mut self, id: &str, names: &[String]) -> Option<Values> {
         if names.is_empty() {
             return Some(Ok(Vec::new()));
         }
         match self.locked.get(id) {
-            Some(Read::Done(Ok(values))) => return Some(Ok(values.clone())),
+            Some(Read::Done(Ok(values))) => {
+                let values = values.iter().filter(|(name, _)| names.contains(name)).cloned().collect();
+                return Some(Ok(values));
+            }
             Some(Read::Done(Err(_))) => {
                 let Some(Read::Done(refused)) = self.locked.remove(id) else { return None };
                 return Some(refused);
             }
-            Some(Read::Reading(_)) => {}
+            Some(Read::Reading(..)) => {}
             None => self.read_locked_of(id),
         }
         self.waits_for = Some(id.to_owned());
@@ -77,11 +108,20 @@ impl Core {
     }
 
     /// Reads ahead the locked values of every profile that has some, anew:
-    /// the file changed, or a change of it was answered.
+    /// the file changed, or a change of it was answered. One being read is
+    /// read once more after, never twice at once.
     pub(super) fn read_locked(&mut self) {
-        self.locked.clear();
+        self.locked.retain(|_, read| matches!(read, Read::Reading(..)));
+        for read in self.locked.values_mut() {
+            if let Read::Reading(_, stale) = read {
+                *stale = true;
+            }
+        }
         for profile in crate::profiles::read().list.iter().filter(|profile| !profile.secret_names().is_empty()) {
-            self.read_locked_of(&profile.id());
+            let id = profile.id();
+            if !self.locked.contains_key(&id) {
+                self.read_locked_of(&id);
+            }
         }
     }
 
@@ -94,10 +134,24 @@ impl Core {
             let _ = tell.send(read);
         };
         let read = match std::thread::Builder::new().name("profile-locked".into()).spawn(read) {
-            Ok(_) => Read::Reading(told),
+            Ok(_) => Read::Reading(told, false),
             Err(_) => Read::Done(Err("Its locked values could not be read.".into())),
         };
         self.locked.insert(id.to_owned(), read);
+    }
+
+    /// Reads, here and now, the locked values of the profiles `ids`, each
+    /// in one look bounded by `secrets`: Restore's, which opens nothing it
+    /// cannot open as it was, once at the Core's start.
+    pub(super) fn read_locked_now(&mut self, ids: &[String]) {
+        let profiles = crate::profiles::read();
+        for id in ids {
+            let Some(profile) = profiles.of(id).filter(|profile| !profile.secret_names().is_empty()) else { continue };
+            if matches!(self.locked.get(id), Some(Read::Done(Ok(_)))) {
+                continue;
+            }
+            self.locked.insert(id.clone(), Read::Done(profile.secret_values()));
+        }
     }
 
     /// Answers the client `fd` with what `job` gives on a thread of its
@@ -108,7 +162,13 @@ impl Core {
             self.send(fd, &Reply::Failed { reason: "Moonship could not do that now.".into() });
             return;
         }
-        self.parked.push(Parked { fd, waits: Waits::Reply(told, after) });
+        self.park(fd, Waits::Reply(told, after));
+    }
+
+    /// Holds `request` of the client `fd` until no profile's locked values
+    /// are being read, before it does anything.
+    pub(super) fn park_until_read(&mut self, fd: RawFd, request: Request) {
+        self.park(fd, Waits::Reads { frame: request.encode() });
     }
 
     /// Parks the client `fd` whose start waits for the locked values the
@@ -116,10 +176,10 @@ impl Core {
     /// request is asked again safely: its start is the first thing it does.
     pub(super) fn park_start(&mut self, fd: RawFd, frame: Vec<u8>, again: bool) -> bool {
         let Some(id) = self.waits_for.take() else { return false };
-        if !again {
+        if !again || self.serial(fd).is_none() {
             return false;
         }
-        self.parked.push(Parked { fd, waits: Waits::Start { id, frame } });
+        self.park(fd, Waits::Start { id, frame });
         true
     }
 
@@ -131,31 +191,41 @@ impl Core {
     /// Takes what came: reads ended, answers of threads. Each client whose
     /// wait ended is answered, then served what it asked after.
     pub(super) fn unpark(&mut self) {
+        let mut again = Vec::new();
         for (id, read) in &mut self.locked {
-            if let Read::Reading(told) = read {
+            if let Read::Reading(told, stale) = read {
                 match told.try_recv() {
+                    // Read before the file changed: once more.
+                    Ok(_) if *stale => again.push(id.clone()),
                     Ok(done) => *read = Read::Done(done),
                     Err(TryRecvError::Disconnected) => *read = Read::Done(Err(format!("The locked values of {id} could not be read."))),
                     Err(TryRecvError::Empty) => {}
                 }
             }
         }
+        for id in again {
+            self.read_locked_of(&id);
+        }
         let mut at = 0;
         while at < self.parked.len() {
-            let fd = self.parked[at].fd;
-            if !self.clients.contains_key(&fd) {
+            let (fd, serial) = (self.parked[at].fd, self.parked[at].serial);
+            // Its client gone: so is what it waited for.
+            if self.serial(fd) != Some(serial) {
                 self.parked.remove(at);
                 continue;
             }
-            // What ended: a read the start waits for, or a thread's answer.
+            // What ended: a read the start waits for, every read, or a
+            // thread's answer.
             let answer = match &self.parked[at].waits {
-                Waits::Start { id, .. } => match self.locked.get(id) {
-                    Some(Read::Reading(_)) => {
-                        at += 1;
-                        continue;
-                    }
-                    _ => None,
-                },
+                Waits::Start { id, .. } if matches!(self.locked.get(id), Some(Read::Reading(..))) => {
+                    at += 1;
+                    continue;
+                }
+                Waits::Reads { .. } if self.reading_locked() => {
+                    at += 1;
+                    continue;
+                }
+                Waits::Start { .. } | Waits::Reads { .. } => None,
                 Waits::Reply(told, _) => match told.try_recv() {
                     Ok(reply) => Some(reply),
                     Err(TryRecvError::Empty) => {
@@ -166,13 +236,16 @@ impl Core {
                 },
             };
             let parked = self.parked.remove(at);
+            // Only a start that is the first thing its request does is
+            // asked again; what makes something first is asked once.
+            let again = matches!(parked.waits, Waits::Start { .. });
             match (parked.waits, answer) {
-                (Waits::Start { frame, .. }, _) => match Request::decode(&frame) {
-                    // Asked again, the values at hand: a start made once.
+                (Waits::Start { frame, .. } | Waits::Reads { frame }, _) => match Request::decode(&frame) {
+                    // Asked now, the values at hand: a start made once.
                     Some(request) => {
                         self.waits_for = None;
                         let reply = self.dispatch(fd, Some(request));
-                        if !self.park_start(fd, frame, true)
+                        if !self.park_start(fd, frame, again)
                             && let Some(reply) = reply
                         {
                             self.send(fd, &reply);
@@ -182,12 +255,9 @@ impl Core {
                 },
                 (Waits::Reply(_, after), answer) => {
                     self.send(fd, &answer.unwrap_or_else(|| Reply::Failed { reason: "Moonship could not do that now.".into() }));
-                    if let After::Profiles { projects } = after {
+                    if let After::Profiles = after {
                         self.read_locked();
                         self.look_at_profiles();
-                        if projects {
-                            self.projects.changed();
-                        }
                     }
                 }
             }

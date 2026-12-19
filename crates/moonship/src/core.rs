@@ -148,11 +148,16 @@ struct Peer {
     /// Bytes of screens queued since the outbox was last empty: a viewer
     /// is behind only when it owes more than these and `VIEWER_BEHIND`.
     screens: usize,
+    /// Which connection it is, never given twice while the Core runs: its
+    /// socket's number goes to the next one as soon as it is gone.
+    serial: u64,
 }
 
 impl Peer {
     fn new(stream: UnixStream) -> Self {
-        Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0 }
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0, serial }
     }
 
     fn behind(&self) -> bool {
@@ -858,6 +863,10 @@ impl Core {
         self.kept = Some(bytes);
         let Some((_, saved)) = saved else { return Reply::Restored { ids: Vec::new() } };
         let profiles = crate::profiles::read();
+        // The locked values of the profiles it brings back, read first, in
+        // one bounded look each (0.30): a Terminal is never lost for them.
+        let named: Vec<String> = saved.terminals().into_iter().map(|old| saved.profile(old).to_owned()).filter(|id| !id.is_empty()).collect();
+        self.read_locked_now(&named);
         let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());
         for old in saved.terminals() {
             let folder = saved.folder(old).filter(|folder| Path::new(folder).is_dir()).unwrap_or(cwd).to_owned();
@@ -891,7 +900,16 @@ impl Core {
             let parent = saved.opener(old).and_then(|p| opened.get(&p));
             let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
                 .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
-            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
+            // Where its profile's locked values could not be read, it comes
+            // back as its shell, in its folder: never dropped, and never
+            // as another account.
+            let opened_in = match self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
+                Err(_) if through.is_some_and(|through| profiles.of(through.profile).is_some_and(|profile| !profile.secret_names().is_empty())) => {
+                    self.open_in(argv, &folder, &env, None, workspace.as_deref(), None)
+                }
+                made => made,
+            };
+            if let Ok(id) = opened_in {
                 // Keep the name of the lasting program, not the sh that
                 // waits for Resume and then execs it.
                 if let Some(name) = argv.first().and_then(|s| Path::new(s).file_name()) {
@@ -1194,7 +1212,7 @@ impl Core {
                 self.park_reply(fd, move || match crate::profiles::asked(&words) {
                     Ok(text) => Reply::Text { text },
                     Err(reason) => Reply::Failed { reason },
-                }, locked::After::Profiles { projects: false });
+                }, locked::After::Profiles);
                 Err(())
             }
             Request::Runs { profile } if self.who_asks(fd).person() && crate::profiles::read().of(&profile).is_some_and(|known| !known.secret_names().is_empty()) => {
@@ -1202,6 +1220,14 @@ impl Core {
                     Ok(text) => Reply::Text { text },
                     Err(reason) => Reply::Failed { reason },
                 }, locked::After::Nothing);
+                Err(())
+            }
+            // What may start an agent after it makes something (a workspace,
+            // a scheduled run, a consultation) waits, before it does
+            // anything, for the locked values read now (0.30): it is never
+            // asked twice.
+            request @ (Request::Projects(_) | Request::Workspace(_) | Request::Consult(_) | Request::LegacyConsult(_) | Request::ToolCall { .. }) if self.reading_locked() => {
+                self.park_until_read(fd, request);
                 Err(())
             }
             request => Ok(request),
@@ -1792,6 +1818,9 @@ impl Core {
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
         self.finds.retain(|find| find.client != fd);
+        // What it waits for goes with it: never answered to whoever gets
+        // this number next (0.30).
+        self.parked.retain(|parked| parked.fd != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
         }

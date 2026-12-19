@@ -93,6 +93,31 @@ pub fn get(id: &str, name: &str) -> Result<Option<String>, String> {
     Ok(read().into_iter().find(|(of, known, _)| of == id && known == name).map(|(_, _, value)| value))
 }
 
+/// The values of the variables `names` of the profile `id`, where they are
+/// kept, read in one look at the keychain bounded as each one is: a
+/// prompt that stands open costs the asker `WAIT` once, not once a name.
+pub fn get_all(id: &str, names: &[String]) -> Result<Vec<(String, String)>, String> {
+    if keychain() {
+        #[cfg(target_os = "macos")]
+        {
+            let (id, names) = (id.to_owned(), names.to_vec());
+            return apart(move || {
+                let mut values = Vec::new();
+                for name in names {
+                    match crate::sys::keychain_password(SERVICE, &account(&id, &name)) {
+                        Ok(bytes) => values.push((name, String::from_utf8_lossy(&bytes).into_owned())),
+                        Err(-25300) => {}
+                        Err(code) => return Err(status(code)),
+                    }
+                }
+                Ok(values)
+            });
+        }
+    }
+    let kept = read();
+    Ok(names.iter().filter_map(|name| kept.iter().find(|(of, known, _)| of == id && known == name).map(|(_, _, value)| (name.clone(), value.clone()))).collect())
+}
+
 /// Keeps `value` as the variable `name` of the profile `id`.
 pub fn put(id: &str, name: &str, value: &str) -> Result<(), String> {
     if keychain() {
@@ -132,6 +157,11 @@ fn read() -> Vec<(String, String, String)> {
     }
     #[cfg(not(test))]
     {
+        // A test's stand-in for a keychain that is slow to answer: the
+        // file store only, which no person's keychain is.
+        if let Some(wait) = std::env::var("MOONSHIP_TEST_SECRETS_WAIT_MS").ok().and_then(|ms| ms.trim().parse::<u64>().ok()) {
+            std::thread::sleep(std::time::Duration::from_millis(wait.min(10_000)));
+        }
         let text = file().and_then(|file| std::fs::read(file).ok()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
         parse(&text)
     }

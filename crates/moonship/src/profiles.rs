@@ -291,14 +291,7 @@ impl Profile {
     /// computer: one that is not kept any more is left out. Read only where
     /// its agent starts, or its plan is read for a person.
     pub fn secret_values(&self) -> Result<Vec<(String, String)>, String> {
-        let id = self.id();
-        let mut values = Vec::new();
-        for name in self.secret_names() {
-            if let Some(value) = crate::secrets::get(&id, &name)? {
-                values.push((name, value));
-            }
-        }
-        Ok(values)
+        crate::secrets::get_all(&self.id(), &self.secret_names())
     }
 
     /// What it adds to the environment: its home, then what it names.
