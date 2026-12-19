@@ -45,6 +45,7 @@ internal fun Queue(room: ChatRoom) {
     val chat = room.state ?: return
     val waiting = room.waiting
     if (waiting.isEmpty() && chat.held == null) return
+    if (crowdedWhileWriting()) return
     val cards = "move" in chat.can
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var unfolded by remember(room) { mutableStateOf(false) }

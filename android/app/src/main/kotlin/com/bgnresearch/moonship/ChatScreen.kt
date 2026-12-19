@@ -164,11 +164,14 @@ private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, ta
     // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
     // and the conversation keeps the rest.
     val most = tall * .6f
+    val crowded = crowdedWhileWriting()
     Box(Modifier.heightIn(max = most)) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            WorkStrip(room)
-            GoingOn(room)
-            Blocked(room)
+            if (!crowded) {
+                WorkStrip(room)
+                GoingOn(room)
+                Blocked(room)
+            }
             if (card != null) AllowCard(room, card, most)
         }
         // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
