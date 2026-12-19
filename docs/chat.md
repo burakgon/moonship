@@ -36,6 +36,12 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   down of those that run (`sessions/PID.json`), is the Terminal's title, and no other has that name. A list of sessions
   has no Status, and no chat. A follower is of one process: it ends when the Terminal shows another's conversation,
   and before it types anything there it asks whether the Terminal shows its own still.
+  It types with `WriteFor { id, pid, bytes }`, tag 67 (0.29), the followers' own request: the Core writes the bytes
+  only while the conversation's process `pid` has Terminal `id` in front, and answers `Failed` with "Claude Code in
+  Terminal 4 is stopped or behind another program: bring it to the front and try again." where it is stopped or
+  another program is in front, or "The Terminal shows something else now." where it tells of another conversation.
+  A Core of 0.28 answers `Failed "malformed request"` and keeps the connection: the follower then looks at the
+  agent's process itself, on the same computer, says the same where it is stopped, and otherwise types as 0.28 did.
   What was taken back in the Terminal is gone from the chat (0.22): a message of Claude Code's goes on from its
   `parentUuid`, so what came since that record is `gone`. A Codex says `thread/reverted`: its follower ends, and the
   next one reads what is left.

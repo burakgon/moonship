@@ -497,6 +497,21 @@ it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 
+What a person does to the list's rows and to the notifications (0.29)
+goes to the Core as `List(words)`, tag 130, in the words of `moonship
+list`: `done`, `snooze`, `archive`, `restore`, `mute`, `notify`,
+`notifications`, `read`, `unread` and `rows`, answered `Text`, JSON, or
+`Failed`. A Core of 0.28 answers `Failed "malformed request"` and keeps
+the connection: the window then says "studio runs a Moonship before
+0.29, which cannot do this.", and `moonship list` prints those words of
+the Core's. The `Sidebar` answer of 0.29 grows at its end, after 0.26's
+awake flag, where a reader of 0.28 stops: each Terminal in a workspace
+with that workspace's id, then the rows put away, the workspaces muted
+and the rows looked at lately, then how the notifications changed and
+how many are unread, each list with its count first, and then the awake
+flag once more, so that it still ends the answer. They are told only
+where one of them holds any.
+
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a
 folder. Their open Terminals then belong to the folder’s own workspace.
