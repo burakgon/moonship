@@ -2029,6 +2029,9 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     actionResult = std::to_string(p->number);
     return actionResult.c_str();
   }
+  // What follows is the window's and Chromium's state for the tests: asked
+  // by "testing-state" (or "state", which is no page's own here), or with
+  // a click.
   bool clicked = false;
   if (testing && op.compare(0, 6, "click-") == 0) {
     selected = page;

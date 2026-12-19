@@ -1605,18 +1605,22 @@ static void answer(int fd, NSData *data, NSString *error) {
       int yes = 1;
       setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
       uint32_t length = htonl((uint32_t)body.length);
-      if (write(fd, &code, 1) == 1 && write(fd, &length, sizeof(length)) == sizeof(length)) {
-        const uint8_t *bytes = body.bytes;
-        size_t left = body.length;
-        while (left) {
-          ssize_t n = write(fd, bytes, left);
-          if (n < 0 && errno == EINTR)
-            continue;
-          if (n <= 0)
-            break;
-          bytes += n;
-          left -= n;
-        }
+      // The head and the body in one, through one loop: a write cut short
+      // or interrupted goes on, and never leaves the reader a head missing.
+      NSMutableData *whole = [NSMutableData dataWithBytes:&code length:1];
+      [whole appendBytes:&length length:sizeof(length)];
+      if (body)
+        [whole appendData:body];
+      const uint8_t *bytes = whole.bytes;
+      size_t left = whole.length;
+      while (left) {
+        ssize_t n = write(fd, bytes, left);
+        if (n < 0 && errno == EINTR)
+          continue;
+        if (n <= 0)
+          break;
+        bytes += n;
+        left -= n;
       }
       close(fd);
     }
@@ -1923,6 +1927,9 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   if (!testing)
     return "ok";
+  // What follows is the window's and Chromium's state for the tests: asked
+  // by "testing-state", or with a click. "state" with a page in front is
+  // that page's own, above.
   BOOL clicked = NO;
   if ([op hasPrefix:@"click-"]) {
     clicked = [page testClick:[op substringFromIndex:6]];
