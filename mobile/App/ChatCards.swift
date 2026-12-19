@@ -875,6 +875,8 @@ struct ChatBlocked: View {
     var body: some View {
         let name = feed.hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent")
         let limit = feed.state?["limit"].flatMap { $0 == .null ? nil : $0 }
+        // Its plan stopped the last turn and nothing happened since (0.29).
+        let usedUp = feed.state?["usedUp"].flatMap { $0.object == nil ? nil : $0 }
         if feed.state?["signin"]?.bool == true, !noted("signin") {
             line(
                 String(localized: "\(name) is not signed in on this computer."),
@@ -884,9 +886,9 @@ struct ChatBlocked: View {
                 if feed.state?["follows"]?.bool == true { return feed.showTerminal() }
                 Task { try? await feed.session.request(["do": "form", "form": "terminal"]) }
             }
-        } else if feed.state?.can.contains("go-on") == true, quiet, limit != nil || feed.state?.goOn != nil {
-            goingOn(limit)
-        } else if let limit, let until = limit["until"]?.number,
+        } else if quiet, usedUp != nil || feed.state?.goOn != nil {
+            goingOn(usedUp)
+        } else if feed.state?.can.contains("move") != true, let limit, let until = limit["until"]?.number,
             until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
         {
             // A chat of before 0.29: what it says, as it was.
@@ -898,26 +900,22 @@ struct ChatBlocked: View {
 
     /// The line while its plan is used up (0.29), as the window's: Go On at
     /// the reset, Don't Go On, Go On Now once it started anew, and Continue
-    /// with the profile that goes on in its place.
-    @ViewBuilder private func goingOn(_ limit: ChatValue?) -> some View {
+    /// with the profile that goes on in its place; where it could not go on,
+    /// or its reset had passed already, why.
+    @ViewBuilder private func goingOn(_ usedUp: ChatValue?) -> some View {
         let plan = profile.map { $0.name.isEmpty ? $0.agentTitle : $0.name }
-        let until = limit?["until"]?.number ?? feed.state?.goOn
+        let goOn = feed.state?.goOn
+        let until = usedUp?["until"]?.number ?? goOn
         let now = Date().timeIntervalSince1970 * 1000
         let past = until.map { $0 <= now } ?? false
+        let can = feed.state?.can.contains("go-on") == true
         let clock = { (ms: Double) in
             ProfileWords.when(UInt64(max(0, ms / 1000)), now: UInt64(now / 1000))
         }
         let whose = plan.map { String(localized: "\($0)'s plan") } ?? String(localized: "Its plan")
-        let words: String =
-            if let at = feed.state?.goOn {
-                String(localized: "Goes on at \(clock(at)) unless you write first.")
-            } else if let until, past {
-                String(localized: "\(whose) started anew at \(clock(until)).")
-            } else if let until {
-                String(localized: "\(whose) is used up until \(clock(until)).")
-            } else {
-                String(localized: "\(whose) is used up.")
-            }
+        let (words, presses) = Self.going(
+            whose: whose, until: until.map(clock), past: past, can: can, goOn: goOn.map(clock),
+            missed: usedUp?["missed"]?.string, passed: usedUp?["passed"]?.bool == true)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 PlanRing(left: .share(0, .failed), size: 15)
@@ -925,34 +923,20 @@ struct ChatBlocked: View {
                     .accessibilityIdentifier("chat-going-on")
             }
             HStack(spacing: 8) {
-                if feed.state?.goOn != nil {
-                    button(String(localized: "Don't Go On"), id: "off") { feed.ask(["do": "go-on", "at": "off"]) }
-                } else if past {
-                    button(String(localized: "Go On Now"), id: "now", main: true) {
-                        feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
-                    }
-                } else if let until {
-                    button(String(localized: "Go On at \(clock(until))"), id: "at", main: true) {
-                        feed.ask(["do": "go-on", "at": "reset"])
-                    }
-                }
-                if !past || feed.state?.goOn != nil, feed.lastWholeTurn != nil {
-                    if let fallback {
-                        button(
-                            String(
-                                localized:
-                                    "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)"
-                            ), id: "carry"
-                        ) {
-                            if let at = feed.lastWholeTurn,
-                                let words = feed.goOnWords(
-                                    host: host, terminal: terminal, at: at, way: "continue", profile: fallback)
-                            {
-                                host.openAgent(words: words)
-                            }
+                ForEach(presses, id: \.self) { press in
+                    switch press {
+                    case .off:
+                        button(String(localized: "Don't Go On"), id: "off") { feed.ask(["do": "go-on", "at": "off"]) }
+                    case .now:
+                        button(String(localized: "Go On Now"), id: "now", main: true) {
+                            feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
                         }
-                    } else {
-                        button(String(localized: "Continue With…"), id: "carry") { feed.sheet = .continueWith }
+                    case .at:
+                        button(String(localized: "Go On at \(until.map(clock) ?? "")"), id: "at", main: true) {
+                            feed.ask(["do": "go-on", "at": "reset"])
+                        }
+                    case .carry:
+                        if feed.lastWholeTurn != nil { carry }
                     }
                 }
             }
@@ -961,6 +945,58 @@ struct ChatBlocked: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Ink.waiting.opacity(theme.isDark ? 0.12 : 0.09), in: .rect(cornerRadius: 12))
         .padding(.horizontal, 12).padding(.bottom, 6)
+    }
+
+    /// Continue with the profile that goes on in its place, or with one
+    /// the person chooses.
+    @ViewBuilder private var carry: some View {
+        if let fallback {
+            button(
+                String(
+                    localized:
+                        "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)"
+                ), id: "carry"
+            ) {
+                if let at = feed.lastWholeTurn,
+                    let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: "continue", profile: fallback)
+                {
+                    host.openAgent(words: words)
+                }
+            }
+        } else {
+            button(String(localized: "Continue With…"), id: "carry") { feed.sheet = .continueWith }
+        }
+    }
+
+    enum Press: Hashable { case off, now, at, carry }
+
+    /// What the line says and what it offers, case by case as the window's
+    /// (`talk/going_on.rs`): times as the clock reads them.
+    nonisolated static func going(
+        whose: String, until: String?, past: Bool, can: Bool, goOn: String?, missed: String?, passed: Bool
+    ) -> (String, [Press]) {
+        if let missed {
+            let then =
+                past
+                ? String(localized: "Did not go on at the reset")
+                : until.map { String(localized: "Will not go on at \($0)") }
+                    ?? String(localized: "Will not go on at the reset")
+            let why =
+                missed == "terminal"
+                ? String(localized: "Moonship could not read the Terminal")
+                : String(localized: "Moonship could not tell which conversation the chat holds")
+            return ("\(then): \(why).", past ? [.now, .carry] : [.carry])
+        }
+        if passed {
+            return (
+                String(localized: "\(whose) stopped this turn. The reset time it gave has passed: send a message to go on."),
+                [.carry]
+            )
+        }
+        if let goOn { return (String(localized: "Goes on at \(goOn) unless you write first."), [.off, .carry]) }
+        guard let until else { return (String(localized: "\(whose) is used up."), [.carry]) }
+        if past { return (String(localized: "\(whose) started anew at \(until)."), [.now]) }
+        return (String(localized: "\(whose) is used up until \(until)."), can ? [.at, .carry] : [.carry])
     }
 
     private func button(_ words: String, id: String, main: Bool = false, act: @escaping () -> Void) -> some View {
