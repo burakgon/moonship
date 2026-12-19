@@ -564,7 +564,7 @@ fn continue_at_an_edit_stop_keeps_what_is_not_staged_and_says_why_it_did_not_go_
 }
 
 #[test]
-fn a_rebase_whose_second_command_fails_stops_there_and_keeps_what_the_command_changed() {
+fn a_rebase_that_still_runs_commands_goes_on_in_terminal_and_a_failed_one_asks_for_a_commit() {
     isolated(|repo, root| {
         three_on_a_moved_base(repo);
         // The first run fails with nothing changed; the second changes a
@@ -580,11 +580,17 @@ fn a_rebase_whose_second_command_fails_stops_there_and_keeps_what_the_command_ch
         let at_first = resume_preview(root).unwrap();
         assert!(at_first.unstaged.is_empty() && at_first.runs == 2 && at_first.commands.len() == 1, "{at_first:?}");
 
-        let said = proceed(at_first).unwrap();
-        assert!(said.contains("failed"), "{said}");
-        assert_eq!(fs::read_to_string(&count).unwrap().trim(), "2");
+        // Its commands run as long as they take in Terminal: none runs here.
+        assert_eq!(proceed(at_first), Err(paused::RUNS_COMMANDS));
+        assert_eq!(fs::read_to_string(&count).unwrap().trim(), "1");
         assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        assert!(!typed(repo, &["rebase", "--continue"]).status.success());
+        assert_eq!(fs::read_to_string(&count).unwrap().trim(), "2");
         assert_eq!(fs::read_to_string(repo.0.join("d")).unwrap(), "theirs\nby the second run\n");
+        // What the command changed is committed or stashed before Git goes
+        // on: the words say so, not "stage them".
+        assert!(commit_first(root).is_some_and(|words| words.contains("git commit --amend") && words.contains("exec")), "{:?}", commit_first(root));
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
     });
 }
 
@@ -749,5 +755,220 @@ fn a_remote_in_a_folder_is_read_without_a_work_tree_and_its_own_programs_send_th
         assert!(push_preview(root).is_ok());
         repo.git(&["--git-dir", &server, "config", "core.hooksPath", "/usr/local/share/team-hooks"]);
         assert_eq!(push_preview(root).err(), Some(super::programs::REMOTE_PROGRAMS));
+    });
+}
+
+/// What the panel reads of a changed file: its row and its diff.
+fn panel_reads(root: &str, path: &str) -> std::result::Result<(), &'static str> {
+    let listed = crate::review::list(std::path::Path::new(root))?;
+    let file = listed.files.iter().find(|file| file.path == path).ok_or("not listed")?;
+    crate::review::patch(std::path::Path::new(root), file).map(drop)
+}
+
+#[test]
+fn a_setting_that_is_not_text_turns_no_filter_on_and_a_name_that_is_not_text_stops_every_git() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        let (filtered, filter) = marking(repo, "filtered", "cat");
+        repo.git(&["config", "filter.x.clean", &filter]);
+        fs::write(repo.0.join(".git/info/attributes"), "* filter=x\n").unwrap();
+        // A value in Latin-1, as a name typed on an older system is.
+        let mut config = fs::read(repo.0.join(".git/config")).unwrap();
+        config.extend(b"[user]\n\tnickname = Jos\xe9\n");
+        fs::write(repo.0.join(".git/config"), &config).unwrap();
+        repo.save("a", "changed\n");
+        // The filter is asked for, and the panel's row and diff run it not.
+        assert_eq!(keys(&programs(root).unwrap()), ["filter.x.clean"]);
+        panel_reads(root, "a").unwrap();
+        assert!(!filtered.exists());
+        // A filter whose name is not text cannot be named to Git: no Git
+        // runs, and so no filter.
+        let (named, other) = marking(repo, "named", "cat");
+        config.extend(b"[filter \"caf\xe9\"]\n\tclean = ");
+        config.extend(other.as_bytes());
+        config.push(b'\n');
+        fs::write(repo.0.join(".git/config"), &config).unwrap();
+        fs::write(repo.0.join(".git/info/attributes"), b"* filter=caf\xe9\n").unwrap();
+        assert!(panel_reads(root, "a").is_err());
+        assert!(discard_preview(root).is_err());
+        assert!(!named.exists() && !filtered.exists());
+    });
+}
+
+#[test]
+fn a_filter_whose_name_holds_an_equals_sign_is_turned_off_all_the_same() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        let (filtered, filter) = marking(repo, "filtered", "cat");
+        repo.git(&["config", "filter.x=y.clean", &filter]);
+        fs::write(repo.0.join(".git/info/attributes"), "* filter=x=y\n").unwrap();
+        repo.save("a", "changed\n");
+        assert_eq!(keys(&programs(root).unwrap()), ["filter.x=y.clean"]);
+        panel_reads(root, "a").unwrap();
+        assert!(!filtered.exists());
+    });
+}
+
+#[test]
+fn the_repositorys_own_proxy_is_asked_for_and_a_look_at_the_remote_goes_through_none_of_them() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        // A proxy of the repository's choosing, and a remote that answers
+        // nothing: the look must not go through the proxy.
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        repo.git(&["remote", "add", "origin", &format!("https://127.0.0.1:{}/team/orbit.git", server.local_addr().unwrap().port())]);
+        repo.git(&["config", "http.proxy", &format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port())]);
+        repo.git(&["config", "http.postBuffer", "524288000"]);
+        assert_eq!(keys(&programs(root).unwrap()), ["http.proxy"]);
+        let _ = fetch(root, 3);
+        assert!(proxy.accept().is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock), "the look went through the repository's proxy");
+        // A proxy program of its own for every remote, which Git cannot be
+        // told to leave out: nothing reaches the remote, and that is said.
+        let (proxied, program) = marking(repo, "proxied", "exit 1");
+        repo.save("proxy.sh", format!("#!/bin/sh\n{program}\n"));
+        repo.git(&["config", "core.gitProxy", &repo.0.join("proxy.sh").display().to_string()]);
+        assert!(fetch(root, 3).is_err_and(|reason| reason.contains("core.gitProxy")));
+        assert!(!proxied.exists());
+    });
+}
+
+#[test]
+fn abort_of_a_rebase_keeps_a_file_added_during_the_pause() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        assert!(!typed(repo, &["rebase", "main"]).status.success());
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        // During the pause a new file is made and staged, as an agent's
+        // `git add -A` does.
+        repo.save("new.txt", "written in the pause\n");
+        repo.git(&["add", "new.txt"]);
+        let preview = resume_preview(root).unwrap();
+        assert!(preview.lost.iter().any(|path| path == "new.txt"), "{:?}", preview.lost);
+        assert!(abort(preview).is_err());
+        assert_eq!(fs::read_to_string(repo.0.join("new.txt")).unwrap(), "written in the pause\n");
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+    });
+}
+
+#[test]
+fn abort_of_a_merge_keeps_what_was_staged_during_the_pause() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.save("b", "base\n");
+        repo.git(&["add", "a", "b"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.save("c", "theirs\n");
+        repo.git(&["add", "c"]);
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        assert!(!typed(repo, &["merge", "main"]).status.success());
+        assert_eq!(paused(root).operation, Some(Operation::Merge));
+        // The merge's own new file is its own; a new file and an edit of
+        // another, staged during the pause, are the person's.
+        repo.save("new.txt", "written in the pause\n");
+        repo.save("b", "edited in the pause\n");
+        repo.git(&["add", "new.txt", "b"]);
+        let preview = resume_preview(root).unwrap();
+        assert_eq!(preview.lost, ["b", "new.txt"]);
+        assert!(abort(preview).is_err());
+        assert_eq!(fs::read_to_string(repo.0.join("new.txt")).unwrap(), "written in the pause\n");
+        assert_eq!(fs::read_to_string(repo.0.join("b")).unwrap(), "edited in the pause\n");
+        assert_eq!(paused(root).operation, Some(Operation::Merge));
+    });
+}
+
+#[test]
+fn a_hook_of_the_git_folder_is_asked_for_by_its_body_and_runs_once_allowed() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "other"]);
+        use std::os::unix::fs::PermissionsExt;
+        let hook = |name: &str, body: &str| {
+            let path = repo.0.join(".git/hooks").join(name);
+            fs::write(&path, body).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        // What `git lfs install` writes asks nothing, nor a sample.
+        hook("pre-push", "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { printf >&2 \"\\n%s\\n\\n\" \"This repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the 'pre-push' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks').\"; exit 2; }\ngit lfs pre-push \"$@\"\n");
+        hook("post-commit.sample", "#!/bin/sh\nexit 1\n");
+        assert!(programs(root).unwrap().listed.is_empty());
+        let (checked_out, program) = marking(repo, "checked-out", "exit 0");
+        hook("post-checkout", &format!("#!/bin/sh\n{program}\n"));
+        let asked = programs(root).unwrap();
+        assert_eq!(keys(&asked), ["post-checkout"]);
+        // Until it is allowed, no step runs it.
+        assert!(branches(root).map_err(str::to_owned).and_then(|listed| switch(listed, "other", false, false)).is_err());
+        assert!(!checked_out.exists());
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]).trim(), "topic");
+        allow(root, &asked.hex()).unwrap();
+        switch(branches(root).unwrap(), "other", false, false).unwrap();
+        assert!(checked_out.exists());
+        // Another body is asked for again.
+        hook("post-checkout", &format!("#!/bin/sh\n{program}\necho changed\n"));
+        assert!(!programs(root).unwrap().allowed);
+    });
+}
+
+#[test]
+fn a_file_git_takes_as_unchanged_that_changed_is_never_written_over_by_abort_or_by_keeping() {
+    isolated(|repo, root| {
+        quiet(repo);
+        for name in ["a", "b", "c"] {
+            repo.save(name, "base\n");
+        }
+        repo.git(&["add", "a", "b", "c"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        repo.git(&["update-index", "--assume-unchanged", "b"]);
+        repo.save("b", "kept by the person\n");
+        // Switch's "keep" would leave it out of the stash and set it back.
+        repo.save("c", "changed\n");
+        let kept = branches(root).map_err(str::to_owned).and_then(|listed| switch(listed, "main", false, true));
+        assert!(kept.is_err_and(|reason| reason.contains("assume-unchanged")));
+        assert_eq!(fs::read_to_string(repo.0.join("b")).unwrap(), "kept by the person\n");
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]).trim(), "topic");
+        repo.git(&["checkout", "-q", "c"]);
+        // Abort would write the last commit's text over it.
+        assert!(!typed(repo, &["rebase", "main"]).status.success());
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        assert!(resume_preview(root).and_then(abort).is_err());
+        assert_eq!(fs::read_to_string(repo.0.join("b")).unwrap(), "kept by the person\n");
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
     });
 }

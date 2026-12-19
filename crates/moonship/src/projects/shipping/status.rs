@@ -154,6 +154,18 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         p.branch.clone_from(&paused.branch);
     }
     let (step, why) = if git { step(&p, &paused, next, reason) } else { ("none", PLAIN.to_owned()) };
+    // Since 0.29's last round: no Continue where Git would not go on. A
+    // rebase that still runs commands goes on in Terminal, where they run
+    // as long as they take; at a command or a `break`, what is changed is
+    // committed or stashed first.
+    let (step, why) = match step {
+        "continue" if git && paused.operation == Some(ship::Operation::Rebase) => match (ship::runs_commands(folder), ship::commit_first(folder)) {
+            (0, None) => (step, why),
+            (0, Some(words)) => ("none", words),
+            (runs, _) => ("none", super::onward::commands(runs)),
+        },
+        _ => (step, why),
+    };
     // Where the work tree is another folder, both folders are named.
     let elsewhere = (reason == ship::programs::ELSEWHERE).then(|| super::onward::elsewhere(folder));
     let (reason, why) = match &elsewhere {

@@ -20,23 +20,83 @@ fn confirmed(core: &mut UnixStream, id: &str, folder: &str, given: &str, seen: &
     Ok(())
 }
 
-/// Files by name in a sentence: a few, then how many more.
+/// How many files a sentence names; where it would name more, it says
+/// where to see them all.
+const NAMED: usize = 6;
+
+/// Files by name in a sentence: a few, then how many more, which `git
+/// status` in Terminal shows.
 fn named(paths: &[String]) -> String {
-    const NAMED: usize = 6;
     let mut names: Vec<String> = paths.iter().take(NAMED).map(|path| format!("“{}”", ship::shown(path))).collect();
     if paths.len() > NAMED {
-        names.push(format!("and {} more", paths.len() - NAMED));
+        names.push(format!("and {} more, which git status in Terminal shows", paths.len() - NAMED));
     }
     names.join(", ")
 }
 
+/// Why a rebase that still runs commands between its commits is gone on
+/// with in Terminal.
+pub(super) fn commands(runs: usize) -> String {
+    let what = if runs == 1 { "a command".to_owned() } else { format!("{runs} commands") };
+    format!("This rebase still runs {what} between its commits, which can take longer than Moonship waits for Git. Go on in Terminal, in the project’s folder: git rebase --continue")
+}
+
+/// Files Git was told to take as unchanged that changed, by name, with the
+/// command that undoes the mark.
+pub(super) fn hidden(folder: &str) -> String {
+    let paths = ship::hidden(folder).unwrap_or_default();
+    let Some(first) = paths.first() else { return ship::HIDDEN.into() };
+    let mut names: Vec<String> = paths.iter().take(NAMED).map(|path| format!("“{}”", ship::shown(path))).collect();
+    if paths.len() > NAMED {
+        names.push(format!("and {} more, which git ls-files -v in Terminal marks with a small letter", paths.len() - NAMED));
+    }
+    let (these, have) = if paths.len() == 1 { ("This file is", "it has") } else { ("These files are", "they have") };
+    format!(
+        "{these} marked assume-unchanged in Git, and {have} changed, so Git would write over {}: {}. Undo the mark in Terminal with git update-index --no-assume-unchanged -- “{}”{}, then try again.",
+        if paths.len() == 1 { "it" } else { "them" },
+        names.join(", "),
+        ship::shown(first),
+        if paths.len() == 1 { "" } else { " and the same for each" },
+    )
+}
+
+/// A step whose keeping in the stash was stopped after Git kept the files:
+/// the entry, by its words and commit, and the way back.
+pub(super) fn kept_cut(folder: &str) -> String {
+    match ship::newest_entry(folder) {
+        Some((id, said)) => {
+            let short = id.get(..10).unwrap_or(&id);
+            format!(
+                "Git was stopped while it kept the files in its stash, after it had put them there: they are in the entry “{}” ({short}). Look at the folder in Terminal: git stash apply {short} brings back what is not there.",
+                ship::shown(&said)
+            )
+        }
+        None => ship::KEPT_CUT.into(),
+    }
+}
+
 /// Why going on, or going back, would not be done: the files in the way.
-fn held_by(action: &str, p: &ship::Resume) -> Result<(), String> {
-    if action == "continue" && p.operation == ship::Operation::Rebase && !p.unstaged.is_empty() {
-        return Err(format!("Git will not go on while these files have changes that are not staged: {}. Stage or stash them, then Continue.", named(&p.unstaged)));
+fn held_by(action: &str, p: &ship::Resume, folder: &str) -> Result<(), String> {
+    if action == "continue" && p.operation == ship::Operation::Rebase {
+        if p.runs > 0 {
+            return Err(commands(p.runs));
+        }
+        if let Some(words) = ship::commit_first(folder) {
+            return Err(words);
+        }
+        if !p.unstaged.is_empty() {
+            return Err(format!("Git will not go on while these files have changes that are not staged: {}. Stage or stash them, then Continue.", named(&p.unstaged)));
+        }
     }
     if action == "abort" && !p.lost.is_empty() {
-        return Err(format!("Aborting the rebase would throw away these files, which are not saved anywhere: {}. Commit or stash them, then Abort.", named(&p.lost)));
+        return Err(format!(
+            "Aborting the {} would throw away these files, which are not saved anywhere: {}. Commit or stash them, then Abort.",
+            p.operation.word(),
+            named(&p.lost)
+        ));
+    }
+    if action == "abort" && !p.hidden.is_empty() {
+        return Err(hidden(folder));
     }
     Ok(())
 }
@@ -131,7 +191,7 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         }
         ("continue" | "abort", []) => {
             let p = ship::resume_preview(folder)?;
-            held_by(action, &p)?;
+            held_by(action, &p, folder)?;
             // Since 0.29 also the commands a rebase still runs between its
             // commits, which going on runs: each once and whole, how many
             // times it runs, how many runs there are in all, and whether
@@ -146,7 +206,7 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         }
         ("continue" | "abort", [given]) => {
             let p = ship::resume_preview(folder)?;
-            held_by(action, &p)?;
+            held_by(action, &p, folder)?;
             confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
             Ok(message(if action == "continue" { ship::proceed(p)? } else { ship::abort(p)? }))
         }

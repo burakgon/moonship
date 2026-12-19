@@ -971,7 +971,10 @@ impl Shipping {
                 let (verb, them, go) = if changed == 1 { ("is", "it", "It goes") } else { ("are", "them", "They go") };
                 Outcome::Ask(Asking {
                     title: if new { format!("Make the branch “{}” and switch to it?", visible(&label)) } else { format!("Switch to {}?", visible(&label)) },
-                    lines: vec![(false, format!("{files} {verb} changed and not committed on {}. {go} along to {}, as Git takes {them}.", visible(&current), visible(&label)))],
+                    lines: vec![
+                        (false, format!("{files} {verb} changed and not committed on {}. {go} along to {}, as Git takes {them}.", visible(&current), visible(&label))),
+                        (false, format!("A file Git ignores where {} has a file of the same name is replaced by it, as Git does.", visible(&label))),
+                    ],
                     accept: "Switch".into(),
                     check: Some(format!("Keep {them} on {} in Git’s stash instead", visible(&current))),
                     ..asking
@@ -1233,6 +1236,7 @@ impl Shipping {
                 let lines = vec![
                     (false, format!("The commits of {} are made again, one by one, on top of the newest of {base}.", visible(&state.branch))),
                     (false, "The branch is not on its remote yet, so nothing there changes. A conflict pauses the rebase until it is resolved.".into()),
+                    (false, format!("A file Git ignores where {base} has a file of the same name is replaced by it, as Git does.")),
                 ];
                 let asking = asking(Asked::Rebase, format!("Rebase onto {base}?"), lines, "Rebase");
                 work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "update", asking, |asking, _| Ok(asking)));

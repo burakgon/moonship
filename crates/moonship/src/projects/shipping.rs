@@ -43,6 +43,8 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
     run_in(core, action, id, rest, &folder).map_err(|reason| match reason.as_str() {
         ship::UNALLOWED => onward::unallowed(&folder),
         ship::programs::ELSEWHERE => onward::elsewhere(&folder),
+        ship::HIDDEN => onward::hidden(&folder),
+        ship::KEPT_CUT => onward::kept_cut(&folder),
         _ => reason,
     })
 }

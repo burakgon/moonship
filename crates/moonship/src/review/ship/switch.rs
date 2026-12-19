@@ -136,11 +136,17 @@ fn switched(preview: Branches, to: &str, new: bool, keep: bool, lost: &mut Vec<S
     // it meanwhile, from an agent or another window.
     let mut entry = None;
     if keep && preview.changed > 0 {
+        // A file Git takes as unchanged would be set back, and not kept.
+        if !super::hidden(&root)?.is_empty() {
+            return Err(super::HIDDEN);
+        }
         kept = format!("Kept on {}{}{label}", preview.current, super::discard::KEPT);
         let before = super::discard::ids(&root);
         let mut git = command(&root)?;
         git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &kept]);
-        update(&mut git, None, 60, KEEP_FAILED)?;
+        if update(&mut git, None, 60, KEEP_FAILED).is_err() {
+            return Err(if super::discard::pushed(&root, &before, &preview.current, &kept).is_some() { super::KEPT_CUT } else { KEEP_FAILED });
+        }
         entry = Some(super::discard::pushed(&root, &before, &preview.current, &kept).ok_or(KEEP_FAILED)?);
     }
     let mut git = command(&root)?;

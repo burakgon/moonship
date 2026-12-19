@@ -11,7 +11,7 @@ pub(crate) use chosen::{amend, amend_preview, choice, commit_files};
 mod discard;
 pub(crate) use discard::{discard, discard_preview, kept, not_put_back, restore};
 mod paused;
-pub(crate) use paused::{Operation, Paused, Resume, Settle, abort, paused, proceed, resume_preview, settle, shown};
+pub(crate) use paused::{Operation, Paused, Resume, Settle, abort, commit_first, paused, proceed, resume_preview, runs_commands, settle, shown};
 mod progress;
 pub(crate) use progress::{Progress, progress};
 pub(crate) mod programs;
@@ -173,6 +173,74 @@ fn listing(root: &str) -> Result<(Vec<u8>, Config)> {
     let raw = capture(command(root)?.args(["config", "--null", "--show-scope", "--list"]), None, Duration::from_secs(8), LIMIT, false, READ)?;
     let config = Config::parse(&String::from_utf8_lossy(&raw))?;
     Ok((raw, config))
+}
+
+/// A step whose keeping in Git's stash was stopped after Git had kept the
+/// files there: the Core names the entry where it answers.
+pub(crate) const KEPT_CUT: &str = "Git was stopped while it kept the files in its stash, after it had put them there. They are its newest entry: look at the folder and at git stash list in Terminal.";
+
+/// The newest entry of Git's stash: its commit and its words.
+pub(crate) fn newest_entry(root: &str) -> Option<(String, String)> {
+    discard::entries(root).into_iter().next()
+}
+
+/// A file Git was told to take as unchanged that changed: Git would write
+/// over it. The Core names the files where it answers.
+pub(crate) const HIDDEN: &str = "A file Git was told to take as unchanged (assume-unchanged) has changed, and Git would write over it. Undo the mark in Terminal with git update-index --no-assume-unchanged and the file, then try again.";
+
+/// The files Git was told to take as unchanged (`git update-index
+/// --assume-unchanged`) whose text in the folder is not what the index
+/// holds. Every check of Git passes them by, and an abort, a skip or a
+/// stash would write over them. A file that is gone loses nothing.
+pub(crate) fn hidden(root: &str) -> Result<Vec<String>> {
+    let listed = capture(command(root)?.args(["ls-files", "-v", "-s", "-z"]), None, Duration::from_secs(20), 64 << 20, false, READ)?;
+    let mut marked: Vec<(String, String, bool)> = Vec::new();
+    for entry in listed.split(|&b| b == 0).filter(|entry| !entry.is_empty()) {
+        let Some(tab) = entry.iter().position(|&b| b == b'\t') else { continue };
+        let (head, path) = (&entry[..tab], &entry[tab + 1..]);
+        let mut fields = head.split(|&b| b == b' ');
+        let (Some([tag]), Some(mode), Some(id), Some(b"0")) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        // Lowercase is assume-unchanged; a file also outside the sparse
+        // checkout is never written, nor is a submodule.
+        if !tag.is_ascii_lowercase() || *tag == b's' || !matches!(mode, b"100644" | b"100755" | b"120000") {
+            continue;
+        }
+        let (Ok(path), Ok(id)) = (std::str::from_utf8(path), std::str::from_utf8(id)) else { return Err(INVALID) };
+        marked.push((path.to_owned(), id.to_owned(), mode == b"120000"));
+    }
+    let mut changed = Vec::new();
+    let mut files = Vec::new();
+    for (path, id, link) in marked {
+        let at = Path::new(root).join(&path);
+        let Ok(meta) = fs::symlink_metadata(&at) else { continue };
+        if link || meta.file_type().is_symlink() || path.contains('\n') {
+            // A link is the text it points to; one that is now a file, or a
+            // name Git reads no list of, counts as changed.
+            let same = link && meta.file_type().is_symlink() && fs::read_link(&at).is_ok_and(|to| {
+                command(root).and_then(|mut git| capture(git.args(["cat-file", "blob", &id]), None, Duration::from_secs(8), LIMIT, false, READ)).is_ok_and(|blob| blob == to.as_os_str().as_encoded_bytes())
+            });
+            if !same {
+                changed.push(path);
+            }
+            continue;
+        }
+        files.push((path, id));
+    }
+    if !files.is_empty() {
+        // Each file as Git would add it, through the repository's filters
+        // where they were allowed.
+        let names: String = files.iter().map(|(path, _)| format!("{path}\n")).collect();
+        let hashed = capture(command(root)?.args(["hash-object", "--stdin-paths"]), Some(names.as_bytes()), Duration::from_secs(60), LIMIT, false, READ)?;
+        let hashed = String::from_utf8(hashed).map_err(|_| INVALID)?;
+        let mut ids = hashed.lines();
+        for (path, id) in files {
+            if ids.next() != Some(id.as_str()) {
+                changed.push(path);
+            }
+        }
+    }
+    changed.sort();
+    Ok(changed)
 }
 
 fn update(

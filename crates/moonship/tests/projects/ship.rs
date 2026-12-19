@@ -1010,6 +1010,24 @@ fn a_newer_unfetched_base_does_not_block_the_first_push() {
     assert!(field(&changed, "reason").contains("remote"));
 }
 
+/// A repository whose settings put its files in another folder: no Git
+/// runs, and the words name both folders.
+#[test]
+fn a_repository_whose_files_are_in_another_folder_is_left_alone_and_both_folders_are_named() {
+    let (host, repo, id) = with_files();
+    let other = host.0.join("elsewhere");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("notes"), "mine\n").unwrap();
+    git(&repo, &["config", "core.worktree", other.to_str().unwrap()]);
+    let status = host.ok(&["projects", "ship", &id]);
+    let reason = field(&status, "reason");
+    assert!(reason.contains(repo.to_str().unwrap()) && reason.contains(other.to_str().unwrap()), "{status}");
+    assert_eq!(integer(&status, "files"), 0);
+    let said = host.fails(&["projects", "discard", &id]);
+    assert!(said.contains(other.to_str().unwrap()), "{said}");
+    assert_eq!(std::fs::read_to_string(other.join("notes")).unwrap(), "mine\n");
+}
+
 /// A repository whose own settings run programs: the panel's answer lists
 /// them, each step names them, and only the window allows them, after
 /// which Git runs them as it does.

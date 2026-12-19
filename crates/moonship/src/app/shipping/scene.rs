@@ -847,7 +847,12 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
     d.p.text(text, &shown, Style::Heading, Align::Start, c.label);
     d.say(format_args!("ship paused"), line, &title);
     y = line.y + line.height;
+    // Where Git would not go on, as at a rebase's command or `break` with
+    // files not committed, or where commands still run between its
+    // commits: why, and Continue is off.
+    let stopped = open == 0 && state.next != Some(Step::Continue) && !state.why.is_empty();
     let words = match (open, paused.conflicts.len()) {
+        (0, _) if stopped => state.why.clone(),
         (0, _) => format!("Nothing is in conflict. Continue to finish the {}.", paused.operation.word()),
         (1, _) => "1 file is in conflict. Resolve it here, or hand it to the agent.".into(),
         (open, _) => format!("{open} files are in conflict. Resolve them here, or hand them to the agent."),
@@ -892,6 +897,19 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
             d.hit(Action::Abort, stop);
         }
         y = next.y + next.height;
+    } else if stopped {
+        let cont = Rect { width: row.width - abort_width - gap, height: d.px(BUTTON), ..row };
+        d.p.fill(cont, 10., tint(c.label, 0x0c));
+        d.p.text(cont, &go_on, Style::Heading, Align::Center, c.tertiary);
+        d.say(format_args!("ship continue"), cont, &format!("{go_on} off"));
+        let stop = Rect { x: cont.x + cont.width + gap, width: abort_width, ..cont };
+        let ink = d.raised(stop, 10., d.over(Action::Abort));
+        d.p.text(stop, abort, Style::Tab, Align::Center, if away { c.tertiary } else { ink });
+        d.say(format_args!("ship abort"), stop, &format!("Abort {}", paused.operation.word()));
+        if !away {
+            d.hit(Action::Abort, stop);
+        }
+        y = cont.y + cont.height;
     } else {
         let cont = Rect { width: row.width - abort_width - gap, height: d.px(BUTTON), ..row };
         let ink = if away { c.tertiary } else { d.face(cont, 10., if d.over(Action::Continue) { 0xdd } else { 0xff }) };

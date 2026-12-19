@@ -726,6 +726,40 @@ mod tests {
         }
     }
 
+    /// Every part of Moonship starts Git through [`git`]: no other start of
+    /// it in the source, outside tests, so that none goes round what it
+    /// turns off.
+    #[test]
+    fn git_is_started_in_one_place_only() {
+        fn walk(dir: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    if name != "tests" {
+                        walk(&path, found);
+                    }
+                    continue;
+                }
+                if !name.ends_with(".rs") || name.contains("tests") || path.ends_with("review/ship/programs.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // What a file's own tests do is theirs.
+                let code = text.split("\n#[cfg(test)]\nmod tests").next().unwrap_or_default();
+                for (at, line) in code.lines().enumerate() {
+                    let line = line.split("//").next().unwrap_or_default();
+                    if ["\"/usr/bin/git\"", "new(\"git\")", "git_program("].iter().any(|start| line.contains(start)) {
+                        found.push(format!("{}:{}", path.display(), at + 1));
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.is_empty(), "Git started outside review::ship::programs::git: {found:?}");
+    }
+
     #[test]
     fn a_setting_written_in_or_naming_a_file_of_the_work_tree_moves_with_what_is_pulled() {
         let top = Path::new("/w/orbit");

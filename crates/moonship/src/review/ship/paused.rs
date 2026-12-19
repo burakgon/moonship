@@ -132,10 +132,18 @@ const ON_FAILED: &str = "Git did not go on. Look at the files and the hooks in T
 /// Git refuses to go on with a rebase while a file it tracks has changes
 /// that are not staged; the Core names them where it answers.
 pub(crate) const UNSTAGED: &str = "Git will not go on while files have changes that are not staged. Stage or stash them, then Continue.";
-/// Aborting a rebase sets every file back as it was: what was written
-/// since it stopped, or a file that is in the way, would go.
+/// Aborting sets back what was staged, and a rebase every file: what was
+/// written since it stopped, or a file that is in the way, would go.
 pub(crate) const IN_THE_WAY: &str = "Aborting would throw away files that are not saved anywhere. Commit or stash them, then Abort.";
-const BACK_FAILED: &str = "Git did not abort. Look at the folder in Terminal.";
+/// An abort that failed, or was stopped at its time limit in the middle of
+/// setting files back, which only Terminal can finish.
+const BACK_FAILED: &str = "Git did not abort, or was stopped in the middle of it, so some files may be set back and others not. Look at the folder in Terminal: git status says where it is.";
+/// A rebase that still runs commands between its commits is gone on with
+/// in Terminal: a command can take longer than Moonship waits for Git.
+pub(crate) const RUNS_COMMANDS: &str = "This rebase still runs commands between its commits, which can take longer than Moonship waits for Git. Go on in Terminal, in the project’s folder: git rebase --continue";
+/// At a rebase's command or `break`, Git goes on only once what changed
+/// is committed or stashed.
+pub(crate) const COMMIT_FIRST: &str = "Files have changes that are not committed where the rebase stopped. Commit them (git commit, or git commit --amend to add them to the last commit) or stash them, then Continue.";
 const NOT_WHOLE: &str = "The text the file had before could not be given back whole, so it stays as it is.";
 
 fn dir(root: &str) -> Option<PathBuf> {
@@ -589,10 +597,13 @@ pub(crate) struct Resume {
     /// The files Git tracks whose changes are not staged, beside those in
     /// conflict: a rebase does not go on while there are any.
     pub unstaged: Vec<String>,
-    /// What aborting a rebase would throw away that is not the rebase's
-    /// own: files changed since it stopped, and files in the way of
-    /// setting them back.
+    /// What aborting would throw away that is not the operation's own:
+    /// what was staged since it stopped, and of a rebase, files changed
+    /// since it stopped and files in the way of setting them back.
     pub lost: Vec<String>,
+    /// Files Git was told to take as unchanged that changed: aborting, or
+    /// leaving a commit out, would write over them.
+    pub hidden: Vec<String>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -695,7 +706,8 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
     let todo = if operation == Operation::Rebase { todo(root) } else { Todo { whole: true, ..Todo::default() } };
     let ours = |path: &String| paused.conflicts.contains(path) || paused.settled.iter().any(|(settled, _, _)| settled == path);
     let unstaged: Vec<String> = changed(root, &[])?.into_iter().filter(|path| !paused.conflicts.contains(path)).collect();
-    let lost = if operation == Operation::Rebase { lost(root, &paused, &unstaged, ours)? } else { Vec::new() };
+    let lost = lost(root, operation, &unstaged, ours)?;
+    let hidden = super::hidden(root)?;
     Ok(Resume {
         hooks: settings.hooks,
         commands: todo.commands,
@@ -703,6 +715,7 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
         whole: todo.whole,
         unstaged,
         lost,
+        hidden,
         todo: todo.seal,
         settings,
         kinds: paused.conflicts.iter().cloned().zip(paused.kinds.iter().copied()).collect(),
@@ -729,19 +742,60 @@ fn changed(root: &str, against: &[&str]) -> Result<Vec<String>> {
     Ok(names.split('\0').filter(|name| !name.is_empty()).map(str::to_owned).collect())
 }
 
-/// What `git rebase --abort` would throw away that is not the rebase's own.
-/// It sets the folder back as the branch was, by force: a file changed
-/// and not staged since the rebase stopped goes, and so does a file Git
-/// does not track that is where the branch has one. At a stop where nothing
-/// was in conflict, what is staged is the person's too.
-fn lost(root: &str, paused: &Paused, unstaged: &[String], ours: impl Fn(&String) -> bool) -> Result<Vec<String>> {
-    let mut lost: Vec<String> = unstaged.iter().filter(|path| !ours(path)).cloned().collect();
-    if paused.conflicts.is_empty() && paused.settled.is_empty() {
-        for path in changed(root, &["--cached", "HEAD"])? {
-            if !lost.contains(&path) {
-                lost.push(path);
-            }
+/// The paths the operation itself brings, which aborting takes back as it
+/// should: the changes of the commit it is on, or of a merge, what the
+/// other side changed since the two met. None where it is on no commit of
+/// its own, as a rebase is at an `edit`, a `break` or a command.
+fn brought(root: &str, operation: Operation) -> Result<Option<Vec<String>>> {
+    let Some(git) = dir(root) else { return Err(READ) };
+    let heads: Vec<String> = match operation {
+        Operation::Merge => {
+            let mut text = String::new();
+            let _ = fs::File::open(git.join("MERGE_HEAD")).and_then(|file| file.take(64 << 10).read_to_string(&mut text));
+            text.lines().map(str::trim).filter(|head| oid(head)).map(str::to_owned).collect()
         }
+        // At a pick Git could not apply: not at an `edit`, whose commit is
+        // made, nor where the step is no pick.
+        Operation::Rebase => {
+            let picked = stopped_at(root).is_some_and(|(word, _)| matches!(word.as_str(), "pick" | "p" | "reword" | "r" | "squash" | "s" | "fixup" | "f" | "merge" | "m"));
+            small(&git.join("REBASE_HEAD")).filter(|head| picked && oid(head) && !git.join("rebase-merge/amend").exists()).into_iter().collect()
+        }
+        Operation::CherryPick => small(&git.join("CHERRY_PICK_HEAD")).filter(|head| oid(head)).into_iter().collect(),
+        Operation::Revert => small(&git.join("REVERT_HEAD")).filter(|head| oid(head)).into_iter().collect(),
+    };
+    if heads.is_empty() {
+        return Ok(None);
+    }
+    let mut paths = Vec::new();
+    for head in heads {
+        let names = match operation {
+            Operation::Merge => read(root, &["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", &format!("HEAD...{head}"), "--"])?,
+            _ => read(root, &["diff-tree", "--root", "-r", "-m", "--first-parent", "--name-only", "-z", "--no-renames", "--no-commit-id", "--no-ext-diff", "--no-textconv", &head, "--"])?,
+        };
+        paths.extend(names.split('\0').filter(|name| !name.is_empty()).map(str::to_owned));
+    }
+    Ok(Some(paths))
+}
+
+/// What aborting would throw away that is not the operation's own. Every
+/// abort sets back each path whose index differs from the last commit: a
+/// path staged since it stopped goes, a new file too, unless it is in
+/// conflict, settled, or one the operation brings. A rebase's abort also
+/// sets the folder back as the branch was, by force: a file changed and
+/// not staged since it stopped goes, and so does a file Git does not track
+/// that is where the branch has one.
+fn lost(root: &str, operation: Operation, unstaged: &[String], ours: impl Fn(&String) -> bool) -> Result<Vec<String>> {
+    let mut lost: Vec<String> = if operation == Operation::Rebase { unstaged.iter().filter(|path| !ours(path)).cloned().collect() } else { Vec::new() };
+    let brought = brought(root, operation)?;
+    for path in changed(root, &["--cached", "HEAD"])? {
+        let own = ours(&path) || brought.as_ref().is_some_and(|brought| brought.contains(&path));
+        if !own && !lost.contains(&path) {
+            lost.push(path);
+        }
+    }
+    if operation != Operation::Rebase {
+        lost.sort();
+        return Ok(lost);
     }
     let Some(git) = dir(root) else { return Err(READ) };
     // The branch as it was before the rebase began, where the abort goes.
@@ -787,6 +841,31 @@ fn already_in(root: &str, operation: Operation) -> bool {
     picked
         && read(root, &[&["diff"][..], &flags, &["HEAD", "--"]].concat()).is_ok()
         && read(root, &[&["diff", "--cached"][..], &flags, &["HEAD", "--"]].concat()).is_ok()
+}
+
+/// How many commands a paused rebase still runs between its commits.
+pub(crate) fn runs_commands(root: &str) -> usize {
+    if paused(root).operation == Some(Operation::Rebase) { todo(root).runs } else { 0 }
+}
+
+/// Whether files Git tracks differ from the last commit, staged or not.
+fn uncommitted(root: &str) -> bool {
+    let flags = ["--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"];
+    read(root, &[&["diff"][..], &flags, &["HEAD", "--"]].concat()).is_err() || read(root, &[&["diff", "--cached"][..], &flags, &["HEAD", "--"]].concat()).is_err()
+}
+
+/// Where a rebase stopped at one of its commands or at a `break` with
+/// files changed and not committed, which Git goes on from only once they
+/// are committed or stashed: the words that say so, with the line.
+pub(crate) fn commit_first(root: &str) -> Option<String> {
+    let (word, rest) = stopped_at(root)?;
+    if !matches!(word.as_str(), "exec" | "x" | "break" | "b") || !uncommitted(root) {
+        return None;
+    }
+    let line = shown(if rest.is_empty() { word } else { format!("{word} {rest}") }.as_str());
+    Some(format!(
+        "The rebase stopped at “{line}”, and files have changes that are not committed. Commit them (git commit, or git commit --amend to add them to the last commit) or stash them, then Continue."
+    ))
 }
 
 /// A character that draws as nothing or as blank space, or turns the
@@ -852,6 +931,14 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
     if !preview.unresolved.is_empty() {
         return Err(STILL);
     }
+    // A command it still runs could take longer than the time Git is
+    // given here: in Terminal it runs as long as it takes.
+    if preview.operation == Operation::Rebase && preview.runs > 0 {
+        return Err(RUNS_COMMANDS);
+    }
+    if preview.operation == Operation::Rebase && commit_first(&root).is_some() {
+        return Err(COMMIT_FIRST);
+    }
     if preview.operation == Operation::Rebase && !preview.unstaged.is_empty() {
         return Err(UNSTAGED);
     }
@@ -870,6 +957,16 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         _ => git.args(["-c", "user.useConfigOnly=true", verb, "--continue"]),
     };
     let (went, said) = super::told(&mut git, None, Duration::from_secs(120));
+    // Stopped at its time limit, Git may have taken a commit off its list
+    // and not applied it: nothing is left out, nothing is called failed,
+    // and where it was is said.
+    if went == Err(super::super::BUSY) {
+        let at = (preview.operation == Operation::Rebase).then(|| stopped_at(&root)).flatten().map(|(word, rest)| shown(if rest.is_empty() { word } else { format!("{word} {rest}") }.as_str()));
+        let at = at.map(|line| format!(", at “{line}”")).unwrap_or_default();
+        return Ok(format!(
+            "Git was stopped after two minutes in the middle of the {verb}{at}. The commit it was on may not be applied: look at the folder in Terminal (git status, git log) before you go on."
+        ));
+    }
     if went.is_err() {
         let head = read(&root, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]).unwrap_or_default();
         let still = paused(&root);
@@ -882,10 +979,16 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         let further = still.operation == Some(preview.operation) && !still.conflicts.is_empty() && head.trim() != preview.head;
         // Or at one of its commands, which failed: what it changed stays.
         let command = (still.operation == Some(Operation::Rebase)).then(|| stopped_at(&root)).flatten().filter(|(word, _)| matches!(word.as_str(), "exec" | "x"));
-        if skips {
+        if skips && !super::hidden(&root)?.is_empty() {
+            return Err(super::HIDDEN);
+        } else if skips {
             update(onward(&root)?.args([verb, "--skip"]), None, 120, ON_FAILED)?;
         } else if let Some((_, command)) = command {
-            return Ok(format!("The rebase stopped where its command “{}” failed. What it changed is kept: look at it, then Continue.", shown(&command)));
+            return Ok(if uncommitted(&root) {
+                format!("The rebase stopped where its command “{}” failed. What it changed is kept: commit it (git commit, or git commit --amend to add it to the last commit) or stash it, then Continue.", shown(&command))
+            } else {
+                format!("The rebase stopped where its command “{}” failed. Nothing it changed is left to commit: Continue goes on with the next step.", shown(&command))
+            });
         } else if !further && preview.hooks_said(&said) {
             super::refusal::keep(&root, &said);
             return Err(super::REFUSED);
@@ -919,6 +1022,9 @@ pub(crate) fn abort(preview: Resume) -> Result<String> {
     // what is the person's. The others set back only what is theirs.
     if !preview.lost.is_empty() {
         return Err(IN_THE_WAY);
+    }
+    if !preview.hidden.is_empty() {
+        return Err(super::HIDDEN);
     }
     let verb = preview.operation.word();
     update(onward(&root)?.args(["-c", "core.hooksPath=/dev/null", verb, "--abort"]), None, 60, BACK_FAILED)?;

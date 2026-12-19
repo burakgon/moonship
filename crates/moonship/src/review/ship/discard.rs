@@ -122,7 +122,11 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     let names: Vec<u8> = chosen.iter().flat_map(|path| [":(literal)", path, "\0"]).flat_map(str::bytes).collect();
     let mut git = command(&root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
-    update(&mut git, Some(&names), 60, KEEP_FAILED)?;
+    // Stopped after Git kept them, the files may have left the folder for
+    // the stash: that is said, with the entry.
+    if update(&mut git, Some(&names), 60, KEEP_FAILED).is_err() {
+        return Err(if pushed(&root, &before, &preview.branch, &message).is_some() { super::KEPT_CUT } else { KEEP_FAILED });
+    }
     let kept = pushed(&root, &before, &preview.branch, &message).ok_or(KEEP_FAILED)?;
     Ok((kept, chosen.len()))
 }
