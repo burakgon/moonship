@@ -3,10 +3,13 @@
 //! way to undo it, holds the bell's list of the computer in front and the
 //! page of archived workspaces, and rings what is new as the settings say.
 //!
-//! The toast and the two floating lists are drawn here, plainly and in one
-//! place, for the `look` part to give its own face.
+//! The two floating lists and the card that asks until when wear the
+//! window's one look: the bell's list is a pop-over over its button, the
+//! archived workspaces a sheet over the dimmed window, the snooze a dialog.
+//! What was done is said in the window's toast.
 
-use super::card::{self, Paint, tint};
+use super::card::{Paint, tint};
+use super::look::{self as the, Cap, Float, Kind as Look, State};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
@@ -62,16 +65,6 @@ pub fn send(asks: Vec<(Connection, Vec<String>)>, waker: Waker) -> mpsc::Receive
         return failed;
     }
     rx
-}
-
-/// A floating card's ground: its shadow, its edge and its face.
-pub fn frame(card: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let far = if theme.is_dark() { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };
-    marks.push(Mark::Shadow { x: card.x, y: card.y + px(12.), width: card.width.max(0) as u16, height: card.height.max(0) as u16, radius: px(radius) as u16, soft: px(40.) as u16, color: far });
-    let ring = px(0.5).max(1);
-    marks.push(card::filled(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, radius + 0.5, scale, theme.chrome.edge));
-    marks.push(card::filled(card, radius, scale, tint(theme.chrome.card, 0xff)));
 }
 
 /// The notifications as a computer told them: how many are unread, and
@@ -271,7 +264,7 @@ impl Floating {
         let gear = self.gear.then(|| Rect { x: card.x + card.width - px(8.) - px(28.), y: head.y + (head.height - px(28.)) / 2, width: px(28.), height: px(28.) });
         let end = gear.map_or(card.x + card.width - px(8.), |r| r.x - px(4.));
         let button = self.head.map(|words| {
-            let wide = (Style::Entry.wide(words) * scale).ceil() as i32 + px(20.);
+            let wide = the::button_wide(words, false, scale);
             Rect { x: end - wide, y: head.y + (head.height - px(28.)) / 2, width: wide, height: px(28.) }
         });
         let view = Rect { x: card.x, y: head.y + head.height + px(1.), width: card.width, height: (card.height - head.height - px(1.)).max(0) };
@@ -293,7 +286,7 @@ impl Floating {
         line.buttons
             .iter()
             .map(|words| {
-                let wide = (Style::Entry.wide(words) * scale).ceil() as i32 + px(20.);
+                let wide = the::button_wide(words, false, scale);
                 end -= wide;
                 let b = Rect { x: end, y: r.y + (r.height - px(28.)) / 2, width: wide, height: px(28.) };
                 end -= px(6.);
@@ -338,6 +331,10 @@ impl Floating {
                     MouseKind::Moved => {
                         window::set_pointer(if spot.is_some() { Pointer::Link } else { Pointer::Arrow });
                         if self.hover != spot {
+                            // The gear says what it opens.
+                            if spot == Some(Spot::Gear) || self.hover == Some(Spot::Gear) {
+                                view.tool_tip((spot == Some(Spot::Gear)).then_some("Notification Settings"));
+                            }
                             self.hover = spot;
                             view.request_frame();
                         }
@@ -374,29 +371,37 @@ impl Floating {
     pub fn draw(&self, lines: &[Line], aside: &str, failed: Option<&str>, size: (usize, usize), scale: f64, above: i32, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let laid = self.lay_out(lines, size, scale, above);
         let c = &theme.chrome;
-        frame(laid.card, 12., scale, theme, marks);
         let mut p = Paint { marks, scale };
+        // Over its button, a pop-over; a page of its own, a sheet over the
+        // dimmed window that Esc puts away.
+        let sheet = self.anchor.is_none();
+        if sheet {
+            the::scrim(&mut p, size, theme);
+        }
+        the::float(&mut p, laid.card, if sheet { Float::Card } else { Float::Popover }, theme);
         let hair = p.px(1.).max(1);
         let head = laid.head;
-        let end = laid.button.or(laid.gear).map_or(head.x + head.width - p.px(16.), |r| r.x - p.px(8.));
+        let mut end = laid.button.or(laid.gear).map_or(head.x + head.width - p.px(16.), |r| r.x - p.px(8.));
+        if sheet {
+            let mid = head.y + head.height / 2;
+            let right = head.x + head.width - p.px(16.);
+            end = the::caps_in(&mut p, right, mid, &["Esc"], Cap::Small, theme) - p.px(10.);
+        }
         let words = Rect { x: head.x + p.px(16.), width: end - head.x - p.px(16.), ..head };
-        p.text(words, self.title, Style::Title, Align::Start, c.label);
-        let title_w = (Style::Title.wide(self.title) * scale).ceil() as i32 + p.px(8.);
-        p.text(Rect { x: words.x + title_w, width: (words.width - title_w).max(0), ..words }, aside, Style::Quiet, Align::Start, c.secondary);
+        p.text(words, self.title, Style::Heading, Align::Start, c.label);
+        let title_w = (Style::Heading.wide(self.title) * scale).ceil() as i32 + p.px(8.);
+        p.text(Rect { x: words.x + title_w, width: (words.width - title_w).max(0), ..words }, aside, Style::Message, Align::Start, c.secondary);
         if let (Some(r), Some(said)) = (laid.button, self.head) {
-            if self.hover == Some(Spot::Head) {
-                p.fill(r, 7., c.hover);
-            }
-            p.text(r, said, Style::Entry, Align::Center, if self.hover == Some(Spot::Head) { c.label } else { c.secondary });
+            the::button(&mut p, r, said, None, Look::Quiet, State::hover(self.hover == Some(Spot::Head)), theme);
         }
         if let Some(r) = laid.gear {
             let lit = self.hover == Some(Spot::Gear);
             if lit {
-                p.fill(r, 7., c.hover);
+                p.fill(r, crate::app::theme::scale::CONTROL, theme.over());
             }
             p.sized(r, Icon::Settings, 15., if lit { c.label } else { c.secondary });
         }
-        p.fill(Rect { x: head.x, y: head.y + head.height, width: head.width, height: hair }, 0., c.rule);
+        p.fill(Rect { x: head.x, y: head.y + head.height, width: head.width, height: hair }, 0., theme.edge());
         if lines.is_empty() {
             let (line, under) = match failed {
                 Some(reason) => (reason, "Try again in a moment."),
@@ -405,8 +410,8 @@ impl Floating {
             let mid = laid.view.y + laid.view.height / 2;
             let x = laid.card.x + p.px(24.);
             let width = laid.card.width - p.px(48.);
-            p.text(Rect { x, y: mid - p.px(22.), width, height: p.px(20.) }, line, Style::Title, Align::Center, if failed.is_some() { theme.status_label("error") } else { c.secondary });
-            p.text(Rect { x, y: mid + p.px(2.), width, height: p.px(18.) }, under, Style::Message, Align::Center, c.tertiary);
+            p.text(Rect { x, y: mid - p.px(22.), width, height: p.px(20.) }, line, Style::Title, Align::Center, if failed.is_some() { theme.status_label("error") } else { c.label });
+            p.text(Rect { x, y: mid + p.px(2.), width, height: p.px(18.) }, under, Style::Message, Align::Center, c.secondary);
             return;
         }
         p.marks.push(Mark::Clip(Some(laid.view)));
@@ -415,10 +420,10 @@ impl Floating {
                 continue;
             }
             if at > 0 {
-                p.fill(Rect { x: r.x + p.px(16.), y: r.y, width: r.width - p.px(32.), height: hair }, 0., c.rule);
+                p.fill(Rect { x: r.x + p.px(16.), y: r.y, width: r.width - p.px(32.), height: hair }, 0., theme.edge());
             }
-            if matches!(self.hover, Some(Spot::Row(n) | Spot::Other(n)) if n == at) {
-                p.fill(Rect { x: r.x + p.px(6.), y: r.y + p.px(3.), width: r.width - p.px(12.), height: r.height - p.px(6.) }, 8., c.hover);
+            if line.buttons.is_empty() && matches!(self.hover, Some(Spot::Row(n) | Spot::Other(n)) if n == at) {
+                p.fill(Rect { x: r.x + p.px(6.), y: r.y + p.px(3.), width: r.width - p.px(12.), height: r.height - p.px(6.) }, crate::app::theme::scale::HIGHLIGHT, theme.over());
             }
             if line.unread {
                 let dot = p.px(6.);
@@ -437,8 +442,9 @@ impl Floating {
             p.text(lower, &line.under, Style::Note, Align::Start, c.tertiary);
             for (n, (b, words)) in buttons.iter().zip(&line.buttons).enumerate() {
                 let lit = self.hover == Some(if n == 0 { Spot::Row(at) } else { Spot::Other(at) });
-                p.fill(*b, 7., if lit { c.hover } else { tint(c.secondary, 0x18) });
-                p.text(*b, words, Style::Entry, Align::Center, c.label);
+                // What deletes is said in red.
+                let kind = if words.starts_with("Delete") || words.starts_with("Remove") { Look::Danger } else { Look::Plain };
+                the::button(&mut p, *b, words, None, kind, State::hover(lit), theme);
             }
         }
         p.marks.push(Mark::Clip(None));
@@ -532,16 +538,17 @@ impl Until {
 
     fn lay_out(size: (usize, usize), scale: f64) -> UntilLaid {
         let px = |n: f64| (n * scale).round() as i32;
-        let width = px(440.).min(size.0 as i32 - px(24.)).max(0);
-        let card = Rect { x: (size.0 as i32 - width) / 2, y: px(110.), width, height: px(214.) };
-        let inner = |y: f64, height: f64| Rect { x: card.x + px(20.), y: card.y + px(y), width: card.width - px(40.), height: px(height) };
+        // A dialog as every dialog of the window stands: 420 points wide, a
+        // little over the middle.
+        let card = the::dialog_at(size, px(196.), scale);
+        let inner = |y: f64, height: f64| Rect { x: card.x + px(18.), y: card.y + px(y), width: card.width - px(36.), height: px(height) };
         let button = |words: &str, end: i32| {
-            let wide = (Style::Entry.wide(words) * scale).ceil() as i32 + px(28.);
-            Rect { x: end - wide, y: card.y + card.height - px(52.), width: wide, height: px(32.) }
+            let wide = the::button_wide(words, false, scale).max(px(72.));
+            Rect { x: end - wide, y: card.y + card.height - px(14. + 28.), width: wide, height: px(28.) }
         };
-        let snooze = button("Snooze", card.x + card.width - px(20.));
+        let snooze = button("Snooze", card.x + card.width - px(18.));
         let cancel = button("Cancel", snooze.x - px(8.));
-        UntilLaid { card, title: inner(18., 24.), line: inner(44., 18.), field: inner(72., 34.), reading: inner(114., 18.), cancel, snooze }
+        UntilLaid { card, title: inner(18., 22.), line: inner(44., 18.), field: inner(72., 30.), reading: inner(110., 18.), cancel, snooze }
     }
 
     pub fn input(&mut self, event: &Event, size: (usize, usize), scale: f64, view: View) -> UntilOutcome {
@@ -596,33 +603,25 @@ impl Until {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let laid = Until::lay_out(size, scale);
         let c = &theme.chrome;
-        frame(laid.card, 12., scale, theme, marks);
         let mut p = Paint { marks, scale };
+        the::scrim(&mut p, size, theme);
+        the::float(&mut p, laid.card, Float::Dialog, theme);
         let many = self.rows.len();
-        let title = if many == 1 { "Snooze until".to_owned() } else { format!("Snooze {many} rows until") };
-        p.text(laid.title, &title, Style::Title, Align::Start, c.label);
-        p.text(laid.line, "A time, or a day and a time: 16:30, fri 14:00, 24 dec, 3d.", Style::Message, Align::Start, c.tertiary);
-        let ring = p.px(1.).max(1);
-        let f = laid.field;
-        p.fill(Rect { x: f.x - ring, y: f.y - ring, width: f.width + 2 * ring, height: f.height + 2 * ring }, 8.5, tint(theme.accent(), 0xb0));
-        // The ring shows round the field, not through it.
-        p.fill(f, 8., tint(c.card, 0xff));
-        p.fill(f, 8., c.tile);
-        let text = Rect { x: f.x + p.px(10.), width: f.width - p.px(20.), ..f };
+        let title = if many == 1 { "Snooze Until".to_owned() } else { format!("Snooze {many} Rows Until") };
+        p.text(laid.title, &title, Style::Headline, Align::Start, c.label);
+        p.text(laid.line, "A time, or a day and a time: 16:30, fri 14:00, 24 dec, 3d.", Style::Quiet, Align::Start, c.secondary);
+        let text = the::field(&mut p, laid.field, State::REST.focused(true), theme);
         let caret = self.field.paint_in(Style::Entry, &mut p, theme, text, true, "tomorrow 9:00");
         let (said, ink) = match self.reading() {
-            _ if self.field.value.trim().is_empty() => ("Comes back at the time you type, or sooner if its agent asks or fails.".to_owned(), c.tertiary),
-            Ok(at) => (format!("Comes back {}", until_line(at)), c.secondary),
+            _ if self.field.value.trim().is_empty() => ("Comes back at the time you type, or sooner if its agent asks or fails.".to_owned(), c.secondary),
+            Ok(at) => (format!("Comes back {}", until_line(at)), c.label),
             Err(why) => (why.to_owned(), theme.status_label("error")),
         };
         p.text(laid.reading, &said, Style::Message, Align::Start, ink);
-        if self.hover == Some(0) {
-            p.fill(laid.cancel, 8., c.hover);
-        }
-        p.text(laid.cancel, "Cancel", Style::Entry, Align::Center, c.label);
+        the::button(&mut p, laid.cancel, "Cancel", None, Look::Plain, State::hover(self.hover == Some(0)), theme);
         let ready = self.reading().is_ok();
-        p.fill(laid.snooze, 8., if ready { tint(theme.accent(), if self.hover == Some(1) { 0xe0 } else { 0xff }) } else { tint(c.secondary, 0x30) });
-        p.text(laid.snooze, "Snooze", Style::Entry, Align::Center, if ready { [0xff, 0xff, 0xff] } else { c.tertiary });
+        let state = State { off: !ready, ..State::hover(self.hover == Some(1)) };
+        the::button(&mut p, laid.snooze, "Snooze", None, if ready { Look::Primary } else { Look::Plain }, state, theme);
         caret
     }
 

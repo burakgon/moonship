@@ -526,9 +526,12 @@ impl Viewer {
             match page.input(event, &lines, size, scale, above, view) {
                 Outcome::Stay => return matches!(event, Event::Mouse(_) | Event::Scroll(_)),
                 Outcome::Through => {
+                    // The window is dimmed under the sheet: a press on it
+                    // puts the sheet away and does nothing more.
                     if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down) {
                         self.tidying.archived = None;
                         view.request_frame();
+                        return true;
                     }
                 }
                 Outcome::Close | Outcome::Head | Outcome::Gear => {
