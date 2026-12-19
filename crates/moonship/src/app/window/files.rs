@@ -127,6 +127,19 @@ impl Viewer {
                 self.more_menu(view, under);
                 return handled;
             }
+            Outcome::Reveal(full) => {
+                if !self.control {
+                    let _ = std::thread::Builder::new().name("reveal-file".into()).spawn(move || {
+                        #[cfg(target_os = "macos")]
+                        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(full).status();
+                        #[cfg(target_os = "linux")]
+                        if let Some(dir) = std::path::Path::new(&full).parent() {
+                            let _ = std::process::Command::new("xdg-open").arg(dir).status();
+                        }
+                    });
+                }
+                return handled;
+            }
         }
         native::set_pointer(Pointer::Arrow);
         view.request_frame();

@@ -333,6 +333,10 @@ impl Files {
         if self.opening.is_some() {
             return self.opening_input(view, event, b, theme);
         }
+        self.last_body = Some(b.body);
+        if self.editor.is_none() && self.seen.is_some() && self.dialog == Dialog::None {
+            return self.seen_input(view, event, b, theme);
+        }
         self.fit(b);
         if self.dialog != Dialog::None {
             let a = match event {

@@ -79,7 +79,9 @@ pub(super) struct Explorer {
     menu: Option<menu::Target>,
     catalog: Option<Arc<Catalog>>,
     error: Option<Issue>,
-    revealed: Option<u64>,
+    /// The tab, and its file, revealed last: a tab showing another file,
+    /// as a picture flipped to the next, is revealed again.
+    revealed: Option<(u64, String)>,
     expanded: HashSet<String>,
     rows: Vec<Row>,
     offset: f64,
@@ -222,7 +224,7 @@ impl Explorer {
     /// Reveal a document opened from a diff, search result or another tab
     /// once. Later typing must respect a manual collapse or scroll.
     fn follow_document(&mut self, file: &crate::app::files::Files, panel: Rect, scale: f64) -> bool {
-        if self.revealed == Some(file.tab)
+        if self.revealed.as_ref().is_some_and(|(tab, path)| *tab == file.tab && Some(path.as_str()) == file.path())
             || self.pressed.is_some()
             || self.menu.is_some()
             || self.filter.is_some()
@@ -232,8 +234,8 @@ impl Explorer {
             return false;
         }
         let (Some(path), Some(_)) = (file.path(), &self.catalog) else { return false };
-        self.revealed = Some(file.tab);
         let path = path.to_owned();
+        self.revealed = Some((file.tab, path.clone()));
         self.reveal(&Layout::new(panel, scale, self), &path);
         if self.rows.iter().any(|r| r.path == path) && !self.focused {
             self.select_only(&path);

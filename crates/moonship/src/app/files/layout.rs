@@ -112,7 +112,7 @@ impl Canvas<'_> {
     pub fn px(&self, n: f64) -> i32 {
         self.p.px(n)
     }
-    fn hit(&mut self, a: Action, r: Rect) {
+    pub(super) fn hit(&mut self, a: Action, r: Rect) {
         if r.width > 0 && r.height > 0 {
             self.hits.push((a, r))
         }
@@ -139,13 +139,13 @@ impl Canvas<'_> {
     }
     /// A button of the editor's lines: a quiet face, lighter under the
     /// pointer.
-    fn button(&mut self, a: Action, r: Rect, title: &str, style: Style, ink: Rgb) {
+    pub(super) fn button(&mut self, a: Action, r: Rect, title: &str, style: Style, ink: Rgb) {
         let over = self.hover == Some(a);
         self.p.fill(r, if r.height <= self.px(24.) { 7. } else { 8. }, tint(self.theme.chrome.label, if over { 0x20 } else { 0x12 }));
         self.p.text(r, title, style, Align::Center, ink);
         self.hit(a, r)
     }
-    fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
+    pub(super) fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
         if self.hover == Some(a) {
             self.p.fill(r, 8., tint(self.theme.chrome.label, 0x12))
         }
@@ -277,33 +277,14 @@ impl Files {
             end -= width + p(8.);
         }
         // Where the file is, and after it what is to be known of it.
-        let x = head.x + p(16.);
-        let (status, red) = match (self.attached, self.issue) {
-            (false, _) => (Some("Terminal changed. Copy your draft.".to_owned()), true),
-            (_, Some(issue)) => (Some(issue.message().to_owned()), true),
-            _ if self.notice().is_some() => (self.notice().map(str::to_owned), false),
-            _ if !e.doc.editable => (Some("Read only".to_owned()), false),
-            _ => (None, false),
+        let status = match (self.attached, self.issue) {
+            (false, _) => Some(("Terminal changed. Copy your draft.".to_owned(), true)),
+            (_, Some(issue)) => Some((issue.message().to_owned(), true)),
+            _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
+            _ if !e.doc.editable => Some(("Read only".to_owned(), false)),
+            _ => None,
         };
-        let room = end - x - p(8.);
-        let room = if status.is_some() { room - room / 3 } else { room };
-        let crumb = self.crumb(&e.doc.path, room, b.scale);
-        let mut at = x;
-        let wide = |text: &str| (Style::Message.wide(text) * b.scale).ceil() as i32;
-        for (i, part) in crumb.iter().enumerate() {
-            if i > 0 {
-                c.p.text(rect(at + p(7.), head.y, wide("/"), head.height), "/", Style::Message, Align::Start, ch.tertiary);
-                at += p(14.) + wide("/");
-            }
-            let last = i + 1 == crumb.len();
-            let width = wide(part).min(x + room - at).max(0);
-            c.p.text(rect(at, head.y, width, head.height), part, Style::Message, Align::Start, if last { ch.label } else { ch.tertiary });
-            at += width;
-        }
-        if let Some(status) = status {
-            let x = at + p(14.);
-            c.p.text(rect(x, head.y, end - x - p(4.), head.height), &status, Style::Message, Align::Start, if red { c.theme.status_label("error") } else { ch.secondary });
-        }
+        self.where_line(c, b, &e.doc.path, end, status);
         let mut fields = (None, None);
         if self.outside.is_some() {
             self.conflict(c, b);
@@ -326,11 +307,39 @@ impl Files {
         fields
     }
 
+    /// Where the file is, up to `end`, and after it what is to be known of
+    /// it, in red where it went wrong.
+    pub(super) fn where_line(&self, c: &mut Canvas, b: Bounds, path: &str, end: i32, status: Option<(String, bool)>) {
+        let p = |x| px(b.scale, x);
+        let ch = &c.theme.chrome;
+        let head = b.head;
+        let x = head.x + p(16.);
+        let room = end - x - p(8.);
+        let room = if status.is_some() { room - room / 3 } else { room };
+        let crumb = self.crumb(path, room, b.scale);
+        let mut at = x;
+        let wide = |text: &str| (Style::Message.wide(text) * b.scale).ceil() as i32;
+        for (i, part) in crumb.iter().enumerate() {
+            if i > 0 {
+                c.p.text(rect(at + p(7.), head.y, wide("/"), head.height), "/", Style::Message, Align::Start, ch.tertiary);
+                at += p(14.) + wide("/");
+            }
+            let last = i + 1 == crumb.len();
+            let width = wide(part).min(x + room - at).max(0);
+            c.p.text(rect(at, head.y, width, head.height), part, Style::Message, Align::Start, if last { ch.label } else { ch.tertiary });
+            at += width;
+        }
+        if let Some((status, red)) = status {
+            let x = at + p(14.);
+            c.p.text(rect(x, head.y, end - x - p(4.), head.height), &status, Style::Message, Align::Start, if red { c.theme.status_label("error") } else { ch.secondary });
+        }
+    }
+
     /// The parts of where a file is, as wide as `room` lets them be: the
     /// computer if it is another one, the project, its folders and its
     /// name. The folders give way first, then the project, then the
     /// computer.
-    fn crumb(&self, path: &str, room: i32, scale: f64) -> Vec<String> {
+    pub(super) fn crumb(&self, path: &str, room: i32, scale: f64) -> Vec<String> {
         let root = self.catalog.as_ref().map_or(&self.folder, |c| &c.root).trim_end_matches('/');
         let project = self.project.clone().unwrap_or_else(|| root.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").to_owned());
         let mut parts: Vec<String> = self.connection.remote().then(|| visible(self.connection.name())).into_iter().collect();
@@ -445,6 +454,13 @@ impl Files {
             let cursor = self.progress(&mut c, b, o);
             return Scene { marks, cursor, field: None, hits };
         }
+        if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
+            self.seen_chrome(&mut c, b, seen);
+            if paint {
+                self.seen_body(&mut c, b, seen);
+            }
+            return Scene { marks, cursor: None, field: None, hits };
+        }
         let (field, mut cursor) = self.editor_chrome(&mut c, b);
         if let Some(editor) = self.current() {
             c.hit(Action::Code, b.body);
@@ -495,6 +511,8 @@ impl Files {
         }
         if let Some(o) = &self.opening {
             let _ = writeln!(out, "file-opening {} {} {}", visible(&o.path), b.body, o.draft.field.value.len());
+        } else if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
+            seen.describe(b, &mut out);
         } else if let Some(e) = self.current() {
             let (a, z) = e.line_span();
             let _ = writeln!(out, "files-lines {} {} {} {}", a + 1, z + 1, e.lines.len(), e.dirty());

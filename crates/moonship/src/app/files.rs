@@ -7,6 +7,7 @@ mod layout;
 mod opening;
 mod preview;
 mod search;
+mod seen;
 pub(super) mod syntax;
 use super::{
     connection::Connection,
@@ -58,6 +59,15 @@ enum Action {
     Draft,
     /// The menu of what else can be done with the file.
     More,
+    /// A picture larger, smaller, to fit or at its size; the picture before
+    /// or after it in its folder.
+    ZoomIn,
+    ZoomOut,
+    Fit,
+    Prior,
+    Following,
+    CopyPath,
+    Reveal,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -97,6 +107,8 @@ pub enum Outcome {
     Ask(String),
     /// The menu of "…", under it.
     Menu(Rect),
+    /// The file shown in Finder, by its path on this computer.
+    Reveal(String),
 }
 
 pub struct Files {
@@ -123,6 +135,10 @@ pub struct Files {
     editor: Option<Editor>,
     preview: Option<preview::Preview>,
     outside: Option<Editor>,
+    /// A file that is no text to edit, shown for what it is; and one on its
+    /// way, which takes its place when it is the picture beside it.
+    seen: Option<Box<seen::Seen>>,
+    seeing: Option<(seen::Loading, bool)>,
     on_disk: bool,
     dialog: Dialog,
     /// The question about what was written, and whether it offered to
@@ -132,6 +148,8 @@ pub struct Files {
     pressed: Option<Action>,
     /// The window's size, for a question over all of it.
     pub window: (usize, usize),
+    /// Where its body was last drawn.
+    last_body: Option<Rect>,
     /// What the button that gives chosen lines to an agent says.
     pub asks: String,
     /// The name of the project the file is in, where it is known.
@@ -181,25 +199,32 @@ impl Files {
             editor: None,
             preview: None,
             outside: None,
+            seen: None,
+            seeing: None,
             on_disk: false,
             dialog: Dialog::None,
             question: None,
             hover: None,
             pressed: None,
             window: (0, 0),
+            last_body: None,
             asks: "Ask an agent".into(),
             project: None,
         }
     }
 
     fn take_buffer(&mut self)->Option<Box<Files>> {
-        let editor=self.editor.take()?;
+        if self.editor.is_none() && self.seen.is_none() {
+            return None;
+        }
+        let editor = self.editor.take();
         let mut previous=Box::new(Self::empty(self.id,self.folder.clone(),self.connection.clone()));
+        previous.seen = self.seen.take();
         previous.tab=self.tab;
         previous.split=self.split;
         previous.attached=self.attached;
         previous.catalog=self.catalog.clone();
-        previous.editor=Some(editor);
+        previous.editor=editor;
         previous.preview=self.preview.take();
         previous.outside=self.outside.take();
         previous.on_disk=self.on_disk;
@@ -211,7 +236,7 @@ impl Files {
         self.opening.is_none() && self.dialog == Dialog::None && self.pressed.is_none()
     }
     pub fn can_switch(&self) -> bool {
-        self.alongside_tree() && (!self.busy() || self.checking()) && self.editor.is_some()
+        self.alongside_tree() && (!self.busy() || self.checking()) && (self.editor.is_some() || self.seen.is_some())
     }
     /// A look for changes on disk, which nobody waits for.
     fn checking(&self) -> bool {
@@ -258,7 +283,7 @@ impl Files {
         Some((path.to_owned(), format!("{}/{path}", root.trim_end_matches('/'))))
     }
     pub fn path(&self) -> Option<&str> {
-        self.current().map(|editor| editor.doc.path.as_str())
+        self.current().map(|editor| editor.doc.path.as_str()).or_else(|| self.seen.as_ref().map(|seen| seen.path.as_str()))
     }
     /// Another file in its place. A refreshed directory can introduce new
     /// paths, but never rebind the active editor to a different project.
@@ -297,6 +322,16 @@ impl Files {
         }
     }
 
+    /// Shows the picture beside it in its folder, in its place.
+    fn flip(&mut self, view: View, after: bool) {
+        let Some(next) = self.seen.as_ref().and_then(|s| s.beside(after)).map(str::to_owned) else { return };
+        let Some(c) = &self.catalog else { return };
+        if self.seeing.as_ref().is_some_and(|(l, _)| l.path == next) {
+            return;
+        }
+        self.seeing = seen::Loading::start(view, &self.connection, &self.call, c.project, &next).map(|l| (l, true));
+    }
+
     /// Its file was renamed or moved, or a folder it is in: it goes on at
     /// the new path, its text and its edits as they were.
     pub fn moved(&mut self, view: View, from: &str, to: &str) {
@@ -310,6 +345,15 @@ impl Files {
         };
         for editor in self.editor.iter_mut().chain(self.outside.iter_mut()) {
             editor.doc.path = new.clone();
+        }
+        if let Some(seen) = &mut self.seen {
+            let again = |p: &str| if p == from { Some(to.to_owned()) } else { p.strip_prefix(&format!("{from}/")).map(|rest| format!("{to}/{rest}")) };
+            for picture in seen.pictures.iter_mut().chain([&mut seen.path]) {
+                if let Some(new) = again(picture) {
+                    *picture = new;
+                }
+            }
+            return;
         }
         self.pending = None;
         self.quiet_check = true;
@@ -532,6 +576,43 @@ impl Files {
         }
         Outcome::Stay
     }
+    /// A file seen came, or could not be read.
+    fn seen_came(&mut self, view: View, recent: &mut Recent) -> Option<Outcome> {
+        let result = self.seeing.as_ref()?.0.ready()?;
+        let (loading, flip) = self.seeing.take()?;
+        view.request_frame();
+        match result {
+            Ok(seen) if flip => {
+                if self.editor.is_none() && self.seen.is_some() {
+                    self.seen = Some(Box::new(seen));
+                    if let Some(c) = &self.catalog {
+                        recent.opened(c.project, &loading.path);
+                    }
+                }
+                None
+            }
+            Ok(seen) => {
+                let o = self.opening.take_if(|o| o.path == loading.path)?;
+                let previous = self.take_buffer();
+                self.tab = next_tab();
+                if let Some(c) = &self.catalog {
+                    recent.opened(c.project, &loading.path);
+                }
+                self.preview = None;
+                self.outside = None;
+                self.on_disk = false;
+                self.seen = Some(Box::new(seen));
+                if o.edited() {
+                    self.say("What you typed is not kept: this file is not text.");
+                }
+                Some(Outcome::Opened(previous, 1))
+            }
+            Err(issue) => {
+                self.issue = Some(issue);
+                None
+            }
+        }
+    }
     /// A word of what was just done leaves the top line by itself.
     fn wake_for_notice(&self, view: View) {
         if let Some((_, when)) = self.notice
@@ -544,8 +625,11 @@ impl Files {
         if let Some(o) = &mut self.opening {
             o.wake(view);
         }
+        if let Some(outcome) = self.seen_came(view, recent) {
+            return outcome;
+        }
         // The arc of a file on its way turns while it shows.
-        if self.visible_opening().is_some() && self.busy() {
+        if self.visible_opening().is_some() && (self.busy() || self.seeing.is_some()) {
             view.waker().wake_after(super::icons::STEP);
             view.request_frame();
         }
@@ -575,6 +659,16 @@ impl Files {
                             return action;
                         }
                     }
+                    // Of a 0.29 computer, a file that is not text to edit
+                        // is shown for what it is.
+                        Err(Issue::Unsupported | Issue::Large)
+                            if matches!(job, Job::Read(..))
+                                && let Some(c) = self.catalog.as_ref().filter(|c| c.whole)
+                                && let Some(o) = &self.opening
+                                && let Some(loading) = seen::Loading::start(view, &self.connection, &self.call, c.project, &o.path) =>
+                        {
+                            self.seeing = Some((loading, false));
+                        }
                     Err(err) => {
                         self.issue = Some(err);
                         if matches!(job, Job::Save(_)) {
@@ -738,6 +832,31 @@ impl Files {
                 self.request(view, Job::Save(Some(goal)))
             }
             Discard | SaveThen => {}
+            ZoomIn | ZoomOut | Fit => {
+                let body = Rect { x: 0, y: 0, width: self.window.0 as i32, height: self.window.1 as i32 };
+                let body = self.last_body.unwrap_or(body);
+                if let Some(seen) = &mut self.seen {
+                    let how = match a {
+                        ZoomIn => seen::Zoom::In,
+                        ZoomOut => seen::Zoom::Out,
+                        _ if seen.zoomed() => seen::Zoom::Fit,
+                        _ => seen::Zoom::Actual,
+                    };
+                    seen.zoom(body, how);
+                }
+            }
+            Prior | Following => self.flip(view, a == Following),
+            CopyPath => {
+                if let Some((_, full)) = self.places() {
+                    let _ = view.set_pasteboard_text(&full);
+                    self.say("Path copied");
+                }
+            }
+            Reveal => {
+                if let Some((_, full)) = self.places().filter(|_| !self.connection.remote()) {
+                    return Outcome::Reveal(full);
+                }
+            }
             Draft => self.on_disk = false,
             Disk => self.on_disk = true,
             Keep | UseDisk => {

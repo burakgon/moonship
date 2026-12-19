@@ -1,0 +1,504 @@
+//! A file that is not text to edit: a picture shown as it is meant, to fit
+//! or at its own size, larger or smaller, the pictures of its folder a key
+//! away; anything else said for what it is, with its size. All of it is
+//! read through the Core of the computer the file is on, in pieces, off the
+//! window's thread.
+use super::layout::{Bounds, Canvas, bottom, px, rect, right};
+use super::{Action, Files};
+use crate::app::{
+    attached::bytes,
+    card::tint,
+    connection::Connection,
+    glyphs::Style,
+    icons::Icon,
+    renderer::{self, Align, Mark},
+    sidebar::Rect,
+};
+use crate::review::files::{self, Act, Answer, Call, Info, Issue, Kind, PIECE};
+use std::sync::mpsc;
+
+/// The largest picture read, and the most pixels it may have.
+const MOST_BYTES: u64 = 64 << 20;
+const MOST_PIXELS: usize = 60_000_000;
+/// The widest or tallest picture given to the screen: a larger one is made
+/// smaller first.
+const SIDE: usize = 8192;
+/// The steps of zoom, in pixels of the screen for one of the picture.
+const STEPS: [f64; 13] = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1., 1.5, 2., 3., 4., 6., 8.];
+
+/// What a picture's name ends in.
+const PICTURES: [&str; 12] = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "ico", "icns"];
+
+pub(super) fn picture_name(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, end)| PICTURES.iter().any(|p| p.eq_ignore_ascii_case(end)))
+}
+
+/// What the first bytes of a file say it is.
+fn picture_bytes(data: &[u8]) -> bool {
+    data.starts_with(b"\x89PNG")
+        || data.starts_with(&[0xff, 0xd8, 0xff])
+        || data.starts_with(b"GIF8")
+        || data.starts_with(b"BM")
+        || data.starts_with(b"II*\0")
+        || data.starts_with(b"MM\0*")
+        || data.get(..4) == Some(b"RIFF") && data.get(8..12) == Some(b"WEBP")
+        || data.get(4..8) == Some(b"ftyp")
+}
+
+pub(super) struct Picture {
+    key: u64,
+    width: usize,
+    height: usize,
+    /// Some of it is see-through: a checkered ground shows under it.
+    clear: bool,
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        renderer::forget_pictures(&[self.key]);
+    }
+}
+
+pub(super) enum Shown {
+    Picture(Picture),
+    /// What it is, as said: not text, or too long to edit here.
+    Other(&'static str),
+}
+
+pub struct Seen {
+    pub path: String,
+    pub info: Info,
+    pub(super) shown: Shown,
+    /// The pictures of its folder, in order, by path.
+    pub(super) pictures: Vec<String>,
+    /// Pixels of the screen for one of the picture; none to fit.
+    zoom: Option<f64>,
+    /// Where the middle of the picture is from the middle of the view.
+    pan: (f64, f64),
+    grab: Option<((f64, f64), (f64, f64))>,
+}
+
+/// A file on its way to be seen.
+pub struct Loading {
+    pub path: String,
+    reply: mpsc::Receiver<files::Result<Seen>>,
+}
+
+impl Loading {
+    /// Reads the file at `path` of the project `project` through the
+    /// Core of `connection`.
+    pub fn start(view: desktop::window::View, connection: &Connection, call: &Call, project: files::Key, path: &str) -> Option<Loading> {
+        let (tx, rx) = mpsc::channel();
+        let (conn, call, path_owned) = (connection.clone(), call.clone(), path.to_owned());
+        let waker = view.waker();
+        std::thread::Builder::new()
+            .name("file-seen".into())
+            .spawn(move || {
+                let seen = load(&conn, &call, project, &path_owned);
+                // Gone unwanted: what it gave the screen goes too.
+                if let Err(mpsc::SendError(Ok(seen))) = tx.send(seen) {
+                    drop(seen);
+                } else {
+                    waker.wake();
+                }
+            })
+            .ok()?;
+        Some(Loading { path: path.to_owned(), reply: rx })
+    }
+
+    pub fn ready(&self) -> Option<files::Result<Seen>> {
+        match self.reply.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(Issue::Offline)),
+        }
+    }
+}
+
+fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> files::Result<Seen> {
+    let ask = |act: Act| {
+        if conn.retired() || conn.stale() {
+            return Err(Issue::Offline);
+        }
+        files::run(conn.stream(false).map_err(|_| Issue::Offline)?, conn.remote(), call.clone().act(project, act))
+    };
+    let read = |from: u64| match ask(Act::Read { path: path.to_owned(), from, most: PIECE as u32 })? {
+        Answer::Piece(piece) => Ok(piece),
+        _ => Err(Issue::Update),
+    };
+    let first = read(0)?;
+    let info = first.info.clone();
+    let mut seen = Seen { path: path.to_owned(), info: info.clone(), shown: Shown::Other("Not a text file"), pictures: vec![], zoom: None, pan: (0., 0.), grab: None };
+    if !picture_bytes(&first.data) {
+        // Text, perhaps cut in the middle of a character at the piece's end.
+        let text = !first.data.contains(&0) && std::str::from_utf8(&first.data).map_or_else(|e| e.error_len().is_none(), |_| true);
+        seen.shown = Shown::Other(match (text, info.size > files::MAX as u64) {
+            (true, true) => "Over 512 KB of text, too long to edit here",
+            (true, false) => "Text that can’t be edited here",
+            (false, _) => "Not a text file",
+        });
+        return Ok(seen);
+    }
+    if info.size > MOST_BYTES {
+        seen.shown = Shown::Other("A picture too large to show here");
+        return Ok(seen);
+    }
+    let mut data = first.data;
+    while (data.len() as u64) < info.size {
+        let next = read(data.len() as u64)?;
+        if next.info.stamp != info.stamp {
+            return Err(Issue::Conflict);
+        }
+        if next.data.is_empty() {
+            break;
+        }
+        data.extend_from_slice(&next.data);
+    }
+    let Ok((width, height, pixels)) = desktop::png::render(&data, MOST_PIXELS) else {
+        seen.shown = Shown::Other("A picture that can’t be shown here");
+        return Ok(seen);
+    };
+    let (width, height, pixels) = crate::app::talk::pictures::upright(width, height, pixels, crate::chat::pictures::way(&data));
+    let (width, height, pixels) = smaller(width, height, pixels);
+    let clear = pixels.chunks_exact(4).any(|px| px[3] < 255);
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let key = 0x5eed_f11e_0000_0000 | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    renderer::give_picture(key, width, height, pixels);
+    seen.shown = Shown::Picture(Picture { key, width, height, clear });
+    // The other pictures of its folder, to go through with the arrows.
+    let folder = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let listed = if folder.is_empty() { Ok(Answer::Entries(vec![])) } else { ask(Act::Folder { path: folder.to_owned(), hidden: false }) };
+    let mut names: Vec<String> = match listed {
+        Ok(Answer::Entries(entries)) if !folder.is_empty() => entries.into_iter().filter(|(name, kind)| *kind == Kind::File && picture_name(name)).map(|(name, _)| name).collect(),
+        _ => vec![],
+    };
+    names.sort_by_key(|name| name.to_lowercase());
+    seen.pictures = names.into_iter().map(|name| if folder.is_empty() { name } else { format!("{folder}/{name}") }).collect();
+    Ok(seen)
+}
+
+/// A picture no wider nor taller than the screen takes, each pixel the
+/// average of those it stands for.
+fn smaller(width: usize, height: usize, pixels: Vec<u8>) -> (usize, usize, Vec<u8>) {
+    let k = width.max(height).div_ceil(SIDE);
+    if k <= 1 {
+        return (width, height, pixels);
+    }
+    let (w, h) = (width / k, height / k);
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0u32; 4];
+            for dy in 0..k {
+                for dx in 0..k {
+                    let at = ((y * k + dy) * width + x * k + dx) * 4;
+                    if let Some(px) = pixels.get(at..at + 4) {
+                        for (total, &c) in sum.iter_mut().zip(px) {
+                            *total += u32::from(c);
+                        }
+                    }
+                }
+            }
+            out.extend(sum.map(|total| (total / (k * k) as u32) as u8));
+        }
+    }
+    (w, h, out)
+}
+
+impl Seen {
+    pub(super) fn picture(&self) -> Option<&Picture> {
+        match &self.shown {
+            Shown::Picture(picture) => Some(picture),
+            Shown::Other(_) => None,
+        }
+    }
+
+    /// Pixels of the screen for one of the picture, in the view `body`.
+    fn scale(&self, body: Rect) -> f64 {
+        let Some(p) = self.picture() else { return 1. };
+        self.zoom.unwrap_or_else(|| {
+            let fit = (f64::from(body.width) / p.width as f64).min(f64::from(body.height) / p.height as f64);
+            fit.clamp(0.01, 1.)
+        })
+    }
+
+    /// Where the picture is drawn.
+    fn place(&self, body: Rect) -> Option<Rect> {
+        let p = self.picture()?;
+        let s = self.scale(body);
+        let (w, h) = ((p.width as f64 * s).round(), (p.height as f64 * s).round());
+        let x = f64::from(body.x) + (f64::from(body.width) - w) / 2. + self.pan.0;
+        let y = f64::from(body.y) + (f64::from(body.height) - h) / 2. + self.pan.1;
+        Some(rect(x.round() as i32, y.round() as i32, w as i32, h as i32))
+    }
+
+    /// The picture moved by as much as it is larger than the view, never
+    /// more.
+    fn keep_in(&mut self, body: Rect) {
+        let Some(p) = self.picture() else { return };
+        let s = self.scale(body);
+        let room = |size: f64, view: i32| ((size * s - f64::from(view)) / 2.).max(0.);
+        let (rx, ry) = (room(p.width as f64, body.width), room(p.height as f64, body.height));
+        self.pan = (self.pan.0.clamp(-rx, rx), self.pan.1.clamp(-ry, ry));
+    }
+
+    /// Whether it is shown at a size of its own rather than to fit.
+    pub(super) fn zoomed(&self) -> bool {
+        self.zoom.is_some()
+    }
+
+    /// Larger or smaller by a step, or to fit, or at its own size.
+    pub(super) fn zoom(&mut self, body: Rect, how: Zoom) {
+        let now = self.scale(body);
+        self.zoom = match how {
+            Zoom::Fit => None,
+            Zoom::Actual => Some(1.),
+            Zoom::In => Some(STEPS.iter().copied().find(|&s| s > now + 1e-6).unwrap_or(8.)),
+            Zoom::Out => Some(STEPS.iter().rev().copied().find(|&s| s < now - 1e-6).unwrap_or(0.05)),
+        };
+        if self.zoom.is_none() {
+            self.pan = (0., 0.);
+        } else {
+            let ratio = self.scale(body) / now;
+            self.pan = (self.pan.0 * ratio, self.pan.1 * ratio);
+        }
+        self.keep_in(body);
+    }
+
+    pub(super) fn scroll(&mut self, body: Rect, dx: f64, dy: f64) {
+        self.pan = (self.pan.0 + dx, self.pan.1 + dy);
+        self.keep_in(body);
+    }
+
+    pub(super) fn grab(&mut self, x: f64, y: f64) {
+        self.grab = Some(((x, y), self.pan));
+    }
+
+    pub(super) fn drag(&mut self, body: Rect, x: f64, y: f64) -> bool {
+        let Some(((x0, y0), (px0, py0))) = self.grab else { return false };
+        self.pan = (px0 + x - x0, py0 + y - y0);
+        self.keep_in(body);
+        true
+    }
+
+    pub(super) fn release(&mut self) {
+        self.grab = None;
+    }
+
+    /// The picture before or after it in its folder.
+    pub(super) fn beside(&self, after: bool) -> Option<&str> {
+        let i = self.pictures.iter().position(|p| *p == self.path)?;
+        let j = if after { i.checked_add(1)? } else { i.checked_sub(1)? };
+        self.pictures.get(j).map(String::as_str)
+    }
+
+    /// "640 × 400 · 12 KB", or what it is and its size.
+    pub(super) fn facts(&self) -> String {
+        match &self.shown {
+            Shown::Picture(p) => format!("{} × {} · {}", p.width, p.height, bytes(self.info.size)),
+            Shown::Other(what) => format!("{what} · {}", bytes(self.info.size)),
+        }
+    }
+
+    pub(super) fn describe(&self, b: Bounds, out: &mut String) {
+        use std::fmt::Write;
+        let zoom = self.zoom.map_or("fit".to_owned(), |z| format!("{}%", (z * 100.).round()));
+        let place = self.place(b.body).map(|r| r.to_string()).unwrap_or_default();
+        let kind = if self.picture().is_some() { "picture" } else { "other" };
+        let at = self.pictures.iter().position(|p| *p == self.path).map_or(0, |i| i + 1);
+        let _ = writeln!(out, "files seen {kind} {} {zoom} {at}/{} {place}", self.facts(), self.pictures.len());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Zoom {
+    Fit,
+    Actual,
+    In,
+    Out,
+}
+
+impl Files {
+    /// The line at the top of a file seen: where it is, its size, and what
+    /// can be done with it.
+    pub(super) fn seen_chrome(&self, c: &mut Canvas, b: Bounds, seen: &Seen) {
+        use Action::*;
+        let p = |x| px(b.scale, x);
+        let head = b.head;
+        let middle = |height: i32| head.y + (head.height - height) / 2;
+        if let Some(close) = self.tab_close {
+            c.hit(Close, close);
+        }
+        let mut end = right(head) - p(10.);
+        let more = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
+        c.icon(More, more, Icon::More, 16.);
+        end = more.x - p(8.);
+        if seen.picture().is_some() {
+            let ink = c.theme.chrome.label;
+            let zoom_in = rect(end - p(28.), middle(p(24.)), p(28.), p(24.));
+            c.button(ZoomIn, zoom_in, "+", Style::Message, ink);
+            let label = match seen.zoom {
+                None => "Fit".to_owned(),
+                Some(z) => format!("{}%", (z * 100.).round()),
+            };
+            let width = p(52.);
+            let size = rect(zoom_in.x - p(4.) - width, middle(p(24.)), width, p(24.));
+            c.button(Fit, size, &label, Style::Message, ink);
+            let zoom_out = rect(size.x - p(4.) - p(28.), middle(p(24.)), p(28.), p(24.));
+            c.button(ZoomOut, zoom_out, "−", Style::Message, ink);
+            end = zoom_out.x - p(10.);
+            if seen.pictures.len() > 1 {
+                let next = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
+                c.icon(Following, next, Icon::Right, 14.);
+                let prior = rect(next.x - p(30.), middle(p(28.)), p(28.), p(28.));
+                c.icon(Prior, prior, Icon::Left, 14.);
+                end = prior.x - p(6.);
+            }
+        }
+        let status = match self.issue {
+            Some(issue) => Some((issue.message().to_owned(), true)),
+            None => Some((self.notice().map_or_else(|| seen.facts(), str::to_owned), false)),
+        };
+        self.where_line(c, b, &seen.path, end, status);
+    }
+
+    /// The picture, or what the file is, in the view.
+    pub(super) fn seen_body(&self, c: &mut Canvas, b: Bounds, seen: &Seen) {
+        let body = b.body;
+        let ch = &c.theme.chrome;
+        let p = |x| px(b.scale, x);
+        c.hit(Action::Code, body);
+        match &seen.shown {
+            Shown::Picture(picture) => {
+                let Some(at) = seen.place(body) else { return };
+                c.p.marks.push(Mark::Clip(Some(body)));
+                if picture.clear {
+                    // A checkered ground, as picture editors show what is
+                    // see-through.
+                    let side = p(10.).max(4);
+                    let dark = c.theme.is_dark();
+                    let (one, two) = if dark { ([58, 58, 62], [44, 44, 48]) } else { ([255, 255, 255], [222, 222, 226]) };
+                    let shown = rect(at.x.max(body.x), at.y.max(body.y), right(at).min(right(body)) - at.x.max(body.x), bottom(at).min(bottom(body)) - at.y.max(body.y));
+                    c.p.fill(shown, 0., tint(one, 255));
+                    let (x0, y0) = (shown.x - (shown.x - at.x).rem_euclid(side), shown.y - (shown.y - at.y).rem_euclid(side));
+                    let mut y = y0;
+                    while y < bottom(shown) {
+                        let mut x = x0 + if ((y - at.y) / side) % 2 == 0 { side } else { 0 };
+                        while x < right(shown) {
+                            let square = rect(x.max(shown.x), y.max(shown.y), (x + side).min(right(shown)) - x.max(shown.x), (y + side).min(bottom(shown)) - y.max(shown.y));
+                            c.p.fill(square, 0., tint(two, 255));
+                            x += 2 * side;
+                        }
+                        y += side;
+                    }
+                }
+                if at.width > 0 && at.height > 0 && at.width <= i32::from(u16::MAX) && at.height <= i32::from(u16::MAX) {
+                    c.p.marks.push(Mark::Picture { key: picture.key, x: at.x, y: at.y, width: at.width as u16, height: at.height as u16 });
+                }
+                c.p.marks.push(Mark::Clip(None));
+            }
+            Shown::Other(what) => {
+                let mid = body.y + body.height / 2;
+                c.p.sized(rect(body.x, mid - p(78.), body.width, p(44.)), Icon::File, 40., ch.tertiary);
+                let name = seen.path.rsplit('/').next().unwrap_or(&seen.path);
+                c.p.text(rect(body.x + p(20.), mid - p(24.), body.width - p(40.), p(24.)), name, Style::Title, Align::Center, ch.label);
+                c.p.text(rect(body.x + p(20.), mid + p(2.), body.width - p(40.), p(22.)), what, Style::Message, Align::Center, ch.secondary);
+                c.p.text(rect(body.x + p(20.), mid + p(24.), body.width - p(40.), p(22.)), &bytes(seen.info.size), Style::Message, Align::Center, ch.tertiary);
+                let mut buttons: Vec<(Action, &str)> = vec![(Action::CopyPath, "Copy Path")];
+                if !self.connection.remote() {
+                    buttons.insert(0, (Action::Reveal, if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }));
+                }
+                let wide = |t: &str| (Style::Tab.wide(t) * b.scale).ceil() as i32 + p(28.);
+                let total: i32 = buttons.iter().map(|(_, t)| wide(t)).sum::<i32>() + p(8.) * (buttons.len() as i32 - 1);
+                let mut x = body.x + (body.width - total) / 2;
+                for (action, title) in buttons {
+                    let r = rect(x, mid + p(60.), wide(title), p(28.));
+                    c.button(action, r, title, Style::Tab, ch.label);
+                    x = right(r) + p(8.);
+                }
+            }
+        }
+    }
+}
+
+impl Files {
+    /// What a file seen does with what comes: keys, the wheel, the pointer.
+    pub(super) fn seen_input(&mut self, view: desktop::window::View, event: &desktop::window::Event, b: Bounds, theme: &crate::app::theme::Theme) -> super::Outcome {
+        use desktop::window::{Event, KeyKind, MouseKind, modifiers};
+        let mut a = None;
+        let body = b.body;
+        let Some(seen) = self.seen.as_deref_mut() else { return super::Outcome::Stay };
+        match event {
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {
+                let command = k.modifiers & (modifiers::COMMAND | modifiers::CONTROL) != 0;
+                match (k.code, k.base.as_str()) {
+                    (0x7b, _) => a = Some(Action::Prior),
+                    (0x7c, _) => a = Some(Action::Following),
+                    (0x35, _) => a = Some(Action::Cancel),
+                    (_, "w") if command => a = Some(Action::Close),
+                    (_, "+" | "=") if !command => seen.zoom(body, Zoom::In),
+                    (_, "-") if !command => seen.zoom(body, Zoom::Out),
+                    (_, "0") if !command => seen.zoom(body, Zoom::Fit),
+                    (_, "1") if !command => seen.zoom(body, Zoom::Actual),
+                    _ => {}
+                }
+            }
+            Event::Scroll(s) if body.contains(s.x, s.y) => {
+                if s.modifiers & (modifiers::OPTION | modifiers::COMMAND) != 0 && s.dy != 0. {
+                    seen.zoom(body, if s.dy > 0. { Zoom::In } else { Zoom::Out });
+                } else {
+                    let unit = if s.precise { b.scale } else { 40. * b.scale };
+                    seen.scroll(body, s.dx * unit, s.dy * unit);
+                }
+            }
+            Event::Command(n) => match crate::app::menus::Command::numbered(*n) {
+                Some(crate::app::menus::Command::CloseTerminal) => a = Some(Action::Close),
+                _ => {}
+            },
+            Event::Mouse(m) => {
+                let hit = self.scene(b, theme, false).hit(m.x, m.y);
+                let Some(seen) = self.seen.as_deref_mut() else { return super::Outcome::Stay };
+                match m.kind {
+                    MouseKind::Down if m.button == 0 => {
+                        self.pressed = hit;
+                        if hit == Some(Action::Code) {
+                            seen.grab(m.x, m.y);
+                            if m.clicks == 2 {
+                                seen.zoom(body, if seen.zoom.is_none() { Zoom::Actual } else { Zoom::Fit });
+                            }
+                        }
+                    }
+                    MouseKind::Dragged => {
+                        seen.drag(body, m.x, m.y);
+                    }
+                    MouseKind::Up if m.button == 0 => {
+                        seen.release();
+                        if let Some(action) = self.pressed.take().filter(|p| Some(*p) == hit && *p != Action::Code) {
+                            a = Some(action);
+                        }
+                    }
+                    MouseKind::Moved => {
+                        if self.hover != hit {
+                            self.hover = hit;
+                        }
+                        desktop::window::set_pointer(match hit {
+                            Some(Action::Code) | None => desktop::window::Pointer::Arrow,
+                            _ => desktop::window::Pointer::Link,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            Event::Left => self.hover = None,
+            _ => {}
+        }
+        if a == Some(Action::More)
+            && let Some(&(_, under)) = self.scene(b, theme, false).hits.iter().find(|(hit, _)| *hit == Action::More)
+        {
+            return super::Outcome::Menu(under);
+        }
+        let result = a.map_or(super::Outcome::Stay, |a| self.activate(view, a));
+        view.request_frame();
+        result
+    }
+}
