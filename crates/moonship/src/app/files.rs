@@ -194,6 +194,8 @@ pub struct Files {
     last_head: Option<Rect>,
     /// What was last kept of its edits, and the look at its file on disk.
     unsaved: Option<unsaved::Kept>,
+    /// It is there while the view is: whether a view holds kept edits.
+    holder: Arc<()>,
     watch: unsaved::Watch,
     seeing: Option<(seen::Loading, bool)>,
     on_disk: bool,
@@ -264,6 +266,7 @@ impl Files {
             table: None,
             last_head: None,
             unsaved: None,
+            holder: Arc::new(()),
             watch: unsaved::Watch::default(),
             seeing: None,
             on_disk: false,
@@ -286,6 +289,7 @@ impl Files {
         let editor = self.editor.take();
         let mut previous=Box::new(Self::empty(self.id,self.folder.clone(),self.connection.clone()));
         previous.unsaved = self.unsaved.take();
+        previous.holder = std::mem::replace(&mut self.holder, Arc::new(()));
         self.watch = unsaved::Watch::default();
         previous.seen = self.seen.take();
         previous.tab=self.tab;
@@ -636,7 +640,8 @@ impl Files {
                 }
                 if rejected {
                     self.say("Input too large while opening. Paste again.");
-                } else if let Some(changed) = kept {
+                } else if let Some((kept, changed)) = kept {
+                    self.take_edits(kept);
                     self.say("Your edits are back.");
                     if let Some(disk) = changed {
                         self.notice = None;

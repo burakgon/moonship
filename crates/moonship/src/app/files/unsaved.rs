@@ -3,6 +3,10 @@
 //! next time the file opens it is there again, an Undo away from the file
 //! as it is on disk; over a file changed since, with the bar that says so.
 //!
+//! What is kept is one view's own: it names the window's process and the
+//! tab that wrote it. A view takes away only what it wrote, and never takes
+//! in what another view, of this window or another, still holds unsaved.
+//!
 //! The file in front is also looked at on its computer every two seconds:
 //! when it changed there, it is read again, quietly when nothing was typed
 //! in it, with the bar when something was.
@@ -12,13 +16,41 @@ use crate::review::files::{self, Act, Answer, Key};
 use desktop::window::View;
 use std::{
     hash::{Hash, Hasher},
-    path::PathBuf,
-    sync::mpsc,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, Weak, mpsc},
     time::{Duration, Instant},
 };
 
 const KIND: &str = "edits";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+
+/// Who wrote kept edits: the process, and its tab.
+type Owner = (u32, u64);
+
+/// The kept files the views of this process hold edits in, and whether
+/// each view is still there.
+static HELD: Mutex<Vec<(PathBuf, Weak<()>)>> = Mutex::new(Vec::new());
+
+fn hold(file: &Path, holder: &Arc<()>, on: bool) {
+    let Ok(mut held) = HELD.lock() else { return };
+    held.retain(|(f, h)| h.strong_count() > 0 && !(f == file && h.ptr_eq(&Arc::downgrade(holder))));
+    if on {
+        held.push((file.to_owned(), Arc::downgrade(holder)));
+    }
+}
+
+/// Whether another view of this process holds unsaved edits in `file`.
+fn held_elsewhere(file: &Path, holder: &Arc<()>) -> bool {
+    HELD.lock().is_ok_and(|held| held.iter().any(|(f, h)| f == file && h.strong_count() > 0 && !h.ptr_eq(&Arc::downgrade(holder))))
+}
+
+/// Whether the process `pid` still runs.
+fn alive(pid: u32) -> bool {
+    match crate::sys::signal_process(pid as crate::sys::Pid, 0) {
+        Ok(()) => true,
+        Err(e) => e.raw_os_error() != Some(3),
+    }
+}
 /// The most often what is typed is written down.
 const EVERY: Duration = Duration::from_secs(1);
 /// How often the file in front is looked at on its computer.
@@ -55,25 +87,29 @@ fn hash(revision: &Key, text: &str) -> u64 {
     hasher.finish() | 1
 }
 
-/// Edits as they are kept: their version, the revision they were typed
-/// over, the text.
-fn encode(revision: &Key, text: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(1 + revision.len() + text.len());
+/// Edits as they are kept: their version, who wrote them, the revision
+/// they were typed over, the text.
+fn encode(owner: Owner, revision: &Key, text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(13 + revision.len() + text.len());
     bytes.push(VERSION);
+    bytes.extend_from_slice(&owner.0.to_le_bytes());
+    bytes.extend_from_slice(&owner.1.to_le_bytes());
     bytes.extend_from_slice(revision);
     bytes.extend_from_slice(text.as_bytes());
     bytes
 }
 
 /// What a kept file tells, if it is one this version wrote whole.
-fn decode(bytes: &[u8]) -> Option<(Key, String)> {
+fn decode(bytes: &[u8]) -> Option<(Owner, Key, String)> {
     let (&version, rest) = bytes.split_first()?;
     if version != VERSION {
         return None;
     }
+    let (pid, rest) = rest.split_first_chunk::<4>()?;
+    let (tab, rest) = rest.split_first_chunk::<8>()?;
     let (revision, text) = rest.split_first_chunk::<32>()?;
     let text = std::str::from_utf8(text).ok().filter(|t| t.len() <= files::MAX)?;
-    Some((*revision, text.to_owned()))
+    Some(((u32::from_le_bytes(*pid), u64::from_le_bytes(*tab)), *revision, text.to_owned()))
 }
 
 impl Files {
@@ -84,8 +120,26 @@ impl Files {
 
     /// Edits kept of the file at `path`, as they were typed over its
     /// revision.
+    #[cfg(test)]
     pub(super) fn kept_edits(&self, path: &str) -> Option<(Key, String)> {
+        self.kept_whole(path).map(|(_, revision, text)| (revision, text))
+    }
+
+    fn kept_whole(&self, path: &str) -> Option<(Owner, Key, String)> {
         self.kept_file(path).and_then(|file| kept::get(&file)).and_then(|bytes| decode(&bytes))
+    }
+
+    fn owner(&self) -> Owner {
+        (std::process::id(), self.tab)
+    }
+
+    /// Takes away the edits kept of `path`, where this view wrote them.
+    fn let_go(&self, path: &str) {
+        let Some(file) = self.kept_file(path) else { return };
+        if self.kept_whole(path).is_none_or(|(owner, ..)| owner == self.owner()) {
+            let _ = kept::put(&file, &[]);
+        }
+        hold(&file, &self.holder, false);
     }
 
     /// Writes down what is typed and not saved, at most each second, or at
@@ -113,31 +167,39 @@ impl Files {
             return;
         }
         let Some(file) = self.kept_file(&e.doc.path) else { return };
-        let bytes = if hash == 0 { Vec::new() } else { encode(&revision, &e.field.value) };
-        if kept::put(&file, &bytes).is_ok() {
-            self.unsaved = (hash != 0).then(|| Kept { hash, at: Instant::now(), revision });
+        if hash == 0 {
+            let path = e.doc.path.clone();
+            self.let_go(&path);
+            self.unsaved = None;
+        } else if kept::put(&file, &encode(self.owner(), &revision, &e.field.value)).is_ok() {
+            hold(&file, &self.holder, true);
+            self.unsaved = Some(Kept { hash, at: Instant::now(), revision });
         }
     }
 
     /// What was kept of the file at `path` is let go: its edits were
     /// thrown away, or it is elsewhere now.
     pub(super) fn forget_edits(&mut self, path: &str) {
-        if let Some(file) = self.kept_file(path) {
-            let _ = kept::put(&file, &[]);
-        }
+        self.let_go(path);
         self.unsaved = None;
     }
 
     /// Edits kept of the file just read come back into it, an Undo away
-    /// from it as it is on disk. Over a file changed since, the file as it
-    /// is now comes too, for the bar that says so.
-    pub(super) fn bring_back_edits(&mut self, e: &mut super::Editor) -> Option<Option<super::Editor>> {
+    /// from it as it is on disk, unless another view still holds them.
+    /// Over a file changed since, the file as it is now comes too, for the
+    /// bar that says so. What to keep as this view's is given back, to be
+    /// taken once the view is the file's.
+    pub(super) fn bring_back_edits(&mut self, e: &mut super::Editor) -> Option<(Kept, Option<super::Editor>)> {
         if !e.doc.editable {
             return None;
         }
-        let (revision, text) = self.kept_edits(&e.doc.path)?;
+        let file = self.kept_file(&e.doc.path)?;
+        let (owner, revision, text) = self.kept_whole(&e.doc.path)?;
+        if owner.0 != std::process::id() && alive(owner.0) || held_elsewhere(&file, &self.holder) {
+            return None;
+        }
         if text == e.field.value {
-            self.forget_edits(&e.doc.path);
+            let _ = kept::put(&file, &[]);
             return None;
         }
         let line = e.line(e.field.cursor);
@@ -145,8 +207,18 @@ impl Files {
         e.field.cursor = e.field.value.len();
         e.replace(&text).ok()?;
         e.goto(line + 1);
-        self.unsaved = Some(Kept { hash: hash(&revision, &text), at: Instant::now(), revision });
-        Some((revision != e.doc.revision).then(|| super::Editor::new(e.doc.clone(), line + 1)))
+        let kept = Kept { hash: hash(&revision, &text), at: Instant::now(), revision };
+        Some((kept, (revision != e.doc.revision).then(|| super::Editor::new(e.doc.clone(), line + 1))))
+    }
+
+    /// The edits brought back are this view's now.
+    pub(super) fn take_edits(&mut self, kept: Kept) {
+        let Some(e) = &self.editor else { return };
+        let Some(file) = self.kept_file(&e.doc.path) else { return };
+        if kept::put(&file, &encode(self.owner(), &kept.revision, &e.field.value)).is_ok() {
+            hold(&file, &self.holder, true);
+        }
+        self.unsaved = Some(kept);
     }
 
     /// Looks at the file in front on its computer, every two seconds while
@@ -244,15 +316,15 @@ mod tests {
     #[test]
     fn kept_edits_come_back_only_whole_and_over_the_revision_they_were_typed_on() {
         let revision = [7; 32];
-        let bytes = encode(&revision, "draft ✓\n");
-        assert_eq!(decode(&bytes), Some((revision, "draft ✓\n".to_owned())));
+        let bytes = encode((41, 9), &revision, "draft ✓\n");
+        assert_eq!(decode(&bytes), Some(((41, 9), revision, "draft ✓\n".to_owned())));
         // Cut anywhere, or of another version, it is nothing.
-        for end in 0..33 {
+        for end in 0..45 {
             assert_eq!(decode(&bytes[..end]), None, "{end}");
         }
         assert_eq!(decode(&bytes[..bytes.len() - 2]), None);
         let mut other = bytes.clone();
-        other[0] = 2;
+        other[0] = 1;
         assert_eq!(decode(&other), None);
     }
 
