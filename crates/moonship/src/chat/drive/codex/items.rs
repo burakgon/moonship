@@ -538,10 +538,10 @@ pub fn options(models: &[J], model: &str, effort: &str) -> Vec<J> {
     if !(shown.is_empty() && models.is_empty()) {
         all.push(option("model", "Model", model, shown, models.iter().filter(|m| !m.flag("hidden")).map(named).collect()));
     }
-    let efforts: Vec<J> = found.map(|m| m.arr("supportedReasoningEfforts")).unwrap_or_default().iter().filter_map(|e| e.str("reasoningEffort")).map(|e| J::obj().with("id", e).with("name", crate::models::effort_label(e))).collect();
+    let efforts: Vec<J> = found.map(|m| m.arr("supportedReasoningEfforts")).unwrap_or_default().iter().filter_map(|e| e.str("reasoningEffort")).map(|e| J::obj().with("id", e).with("name", crate::models::effort_label_of("codex", e))).collect();
     if !efforts.is_empty() {
         let effort = if effort.is_empty() { found.and_then(|m| m.str("defaultReasoningEffort")).unwrap_or_default() } else { effort };
-        all.push(option("effort", "Effort", effort, &crate::models::effort_label(effort), efforts));
+        all.push(option("effort", "Effort", effort, &crate::models::effort_label_of("codex", effort), efforts));
     }
     all
 }
