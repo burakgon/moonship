@@ -197,22 +197,6 @@ impl Viewer {
         }
     }
 
-    /// The press at the foot of the new-work page's picker.
-    pub(super) fn page_always(&mut self, view: View, profile: Option<String>) {
-        let Some((connection, root)) = self.starting.card().and_then(|card| Some((card.connection.clone(), card.source.as_ref()?.root.clone()))) else { return };
-        self.set_always(view, &connection, &root, profile.as_deref());
-    }
-
-    /// The project the new-work page starts in, for its picker's foot,
-    /// where its computer keeps what it always starts with.
-    pub(super) fn page_project(&self) -> Option<crate::app::agent_picker::ForProject> {
-        let card = self.starting.card()?;
-        let source = card.source.as_ref()?;
-        let bar = if self.connection.same(&card.connection) { self.bar.as_ref() } else { self.fleet.bar(&card.connection) }?;
-        let last = bar.projects.last_start.as_ref().filter(|last| last.carries)?;
-        Some(crate::app::agent_picker::ForProject { root: source.root.clone(), name: source.project.clone(), always: last.always(&source.root).map(str::to_owned) })
-    }
-
     /// Where it is drawn: as the notice of a Terminal on its way is, over
     /// the bottom of the main area, as wide as its words.
     fn fall_area(&self, words: &str) -> Rect {

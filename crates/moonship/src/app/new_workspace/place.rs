@@ -108,18 +108,6 @@ impl NewWorkspace {
             None,
             Some(Way { word: "folder", title: format!("{project}'s own folder"), line: format!("No new branch. The work happens in {folder}{on}."), holds: self.place == Place::Folder, change: Some(Change::Place(Place::Folder)) }),
         ]);
-        // Where its computer keeps it: the place chosen, for every new
-        // work of the project, whatever was chosen last.
-        if source.carries {
-            let in_folder = self.place == Place::Folder;
-            let there = if in_folder { format!("in {project}'s own folder") } else { "in a folder of its own".to_owned() };
-            let holds = source.always_in_folder == Some(in_folder);
-            let line = match holds {
-                true => format!("New work in {project} always goes {there}. Choose it again to take that off."),
-                false => format!("New work in {project} goes {there} from now, whatever was chosen last."),
-            };
-            ways.extend([None, Some(Way { word: "always", title: "Always Start Here".to_owned(), line, holds, change: Some(Change::AlwaysPlace) })]);
-        }
         ways
     }
 

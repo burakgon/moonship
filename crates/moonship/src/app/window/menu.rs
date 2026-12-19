@@ -125,6 +125,10 @@ pub(super) enum Offer {
     /// The branch new work of a project starts from, chosen on the
     /// Projects page of a computer there.
     ProjectStart(usize, String, String),
+    /// Since 0.29: what new work of a project always starts with, or where
+    /// it always goes, chosen on its own page: in the words of `moonship
+    /// profiles always`, its key and its value.
+    ProjectAlways(usize, String, &'static str, String),
     /// A link in a Terminal, opened as a ⌘-click opens it.
     Link(u32, String),
 }
@@ -782,8 +786,8 @@ impl Viewer {
                 if let Some(last) = bar.projects.last_start.as_ref().filter(|last| last.carries && ws.main() && bar.projects.ready) {
                     let called = |id: &str| bar.projects.profiles.iter().flatten().find(|profile| profile.id == id).map(|profile| profile.title.clone());
                     menu.add(match last.always(&ws.root).and_then(called) {
-                        Some(title) => format!("Always Starts With {title}…"),
-                        None => "Always Start With…".to_owned(),
+                        Some(title) => format!("Starts New Work With {title}…"),
+                        None => "Start New Work With…".to_owned(),
                     }, Offer::StartWith(workspace.clone()));
                     if ws.git {
                         let holds = match last.always_in_folder(&ws.root) {
@@ -934,6 +938,7 @@ impl Viewer {
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
+            Offer::ProjectAlways(section, root, key, value) => self.project_always(view, section, &root, key, &value),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),

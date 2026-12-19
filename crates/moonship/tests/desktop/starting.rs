@@ -653,7 +653,6 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
         [
             "fresh holds lit New branch from main | A folder of its own for this work. Orbit's own folder stays as it is.",
             "folder Orbit's own folder | No new branch. The work happens in ~/Orbit, on main.",
-            "always Always Start Here | New work in Orbit goes in a folder of its own from now, whatever was chosen last.",
         ]
     );
     // It is the page's own: no menu of the system, and it stands under the
@@ -663,8 +662,8 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     let (menu, place) = (rect_of(&scene, "new-place-menu page "), rect_of(&scene, "chip place "));
     assert!(menu[1] >= place[1] + place[3] && menu[0] == place[0], "{scene}");
     // By keys: down over the rule to the folder, and Return; one branch
-    // alone has no "Another branch…". Once more would light Always Start
-    // Here.
+    // alone has no "Another branch…". Where its work always goes is said
+    // on the project's own page since 0.29, not here.
     send_key(&mut app, 0x7d, 0);
     until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
     app.ask(RETURN);
@@ -1510,7 +1509,7 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     // The list may not have heard yet that the folder is on main again.
     see(&mut app, "\nnew-place-menu ");
     let rows: Vec<String> = app.scene().lines().filter_map(|line| line.strip_prefix("new-place ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect();
-    assert_eq!(rows, ["fresh", "branches", "folder", "always"]);
+    assert_eq!(rows, ["fresh", "branches", "folder"]);
     app.click("new-place branches");
     see(&mut app, "picker card ");
     app.ask("commit scr");

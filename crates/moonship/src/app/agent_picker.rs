@@ -226,9 +226,6 @@ pub enum Outcome {
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
-    /// Since 0.29: the project the page starts in always starts with that
-    /// profile from now, or, none, with the one used last again.
-    Always(Option<String>),
     /// The Welcome page on its agents, where the computer has none:
     /// "Set Up an Agent…".
     SetUp,
@@ -243,15 +240,6 @@ pub enum Setting {
     Fallback(String),
     Always { root: String, project: String },
     Carry { from: String, words: String },
-}
-
-/// The project a page's picker starts in: its root, its name, and the
-/// profile it always starts with, where one is said.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ForProject {
-    pub root: String,
-    pub name: String,
-    pub always: Option<String>,
 }
 
 /// A row of the agent column.
@@ -474,8 +462,6 @@ enum Part {
     Agents,
     OpenAs(bool),
     Open,
-    /// "Always Start <project> With This", at the foot of a page's picker.
-    Always,
     SetUp,
 }
 
@@ -529,8 +515,6 @@ struct Layout {
     /// "Open as" and its two sides, and Open.
     open_as: Option<[Rect; 2]>,
     open: Option<Rect>,
-    /// What a page's project always starts with, at its foot.
-    always: Option<Rect>,
     /// Where it is too high for its place: the band the middle shows in,
     /// how far that is scrolled, and how far it can be.
     band: Option<Rect>,
@@ -610,7 +594,6 @@ pub struct AgentPicker {
     /// fallback is chosen, which it does not offer itself; a choice is
     /// taken with Return or a press, and Esc leaves it as it was.
     setting: Option<Setting>,
-    project: Option<ForProject>,
 }
 
 impl std::fmt::Debug for AgentPicker {
@@ -699,12 +682,6 @@ impl AgentPicker {
         }
     }
 
-    /// The project the page that opened it starts in: its foot offers to
-    /// start it always with the profile lit.
-    pub fn for_project(&mut self, project: ForProject) {
-        self.project = Some(project);
-    }
-
     /// Opens in *open*, slim, under the "+" at `under`, on the account
     /// started last, else the first; agents open as chats where `chat`.
     pub fn open(view: View, connection: Connection, offers: Offers, under: Rect, last: Option<&str>, chat: bool) -> Self {
@@ -763,7 +740,6 @@ impl AgentPicker {
             scroll: Cell::new(0),
             gone: Cell::new(false),
             setting: None,
-            project: None,
         }
     }
 
@@ -1503,10 +1479,6 @@ impl AgentPicker {
         }
         // Under the composer "Edit profile…" and "New profile…" are its
         // doors to the Agents page.
-        if let Some((words, holds)) = self.always_words() {
-            let wide = px(Style::Message.wide(&words) + 20. + if holds { 12. + 6. } else { 0. }).min(foot.width - px(28.));
-            layout.always = Some(button(foot.x + foot.width - px(8.) - wide, wide));
-        }
         if columns && opens {
             let wide = px(Style::Pill.wide("Open") + 7. + Style::Pill.wide("↵") + 20.);
             layout.open = Some(button(foot.x + foot.width - px(14.) - wide, wide));
@@ -1655,9 +1627,6 @@ impl AgentPicker {
         if layout.agents.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Agents);
         }
-        if layout.always.is_some_and(|r| r.contains(x, y)) {
-            return Some(Part::Always);
-        }
         if self.finding() {
             return layout.found.iter().find(|(_, r)| r.contains(x, y)).map(|&(at, _)| Part::Found(at));
         }
@@ -1705,14 +1674,6 @@ impl AgentPicker {
         let layout = self.lay_out(size, scale);
         match self.part_at(&layout, x, y, scale)? {
             Part::Edit => Some("Opens this profile in Agents".to_owned()),
-            // What the press does, and that it lasts.
-            Part::Always => {
-                let (project, profile) = (self.project.as_ref()?, self.account(self.at)?);
-                Some(match project.always.as_deref() == Some(profile.id.as_str()) {
-                    true => format!("Press to take it off: new work in {} starts with the profile used last.", project.name),
-                    false => format!("New work in {} starts with {} from now, whatever was used last, until you take it off.", project.name, profile.title),
-                })
-            }
             Part::Starts => {
                 let profile = self.account(self.at)?;
                 let own = profile.arguments.trim();
@@ -2060,33 +2021,11 @@ impl AgentPicker {
                         Outcome::OpenAs(chat)
                     }
                     Some(Part::Open) => self.open_at(),
-                    Some(Part::Always) => self.press_always(),
                     None => Outcome::Stay,
                 }
             }
             _ => Outcome::Stay,
         }
-    }
-
-    /// What the foot of a page's picker says of its project's own profile,
-    /// for the profile lit: whether the project always starts with it.
-    fn always_words(&self) -> Option<(String, bool)> {
-        let project = self.project.as_ref().filter(|_| self.use_ == Use::Choose && self.setting.is_none() && !self.finding())?;
-        let profile = self.account(self.at)?;
-        let name = super::text_field::visible(&project.name);
-        Some(match project.always.as_deref() == Some(profile.id.as_str()) {
-            true => (format!("{name} Always Starts With This"), true),
-            false => (format!("Always Start {name} With This"), false),
-        })
-    }
-
-    /// The press on it: the project starts with the profile lit from now,
-    /// or with the one used last again where it did already.
-    fn press_always(&mut self) -> Outcome {
-        let Some(id) = self.account(self.at).map(|profile| profile.id.clone()) else { return Outcome::Stay };
-        let Some(project) = &mut self.project else { return Outcome::Stay };
-        project.always = if project.always.as_deref() == Some(id.as_str()) { None } else { Some(id) };
-        Outcome::Always(project.always.clone())
     }
 
     /// A press on a row: under the composer it is chosen; under "+" what
@@ -2527,7 +2466,7 @@ impl AgentPicker {
         let c = &theme.chrome;
         let foot = layout.foot;
         let mut x = foot.x + p.px(14.);
-        let stop = layout.agents.or(layout.open).or(layout.always).map_or(foot.x + foot.width - p.px(14.), |r| r.x - p.px(8.));
+        let stop = layout.agents.or(layout.open).map_or(foot.x + foot.width - p.px(14.), |r| r.x - p.px(8.));
         // How agents open, under "+".
         if let Some([chat, terminal]) = layout.open_as {
             p.text(Rect { x, width: chat.x - x, ..foot }, "Open as", Style::Message, Align::Start, c.secondary);
@@ -2554,27 +2493,6 @@ impl AgentPicker {
                 _ => "",
             };
             p.text(Rect { x, width: stop - x, ..foot }, says, Style::Message, Align::Start, c.secondary);
-        }
-        if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {
-            let lit = self.hover == Some(Part::Always);
-            if lit {
-                p.fill(r, 7., c.hover);
-            }
-            let ink = if lit || holds { c.label } else { c.secondary };
-            match holds {
-                // What holds says so with the tick of a choice.
-                true => {
-                    let tick = Rect { x: r.x + p.px(10.), width: p.px(12.), ..r };
-                    p.sized(tick, Icon::Check, 12., theme.accent());
-                    let x = tick.x + tick.width + p.px(6.);
-                    // As wide as its words, a pixel more, so that none is
-                    // cut where the button was made to fit them.
-                    let room = (r.x + r.width - p.px(10.) - x).max(0);
-                    let width = if p.px(Style::Message.wide(&words)) <= room + p.px(2.) { p.px(Style::Message.wide(&words)) + 1 } else { room };
-                    p.text(Rect { x, width, ..r }, &words, Style::Message, Align::Start, ink);
-                }
-                false => p.text(r, &words, Style::Message, Align::Center, ink),
-            }
         }
         if let Some(r) = layout.agents {
             super::look::button(p, r, "Agents…", None, super::look::Kind::Quiet, super::look::State::hover(self.hover == Some(Part::Agents)), theme);
@@ -2610,10 +2528,6 @@ impl AgentPicker {
             Some(Setting::Always { root, .. }) => out += &format!("profiles picker-always {root}\n"),
             Some(Setting::Carry { from, .. }) => out += &format!("profiles picker-carry {from}\n"),
             None => {}
-        }
-        if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {
-            let lit = if self.hover == Some(Part::Always) { " lit" } else { "" };
-            out += &format!("button profiles-always {r}{}{lit} | {words}\n", if holds { " holds" } else { "" });
         }
         out += &format!("picker-find field {}{} focused | {}\n", layout.field, self.find.describe(), self.find.value);
         let column = match (self.door, self.column) {

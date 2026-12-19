@@ -134,6 +134,29 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
+            Outcome::Always(under, key) => {
+                let Some(root) = page.root().map(str::to_owned) else { return true };
+                let Some(section) = page.sections.get(page.tab) else { return true };
+                let Some(listed) = section.listed(&root) else { return true };
+                let (tab, mut menu) = (page.tab, Menu::new());
+                if key == "profile" {
+                    menu.choose("The One Used Last", listed.always.is_none(), Offer::ProjectAlways(tab, root.clone(), "profile", "none".to_owned()));
+                    menu.rule();
+                    for (id, title) in section.starts.iter().flatten() {
+                        menu.choose(title.clone(), listed.always.as_deref() == Some(id.as_str()), Offer::ProjectAlways(tab, root.clone(), "profile", id.clone()));
+                    }
+                } else {
+                    let holds = match listed.goes {
+                        Some(true) => "folder",
+                        Some(false) => "branch",
+                        None => "none",
+                    };
+                    for (word, title) in super::carry_on::PLACES {
+                        menu.choose(title, holds == word, Offer::ProjectAlways(tab, root.clone(), "place", word.to_owned()));
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
+            }
             Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::OpenFolder => {
                 let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
@@ -146,6 +169,16 @@ impl Viewer {
             }
         }
         true
+    }
+
+    /// What a project's new work always starts with, or where it always
+    /// goes, as its page's menu chose it: its computer keeps it.
+    pub(super) fn project_always(&mut self, view: View, section: usize, root: &str, key: &str, value: &str) {
+        let Some(connection) = self.projects_page.as_ref().and_then(|page| page.sections.get(section)).map(|section| section.connection.clone()) else { return };
+        match key {
+            "profile" => self.set_always(view, &connection, root, (value != "none").then_some(value)),
+            _ => self.set_always_place(view, &connection, root, value),
+        }
     }
 
     /// The branch a project's new work starts from, as its menu chose it.
@@ -164,10 +197,12 @@ impl Viewer {
             let here = self.connection.name().to_owned();
             if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) {
                 page.listed(&here, listed(bar));
+                page.starts(&here, starts(bar));
             }
             for (name, bar) in self.fleet.ready_bars() {
                 if name != here && bar.projects.ready {
                     page.listed(name, listed(bar));
+                    page.starts(name, starts(bar));
                 }
             }
         }
@@ -228,9 +263,20 @@ fn listed(bar: &Bar) -> Vec<Listed> {
         .filter(|ws| bar.called(&ws.root, &ws.project) != "Home")
         .map(|ws| {
             let (letters, hue) = bar.tile(&ws.root, &ws.project);
-            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git }
+            let last = bar.projects.last_start.as_ref().filter(|last| last.carries);
+            let always = last.and_then(|last| last.always(&ws.root)).map(str::to_owned);
+            let goes = last.and_then(|last| last.always_in_folder(&ws.root));
+            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes }
         })
         .collect()
+}
+
+/// The profiles a computer starts, as the picker names them, where it
+/// keeps what a project always starts with: never one hidden from pickers.
+fn starts(bar: &Bar) -> Option<Vec<(String, String)>> {
+    bar.projects.last_start.as_ref().filter(|last| last.carries)?;
+    let profiles = bar.projects.profiles.as_ref()?;
+    Some(profiles.iter().filter(|profile| !profile.hidden).map(|profile| (profile.id.clone(), profile.title.clone())).collect())
 }
 
 /// An address of a repository on the pasteboard, to offer in Add Project.

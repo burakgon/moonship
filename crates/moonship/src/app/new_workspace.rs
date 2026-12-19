@@ -60,10 +60,6 @@ pub struct Source {
     /// workspace worked in its folder.
     pub started: Option<String>,
     pub in_folder: Option<bool>,
-    /// Since 0.29: where its work always goes, its own folder or one of
-    /// its own, where a person said; and whether its computer keeps that.
-    pub always_in_folder: Option<bool>,
-    pub carries: bool,
 }
 
 impl Source {
@@ -78,8 +74,6 @@ impl Source {
             git: ws.git,
             started: last.and_then(|last| last.of_project(&ws.root)).map(str::to_owned),
             in_folder: last.and_then(|last| last.in_folder(&ws.root)),
-            always_in_folder: last.and_then(|last| last.always_in_folder(&ws.root)),
-            carries: last.is_some_and(|last| last.carries),
         }
     }
 
@@ -193,9 +187,6 @@ pub enum Change {
     /// the model's effort.
     Model(String),
     Effort(String),
-    /// Since 0.29: the place chosen is where the project's work always
-    /// goes, or, where it is already, no longer.
-    AlwaysPlace,
 }
 
 /// A line of one of its menus: what it says, whether it holds now, and what
@@ -316,10 +307,6 @@ pub struct NewWorkspace {
     /// The menu of the place, while it stands: the choice lit, by its
     /// place among them.
     place_menu: Option<usize>,
-    /// Where the project's work always goes, as its place asked, for the
-    /// window to tell its computer: the project's root and `folder`,
-    /// `branch` or `none`.
-    always_asked: Option<(String, &'static str)>,
 }
 
 /// What the line says of a setup: the command by its first words, and "…"
@@ -445,7 +432,6 @@ impl NewWorkspace {
             },
             scrolled: 0.,
             place_menu: None,
-            always_asked: None,
         };
         card.read(view);
         card.read_setup();
@@ -629,11 +615,6 @@ impl NewWorkspace {
                 self.change(view, Change::Effort(chosen.effort.clone()));
             }
         }
-    }
-
-    /// What its place asked of where the project's work always goes, once.
-    pub fn take_always(&mut self) -> Option<(String, &'static str)> {
-        self.always_asked.take()
     }
 
     /// Where the files are, on this computer.
@@ -1178,21 +1159,6 @@ impl NewWorkspace {
             Change::Place(place) => {
                 self.place = place;
                 self.composer.menu = None;
-            }
-            // Where the work goes now, always from now; or, where it does
-            // already, where it went last again.
-            Change::AlwaysPlace => {
-                let folder = self.place == Place::Folder;
-                if let Some(source) = &mut self.source {
-                    let always = if source.always_in_folder == Some(folder) { None } else { Some(folder) };
-                    source.always_in_folder = always;
-                    let word = match always {
-                        Some(true) => "folder",
-                        Some(false) => "branch",
-                        None => "none",
-                    };
-                    self.always_asked = Some((source.root.clone(), word));
-                }
             }
             Change::Branches => {
                 let at = self.base().and_then(|base| self.found("").iter().position(|found| found.key == base.key));
@@ -1766,7 +1732,7 @@ mod tests {
         let folder = "/work/orbit".to_owned();
         NewWorkspace {
             connection: Connection::default(),
-            source: Some(Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git, started: None, in_folder: None, always_in_folder: None, carries: false }),
+            source: Some(Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git, started: None, in_folder: None }),
             adding: false,
             waiting: false,
             listed: false,
@@ -1810,7 +1776,6 @@ mod tests {
             recent: Conversations::default(),
             scrolled: 0.,
             place_menu: None,
-            always_asked: None,
         }
     }
 
@@ -2206,7 +2171,7 @@ mod tests {
         assert_eq!(card.opens_says().as_deref(), Some("It starts once the folder is read"));
         assert!(!card.take_waiting(), "never before the folder is known");
         card.wait_for_folder();
-        card.source = Some(Source { id: "8a".into(), root: "/work/atlas".into(), project: "atlas".into(), folder: "/work/atlas".into(), branch: "main".into(), git: true, started: None, in_folder: None, always_in_folder: None, carries: false });
+        card.source = Some(Source { id: "8a".into(), root: "/work/atlas".into(), project: "atlas".into(), folder: "/work/atlas".into(), branch: "main".into(), git: true, started: None, in_folder: None });
         card.adding = false;
         assert!(card.take_waiting() && !card.take_waiting(), "once");
         assert_eq!(card.order().source.project, "atlas");

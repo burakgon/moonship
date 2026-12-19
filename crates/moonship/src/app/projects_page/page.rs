@@ -49,6 +49,9 @@ pub enum Spot {
     Follow(&'static str),
     /// The branch new work starts from.
     Start,
+    /// Since 0.29: what its new work always starts with, `profile`, or
+    /// where it always goes, `place`, each a menu under it.
+    Always(&'static str),
     Eye(usize),
     Unset(usize),
     Tick(String),
@@ -133,6 +136,9 @@ pub enum Outcome {
     Close,
     /// The branches new work can start from, in a menu under it.
     Start(Rect),
+    /// What its new work always starts with, or where it always goes, in
+    /// a menu under it: `profile` or `place`.
+    Always(Rect, &'static str),
     /// Open Folder… on the computer of the tab in front.
     OpenFolder,
     /// A folder of this computer in Finder, or in the file manager.
@@ -692,8 +698,23 @@ impl ProjectsPage {
         }
         let r = form.row("Mark", 96., CONTROL, self.says(&super::key_of(Control::Mark), "The letters on its tile: up to two, or an emoji.".into()));
         self.field(form, Control::Mark, &listed.letters, r);
-        // Its workspaces.
+        // Its workspaces: first what new work starts with and where it
+        // goes, as a start asks them first, where its computer keeps them.
         form.caption("New workspaces");
+        if let Some(starts) = &section.starts {
+            let agent = listed.always.as_deref().and_then(|id| starts.iter().find(|(at, _)| at == id)).map_or("The One Used Last", |(_, title)| title.as_str());
+            let r = form.row("Agent", 240., CONTROL, Some(("The profile new work begins with. Another can still be chosen as it starts.".into(), Ink::Secondary)));
+            form.push(Part::Select(Spot::Always("profile"), agent.to_owned()), r);
+            if listed.git {
+                let goes = match listed.goes {
+                    Some(true) => "The Project's Own Folder",
+                    Some(false) => "A Folder of Its Own",
+                    None => "Where It Went Last",
+                };
+                let r = form.row("Goes in", 240., CONTROL, Some(("Where new work happens. Another place can still be chosen as it starts.".into(), Ink::Secondary)));
+                form.push(Part::Select(Spot::Always("place"), goes.to_owned()), r);
+            }
+        }
         let line = if told.workspaces.is_empty() {
             format!("Follows All Projects: {}.", all.workspaces_place())
         } else {
@@ -1340,6 +1361,7 @@ impl ProjectsPage {
             }
             Spot::Follow(key) => self.follow(key, waker),
             Spot::Start => return Outcome::Start(layout.rect(&Spot::Start).unwrap_or_default()),
+            Spot::Always(key) => return Outcome::Always(layout.rect(&Spot::Always(key)).unwrap_or_default(), key),
             Spot::Eye(at) => self.press_eye(at, waker),
             Spot::Unset(at) => self.unset(at, waker),
             Spot::Tick(id) => {
@@ -2026,7 +2048,11 @@ impl ProjectsPage {
                     let _ = writeln!(out, "projects-choice {what} {r}{}{}{hidden} | {words}", if *chosen { " chosen" } else { "" }, focused(spot));
                 }
                 Part::Select(spot, words) => {
-                    let _ = writeln!(out, "projects-select start {r}{}{hidden} | {words}", focused(spot));
+                    let what = match spot {
+                        Spot::Always(key) => format!("always-{key}"),
+                        _ => "start".to_owned(),
+                    };
+                    let _ = writeln!(out, "projects-select {what} {r}{}{hidden} | {words}", focused(spot));
                 }
                 Part::Button(spot, words, _) => {
                     let what = match spot {

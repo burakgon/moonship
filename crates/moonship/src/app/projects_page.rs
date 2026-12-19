@@ -110,6 +110,12 @@ pub struct Listed {
     pub hue: usize,
     pub missing: bool,
     pub git: bool,
+    /// Since 0.29, where its computer keeps them: the profile its new work
+    /// always starts with, by its id, and whether that work always goes
+    /// in its own folder, or always in a folder of its own; none of either
+    /// where nothing is said.
+    pub always: Option<String>,
+    pub goes: Option<bool>,
 }
 
 /// What holds for all projects of a computer, and Moonship's own.
@@ -281,6 +287,10 @@ pub struct Section {
     /// person allowed, each setting and its value: empty where nothing is
     /// allowed, or its computer does not tell (before 0.29).
     pub programs: HashMap<String, Vec<(String, String)>>,
+    /// Since 0.29: the profiles its computer starts, each by its id and as
+    /// the picker names it, where it keeps what a project's new work
+    /// always starts with and where it goes; none where it does not.
+    pub starts: Option<Vec<(String, String)>>,
 }
 
 impl Section {
@@ -301,6 +311,7 @@ impl Section {
             repositories: None,
             here,
             programs: HashMap::new(),
+            starts: None,
         }
     }
 
@@ -1281,6 +1292,16 @@ impl ProjectsPage {
 
     /// The list of the computer in front changed: its projects as it lists
     /// them now.
+    /// What each project of a computer can always start with, as its list
+    /// has it now.
+    pub fn starts(&mut self, computer: &str, starts: Option<Vec<(String, String)>>) {
+        if let Some(section) = self.sections.iter_mut().find(|section| section.computer == computer)
+            && section.starts != starts
+        {
+            section.starts = starts;
+        }
+    }
+
     pub fn listed(&mut self, computer: &str, projects: Vec<Listed>) {
         if let Some(section) = self.sections.iter_mut().find(|section| section.computer == computer) {
             section.unread = false;

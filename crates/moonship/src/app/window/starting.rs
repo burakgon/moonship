@@ -500,13 +500,6 @@ impl Viewer {
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         let outcome = card.input(view, event, bar, room);
         self.copy_told(view, event);
-        // What its place asked of where the project's work always goes.
-        if let Some(card) = &mut self.starting.card
-            && let Some((root, place)) = card.take_always()
-        {
-            let connection = card.connection.clone();
-            self.set_always_place(view, &connection, &root, place);
-        }
         let nothing_behind = self.nothing_behind();
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         if let Event::Mouse(mouse) = event
@@ -556,9 +549,6 @@ impl Viewer {
         let Some(card) = &self.starting.card else { return };
         let (connection, chosen) = (card.connection.clone(), card.chosen());
         self.choose_agent(view, &connection, chip, &chosen);
-        if let (Some(project), Some(picker)) = (self.page_project(), &mut self.agent_picker) {
-            picker.for_project(project);
-        }
     }
 
     /// What the picker the page opened chose: the page takes it.
