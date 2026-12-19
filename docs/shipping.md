@@ -154,6 +154,10 @@ eye closes by itself. `pulls` lists what was seen of each workspace's pull
 request: `number`, `state`, `checks`, `conflict`, `event`, `what` and
 `news`, the last thing that changed. The watcher looks only at
 workspaces with a terminal open, and the token stays with GitHub CLI.
+Each look runs as a process of its own that the Core starts and ends, so
+an answer it cannot read never stops the Core. `pull-watch = off` in the
+settings of that computer, or **Watch pull requests** in Settings, stops
+the looking; a pull request's page still reads it when it is opened.
 
 ## After a merge
 

@@ -131,6 +131,12 @@ pub fn command(args: &[&str]) -> Result<(), String> {
         println!("{HELP}");
         return Ok(());
     }
+    // The watcher's look, in the process the Core's clock starts for it:
+    // not for people, so not in the help.
+    if let ["pull-watch", "--once"] = args {
+        watch::once();
+        return Ok(());
+    }
     let mut args = args.to_vec();
     let mut input = String::new();
     if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
