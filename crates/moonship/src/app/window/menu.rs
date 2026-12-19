@@ -96,6 +96,8 @@ pub(super) enum Offer {
     Pull(String),
     /// A choice of a menu of a chat's field, by its key (0.29).
     Pick(u32, String),
+    /// What goes on from the chat of a Terminal (0.29).
+    Takeback(u32, Command),
 }
 
 /// What a chat's menu does.
@@ -509,6 +511,7 @@ impl Viewer {
                 menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
             }
             self.panel_items(&mut menu, id);
+            self.takeback_items(&mut menu, id);
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
@@ -722,6 +725,7 @@ impl Viewer {
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
             Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
+            Offer::Takeback(id, command) => self.takeback_for(view, id, command),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::File(item) => {

@@ -161,10 +161,16 @@ pub enum Command {
     SubAgents = 265,
     AgentTodos = 266,
     AgentReview = 267,
+    /// Of the chat in front (0.29): a new chat that goes on from its last
+    /// answer, the same agent beside it for a question on the side, and
+    /// another agent that continues it.
+    ForkConversation = 140,
+    AskOnTheSide = 141,
+    ContinueConversation = 142,
 }
 
 impl Command {
-    const ALL: [Command; 99] = [
+    const ALL: [Command; 102] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -264,6 +270,9 @@ impl Command {
         Command::SubAgents,
         Command::AgentTodos,
         Command::AgentReview,
+        Command::ForkConversation,
+        Command::AskOnTheSide,
+        Command::ContinueConversation,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -312,6 +321,7 @@ impl Command {
             | Action5 | Action6 | Action7 | Action8 | Action9 => Reach::Front,
             OpenInEditor | OpenInMenu => Reach::Window,
             AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
+            ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
         }
     }
 }
@@ -451,6 +461,9 @@ pub const APP: [Menu; 7] = [
             Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),
+            Do("Fork Conversation", Command::ForkConversation as isize, "", 0),
+            Do("Ask on the Side", Command::AskOnTheSide as isize, "", 0),
+            Do("Continue with Another Agent…", Command::ContinueConversation as isize, "", 0),
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,

@@ -11,6 +11,9 @@ use super::pictures::{self, Shelf};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod back;
+pub use back::{Back, CARRY, CHECKPOINT, Copied, Mark, up_to};
+
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
 /// After a stop is asked, how long before `can` offers a hard one.
@@ -126,6 +129,14 @@ pub struct Talk {
     draft: Option<J>,
     /// What the chat's panels asked that is answered later (0.29).
     later: super::asked::Later,
+    /// Turns that began or ended, for their checkpoints.
+    marks: Vec<Mark>,
+    /// The key of the message the brief of a conversation went with.
+    carrying: Option<String>,
+    /// The files are being kept before a turn begins: a message that would
+    /// begin one is written as sending, and goes to the agent once they are.
+    pub gate: bool,
+    gated: Option<J>,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -243,6 +254,10 @@ impl Talk {
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
             draft: draft_path(chat).and_then(|path| std::fs::read(path).ok()).and_then(|bytes| J::parse(&String::from_utf8_lossy(&bytes))).filter(|d| matches!(d, J::Obj(_))),
             later: super::asked::Later::default(),
+            marks: Vec::new(),
+            carrying: None,
+            gate: false,
+            gated: None,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -456,6 +471,7 @@ impl Talk {
     /// (one still streaming is told only).
     pub fn put(&mut self, item: J) -> bool {
         self.flush_growth();
+        let item = self.carry(item);
         let Some(item) = self.normalize(item) else { return false };
         let id = item.str("id").unwrap_or_default().to_owned();
         self.growth.retain(|g| g.id != id);
@@ -584,6 +600,9 @@ impl Talk {
         }
         match item.str("end") {
             None if self.running.as_deref() != Some(&id) => {
+                if new {
+                    self.marks.push(Mark::Began { turn: id.clone() });
+                }
                 self.running = Some(id.clone());
                 self.stopping = None;
                 self.stuck = false;
@@ -615,6 +634,10 @@ impl Talk {
     /// next waiting message goes.
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
+        if let Some(item) = self.item(&turn) {
+            let checkpoint = item.get(CHECKPOINT).cloned().unwrap_or_default();
+            self.marks.push(Mark::Ended { turn: turn.clone(), checkpoint, began: item.num("began").unwrap_or(0.0) });
+        }
         self.stopping = None;
         self.stuck = false;
         // The turn itself last: what was open in it closes first.
@@ -719,7 +742,7 @@ impl Talk {
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
         // A message waits while the last agent process is not proven gone.
-        if self.running.is_some() || self.held.is_some() || self.holds(driver) || driver.blocked() {
+        if !self.next_goes(driver) || self.gate {
             return;
         }
         if let Some(id) = self.queue().first().cloned() {
@@ -727,6 +750,23 @@ impl Talk {
             let at = self.new_at();
             item.set("at", at);
             self.dispatch(item, false, driver);
+        }
+    }
+
+    /// Whether a waiting message would go now: none goes, and nothing
+    /// holds the queue. The files are kept first.
+    pub fn next_goes(&self, driver: &dyn Driver) -> bool {
+        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds(driver) && !driver.blocked() && !self.queue().is_empty()
+    }
+
+    /// The files are kept: the message that waited for them goes, sent or
+    /// waiting. Left to the next look, a waiting one would have the files
+    /// kept for it again, and so on for ever.
+    pub fn open_gate(&mut self, driver: &mut dyn Driver) {
+        self.gate = false;
+        match self.gated.take() {
+            Some(item) => self.deliver(item, false, driver),
+            None => self.next(driver),
         }
     }
 
@@ -743,9 +783,18 @@ impl Talk {
             self.put(item.with("state", "failed").with("why", "Could not keep it on disk."));
             return;
         }
+        if self.gate && !steer {
+            self.gated = Some(item);
+            return;
+        }
+        self.deliver(item, steer, driver);
+    }
+
+    fn deliver(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
         let id = item.str("id").unwrap_or_default().to_owned();
         let key = item.str("key").unwrap_or_default().to_owned();
         let text = item.str("text").unwrap_or_default().to_owned();
+        let text = self.carried(&key, &text);
         let files = item.arr("files").to_vec();
         let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
         match driver.send(&message) {
@@ -771,7 +820,10 @@ impl Talk {
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
             Event::Gone(ids) => self.remove(&ids),
-            Event::Sent(id) => self.user_state(&id, "sent", None),
+            Event::Sent(id) => {
+                self.went_with(&id);
+                self.user_state(&id, "sent", None);
+            }
             Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::NotStarted => {
@@ -968,7 +1020,12 @@ impl Talk {
         }
         let mut can = self.told.arr("can").to_vec();
         if self.in_terminal() {
-            can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear")));
+            can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear" | "rewind")));
+        }
+        // A fork goes on from the agent's own conversation: none before it
+        // has one (0.29).
+        if self.head.str("session").is_none_or(str::is_empty) {
+            can.retain(|c| !matches!(c.as_str(), Some("fork" | "side")));
         }
         // A conversation followed in a Terminal is stopped with Esc alone.
         if stuck && self.running.is_some() && !self.told.flag("follows") {
@@ -1039,6 +1096,18 @@ impl Talk {
             .with("agent", self.head.str("agent").unwrap_or_default())
             .with("name", self.head.str("name").unwrap_or_default())
             .with("folder", self.head.str("folder").unwrap_or_default());
+        // A copy of another chat says of which, and how (0.29).
+        let mut head = head;
+        if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {
+            head.set("from", from.clone());
+            // Words for its field, until a message of the person went.
+            let since = self.entries.iter().rev().find(|e| e.id.starts_with("from-")).map_or(f64::MAX, |e| e.at);
+            if let Some(draft) = self.head.str("draft")
+                && !self.entries.iter().any(|e| e.kind == "user" && e.at > since)
+            {
+                head.set("draft", draft);
+            }
+        }
         let mut lines = vec![head.text()];
         let items: Vec<J> = match since {
             Some((epoch, seen)) if epoch == self.epoch && seen <= n => {
@@ -1230,6 +1299,8 @@ impl Talk {
         if !matches!(when, "now" | "after") {
             return Err("Send now or after.".into());
         }
+        // A message after a going back makes it final.
+        self.settle_back();
         let id = self.new_id();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if who.inside {
@@ -1251,7 +1322,7 @@ impl Talk {
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.gated.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
             if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
@@ -2033,6 +2104,41 @@ mod tests {
         assert_eq!(d.sent, ["first", "third", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert_eq!(d.sent, ["first", "third", "second", "fourth"]);
+    }
+
+    #[test]
+    fn a_message_that_waits_for_the_files_to_be_kept_goes_once_they_are_and_one_after_it_waits_its_turn() {
+        let mut t = talk("gate");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.gate = true;
+        let first = t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        let first = J::parse(&first).unwrap().str("id").unwrap().to_owned();
+        let second = t.request(&person(), &request(r#"{"key":"b","do":"send","text":"second"}"#), &mut d);
+        let second = J::parse(&second).unwrap().str("id").unwrap().to_owned();
+        assert!(d.sent.is_empty());
+        assert_eq!(t.item(&first).unwrap().str("state"), Some("sending"));
+        assert_eq!(t.item(&second).unwrap().str("state"), Some("waiting"));
+        t.next(&mut d);
+        assert!(d.sent.is_empty());
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first"]);
+        t.apply(Event::Ended("done"), &mut d);
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
+        // One that waited (for an agent to be gone, for a yes) and is due
+        // goes as the files are kept for it.
+        t.apply(Event::Ended("done"), &mut d);
+        t.held = Some("held".into());
+        let third = t.request(&person(), &request(r#"{"key":"c","do":"send","text":"third","when":"after"}"#), &mut d);
+        let third = J::parse(&third).unwrap().str("id").unwrap().to_owned();
+        assert_eq!(t.item(&third).unwrap().str("state"), Some("waiting"));
+        t.held = None;
+        t.gate = true;
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first", "second", "third"]);
     }
 
     #[test]

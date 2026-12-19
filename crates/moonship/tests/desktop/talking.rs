@@ -108,11 +108,13 @@ fn an_answer_a_command_and_what_was_said_are_copied_by_the_buttons_beside_them()
     let mut app = open(&host);
     see(&mut app, "\ntalk-foot i5 ");
     let pasted = |app: &mut App| app.ask("pasteboard").trim().to_owned();
-    // Beside what the turn changed, on one line with it.
+    // Beside what the turn changed, on one line with it: Copy, and Reply
+    // after it.
     let scene = app.scene();
     let ([_, y, _, h], [foot, at, w, high]) = (rect_of(&scene, "talk-changes i2 "), rect_of(&scene, "talk-foot i5 "));
-    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 80, "{scene}");
-    app.click("talk-foot i5");
+    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 140, "{scene}");
+    assert!(rect_of(&scene, "talk-under i5/copy ")[0] < rect_of(&scene, "talk-under i5/reply ")[0], "{scene}");
+    app.click("talk-under i5/copy");
     until(|| pasted(&mut app).contains("Idle frames cost **nothing** now. Each pane keeps a `dirty` flag."));
     assert!(pasted(&mut app).contains("[the notes](https://example.com/notes)"), "{}", pasted(&mut app));
     // One's own words, left of them, once the pointer is there.

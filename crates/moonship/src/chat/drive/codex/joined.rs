@@ -199,6 +199,11 @@ pub struct Joined {
     state: J,
     over: bool,
     notes: u64,
+    /// The conversation a chat's own begins as a copy of, up to a turn:
+    /// Codex makes it as the next message is taken. A side question's is
+    /// not kept in Codex's list.
+    fork: Option<crate::chat::drive::back::Fork>,
+    side: bool,
 }
 
 impl Joined {
@@ -291,7 +296,16 @@ impl Joined {
             state: J::obj(),
             over: false,
             notes: 0,
+            fork: None,
+            side: false,
         }
+    }
+
+    /// Begins as a copy of another conversation up to a turn, as the head
+    /// says; a side question's, not kept in Codex's list.
+    pub fn forked(&mut self, fork: Option<crate::chat::drive::back::Fork>, side: bool) {
+        self.fork = fork;
+        self.side = side;
     }
 
     fn own_mut(&mut self) -> Option<&mut Own> {
@@ -458,7 +472,18 @@ impl Joined {
         if let Some(model) = self.own_ref().and_then(|own| own.chosen.model.clone()) {
             params.set("model", model);
         }
-        let started = match self.exchange("thread/start", params, until) {
+        // A copy of another up to a turn; one up to before the first turn
+        // begins anew.
+        let fork = self.fork.clone().filter(|fork| fork.at.is_some());
+        if let Some(fork) = &fork {
+            params.set("threadId", fork.from.as_str());
+            params.set("lastTurnId", fork.at.as_deref().unwrap_or_default());
+            params.set("excludeTurns", true);
+        }
+        if self.side {
+            params.set("ephemeral", true);
+        }
+        let started = match self.exchange(if fork.is_some() { "thread/fork" } else { "thread/start" }, params, until) {
             Ok(started) => started,
             Err(why) => {
                 if why == GONE {
@@ -474,6 +499,9 @@ impl Joined {
         self.session = thread.str("id").unwrap_or_default().to_owned();
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.events.push(Event::Session(self.session.clone()));
+        if self.fork.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
         self.chosen(&started, started.str("reasoningEffort"));
         let Some(own) = self.own_mut() else { return true };
         let (effort, plan) = (own.chosen.effort.take(), own.chosen.mode.take().is_some_and(|mode| mode == "plan"));
@@ -1224,6 +1252,7 @@ impl Joined {
         let own = self.own_ref().is_some();
         if own {
             can.push(J::from("terminal"));
+            can.extend(["rewind", "fork", "side"].map(J::from));
         }
         // What its panels ask of Codex's server (0.29).
         can.extend(["mcp", "shell", "review"].map(J::from));
@@ -1291,6 +1320,9 @@ impl Driver for Joined {
     /// Codex's own program joins a chat's own conversation, whatever it
     /// does: the chat stays joined meanwhile.
     fn terminal(&mut self) -> Result<std::process::Command, String> {
+        if self.fork.is_some() {
+            return Err("Codex goes on from there with the next message: send it, then show the Terminal.".into());
+        }
         let (folder, session) = (self.folder.clone(), self.session.clone());
         let own = self.own_mut().ok_or("It goes on in its Terminal already.")?;
         let command = own.terminal(&folder, &session)?;
@@ -1321,6 +1353,46 @@ impl Driver for Joined {
 
     fn busy(&self) -> bool {
         self.active
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.own_ref().is_some_and(|own| !own.beside)
+    }
+
+    fn go_back(&mut self, _message: &J, before: Option<&str>) -> Result<(), String> {
+        if self.active || self.turn.is_some() {
+            return Err("Codex is working: stop it first.".into());
+        }
+        if !self.can_go_back() {
+            return Err("It goes on in the Terminal now: bring the chat back first.".into());
+        }
+        // A copy not made yet is cut in the conversation it copies.
+        let from = match &self.fork {
+            Some(fork) if self.session.is_empty() => fork.from.clone(),
+            _ => self.session.clone(),
+        };
+        let at = before.and_then(|turn| turn.strip_prefix("t-")).map(str::to_owned);
+        let fork = crate::chat::drive::back::Fork { from, at };
+        self.session.clear();
+        self.events.push(Event::Session(String::new()));
+        self.events.push(Event::Head(J::obj().with("fork", fork.json())));
+        self.fork = Some(fork);
+        self.tell_state();
+        Ok(())
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        if self.active || self.turn.is_some() {
+            return Err("Codex is working: stop it first.".into());
+        }
+        self.session = was.str("session").unwrap_or_default().to_owned();
+        self.fork = crate::chat::drive::back::Fork::of(was.get("fork"));
+        // Joined again, so that the server has it loaded.
+        if !self.session.is_empty() && self.socket.is_some() {
+            self.call("thread/resume", self.thread().with("excludeTurns", true), For::Choice);
+        }
+        self.tell_state();
+        Ok(())
     }
 
     fn follows(&self) -> bool {

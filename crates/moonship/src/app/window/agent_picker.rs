@@ -24,6 +24,7 @@ impl Viewer {
     /// where it shows already.
     pub(super) fn open_agent_picker(&mut self, view: View) {
         view.request_frame();
+        self.picker_closed();
         if self.agent_picker.take().is_some_and(|picker| matches!(picker.use_, Use::Open { .. })) {
             return;
         }
@@ -104,6 +105,7 @@ impl Viewer {
 
     pub(super) fn close_agent_picker(&mut self, view: View) {
         self.agent_picker = None;
+        self.picker_closed();
         view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
@@ -218,6 +220,7 @@ impl Viewer {
     /// front, as an agent in a new tab is started: the picker goes, and
     /// what the computer refuses is said where the tab was to be.
     fn start_from_picker(&mut self, view: View, start: Start) {
+        if self.start_continuation(view, &start) { return; }
         let Some(bar) = &self.bar else { return };
         let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
         let (_, folder, env) = self.connection.shell(&self.settings);

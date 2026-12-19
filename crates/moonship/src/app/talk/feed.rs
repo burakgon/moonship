@@ -1446,7 +1446,7 @@ pub fn words(row: &Row) -> String {
         Body::Divider { label, .. } => label.clone(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
-        Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
+        Body::Summary { files, add, del } => format!("{} +{add} −{del}", of_files(*files)),
         Body::Foot { .. } => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }

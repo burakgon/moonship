@@ -24,6 +24,7 @@ mod reading;
 mod under;
 mod queue;
 pub(crate) mod slash;
+pub(crate) mod takeback;
 pub(super) mod text;
 mod view;
 mod writing;

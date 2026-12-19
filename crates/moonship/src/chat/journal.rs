@@ -59,6 +59,12 @@ fn sweep_in(folder: &Path, saved: &[u8]) {
         if !crate::sys::try_lock(&file).unwrap_or(false) {
             continue;
         }
+        // Its checkpoints go with it (0.29), from the repository of the
+        // folder its head names.
+        let head = std::io::BufRead::lines(std::io::BufReader::new(std::io::Read::take(&file, 64 << 10))).next().and_then(Result::ok).and_then(|line| J::parse(&line));
+        if let Some(repo) = head.as_ref().and_then(|h| h.str("folder")).and_then(|f| super::checkpoint::Repo::of(Path::new(f))) {
+            let _ = repo.forget(chat);
+        }
         let _ = std::fs::remove_dir_all(folder.join(chat));
         let _ = std::fs::remove_file(entry.path());
     }

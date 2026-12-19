@@ -260,6 +260,7 @@ pub(crate) fn remove(folder: &str, title: &str, lost: &[String], merged: Option<
         let _ = fs::rename(&gone, &waiting.dir);
         return Err(back(PLACE.into()));
     }
+    crate::chat::checkpoint::forget_folder(main, folder);
     Ok(Kept { stash, branch: drop_branch(main, dir, merged) })
 }
 

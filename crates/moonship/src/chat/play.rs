@@ -2,7 +2,8 @@
 //! no agent, so that windows and phones can be built and pictured.
 //!
 //! A script is JSON lines. A first line without `after` may name the
-//! agent: `{"agent":"claude","name":"Claude Code"}`. Every other line plays
+//! agent: `{"agent":"claude","name":"Claude Code"}`, and the session it
+//! seems to have, which forks and side questions need. Every other line plays
 //! `after` milliseconds after the one before it and carries what the
 //! program tells clients (CONTRACT.md, section 3), without `n`:
 //!
@@ -259,6 +260,20 @@ impl Driver for Player {
         if action == "continue-at-reset" {
             self.events.push(Event::State(J::obj().with("limit", J::Null)));
         }
+        Ok(())
+    }
+
+    /// A played conversation goes back as any other, its agent with it.
+    fn can_go_back(&self) -> bool {
+        true
+    }
+
+    fn go_back(&mut self, _message: &J, _before: Option<&str>) -> Result<(), String> {
+        self.skipping = false;
+        Ok(())
+    }
+
+    fn undo_back(&mut self, _was: &J) -> Result<(), String> {
         Ok(())
     }
 

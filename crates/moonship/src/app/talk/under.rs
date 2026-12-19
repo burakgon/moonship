@@ -63,6 +63,7 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     if item.str("text").lines().any(|l| !l.trim().is_empty()) {
         all.push(Action { id: REPLY.into(), icon: Icon::Reply, words: None, tip: "Reply".into() });
     }
+    all.extend(super::takeback::actions(conv, item, under));
     all.retain(|a| !a.id.is_empty());
     all
 }
@@ -79,6 +80,6 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
     match id {
         COPY => talk.copy_item(item),
         REPLY => talk.reply(item),
-        _ => {}
+        _ => super::takeback::press(talk, item, id),
     }
 }

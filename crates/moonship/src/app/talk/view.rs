@@ -250,6 +250,8 @@ pub struct Talk {
     pub panel_pointer: Option<(f64, f64)>,
     /// A picture being marked up in the chat's place (0.29).
     pub marking: Option<Box<super::marking::Marking>>,
+    /// What taking back keeps of this chat (0.29).
+    pub(super) takeback: super::takeback::Kept,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -285,6 +287,8 @@ pub enum Want {
     Pick(u32, Vec<(String, bool, String)>, Rect),
     /// A file of this computer to read, as the system opens one.
     Read(String),
+    /// What taking back asks of the window (0.29).
+    Takeback(super::takeback::Ask),
 }
 
 impl Talk {
@@ -357,6 +361,7 @@ impl Talk {
             look_hover: None,
             look_pressed: None,
             reading: Default::default(),
+            takeback: Default::default(),
             waker: view.waker(),
             files: None,
             files_coming: None,
@@ -484,6 +489,7 @@ impl Talk {
             self.follow = true;
             self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
             self.pictures.renew();
+            super::takeback::opened(self);
         }
         self.follow_ask();
         // An approval past 64 KB came as its beginning: it is fetched whole
@@ -812,6 +818,7 @@ impl Talk {
                     return;
                 }
                 match act {
+                    Act::Changes(turn) if super::takeback::changes(self, turn) => {}
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     Act::Note(id, action) => {

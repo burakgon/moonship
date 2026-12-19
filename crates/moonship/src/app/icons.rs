@@ -90,6 +90,9 @@ pub enum Icon {
     OpenOut,
     /// A message quoted in a reply: an arrow back.
     Reply,
+    /// A conversation that goes on from here in a chat of its own: two
+    /// ways that part (0.29), as a fork of a repository is drawn.
+    Fork,
 }
 
 impl Icon {
@@ -465,6 +468,13 @@ fn shape(icon: Icon) -> Vec<Part> {
             tail.push((13.2, 12.6));
             vec![line([(6.4, 4.4), (2.8, 8.0), (6.4, 11.6)]), stroke(tail)]
         }
+        Icon::Fork => vec![
+            ring((4.2, 3.8), 1.6),
+            ring((11.8, 3.8), 1.6),
+            ring((8.0, 12.2), 1.6),
+            round([(4.2, 5.4), (4.2, 7.9), (11.8, 7.9), (11.8, 5.4)], 1.6),
+            line([(8.0, 7.9), (8.0, 10.6)]),
+        ],
     }
 }
 
@@ -472,7 +482,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 58] = [
+    const ALL: [Icon; 59] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -531,6 +541,7 @@ mod tests {
         Icon::Bug,
         Icon::OpenOut,
         Icon::Reply,
+        Icon::Fork,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

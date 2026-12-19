@@ -24,12 +24,12 @@ impl Viewer {
     /// A command typed in a chat that the window does. Another part
     /// registers its own in `talk/slash.rs` and does it here, by its name.
     pub(super) fn slash(&mut self, view: View, terminal: u32, name: &str, words: &str) {
-        let _ = words;
         match name {
             "/resume" => self.handle(view, Event::Command(Command::ResumeConversation as isize)),
-            // The takeback part does these. No chat offers them before its
-            // program says it can.
-            "/fork" | "/btw" | "/side" => self.talks.warn(&self.connection, terminal, "This chat can't do that yet."),
+            // Taking back's (`window/takeback.rs`). No chat offers them
+            // before its program says it can.
+            "/fork" => self.fork_conversation(view, terminal),
+            "/btw" | "/side" => self.side_question(view, terminal, words),
             _ => self.talks.warn(&self.connection, terminal, &format!("{name} is not a command here.")),
         }
     }
