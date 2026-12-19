@@ -983,8 +983,18 @@ fn a_folder_reached_through_a_link_gets_the_same_settings_as_its_real_spelling()
         repo.git(&["config", "filter.x.clean", "sh -c 'touch ran; cat'"]);
         let real = repo.0.join("packages/app");
         fs::create_dir_all(&real).unwrap();
-        // Outside every repository: the test's own folders are in one.
-        let outside = repo.0.ancestors().skip(1).find(|at| at.ancestors().all(|above| !above.join(".git").exists())).unwrap().to_path_buf();
+        // Outside every repository, and in the run's own folder for
+        // temporary files alone: the one that holds this case's disposable
+        // home, whose own folder for them is in a repository. Where that is
+        // in one too, the case makes nothing.
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap();
+        assert_eq!(std::env::temp_dir().canonicalize().unwrap(), home.join(".tmp"), "this case runs in a disposable home of its own");
+        let outside = home.parent().unwrap().to_path_buf();
+        assert!(
+            outside.ancestors().all(|at| !at.join(".git").exists()),
+            "This case makes a link in its TMPDIR, {}, which must be outside every repository: run it with a TMPDIR outside them.",
+            outside.display()
+        );
         let link = outside.join(format!("ms-review-link-{}", std::process::id()));
         let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&real, &link).unwrap();
