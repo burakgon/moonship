@@ -25,8 +25,24 @@ pub fn token() -> Option<String> {
 /// in `cwd` if it says where, told at `time` and signed with its
 /// Terminal's secret.
 pub fn signed(pid: i32, time: u64, argv: &[&str], cwd: Option<&str>, token: &str) -> Vec<u8> {
+    sign(format!("pid={pid}:time={time}"), argv, cwd, token)
+}
+
+/// As `signed`, with a mark of the program's own (`mark=N`, not 0): once a
+/// Core of 0.29 heard it, it heard all that came before it in the
+/// Terminal (parity). A Core of before leaves the key unread.
+pub fn marked(pid: i32, time: u64, mark: u64, argv: &[&str], cwd: Option<&str>, token: &str) -> Vec<u8> {
+    sign(format!("pid={pid}:time={time}:mark={mark}"), argv, cwd, token)
+}
+
+/// The mark of a report heard good already, if it has one.
+pub fn mark_of(body: &[u8]) -> Option<u64> {
+    body.split(|&b| b == b':').find_map(|pair| pair.strip_prefix(b"mark=")).and_then(number)
+}
+
+fn sign(head: String, argv: &[&str], cwd: Option<&str>, token: &str) -> Vec<u8> {
     let argv: Vec<String> = argv.iter().map(|word| encoded(word.as_bytes())).collect();
-    let mut body = format!("pid={pid}:time={time}:argv={}", argv.join(","));
+    let mut body = format!("{head}:argv={}", argv.join(","));
     if let Some(cwd) = cwd {
         body = format!("{body}:cwd={}", encoded(cwd.as_bytes()));
     }

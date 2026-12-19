@@ -941,9 +941,28 @@ impl Driver for Pi {
             .args(["--session-id", &self.session])
             .current_dir(&self.folder)
             .env("PWD", &self.folder)
-            .env(super::process::MARK, format!("{}/terminal", self.chat))
-            .env_remove("OSC7577_TOKEN");
+            .env(super::process::MARK, format!("{}/terminal", self.chat));
+        // It tells which conversation it holds (OSC 7577): the Core keeps
+        // that for the chat alone (parity).
         Ok(command)
+    }
+
+    fn tells(&self) -> Option<&'static str> {
+        Some("pi")
+    }
+
+    /// The conversation its own program in the Terminal holds since the
+    /// person began it there (parity): read from its start, and the next
+    /// message goes on in it.
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        if self.turn || self.working || self.process.is_some() {
+            return Err("Pi is working: stop it first.".into());
+        }
+        self.session = if crate::resume::uuid(session) { session.to_owned() } else { super::claude::uuid_of(&crate::chat::journal_id()) };
+        self.file = None;
+        self.handed = Some((None, 0));
+        self.events.push(Event::Session(self.session.clone()));
+        Ok(())
     }
 
     fn reader(&mut self, _after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {

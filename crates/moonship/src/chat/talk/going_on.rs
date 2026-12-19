@@ -319,6 +319,20 @@ impl Talk {
         self.arm(None);
     }
 
+    /// parity (0.29): which conversation its Terminal form held cannot be
+    /// told: the one its plan stopped is not known to be this chat's, so it
+    /// does not go on, and says so where it was to.
+    pub fn going_untold(&mut self) {
+        let Some(mut stopped) = self.going.stopped.clone() else { return };
+        if self.going.armed.is_some() && stopped.missed.is_none() {
+            stopped.missed = Some("conversation".into());
+        }
+        stopped.session.clear();
+        stopped.offered = true;
+        self.keep_stopped(Some(stopped));
+        self.arm(None);
+    }
+
     /// `{"do":"go-on","at":"reset"}` arms it for the reset its agent told;
     /// `"off"` takes that off.
     pub(super) fn go_on(&mut self, request: &J) -> Result<J, String> {

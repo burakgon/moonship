@@ -54,6 +54,19 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
   something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
+- A chat's agent in its terminal form tells how its conversation is resumed as any agent in a Terminal does (OSC 7577,
+  Claude Code through Moonship's hook) since 0.29. The Core keeps what each program other than the chat's own told in
+  a chat's Terminal aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in
+  what is saved for a restore or passed on at a handoff; it goes with the Terminal. Once the program is gone the chat
+  tells its own report again with a pair `mark=N` (a Core of before leaves the key unread) and asks
+  `Held { id, pid, mark }`, tag 66, answered `Text`: "waiting" until the Core heard that mark, and so all the program
+  wrote before it; then when it told it, in seconds since 1970 by its own clock, and its command, a line each; "clear"
+  where it took that back, which says nothing of which
+  conversation (Codex takes it back for one not written down yet, a sub-agent's or under Full Access) but where Pi
+  took it back before the chat ended it: a new one without a file; nothing where it told nothing.
+  Only the chat program of Terminal `id` is told: any other caller hears nothing, and asking changes nothing. A Core
+  of before answers `Failed`, and would take such a report for the Terminal's own agent: the chat asks `Held` with
+  pid 0 and mark 0 as it starts, and its agent's program is given `OSC7577_TOKEN` only once a Core answered it.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, those installed
 there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23; from 0.29 `pi`, `opencode` and each agent of
@@ -454,7 +467,21 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has
                                                                      "terminal"; a compact may carry "words" (0.29):
-                                                                     what Claude Code is to keep
+                                                                     what Claude Code is to keep. Back in the chat
+                                                                     (0.29) it holds the conversation its Terminal
+                                                                     held: where one was begun or taken up there, a
+                                                                     note `note-…` "A new conversation began in the
+                                                                     Terminal.", its items from the start and its
+                                                                     `session`; the one before stays to resume.
+                                                                     Claude Code's own record of that very process,
+                                                                     read as the chat tells it to go, counts as its
+                                                                     report does: where they differ, the later by its
+                                                                     own time. Where
+                                                                     nothing tells, a note `untold-…` says so for that
+                                                                     return and the chat goes on at no reset; an
+                                                                     answer within a minute still takes the other up.
+                                                                     Against a Core of before, the note
+                                                                     `untold-earlier` says so once
     {"key","do":"rewind","id":MESSAGE,"files"?:true}                 (0.29, where `can` has "rewind") back to before a
                                                                      message that began a turn: it and all after it go
                                                                      (`gone`), the agent goes back too (Claude Code from

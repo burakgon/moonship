@@ -1375,6 +1375,35 @@ impl Driver for Joined {
         self.own_ref().is_some()
     }
 
+    fn tells(&self) -> Option<&'static str> {
+        self.own_ref().map(|_| "codex")
+    }
+
+    /// The conversation its own program in the Terminal holds since the
+    /// person began it there (parity): joined anew and read from its start,
+    /// or, where nothing was said in it yet, begun with the next message.
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        if self.own_ref().is_none() {
+            return Err("It goes on in the Terminal already.".into());
+        }
+        self.there = None;
+        self.session = session.to_owned();
+        self.context = None;
+        self.usage = None;
+        self.events.push(Event::Session(session.to_owned()));
+        if !session.is_empty() {
+            self.lost(Instant::now());
+        }
+        // Nothing of the conversation before goes on in this one.
+        (self.turn, self.here) = (None, None);
+        self.over_turns.clear();
+        self.opened.clear();
+        self.open.clear();
+        self.planned = false;
+        self.tell_state();
+        Ok(())
+    }
+
     fn busy(&self) -> bool {
         self.active
     }
