@@ -149,6 +149,9 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
         ["when", line @ ..] => {
             let line = line.join(" ");
             let when = When::parse(&Local, &line, now)?;
+            if let Some(why) = when.too_often() {
+                return Err(why.into());
+            }
             let after = if let When::Every { from, .. } = when { from.min(now) } else { now };
             let next: Vec<J> = schedule::next_words(&when, &Local, after, now, 3).into_iter().map(J::from).collect();
             Ok(J::obj().with("version", 1u64).with("words", when.words(&Local, now)).with("line", when.line()).with("next", J::Arr(next)).text())
@@ -307,6 +310,9 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
             "--when" => {
                 let line = value()?;
                 task.when = When::parse(&Local, line, now)?;
+                if let Some(why) = task.when.too_often() {
+                    return Err(why.into());
+                }
             }
             "--project" => project = Some(value()?.trim_end_matches('/').to_owned()),
             "--branch" => branch = Some(value()?.trim().to_owned()),

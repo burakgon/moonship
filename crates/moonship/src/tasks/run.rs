@@ -15,8 +15,9 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// How long a check may take.
+/// How long a check may take, and how much it may write.
 const CHECK_LIMIT: Duration = Duration::from_secs(60);
+const CHECK_SAID: u64 = 1 << 20;
 /// How long an agent may take to start, and a stop to end its turn.
 const START_LIMIT: Duration = Duration::from_secs(120);
 const STOP_LIMIT: Duration = Duration::from_secs(30);
@@ -197,7 +198,7 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     };
     if run.how != "now"
         && !task.check.trim().is_empty()
-        && let Err(why) = check(&task.check, &folder)
+        && let Err(why) = check(&task.id, &task.check, &folder)
     {
         return Ok((End::Skipped, why));
     }
@@ -246,36 +247,48 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
 }
 
 /// Runs the check in the folder: none but exit 0 lets the run go.
-fn check(line: &str, folder: &str) -> Result<(), String> {
+fn check(task: &str, line: &str, folder: &str) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::os::unix::fs::OpenOptionsExt;
     use std::process::{Command, Stdio};
     let dir = if Path::new(folder).is_dir() { folder } else { "/" };
-    let out = std::env::temp_dir().join(format!("moonship-check-{}", std::process::id()));
-    let file = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+    // In the task's own folder, made anew: never a name another could
+    // have put there first.
+    crate::projects::valid_id(task).then_some(()).ok_or("This task has no place to run from.")?;
+    let out = store::folder().ok_or("This task has no place to run from.")?.join(task).join("check.out");
+    let _ = std::fs::remove_file(&out);
+    let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&out).map_err(|e| e.to_string())?;
     let mut command = Command::new("/bin/sh");
-    command.args(["-c", line]).current_dir(dir).stdin(Stdio::null()).stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file);
+    command.args(["-c", line]).current_dir(dir).stdin(Stdio::null()).stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file.try_clone().map_err(|e| e.to_string())?);
     let mut child = crate::sys::detached(&mut command).map_err(|e| format!("The check did not start: {e}"))?;
     let until = Instant::now() + CHECK_LIMIT;
+    let written = || file.metadata().map_or(0, |m| m.len());
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => break Ok(status),
+            _ if written() > CHECK_SAID => break Err("Its check wrote more than a megabyte, so it was stopped"),
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
-            _ => break None,
+            _ => break Err("Its check took longer than a minute"),
         }
     };
-    let said = std::fs::read(&out).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+    // Only its end is read: its last line says why.
+    let mut end = Vec::new();
+    let mut reader = &file;
+    let _ = reader.seek(SeekFrom::Start(written().saturating_sub(4096))).and_then(|_| reader.take(4096).read_to_end(&mut end));
     let _ = std::fs::remove_file(&out);
+    let said = String::from_utf8_lossy(&end);
     let last = said.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().chars().take(200).collect::<String>();
     let tail = if last.is_empty() { String::new() } else { format!(": {last}") };
     match status {
-        Some(status) if status.success() => Ok(()),
-        Some(status) => Err(match status.code() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(match status.code() {
             Some(code) => format!("Its check ended with {code}{tail}"),
             None => format!("Its check was ended by a signal{tail}"),
         }),
-        None => {
+        Err(why) => {
             let _ = crate::sys::signal_group(child.id() as crate::sys::Pid, crate::sys::SIGKILL);
             let _ = child.wait();
-            Err(format!("Its check took longer than a minute{tail}"))
+            Err(format!("{why}{tail}"))
         }
     }
 }

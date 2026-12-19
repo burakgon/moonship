@@ -19,8 +19,11 @@ const DAY: i64 = 24 * HOUR;
 /// A cron line may name a day that comes once in eight years (29 February
 /// across a century): it is looked for that far and no further.
 const CRON_DAYS: i64 = 9 * 366;
-/// Every so many minutes: from one to four weeks.
+/// Every so many minutes: from five to four weeks.
 pub const EVERY_MOST: u32 = 28 * 24 * 60;
+/// The shortest time between two runs of a task, in minutes: an agent left
+/// to itself is not started more often, whatever the schedule.
+pub const SHORTEST: u32 = 5;
 
 /// Sunday first, as cron counts them.
 pub const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -173,13 +176,24 @@ pub fn instant(zone: &dyn Zone, days: i64, clock: Clock) -> i64 {
 }
 
 impl When {
+    /// Why a schedule made now comes too often for a task, if it does: a
+    /// run at most every five minutes. One kept from before is read as
+    /// ever, and its runs are spaced so.
+    pub fn too_often(&self) -> Option<&'static str> {
+        match self {
+            When::Every { minutes, .. } if *minutes < SHORTEST => Some("A task runs at most every five minutes: every 5m is the shortest."),
+            When::Cron(cron) if cron.shortest() < SHORTEST => Some("A task runs at most every five minutes, and this cron line comes more often."),
+            _ => None,
+        }
+    }
+
     /// The first time it runs after `after`, if it runs again.
     pub fn next(&self, zone: &dyn Zone, after: i64) -> Option<i64> {
         match self {
             When::Once { at } => (*at > after).then_some(*at),
             When::Every { minutes, from } => {
                 // One interval after it is counted from, then on that cadence.
-                let step = i64::from((*minutes).clamp(1, EVERY_MOST)) * MINUTE;
+                let step = i64::from((*minutes).clamp(SHORTEST, EVERY_MOST)) * MINUTE;
                 let passed = if after < *from { 1 } else { (after - from) / step + 1 };
                 from.checked_add(passed.checked_mul(step)?)
             }
@@ -224,7 +238,7 @@ impl When {
         if let When::Every { minutes, from } = self {
             // Counted, not walked: a week asleep is ten thousand minutes.
             let Some(first) = self.next(zone, after).filter(|first| *first <= now) else { return missed };
-            let step = i64::from((*minutes).clamp(1, EVERY_MOST)) * MINUTE;
+            let step = i64::from((*minutes).clamp(SHORTEST, EVERY_MOST)) * MINUTE;
             let count = ((now - first) / step + 1) as usize;
             missed.count = count.min(most);
             missed.more = count > most;
@@ -315,7 +329,7 @@ impl When {
                     _ => return Err("Write every as: every 30m or every 2h.".into()),
                 };
                 if !(1..=EVERY_MOST).contains(&minutes) {
-                    return Err("Every is from one minute to four weeks.".into());
+                    return Err("Every is from five minutes to four weeks.".into());
                 }
                 Ok(When::Every { minutes, from: instant.unwrap_or(now) })
             }
@@ -526,6 +540,15 @@ impl Cron {
             return Err("That cron line names a day that never comes.".into());
         }
         Ok(cron)
+    }
+
+    /// The fewest minutes between two of its times, a day's last and the
+    /// next day's first counted too.
+    fn shortest(&self) -> u32 {
+        let times: Vec<u32> = (0..24u32).filter(|h| self.hours & (1 << h) != 0).flat_map(|h| (0..60u32).filter(|m| self.minutes & (1 << m) != 0).map(move |m| h * 60 + m)).collect();
+        let (Some(first), Some(last)) = (times.first(), times.last()) else { return u32::MAX };
+        let wrap = if times.len() > 1 { first + 24 * 60 - last } else { u32::MAX };
+        times.windows(2).filter_map(|pair| Some(pair.get(1)? - pair.first()?)).fold(wrap, u32::min)
     }
 
     fn date_matches(&self, date: Date, weekday: usize) -> bool {

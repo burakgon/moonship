@@ -332,13 +332,21 @@ pub struct Book {
     pub tasks: Vec<Task>,
     /// Tasks this version cannot read, as they were.
     kept: Vec<J>,
+    /// The file is there and could not be read at all: it is never written
+    /// over.
+    unreadable: bool,
 }
 
 impl Book {
     fn parse(text: &str) -> Book {
-        let Some(root) = J::parse(text) else { return Book::default() };
+        let Some(root) = J::parse(text) else { return Book { unreadable: true, ..Book::default() } };
         let mut book = Book::default();
-        for item in root.arr("tasks").iter().take(MOST * 2) {
+        for (at, item) in root.arr("tasks").iter().enumerate() {
+            // Past what this version reads, kept as they are, unread.
+            if at >= MOST * 2 {
+                book.kept.push(item.clone());
+                continue;
+            }
             match Task::read(item) {
                 Some(task) if !book.tasks.iter().any(|t| t.id == task.id) => book.tasks.push(task),
                 Some(_) => {}
@@ -395,7 +403,11 @@ pub fn lock() -> Result<Locked, String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    let book = fs::read_to_string(folder.join("tasks.json")).map(|text| Book::parse(&text)).unwrap_or_default();
+    let book = match fs::read_to_string(folder.join("tasks.json")) {
+        Ok(text) => Book::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Book::default(),
+        Err(_) => Book { unreadable: true, ..Book::default() },
+    };
     Ok(Locked { _lock: file, book })
 }
 
@@ -403,6 +415,9 @@ impl Locked {
     /// Writes the book in the file's place: whole or not at all.
     pub fn save(&self) -> Result<(), String> {
         let folder = folder().ok_or("Neither HOME nor MOONSHIP_RESTORE is set.")?;
+        if self.book.unreadable {
+            return Err(format!("The tasks file of this computer could not be read, so it is kept as it is: {}. Move it away to make tasks here again.", folder.join("tasks.json").display()));
+        }
         let part = folder.join("tasks.json.part");
         let mut file = fs::OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&part).map_err(|e| e.to_string())?;
         file.write_all(self.book.text().as_bytes()).and_then(|()| file.sync_all()).map_err(|e| format!("Could not save the tasks: {e}"))?;
@@ -649,6 +664,17 @@ mod tests {
         assert!(book.text().contains(r#""later":{"x":1}"#));
         assert!(book.text().contains("fortnightly"));
         assert_eq!(again.tasks, book.tasks);
+    }
+
+    #[test]
+    fn tasks_past_what_this_version_reads_are_written_back_and_an_unread_file_is_never_written_over() {
+        let one = |n: usize| format!(r#"{{"id":"{n:032x}","name":"T{n}","words":"x","place":{{"kind":"new","folder":"/w"}},"when":"daily 09:00"}}"#);
+        let text = format!(r#"{{"version":1,"tasks":[{}]}}"#, (1..=MOST * 2 + 50).map(one).collect::<Vec<_>>().join(","));
+        let book = Book::parse(&text);
+        assert_eq!(book.tasks.len(), MOST * 2);
+        let again = book.text();
+        assert!(again.contains(&format!("{:032x}", MOST * 2 + 50)) && again.matches(r#""id":"#).count() == MOST * 2 + 50);
+        assert!(Book::parse("{\"version\":1,\"tasks\":[").unreadable);
     }
 
     #[test]

@@ -23,6 +23,11 @@ pub const GRACE: i64 = 10 * 60;
 const SETTLE: Duration = Duration::from_secs(30);
 /// How often it looks at every task, the file changed or not.
 const LOOK: Duration = Duration::from_secs(10);
+/// The most runs one look starts.
+const STARTS: usize = 4;
+/// How far ahead a time claimed may lie before it is taken for one claimed
+/// while the clock was wrong.
+const AHEAD: i64 = 86_400;
 /// How long a token waits for its run before it counts as missed.
 const UNTAKEN: Duration = Duration::from_secs(120);
 /// The most missed times counted one by one.
@@ -135,20 +140,28 @@ impl Clock {
         }
         let wanted = book.tasks.iter().any(|t| {
             let mut copy = t.clone();
-            !due(&mut copy, &Local, now, running.contains(&t.id)).is_empty()
+            set_right(&mut copy, now) || !due(&mut copy, &Local, now, running.contains(&t.id)).is_empty()
         });
         if !wanted {
             return;
         }
         let Ok(mut locked) = store::lock() else { return };
         let mut acts = Vec::new();
+        let mut righted = false;
+        let mut starts = 0;
         for task in &mut locked.book.tasks {
+            righted |= set_right(task, now);
+            // A few runs start at a time; the rest wait for the next looks.
+            if starts >= STARTS {
+                continue;
+            }
             let before = task.clone();
             for act in due(task, &Local, now, running.contains(&task.id)) {
+                starts += usize::from(matches!(act, Act::Start { .. }));
                 acts.push((before.clone(), act));
             }
         }
-        if acts.is_empty() || locked.save().is_err() {
+        if (acts.is_empty() && !righted) || locked.save().is_err() {
             return;
         }
         // Each run claimed gets its token while the lock is held.
@@ -174,6 +187,20 @@ impl Clock {
             }
         }
     }
+}
+
+/// Sets right a task's times that lie further ahead than any clock set
+/// back explains, claimed or changed while this computer's clock was wrong:
+/// it would wait for them. Whether it did.
+fn set_right(task: &mut Task, now: i64) -> bool {
+    let mut righted = false;
+    for at in [&mut task.claimed, &mut task.changed] {
+        if *at > now + AHEAD {
+            *at = now;
+            righted = true;
+        }
+    }
+    righted
 }
 
 /// Writes a run that did not go, folded into the last line where that one
@@ -373,6 +400,22 @@ mod tests {
         let mut stop = daily(Overlap::Stop, false);
         assert_eq!(due(&mut stop, &Utc, nine, true), [Act::Stop("A newer run took its place.".into())]);
         assert_eq!(starts(&due(&mut stop, &Utc, nine + 30, false)), [(nine, "queued")]);
+    }
+
+    #[test]
+    fn a_time_claimed_while_the_clock_was_a_year_ahead_is_set_right() {
+        let nine = MIDNIGHT + 9 * 3600;
+        let mut task = daily(Overlap::Skip, false);
+        task.claimed = nine + 365 * DAY;
+        assert!(set_right(&mut task, nine - 3600));
+        assert_eq!(task.claimed, nine - 3600);
+        assert_eq!(starts(&due(&mut task, &Utc, nine + 5, false)), [(nine, "clock")]);
+        // An hour back is not wrong enough: that time stays claimed.
+        task.claimed = nine + 3600;
+        assert!(!set_right(&mut task, nine));
+        let every = When::parse(&Utc, "every 1m", MIDNIGHT).unwrap();
+        assert!(every.too_often().is_some() && When::parse(&Utc, "cron */2 * * * *", MIDNIGHT).unwrap().too_often().is_some());
+        assert!(When::parse(&Utc, "cron 58 23 * * *", MIDNIGHT).unwrap().too_often().is_none() && When::parse(&Utc, "every 5m", MIDNIGHT).unwrap().too_often().is_none());
     }
 
     #[test]
