@@ -490,6 +490,9 @@ fn words_given_for_claude_code_while_it_asks_wait_in_its_conversation_with_nothi
     boxed(&ms, &id);
     say(&ms, &id, "status blocked kind=permission", "told", 1);
     let pastes = log(&ms).matches("pasted").count();
+    // A program in a Terminal does not choose whose its words are.
+    let inside = ms.command(&["chat", "give", &id, "--by", "Pull requests", "as someone else"]).env("MOONSHIP_TERMINAL", &id).output().unwrap();
+    assert!(!inside.status.success() && String::from_utf8_lossy(&inside.stderr).contains("--by is not its to choose"), "{inside:?}");
     let given = ms.ok(&["chat", "give", &id, "--by", "Pull requests", "after your question"]);
     let given = given.trim();
     let item = given.strip_prefix("waiting ").and_then(|rest| rest.split(' ').next()).unwrap_or_else(|| panic!("{given}"));
@@ -498,7 +501,7 @@ fn words_given_for_claude_code_while_it_asks_wait_in_its_conversation_with_nothi
     assert_eq!(log(&ms).matches("pasted").count(), pastes);
     let read = ms.ok(&["chat", "read", &id, "--json"]);
     let line = read.lines().find(|l| l.contains(&format!(r#""id":"{item}""#))).unwrap_or_else(|| panic!("{read}"));
-    assert!(line.contains(r#""state":"sending""#) && line.contains(r#""by":"Pull requests""#), "{line}");
+    assert!(line.contains(r#""state":"sending""#) && line.contains(r#""by":"Pull requests""#) && !read.contains("as someone else"), "{line}");
     say(&ms, &id, "status idle", "told", 2);
     let end = Instant::now() + Duration::from_secs(10);
     while log(&ms).matches("pasted").count() == pastes {
