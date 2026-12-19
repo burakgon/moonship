@@ -123,6 +123,11 @@ pub struct Talk {
     /// nowhere its epoch, too. The next one to follow it counts anew, and
     /// what a client keeps by an id, such as a picture, is not that one's.
     own: String,
+    /// What a chat of before could not type, taken in here: kept again, as
+    /// what is its own, while it is still not sent.
+    taken: Vec<String>,
+    /// The files it took them from, removed once it has them kept.
+    claims: Vec<std::path::PathBuf>,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -268,6 +273,8 @@ impl Talk {
             gone: Vec::new(),
             next_id: 1,
             own: "i".into(),
+            taken: Vec::new(),
+            claims: Vec::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -1584,14 +1591,15 @@ impl Talk {
     /// What a chat that followed a Terminal ends with of the person's that
     /// did not reach the agent, kept by `session` for the next chat of that
     /// conversation on this computer: each message it took that failed, or
-    /// still waited, as not sent with its words. One on its way (`sending`)
+    /// still waited, as not sent with its words, and what it took in of a
+    /// chat before that is still not sent. One on its way (`sending`)
     /// the driver ends first; one that may have gone (`unsure`) is in the
     /// agent's own record if it did.
     pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
         let items: Vec<J> = self
             .entries
             .iter()
-            .filter(|e| e.kind == "user" && e.id.starts_with(&self.own))
+            .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || self.taken.contains(&e.id)))
             .filter_map(|e| self.item(&e.id))
             .filter_map(|item| {
                 let mut item = match item.str("state") {
@@ -1612,11 +1620,21 @@ impl Talk {
     /// sent, with its words, and kept here from now on.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
-        for item in super::unsent::take(&agent, &session) {
-            if item.str("id").is_some_and(|id| !self.ids.contains_key(id)) {
+        let (items, claims) = super::unsent::take(&agent, &session);
+        for item in items {
+            if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
+                self.taken.push(id);
             }
         }
+        self.claims.extend(claims);
+    }
+
+    /// What it took in is kept: in its journal, or anew for the next chat
+    /// as a follower ends. Till then its file waits, for the next chat if
+    /// this one ends before.
+    pub fn let_go_unsent(&mut self) {
+        super::unsent::let_go(std::mem::take(&mut self.claims));
     }
 
     /// The program ends: files uploaded for a message that never went are
