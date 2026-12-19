@@ -1299,7 +1299,7 @@ fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
     let first = first.trim();
     let mut remote = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     until(|| remote.scene().contains(&format!("\npane {first} ")));
-    remote.click("button split");
+    remote.ask("new-pane-right");
     until(|| remote.scene().lines().filter(|s| s.starts_with("pane ")).count() == 2);
     let scene = remote.scene();
     let second = scene.lines().filter_map(|s| s.strip_prefix("pane ")?.split_whitespace().next()).find(|&s| s != first).unwrap();
@@ -1379,7 +1379,7 @@ fn a_late_layout_on_an_idle_computer_does_not_take_a_new_split() {
             .unwrap()
             .success()
     );
-    host.click("button split");
+    host.ask("new-pane-right");
     let panes = |scene: &str| scene.lines().filter(|s| s.starts_with("pane ")).count();
     until(|| panes(&host.scene()) == 2);
     let scene = host.scene();
@@ -1860,6 +1860,22 @@ impl App {
     }
     fn choose(&mut self, item: &str) {
         self.ask(&format!("context-choose {item}"));
+    }
+    /// The file in front beside the Terminal, or back among the tabs, from
+    /// its tab's menu (0.31: the strip's split button is gone).
+    #[track_caller]
+    fn dock_file(&mut self, beside: bool) {
+        let scene = self.scene();
+        let tab = scene.lines().find_map(|line| {
+            let rest = line.strip_prefix("file-tab ")?;
+            let words: Vec<&str> = rest.split(' ').collect();
+            (words.get(5) == Some(&"true")).then(|| format!("file-tab {}", words[0]))
+        });
+        let tab = tab.unwrap_or_else(|| panic!("no file in front: {scene}"));
+        let menu = self.menu_of(&tab);
+        let item = if beside { "Move to Right Split" } else { "Move Back to Tabs" };
+        assert!(menu.iter().any(|it| it == item), "{menu:?}");
+        self.choose(item);
     }
     /// Opens a tab with what the "+" of the strip offers: a row of the
     /// agent picker it opens.

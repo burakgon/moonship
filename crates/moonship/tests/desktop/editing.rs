@@ -369,7 +369,7 @@ fn a_terminal_keeps_its_keys_beside_a_file() {
     app.ask("resize 1460 840");
     app.ask("select-all");
     app.ask("commit Kept");
-    app.click("file-split right");
+    app.dock_file(true);
     app.click("pane 1");
     // The Terminal's driver writes a control character as ^ and its letter.
     for (code, letter) in [(0x00, "a"), (0x2d, "n"), (0x0e, "e")] {

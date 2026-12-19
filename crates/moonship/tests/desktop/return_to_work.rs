@@ -488,7 +488,7 @@ fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() 
     let host = Client::new();
     let mut app = start(&host);
     app.ask("resize 1460 840");
-    app.click("file-split right");
+    app.dock_file(true);
     until(|| app.scene().contains("file-divider right "));
     let beside = rect_of(&app.scene(), "pane 1 ");
     // Each size a Terminal is given makes its agent draw itself again.

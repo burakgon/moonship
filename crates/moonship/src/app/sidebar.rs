@@ -10,6 +10,8 @@ pub mod foot_row;
 pub mod named;
 pub mod task_lines;
 mod tabs;
+mod moves;
+pub use moves::{THERE, To};
 mod actions;
 mod page_marks;
 mod frame;
@@ -75,8 +77,6 @@ pub enum Button {
     Add,
     /// The tabs there is no room for.
     More,
-    /// A Pane beside the one in front.
-    Split,
     Panel,
     Section(Panel),
     /// Closes a tab, or a Pane of a Split, as ⌘W does: asking first if that
@@ -116,7 +116,6 @@ impl Button {
             // "…" of a page beside them.
             Button::More => Icon::Down,
             Button::PageMenu(_) => Icon::More,
-            Button::Split => Icon::PaneRight,
             Button::Form(true) => Icon::Chat,
             Button::Form(false) => Icon::Prompt,
             Button::Panel | Button::Section(_) => Icon::Panel,
@@ -141,7 +140,6 @@ impl Button {
             Button::Sidebar => "sidebar".into(),
             Button::Add => "new-tab".into(),
             Button::More => "more-tabs".into(),
-            Button::Split => "split".into(),
             Button::Panel => "panel".into(),
             Button::Section(panel) => panel.name().into(),
             Button::Close(id) => format!("{id}.close"),
@@ -174,7 +172,6 @@ impl Button {
                 return format!("New tab: {terminal}, an agent or a browser").into();
             }
             Button::More => "Show the other tabs",
-            Button::Split => return format!("{} · Right-click to split down", hint("Split to the right", Command::NewPaneRight)).into(),
             Button::Panel => "Show or hide changes and files",
             Button::Section(panel) => return panel.tip(),
             Button::Close(_) => return hint("Close", Command::CloseTerminal).into(),

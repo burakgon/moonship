@@ -106,7 +106,7 @@ fn the_plus_opens_a_terminal_in_the_workspaces_own_folder_even_after_cd() {
     // The folder the first one went to is no project of its own.
     assert_eq!(app.scene().matches("\nworkspace ").count(), 1, "{}", app.scene());
     // Beside it, a Split opens there too.
-    app.click("button split");
+    app.ask("new-pane-right");
     until(|| panes(&mut app) == ["2", "3"]);
     assert_terminal_folder(&host, "3", "Orbit");
     // It is one tab, and long titles may leave room for no other.

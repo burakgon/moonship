@@ -456,10 +456,19 @@ impl Viewer {
 
     /// The strip's split button puts the file in front beside the Terminal,
     /// or back. Whether there is one to.
-    pub(super) fn split_document(&mut self, view: View, (x, y): (f64, f64)) -> bool {
-        let Some(action @ Action::Split(_)) = self.bar.as_ref().and_then(|bar| bar.document_at(x, y)) else { return false };
-        self.document_action(view, action);
-        true
+    /// A file's or a pull request's tab beside the Terminal, or back among
+    /// the tabs, from its menu (0.31): it comes in front, and the strip's
+    /// split of before puts it there.
+    pub(super) fn move_document(&mut self, view: View, key: u64, beside: bool) {
+        self.show_document(view, key);
+        let docked = if self.is_pull_tab(key) {
+            self.pull_tabs.iter().any(|tab| tab.tab == key && tab.split.is_some())
+        } else {
+            self.files.as_ref().is_some_and(|file| file.tab == key && file.split.is_some())
+        };
+        if docked != beside {
+            self.document_action(view, Action::Split(key));
+        }
     }
 
     /// Closes a document in the back. One with changes that are not saved
@@ -489,11 +498,7 @@ impl Viewer {
                 if let Some(f) = &mut self.files
                     && f.tab == key
                 {
-                    f.split = if self.bar.as_ref().and_then(Bar::file_dock).is_some() {
-                        None
-                    } else {
-                        Some(5000)
-                    };
+                    f.split = if f.split.is_some() { None } else { Some(5000) };
                     f.terminal_focus = false;
                 }
             }

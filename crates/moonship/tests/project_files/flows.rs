@@ -596,8 +596,7 @@ fn a_file_can_stay_beside_the_terminal_and_switching_keyboard_focus_keeps_the_dr
     let whole = rect_of(&app.scene(), &format!("{pane} "))[2];
     app.click("explorer-file README.md");
     ready(&mut app, "file-tab README.md ");
-    assert!(app.scene().contains("file-split right "), "{}", app.scene());
-    app.click("file-split right");
+    app.dock_file(true);
     let scene = app.scene();
     let [x, _, width, _] = rect_of(&scene, &format!("{pane} "));
     let [left, _, right_width, _] = rect_of(&scene, &format!("files {id} "));
@@ -627,7 +626,7 @@ fn a_file_can_stay_beside_the_terminal_and_switching_keyboard_focus_keeps_the_dr
     );
     app.ask("resize 1460 840");
     assert_eq!(rect_of(&app.scene(), &format!("{pane} "))[2], moved);
-    app.click("file-split merge");
+    app.dock_file(false);
     assert_eq!(rect_of(&app.scene(), &format!("{pane} "))[2], whole);
     app.ask("select-all");
     assert!(app.ask("copy").contains("Unsaved"));
@@ -733,7 +732,7 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     more(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     app.ask("commit hidden edit");
-    app.click("file-split right");
+    app.dock_file(true);
     ready(&mut app, "file-divider right ");
     maybe_save_frame(&mut app, &host.0, "markdown-side");
     app.click(&format!("pane {id}"));
@@ -751,7 +750,7 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     );
     key(&mut app, 0x06, b'z');
     ready(&mut app, "files-lines 1 1 16 false");
-    app.click("file-split merge");
+    app.dock_file(false);
     more(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     maybe_save_frame(&mut app, &host.0, "markdown-full");

@@ -783,7 +783,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         # The page's tab menu closes it.
         x, y = center(rect("header", first_key))
         ask(f"click {x} {y} 1")
-        assert "Move to Its Own Tab" in scene()
+        assert "Move Back to Tabs" in scene()
         ask("context-choose Close")
         retry(lambda: not state()["pages"])
         assert "page " not in scene() and url in ms("read", tid)

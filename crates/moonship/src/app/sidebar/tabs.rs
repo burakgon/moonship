@@ -208,11 +208,6 @@ impl Bar {
         }
         let mut tabs: Vec<_> = tabs.into_iter().map(Tab::Panes).collect();
         tabs.extend(self.documents.iter().map(|document| Tab::File(document.key)));
-        if panes && end - x >= px(230.) {
-            end -= side;
-            strip.actions.push((Button::Split, square(end)));
-            end -= px(GAP);
-        }
         // The two forms of the conversation in front, the one shown lit.
         if let Some(chat) = self.form {
             if end - x >= self.forms_wide() + px(NAMED) {
@@ -360,10 +355,6 @@ impl Bar {
             Tab::File(key) => Some((key, item.rect, self.cross(item.rect))),
             Tab::Panes(_) => None,
         })
-    }
-
-    pub(super) fn split_button(&self) -> Option<Rect> {
-        self.tabs.actions.iter().find(|(button, _)| *button == Button::Split).map(|&(_, rect)| rect)
     }
 
     /// Where a tab is closed, at its end.
@@ -559,7 +550,6 @@ impl Bar {
             }
             let chosen = match button {
                 Button::Panel => self.panel().is_some(),
-                Button::Split => self.file_dock().is_some(),
                 _ => false,
             };
             if button == Button::Panel && r.width > r.height {

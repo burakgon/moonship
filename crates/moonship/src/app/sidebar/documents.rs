@@ -108,20 +108,11 @@ impl Bar {
         self.file_dock().unwrap_or_else(|| self.main_area())
     }
 
-    /// The file the strip's split button puts beside the Terminal, or back.
-    fn splits(&self) -> Option<u64> {
-        let document = self.documents.iter().find(|document| document.active && !document.review)?;
-        (self.file_dock().is_some() || self.can_dock_file()).then_some(document.key)
-    }
-
     pub fn document_at(&self, x: f64, y: f64) -> Option<Action> {
         if let Some((key, cross)) = self.file_at(x, y) {
             return Some(if cross { Action::Close(key) } else { Action::Select(key) });
         }
-        if self.owns(x) || self.panel_covers(x) || !self.split_button().is_some_and(|rect| rect.contains(x, y)) {
-            return None;
-        }
-        self.splits().map(Action::Split)
+        None
     }
 
     pub fn close_document(&self, key: u64) -> Option<Rect> {
@@ -175,10 +166,6 @@ impl Bar {
             let path = d.path.replace(char::is_whitespace, "_");
             let _ = writeln!(out, "file-label {path} {tab} {}", d.label(&self.documents).replace(char::is_control, " "));
             let _ = writeln!(out, "file-tab {path} {tab} {} {}\nfile-tab-close {path} {cross} {} {}", d.active, d.edited, d.active, d.edited);
-        }
-        if let (Some(_), Some(r)) = (self.splits(), self.split_button()) {
-            let direction = if self.file_dock().is_some() { "merge" } else { "right" };
-            let _ = writeln!(out, "file-split {direction} {r}");
         }
     }
 }
