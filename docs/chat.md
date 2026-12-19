@@ -380,8 +380,13 @@ has no `turn`; a message sent into a running turn has it.
             partial clone, past about a million files, or where the program cannot use its folder for temporary
             files, where a note `checkpoints-off` says so once. A
             message waits at most 5 seconds for the files to be kept before it goes (after two such waits, none for
-            five minutes); a turn whose message went before they were, or that began with no message from here, has
-            no `before`, and its note `unrecorded-TURN` says "its files were not yet kept when it began."
+            five minutes). A turn whose message went before they were, or that began with no message from here, has
+            its files kept as it begins; they are its `before` only where they are the tree of the last checkpoint
+            done before it was seen to begin, and no file of them changed in any way since that one began (the
+            program keeps one at its start, at each turn's end and after files are taken back). Else, and in a
+            folder resting from slow checkpoints, it has no `before`, and its note `unrecorded-TURN` says why ("its
+            files were not yet kept when it began." or "its files were not kept when it began, and some had changed
+            since they last were.").
 
 ### What a client asks
 
