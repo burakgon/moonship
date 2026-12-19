@@ -902,6 +902,12 @@ impl Talk {
         }
         for mut item in moved {
             item.remove("turn");
+            // A scheduled task's note that it sent this goes with it, over it.
+            if let Some(mut over) = self.item(&format!("{}-task", item.str("id").unwrap_or_default())) {
+                let at = self.new_at();
+                over.set("at", at);
+                self.put(over);
+            }
             let at = self.new_at();
             item.set("at", at);
             self.put(item);

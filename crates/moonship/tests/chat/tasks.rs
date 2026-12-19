@@ -545,27 +545,30 @@ fn a_task_s_words_waiting_in_a_chat_of_a_terminal_go_with_it_and_are_not_kept_as
     assert!(!kept.iter().any(|k| k.contains("the task's words") || k.contains("Morning check")), "{kept:?}");
 }
 
+/// Claude Code takes words sent into a turn up as a turn of their own,
+/// cutting the one under way short (the real lab of 0.29): sent now into
+/// the person's turn, a task's words begin one, which its run follows.
 #[test]
-fn a_task_s_words_the_person_sends_into_their_own_turn_leave_that_turn_to_them() {
+fn a_task_s_words_the_person_sends_into_their_own_turn_begin_one_of_their_own_that_the_run_follows() {
     let ms = agents();
     // Words that keep the stand-in's turn going once they are in it.
     let (task, _, mut person, message) = busy_with(&ms, "wait");
-    // Sent now, into the person's turn under way: that turn is theirs.
     person.ask(&format!(r#"{{"do":"now","id":"{message}"}}"#));
     super::claude::logged(&ms, "steer now wait");
+    // The person's turn is cut short by the message, and says so.
+    person.until(|l| l.contains(r#""of":"cut""#));
+    person.until(|l| l.contains(r#""end":"stopped""#) && l.contains(r#""by":"message""#));
     let deadline = Instant::now() + Duration::from_secs(20);
     while newest(&ms, &task).contains(r#""met":"""#) {
         assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
         std::thread::sleep(Duration::from_millis(100));
     }
-    // A Stop on the page ends the run, and stops nothing of the person's.
+    // A Stop on the page ends the run and the turn its words began, as
+    // one they began after the person's.
     ms.ok(&["tasks", "stop", &task]);
     let run = ended(&ms, &task);
-    assert!(run.contains("Stopped by you. The turn of yours its words went into goes on."), "{run}");
-    std::thread::sleep(Duration::from_secs(1));
-    assert!(!log(&ms).contains("request interrupt"), "{}", log(&ms));
-    let state = person.ask(r#"{"do":"stop"}"#);
-    assert!(!state.contains(r#""error""#), "{state}");
+    assert!(run.contains("Stopped by you.") && !run.contains("The turn of yours"), "{run}");
+    super::claude::logged(&ms, "request interrupt");
 }
 
 #[test]
