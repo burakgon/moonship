@@ -97,6 +97,9 @@ fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture()
 #[test]
 fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
     let host = Client::new();
+    // An agent for the issue's picture to go to: else the card says so,
+    // over the note of what it keeps.
+    crate::made_up::claude(&host.0);
     orbit(&host);
     let mut app = window(&host);
     app.ask("command 81");

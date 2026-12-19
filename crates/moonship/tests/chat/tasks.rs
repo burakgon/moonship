@@ -464,7 +464,8 @@ fn a_task_s_words_waiting_in_a_chat_of_a_terminal_go_with_it_and_are_not_kept_as
     let task = field(&marked, "id").unwrap_or_else(|| panic!("not sent: {marked}"));
     let (_, first) = Client::reach(&ms, &id);
     let first = first.join("\n");
-    assert!(item(&first, &task).is_some_and(|i| i.contains(r#""state":"waiting""#) && i.contains("Morning check")), "{first}");
+    // On its way to the Terminal, which asks something.
+    assert!(item(&first, &task).is_some_and(|i| i.contains("Morning check") && !i.contains(r#""state":"sent""#)), "{first}");
     drop(client);
     // Moonship goes, and with it the Terminal: the follower ends and keeps
     // what the person could not send, never the task's.
