@@ -99,6 +99,19 @@ struct Client {
     /// Past hello: told every line from now on.
     ready: bool,
     who: Who,
+    /// The name of a program in a Terminal, as this computer's Core told
+    /// who is at the other end: its words go by it, whatever its hello says.
+    named: Option<String>,
+    /// The name its hello gave.
+    said: String,
+    /// The process at the other end, and whether the Core's answer of it
+    /// is to be asked again (an older Core, or none that answered): and
+    /// whether that answer was an older Core's.
+    peer: Option<sys::Pid>,
+    unsure: bool,
+    older: bool,
+    /// It said itself that it speaks for a program: nothing takes it back.
+    declared: bool,
     writing: bool,
 }
 
@@ -171,29 +184,29 @@ fn keeper() -> Option<sys::Pid> {
 
 /// Whether process `pid` runs Moonship's own program, also after an update
 /// replaced its file.
-fn moonship(pid: sys::Pid) -> bool {
+pub(super) fn moonship(pid: sys::Pid) -> bool {
     sys::program_path(pid).and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|name| name == "moonship" || name == "moonship (deleted)")
 }
 
-/// Whether process `pid` speaks for a program in one of the Terminals of
-/// `keeper`, and so may read, send and stop only. It does if it descends
-/// from the Keeper; if its session was begun by a Terminal's program, or its
-/// controlling terminal is a Terminal's (a program put in the background
-/// with `&` or `nohup` keeps both, even once its shell has ended); or if it
-/// runs any program but Moonship's own, through which a person's windows,
-/// phones and commands speak. A program that starts a session of its own
-/// on purpose (`setsid`) escapes this: it is no wall against one out to
-/// deceive, only against accidents and simple tricks.
-pub fn inside(pid: sys::Pid, keeper: sys::Pid) -> bool {
-    if descends(pid, keeper) || !moonship(pid) {
-        return true;
-    }
-    let terminals = sys::children(keeper);
-    if sys::session(pid).is_some_and(|sid| terminals.contains(&sid)) {
-        return true;
-    }
-    let tty = sys::process(pid).and_then(|p| p.tty);
-    tty.is_some_and(|tty| terminals.iter().any(|&t| sys::process(t).and_then(|p| p.tty) == Some(tty)))
+/// Whether process `pid` speaks for a program, and so may read, send and
+/// stop only: as this computer's Core told `who` it is, the one answer
+/// every part reads; or where it runs any program but Moonship's own,
+/// through which a person's windows, phones and commands speak.
+pub fn inside_as(pid: Option<sys::Pid>, who: crate::who::Who) -> bool {
+    pid.is_none_or(|pid| !moonship(pid)) || !who.person()
+}
+
+/// What a client of `pid` is, as this computer's Core tells it: whether it
+/// speaks for a program, the name its words go by where it is a program,
+/// and the answer itself.
+fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>, crate::who::Who) {
+    let told = crate::who::told(pid.and_then(|pid| u32::try_from(pid).ok()));
+    let named = match told {
+        crate::who::Who::Person => None,
+        crate::who::Who::Program(Some(terminal)) => Some(format!("Terminal {terminal}")),
+        _ => Some("A program in a Terminal".to_owned()),
+    };
+    (inside_as(pid, told), named, told)
 }
 
 /// Whether process `pid` is `ancestor` or below it.
@@ -760,18 +773,39 @@ impl Host {
                 continue;
             }
             let fd = stream.as_raw_fd();
-            let inside = match (self.keeper, sys::peer_pid(fd)) {
-                (Some(keeper), Some(pid)) => inside(pid as sys::Pid, keeper),
-                // A peer that cannot be told is no person's window.
-                (Some(_), None) => true,
-                (None, _) => false,
+            // A peer that cannot be told is no person's window.
+            let pid = sys::peer_pid(fd).map(|pid| pid as sys::Pid);
+            let (inside, named, told) = match self.keeper {
+                Some(_) => peer(pid),
+                None => (false, None, crate::who::Who::Person),
             };
             if self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0).is_err() {
                 continue;
             }
-            let who = Who { inside, by: String::new() };
-            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, writing: false });
+            let who = Who { inside, by: named.clone().unwrap_or_default() };
+            let (unsure, older) = (!told.lasting(), told == crate::who::Who::Older);
+            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, said: String::new(), peer: pid, unsure, older, declared: false, writing: false });
         }
+    }
+
+    /// Asks this computer's Core again who a client is, where its answer
+    /// was not to be kept: what the client is now, and whether it is still
+    /// taken for a program only as the Core is older. None where nothing
+    /// was to be asked.
+    fn ask_again(&mut self, fd: RawFd) -> Option<(Who, bool)> {
+        let client = self.clients.get_mut(&fd)?;
+        if !client.unsure {
+            return None;
+        }
+        let (inside, named, told) = peer(client.peer);
+        client.unsure = !told.lasting();
+        client.older = told == crate::who::Who::Older;
+        if !client.declared {
+            client.who.inside = inside;
+        }
+        client.who.by = named.clone().unwrap_or_else(|| client.said.clone());
+        client.named = named;
+        Some((client.who.clone(), client.older && client.who.inside && !client.declared))
     }
 
     fn drop_client(&mut self, fd: RawFd) {
@@ -833,9 +867,26 @@ impl Host {
             if value.flag("inside") {
                 if let Some(client) = self.clients.get_mut(&fd) {
                     client.who.inside = true;
+                    client.declared = true;
                 }
                 who.inside = true;
                 if value.get("hello").is_none() && value.get("do").is_none() {
+                    continue;
+                }
+            }
+            // Taken for a program only as this computer's Core could not
+            // tell yet: asked again for what a program may not do.
+            // A message too, as whose it is goes with it.
+            let reads = matches!(value.str("do"), Some("stop" | "page" | "item" | "commands" | "picture" | "file" | "part"));
+            if ready && !reads && let Some(older) = self.ask_again(fd) {
+                who = older.0;
+                if older.1 && value.str("do") != Some("send") {
+                    let key = value.str("key").unwrap_or_default();
+                    if let Some(client) = self.clients.get_mut(&fd) {
+                        client.outbox.extend_from_slice(J::obj().with("re", key).with("error", crate::who::OLDER).text().as_bytes());
+                        client.outbox.push(b'\n');
+                    }
+                    self.flush(fd);
                     continue;
                 }
             }
@@ -888,7 +939,9 @@ impl Host {
         let lines = self.talk.hello(since.as_ref().map(|(e, n)| (e.as_str(), *n)), last);
         self.settle();
         let Some(client) = self.clients.get_mut(&fd) else { return };
-        client.who.by = by;
+        // A program in a Terminal is named by its Terminal, never as it says.
+        client.who.by = client.named.clone().unwrap_or_else(|| by.clone());
+        client.said = by;
         for line in lines {
             client.outbox.extend_from_slice(line.as_bytes());
             client.outbox.push(b'\n');

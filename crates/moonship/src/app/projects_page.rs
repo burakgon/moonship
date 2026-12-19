@@ -245,6 +245,8 @@ pub struct Cloning {
     pub percent: i64,
     pub detail: String,
     pub said: String,
+    /// A folder at its place still, where it did not end.
+    pub left: bool,
 }
 
 /// A repository of the person's on GitHub.
@@ -411,6 +413,9 @@ pub struct ProjectsPage {
     on_way: HashSet<String>,
     saved: Option<(String, Instant)>,
     refused: Option<(String, String)>,
+    /// The clone that did not end, tried again: it goes once the new one
+    /// began.
+    again: Option<Cloning>,
     /// A sentence over the detail about what was done last.
     note: Option<(String, Ink)>,
     /// The folder a project moved to as typed, where its repository may be
@@ -453,6 +458,7 @@ impl ProjectsPage {
             on_way: HashSet::new(),
             saved: None,
             refused: None,
+            again: None,
             note: None,
             differs: None,
             removing: false,
@@ -736,8 +742,15 @@ impl ProjectsPage {
             }
             Asked::Clone => {
                 self.on_way.remove("clone");
-                match said.ok().as_deref().map(|body| json::parse(body).and_then(|v| v.get("clone").and_then(|clone| read_clone(body, clone)))) {
-                    Some(Some(clone)) => {
+                let again = self.again.take();
+                match said.map(|body| json::parse(&body).and_then(|v| v.get("clone").and_then(|clone| read_clone(&body, clone)))) {
+                    Ok(Some(clone)) => {
+                        if let Some(again) = again {
+                            if let Some(section) = self.sections.get_mut(at) {
+                                section.clones.retain(|known| known.id != again.id);
+                            }
+                            self.ask(at, Asked::CloneDone, words(&["clone-dismiss", &again.id]), waker);
+                        }
                         if let Some(section) = self.sections.get_mut(at) {
                             section.clones.retain(|known| known.id != clone.id);
                             section.clones.insert(0, clone);
@@ -751,8 +764,14 @@ impl ProjectsPage {
                         // The new clone stands at the top of the form.
                         self.detail_top = 0.;
                     }
-                    Some(None) => self.refused = Some(("clone".into(), "The computer told nothing Moonship can read.".into())),
-                    None => {}
+                    Ok(None) => self.refused = Some(("clone".into(), "The computer told nothing Moonship can read.".into())),
+                    // The folder a clone that did not end left: the person's
+                    // to remove or rename, never Moonship's.
+                    Err(_) if again.as_ref().is_some_and(|again| again.left) => {
+                        let shown = again.map(|again| again.shown).unwrap_or_default();
+                        self.refused = Some(("clone".into(), format!("Remove or rename the folder at {shown} first.")));
+                    }
+                    Err(why) => self.refused = Some(("clone".into(), why)),
                 }
             }
             Asked::CloneDone => self.ask(at, Asked::Clones, words(&["clones"]), waker),
@@ -1155,8 +1174,12 @@ impl ProjectsPage {
         if let Some(parent) = parent {
             self.fields.insert(Control::CloneInto, TextField::new(parent, false));
         }
-        self.ask(self.tab, Asked::CloneDone, words(&["clone-dismiss", id]), waker);
+        // It stays until the new one began, as the folder it left may be
+        // there still.
         self.clone_now(waker);
+        if self.on_way.contains("clone") {
+            self.again = Some(clone);
+        }
     }
 
     /// Makes the new project the form says.
@@ -1397,6 +1420,7 @@ fn read_clone(body: &str, v: &Value) -> Option<Cloning> {
         percent: int(body, v, "percent").unwrap_or(-1),
         detail: string(v, "detail"),
         said: string(v, "said"),
+        left: flag(body, v, "left").unwrap_or(false),
     })
 }
 

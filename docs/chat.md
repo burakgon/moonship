@@ -57,8 +57,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   tells it ("Claude Code in Terminal 2 is working. It is sent once it can take it.", "typed" where Claude Code or Pi
   goes on in its Terminal; else "It waits in the conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
   in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
-  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run in a
-  Terminal, `moonship chat give` says that Terminal ("Terminal 2") and refuses `--by`. A Terminal whose agent has no
+  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run by a
+  program in a Terminal, as the Core tells it, `moonship chat give` says that Terminal ("Terminal 2") and refuses
+  `--by`, and the chat names the words of every such client so, whatever its hello says. A Terminal whose agent has no
   chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
   part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
   or the Core's own loop. Request `WriteFor` is the followers' own and no one else's. `moonship chat send ID TEXT|-`
@@ -174,11 +175,15 @@ chat begins a conversation there, as it does for its own program) and the words 
 not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
 once more. People answer it, as any approval.
 
-Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when its process descends
-from the Keeper; when its session was begun by a Terminal's program, or its controlling terminal is a Terminal's (a
-program put in the background with `&` or `nohup` keeps both); when it runs any program but Moonship's own (`moonship`,
-through which windows, phones over the Bridge and a person's commands speak); or when it says `{"inside":true}`, at any
-time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
+Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when the Core does not say a
+person asks, by the one road every person check of Moonship takes (its parents, its session and its terminal, see
+[the command line of projects](projects.md#from-the-command-line)): a program put in the background with `&` or `nohup`, or left behind by a
+parent that ended, is inside, and so is a command typed at a Terminal's prompt, as Moonship cannot tell a person from a
+program there, and one the Core cannot place (one the Core could not answer for, as between an update and its restart,
+is asked of it again at each request but a read or a stop, and, for one inside may not make, told "This computer's
+Moonship has not restarted since it was updated. Quit and reopen Moonship, then try again."); when it runs any program but Moonship's own
+(`moonship`, through which windows, phones over the Bridge and a person's commands speak); or when it says
+`{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
 `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
