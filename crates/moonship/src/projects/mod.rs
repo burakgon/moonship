@@ -81,12 +81,18 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
   pull ID [NUMBER]                      the pull request of the branch: its checks,
                                         review threads and comments
-  pull-log ID JOB                       the end of the log of a failed check's job
-  pull-ask ID NUMBER checks|review      what an agent is told of the failed checks
-                                        or of the comments that wait for an answer
+  pull-log ID JOB                       the end of the log of a failed check's job,
+                                        the step it failed at and its notes on lines
+  pull-ask ID NUMBER checks|review|conflicts|thread THREAD
+                                        what an agent is told of the failed checks,
+                                        the comments that wait for an answer, one
+                                        thread of them or a conflict with the base
   pull-do ID NUMBER ACTION [WORDS...]   reply THREAD TEXT, resolve THREAD, unresolve
                                         THREAD, comment TEXT, merge|auto METHOD HEAD,
-                                        auto-off, ready, draft, close, reopen
+                                        auto-off, ready, draft, close, reopen,
+                                        edit TITLE BODY, update merge|rebase HEAD,
+                                        queue HEAD, unqueue, request|unrequest LOGIN,
+                                        rerun failed|all, delete-branch
   pull-watch ID on|off                  tell the agent of failed checks and new
                                         comments without a press, or stop
   pulls                                 what the watcher saw of every pull request
@@ -127,7 +133,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
