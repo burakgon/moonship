@@ -6,6 +6,7 @@ const DESTINATION: &str =
 const REJECTED: &str =
     "Check push access, hooks and passwordless Git sign-in in a Terminal on this computer.";
 const TRACKING: &str = "Pushed. Set the upstream branch in Terminal.";
+const NOT_REWRITTEN: &str = "The remote branch has commits this one never had. Pull them first.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Push {
@@ -28,6 +29,22 @@ pub struct Push {
 }
 
 impl Push {
+    /// Where the remote branch was when this was read: its remote-tracking
+    /// branch's commit, or nothing.
+    pub fn tip(&self) -> &str {
+        self.tracking.trim_end().split_once('\0').map(|(_, tip)| tip).filter(|tip| oid(tip)).unwrap_or_default()
+    }
+
+    /// How many commits of the remote branch a replacing push takes away
+    /// from it.
+    pub fn replacing(&self) -> usize {
+        if !self.replaces {
+            return 0;
+        }
+        read(&self.state.root, &["rev-list", "--count", &format!("{}..{}", self.state.head, self.lease), "--"])
+            .ok().and_then(|count| count.trim().parse().ok()).unwrap_or(0)
+    }
+
     /// Pruning a remote ref after a merge changes the push receipt,
     /// but not which commit GitHub says was merged.
     pub(crate) fn merged_tip(&self, workspace: &str) -> (&str, [u8; 32]) {
@@ -260,6 +277,11 @@ pub fn push(preview: Push) -> Result<String> {
 pub fn replace(preview: Push) -> Result<String> {
     if !preview.replaces {
         return Err(STALE);
+    }
+    // Only a branch that was rewritten replaces: a remote commit that is
+    // not this branch's own, as it was before, is pulled, never dropped.
+    if !super::progress::rewritten(&preview.state.root, &preview.branch, &preview.state.head, &preview.lease) {
+        return Err(NOT_REWRITTEN);
     }
     send(preview, true)
 }

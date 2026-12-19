@@ -99,15 +99,7 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
     if p.ahead > 0 && p.behind_count > 0
         && let Some(tip) = &tracking
     {
-        let reference = format!("refs/heads/{}", p.branch);
-        let before = read(root, &["reflog", "show", "--format=%H", "-n", "1000", &reference, "--"]).unwrap_or_default();
-        // The remote's tip was this branch's once, or each commit only the
-        // remote has is here again with the same patch, as after a rebase
-        // (Orca's test of twins, src/main/git/source-control/upstream/
-        // diverged-upstream-probe.ts, made with `git rev-list --cherry-pick`).
-        p.rewritten = before.lines().any(|line| line == tip)
-            || read(root, &["rev-list", "--count", "--cherry-pick", "--right-only", "--no-merges", &format!("{}...{tip}", p.head), "--"])
-                .is_ok_and(|count| count.trim() == "0");
+        p.rewritten = rewritten(root, &p.branch, &p.head, tip);
     }
     if p.base != p.branch && oid(&p.start) && !p.head.is_empty() {
         p.base_new = read(root, &["rev-list", "--count", &format!("{}..{}", p.head, p.start), "--"])
@@ -117,6 +109,20 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
         p.base_from = if theirs.trim() == p.start { format!("origin/{}", p.base) } else { p.base.clone() };
     }
     Ok(p)
+}
+
+/// Whether the commits only the remote's `tip` has are this branch's own as
+/// they were before it was rewritten: the tip was this branch's once, as
+/// Git's `--force-if-includes` asks, or each of those commits is here again
+/// with the same patch, as after a rebase (Orca's test of twins,
+/// src/main/git/source-control/upstream/diverged-upstream-probe.ts, made
+/// with `git rev-list --cherry-pick`). A merge has no twin.
+pub(crate) fn rewritten(root: &str, branch: &str, head: &str, tip: &str) -> bool {
+    let reference = format!("refs/heads/{branch}");
+    let before = read(root, &["reflog", "show", "--format=%H", "-n", "1000", &reference, "--"]).unwrap_or_default();
+    before.lines().any(|line| line == tip)
+        || read(root, &["rev-list", "--count", "--cherry-pick", "--right-only", &format!("{head}...{tip}"), "--"])
+            .is_ok_and(|count| count.trim() == "0")
 }
 
 impl Progress {

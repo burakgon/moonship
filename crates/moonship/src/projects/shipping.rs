@@ -68,10 +68,17 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 None => ship::commit(p, text)?,
             }))
         }
-        ("push", [] | [_] | [_, "replace"]) => {
+        ("push", [] | [_] | [_, "replace"] | [_, "replace", _]) => {
             let p = ship::push_preview(&folder)?;
             let seen = key(action, id, &p.fingerprint());
             if let [given, how @ ..] = rest {
+                // A question showed where the remote branch was: a fetch
+                // since may have brought a commit nobody saw.
+                if let [_, lease] = how
+                    && p.tip() != *lease
+                {
+                    return Err(format!("{}/{} changed while you were asked: look again.", p.remote, p.target));
+                }
                 if *given != seen || super::saved_folder(&mut core, id)? != folder {
                     return Err(CHANGED.into());
                 }
@@ -79,9 +86,9 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 return Ok(message(if how.is_empty() { ship::push(p)? } else { ship::replace(p)? }));
             }
             Ok(format!(
-                r#"{{"version":1,"key":"{seen}","branch":{},"head":"{}","remote":{},"target":{},"destination":{},"setUpstream":{},"hooks":{},"signed":{},"replaces":{},"lease":"{}"}}"#,
+                r#"{{"version":1,"key":"{seen}","branch":{},"head":"{}","remote":{},"target":{},"destination":{},"setUpstream":{},"hooks":{},"signed":{},"replaces":{},"lease":"{}","replacing":{}}}"#,
                 quoted(&p.branch), p.head, quoted(&p.remote), quoted(&p.target), quoted(&p.destination),
-                p.set_upstream, p.hooks, p.signed, p.replaces, p.lease,
+                p.set_upstream, p.hooks, p.signed, p.replaces, p.lease, p.replacing(),
             ))
         }
         (action, rest) => onward::run(&mut core, id, &folder, action, rest),

@@ -146,6 +146,11 @@ impl Switcher {
         if self.rows.is_empty() { "No branch of that name. Git does not take it as a new one.".into() } else { format!("On {}.{changed}", visible(&self.branches.current)) }
     }
 
+    /// The key of the list as it was read: a switch is to what it showed.
+    pub fn key(&self) -> &str {
+        &self.branches.key
+    }
+
     pub fn select_all(&mut self) {
         self.list.text.select_all();
     }

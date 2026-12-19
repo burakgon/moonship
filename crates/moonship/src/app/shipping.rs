@@ -17,6 +17,7 @@ use clock::{Clock, Look, Sight};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
 use form::Form;
 use scene::{Action, Scene, capital};
+use crate::app::projects::{array as projects_array, read as projects_read};
 pub use scene::Look as Seeing;
 pub use state::{Pull, Step, age};
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
@@ -73,6 +74,8 @@ enum Doing {
     /// One file of a conflict is settled.
     Settle,
     Unsettle,
+    /// What a question is about is read before it is asked.
+    Reading,
 }
 
 impl Doing {
@@ -93,6 +96,7 @@ impl Doing {
             Self::Branches => "Reading branches…",
             Self::Settle => "Resolving…",
             Self::Unsettle => "Putting it back…",
+            Self::Reading => "Reading…",
         }
     }
 }
@@ -111,6 +115,8 @@ enum Done {
     /// What a discard kept, by its stash commit and name, and how many files.
     Discarded { stash: String, label: String, count: usize, state: Option<Box<State>> },
     Branches(Branches),
+    /// A question, with the key of what it shows.
+    Ask(Box<Asking>),
 }
 
 /// What a discard kept, as long as it can be brought back from here.
@@ -186,6 +192,8 @@ struct Work {
     /// A look the remote did not answer stops the looks by themselves, until
     /// one the person asked for goes through.
     fetch_stopped: bool,
+    /// A question that came, for the window to ask.
+    question: Option<Asking>,
     /// The branches read for a switch, for the window to show.
     branches: Option<Branches>,
 }
@@ -226,6 +234,7 @@ impl Work {
             fetch_asked: false,
             fetch_limit: FETCH_LIMIT,
             fetch_stopped: false,
+            question: None,
             branches: None,
         }
     }
@@ -331,7 +340,8 @@ impl Work {
         let Some(state) = &self.state else { return false };
         let since = self.fetched.map_or(Duration::MAX, |at| now.duration_since(at));
         let due = self.fetch_soon && since >= FETCH_SOON || since >= FETCH_EVERY;
-        due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && !self.fetch_stopped && self.fetching.is_none()
+        due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && !self.fetch_stopped
+            && self.fetching.is_none() && self.job.is_none() && self.question.is_none()
     }
 
     /// Whether its remote can be looked at by hand now.
@@ -513,6 +523,7 @@ impl Work {
                 self.undo = Some(Undo { stash, label, count });
             }
             Done::Branches(branches) => self.branches = Some(branches),
+            Done::Ask(asking) => self.question = Some(*asking),
             Done::Failed(reason) => {
                 self.plan = None;
                 self.fail(reason);
@@ -689,6 +700,9 @@ pub struct Asking {
     pub accept: String,
     /// A box to tick, and what it does.
     pub check: Option<String>,
+    /// The key of the preview the question was built from: the yes is to
+    /// what it showed, and to nothing that came since.
+    pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -696,8 +710,10 @@ pub enum Asked {
     /// These files, as the panel listed them.
     Discard(Vec<String>),
     Abort,
+    Continue,
     Rebase,
-    Replace,
+    /// Where the remote branch was when the question was built.
+    Replace { lease: String },
     /// To a branch: one there is, or a new one.
     Switch { to: String, new: bool },
     /// One file of a conflict: `ours`, `theirs`, `keep` or `delete`.
@@ -729,6 +745,9 @@ pub struct Shipping {
     active: bool,
     /// The list of branches to switch to, while it is open.
     switcher: Option<Switcher>,
+    /// A question of the panel is open in the window: nothing is fetched
+    /// under it.
+    asking: bool,
 }
 
 impl Shipping {
@@ -768,6 +787,9 @@ impl Shipping {
         if !here {
             if let Some(work) = self.work_mut() {
                 work.clock.leave();
+                // A question not asked yet is of a workspace left: it would
+                // come up out of place later.
+                work.question = None;
             }
             let work = match self.works.iter().position(|work| work.is(&front)) {
                 Some(at) => self.works.remove(at),
@@ -811,8 +833,9 @@ impl Shipping {
             }
         }
         changed |= work.wondering() != wondered;
-        // Its remote is looked at only where somebody looks at the panel.
-        if front.panel && front.active && work.fetch_due(now) {
+        // Its remote is looked at only where somebody looks at the panel,
+        // and never while a question about it is open.
+        if front.panel && front.active && !self.asking && work.fetch_due(now) {
             work.fetch(view, now);
         }
         if let Some(rest) = work.clock.rest(now, |look| work.looking(look)) {
@@ -823,6 +846,17 @@ impl Shipping {
             }
         }
         changed
+    }
+
+    /// A question that its preview came for, to ask now: of the workspace in
+    /// front only.
+    pub fn question(&mut self) -> Option<Asking> {
+        self.work_mut()?.question.take()
+    }
+
+    /// Whether a question of the panel is open in the window.
+    pub fn asking(&mut self, open: bool) {
+        self.asking = open;
     }
 
     /// What the list of branches does with an event, while it is open.
@@ -852,7 +886,9 @@ impl Shipping {
                 let Some(switcher) = self.switcher.take() else { return Some(Outcome::Stay) };
                 let label = if remote { name.split_once('/').map_or(name.clone(), |(_, short)| short.to_owned()) } else { name.clone() };
                 let what = Asked::Switch { to: name.clone(), new };
-                let asking = Asking { connection: switcher.connection, id: switcher.id, what, title: String::new(), lines: Vec::new(), accept: String::new(), check: None };
+                // The yes is to the list as it was read.
+                let key = switcher.key().to_owned();
+                let asking = Asking { connection: switcher.connection, id: switcher.id, what, title: String::new(), lines: Vec::new(), accept: String::new(), check: None, key };
                 if changed == 0 {
                     self.answered(view, asking, false);
                     return Some(Outcome::Stay);
@@ -1022,8 +1058,17 @@ impl Shipping {
             work.undo = None;
         }
         let Some(state) = work.state.clone() else { return Outcome::Stay };
-        let ask = |what: Asked, title: String, lines: Vec<(bool, String)>, accept: &str| {
-            Outcome::Ask(Asking { connection: work.connection.clone(), id: work.id.clone(), what, title, lines, accept: accept.into(), check: None })
+        // A question is built from a preview read first, and its yes is to
+        // that preview.
+        let asking = |what: Asked, title: String, lines: Vec<(bool, String)>, accept: &str| Asking {
+            connection: work.connection.clone(),
+            id: work.id.clone(),
+            what,
+            title,
+            lines,
+            accept: accept.into(),
+            check: None,
+            key: String::new(),
         };
         match step {
             Step::Commit | Step::CommitPush | Step::Amend => {
@@ -1052,11 +1097,11 @@ impl Shipping {
                 Outcome::Stay
             }
             Step::Update => {
-                work.run(view, Some(Doing::Update), |connection, id| onward::update(connection, id, false));
+                work.run(view, Some(Doing::Update), onward::update);
                 Outcome::Stay
             }
             Step::Continue => {
-                work.run(view, Some(Doing::Continue), |connection, id| onward::resume(connection, id, true));
+                work.run(view, Some(Doing::Continue), onward::go_on);
                 Outcome::Stay
             }
             Step::Rebase => {
@@ -1065,29 +1110,38 @@ impl Shipping {
                     (false, format!("The commits of {} are made again, one by one, on top of the newest of {base}.", visible(&state.branch))),
                     (false, "The branch is not on its remote yet, so nothing there changes. A conflict pauses the rebase until it is resolved.".into()),
                 ];
-                ask(Asked::Rebase, format!("Rebase onto {base}?"), lines, "Rebase")
+                let asking = asking(Asked::Rebase, format!("Rebase onto {base}?"), lines, "Rebase");
+                work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "update", asking, |asking, _| Ok(asking)));
+                Outcome::Stay
             }
             Step::Replace => {
-                let target = format!("{}/{}", visible(&state.remote), visible(&state.target));
-                let theirs = if state.behind == 1 { "1 commit".into() } else { format!("{} commits", state.behind) };
-                let lines = vec![
-                    (true, format!("{target} has {theirs} that this branch no longer has: how it was before it was rewritten. The push puts this branch in their place.")),
-                    (false, "If someone pushed to it since this computer last looked, nothing is replaced and the panel says so.".into()),
-                ];
-                ask(Asked::Replace, "Replace the remote branch?".into(), lines, "Push and Replace")
+                // Its words and the remote's place come from the preview.
+                let asking = asking(Asked::Replace { lease: String::new() }, "Replace the remote branch?".into(), Vec::new(), "Push and Replace");
+                work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "push", asking, onward::replacing));
+                Outcome::Stay
             }
             Step::Abort => {
                 let Some(paused) = &state.paused else { return Outcome::Stay };
                 let verb = paused.operation.word();
-                let mut lines = vec![(false, format!("The branch and its files go back to how they were before the {verb} began."))];
-                if paused.unresolved.len() < paused.conflicts.len() || paused.conflicts.is_empty() {
-                    lines.push((true, "What was resolved so far is lost.".into()));
-                }
-                ask(Asked::Abort, format!("Abort the {verb}?"), lines, &format!("Abort {}", capital(verb)))
+                let lines = vec![(false, format!("The branch and its files go back to how they were before the {verb} began."))];
+                let lost = paused.unresolved.len() < paused.conflicts.len() || paused.conflicts.is_empty() || !paused.settled.is_empty();
+                let asking = asking(Asked::Abort, format!("Abort the {verb}?"), lines, &format!("Abort {}", capital(verb)));
+                // What an agent resolved since the panel was read is lost too:
+                // the preview tells, and the yes is to it.
+                work.run(view, Some(Doing::Reading), move |connection, id| {
+                    onward::asked(connection, id, "abort", asking, move |mut asking, body| {
+                        let resolved = projects_read(body).and_then(|root| projects_array(&root, "resolved").map(|files| !files.is_empty())).unwrap_or(false);
+                        if lost || resolved {
+                            asking.lines.push((true, "What was resolved so far is lost.".into()));
+                        }
+                        Ok(asking)
+                    })
+                });
+                Outcome::Stay
             }
             Step::Discard => {
                 let files: Vec<String> = state.files.iter().flat_map(state::Row::paths).map(str::to_owned).collect();
-                self.discard(files)
+                self.discard(view, files)
             }
             Step::Fetch => {
                 if work.fetchable() {
@@ -1106,8 +1160,8 @@ impl Shipping {
 
     /// Asks before files are discarded: these, as the panel lists them, and
     /// the old name of a renamed one with it.
-    pub fn discard(&mut self, files: Vec<String>) -> Outcome {
-        let Some(work) = self.work().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+    pub fn discard(&mut self, view: View, files: Vec<String>) -> Outcome {
+        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref().filter(|state| state.onward && state.paused.is_none()) else { return Outcome::Stay };
         let rows: Vec<&state::Row> = state.files.iter().filter(|row| row.paths().any(|path| files.iter().any(|file| file == path))).collect();
         if rows.is_empty() {
@@ -1140,7 +1194,11 @@ impl Shipping {
         lines.push((false, back));
         lines.push((false, "Moonship keeps the changes in Git’s stash first: Undo brings them back.".into()));
         let files = rows.iter().flat_map(|row| row.paths()).map(str::to_owned).collect();
-        Outcome::Ask(Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Discard(files), title, lines, accept: accept.into(), check: None })
+        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Discard(files), title, lines, accept: accept.into(), check: None, key: String::new() };
+        // The files as they are now are what the yes discards: one written
+        // to after the question opened stops it.
+        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "discard", asking, |asking, _| Ok(asking)));
+        Outcome::Stay
     }
 
     /// What the menu of a changed file offers to discard: it, or the files
@@ -1223,7 +1281,9 @@ impl Shipping {
             vec![(true, "The markers are committed as they are.".to_owned())],
             "Mark as Resolved".to_owned(),
         );
-        Outcome::Ask(Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, accept, check: None })
+        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, accept, check: None, key: String::new() };
+        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "resolve", asking, |asking, _| Ok(asking)));
+        Outcome::Stay
     }
 
     /// The person said yes: the step is taken, if the workspace it was asked
@@ -1233,13 +1293,17 @@ impl Shipping {
         if work.offline() || work.doing().is_some() {
             return;
         }
+        let key = asking.key;
         match asking.what {
-            Asked::Discard(files) => work.run(view, Some(Doing::Discard), move |connection, id| onward::discard(connection, id, &files)),
-            Asked::Abort => work.run(view, Some(Doing::Abort), |connection, id| onward::resume(connection, id, false)),
-            Asked::Rebase => work.run(view, Some(Doing::Rebase), |connection, id| onward::update(connection, id, true)),
-            Asked::Replace => work.run(view, Some(Doing::Replace), onward::replace),
-            Asked::Switch { to, new } => work.run(view, Some(Doing::Switch), move |connection, id| onward::switch(connection, id, &to, new, checked)),
-            Asked::Settle { path, how } => work.run(view, Some(Doing::Settle), move |connection, id| onward::resolve(connection, id, how, &path)),
+            Asked::Discard(files) => work.run(view, Some(Doing::Discard), move |connection, id| onward::discard(connection, id, &key, &files)),
+            Asked::Abort => work.run(view, Some(Doing::Abort), move |connection, id| onward::confirm(connection, id, "abort", &key, &[])),
+            Asked::Continue => work.run(view, Some(Doing::Continue), move |connection, id| onward::confirm(connection, id, "continue", &key, &[])),
+            Asked::Rebase => work.run(view, Some(Doing::Rebase), move |connection, id| onward::confirm(connection, id, "update", &key, &["rebase"])),
+            Asked::Replace { lease } => {
+                work.run(view, Some(Doing::Replace), move |connection, id| onward::confirm(connection, id, "push", &key, &["replace", &lease]));
+            }
+            Asked::Switch { to, new } => work.run(view, Some(Doing::Switch), move |connection, id| onward::switch(connection, id, &key, &to, new, checked)),
+            Asked::Settle { path, how } => work.run(view, Some(Doing::Settle), move |connection, id| onward::confirm(connection, id, "resolve", &key, &[how, &path])),
         }
     }
 

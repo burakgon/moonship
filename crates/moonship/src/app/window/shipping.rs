@@ -37,7 +37,17 @@ impl Viewer {
     pub(super) fn tend_shipping(&mut self, view: View) {
         let front = self.shipped(view);
         let workspace = front.as_ref().map(|front| front.id.clone());
+        // Nothing is fetched under a question of the panel.
+        let asking = self.confirmation.as_ref().is_some_and(|asked| matches!(asked.matter, confirm::Matter::Ship(_)));
+        self.shipping.asking(asking);
         if self.shipping.tend(view, front, Instant::now()) {
+            view.request_frame();
+        }
+        // A question whose preview came is asked now, unless another is.
+        if self.confirmation.is_none()
+            && let Some(asking) = self.shipping.question()
+        {
+            self.ask_step(view, asking);
             view.request_frame();
         }
         // The diff goes along with what the panel reads, and so do the
@@ -186,7 +196,7 @@ impl Viewer {
 
     /// Asks before the changes of these files are discarded.
     pub(super) fn discard_changes(&mut self, view: View, files: Vec<String>) {
-        let pressed = self.shipping.discard(files);
+        let pressed = self.shipping.discard(view, files);
         self.shipped_press(view, pressed);
     }
 

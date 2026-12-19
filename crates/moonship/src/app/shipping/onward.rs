@@ -4,8 +4,9 @@
 //! computer for a preview and confirms with the key of it, as a commit
 //! does, so that nothing is done to a branch that moved meanwhile. And the
 //! words an agent gets for a conflict or a refused commit.
-use super::state::{Operation, Paused, State};
-use super::{Done, UPDATE, made};
+use super::scene::capital;
+use super::state::{Operation, Paused, State, count, flag};
+use super::{Asked, Asking, Done, UPDATE, made};
 use crate::app::{connection::Connection, projects::{array, read, request, text}, text_field::visible};
 use crate::{projects, review::ship::{REFUSED, SLOW}};
 
@@ -54,41 +55,90 @@ pub fn pull(connection: &Connection, id: &str) -> Done {
     confirmed(connection, id, "pull", &[])
 }
 
-pub fn update(connection: &Connection, id: &str, rebase: bool) -> Done {
-    confirmed(connection, id, "update", if rebase { &["rebase"] } else { &["merge"] })
+pub fn update(connection: &Connection, id: &str) -> Done {
+    confirmed(connection, id, "update", &["merge"])
 }
 
-pub fn resume(connection: &Connection, id: &str, go_on: bool) -> Done {
-    confirmed(connection, id, if go_on { "continue" } else { "abort" }, &[])
-}
-
-/// Pushes a rewritten branch in place of its remote copy, with the lease of
-/// a preview: only while the remote is where this computer saw it.
-pub fn replace(connection: &Connection, id: &str) -> Done {
-    let body = match request(connection, &["push", id]) {
-        Ok(body) => body,
-        Err(reason) => return Done::Failed(reason),
-    };
-    let Some(root) = read(&body) else { return Done::Failed(UPDATE.into()) };
-    if text(&root, "lease").is_none_or(|lease| lease.is_empty()) {
-        return Done::Failed("The remote branch has nothing that this one does not have any more. Push it as it is.".into());
-    }
-    let Some(key) = text(&root, "key") else { return Done::Failed(UPDATE.into()) };
-    match request(connection, &["push", id, &key, "replace"]) {
+/// Says yes with the key of the preview a question was built from: the
+/// step is done to what the question showed, or not at all.
+pub fn confirm(connection: &Connection, id: &str, verb: &str, key: &str, more: &[&str]) -> Done {
+    let mut args = vec![verb, id, key];
+    args.extend(more);
+    match request(connection, &args) {
         Ok(body) => said(connection, id, &body),
         Err(reason) => failed(connection, id, reason),
     }
 }
 
-/// Keeps these files in Git's stash and puts them back as the last commit
-/// has them. Only files the person saw go: one that changed since it was
-/// listed is left as it is.
-pub fn discard(connection: &Connection, id: &str, files: &[String]) -> Done {
-    let key = match request(connection, &["discard", id]).and_then(|body| key(&body)) {
+/// Reads the preview a question is built from, so that the question acts on
+/// what it shows: its key goes with the yes. `then` makes the question's
+/// words from the preview, or says why there is nothing to ask.
+pub fn asked(connection: &Connection, id: &str, verb: &str, mut asking: Asking, then: impl FnOnce(Asking, &str) -> Result<Asking, String>) -> Done {
+    let body = match request(connection, &[verb, id]) {
+        Ok(body) => body,
+        Err(reason) => return failed(connection, id, reason),
+    };
+    asking.key = match key(&body) {
         Ok(key) => key,
         Err(reason) => return Done::Failed(reason),
     };
-    let mut args = vec!["discard", id, &key, "--"];
+    match then(asking, &body) {
+        Ok(asking) => Done::Ask(Box::new(asking)),
+        Err(reason) => Done::Failed(reason),
+    }
+}
+
+/// Goes on with a paused operation, at once, or after a question where it
+/// runs the repository's hooks, as a commit tells of them.
+pub fn go_on(connection: &Connection, id: &str) -> Done {
+    let body = match request(connection, &["continue", id]) {
+        Ok(body) => body,
+        Err(reason) => return failed(connection, id, reason),
+    };
+    let Some(root) = read(&body) else { return Done::Failed(UPDATE.into()) };
+    let Some(key) = text(&root, "key") else { return Done::Failed(UPDATE.into()) };
+    if !flag(&body, &root, "hooks").unwrap_or(false) {
+        return confirm(connection, id, "continue", &key, &[]);
+    }
+    let verb = text(&root, "operation").unwrap_or_else(|| "merge".into());
+    let what = if verb == "merge" { "Committing the merge" } else { "Going on" };
+    Done::Ask(Box::new(Asking {
+        connection: connection.clone(),
+        id: id.into(),
+        what: Asked::Continue,
+        title: format!("Continue the {verb}?"),
+        lines: vec![(false, format!("{what} runs this repository’s hooks, as a commit does."))],
+        accept: format!("Continue {}", capital(&verb)),
+        check: None,
+        key,
+    }))
+}
+
+/// The words of the question before a push that replaces the remote
+/// branch, from the preview that holds where that branch is: the push takes
+/// its place only while it is still there.
+pub fn replacing(mut asking: Asking, body: &str) -> Result<Asking, String> {
+    let root = read(body).ok_or(UPDATE)?;
+    let lease = text(&root, "lease").filter(|lease| !lease.is_empty())
+        .ok_or("The remote branch has nothing that this one does not have any more. Push it as it is.")?;
+    let target = format!("{}/{}", visible(&text(&root, "remote").unwrap_or_default()), visible(&text(&root, "target").unwrap_or_default()));
+    let theirs = match count(body, &root, "replacing").unwrap_or(0) {
+        0 => "commits".to_owned(),
+        1 => "1 commit".to_owned(),
+        count => format!("{count} commits"),
+    };
+    asking.lines = vec![
+        (true, format!("{target} has {theirs} that this branch no longer has: how it was before it was rewritten. The push puts this branch in their place.")),
+        (false, "If someone pushed to it since this question opened, nothing is replaced and the panel says so.".into()),
+    ];
+    asking.what = Asked::Replace { lease };
+    Ok(asking)
+}
+
+/// Keeps these files in Git's stash and puts them back as the last commit
+/// has them, with the key of the preview the question showed.
+pub fn discard(connection: &Connection, id: &str, key: &str, files: &[String]) -> Done {
+    let mut args = vec!["discard", id, key, "--"];
     args.extend(files.iter().map(String::as_str));
     let body = match request(connection, &args) {
         Ok(body) => body,
@@ -118,6 +168,8 @@ pub struct Branches {
     pub remote: Vec<String>,
     /// Branches checked out in another folder, each with that folder.
     pub held: Vec<(String, String)>,
+    /// The key of this list: a switch is done to what it showed.
+    pub key: String,
 }
 
 /// Settles one file of a paused operation: `ours`, `theirs`, `keep` or
@@ -138,17 +190,13 @@ pub fn branches(connection: &Connection, id: &str) -> Done {
             Some(crate::json::Kind::Object(members)) => members.iter().filter_map(|member| Some((member.name.clone(), member.value.as_str()?.to_owned()))).collect(),
             _ => Vec::new(),
         };
-        Some(Branches { current: text(&root, "current")?, changed, local: list("local")?, remote: list("remote")?, held })
+        Some(Branches { current: text(&root, "current")?, changed, local: list("local")?, remote: list("remote")?, held, key: text(&root, "key")? })
     });
     parsed.map_or_else(|| Done::Failed(UPDATE.into()), Done::Branches)
 }
 
-pub fn switch(connection: &Connection, id: &str, to: &str, new: bool, keep: bool) -> Done {
-    let key = match request(connection, &["branches", id]).and_then(|body| key(&body)) {
-        Ok(key) => key,
-        Err(reason) => return Done::Failed(reason),
-    };
-    let mut args = vec!["switch", id, &key, to];
+pub fn switch(connection: &Connection, id: &str, key: &str, to: &str, new: bool, keep: bool) -> Done {
+    let mut args = vec!["switch", id, key, to];
     if new {
         args.push("new");
     }

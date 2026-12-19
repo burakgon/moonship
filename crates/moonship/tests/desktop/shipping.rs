@@ -1026,3 +1026,29 @@ fn a_form_that_cannot_be_had_says_why_and_is_asked_for_again() {
     ship.app.click("button settings");
     assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
 }
+
+#[test]
+fn a_replace_takes_no_commit_that_came_while_it_was_asked_about() {
+    let mut ship = Ship::new();
+    ship.write("README.md", "two\n");
+    ship.git(&["commit", "-qam", "Two"]);
+    ship.git(&["push", "-q", "-u", "origin", "topic"]);
+    ship.git(&["commit", "--amend", "-qm", "Two, better"]);
+    ship.stir();
+    ship.see(" Push (replaces the remote branch)…\n");
+    ship.app.click("ship next");
+    ship.see("\nship question ");
+    // Somebody pushes meanwhile, and a fetch sees it before the press.
+    let server = ship.host.0.join("server.git");
+    git_in(&ship.host.0, &ship.host.0, &["clone", "-q", "-b", "topic", server.to_str().unwrap(), "teammate"]);
+    let teammate = ship.host.0.join("teammate");
+    std::fs::write(teammate.join("theirs.txt"), "theirs\n").unwrap();
+    git_in(&teammate, &ship.host.0, &["add", "theirs.txt"]);
+    git_in(&teammate, &ship.host.0, &["commit", "-qm", "Theirs"]);
+    git_in(&teammate, &ship.host.0, &["push", "-q", "origin", "topic"]);
+    let theirs = git_in(&teammate, &ship.host.0, &["rev-parse", "HEAD"]);
+    ship.git(&["fetch", "-q", "origin"]);
+    ship.app.click("ship confirm");
+    ship.see("changed while you were asked");
+    assert_eq!(git_in(&server, &ship.host.0, &["rev-parse", "topic"]), theirs);
+}

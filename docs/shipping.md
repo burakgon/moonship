@@ -92,24 +92,35 @@ your browser.
 
 ```sh
 moonship projects fetch WORKSPACE
+moonship projects fetch WORKSPACE 60
 moonship projects pull WORKSPACE
 moonship projects pull WORKSPACE KEY
 moonship projects update WORKSPACE
 moonship projects update WORKSPACE KEY merge
 moonship projects update WORKSPACE KEY rebase
 moonship projects push WORKSPACE KEY replace
+moonship projects push WORKSPACE KEY replace LEASE
 ```
 
 `fetch` looks at the branch's remote now. It never asks for a password:
-where the remote wants one, it says so and fetches nothing. The pull and
+where the remote wants one, it says so and fetches nothing. It has 30
+seconds, or the number given, up to 180; one that takes longer says so,
+and the panel gives its next look twice the time. A look the remote did
+not answer stops the panel's own looks until a Fetch from the menu goes
+through. The pull and
 update previews name the branch, where the commits come from (`from`),
 `incoming` and `outgoing` counts, `how` it goes (`fast-forward`, `merge`
 or `rebase`) and the changed files that the incoming commits touch too.
 `rebase` is true where an update may rebase: only while the branch is not
 on its remote. After a rebase or an amend of pushed commits, the push
-preview has `replaces` true and the `lease`, the remote tip it expects;
+preview has `replaces` true, the `lease`, the remote tip it expects, and
+in `replacing` how many commits of the remote branch it takes away.
 `push WORKSPACE KEY replace` pushes with that lease, so a commit someone
-pushed since is never lost.
+pushed since is never lost; with the `LEASE` the question showed, a fetch
+since that moved the remote-tracking branch refuses it with "changed
+while you were asked". It replaces only a branch that was rewritten: the
+remote's tip was this branch's once, or each commit only the remote has is
+here again with the same patch.
 
 ## Conflicts
 
@@ -123,12 +134,16 @@ moonship projects refused WORKSPACE
 ```
 
 The previews of `continue`, `abort` and `resolve` name the operation and
-its files. `resolve` takes `ours` or `theirs` (that side's whole file, as
+its files, and that of `continue` says in `hooks` whether going on runs the
+repository's hooks. Their key holds each file of the conflict as it is in
+the folder: a file resolved or written to after the preview refuses the
+key. `resolve` takes `ours` or `theirs` (that side's whole file, as
 Git's `checkout --ours` and `--theirs` name the sides), `keep` (the file as
 it is in the folder) or `delete`. `undo` puts a settled file back in
-conflict with the text it had just before, hand edits included, until the
-operation goes on. It refuses a file written to since it was settled, and
-one settled by hand elsewhere. `continue` stages the files whose markers are gone and
+conflict with the text it had just before, hand edits included, at any
+size and a link as a link, until the operation goes on. It refuses a file
+written to since it was settled, and one settled by hand elsewhere; where
+the text cannot be given back whole, nothing changes. `continue` stages the files whose markers are gone and
 lets Git finish; a rebase can stop again at its next commit. `refused`
 gives what a hook printed when it refused a commit.
 
@@ -153,8 +168,12 @@ branches of the project's own folder, local and on its remotes, and in
 `held` those checked out in other folders, which a switch refuses.
 `switch` with `keep` stashes the changed files on the branch left, and
 the answer of `ship` offers them back in `kept` on return; with `carry`
-they go along as Git takes them. A workspace with a folder of its own
-keeps its branch.
+they go along as Git takes them. A switch that fails brings back the
+entry it made, only that one and only on the branch it was made on;
+otherwise the files stay in the stash and the answer says so. A workspace
+with a folder of its own keeps its branch. `discard`, `restore`,
+`resolve`, `continue` and `abort` refuse a repository whose own settings
+name a program of their own, as commit and push do.
 
 ## Open or view a pull request
 

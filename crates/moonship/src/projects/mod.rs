@@ -75,11 +75,14 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   ship ID [--refresh]                   show the next step, optionally checking GitHub
   commit ID                             preview what is staged, what is not and a message
   commit ID KEY MESSAGE [-- PATH...]    commit what is staged, or exactly these files
-  push ID [KEY [replace]]               preview a push or confirm with its key;
+  push ID [KEY [replace [LEASE]]]       preview a push or confirm with its key;
                                         replace puts a rewritten branch in the
-                                        place of its remote copy, with a lease
-  fetch ID                              look at the branch's remote now, never
-                                        asking for a password
+                                        place of its remote copy, with a lease,
+                                        and refuses when the remote branch is
+                                        no longer at the preview's LEASE
+  fetch ID [SECONDS]                    look at the branch's remote now, never
+                                        asking for a password; SECONDS (30 to
+                                        180) is how long it may take
   pull ID [KEY]                         preview or bring in the commits of the
                                         branch's remote copy
   update ID [KEY [merge|rebase]]        preview or bring in the new commits of

@@ -337,12 +337,12 @@ pub struct State {
     pub onward: bool,
 }
 
-fn flag(body: &str, value: &Value, key: &str) -> Option<bool> {
+pub(super) fn flag(body: &str, value: &Value, key: &str) -> Option<bool> {
     let value = value.get(key)?;
     matches!(value.kind, Kind::Bool).then(|| &body[value.start..value.end] == "true")
 }
 
-fn count(body: &str, value: &Value, key: &str) -> Option<usize> {
+pub(super) fn count(body: &str, value: &Value, key: &str) -> Option<usize> {
     number(body, value.get(key)?).map(|n| n as usize)
 }
 
