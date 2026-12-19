@@ -743,11 +743,14 @@ impl Talk {
         self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds(driver) && !driver.blocked() && !self.queue().is_empty()
     }
 
-    /// The files are kept: the message that waited for them goes.
+    /// The files are kept: the message that waited for them goes, sent or
+    /// waiting. Left to the next look, a waiting one would have the files
+    /// kept for it again, and so on for ever.
     pub fn open_gate(&mut self, driver: &mut dyn Driver) {
         self.gate = false;
-        if let Some(item) = self.gated.take() {
-            self.deliver(item, false, driver);
+        match self.gated.take() {
+            Some(item) => self.deliver(item, false, driver),
+            None => self.next(driver),
         }
     }
 
@@ -1876,6 +1879,19 @@ mod tests {
         t.apply(Event::Ended("done"), &mut d);
         t.next(&mut d);
         assert_eq!(d.sent, ["first", "second"]);
+        // One that waited (for an agent to be gone, for a yes) and is due
+        // goes as the files are kept for it.
+        t.apply(Event::Ended("done"), &mut d);
+        t.held = Some("held".into());
+        let third = t.request(&person(), &request(r#"{"key":"c","do":"send","text":"third","when":"after"}"#), &mut d);
+        let third = J::parse(&third).unwrap().str("id").unwrap().to_owned();
+        assert_eq!(t.item(&third).unwrap().str("state"), Some("waiting"));
+        t.held = None;
+        t.gate = true;
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first", "second", "third"]);
     }
 
     #[test]
