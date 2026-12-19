@@ -269,6 +269,11 @@ pub enum MenuItem {
     Separator,
 }
 
+/// Parts a contextual menu item's title from a dim line under it: what a
+/// press on it runs, say. A menu that dims no part of a row shows it after
+/// the title, past a middle dot.
+pub const MENU_DETAIL: char = '\u{1f}';
+
 /// Where a pasted picture is written: a folder of this process's own, for
 /// as long as the computer keeps its temporary files, each picture by its
 /// number.

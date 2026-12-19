@@ -263,6 +263,7 @@ methods! {
     fn submenu() -> Id = Instance c"NSMenuItem" c"submenu";
     fn set_item_title(title: Id) = Instance c"NSMenuItem" c"setTitle:";
     fn set_item_state(state: isize) = Instance c"NSMenuItem" c"setState:";
+    fn set_subtitle(text: Id) = Instance c"NSMenuItem" c"setSubtitle:";
     fn item_state() -> isize = Instance c"NSMenuItem" c"state";
     fn windows_menu() -> Id = Instance c"NSApplication" c"windowsMenu";
     fn set_windows_menu(menu: Id) = Instance c"NSApplication" c"setWindowsMenu:";
@@ -576,6 +577,7 @@ impl Window {
                     pasteboard: RefCell::new(None),
                     pasteboard_stand_in: RefCell::new(None),
                     option: Cell::new(OptionKey::default()),
+                    every_key: Cell::new(false),
                     layout: RefCell::new(None),
                     pretended: RefCell::new(None),
                     menu: RefCell::new(None),
@@ -1263,6 +1265,12 @@ impl View {
         state_of(self.0).option.get()
     }
 
+    /// Has the view take every key pressed before the menus do, or no
+    /// longer: so that a key a command has can be recorded for another.
+    pub fn take_every_key(self, all: bool) {
+        state_of(self.0).every_key.set(all);
+    }
+
     /// Makes the view take this input source for the one selected, as
     /// Option is Alt or not by it: for tests, which cannot change the
     /// user's.
@@ -1736,6 +1744,9 @@ struct State {
     /// in a session without a desktop login, as over SSH.
     pasteboard_stand_in: RefCell<Option<String>>,
     option: Cell<OptionKey>,
+    /// Every key is the view's, and none the menus': while a shortcut is
+    /// being recorded.
+    every_key: Cell<bool>,
     /// The input source tests pretend is selected.
     layout: RefCell<Option<String>>,
     /// What the key a test hands the view types with no modifiers and with
@@ -2128,7 +2139,12 @@ fn show_menu(view: Id, items: &[MenuItem], at: Option<(f64, f64)>) -> Result<(),
                     }
                     MenuItem::Hidden(..) | MenuItem::Services => continue,
                 };
+                // The dim line under the title, where it has one.
+                let (title, detail) = title.split_once(MENU_DETAIL).map_or((title, None), |(title, detail)| (title, Some(detail)));
                 let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string("")?.as_id());
+                if let Some(detail) = detail {
+                    set_subtitle(added, cf::string(detail)?.as_id());
+                }
                 if let Some(tag) = tag {
                     set_tag(added, tag);
                     set_target(added, view);
@@ -2414,7 +2430,8 @@ extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
         && held & command == 0
         && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/")
         || held == command && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY)
-        || for_text(&key);
+        || for_text(&key)
+        || state_of(this).every_key.get();
     if taken {
         key_down(this, sel, event);
     }

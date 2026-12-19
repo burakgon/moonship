@@ -9,6 +9,9 @@ const RELATIVE: isize = MENU + 3;
 const FULL: isize = MENU + 4;
 const REVEAL: isize = MENU + 5;
 const REVIEW: isize = MENU + 6;
+/// actions: Open In, with the editor used last and with another.
+const OPEN_IN: isize = MENU + 7;
+const OPEN_IN_MENU: isize = MENU + 8;
 
 pub(super) struct Target {
     source: Source,
@@ -52,6 +55,12 @@ impl Viewer {
             };
             items.push(MenuItem::Choice(label.into(), REVEAL));
         }
+        if let Some((_, name, more)) = self.editor_for(directory) {
+            items.push(MenuItem::Choice(format!("Open in {name}"), OPEN_IN));
+            if more {
+                items.push(MenuItem::Choice("Open In…".into(), OPEN_IN_MENU));
+            }
+        }
         self.explorer.menu = Some(Target {
             source: source.clone(),
             catalog: catalog.clone(),
@@ -68,7 +77,7 @@ impl Viewer {
 
     pub(in crate::app::window) fn file_menu_input(&mut self, view: View, event: &Event) -> bool {
         let Event::Command(n) = event else { return false };
-        if !(MENU..=REVIEW).contains(n) {
+        if !(MENU..=OPEN_IN_MENU).contains(n) {
             return false;
         }
         let Some(target) = self.explorer.menu.take() else {
@@ -104,6 +113,15 @@ impl Viewer {
                 {
                     file.split.get_or_insert(5000);
                     file.terminal_focus = false;
+                }
+            }
+            OPEN_IN | OPEN_IN_MENU => {
+                let Some(path) = full.to_str() else { return true };
+                let opened = crate::app::editors::Target { path: path.to_owned(), line: None, folder: target.directory, root: Some(target.catalog.root.clone()) };
+                if *n == OPEN_IN_MENU {
+                    self.editors_menu(view, opened, None);
+                } else if let Some((id, ..)) = self.editor_for(target.directory) {
+                    self.open_in(view, id, opened);
                 }
             }
             REVIEW if !target.directory => {

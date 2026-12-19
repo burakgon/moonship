@@ -33,7 +33,9 @@ enum Step {
     Lands,
 }
 
-/// A client's message on its way into the Terminal.
+/// A client's message on its way into the Terminal, or a line run with `!`
+/// (`shell`), which has no id: no message of the chat's is it, and Pi's file
+/// tells its run.
 #[derive(Debug)]
 struct Out {
     id: String,
@@ -208,7 +210,7 @@ impl Follow {
 
     fn tell_state(&mut self) {
         let works = matches!(self.told.status.as_str(), "working" | "blocked");
-        let mut can = vec![J::from("queue"), J::from("steer")];
+        let mut can = vec![J::from("queue"), J::from("steer"), J::from("shell")];
         if works {
             can.push(J::from("stop"));
         }
@@ -267,7 +269,7 @@ impl Follow {
     fn end(&mut self, why: &str) {
         while let Some(out) = self.out.pop_front() {
             if out.step == Step::Lands {
-                self.events.push(Event::Unsure(out.id));
+                self.told_of(out.id, Event::Unsure);
             } else {
                 self.failed(out, why);
             }
@@ -275,7 +277,26 @@ impl Follow {
         self.over = true;
     }
 
+    /// What became of what was typed, told of its message: a line run with
+    /// `!` has none.
+    fn told_of(&mut self, id: String, event: fn(String) -> Event) {
+        if !id.is_empty() {
+            self.events.push(event(id));
+        }
+    }
+
     fn failed(&mut self, out: Out, why: &str) {
+        // A line run with `!` did not go: a note says so, and why.
+        if out.id.is_empty() {
+            self.notes += 1;
+            let note = J::obj()
+                .with("id", format!("note-shell-{}-{}", std::process::id(), self.notes))
+                .with("kind", "note")
+                .with("tone", "bad")
+                .with("text", format!("{} did not run: {why}", out.text));
+            self.events.push(Event::Set(note));
+            return;
+        }
         self.expected.retain(|(id, _, _)| *id != out.id);
         let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files)).with("key", out.key.as_str()).with("state", "failed").with("why", why);
         self.events.push(Event::Set(item));
@@ -310,10 +331,10 @@ impl Follow {
                 // Taken once the prompt lets it go.
                 let id = self.out[0].id.clone();
                 if draft.as_deref().is_some_and(|d| d.trim().is_empty()) {
-                    self.events.push(Event::Sent(id));
+                    self.told_of(id, Event::Sent);
                     self.next_out(now);
                 } else if now >= until {
-                    self.events.push(Event::Unsure(id));
+                    self.told_of(id, Event::Unsure);
                     self.next_out(now);
                 } else {
                     self.out[0].at = now + STEP;
@@ -490,24 +511,34 @@ impl Driver for Follow {
             words.push_str(path);
         }
         // Pi's prompt runs all of what begins with `!`, and nothing typed
-        // keeps that words there: only one line with nothing attached goes,
-        // as a command, as in a chat of Pi's own; what else Pi would run is
-        // refused here.
-        let command = message.files.is_empty() && super::bang(&words).is_some();
-        if !command && super::runs(&words).is_some() {
-            return Err(if message.files.is_empty() {
-                "In its Terminal, Pi runs a message that begins with ! as one command. Send the command alone on one line, or begin the message with a word."
-            } else {
-                "Send a command without files."
-            }
-            .into());
+        // keeps that words there; a message is words, so Pi would run what
+        // the person never asked to (a paste, a draft taken up, words handed
+        // over, a message from the queue): refused. A command goes as one
+        // typed after a `!` into the chat's empty field (`asks`).
+        if super::runs(&words).is_some() {
+            return Err("In its Terminal, Pi runs a message that begins with ! as a command. Type ! first in the empty field to run one, or begin the message with a word.".into());
         }
         let now = Instant::now();
-        if !command {
-            self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
-        }
+        self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
         self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now });
         Ok(false)
+    }
+
+    /// A line typed after a `!` into the chat's empty field (`shell`):
+    /// typed into Pi's prompt with its `!`, as a person runs one there, once
+    /// Pi is quiet; `!!` keeps its output from the model.
+    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if what != "shell" || request.flag("stop") {
+            return Err(crate::chat::asked::NOT_HERE.into());
+        }
+        let (hidden, command) = super::shell_line(request.str("command").unwrap_or_default()).ok_or("Write the command after the !, on one line.")?;
+        if matches!(self.told.status.as_str(), "working" | "blocked") {
+            return Err("Pi runs a command once it is quiet. Run it again then.".into());
+        }
+        let words: String = format!("{}{command}", if hidden { "!!" } else { "!" }).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+        let now = Instant::now();
+        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now });
+        Ok(Some(J::obj()))
     }
 
     fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {

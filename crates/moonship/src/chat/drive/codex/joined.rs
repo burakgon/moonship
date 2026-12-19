@@ -6,6 +6,8 @@
 //! chat's own (`own`), which Codex's own program joins in the Terminal when
 //! the person wants it there. Nothing is typed into a Terminal.
 
+mod parity;
+
 use super::items;
 use super::own::{self, Chosen, Own};
 use crate::chat::drive::claude::uuid_of;
@@ -63,6 +65,8 @@ enum For {
     /// Whether another conversation that asks is a sub-agent's of this one.
     Whose(Beside),
     Rest,
+    /// A request of the chat's panels (0.29): its key, and what it was.
+    Look(String, &'static str),
 }
 
 /// What another conversation the server has open asks.
@@ -181,13 +185,28 @@ pub struct Joined {
     model: String,
     effort: String,
     mode: String,
+    /// What it may do unasked, in Moonship's words ("ask", "edits", "auto",
+    /// "full"; "" for a mix of Codex's own), and what was chosen for the
+    /// next turn, which begins with it (0.29).
+    access: String,
+    access_next: Option<String>,
     /// How much it thinks in its default mode, which another keeps to itself.
     base: J,
     elsewhere: Elsewhere,
     context: Option<J>,
+    /// The tokens the whole conversation used, as Codex counts them.
+    usage: Option<J>,
     state: J,
     over: bool,
     notes: u64,
+    /// The conversation a chat's own begins as a copy of, up to a turn:
+    /// Codex makes it as the next message is taken. A side question's is
+    /// not kept in Codex's list.
+    fork: Option<crate::chat::drive::back::Fork>,
+    side: bool,
+    /// Its plan used up, and until when where Codex told it, as last told
+    /// the chat.
+    limit: Option<J>,
 }
 
 impl Joined {
@@ -271,13 +290,26 @@ impl Joined {
             model: String::new(),
             effort: String::new(),
             mode: String::new(),
+            access: String::new(),
+            access_next: None,
             base: J::Null,
             elsewhere: Elsewhere::default(),
             context: None,
+            usage: None,
             state: J::obj(),
             over: false,
             notes: 0,
+            fork: None,
+            side: false,
+            limit: None,
         }
+    }
+
+    /// Begins as a copy of another conversation up to a turn, as the head
+    /// says; a side question's, not kept in Codex's list.
+    pub fn forked(&mut self, fork: Option<crate::chat::drive::back::Fork>, side: bool) {
+        self.fork = fork;
+        self.side = side;
     }
 
     fn own_mut(&mut self) -> Option<&mut Own> {
@@ -444,7 +476,18 @@ impl Joined {
         if let Some(model) = self.own_ref().and_then(|own| own.chosen.model.clone()) {
             params.set("model", model);
         }
-        let started = match self.exchange("thread/start", params, until) {
+        // A copy of another up to a turn; one up to before the first turn
+        // begins anew.
+        let fork = self.fork.clone().filter(|fork| fork.at.is_some());
+        if let Some(fork) = &fork {
+            params.set("threadId", fork.from.as_str());
+            params.set("lastTurnId", fork.at.as_deref().unwrap_or_default());
+            params.set("excludeTurns", true);
+        }
+        if self.side {
+            params.set("ephemeral", true);
+        }
+        let started = match self.exchange(if fork.is_some() { "thread/fork" } else { "thread/start" }, params, until) {
             Ok(started) => started,
             Err(why) => {
                 if why == GONE {
@@ -460,6 +503,9 @@ impl Joined {
         self.session = thread.str("id").unwrap_or_default().to_owned();
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.events.push(Event::Session(self.session.clone()));
+        if self.fork.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
         self.chosen(&started, started.str("reasoningEffort"));
         let Some(own) = self.own_mut() else { return true };
         let (effort, plan) = (own.chosen.effort.take(), own.chosen.mode.take().is_some_and(|mode| mode == "plan"));
@@ -760,6 +806,9 @@ impl Joined {
     fn hear(&mut self, message: &J) {
         let params = message.get("params").cloned().unwrap_or_default();
         match (message.get("id"), message.str("method")) {
+            // The account's limits name no conversation: they are every
+            // one's of it.
+            (None, Some(method @ "account/rateLimits/updated")) => self.goes_on(method, &params),
             (id, Some(method)) => {
                 // It tells of every conversation begun while this is here.
                 let thread = params.str("threadId").unwrap_or_default().to_owned();
@@ -819,7 +868,11 @@ impl Joined {
                 self.set(J::obj().with("id", format!("plan-{}", items::id(turn))).with("kind", "plan").with("steps", J::Arr(steps)).with("turn", named(turn)));
             }
             "turn/completed" => self.completed(params.get("turn").cloned().unwrap_or_default()),
-            "thread/tokenUsage/updated" => self.context = items::context(params).or(self.context.take()),
+            "account/rateLimits/updated" => self.tell_limit(crate::usage::codex::used_up(params)),
+            "thread/tokenUsage/updated" => {
+                self.context = items::context(params).or(self.context.take());
+                self.usage = items::usage(params).or(self.usage.take());
+            }
             "thread/name/updated" => self.called(params.str("threadName")),
             "thread/settings/updated" => {
                 let chosen = params.get("threadSettings").cloned().unwrap_or_default();
@@ -924,6 +977,13 @@ impl Joined {
         }
         self.behind(Some(&id));
         self.open.retain(|_, open| open.item.flag("behind"));
+        if crate::usage::codex::stopped_by_plan(&turn) {
+            // Its plan stops this turn: the chat may go on at the reset.
+            self.events.push(Event::State(J::obj().with("usedUp", true)));
+            self.tell_limit(self.limit.clone().or_else(|| Some(J::obj())));
+        } else if how == "done" {
+            self.tell_limit(None);
+        }
         if let Some(why) = why {
             self.note(&id, "bad", &why);
         }
@@ -942,11 +1002,27 @@ impl Joined {
         self.give(Instant::now());
     }
 
+    /// Its plan used up, and until when, or not: told the chat when it
+    /// changed.
+    fn tell_limit(&mut self, limit: Option<J>) {
+        if limit != self.limit {
+            self.events.push(Event::State(J::obj().with("limit", limit.clone().unwrap_or(J::Null))));
+            self.limit = limit;
+        }
+    }
+
     /// What Codex works with now, as its server tells it.
     fn chosen(&mut self, settings: &J, effort: Option<&str>) {
         self.model = settings.str("model").unwrap_or_default().to_owned();
         self.effort = effort.unwrap_or_default().to_owned();
         self.mode = settings.get("collaborationMode").and_then(|m| m.str("mode")).unwrap_or("default").to_owned();
+        if let Some(approval) = settings.get("approvalPolicy") {
+            let sandbox = settings.get("sandboxPolicy").or_else(|| settings.get("sandbox")).cloned().unwrap_or_default();
+            self.access = access_of(approval, settings.str("approvalsReviewer"), &sandbox).to_owned();
+            if self.access_next.as_deref() == Some(self.access.as_str()) {
+                self.access_next = None;
+            }
+        }
         if self.mode != "plan" {
             self.base = effort.map_or(J::Null, J::from);
             self.put_away_plan();
@@ -1036,6 +1112,7 @@ impl Joined {
     fn answered(&mut self, id: u64, message: &J) {
         let error = message.get("error").map(|e| e.str("message").unwrap_or("It did not say why.").to_owned());
         match (self.pending.remove(&id), error) {
+            (Some(For::Look(key, what)), error) => self.answered_for_panel(key, what, error.map_or_else(|| Ok(message.get("result").cloned().unwrap_or_default()), Err)),
             (Some(For::Whose(beside)), None) => self.whose(beside, message.get("result").unwrap_or(&J::Null)),
             (Some(For::Models), None) => self.models = message.get("result").map(|r| r.arr("data").to_vec()).unwrap_or_default(),
             (Some(For::Kept), None) => self.reverted(message.get("result").unwrap_or(&J::Null)),
@@ -1101,6 +1178,12 @@ impl Joined {
             let mut params = self.thread().with("clientUserMessageId", going.uuid.as_str()).with("input", items::input(&going.text, &going.files, false));
             if let Some(mode) = going.with {
                 params.set("collaborationMode", self.mode_of(mode));
+            }
+            // What it may do unasked, chosen since: from this turn on.
+            if let Some((approval, reviewer, sandbox)) = self.access_next.as_deref().and_then(policy_of) {
+                params.set("approvalPolicy", approval);
+                params.set("approvalsReviewer", reviewer);
+                params.set("sandboxPolicy", J::obj().with("type", sandbox));
             }
             self.call("turn/start", params, For::Message(going.uuid));
         }
@@ -1193,6 +1276,12 @@ impl Joined {
         let own = self.own_ref().is_some();
         if own {
             can.push(J::from("terminal"));
+            can.extend(["rewind", "fork", "side"].map(J::from));
+        }
+        // What its panels ask of Codex's server (0.29).
+        can.extend(["mcp", "shell", "review"].map(J::from));
+        if own && !self.active && !self.session.is_empty() {
+            can.push(J::from("clear"));
         }
         if self.active {
             can.push(J::from("stop"));
@@ -1205,9 +1294,22 @@ impl Joined {
             false => "quiet",
         };
         let mut options = items::options(&self.models, &self.model, &self.effort);
-        let choice = |id: &str, name: &str, about: &str| J::obj().with("id", id).with("name", name).with("about", about);
-        let modes = vec![choice("default", "Default", "Does what you ask"), choice("plan", "Plan", "Plans first and changes nothing")];
-        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", self.mode.as_str()).with("shown", if self.mode == "plan" { "Plan" } else { "Default" }).with("choices", J::Arr(modes)));
+        // What Codex may do unasked, in the words every agent's are said in,
+        // and planning first, a switch beside them (0.29). As T3 Code's
+        // `CodexAdapter.ts` and Orca's `codex-permission-policy.ts` map them.
+        let access = self.access_next.clone().unwrap_or_else(|| self.access.clone());
+        let mut modes: Vec<J> = ACCESS.iter().map(|(id, _, about)| crate::chat::drive::access_choice(id, id, about)).collect();
+        modes.push(crate::chat::drive::plan_choice("plan", "Plans first and changes nothing"));
+        let held = if access.is_empty() { "default".to_owned() } else { access.clone() };
+        if access.is_empty() {
+            modes.push(J::obj().with("id", "default").with("name", "Codex’s Settings").with("about", "As Codex's own settings say"));
+        }
+        let shown = if self.mode == "plan" { "Plan First".to_owned() } else { ACCESS.iter().find(|(id, ..)| *id == held).map_or("Codex’s Settings", |(_, name, _)| name).to_owned() };
+        let mut mode = J::obj().with("id", "mode").with("name", "Mode").with("value", if self.mode == "plan" { "plan" } else { held.as_str() }).with("shown", shown).with("choices", J::Arr(modes));
+        if self.mode == "plan" {
+            mode.set("before", held.as_str());
+        }
+        options.push(mode);
         // The form of a chat's own is its program's to tell.
         let mut state = J::obj().with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
         if !own {
@@ -1216,6 +1318,9 @@ impl Joined {
         }
         if let Some(context) = &self.context {
             state.set("context", context.clone());
+        }
+        if let Some(usage) = &self.usage {
+            state.set("usage", usage.clone());
         }
         if state.text() != self.state.text() {
             self.state = state.clone();
@@ -1239,6 +1344,9 @@ impl Driver for Joined {
     /// Codex's own program joins a chat's own conversation, whatever it
     /// does: the chat stays joined meanwhile.
     fn terminal(&mut self) -> Result<std::process::Command, String> {
+        if self.fork.is_some() {
+            return Err("Codex goes on from there with the next message: send it, then show the Terminal.".into());
+        }
         let (folder, session) = (self.folder.clone(), self.session.clone());
         let own = self.own_mut().ok_or("It goes on in its Terminal already.")?;
         let command = own.terminal(&folder, &session)?;
@@ -1269,6 +1377,46 @@ impl Driver for Joined {
 
     fn busy(&self) -> bool {
         self.active
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.own_ref().is_some_and(|own| !own.beside)
+    }
+
+    fn go_back(&mut self, _message: &J, before: Option<&str>) -> Result<(), String> {
+        if self.active || self.turn.is_some() {
+            return Err("Codex is working: stop it first.".into());
+        }
+        if !self.can_go_back() {
+            return Err("It goes on in the Terminal now: bring the chat back first.".into());
+        }
+        // A copy not made yet is cut in the conversation it copies.
+        let from = match &self.fork {
+            Some(fork) if self.session.is_empty() => fork.from.clone(),
+            _ => self.session.clone(),
+        };
+        let at = before.and_then(|turn| turn.strip_prefix("t-")).map(str::to_owned);
+        let fork = crate::chat::drive::back::Fork { from, at };
+        self.session.clear();
+        self.events.push(Event::Session(String::new()));
+        self.events.push(Event::Head(J::obj().with("fork", fork.json())));
+        self.fork = Some(fork);
+        self.tell_state();
+        Ok(())
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        if self.active || self.turn.is_some() {
+            return Err("Codex is working: stop it first.".into());
+        }
+        self.session = was.str("session").unwrap_or_default().to_owned();
+        self.fork = crate::chat::drive::back::Fork::of(was.get("fork"));
+        // Joined again, so that the server has it loaded.
+        if !self.session.is_empty() && self.socket.is_some() {
+            self.call("thread/resume", self.thread().with("excludeTurns", true), For::Choice);
+        }
+        self.tell_state();
+        Ok(())
     }
 
     fn follows(&self) -> bool {
@@ -1388,6 +1536,14 @@ impl Driver for Joined {
             self.events.push(Event::Gone(vec![message.id.to_owned()]));
             return Ok(false);
         }
+        // `/init` with Codex's own words; the conversation shows `/init`.
+        if command == Some("init") && message.text.trim() == "/init" {
+            let words = self.init()?;
+            let item = J::obj().with("id", message.id).with("kind", "user").with("text", "/init").with("files", J::Arr(Vec::new())).with("key", message.key);
+            self.out.put(uuid_of(message.key), item, words, false, None);
+            self.give(Instant::now());
+            return Ok(false);
+        }
         if let Some(command) = command.filter(|command| COMMANDS.contains(command)) {
             return Err(format!("Codex takes /{command} in the Terminal only."));
         }
@@ -1477,15 +1633,22 @@ impl Driver for Joined {
             && let Some(own) = self.own_mut()
         {
             let kept = Some(value.to_owned());
+            let access = policy_of(value).is_some();
             match id {
                 "model" => own.chosen.model = kept,
                 "effort" => own.chosen.effort = kept,
+                // Choosing what it may do leaves planning, as with Claude.
+                "mode" if access => own.chosen.mode = None,
                 "mode" => own.chosen.mode = kept,
                 _ => return Err("Codex has no such option.".into()),
             }
             match id {
                 "model" => self.model = value.to_owned(),
                 "effort" => self.effort = value.to_owned(),
+                _ if access => {
+                    self.mode = "default".to_owned();
+                    self.access_next = Some(value.to_owned());
+                }
                 _ => self.mode = if value == "plan" { "plan" } else { "default" }.to_owned(),
             }
             self.tell_state();
@@ -1506,6 +1669,16 @@ impl Driver for Joined {
                 }
             }
             "effort" => params.set("effort", value),
+            // What it may do unasked goes with the next turn, which Codex
+            // keeps for those after; planning, if on, ends.
+            "mode" if policy_of(value).is_some() => {
+                self.access_next = (value != self.access).then(|| value.to_owned());
+                if self.mode != "plan" {
+                    self.tell_state();
+                    return Ok(());
+                }
+                params.set("collaborationMode", self.mode_of("default"));
+            }
             "mode" => params.set("collaborationMode", self.mode_of(if value == "plan" { "plan" } else { "default" })),
             _ => return Err("Codex has no such option.".into()),
         }
@@ -1517,8 +1690,15 @@ impl Driver for Joined {
         Err("Codex has nothing to do about this here.".into())
     }
 
+    fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        self.panel_asks(key, what, request)
+    }
+
     fn commands(&mut self) -> J {
-        J::Arr(vec![J::obj().with("name", "/compact").with("about", "Sum up the conversation so far, to make room").with("hint", "")])
+        J::Arr(vec![
+            J::obj().with("name", "/compact").with("about", "Sum up the conversation so far, to make room").with("hint", ""),
+            J::obj().with("name", "/init").with("about", "Write an AGENTS.md with what Codex should know of this project").with("hint", ""),
+        ])
     }
 
     fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
@@ -1529,7 +1709,57 @@ impl Driver for Joined {
                 self.call("thread/compact/start", self.thread(), For::Choice);
                 Ok(())
             }
+            // A chat's own begins another conversation at Codex's (0.29),
+            // as `/new` does there; what was said stays in sight.
+            "clear" if self.own_ref().is_none() => Err("It goes on in the Terminal: begin anew there.".into()),
+            "clear" if self.active => Err("Begin anew once it is quiet.".into()),
+            "clear" => {
+                self.session.clear();
+                self.context = None;
+                self.events.push(Event::Session(String::new()));
+                self.notes += 1;
+                let id = format!("anew-{}-{}", self.notes, self.tag);
+                self.note(&id, "plain", "A new conversation begins here: Codex no longer has what was said above in mind.");
+                self.tell_state();
+                Ok(())
+            }
             _ => Err("Do it in the Terminal.".into()),
         }
+    }
+}
+
+/// Moonship's words for what Codex may do unasked, with what each means
+/// for Codex (0.29).
+const ACCESS: [(&str, &str, &str); 4] = [
+    ("ask", "Ask First", "Reads and runs what changes nothing; asks before anything else"),
+    ("edits", "Accept Edits", "Edits and runs commands in the workspace; asks before going outside it"),
+    ("auto", "Auto", "Works in the workspace; its reviewer allows what is routine and asks you the rest"),
+    ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),
+];
+
+/// How Codex is told a choice: its approval policy, who reviews what it
+/// asks, and its sandbox, as T3 Code's `codexRuntimeModeTurnDefaults` and
+/// Orca's `codexStructuredPermissionPolicy` give them.
+fn policy_of(access: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match access {
+        "ask" => ("on-request", "user", "readOnly"),
+        "edits" => ("on-request", "user", "workspaceWrite"),
+        "auto" => ("on-request", "auto_review", "workspaceWrite"),
+        "full" => ("never", "user", "dangerFullAccess"),
+        _ => return None,
+    })
+}
+
+/// Which of Moonship's words a thread's approval policy, reviewer and
+/// sandbox are; "" where they are a mix of Codex's own.
+fn access_of(approval: &J, reviewer: Option<&str>, sandbox: &J) -> &'static str {
+    let sandbox = sandbox.str("type").or_else(|| sandbox.as_str()).unwrap_or_default();
+    let reviewed = matches!(reviewer, Some("auto_review" | "guardian_subagent"));
+    match (approval.as_str(), sandbox) {
+        (Some("never"), "dangerFullAccess" | "danger-full-access") => "full",
+        (Some("on-request" | "untrusted"), "readOnly" | "read-only") if !reviewed => "ask",
+        (Some("on-request"), "workspaceWrite" | "workspace-write") if reviewed => "auto",
+        (Some("on-request"), "workspaceWrite" | "workspace-write") => "edits",
+        _ => "",
     }
 }

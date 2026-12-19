@@ -1,4 +1,8 @@
 //! Single-line editing shared by computer setup and workspace search.
+//! What is typed can be taken back a word at a time with Undo, and done
+//! again with Redo, as in a file or a message.
+use super::undo::Run;
+
 const MAX_FIELD_BYTES: usize = 4096;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -10,7 +14,54 @@ pub(super) struct TextField {
     pub(super) composing_cursor: usize,
     pub(super) dragging: bool,
     scrolled: Scrolled,
+    /// Kept aside, so that a form of many fields stays small.
+    history: Box<History>,
 }
+
+/// A field's text, and where its cursor and selection were.
+#[derive(Clone, Debug)]
+struct Step {
+    value: String,
+    cursor: usize,
+    anchor: usize,
+}
+
+/// What Undo takes back in a field, and what Redo does again. It says
+/// nothing of the text, as `Scrolled` does not: two fields that differ in
+/// it alone are equal, and a copy of a field begins with none, so that a
+/// text that keeps copies of its field to undo keeps no history in each.
+#[derive(Default)]
+struct History {
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    run: Run,
+    /// The text after the last change kept: one made from outside, which
+    /// sets the value itself, ends the history.
+    after: Option<String>,
+}
+
+/// How many changes a field takes back at most.
+const UNDOS: usize = 100;
+
+impl Clone for History {
+    fn clone(&self) -> Self {
+        History::default()
+    }
+}
+
+impl std::fmt::Debug for History {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "History({}, {})", self.undo.len(), self.redo.len())
+    }
+}
+
+impl PartialEq for History {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for History {}
 
 /// Where a field began to show its text when it was last looked at. It says
 /// nothing of the text: two fields that differ in it alone are equal.
@@ -36,7 +87,57 @@ impl TextField {
             composing_cursor: 0,
             dragging: false,
             scrolled: Scrolled::default(),
+            history: Box::default(),
         }
+    }
+
+    fn step(&self) -> Step {
+        Step { value: self.value.clone(), cursor: self.cursor, anchor: self.anchor }
+    }
+
+    /// Keeps the text as it was `before` the change that made `old` at
+    /// `start` of it `new`, for Undo: a letter typed after another, or
+    /// deleted after another, goes with it.
+    fn remember(&mut self, before: Step, start: usize, old: &str, new: &str) {
+        if before.value == self.value {
+            return;
+        }
+        let history = &mut self.history;
+        let outside = history.after.as_ref().is_some_and(|after| *after != before.value);
+        if outside {
+            history.undo.clear();
+        }
+        history.redo.clear();
+        let on = history.run.goes_on(start, old, new);
+        if !(on && !outside && !history.undo.is_empty()) {
+            if history.undo.len() >= UNDOS {
+                history.undo.remove(0);
+            }
+            history.undo.push(before);
+        }
+        history.after = Some(self.value.clone());
+    }
+
+    /// Takes back the last change, or does again the last taken back.
+    /// Whether the text changed. A text set from outside since then has no
+    /// history left.
+    pub(super) fn undo(&mut self, redo: bool) -> bool {
+        let history = &mut self.history;
+        if history.after.as_ref().is_some_and(|after| *after != self.value) {
+            **history = History::default();
+            return false;
+        }
+        let (from, to) = if redo { (&mut history.redo, &mut history.undo) } else { (&mut history.undo, &mut history.redo) };
+        let Some(step) = from.pop() else { return false };
+        to.push(Step { value: self.value.clone(), cursor: self.cursor, anchor: self.anchor });
+        history.run.end();
+        history.after = Some(step.value.clone());
+        let len = step.value.len();
+        self.value = step.value;
+        self.cursor = clamp_char_boundary(&self.value, step.cursor.min(len));
+        self.anchor = clamp_char_boundary(&self.value, step.anchor.min(len));
+        self.clear_composing();
+        true
     }
 
     pub(super) fn clear_composing(&mut self) {
@@ -71,13 +172,22 @@ impl TextField {
     }
 
     pub(super) fn delete_selection(&mut self) -> bool {
+        let before = self.step();
         let Some((a, b)) = self.selection() else {
             return false;
         };
-        self.value.replace_range(a..b, "");
-        self.cursor = a;
-        self.anchor = a;
+        let old = self.value[a..b].to_owned();
+        self.cut(a..b);
+        self.remember(before, a, &old, "");
         true
+    }
+
+    /// Takes `range` out of the text, the cursor where it was.
+    fn cut(&mut self, range: std::ops::Range<usize>) {
+        let at = range.start;
+        self.value.replace_range(range, "");
+        self.cursor = at;
+        self.anchor = at;
     }
 
     pub(super) fn insert(&mut self, raw: &str, pasted: bool) -> bool {
@@ -85,16 +195,33 @@ impl TextField {
         if clean.is_empty() {
             return false;
         }
-        self.delete_selection();
+        let before = self.step();
+        let (start, old) = match self.selection() {
+            Some((a, b)) => (a, self.value[a..b].to_owned()),
+            None => (self.cursor, String::new()),
+        };
+        if let Some((a, b)) = self.selection() {
+            self.cut(a..b);
+        }
         let room = MAX_FIELD_BYTES.saturating_sub(self.value.len());
         let cut = floor_char_boundary(&clean, room);
         if cut == 0 {
-            return false;
+            let changed = before.value != self.value;
+            self.remember(before, start, &old, "");
+            return changed;
         }
         let piece = &clean[..cut];
         self.value.insert_str(self.cursor, piece);
         self.cursor += piece.len();
         self.anchor = self.cursor;
+        // A paste is a change of its own, whatever its length.
+        if pasted {
+            self.history.run.end();
+            self.remember(before, start, &old, "\n");
+        } else {
+            let new = self.value[start..self.cursor].to_owned();
+            self.remember(before, start, &old, &new);
+        }
         true
     }
 
@@ -112,9 +239,9 @@ impl TextField {
         } else {
             prev_cluster(&self.value, self.cursor)
         };
-        self.value.replace_range(target..self.cursor, "");
-        self.cursor = target;
-        self.anchor = target;
+        let (before, old) = (self.step(), self.value[target..self.cursor].to_owned());
+        self.cut(target..self.cursor);
+        self.remember(before, target, &old, "");
         true
     }
 
@@ -132,8 +259,10 @@ impl TextField {
         } else {
             next_cluster(&self.value, self.cursor)
         };
-        self.value.replace_range(self.cursor..target, "");
-        self.anchor = self.cursor;
+        let (before, old) = (self.step(), self.value[self.cursor..target].to_owned());
+        let at = self.cursor;
+        self.cut(at..target);
+        self.remember(before, at, &old, "");
         true
     }
 
@@ -482,6 +611,8 @@ impl TextField {
                     self.select_all();
                     return false;
                 }
+                // Undo, and Redo with Shift: a word at a time.
+                "z" => return self.undo(shift),
                 "c" | "x" => {
                     if let Some(t) = self.selected_text()
                         && view.set_pasteboard_text(t).is_ok()
@@ -778,6 +909,44 @@ mod tests {
         field.select_all();
         field.insert("\n\t npm run dev  \n npm test\n", true);
         assert_eq!(field.value, "npm run dev");
+    }
+
+    #[test]
+    fn undo_takes_back_a_word_at_a_time_and_never_a_text_set_from_outside() {
+        let mut field = TextField::default();
+        for letter in vt::graphemes("open the 👩🏽‍💻 door") {
+            field.insert(letter, false);
+        }
+        field.backspace(false, false);
+        field.backspace(false, false);
+        assert_eq!(field.value, "open the 👩🏽‍💻 do");
+        // What was deleted comes back together, then each word.
+        assert!(field.undo(false));
+        assert_eq!(field.value, "open the 👩🏽‍💻 door");
+        assert!(field.undo(false));
+        assert_eq!(field.value, "open the 👩🏽‍💻");
+        assert!(field.undo(false) && field.undo(false));
+        assert_eq!(field.value, "open");
+        assert!(field.undo(true));
+        assert_eq!((field.value.as_str(), field.cursor), ("open the", 8));
+        // A paste is one, and a change after an undo leaves nothing to redo.
+        field.insert("\n  quick \n", true);
+        assert_eq!(field.value, "open thequick");
+        assert!(field.undo(false));
+        assert_eq!(field.value, "open the");
+        field.insert("!", false);
+        assert!(!field.undo(true));
+        assert_eq!(field.value, "open the!");
+        // A text set from outside is not undone into what was before it.
+        field.value = "elsewhere".into();
+        field.cursor = 9;
+        assert!(!field.undo(false));
+        assert_eq!(field.value, "elsewhere");
+        // A copy of a field keeps no history of its own.
+        field.insert("s", false);
+        let mut copy = field.clone();
+        assert!(!copy.undo(false) && field.undo(false));
+        assert_eq!((copy.value.as_str(), field.value.as_str()), ("elsewheres", "elsewhere"));
     }
 
     #[test]

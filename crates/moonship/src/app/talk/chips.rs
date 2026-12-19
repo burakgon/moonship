@@ -1,0 +1,467 @@
+//! What goes into a chat's field besides words and files: quotes of what
+//! was selected anywhere, each saying where it is from, and a long paste
+//! kept as a file of its own; how what stands in the field is kept as a
+//! draft, put aside (parked) and filled from outside.
+
+use crate::chat::js::J;
+use std::path::PathBuf;
+
+/// What was selected somewhere and goes with the next message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quote {
+    /// Where it is from, as its chip says it: "src/render.rs:12-30",
+    /// "Terminal 3", "github.com/rust-lang", "Claude Code's answer".
+    pub from: String,
+    pub text: String,
+    /// Shown and sent as code (a terminal, a file, a diff), with the
+    /// language of its fence where known ("rust", or "" for none); None
+    /// for words.
+    pub code: Option<String>,
+}
+
+impl Quote {
+    pub fn j(&self) -> J {
+        let mut j = J::obj().with("from", self.from.as_str()).with("text", self.text.as_str());
+        if let Some(code) = &self.code {
+            j.set("code", code.as_str());
+        }
+        j
+    }
+
+    pub fn of(j: &J) -> Option<Quote> {
+        let text = j.str("text").filter(|t| !t.trim().is_empty())?.to_owned();
+        Some(Quote { from: j.str("from").unwrap_or_default().to_owned(), text, code: j.str("code").map(str::to_owned) })
+    }
+
+    /// How many lines it has.
+    pub fn lines(&self) -> usize {
+        self.text.trim_end_matches('\n').lines().count().max(1)
+    }
+
+    /// Its first line that says something, for its chip.
+    /// Its first line with words, as it reads: an answer's without the
+    /// marks of its Markdown.
+    pub fn first(&self) -> String {
+        let line = self.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        if self.code.is_some() {
+            return line.to_owned();
+        }
+        let line = line.trim_start_matches(['#', '>']).trim_start();
+        line.replace("**", "").replace("__", "").replace('`', "")
+    }
+
+    /// The quote as Markdown, as the agent reads it: a quoted block whose
+    /// first line says where it is from, code fenced inside it.
+    pub fn markdown(&self) -> String {
+        let mut out = String::new();
+        if !self.from.is_empty() {
+            out.push_str(&format!("> **{}**\n", self.from.replace('\n', " ")));
+        }
+        let body = self.text.trim_end_matches(['\n', '\r']);
+        match &self.code {
+            Some(language) => {
+                let fence = "`".repeat(longest_run(body, '`').max(2) + 1);
+                out.push_str(&format!("> {fence}{}\n", language.trim()));
+                for line in split_lines(body) {
+                    out.push_str(&format!("> {line}\n"));
+                }
+                out.push_str(&format!("> {fence}\n"));
+            }
+            None => {
+                if !self.from.is_empty() {
+                    out.push_str(">\n");
+                }
+                for line in split_lines(body) {
+                    if line.trim().is_empty() {
+                        out.push_str(">\n");
+                    } else {
+                        out.push_str(&format!("> {line}\n"));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Every line break counts, so that no text gets out of its quote.
+fn split_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split(['\n', '\u{2028}', '\u{2029}']).map(|l| l.strip_suffix('\r').unwrap_or(l))
+}
+
+fn longest_run(text: &str, c: char) -> usize {
+    let (mut most, mut now) = (0, 0);
+    for d in text.chars() {
+        now = if d == c { now + 1 } else { 0 };
+        most = most.max(now);
+    }
+    most
+}
+
+/// The words a message goes with: its quotes first, each a quoted block,
+/// then what was written.
+pub fn message(quotes: &[Quote], text: &str) -> String {
+    let mut out = String::new();
+    for quote in quotes {
+        out.push_str(&quote.markdown());
+        out.push('\n');
+    }
+    out.push_str(text);
+    if text.is_empty() {
+        while out.ends_with('\n') {
+            out.pop();
+        }
+    }
+    out
+}
+
+/// What another part puts into a chat's field (FOR-NEIGHBOURS.md).
+#[derive(Debug, Clone, Default)]
+pub struct Fill {
+    pub text: String,
+    pub quotes: Vec<Quote>,
+    /// Files already on the chat's computer, as a sent message's `files`
+    /// name them: each with its `path`, `name`, `type` and `bytes`.
+    pub kept: Vec<J>,
+    /// Files of this computer, sent along as dropped ones are.
+    pub local: Vec<String>,
+    /// In place of what stands there, which is parked first; else after it.
+    pub replace: bool,
+}
+
+impl Fill {
+    /// A quote alone, added to what stands there.
+    pub fn quote(quote: Quote) -> Fill {
+        Fill { quotes: vec![quote], ..Fill::default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.quotes.is_empty() && self.kept.is_empty() && self.local.is_empty()
+    }
+}
+
+/// A paste this long is a file of its own over the field: more lines than
+/// a field shows at once and then some, or a page of words.
+pub const PASTE_LINES: usize = 40;
+pub const PASTE_CHARS: usize = 5000;
+
+pub fn long_paste(text: &str) -> bool {
+    text.len() > PASTE_CHARS || text.lines().count() > PASTE_LINES
+}
+
+/// What a pasted text's chip is called, and what it says under that.
+pub const PASTED: &str = "Pasted text";
+
+/// The name of the file a quote too long for a draft goes as: where it
+/// is from, the last part of a path or an address.
+pub fn quote_file_name(from: &str) -> String {
+    let short = from.rsplit('/').map(str::trim).find(|s| !s.is_empty()).unwrap_or("a selection");
+    let short: String = short.chars().filter(|c| !c.is_control()).take(60).collect();
+    format!("Quote of {short}.txt")
+}
+
+pub fn pasted_lines(lines: usize) -> String {
+    if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") }
+}
+
+/// The folder of what is put aside for later and of long pastes: beside
+/// the drafts, this user's alone.
+fn folder(kind: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    std::env::var_os("MOONSHIP_RESTORE")?;
+    Some(crate::restore::path()?.parent()?.join("drafts").join(kind))
+}
+
+/// Writes a long paste to a file of its own among the drafts, where it
+/// stays until it is sent and the draft let go: its path.
+pub fn keep_pasted(text: &str) -> Option<PathBuf> {
+    use std::io::Write;
+    let path = kept_path("pasted", "txt")?;
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).ok()?;
+    file.write_all(text.as_bytes()).ok()?;
+    Some(path)
+}
+
+/// A new file, empty, for what a draft keeps of its own among the drafts
+/// (a long paste, a picture marked): this user's alone. Those nobody came
+/// back to for three months go, where no draft names them.
+pub fn kept_path(kind: &str, extension: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let folder = folder(kind)?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
+    sweep(&folder);
+    let mut mark = [0u8; 8];
+    crate::sys::random(&mut mark).ok()?;
+    let name: String = mark.iter().map(|b| format!("{b:02x}")).collect();
+    let path = folder.join(format!("{name}.{extension}"));
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
+    Some(path)
+}
+
+/// Takes away the files of `folder` nobody came back to for three months
+/// that no field kept and no draft put aside names. Where one of those
+/// cannot be read, nothing goes.
+fn sweep(folder: &std::path::Path) {
+    let old = |meta: &std::fs::Metadata| meta.is_file() && meta.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(90 * 86_400)));
+    let gone: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.metadata().is_ok_and(|m| old(&m))).map(|e| e.path()).collect();
+    if gone.is_empty() {
+        return;
+    }
+    let Some(named) = drafts_kept() else { return };
+    for path in gone {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && !named.iter().any(|draft| draft.contains(name))
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Every draft kept on this computer, as written: each chat's field and
+/// every list put aside. None where one of them cannot be read.
+fn drafts_kept() -> Option<Vec<String>> {
+    let mut drafts = Vec::new();
+    let fields = crate::restore::path()?.parent()?.join("drafts");
+    let entries = match std::fs::read_dir(&fields) {
+        Ok(entries) => entries.collect::<Result<Vec<_>, _>>().ok()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "json") && entry.metadata().ok()?.is_file() {
+            drafts.push(String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned());
+        }
+    }
+    for path in crate::app::kept::all("parked").ok()? {
+        if let Some(bytes) = crate::app::kept::read(&path).ok()? {
+            drafts.push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Some(drafts)
+}
+
+/// A file a draft kept of its own, taken up again: it counts as come back
+/// to. Files of the person's own, dropped in, are never touched.
+pub fn come_back_to(path: &std::path::Path) {
+    let ours = ["pasted", "marked"].iter().filter_map(|kind| folder(kind)).any(|folder| path.starts_with(folder));
+    if ours && let Ok(file) = std::fs::File::options().write(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// Drafts put aside, of a project of a computer, the newest last: each
+/// the whole of a field as `Composer::draft` gives it, with when it was
+/// parked and the conversation it was written in.
+pub struct Parked {
+    path: Option<PathBuf>,
+    pub drafts: Vec<J>,
+    /// Why the list on the disk could not be read: it is never written
+    /// over, and nothing is put aside or let go until it can be.
+    pub unreadable: Option<String>,
+}
+
+/// No more are kept of a project: the oldest goes.
+const PARKED_MOST: usize = 50;
+
+/// Counts the changes to parked drafts in this window, for every chat of
+/// a project to tell how many it has.
+static PARKED_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn parked_changes() -> u64 {
+    PARKED_CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Parked {
+    pub fn of(computer: &str, project: &str) -> Parked {
+        Parked::at(crate::app::kept::path("parked", &[computer, project]))
+    }
+
+    /// The list kept at `path`. A file that is there and cannot be read,
+    /// or is no list, is not taken for an empty list.
+    pub fn at(path: Option<PathBuf>) -> Parked {
+        let read = path.as_deref().map_or(Ok(None), crate::app::kept::read);
+        let (drafts, unreadable) = match read {
+            Ok(None) => (Vec::new(), None),
+            Ok(Some(bytes)) => match String::from_utf8(bytes).ok().and_then(|text| J::parse(&text)) {
+                Some(J::Arr(list)) => (list.into_iter().filter(|d| matches!(d, J::Obj(_))).collect(), None),
+                _ => (Vec::new(), Some("it is not a list this Moonship reads".to_owned())),
+            },
+            Err(why) => (Vec::new(), Some(why)),
+        };
+        Parked { path, drafts, unreadable }
+    }
+
+    /// What the field says where the list could not be read.
+    pub fn unreadable_words(why: &str) -> String {
+        format!("The drafts put aside here could not be read ({why}): none is put aside or let go until they can be.")
+    }
+
+    fn keep(&self) -> Result<(), String> {
+        if let Some(why) = &self.unreadable {
+            return Err(Self::unreadable_words(why));
+        }
+        let Some(path) = &self.path else { return Err("There is nowhere to keep it.".into()) };
+        let bytes = if self.drafts.is_empty() { Vec::new() } else { J::Arr(self.drafts.clone()).text().into_bytes() };
+        PARKED_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::app::kept::put(path, &bytes).map_err(|e| match e.kind() {
+            std::io::ErrorKind::FileTooLarge => format!("The drafts put aside in this project would pass {} MB with this one: let one go first (/drafts).", crate::app::kept::MOST >> 20),
+            _ => format!("It could not be kept ({e})."),
+        })
+    }
+
+    /// Puts a draft aside; whether it was kept. A full list takes no more
+    /// rather than let the oldest go: a draft is never lost.
+    pub fn park(&mut self, draft: J, chat: &str) -> Result<(), String> {
+        if self.drafts.len() >= PARKED_MOST {
+            return Err(format!("{PARKED_MOST} drafts are put aside in this project: take one up or let one go first (/drafts)."));
+        }
+        self.drafts.push(draft.with("parked", crate::chat::js::now_ms()).with("chat", chat));
+        if let Err(why) = self.keep() {
+            self.drafts.pop();
+            return Err(why);
+        }
+        Ok(())
+    }
+
+    /// Takes a draft up again, by its place in the list, and puts `field`
+    /// (what stood in the field) aside in its place, in one write: where
+    /// that fails, both are where they were.
+    pub fn take_up(&mut self, at: usize, field: Option<J>, chat: &str) -> Result<J, String> {
+        if let Some(why) = &self.unreadable {
+            return Err(Self::unreadable_words(why));
+        }
+        let draft = self.drafts.get(at).cloned().ok_or("That draft is put aside no more.")?;
+        let before = self.drafts.clone();
+        self.drafts.remove(at);
+        if let Some(field) = field {
+            self.drafts.push(field.with("parked", crate::chat::js::now_ms()).with("chat", chat));
+        }
+        if let Err(why) = self.keep() {
+            self.drafts = before;
+            return Err(why);
+        }
+        Ok(draft)
+    }
+
+    /// Lets a draft go, by its place in the list.
+    pub fn take(&mut self, at: usize) -> Option<J> {
+        if at >= self.drafts.len() {
+            return None;
+        }
+        let draft = self.drafts.remove(at);
+        if self.keep().is_err() {
+            self.drafts.insert(at, draft);
+            return None;
+        }
+        Some(draft)
+    }
+
+    /// What a parked draft says in a list: its first words, or its quote's
+    /// source, or its files.
+    pub fn title(draft: &J) -> String {
+        let text = draft.str("text").unwrap_or_default();
+        let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+        let words = match line {
+            Some(line) => line.to_owned(),
+            None => match draft.arr("quotes").first().and_then(Quote::of) {
+                Some(q) => format!("Quote of {}", q.from),
+                None => match draft.arr("files").len() {
+                    0 => "Nothing written".to_owned(),
+                    1 => draft.arr("files")[0].str("name").unwrap_or("A file").to_owned(),
+                    n => format!("{n} files"),
+                },
+            },
+        };
+        let mut cut: String = words.chars().take(60).collect();
+        if cut.len() < words.len() {
+            cut.push('…');
+        }
+        cut
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quote_goes_as_a_quoted_block_that_no_line_or_fence_of_its_own_can_leave() {
+        let code = Quote { from: "src/render.rs:12-13".into(), text: "let a = 1;\n```\nlet b = 2;\n".into(), code: Some("rust".into()) };
+        assert_eq!(code.markdown(), "> **src/render.rs:12-13**\n> ````rust\n> let a = 1;\n> ```\n> let b = 2;\n> ````\n");
+        // A paragraph separator is a line break too.
+        let words = Quote { from: "Claude Code's answer".into(), text: "One.\n\nTwo\u{2029}Three".into(), code: None };
+        assert_eq!(words.markdown(), "> **Claude Code's answer**\n>\n> One.\n>\n> Two\n> Three\n");
+        assert_eq!(message(std::slice::from_ref(&words), "Why?"), format!("{}\nWhy?", words.markdown()));
+        assert_eq!(message(std::slice::from_ref(&words), ""), words.markdown().trim_end());
+        // A waiting message's card shows what was written, and how many
+        // quotes go before it.
+        let both = message(&[code.clone(), words.clone()], "Why?\nAnd how?");
+        assert_eq!(super::super::queue::unquoted(&both), ("Why?\nAnd how?".to_owned(), 2));
+        assert_eq!(super::super::queue::unquoted(&message(std::slice::from_ref(&words), "")), (String::new(), 1));
+        assert_eq!(super::super::queue::unquoted("> not a quote of ours\nbut said"), ("but said".to_owned(), 1));
+        assert_eq!(Quote::of(&code.j()), Some(code));
+    }
+
+    /// A folder of the test's own under the temporary folder.
+    fn folder_of(test: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("ms-write-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn texts(parked: &Parked) -> Vec<String> {
+        parked.drafts.iter().map(|d| d.str("text").unwrap_or_default().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_list_put_aside_that_cannot_be_read_back_is_never_written_over() {
+        let folder = folder_of("unread");
+        let path = folder.join("list");
+        // A list of 5 MB on the disk: more than is ever read back.
+        let big = J::Arr(vec![J::obj().with("text", "x".repeat(5 << 20)), J::obj().with("text", "the second")]).text();
+        std::fs::write(&path, &big).unwrap();
+        let mut parked = Parked::at(Some(path.clone()));
+        let refused = parked.park(J::obj().with("text", "a new thought"), "c1");
+        assert!(std::fs::read(&path).unwrap() == big.as_bytes(), "the list was written over");
+        assert!(refused.as_ref().is_err_and(|why| why.contains("could not be read")), "{refused:?}");
+        assert!(parked.unreadable.is_some() && parked.drafts.is_empty());
+        // Nor is one taken up or let go.
+        assert!(parked.take_up(0, Some(J::obj().with("text", "field")), "c1").is_err() && parked.take(0).is_none());
+        assert!(std::fs::read(&path).unwrap() == big.as_bytes(), "the list was written over");
+        // A park that would take a list past what is read back is refused,
+        // the list as it was.
+        let small = folder.join("small");
+        let mut parked = Parked::at(Some(small.clone()));
+        parked.park(J::obj().with("text", "first"), "c1").unwrap();
+        let before = std::fs::read(&small).unwrap();
+        let refused = parked.park(J::obj().with("text", "y".repeat(4 << 20)), "c1");
+        assert!(refused.as_ref().is_err_and(|why| why.contains("would pass 4 MB")), "{refused:?}");
+        assert_eq!(std::fs::read(&small).unwrap(), before);
+        assert_eq!(texts(&parked), ["first"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_draft_taken_up_and_the_field_put_aside_in_its_place_go_together_or_not_at_all() {
+        let folder = folder_of("swap");
+        let path = folder.join("list");
+        let mut parked = Parked::at(Some(path.clone()));
+        parked.park(J::obj().with("text", "a"), "c1").unwrap();
+        parked.park(J::obj().with("text", "b"), "c1").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        // What stands in the field cannot be put aside: the draft stays
+        // put aside, and the field keeps what it holds.
+        let field = J::obj().with("text", "z".repeat(4 << 20));
+        assert!(parked.take_up(0, Some(field), "c2").is_err());
+        assert!(std::fs::read(&path).unwrap() == before, "the list changed");
+        assert_eq!(texts(&parked), ["a", "b"]);
+        assert_eq!(texts(&Parked::at(Some(path.clone()))), ["a", "b"]);
+        // Within the room: taken up, the field put aside in its place.
+        let taken = parked.take_up(0, Some(J::obj().with("text", "c")), "c2").unwrap();
+        assert_eq!(taken.str("text"), Some("a"));
+        assert_eq!(texts(&Parked::at(Some(path.clone()))), ["b", "c"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

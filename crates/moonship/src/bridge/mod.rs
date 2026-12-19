@@ -180,6 +180,13 @@ pub fn install(name: &str, stop: &AtomicBool, tell: impl Fn(Step)) -> Result<(),
     again.map_err(|e| Failure::Connect(e.to_string()))
 }
 
+/// How a saved computer is reached over SSH: its address, `[user@]host`,
+/// and its port where one was given. An editor opens its folders so.
+pub fn reached_by(name: &str) -> Option<(String, Option<u16>)> {
+    let host = Host::load(name).ok()?;
+    Some((host.address, host.port))
+}
+
 pub fn computers() -> Result<Vec<Computer>, String> {
     let mut computers = profile::all()?.iter().map(describe).collect::<Result<Vec<_>, _>>()?;
     computers.extend(incoming::list().map_err(|e| e.to_string())?);

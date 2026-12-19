@@ -350,7 +350,7 @@ fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
 }
 
 #[test]
-fn a_message_sent_while_a_turn_runs_waits_and_goes_once_the_turn_is_stopped() {
+fn a_message_sent_while_a_turn_runs_waits_through_a_stop_and_goes_on_resume() {
     let ms = Moonship::new();
     let id = play(
         &ms,
@@ -364,10 +364,15 @@ fn a_message_sent_while_a_turn_runs_waits_and_goes_once_the_turn_is_stopped() {
     let waiting = watcher.until(|l| l.contains(r#""queue":[""#)).join("\n");
     assert!(waiting.contains(r#""state":"waiting""#), "{waiting}");
     ms.ok(&["chat", "stop", &id]);
-    let after = watcher.until(|l| l.contains(r#""state":"sent""#)).join("\n");
-    assert!(after.contains(r#""state":"stopped""#) && after.contains(r#""end":"stopped""#), "{after}");
+    // A person stopped it: what waits stays, paused, until they say.
+    let paused = watcher.until(|l| l.contains(r#""end":"stopped""#)).join("\n");
+    assert!(paused.contains(r#""state":"stopped""#) && !paused.contains(r#""state":"sent""#), "{paused}");
     let read = ms.ok(&["chat", "read", &id]);
-    assert!(read.contains("› go") && read.contains("› and then this") && read.contains("Stopped after"), "{read}");
+    assert!(read.contains("› and then this (waiting)") && read.contains("Paused since you stopped it. `moonship chat resume"), "{read}");
+    ms.ok(&["chat", "resume", &id]);
+    watcher.until(|l| l.contains(r#""state":"sent""#));
+    let read = ms.ok(&["chat", "read", &id]);
+    assert!(read.contains("› go") && read.contains("› and then this") && read.contains("Stopped after") && !read.contains("Paused"), "{read}");
 }
 
 #[test]

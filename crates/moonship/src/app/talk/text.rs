@@ -81,6 +81,11 @@ pub enum Deco {
     Check { x: f64, y: f64, ticked: bool },
     /// A Copy for the code block whose text it holds.
     Copy { x: f64, y: f64, width: f64, height: f64, text: String },
+    /// The file a code block is of, which opens it.
+    Named { x: f64, y: f64, width: f64, height: f64, path: String },
+    /// The Copy under a table, which offers it as Markdown, as CSV and as
+    /// tab-separated text for a spreadsheet, in that order.
+    Table { x: f64, y: f64, width: f64, height: f64, copies: std::rc::Rc<[String; 3]> },
 }
 
 /// A table wider than its room: where it is, and how wide it and its room
@@ -555,7 +560,7 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
                 };
                 *y += paragraph(spans, Look { style, line, ink }, room, x, *y, &mut laid.lines);
             }
-            Block::Code { lang, text, lines } => code(lang, text, lines, room, x, y, laid),
+            Block::Code { lang, text, lines, name } => code(lang, name, text, lines, room, x, y, laid),
             Block::Quote(inner) => {
                 let top = *y;
                 put(inner, room - 15.5, x + 15.5, y, Ink::Secondary, laid);
@@ -596,12 +601,24 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
 
 /// A fenced block: its language and Copy over its lines, which break where
 /// the box ends.
-fn code(lang: &str, text: &str, starts: &[usize], room: f64, x: f64, y: &mut f64, laid: &mut Laid) {
+#[allow(clippy::too_many_arguments)]
+fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64, y: &mut f64, laid: &mut Laid) {
     let top = *y;
     let head = 30.;
     let inner = room - 28.;
+    // A file named by the fence: its name opens it, and its kind is that
+    // of its name where the fence says no other.
+    let lang = if name.is_empty() || (!lang.is_empty() && !lang.contains([':', '/', '.', '='])) { lang } else { name.rsplit_once('.').map_or("", |(_, ext)| ext) };
     let language = language_name(lang);
-    laid.decos.push(Deco::Word { x: x + 14., y: top, width: inner - 60., height: head, text: language, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
+    if name.is_empty() {
+        laid.decos.push(Deco::Word { x: x + 14., y: top, width: inner - 60., height: head, text: language, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
+    } else {
+        let wide = (wide(Style::Note, name) + 2.).min(inner - 90.);
+        laid.decos.push(Deco::Named { x: x + 14., y: top, width: wide, height: head, path: name.to_owned() });
+        if !lang.is_empty() {
+            laid.decos.push(Deco::Word { x: x + 14. + wide + 8., y: top, width: (inner - 60. - wide - 8.).max(0.), height: head, text: language, style: Style::Note, ink: Ink::Tertiary, align: Align::Start });
+        }
+    }
     laid.decos.push(Deco::Copy { x: x + room - 70., y: top, width: 62., height: head, text: text.to_owned() });
     *y += head;
     let lexer = syntax::language(&format!("x.{}", extension(lang)));
@@ -785,6 +802,46 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
     if pan > 0 {
         laid.pans[usize::from(pan) - 1].height = *y - top;
     }
+    // Its Copy, under its right end, as T3 Code's MarkdownTable has it.
+    let copies = std::rc::Rc::new(table_copies(align, head, rows));
+    let right = x + total.min(room);
+    laid.decos.push(Deco::Table { x: (right - TABLE_COPY).max(x), y: *y + 2., width: TABLE_COPY, height: 20., copies });
+    *y += 24.;
+}
+
+/// How wide the Copy under a table is, in points.
+const TABLE_COPY: f64 = 66.;
+
+/// A table's words as Markdown, as CSV and as tab-separated text.
+fn table_copies(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>]) -> [String; 3] {
+    let columns = head.len().max(rows.iter().map(Vec::len).max().unwrap_or(0)).max(1);
+    let words = |cells: &[Vec<Span>], c: usize| cells.get(c).map(|cell| cell.iter().map(|s| s.text.as_str()).collect::<String>()).unwrap_or_default();
+    let all: Vec<Vec<String>> = std::iter::once(head).chain(rows.iter().map(Vec::as_slice)).map(|cells| (0..columns).map(|c| words(cells, c)).collect()).collect();
+    let mut md = String::new();
+    let mut csv = String::new();
+    let mut tsv = String::new();
+    for (k, row) in all.iter().enumerate() {
+        let cells: Vec<String> = row.iter().map(|w| w.replace('|', "\\|").replace('\n', " ")).collect();
+        md.push_str(&format!("| {} |\n", cells.join(" | ")));
+        if k == 0 {
+            let marks: Vec<&str> = (0..columns)
+                .map(|c| match align.get(c) {
+                    Some(Column::Left) => ":---",
+                    Some(Column::Center) => ":---:",
+                    Some(Column::Right) => "---:",
+                    _ => "---",
+                })
+                .collect();
+            md.push_str(&format!("| {} |\n", marks.join(" | ")));
+        }
+        let quoted: Vec<String> = row.iter().map(|w| if w.contains([',', '"', '\n', '\r']) { format!("\"{}\"", w.replace('"', "\"\"")) } else { w.clone() }).collect();
+        csv.push_str(&quoted.join(","));
+        csv.push_str("\r\n");
+        let plain: Vec<String> = row.iter().map(|w| w.replace(['\t', '\n', '\r'], " ")).collect();
+        tsv.push_str(&plain.join("\t"));
+        tsv.push('\n');
+    }
+    [md, csv, tsv]
 }
 
 /// Draws laid out text with its top left at (`x`, `y`) pixels, only what
@@ -842,6 +899,23 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                     } else {
                         p.fill(r, 4., tint(t.chrome.label, 0x1a));
                     }
+                }
+                Deco::Named { x: dx, y: dy, width, height, path } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
+                    if visible(r.y, r.height) {
+                        let lit = copying.0 == Some(path.as_str());
+                        p.text(r, path, Style::Note, Align::Start, if lit { t.accent() } else { t.chrome.label });
+                    }
+                }
+                Deco::Table { x: dx, y: dy, width, height, copies } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
+                    if !visible(r.y, r.height) {
+                        continue;
+                    }
+                    let ink = if copying.0 == Some(copies[0].as_str()) { t.chrome.label } else { t.chrome.secondary };
+                    p.sized(Rect { width: px(16.), ..r }, crate::app::icons::Icon::Copy, 14., ink);
+                    p.text(Rect { x: r.x + px(20.), width: r.width - px(36.), ..r }, "Copy", Style::Note, Align::Start, ink);
+                    p.sized(Rect { x: r.x + r.width - px(14.), width: px(14.), ..r }, crate::app::icons::Icon::Down, 10., t.chrome.tertiary);
                 }
                 Deco::Copy { x: dx, y: dy, width, height, text } if pan == 0 => {
                     let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
@@ -1046,5 +1120,15 @@ mod tests {
             let end = line.x + line.runs.last().map_or(0., |r| r.x + r.width);
             assert!(end <= 301., "{end}");
         }
+    }
+
+    #[test]
+    fn a_table_is_copied_whole_as_markdown_csv_and_for_a_spreadsheet() {
+        let source = "| Name | Note |\n|:--|--:|\n| a, b | say \"hi\" |\n| c\\|d | 3 |";
+        let laid = markdown(source, false, 600., Ink::Label);
+        let copies = laid.decos.iter().find_map(|d| if let Deco::Table { copies, .. } = d { Some(copies.clone()) } else { None }).expect("a Copy under the table");
+        assert_eq!(copies[0], "| Name | Note |\n| :--- | ---: |\n| a, b | say \"hi\" |\n| c\\|d | 3 |\n");
+        assert_eq!(copies[1], "Name,Note\r\n\"a, b\",\"say \"\"hi\"\"\"\r\nc|d,3\r\n");
+        assert_eq!(copies[2], "Name\tNote\na, b\tsay \"hi\"\nc|d\t3\n");
     }
 }

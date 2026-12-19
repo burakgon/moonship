@@ -1,0 +1,132 @@
+use super::super::*;
+
+/// A driver that goes back as asked, and says what it was asked.
+#[derive(Default)]
+struct Back {
+    went: Vec<String>,
+    undone: usize,
+}
+
+impl Driver for Back {
+    fn events(&mut self) -> Vec<Event> {
+        Vec::new()
+    }
+    fn send(&mut self, _message: &Message) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn stop(&mut self, _hard: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {
+        Ok(())
+    }
+    fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
+        Ok(())
+    }
+    fn can_go_back(&self) -> bool {
+        true
+    }
+    fn go_back(&mut self, message: &J, before: Option<&str>) -> Result<(), String> {
+        self.went.push(format!("{} after {}", message.str("key").unwrap_or_default(), before.unwrap_or("nothing")));
+        Ok(())
+    }
+    fn undo_back(&mut self, _was: &J) -> Result<(), String> {
+        self.undone += 1;
+        Ok(())
+    }
+}
+
+fn lab(name: &str) -> (Talk, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("ms-back-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let journal = Journal::create(&dir.join("c.jsonl"), &J::obj().with("agent", "test").with("session", "s1")).unwrap();
+    let mut talk = Talk::with("0123456789abcdef0123456789abcdef", J::obj().with("agent", "test").with("session", "s1"), journal, Vec::new());
+    for item in [
+        r#"{"id":"u1","kind":"user","text":"One","state":"sent","key":"k1"}"#,
+        r#"{"id":"t1","kind":"turn","began":1,"end":"done","checkpoint":{"before":"aa","after":"bb"}}"#,
+        r#"{"id":"r1","kind":"text","text":"First.","turn":"t1"}"#,
+        r#"{"id":"u2","kind":"user","text":"Two","state":"sent","key":"k2","files":[{"path":"/tmp/x.png","name":"x.png"}]}"#,
+        r#"{"id":"t2","kind":"turn","began":2,"end":"done","checkpoint":{"before":"bb","after":"cc"}}"#,
+        r#"{"id":"s2","kind":"step","verb":"edit","state":"done","turn":"t2"}"#,
+        r#"{"id":"r2","kind":"text","text":"Second.","turn":"t2"}"#,
+        r#"{"id":"u3","kind":"user","text":"Three","state":"sent","key":"k3"}"#,
+        r#"{"id":"t3","kind":"turn","began":3,"end":"done"}"#,
+        r#"{"id":"r3","kind":"text","text":"Third.","turn":"t3"}"#,
+    ] {
+        talk.put(J::parse(item).unwrap());
+    }
+    (talk, dir)
+}
+
+fn ids(talk: &Talk) -> Vec<String> {
+    talk.entries.iter().map(|e| e.id.clone()).collect()
+}
+
+#[test]
+fn going_back_takes_the_rest_away_until_an_undo_brings_each_item_back_as_it_was_also_after_a_reopen() {
+    let (mut talk, dir) = lab("undo");
+    let mut driver = Back::default();
+    let before: Vec<J> = ["u2", "t2", "s2", "r2", "u3", "t3", "r3"].iter().map(|id| talk.item(id).unwrap()).collect();
+    // A message inside a turn, an answer, or one that never went is not
+    // gone back to.
+    assert!(talk.back_to("r2", &driver).is_err());
+    let back = talk.back_to("u2", &driver).unwrap();
+    assert_eq!(back.before.as_deref(), Some("bb"));
+    let answer = talk.go_back(back, None, &mut driver).unwrap();
+    assert_eq!(answer.str("text"), Some("Two"));
+    assert_eq!(answer.arr("files").len(), 1);
+    assert_eq!(driver.went, ["k2 after t1"]);
+    let left = ids(&talk);
+    assert_eq!(left[..3], ["u1", "t1", "r1"]);
+    assert_eq!(left.len(), 4, "{left:?}");
+    assert!(talk.rewound().is_some());
+    // Reopened, the going back still waits, and its undo still works.
+    let chat = talk.chat.clone();
+    drop(talk);
+    let (journal, head, seen) = Journal::open(&dir.join("c.jsonl")).unwrap();
+    let mut talk = Talk::with(&chat, head, journal, seen);
+    assert_eq!(ids(&talk).len(), 4);
+    talk.undo_back(&mut driver, None).unwrap();
+    assert_eq!(driver.undone, 1);
+    let after: Vec<J> = ["u2", "t2", "s2", "r2", "u3", "t3", "r3"].iter().map(|id| talk.item(id).unwrap()).collect();
+    assert_eq!(before, after);
+    assert_eq!(ids(&talk), ["u1", "t1", "r1", "u2", "t2", "s2", "r2", "u3", "t3", "r3"]);
+    assert!(talk.rewound().is_none());
+    assert!(talk.undo_back(&mut driver, None).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_message_after_going_back_makes_it_final_and_the_note_loses_its_undo() {
+    let (mut talk, dir) = lab("final");
+    let mut driver = Back::default();
+    let back = talk.back_to("u3", &driver).unwrap();
+    talk.go_back(back, None, &mut driver).unwrap();
+    let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
+    assert!(talk.item(&note).unwrap().get("action").is_some());
+    let who = Who { inside: false, by: String::new() };
+    talk.request(&who, &J::parse(r#"{"key":"k4","do":"send","text":"Three, better"}"#).unwrap(), &mut driver);
+    assert!(talk.rewound().is_none());
+    assert!(talk.item(&note).unwrap().get("action").is_none());
+    assert!(talk.item("u3").is_none() && talk.item("r3").is_none());
+    assert!(talk.undo_back(&mut driver, None).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_turns_checkpoint_stays_on_its_item_when_its_agent_tells_it_again() {
+    let (mut talk, dir) = lab("carry");
+    talk.put(J::parse(r#"{"id":"t3","kind":"turn","began":3,"end":"done","ms":40}"#).unwrap());
+    talk.checkpointed("t3", J::parse(r#"{"after":"dd"}"#).unwrap(), Some((2, 5, 1)));
+    talk.put(J::parse(r#"{"id":"t3","kind":"turn","began":3,"end":"done","ms":41}"#).unwrap());
+    let turn = talk.item("t3").unwrap();
+    assert_eq!(turn.get(CHECKPOINT).and_then(|c| c.str("after")), Some("dd"));
+    assert_eq!((turn.num("files"), turn.num("add"), turn.num("ms")), (Some(2.0), Some(5.0), Some(41.0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}

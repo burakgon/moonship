@@ -205,7 +205,7 @@ fn commands_in_the_background_go_on_past_their_turn_and_end_as_they_ended_with_w
         assert!(step.contains(r#""state":"doing""#) && step.contains(r#""background":true"#) && step.contains(r#""began":"#), "{step}");
         assert!(!step.contains("Command running in background") && !step.contains(r#""out""#), "{step}");
     }
-    assert!(state.contains(r#""phase":"quiet""#) && !state.contains(r#""background""#), "{state}");
+    assert!(state.contains(r#""phase":"quiet""#) && !state.contains(r#""background":"#), "{state}");
     // What they printed, as Claude keeps it: the one that failed as it was
     // when Claude told of it, the others with the line Claude ends them with.
     let tasks = ms.dir.join("home/tasks");
@@ -282,7 +282,7 @@ fn while_sub_agents_work_after_the_turn_the_chat_is_quiet_and_its_terminal_says_
         let agent = item(&items, agent);
         assert!(agent.contains(r#""state":"done""#) && agent.contains(r#""ms":"#) && !agent.contains(r#""out""#), "{agent}");
     }
-    assert!(!state.contains(r#""background""#), "{state}");
+    assert!(!state.contains(r#""background":"#), "{state}");
     go_on(&ms, "p2");
     let (items, _) = once(&ms, &terminal, "played three-behind", |items| ended(items, 3));
     let last = field(turns(&items)[2], "id").unwrap();
@@ -332,7 +332,7 @@ fn work_in_the_background_ends_stopped_with_the_process() {
     let (items, state) = once(&ms, &terminal, "waiting p2", |items| item(items, AGENT).contains(r#""state":"stopped""#));
     assert!(item(&items, AGENT).contains(r#""ms":"#), "{}", item(&items, AGENT));
     assert!(!items.iter().any(|i| i.contains(r#""state":"doing""#)), "{}", items.join("\n"));
-    assert!(!state.contains(r#""background""#), "{state}");
+    assert!(!state.contains(r#""background":"#), "{state}");
     let status = ms.ok(&["status"]);
     assert!(!status.lines().any(|l| l.starts_with(&format!("{terminal}\tworking"))), "{status}");
     drop(client);

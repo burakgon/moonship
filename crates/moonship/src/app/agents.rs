@@ -48,6 +48,8 @@ pub struct Section {
     /// It makes a profile whole in one request, like another, and changes
     /// its program and one variable alone: none before 0.27 does.
     pub setup: bool,
+    /// It keeps what carries a profile on: since 0.29.
+    pub carries: bool,
     /// The window had not read the computer's list when the page opened:
     /// the page takes its profiles from it once it has, and asks then. One
     /// read without them is of before 0.25, and is asked nothing.
@@ -62,7 +64,7 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
@@ -71,6 +73,7 @@ impl Section {
         self.profiles = Some(new_tab::profiles(&root)?);
         self.versions = flag(body, &root, crate::profiles::VERSIONS);
         self.setup = flag(body, &root, crate::profiles::SETUP);
+        self.carries = flag(body, &root, crate::profiles::CARRY);
         self.problems = problems(body, &root);
         if !self.connection.remote() {
             self.file = text(&root, "file").unwrap_or_default();
@@ -474,6 +477,12 @@ pub enum Change {
     Model(String),
     Effort(String),
     File,
+    /// Since 0.29: the profile started in its place while its plan is used
+    /// up, by id, none for none; whether pickers show it; its colour, none
+    /// for no mark.
+    Fallback(String),
+    Shown(bool),
+    Colour(String),
 }
 
 /// What a change on its way changes, or what was refused.
@@ -503,6 +512,11 @@ pub enum Control {
     /// The folder a profile being made signs in with, where it is one
     /// that is there already.
     NewHome,
+    /// What carries a profile on: its fallback, whether pickers show it,
+    /// and its colour.
+    Fallback,
+    Shown,
+    Colour,
 }
 
 impl Control {
@@ -525,6 +539,9 @@ impl Control {
             Control::NewModel => "new-model",
             Control::NewEffort => "new-effort",
             Control::NewHome => "new-home",
+            Control::Fallback => "fallback",
+            Control::Shown => "pickers",
+            Control::Colour => "colour",
         }
     }
 }
@@ -702,6 +719,9 @@ pub struct Agents {
     /// form pressed.
     env: Vec<environment::Row>,
     values: Option<environment::Values>,
+    /// Keys typed into a field while a change of its profile was on its
+    /// way: the field takes them once it is answered.
+    typed: Option<page::Typed>,
     env_removing: Option<usize>,
     /// How many lines the last paste into a row left out.
     env_left_out: usize,
@@ -770,6 +790,7 @@ impl Agents {
             changing: false,
             env: Vec::new(),
             values: None,
+            typed: None,
             env_removing: None,
             env_left_out: 0,
             form_shown: Vec::new(),
@@ -1004,7 +1025,9 @@ impl Agents {
     /// What a computer answered a change.
     fn answered(&mut self, job: Job, answer: Answer, waker: &Waker) {
         // A variable of the profile shown: its row says what came of it.
-        let shown_here = self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab;
+        // Not while the form is open: its rows are the form's then, not
+        // those of the profile behind it.
+        let shown_here = self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab && self.adding.is_none();
         let env = matches!(job.control, Control::EnvName(_) | Control::EnvValue(_) | Control::Variable) && shown_here && job.control != Control::Add;
         let section = &mut self.sections[job.section];
         if let Some(body) = &answer.body {
@@ -1069,7 +1092,14 @@ impl Agents {
                 if job.control == Control::Add {
                     self.signing_after = false;
                 }
-                self.refused = Some((job.section, job.id.clone(), job.control, why));
+                // A variable's, of a profile no longer shown: its rows are
+                // gone, so it stands with its variables when it is chosen
+                // again, as that of a variable taken away.
+                let control = match job.control {
+                    Control::EnvName(_) | Control::EnvValue(_) => Control::Variable,
+                    control => control,
+                };
+                self.refused = Some((job.section, job.id.clone(), control, why));
                 // The form's field it is about takes the keys, or its
                 // select.
                 if job.control == Control::Add
@@ -1405,7 +1435,7 @@ impl Agents {
                     adding.model = model;
                 }
                 Change::Effort(effort) => adding.effort = effort,
-                Change::File => {}
+                Change::File | Change::Fallback(_) | Change::Shown(_) | Change::Colour(_) => {}
             }
             adding.asked = false;
             return;
@@ -1429,6 +1459,18 @@ impl Agents {
                 self.queue(id, Control::Effort, words, false, crate::models::effort_label(&effort), waker);
             }
             Change::Effort(_) | Change::File => {}
+            Change::Fallback(to) if to != profile.fallback => {
+                let shown = self.sections[section].profile(&to).map_or_else(|| "None".to_owned(), |to| to.title.clone());
+                self.queue(id, Control::Fallback, vec![vec!["set".to_owned(), id.to_owned(), "fallback".to_owned(), to]], false, shown, waker);
+            }
+            Change::Shown(shown) if shown == profile.hidden => {
+                let words = vec![vec!["set".to_owned(), id.to_owned(), "hidden".to_owned(), if shown { "no" } else { "yes" }.to_owned()]];
+                self.queue(id, Control::Shown, words, false, if shown { "on" } else { "off" }.to_owned(), waker);
+            }
+            Change::Colour(colour) if new_tab::hue_of(&colour) != profile.colour => {
+                self.queue(id, Control::Colour, vec![vec!["set".to_owned(), id.to_owned(), "colour".to_owned(), colour.clone()]], false, colour, waker);
+            }
+            Change::Fallback(_) | Change::Shown(_) | Change::Colour(_) => {}
         }
     }
 
@@ -1804,7 +1846,7 @@ mod tests {
     pub(super) fn profile(id: &str, agent: Agent, home: &str) -> Profile {
         let name = id.split_once('@').map(|(_, name)| name.to_owned()).unwrap_or_default();
         let title = if name.is_empty() { agent.title().to_owned() } else { format!("{} · {name}", agent.title()) };
-        Profile { id: id.into(), agent, title, name, arguments: "--chrome".into(), home: home.into(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() }
+        Profile { id: id.into(), agent, title, name, arguments: "--chrome".into(), home: home.into(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() }
     }
 
     /// A version as a computer tells it.

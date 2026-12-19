@@ -108,11 +108,13 @@ fn an_answer_a_command_and_what_was_said_are_copied_by_the_buttons_beside_them()
     let mut app = open(&host);
     see(&mut app, "\ntalk-foot i5 ");
     let pasted = |app: &mut App| app.ask("pasteboard").trim().to_owned();
-    // Beside what the turn changed, on one line with it.
+    // Beside what the turn changed, on one line with it: Copy, and Reply
+    // after it.
     let scene = app.scene();
     let ([_, y, _, h], [foot, at, w, high]) = (rect_of(&scene, "talk-changes i2 "), rect_of(&scene, "talk-foot i5 "));
-    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 80, "{scene}");
-    app.click("talk-foot i5");
+    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 140, "{scene}");
+    assert!(rect_of(&scene, "talk-under i5/copy ")[0] < rect_of(&scene, "talk-under i5/reply ")[0], "{scene}");
+    app.click("talk-under i5/copy");
     until(|| pasted(&mut app).contains("Idle frames cost **nothing** now. Each pane keeps a `dirty` flag."));
     assert!(pasted(&mut app).contains("[the notes](https://example.com/notes)"), "{}", pasted(&mut app));
     // One's own words, left of them, once the pointer is there.
@@ -285,6 +287,32 @@ fn return_sends_into_the_turn_and_command_return_puts_it_in_the_queue() {
     app.click(&format!("talk-dock {unqueue}"));
     until(|| !app.scene().contains("talk-dock queued-"));
     until(|| !host.ok(&["chat", "read", &id, "--json"]).contains("Then the changelog"));
+}
+
+#[test]
+fn command_return_in_an_empty_field_sends_the_first_waiting_message_now_and_shift_command_return_is_left_to_zoom_pane() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    // As the owner's keyboard sends it.
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    for words in ["Then the changelog", "And the old numbers"] {
+        app.ask(&format!("commit {words}"));
+        press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+        until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{words}""#)));
+    }
+    let line_of = |words: &str| host.ok(&["chat", "read", &id, "--json"]).lines().find(|l| l.contains(words)).unwrap_or_default().to_owned();
+    // ⇧⌘Return is Zoom Pane's: the field takes nothing of it.
+    assert_eq!(composer(&mut app), "");
+    press(&mut app, 0x24, COMMAND | SHIFT, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(line_of("Then the changelog").contains(r#""state":"waiting""#), "{}", line_of("Then the changelog"));
+    // ⌘Return with nothing written: the first waiting message goes now.
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| !line_of("Then the changelog").contains(r#""state":"waiting""#));
+    assert!(line_of("And the old numbers").contains(r#""state":"waiting""#), "{}", line_of("And the old numbers"));
 }
 
 #[test]
@@ -498,13 +526,19 @@ fn the_menu_of_commands_lies_over_a_card_and_is_what_a_press_there_means() {
     app.ask("commit /");
     see(&mut app, "\ntalk-dock menu-4 ");
     let scene = app.scene();
-    let rows: Vec<[i32; 4]> = (0..5).map(|n| rect_of(&scene, &format!("talk-dock menu-{n} "))).collect();
+    // Moonship's own rows first, then the agent's: each says its name.
+    let rows: Vec<([i32; 4], String)> = (0..)
+        .map_while(|n| scene.lines().find(|l| l.starts_with(&format!("talk-dock menu-{n} "))).map(|l| (rect_of(&scene, &format!("talk-dock menu-{n} ")), l.split(' ').nth(6).unwrap_or_default().to_owned())))
+        .collect();
     let (x, y) = (allow[0] + allow[2] / 2, allow[1] + allow[3] / 2);
-    let under = rows.iter().position(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).expect("the menu lies over Allow");
+    let (_, name) = rows.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).expect("the menu lies over Allow");
     assert!(!scene.contains("\ntalk-card choice-allow "), "{scene}");
     app.ask(&format!("click {x} {y}"));
-    let name = ["/review", "/compact", "/init", "/bench", "/plan"][under];
-    until(|| composer(&mut app).contains(name));
+    // A command of the agent's that takes nothing runs as it is pressed.
+    if ["/review", "/compact", "/init", "/bench", "/plan"].contains(&name.as_str()) {
+        until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{name}""#)));
+    }
+    until(|| !app.scene().contains("\ntalk-dock menu-0 "));
     assert!(answer_of(&host, &id, "i3").is_none(), "allowed through the menu");
     see(&mut app, "\ntalk-card choice-allow ");
 }
@@ -905,9 +939,11 @@ fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
     assert_eq!(unticked(held_values(&mut app, "effort")), ["Low", "Medium", "High"]);
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
     until(|| !app.scene().contains("\nagent-picker "));
-    app.click("talk-dock mode");
-    assert_eq!(app.menu(), ["Default", "Plan"]);
-    app.choose("Plan");
+    // Planning first is the switch beside the field.
+    see(&mut app, "\ntalk-dock plan ");
+    assert!(app.scene().contains("plan off"), "{}", app.scene());
+    app.click("talk-dock plan");
+    see(&mut app, "plan on");
     answer(&mut app, "plan it", "Implement this plan?");
     see(&mut app, "You said: Implement the plan.");
     answer(&mut app, "approve cargo bench", "Run this command?");
@@ -1929,6 +1965,37 @@ fn a_picture_sent_is_shown_as_itself_and_one_to_send_too() {
 }
 
 #[test]
+fn a_picture_in_the_field_is_marked_up_and_goes_as_the_marked_one() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    app.ask("focus in");
+    let picture = host.0.join("window.png");
+    std::fs::write(&picture, png(300, 200)).unwrap();
+    app.ask(&format!("paste-picture {}", picture.display()));
+    see(&mut app, "\ntalk-dock mark-up-0 ");
+    app.click("talk-dock mark-up-0");
+    see(&mut app, "says \"Drag a box");
+    // A box dragged over it; Esc once only says what a second would do.
+    let scene = app.scene();
+    let line = scene.lines().find_map(|l| l.strip_prefix("write-markup ")).unwrap();
+    let place: Vec<i32> = line.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+    let [x, y, w, h] = place[..] else { panic!("{line}") };
+    app.ask(&format!("mouse down 0 {} {}", x + w / 4, y + h / 4));
+    app.ask(&format!("mouse drag 0 {} {}", x + w / 2, y + h / 2));
+    app.ask(&format!("mouse up 0 {} {}", x + w / 2, y + h / 2));
+    see(&mut app, " marks 1 tool Box");
+    app.ask("key down 35 0 1b 1b 1b");
+    see(&mut app, "Esc again leaves without the marks");
+    // Done: the marked picture takes the place of the one marked.
+    app.click("write-markup-done");
+    see(&mut app, " marked.png");
+    let scene = app.scene();
+    assert!(!scene.contains("write-markup ") && !scene.contains("Picture 1.png,"), "{scene}");
+}
+
+#[test]
 fn a_photo_is_read_as_a_drawing_is() {
     let host = Client::new();
     let folder = host.0.join("Orbit");
@@ -2027,7 +2094,8 @@ fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
     until(|| !app.scene().contains("\ntalk-look "));
     app.click(last.rsplit_once(' ').unwrap().0.split(' ').take(2).collect::<Vec<_>>().join(" ").as_str());
     see(&mut app, &format!("\ntalk-look many/{} ", many - 1));
-    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button open ");
+    // Beside the buttons over it: Mark Up is the first of them.
+    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button mark-up ");
     app.ask(&format!("mouse down 0 {} {}", x - 60, y + 10));
     app.ask(&format!("mouse up 0 {} {}", x - 60, y + 10));
     until(|| !app.scene().contains("\ntalk-look "));

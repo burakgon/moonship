@@ -52,11 +52,12 @@ extension EnvironmentValues {
 /// A row in the reading column: its leading edge where the stack had it.
 struct ChatListColumn<Content: View>: View {
     let content: Content
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18).frame(maxWidth: 720).frame(maxWidth: .infinity)
+            .padding(.horizontal, 18).frame(maxWidth: measure).frame(maxWidth: .infinity)
     }
 }
 

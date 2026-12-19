@@ -31,6 +31,11 @@ extension Computer {
 /// what goes on there, and the name. "+" stays at its end while it scrolls.
 struct TabStrip: View {
     let host: Computer
+    /// A short screen: the line is the top, thinner.
+    var short = false
+    /// No navigation bar over it: back (or the list) at its start, the
+    /// workspace's menu at its end.
+    var ends = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -89,8 +94,14 @@ struct TabStrip: View {
         return Front(id: tab.id, name: title(tab, terminal))
     }
 
+    /// The line's height: thinner on a short screen, where every row of the
+    /// terminal counts.
+    private var line: CGFloat { short ? 40 : 44 }
+    private var chip: CGFloat { short ? 30 : 34 }
+
     var body: some View {
         HStack(spacing: 0) {
+            if ends { start }
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
@@ -111,9 +122,14 @@ struct TabStrip: View {
                 }
             }
             // Always in sight, however many tabs there are.
-            if host.online { newTab.padding(.trailing, 4) }
+            if host.online { newTab.padding(.trailing, ends ? 0 : 4) }
+            if ends, let terminal = host.selectedTerminal {
+                WorkspaceMenu(host: host, terminal: terminal).labelStyle(.iconOnly)
+                    .font(.system(size: 17)).frame(width: 40, height: line).contentShape(.rect)
+                    .padding(.trailing, 4)
+            }
         }
-        .frame(height: 44)
+        .frame(height: line)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
     }
 
@@ -133,9 +149,9 @@ struct TabStrip: View {
                 // The row is 44 high: past xxxLarge a press and hold shows the name large.
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(selected ? Color.primary : Ink.secondary)
-                .padding(.horizontal, 12).frame(height: 34)
+                .padding(.horizontal, 12).frame(height: chip)
                 .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
-                .frame(minHeight: 44).contentShape(.rect)
+                .frame(minHeight: line).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("workspace-tab-\(item.id)")
@@ -165,9 +181,9 @@ struct TabStrip: View {
                     .frame(maxWidth: 150, alignment: .leading)
             }
             .font(.subheadline).foregroundStyle(selected ? Color.primary : Ink.secondary)
-            .padding(.horizontal, 12).frame(height: 34)
+            .padding(.horizontal, 12).frame(height: chip)
             .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
-            .frame(minHeight: 44).contentShape(.rect)
+            .frame(minHeight: line).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("workspace-file-" + item.draft.file.path)
@@ -177,12 +193,38 @@ struct TabStrip: View {
         }
     }
 
+    /// The start of a line with no bar over it: back to the list, with how
+    /// many wait there, on a phone; the list again where it was put away.
+    @ViewBuilder private var start: some View {
+        if !wide {
+            let waiting = fleet.waiting(besides: host)
+            Button {
+                fleet.compactColumn = .sidebar
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                    if waiting > 0 { Text(verbatim: waiting.formatted()).font(.subheadline.weight(.semibold)) }
+                }
+                .padding(.leading, 10).padding(.trailing, 6).frame(minWidth: 40, minHeight: line).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                waiting > 0 ? String(localized: "Workspaces, \(waiting) waiting") : String(localized: "Workspaces")
+            )
+            .accessibilityIdentifier("workspace-back")
+        } else if fleet.visibility == .detailOnly {
+            Button("Show list", systemImage: "sidebar.left") { fleet.visibility = .all }
+                .labelStyle(.iconOnly).font(.system(size: 17)).frame(width: 44, height: line).contentShape(.rect)
+                .accessibilityIdentifier("show-list")
+        }
+    }
+
     /// "+": a Terminal at once where the computer has no Moonship, else the
     /// sheet New tab (a popover on a wide screen).
     private var newTab: some View {
         ZStack {
             if host.selectedTerminal?.pendingOpen != nil || host.workspaceOpening != nil {
-                ProgressView().controlSize(.small).frame(width: 40, height: 44)
+                ProgressView().controlSize(.small).frame(width: 40, height: line)
                     .accessibilityLabel("Opening workspace").accessibilityIdentifier("terminal-opening")
             } else {
                 Button {
@@ -196,7 +238,7 @@ struct TabStrip: View {
                     }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Ink.secondary)
-                        .frame(width: 40, height: 44).contentShape(.rect)
+                        .frame(width: 40, height: line).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .disabled(!host.canInteract)

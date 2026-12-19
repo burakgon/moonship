@@ -48,10 +48,19 @@ pub(super) fn runs(text: &str) -> Option<(bool, &str)> {
     (!command.is_empty()).then_some((hidden, command))
 }
 
-/// A message that runs as a command in a chat with Pi, on either road: one
-/// line that Pi's prompt runs (`runs`). More lines are words here.
-pub(super) fn bang(text: &str) -> Option<(bool, &str)> {
-    runs(text).filter(|_| !text.trim().contains(['\n', '\r']))
+/// The line a `shell` request runs in a chat with Pi, on either road: what
+/// followed the `!` the person typed into the chat's empty field, one line,
+/// read as Pi's prompt reads `!` and it (`!!` keeps its output from the
+/// model). The only way a chat with Pi runs a command: a message that
+/// begins with `!` is words, as it is for every agent, so that a paste, a
+/// draft taken up, words handed over and a message from the queue never run.
+pub(super) fn shell_line(command: &str) -> Option<(bool, String)> {
+    let command = command.trim();
+    if command.contains(['\n', '\r']) {
+        return None;
+    }
+    let line = format!("!{command}");
+    runs(&line).map(|(hidden, command)| (hidden, command.to_owned()))
 }
 
 fn level_name(level: &str) -> String {
@@ -290,7 +299,7 @@ impl Pi {
     }
 
     fn can(&self) -> J {
-        let mut can = vec![J::from("steer"), J::from("queue"), J::from("compact"), J::from("stop")];
+        let mut can = vec![J::from("steer"), J::from("queue"), J::from("compact"), J::from("stop"), J::from("shell")];
         // Pictures go where its model takes them.
         if self.model_now().is_none_or(|m| m.arr("input").iter().any(|i| i.as_str() == Some("image"))) {
             can.insert(0, J::from("images"));
@@ -996,35 +1005,15 @@ impl Driver for Pi {
     }
 
     fn send(&mut self, message: &Message) -> Result<bool, String> {
-        // One line that begins with `!`, with nothing attached, runs as a
-        // command, as in Pi's own prompt; `!!` keeps its output from the
-        // model (rpc-commands.md, bash). All else is words.
-        if let Some((hidden, command)) = bang(message.text).filter(|_| message.files.is_empty()) {
-            if self.turn {
-                return Err("Pi runs a command once it is quiet. Send it again then.".into());
-            }
-            self.start()?;
-            // In sight as it runs and once done, not folded into a turn:
-            // the turn it begins is there for Stop alone.
-            let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command), &self.folder).with("turn", J::Null);
-            let id = self.call(J::obj().with("type", "bash").with("command", command).with("excludeFromContext", hidden), "bash", false);
-            self.events.push(Event::Set(step.clone()));
-            self.events.push(Event::Sent(message.id.to_owned()));
-            self.bash = Some((id, step));
-            self.turn = true;
-            self.end = None;
-            if let Some(p) = self.process.as_mut() {
-                p.turn(true);
-            }
-            return Ok(true);
-        }
+        // A message is words, one that begins with `!` too: a command runs
+        // only through `shell` (`asks`).
         // Each picture is looked at before Pi is started for it.
         let mut text = message.text.to_owned();
         let mut images = Vec::new();
         for file in message.files {
             let path = file.str("path").unwrap_or_default();
             let kind = file.str("type").unwrap_or_default();
-            match super::picture(path, kind)? {
+            match super::picture_bytes(path, kind, crate::chat::talk::FILE_MAX) {
                 Some(bytes) => images.push(J::obj().with("type", "image").with("data", crate::resume::encoded(&bytes)).with("mimeType", kind)),
                 None => text += &format!("\n\n[Attached file: {path}]"),
             }
@@ -1051,6 +1040,42 @@ impl Driver for Pi {
             p.turn(true);
         }
         Ok(true)
+    }
+
+    /// A line typed after a `!` into the chat's empty field runs as Pi's own
+    /// prompt runs it (rpc-commands.md, bash), in sight as it runs and once
+    /// done, not folded into a turn: the turn it begins, as Pi's own begins
+    /// one, is there for Stop and holds what is sent meanwhile.
+    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if what != "shell" {
+            return Err(crate::chat::asked::NOT_HERE.into());
+        }
+        if request.flag("stop") {
+            if self.bash.is_none() {
+                return Err("Nothing runs.".into());
+            }
+            self.stop(false)?;
+            return Ok(Some(J::obj()));
+        }
+        let (hidden, command) = shell_line(request.str("command").unwrap_or_default()).ok_or("Write the command after the !, on one line.")?;
+        if self.turn {
+            return Err("Pi runs a command once it is quiet. Run it again then.".into());
+        }
+        self.start()?;
+        let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command.as_str()), &self.folder).with("turn", J::Null).with("by", "you");
+        let id = self.call(J::obj().with("type", "bash").with("command", command.as_str()).with("excludeFromContext", hidden), "bash", false);
+        let shown = step.str("id").unwrap_or_default().to_owned();
+        self.own += 1;
+        let turn = format!("t-{}-own-{}", self.nonce, self.own);
+        self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", crate::chat::js::now_ms())));
+        self.events.push(Event::Set(step.clone()));
+        self.bash = Some((id, step));
+        self.turn = true;
+        self.end = None;
+        if let Some(p) = self.process.as_mut() {
+            p.turn(true);
+        }
+        Ok(Some(J::obj().with("id", shown)))
     }
 
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {

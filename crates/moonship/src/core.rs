@@ -7,6 +7,7 @@ mod agent_tab;
 mod conversations;
 mod line_editor;
 mod projects;
+mod list;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::claude;
@@ -316,6 +317,8 @@ struct Core {
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
     keeping: crate::awake::Keeping,
+    /// The rows a person put away, and the notifications.
+    list: list::List,
 }
 
 impl Core {
@@ -855,6 +858,7 @@ impl Core {
             }
         }
         self.layout.restore(saved, &opened);
+        self.list_restored(&opened);
         self.keep_layout_now();
         Reply::Restored { ids }
     }
@@ -916,9 +920,11 @@ impl Core {
             resuming: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
+            list: list::List::default(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
+        core.list = list::List::load(core.owner);
         // A file of this Keeper's is this Core's to keep; one of another's
         // waits to be restored.
         core.kept = match core.restore_path.as_deref().and_then(restore::read) {
@@ -939,6 +945,7 @@ impl Core {
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         crate::chat::sweep_daily(self.restore_path.clone());
+        crate::projects::watch::start();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 if let Some(t) = self.terminals.get(&id)
@@ -952,6 +959,7 @@ impl Core {
                 }
             }
             self.stamp();
+            self.tend_list();
             // Any agent at work keeps the computer awake, as the list shows
             // it: one that waits for the person or rests does not.
             self.keeping.works(self.layout.works());
@@ -1003,6 +1011,8 @@ impl Core {
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
+            // The list is tended as the turn ends.
+            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => {}
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -1328,6 +1338,10 @@ impl Core {
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();
+                // What a project always starts with is told in its row.
+                if words.first().is_some_and(|word| word == "always") && words.len() > 2 {
+                    self.projects.changed();
+                }
                 match told {
                     Ok(text) => Reply::Text { text },
                     Err(reason) => Reply::Failed { reason },
@@ -1478,6 +1492,7 @@ impl Core {
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
+            Request::List(words) => self.list_request(client, &words),
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
@@ -2180,7 +2195,7 @@ impl Core {
 
     /// What the Sidebar shows, told by this computer's clock.
     fn sidebar(&self) -> layout::Sidebar {
-        layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) }
+        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
     }
 
     /// Notes since when the Agents that changed are as they are now.
@@ -2312,6 +2327,10 @@ impl Core {
         // sees, named for them.
         let update = crate::versions::program_of(exe, argv).transpose().map_err(io::Error::other)?;
         let argv = update.as_ref().map_or(argv, |(argv, _)| &argv[..]);
+        // `action:test`: an action of the project the folder is in, in a
+        // Terminal named after it and known by the word.
+        let action = crate::projects::actions::program_of(exe, argv, cwd).transpose().map_err(io::Error::other)?;
+        let argv = action.as_ref().map_or(argv, |(argv, ..)| &argv[..]);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
@@ -2417,6 +2436,10 @@ impl Core {
         }
         if let Some((_, name)) = &update {
             let _ = self.layout.rename(id, name);
+        }
+        if let Some((_, name, word)) = action {
+            let _ = self.layout.rename(id, &name);
+            self.layout.set_program(id, word);
         }
         Ok(id)
     }

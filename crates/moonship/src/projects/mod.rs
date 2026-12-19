@@ -1,11 +1,19 @@
 //! Projects live on the computer that runs the Terminals. Callers provide
 //! a fresh connection already pinned to that computer's Keeper.
+pub(crate) mod actions;
 mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
+pub(crate) mod finding;
 mod github;
+mod github_pull;
+pub(crate) mod host;
 mod names;
+mod pulls;
+mod tail;
+pub(crate) mod watch;
+pub(crate) mod writer;
 mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
@@ -73,19 +81,64 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   push ID [KEY]                         preview a push or confirm with its key
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
+  pull ID [NUMBER]                      the pull request of the branch: its checks,
+                                        review threads and comments
+  pull-log ID JOB                       the end of the log of a failed check's job,
+                                        the step it failed at and its notes on lines
+  pull-ask ID NUMBER checks|review|conflicts|thread THREAD
+                                        what an agent is told of the failed checks,
+                                        the comments that wait for an answer, one
+                                        thread of them or a conflict with the base
+  pull-do ID NUMBER ACTION [WORDS...]   reply THREAD TEXT, resolve THREAD, unresolve
+                                        THREAD, comment TEXT, merge|auto METHOD HEAD,
+                                        auto-off, ready, draft, close, reopen,
+                                        edit TITLE BODY, update merge|rebase HEAD,
+                                        queue HEAD, unqueue, request|unrequest LOGIN,
+                                        rerun failed|all, delete-branch
+  pull-watch ID on|off                  tell the agent of failed checks and new
+                                        comments without a press, or stop
+  pulls                                 what the watcher saw of every pull request
+  write ID commit PROFILE [-- PATH...]  a commit message written by the profile's
+                                        agent, from the diff of these files or of
+                                        what is staged
+  write ID pr PROFILE                   a pull request's title and description
+                                        written by the profile's agent
+  write-stop ID                         stop the agent that writes for the workspace
   forget ID                             forget a closed workspace and keep files
   setup FOLDER [--on [COMMAND] | --off | --set COMMAND | --clear]
                                         show the command a new workspace of the
                                         project runs before its agent, or change it;
                                         --on COMMAND ticks it only if it is that one
+  actions FOLDER                        the project's actions, and what its files propose
+  actions FOLDER add NAME COMMAND [--icon ICON] [--key N] [--opens]
+          [--when made|deleting] [--shared]
+                                        keep an action: --shared in the repository's
+                                        .moonship/actions.json, else on this computer
+  actions FOLDER edit ID [--name NAME] [--command COMMAND] [--icon ICON]
+          [--key N] [--opens|--no-opens] [--when made|deleting|never]
+          [--shared|--own]              change one, or move it
+  actions FOLDER remove ID              take one away
+  actions FOLDER allow ID [--shown HASH] | deny ID
+                                        let the repository's action run at its moment;
+                                        --shown HASH only if it is still that one
+  actions FOLDER run ID [--wait]        run one in a tab of the workspace in FOLDER;
+                                        --wait answers how it ended and its last lines;
+                                        a name serves for ID where one action alone has it
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
   files ID [KEY]                        the project's files, one to a line: in its
                                         folder, or on the branch of KEY from bases
+  find ID WORDS [--case] [--word] [--files PATTERNS]
+                                        the lines of the project's files that hold
+                                        WORDS, by file; PATTERNS such as *.rs, !tests
   upload NAME BYTES                     begin a file for an agent here: its ID
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
   conversations                         the conversations of Claude Code, Codex and
                                         Antigravity here, newest first
+  conversations --with WORDS [--in FOLDER]... [--from N]
+                                        those whose messages have WORDS ("two words"
+                                        together), each with the lines that have them;
+                                        read for a few seconds: --from READ for more
   resume AGENT ID [chat]                resume one in its folder, or show its tab
 
 Commands return JSON. Use workspace IDs from list on the same computer.
@@ -102,9 +155,15 @@ pub fn command(args: &[&str]) -> Result<(), String> {
         println!("{HELP}");
         return Ok(());
     }
+    // The watcher's look, in the process the Core's clock starts for it:
+    // not for people, so not in the help.
+    if let ["pull-watch", "--once"] = args {
+        watch::once();
+        return Ok(());
+    }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
@@ -120,10 +179,11 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let absolute;
     let args = match args {
         // A folder named from here, as `add` takes it.
-        ["setup", folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+        [word @ ("setup" | "actions"), folder, rest @ ..] if !remote && !folder.starts_with('/') => {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-            let mut owned: Vec<&str> = vec!["setup", absolute.as_str()];
+            let absolute = absolute.trim_end_matches("/.");
+            let mut owned: Vec<&str> = vec![word, absolute];
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| println!("{text}"));
         }
@@ -164,9 +224,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
-    if matches!(args.first().copied(), Some("ship" | "push" | "commit" | "pr")) {
+    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command)) {
         if !remote {
-            return shipping::run(stream, args);
+            return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
         }
         // The other Core sees its Bridge as the caller. Check this
         // socket's process tree here too, before sending the request.
@@ -192,6 +252,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             };
         }
     }
+    if let ["actions", folder, change @ ..] = args {
+        return actions_request(stream, route, folder, change);
+    }
     // Files go to another computer only from a person, never from a
     // program in one of the Terminals: checked here, before the first part.
     if matches!(args, ["upload" | "upload-part", ..]) {
@@ -210,6 +273,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
+    if !remote && let ["conversations", "--with", words @ ..] = args {
+        return resuming::with_words(stream, words);
+    }
     if !remote && let ["conversations"] = args {
         return resuming::list(stream);
     }
@@ -222,6 +288,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         && key.len() <= 1
     {
         return creation::files(stream, id, key.first().copied());
+    }
+    if !remote && let ["find", id, query @ ..] = args {
+        return finding::find(stream, id, query);
     }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
@@ -236,6 +305,90 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return deletion::delete(stream, id, Some(key));
     }
     transact(&mut stream, route, args)
+}
+
+/// A project's actions: listed, changed and run on the computer that has
+/// its folder. Who asks is looked at here: a program in one of the
+/// Terminals may list, keep and run them, and set nothing that runs by
+/// itself; another computer is told so by the first word.
+fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &[&str]) -> Result<String, String> {
+    const BY_PROGRAM: &str = "by-program";
+    let (program, change) = match change {
+        [BY_PROGRAM, rest @ ..] => (true, rest),
+        rest => (false, rest),
+    };
+    let changes = !matches!(change, [] | ["run", ..]);
+    let person = !program
+        && (!changes
+            || route == Route::ServingBridge
+            || match route {
+                Route::Remote => crate::cli::local_connection(false).ok().flatten().is_none_or(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
+                _ => stream.try_clone().is_ok_and(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
+            });
+    if route == Route::Remote {
+        let mut words = vec!["actions", folder];
+        if changes && !person {
+            words.push(BY_PROGRAM);
+        }
+        words.extend_from_slice(change);
+        let timeout_long = matches!(change, ["run", _, "--wait"]);
+        return if timeout_long { send_waiting(&mut stream, &words) } else { transact(&mut stream, route, &words) };
+    }
+    let root = setup_root(folder)?;
+    match change {
+        [] => Ok(actions::answer(&root)),
+        ["run", name] => run_action(stream, folder, name, false),
+        ["run", name, "--wait"] => run_action(stream, folder, name, true),
+        change => actions::change(&root, change, person),
+    }
+}
+
+/// Runs action `name` of the project `folder` is in, in a Terminal tab of
+/// the workspace there, named after it; and with `wait`, answers how it
+/// ended and the end of what it said once it did.
+fn run_action(mut stream: UnixStream, folder: &str, name: &str, wait: bool) -> Result<String, String> {
+    let (listed, _) = actions::find(folder, name)?;
+    let (_, _, env) = crate::cli::local_shell(&crate::settings::current());
+    let open = Request::Open { argv: vec![format!("{}{}", actions::WORD, listed.id)], cwd: folder.trim_end_matches('/').to_owned(), env };
+    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| UPDATE)?;
+    let id = match crate::cli::exchange(&mut stream, &open) {
+        Ok(Reply::Opened { id }) => id,
+        Ok(Reply::Failed { reason }) => return Err(reason),
+        _ => return Err(UPDATE.into()),
+    };
+    let named = format!(r#""terminal":{id},"name":{}"#, crate::json::quoted(&listed.action.name));
+    if !wait {
+        return Ok(format!(r#"{{"version":1,{named}}}"#));
+    }
+    stream.set_read_timeout(None).map_err(|_| UPDATE)?;
+    let status = match crate::cli::exchange(&mut stream, &Request::Wait { id }) {
+        Ok(Reply::Exited { status }) => status,
+        _ => return Err(format!("{} ran in Terminal {id}, which this computer no longer tells of.", listed.action.name)),
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| UPDATE)?;
+    let rows = match crate::cli::exchange(&mut stream, &Request::Read { id, history: true }) {
+        Ok(Reply::Screen { rows }) => rows,
+        _ => vec![],
+    };
+    let output = actions::tail(&rows, 60);
+    let exit = actions::exit_code(status).map_or_else(|| r#""stopped":true"#.to_owned(), |code| format!(r#""exit":{code}"#));
+    Ok(format!(r#"{{"version":1,{named},{exit},"output":{}}}"#, crate::json::quoted(&output)))
+}
+
+/// Sends a request whose answer comes when a program ends, however long
+/// that takes.
+fn send_waiting(stream: &mut UnixStream, args: &[&str]) -> Result<String, String> {
+    let request = Request::Projects(Call(args.iter().map(|s| (*s).to_owned()).collect()));
+    stream.set_nonblocking(false).map_err(|_| UPDATE)?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| UPDATE)?;
+    stream.set_read_timeout(None).map_err(|_| UPDATE)?;
+    wire::send(stream, &request.encode()).map_err(|_| CHECK)?;
+    let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| CHECK)?;
+    match Reply::decode(&frame) {
+        Some(Reply::Text { text }) => Ok(text),
+        Some(Reply::Failed { reason }) if reason.len() <= 512 && !reason.chars().any(char::is_control) => Err(reason),
+        _ => Err(CHECK.into()),
+    }
 }
 
 /// The main checkout of the project a folder on this computer is in.
@@ -281,12 +434,15 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
+        // An agent writes for two and a half minutes at most.
+        (true, ["write", ..]) => 180,
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
+        (true, ["pull" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;
@@ -328,7 +484,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "upload-part")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "upload-part" | "write")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

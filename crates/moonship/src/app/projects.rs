@@ -107,6 +107,8 @@ struct Directory {
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
     last_start: Option<super::new_tab::LastStart>,
+    actions: Option<HashMap<String, super::actions::Actions>>,
+    pulls: bool,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -275,6 +277,10 @@ fn decode(body: &str) -> Option<Directory> {
         versions: says("agentVersions"),
         // Since 0.27: what each project was last started with.
         last_start: super::new_tab::LastStart::read(&root),
+        // Since 0.29: each project's actions, on the row of its own folder.
+        actions: says("actions").then(|| list.iter().filter_map(|v| super::actions::of_row(body, v)).collect()),
+        // Since 0.29: its workspaces' pull requests, and a writer.
+        pulls: says("pullRequests"),
         agents,
     })
 }
@@ -373,6 +379,12 @@ pub struct Projects {
     /// What each project, and the computer, was last started with: since
     /// 0.27.
     pub last_start: Option<super::new_tab::LastStart>,
+    /// Each project's actions, by its folder: none from a computer of
+    /// before 0.29, which has none.
+    pub actions: Option<HashMap<String, super::actions::Actions>>,
+    /// The computer shows its workspaces' pull requests, and has an agent
+    /// write a commit message or a pull request: since 0.29.
+    pub pulls: bool,
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
     own: HashMap<u32, Own>,
@@ -668,7 +680,9 @@ impl Projects {
                         self.conversations = rows.conversations;
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
+                        self.pulls = rows.pulls;
                         self.told_starts(rows.last_start);
+                        self.actions = rows.actions;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
@@ -739,7 +753,7 @@ mod tests {
     #[test]
     fn a_profile_the_window_started_is_its_projects_last_until_a_listing_asked_for_after_it_tells_what_the_computer_knows() {
         use super::super::new_tab::LastStart;
-        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], places: Vec::new() });
+        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], ..LastStart::default() });
         let last = |projects: &Projects| {
             let last = projects.last_start.as_ref().unwrap();
             (last.of_project("/code/orbit").unwrap().to_owned(), last.computer.clone().unwrap())
