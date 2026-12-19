@@ -218,10 +218,16 @@ pub enum Command {
     AddNote = 330,
     /// The long lines of files of the kind in front wrapped, or running on.
     WordWrap = 331,
+    /// A project from an address, or a new one, on the Projects page.
+    AddProject = 340,
+    /// The Projects page: each project's settings, and all projects'.
+    Projects = 341,
+    /// The workspaces that can go, of every project.
+    CleanUpWorkspaces = 342,
 }
 
 impl Command {
-    const ALL: [Command; 129] = [
+    const ALL: [Command; 132] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -351,6 +357,9 @@ impl Command {
         Command::GoToSymbol,
         Command::AddNote,
         Command::WordWrap,
+        Command::AddProject,
+        Command::Projects,
+        Command::CleanUpWorkspaces,
     ];
 
     /// Every command, in the order of their numbers.
@@ -407,7 +416,8 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject | BrowserProfiles | ImportCookies => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject | BrowserProfiles | ImportCookies
+            | AddProject | Projects | CleanUpWorkspaces => Reach::Front,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
             RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
@@ -584,6 +594,9 @@ pub const APP: [Menu; 7] = [
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
+            Do("Add Project…", Command::AddProject as isize, "", 0),
+            Do("Projects…", Command::Projects as isize, "", 0),
+            Do("Clean Up Workspaces…", Command::CleanUpWorkspaces as isize, "", 0),
             Do("Open in Editor", Command::OpenInEditor as isize, "o", COMMAND | OPTION),
             Do("Open In…", Command::OpenInMenu as isize, "", 0),
             Separator,

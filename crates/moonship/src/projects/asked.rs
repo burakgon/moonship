@@ -1,0 +1,131 @@
+//! The words of a project's own page, answered on the computer that has
+//! the project: its settings and variables, what it is, cloning, a new
+//! project, publishing, cleanup, and a project that moved or is removed.
+//! Moonship before 0.29 answers each with [`super::UNKNOWN`].
+use super::{Route, address::Protocol, cleanup, cloning, making, settings};
+use std::os::unix::net::UnixStream;
+
+/// The words of this part, the first of a request.
+const WORDS: [&str; 15] = [
+    "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove",
+];
+
+/// Whether `args` are of this part: each word in the very shapes this part
+/// answers, and no other, so that a word of another part, or a shape of one
+/// of these it adds later, is never taken for this part's.
+pub(super) fn ours(args: &[&str]) -> bool {
+    matches!(
+        args,
+        ["settings", _, ..]
+            | ["value", _, _]
+            | ["about" | "cleanup" | "clone-stop" | "clone-dismiss" | "locate" | "remove", _]
+            | ["cleanup-auto" | "clones" | "repositories"]
+            | ["clone" | "new", _, _, ..]
+            | ["publish", _, _] | ["publish", _, _, _]
+            | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
+    )
+}
+
+/// The time another computer has to answer: cloning only begins there,
+/// but the cleanup reads every workspace, and GitHub can be slow.
+pub(super) fn seconds(args: &[&str]) -> Option<u64> {
+    if !ours(args) {
+        return None;
+    }
+    Some(match args[0] {
+        "cleanup" | "cleanup-auto" => 150,
+        "about" | "new" | "publish" | "repositories" | "relocate" | "locate" => 75,
+        "clone" | "clone-stop" => 30,
+        _ => 15,
+    })
+}
+
+/// Only a person changes a project's settings, variables or place: never a
+/// program in one of its Terminals, which every one of them would then be
+/// given. Asked of this computer's Core, which knows its Terminals, also
+/// for another computer's project: where there is none to ask, refused.
+fn person(stream: &UnixStream, remote: bool) -> Result<(), String> {
+    super::granted_here(stream, remote, "settings-access")
+}
+
+/// The project a folder named in a request is: its main checkout, or the
+/// folder as it was where it is gone.
+fn root(folder: &str) -> Result<String, String> {
+    if !folder.starts_with('/') || folder.chars().any(char::is_control) {
+        return Err("Name a project by its folder on that computer.".into());
+    }
+    // As the list has it: its real path, without `.` or a link in it.
+    if let Ok(real) = std::path::Path::new(folder).canonicalize()
+        && real.is_dir()
+        && let Some(real) = real.to_str()
+    {
+        return super::setup_root(real);
+    }
+    Ok(folder.trim_end_matches('/').to_owned())
+}
+
+/// Answers `args` where they are this part's: on this computer, or after
+/// the checks a person's request passes here before it goes to another.
+pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Option<Result<String, String>> {
+    if !ours(args) {
+        // One of its words with too few or too many after it: how it goes.
+        return args.first().is_some_and(|word| WORDS.contains(word)).then(|| Err(USAGE.into()));
+    }
+    let remote = route == Route::Remote;
+    let changes = matches!(args, ["settings", _, _, ..] | ["value", ..] | ["relocate", ..] | ["remove", ..]);
+    if changes && let Err(refused) = person(stream, remote) {
+        return Some(Err(refused));
+    }
+    if remote {
+        return None;
+    }
+    Some(match args {
+        ["settings", "all", rest @ ..] => settings::command(&[&["all"], rest].concat()),
+        ["settings", folder, rest @ ..] => root(folder).and_then(|root| settings::command(&[&[root.as_str()], rest].concat())),
+        ["value", folder, name] => root(folder).and_then(|root| settings::value(&settings::read()?, &root, name)),
+        ["about", folder] => root(folder).and_then(|root| making::about(stream, &root)),
+        ["cleanup", "all"] => cleanup::propose(stream, "all"),
+        ["cleanup", folder] => root(folder).and_then(|root| cleanup::propose(stream, &root)),
+        ["cleanup-auto"] => cleanup::by_itself(stream),
+        ["clone", address, parent, options @ ..] => clone(address, parent, options),
+        ["clones"] => Ok(cloning::list()),
+        ["clone-stop", id] => cloning::stop(id),
+        ["clone-dismiss", id] => cloning::dismiss(id),
+        ["repositories"] => cloning::repositories(),
+        ["new", name, parent, options @ ..] => new(stream, name, parent, options),
+        ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
+        ["locate", folder] => root(folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
+        ["relocate", folder, to, anyway @ ..] if matches!(anyway, [] | ["--anyway"]) => making::relocate(stream, folder.trim_end_matches('/'), to.trim_end_matches('/'), !anyway.is_empty()),
+        ["remove", folder] => root(folder).and_then(|root| making::remove(stream, &root)),
+        _ => Err(USAGE.into()),
+    })
+}
+
+fn clone(address: &str, parent: &str, options: &[&str]) -> Result<String, String> {
+    let mut by_owner = false;
+    let mut protocol = None;
+    for option in options {
+        match *option {
+            "--by-owner" => by_owner = true,
+            "--ssh" => protocol = Some(Protocol::Ssh),
+            "--https" => protocol = Some(Protocol::Https),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    cloning::begin(address, parent, by_owner, protocol)
+}
+
+fn new(stream: &mut UnixStream, name: &str, parent: &str, options: &[&str]) -> Result<String, String> {
+    let mut ignore = "general";
+    let mut github = None;
+    for pair in options.chunks(2) {
+        match pair {
+            ["--ignore", kind] => ignore = kind,
+            ["--github", visibility @ ("private" | "public")] => github = Some(*visibility),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    making::new(stream, name, parent, ignore, github)
+}
+
+const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, locate, relocate or remove as projects help says.";

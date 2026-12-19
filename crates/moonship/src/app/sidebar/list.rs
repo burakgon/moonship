@@ -763,7 +763,13 @@ impl Bar {
             });
             roots[index].1.push(ws);
         }
-        let hues = hues(roots.iter().map(|(_, all)| all[0]));
+        let mut hues = hues(roots.iter().map(|(_, all)| all[0]));
+        // The colour a project chose, since 0.29.
+        for (root, hue) in hues.iter_mut() {
+            if let Some(chosen) = self.projects.marks.get(*root).and_then(|mark| mark.hue) {
+                *hue = chosen;
+            }
+        }
         let pins: Vec<_> = self.sidebar.pinned.iter().map(|&id| self.sidebar.helpers.root(id)).collect();
         let pinned = |ws: &Workspace| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX);
         for (_, all) in &mut roots {
@@ -826,7 +832,9 @@ impl Bar {
     pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
         let mut seen = HashSet::new();
         let roots = self.projects.workspaces.iter().filter(|ws| seen.insert(ws.root.as_str()));
-        (self.badge(root, project), hues(roots).get(root).copied().unwrap_or(0))
+        let mark = self.projects.marks.get(root);
+        let letters = mark.map(|mark| mark.letters.clone()).filter(|letters| !letters.is_empty()).unwrap_or_else(|| self.badge(root, project));
+        (letters, mark.and_then(|mark| mark.hue).unwrap_or_else(|| hues(roots).get(root).copied().unwrap_or(0)))
     }
 
     /// What a project is called here, wherever it is named: the folder a

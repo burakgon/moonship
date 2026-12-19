@@ -18,6 +18,14 @@ mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
 mod shipping;
+pub(crate) mod address;
+mod asked;
+pub(crate) mod bring;
+mod cleanup;
+mod cloning;
+mod making;
+pub(crate) mod settings;
+pub(crate) mod tools;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, first_after, open_created};
@@ -176,6 +184,30 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         together), each with the lines that have them;
                                         read for a few seconds: --from READ for more
   resume AGENT ID [chat]                resume one in its folder, or show its tab
+  settings FOLDER|all [KEY VALUE]       a project's own settings, or those of all
+                                        projects here, and change one; --follow
+                                        leaves it to the one above
+  value FOLDER NAME                     the value of one of a project's variables
+  about FOLDER                          its remote, branches and the folders a new
+                                        workspace could bring along
+  clone ADDRESS FOLDER [--by-owner] [--ssh|--https]
+                                        clone a URL or owner/name into FOLDER in the
+                                        background and add it; clones tells how far
+  clones | clone-stop ID | clone-dismiss ID
+  repositories                          your repositories on GitHub, through gh
+  new NAME FOLDER [--ignore KIND] [--github private|public]
+                                        make a project: Git, README, first commit
+  publish FOLDER private|public [NAME]  make its repository on GitHub and push
+  cleanup FOLDER|all                    the workspaces that can go, and why; each
+                                        goes with delete ID KEY
+  cleanup-auto                          delete the merged ones that hold nothing, have
+                                        no Terminal open and were left alone a day,
+                                        where a rule says so
+  locate FOLDER | relocate FOLDER NEW [--anyway]
+                                        where a project's folder moved to, or use
+                                        NEW; one that may be another repository
+                                        asks first
+  remove FOLDER                         take a project out of Moonship; its files stay
 
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.
@@ -199,6 +231,10 @@ pub fn command(args: &[&str]) -> Result<(), String> {
         watch::once();
         return Ok(());
     }
+    // The process a clone runs in, started by the computer that clones.
+    if let ["clone-run", id] = args {
+        return cloning::run(id);
+    }
     let mut args = args.to_vec();
     let mut input = String::new();
     if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
@@ -217,11 +253,21 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let absolute;
     let args = match args {
         // A folder named from here, as `add` takes it.
-        [word @ ("setup" | "actions"), folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+        [word @ ("setup" | "actions" | "settings" | "value" | "about" | "cleanup" | "publish" | "locate" | "remove" | "relocate"), folder, rest @ ..]
+            if !remote && !folder.starts_with('/') && *folder != "all" =>
+        {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
             let absolute = absolute.trim_end_matches("/.");
             let mut owned: Vec<&str> = vec![word, absolute];
+            owned.extend_from_slice(rest);
+            return run(stream, false, &owned).map(|text| println!("{text}"));
+        }
+        // Where a clone or a new project goes, named from here.
+        [word @ ("clone" | "new"), first, folder, rest @ ..] if !remote && !folder.starts_with(['/', '~']) => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            let mut owned: Vec<&str> = vec![word, first, absolute.as_str()];
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| println!("{text}"));
         }
@@ -257,7 +303,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -268,17 +314,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         }
         // The other Core sees its Bridge as the caller. Check this
         // socket's process tree here too, before sending the request.
-        if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
-            exchange(&mut local, false, &["ship-access"])?;
-        }
+        granted_here(&stream, true, "ship-access")?;
     }
     if let ["setup", folder, change @ ..] = args {
         // A person changes it, never a program in one of its Terminals.
         if !change.is_empty() {
-            let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-            if let Some(local) = &mut local {
-                exchange(local, false, &["setup-access"])?;
-            }
+            granted_here(&stream, remote, "setup-access")?;
         }
         if !remote {
             let root = setup_root(folder)?;
@@ -296,10 +337,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     // Files go to another computer only from a person, never from a
     // program in one of the Terminals: checked here, before the first part.
     if matches!(args, ["upload" | "upload-part", ..]) {
-        let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-        if let Some(local) = &mut local {
-            exchange(local, false, &["upload-access"])?;
-        }
+        granted_here(&stream, remote, "upload-access")?;
         if !remote {
             return match args {
                 ["upload", name, bytes] => crate::uploads::begin(name, bytes),
@@ -307,6 +345,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
                 _ => Err("Use projects upload NAME BYTES, then projects upload-part ID OFFSET BASE64.".into()),
             };
         }
+    }
+    if let Some(answer) = asked::answer(&mut stream, route, args) {
+        return answer;
     }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
@@ -442,6 +483,19 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
     exchange(stream, false, &["folder", id])
 }
 
+/// Whether this computer's Core grants `word` to the process that asks, by
+/// its Terminals: a person, for settings, setups and files. Also for another
+/// computer's project, whose Core sees only its Bridge. Never left unasked:
+/// where no Core runs here, as for a window of another computer alone, one
+/// is started to tell, as any command starts it; where none can be, refused.
+pub(super) fn granted_here(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
+    let local = if remote { crate::cli::local_connection(true).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
+    let Some(mut local) = local else {
+        return Err("Moonship could not start on this computer, so it cannot tell who asks. Open Moonship, and do it there.".into());
+    };
+    exchange(&mut local, false, &[word]).map(drop)
+}
+
 fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<String, String> {
     transact(stream, if remote { Route::Remote } else { Route::Local }, args)
 }
@@ -474,7 +528,8 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         }.into());
     }
     let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
-        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _]);
+        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         // An agent writes for two and a half minutes at most.
@@ -486,6 +541,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
+        (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

@@ -477,6 +477,15 @@ mod bridge;
 #[path = "projects/deletion.rs"]
 mod deletion;
 
+#[path = "projects/cleanup.rs"]
+mod cleanup;
+
+#[path = "projects/kept.rs"]
+mod kept;
+
+#[path = "projects/clones.rs"]
+mod clones;
+
 #[path = "projects/removed.rs"]
 mod removed;
 

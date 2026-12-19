@@ -2356,6 +2356,12 @@ impl Core {
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
         let mut env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
+        // The variables of the project the folder is in, before the
+        // profile's: what an agent was set up with wins.
+        for (name, value) in crate::projects::settings::variables_for(cwd) {
+            env.retain(|(known, _)| *known != name);
+            env.push((name, value));
+        }
         for (name, value) in profile.iter().flat_map(|start| &start.env) {
             env.retain(|(known, _)| known != name);
             env.push((name.clone(), value.clone()));

@@ -7663,7 +7663,7 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
     // only told. With what is wrong said at its end, the card is higher
     // than the window: its link is scrolled to.
     let (x, y) = shown.center("setting", "card");
-    assert_eq!(app.ask(&format!("wheel {x} {y} -20")), "ok");
+    assert_eq!(app.ask(&format!("wheel {x} {y} -40")), "ok");
     let scrolled = app.describe_until(|d| d.find("setting", "open-file").is_some());
     app.click_at(scrolled.center("setting", "open-file"));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -7672,7 +7672,7 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
         std::thread::sleep(Duration::from_millis(10));
     }
     // Put away and shown again, the card still knows Dark was chosen.
-    assert_eq!(app.ask(&format!("wheel {x} {y} 20")), "ok");
+    assert_eq!(app.ask(&format!("wheel {x} {y} 40")), "ok");
     app.describe_until(|d| d.find("setting", "theme-light") == shown.find("setting", "theme-light"));
     app.click_at(shown.center("setting", "theme-light"));
     file_until(&path, |text| text.contains("\ntheme = light   # black"));
@@ -7709,8 +7709,9 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert!(!path.parent().unwrap().exists());
     let mut app = AppWindow::open_app(&ms);
     // High enough for the whole card, the line under each row with it:
-    // its link at the end, its themes at the top.
-    assert_eq!(app.ask("resize 1280 1500"), "ok");
+    // its link at the end, its themes at the top. Since 0.29 its Projects
+    // group makes it longer.
+    assert_eq!(app.ask("resize 1280 1640"), "ok");
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
