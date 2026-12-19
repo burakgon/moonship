@@ -410,6 +410,10 @@ impl Viewer {
         if !self.starting.in_front() {
             return false;
         }
+        // Settings, a page over the page, has what is pressed and typed.
+        if self.screen.is_some() && !matches!(event, Event::Command(_)) {
+            return false;
+        }
         if self.connection.retired() {
             self.starting.folders = None;
             self.put_card_away(view);
