@@ -61,7 +61,12 @@ pub struct Recorders {
 
 impl Recorders {
     /// The recorder there is, if any.
+    /// `MOONSHIP_RECORDER=none`, as tests of the window say it, finds none:
+    /// their window is laid out as one with no talking.
     pub fn found() -> Option<Recorders> {
+        if std::env::var_os("MOONSHIP_RECORDER").is_some_and(|v| v == "none") {
+            return None;
+        }
         [Program::PipeWire, Program::Pulse, Program::Alsa].into_iter().find(|p| on_path(p.name())).map(|program| Recorders { program })
     }
 }
@@ -117,7 +122,7 @@ impl Ear for Recorders {
                 if bytes.len() % 2 == 1 {
                     odd = bytes.pop();
                 }
-                let samples: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
                 into.keep(&samples);
                 waker.wake();
             }

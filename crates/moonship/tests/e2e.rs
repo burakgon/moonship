@@ -137,6 +137,8 @@ impl Moonship {
             .current_dir(folder)
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
+            // No talking: on Linux it would find the system's recorder.
+            .env("MOONSHIP_RECORDER", "none")
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
             // The clock of scheduled tasks runs in this Core, beside its own
             // restore file, and looks a second after it starts.

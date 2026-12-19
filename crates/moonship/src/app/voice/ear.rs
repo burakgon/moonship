@@ -87,6 +87,7 @@ pub trait Ear {
 
 /// What listening is for.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum How<'a> {
     Recognize { language: &'a str, words: &'a [String] },
     Record,

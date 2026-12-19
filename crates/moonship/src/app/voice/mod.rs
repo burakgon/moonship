@@ -1895,7 +1895,7 @@ impl Voice {
             let _ = writeln!(out, "voice-level 0 0 0 0 {}", bars.join(" "));
         }
         for (hit, r) in hits() {
-            let _ = writeln!(out, "voice-{} {} {} {} {}", hit.word(), r.x, r.y, r.width, r.height);
+            let _ = writeln!(out, "voice-{} {} {} {} {} {}", hit.word(), hit.word(), r.x, r.y, r.width, r.height);
         }
         if let Some(note) = self.note.as_ref().filter(|n| n.until > now) {
             let _ = writeln!(out, "voice-note 0 0 0 0 {}", note.text);
