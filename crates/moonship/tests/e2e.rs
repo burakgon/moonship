@@ -131,6 +131,9 @@ impl Moonship {
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
+            // The editors Open In finds: none but a test's stand-ins, never
+            // those of whoever runs the tests.
+            .env("MOONSHIP_EDITORS", self.dir.join("editors"))
             // Nothing keeps the computer awake for a test, but the
             // stand-in one names in `awake-tool`.
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.dir.join("awake-tool")).unwrap_or_default().trim())
@@ -7219,8 +7222,21 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "folder = ~",
             "agents-open-as = terminal",
             "agent-updates = check",
+            "chat-steps = everything",
             "pull-watch = on",
-            "writer ="
+            "writer =",
+            "return-while-working = adds",
+            "go-on-at-reset = off",
+            "ring-done = sound system dock",
+            "ring-asks = sound system dock",
+            "ring-failed = sound system dock",
+            "ring-checks = system",
+            "ring-tasks = system",
+            "sound-file =",
+            "sound-volume = 100",
+            "quiet-hours = off",
+            "done-when-merged = on",
+            "done-after = off"
         ]
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
@@ -7247,8 +7263,21 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "folder = ~/code",
             "agents-open-as = terminal",
             "agent-updates = check",
+            "chat-steps = everything",
             "pull-watch = on",
-            "writer ="
+            "writer =",
+            "return-while-working = adds",
+            "go-on-at-reset = off",
+            "ring-done = sound system dock",
+            "ring-asks = sound system dock",
+            "ring-failed = sound system dock",
+            "ring-checks = system",
+            "ring-tasks = system",
+            "sound-file =",
+            "sound-volume = 100",
+            "quiet-hours = off",
+            "done-when-merged = on",
+            "done-after = off"
         ]
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
@@ -7279,8 +7308,21 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "folder = ~",
             "agents-open-as = terminal",
             "agent-updates = check",
+            "chat-steps = everything",
             "pull-watch = on",
-            "writer ="
+            "writer =",
+            "return-while-working = adds",
+            "go-on-at-reset = off",
+            "ring-done = sound system dock",
+            "ring-asks = sound system dock",
+            "ring-failed = sound system dock",
+            "ring-checks = system",
+            "ring-tasks = system",
+            "sound-file =",
+            "sound-volume = 100",
+            "quiet-hours = off",
+            "done-when-merged = on",
+            "done-after = off"
         ]
     );
     let problems: Vec<&str> = stderr.lines().collect();
@@ -7672,7 +7714,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     let mut app = AppWindow::open_app(&ms);
     // High enough for the whole card, the line under each row with it:
     // its link at the end, its themes at the top.
-    assert_eq!(app.ask("resize 1280 1200"), "ok");
+    assert_eq!(app.ask("resize 1280 1500"), "ok");
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
@@ -7685,7 +7727,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\npull-watch = on\nwriter =\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.
@@ -10008,7 +10050,8 @@ fn the_profiles_of_a_computer_are_told_and_changed_by_a_command_and_what_is_wron
     std::fs::write(&file, format!("{text}speed = fast\n")).unwrap();
     let wrong = ms.run(&["profiles"]);
     let said = String::from_utf8_lossy(&wrong.stderr).into_owned();
-    assert!(!wrong.status.success() && said.contains("profiles:12:") && said.contains("speed"), "{wrong:?}");
+    let line = format!("profiles:{}:", text.lines().count() + 1);
+    assert!(!wrong.status.success() && said.contains(&line) && said.contains("speed"), "{wrong:?}");
     assert!(String::from_utf8_lossy(&wrong.stdout).contains("[claude]\narguments = --chrome"), "{wrong:?}");
     // Taking the last one away leaves no file.
     std::fs::write(&file, "[codex@a]\nmodel = x\n").unwrap();
@@ -11875,10 +11918,10 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
-    // Under Settings, with it: what the App itself is set up by, and what
-    // it sets up.
+    // Under Settings, with it: what the App itself is set up by, its
+    // keys, and what it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Settings…\t") && app_menu[at - 1].starts_with("item Keyboard Shortcuts…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 
@@ -16306,4 +16349,131 @@ fn arguments_and_environment(pid: &str) -> Vec<u8> {
     let mut bytes = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
     bytes.extend(std::fs::read(format!("/proc/{pid}/environ")).unwrap());
     bytes
+}
+
+#[test]
+fn a_question_snoozed_rings_again_when_its_time_comes() {
+    let ms = Moonship::new();
+    let asks = ms.open(&["sh", "-c", r"printf '\033]7501;state=blocked:kind=question:app=test-agent\033\\'; read x"]);
+    let other = ms.open(&["cat"]);
+    ms.ok(&["focus", &other]);
+    wait_for_status(&ms, &asks, "blocked");
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("tab", &asks).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    // Asked before the window opened: nothing sounded. Snoozed for two
+    // seconds, it comes back, still asking, and rings as a question does.
+    assert_eq!(ms.ok(&["list", "snooze", &asks, "+2"]).trim_end(), r#"{"done":true}"#);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(alerts(&mut app), Vec::<String>::new());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while alerts(&mut app).is_empty() {
+        assert!(Instant::now() < deadline, "the question never rang again: {}", ms.ok(&["list", "rows"]).trim_end());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(alerts(&mut app), [format!("blocked {asks}")]);
+    assert_eq!(ms.ok(&["list", "rows"]).trim_end(), r#"{"version":1,"rows":[],"muted":[]}"#);
+}
+
+#[test]
+fn a_press_on_a_notification_with_a_web_page_opens_it_and_no_other_kind_of_link_is_kept() {
+    let ms = Moonship::new();
+    // A Terminal in front, beside which Moonship's browser opens a page.
+    let shell = ms.open(&["cat"]);
+    for (key, link) in [("file", "file:///etc/hosts"), ("script", "javascript:alert(1)"), ("bell", "https://example.com/a\u{7}b"), ("upper", "HTTP://example.com/c")] {
+        ms.ok(&["list", "notify", "checks", "Not a page", "", "", "0", link, key]);
+    }
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert_eq!(told.matches(r#""link":"","#).count(), 4, "{told}");
+    ms.ok(&["list", "notify", "checks", "Merged", "", "", "0", "https://example.com/team/orbit/pull/7", "pr-7"]);
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("button", "bell").is_some() && d.find("pane", &shell).is_some());
+    app.click_at(shown.center("button", "bell"));
+    // Newest first: the pull request's. Without a browser, the system's
+    // opens it.
+    let shown = app.describe_until(|d| d.find("bell-row", "0").is_some());
+    app.click_at(shown.center("bell-row", "0"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("links") != "ok https://example.com/team/orbit/pull/7" {
+        assert!(Instant::now() < deadline, "the page never opened: {}", app.ask("links"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // With Moonship's browser, beside the Terminal in front.
+    assert!(app.ask("page on").starts_with("ok"));
+    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", "0", "https://example.com/team/orbit/pull/8", "pr-8"]);
+    // The bell open, its newest row the new one.
+    let newest = |app: &mut AppWindow| app.ask("describe").replace("\\n", "\n").lines().any(|line| line.starts_with("bell-row 0 ") && line.contains("| Checks failed |"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !newest(&mut app) {
+        let shown = app.describe();
+        if shown.find("bell-row", "0").is_none() {
+            app.click_at(shown.center("button", "bell"));
+        }
+        assert!(Instant::now() < deadline, "the bell never showed it: {}", app.ask("describe"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let shown = app.describe();
+    app.click_at(shown.center("bell-row", "0"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.ask("page done").contains("https://example.com/team/orbit/pull/8") {
+        assert!(Instant::now() < deadline, "the page never opened beside it: {}", app.ask("page done"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Not in the system's.
+    assert_eq!(app.ask("links"), "ok https://example.com/team/orbit/pull/7");
+}
+
+#[test]
+fn a_row_put_away_comes_back_into_the_list_once_its_agent_asks() {
+    let ms = Moonship::new();
+    let works = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=question\033\\'; exec cat";
+    let agent = open_in(&ms, "orbit", &["sh", "-c", works]);
+    let shell = open_in(&ms, "shell", &["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &shell]);
+    wait_for_status(&ms, &agent, "working");
+    let mut app = AppWindow::open_app(&ms);
+    let row = format!("local.{agent}");
+    app.describe_until(|d| d.find("agent", &row).is_some());
+    // Done while it works: out of sight.
+    assert_eq!(ms.ok(&["list", "done", &agent]).trim_end(), r#"{"done":true}"#);
+    app.describe_until(|d| d.find("agent", &row).is_none());
+    // It asks: back in the list, its mark gone.
+    ms.ok(&["write", &agent, "\r"]);
+    app.describe_until(|d| d.find("agent", &row).is_some());
+    assert_eq!(ms.ok(&["list", "rows"]).trim_end(), r#"{"version":1,"rows":[],"muted":[]}"#);
+}
+
+/// A window whose banners are recorded and never shown: on Linux, one that
+/// is told of a notification service and in control mode.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_programs_post_says_where_it_came_from_on_its_banner_and_a_press_goes_to_it() {
+    let ms = Moonship::new();
+    let other = ms.open(&["cat"]);
+    ms.ok(&["list", "notify", "tasks", "Nightly tests ran"]);
+    let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"));
+    let shown = app.describe_until(|d| d.find("button", "bell").is_some());
+    // Its first answer, which rings nothing, has come.
+    app.click_at(shown.center("button", "bell"));
+    app.describe_until(|d| d.find("bell-row", "0").is_some());
+    assert_eq!(app.ask("notify-auth granted"), "ok");
+    assert_eq!(app.ask("focus out"), "ok");
+    // A program in a Terminal names another Terminal for the press.
+    let d = ms.dir.display();
+    let post = format!(
+        "HOME='{d}/home' TMPDIR='{d}' MOONSHIP_RUNTIME_DIR='{d}/run' MOONSHIP_RESTORE='{d}/state/restore' MOONSHIP_SETTINGS='{d}/config/settings' '{d}/moonship' list notify checks 'Sign in to GitHub again' 'Your token expired' '' {other}; exec cat"
+    );
+    let program = ms.open(&["sh", "-c", &post]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while notifications(&mut app).is_empty() {
+        assert!(Instant::now() < deadline, "no banner: {}", ms.ok(&["list", "notifications", "--json"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let posted = notifications(&mut app);
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    let (_, terminal, _, title, body) = &posted[0];
+    assert_eq!((terminal.as_str(), title.as_str(), body.as_str()), (program.as_str(), format!("From Terminal {program}: Sign in to GitHub again").as_str(), "Your token expired"));
+    // A press on it goes to the program's Terminal.
+    assert_eq!(app.ask(&format!("notify-click {program}")), "ok");
+    wait_for_layout(&ms, |layout| layout.contains(&format!("focus {program}\n")));
 }

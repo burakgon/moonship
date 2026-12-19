@@ -117,14 +117,77 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// In a chat: the person's message before the one at the top, the one
+    /// after it; the card about the conversation.
+    PreviousMessage = 180,
+    NextMessage = 181,
+    AboutConversation = 182,
+    /// actions: the project's action used last runs in the workspace in
+    /// front, or comes in front while it runs; the menu of all of them;
+    /// the page where they are kept; the one that runs stops; and the
+    /// failure of the one that failed goes to the workspace's agent.
+    RunAction = 210,
+    ActionsMenu = 211,
+    EditActions = 212,
+    StopAction = 213,
+    HandFailure = 214,
+    /// actions: the action that has key 1 to 9 runs.
+    Action1 = 215,
+    Action2 = 216,
+    Action3 = 217,
+    Action4 = 218,
+    Action5 = 219,
+    Action6 = 220,
+    Action7 = 221,
+    Action8 = 222,
+    Action9 = 223,
+    /// actions: Open In, with the editor used last, and the menu of all.
+    OpenInEditor = 224,
+    OpenInMenu = 225,
     /// The page of the pull request of the workspace in front.
     PullRequest = 120,
     /// Search among the pull requests of the workspaces.
     PullRequests = 121,
+    /// Quote what is selected in front in the field of the chat it is
+    /// about (0.29).
+    AddToChat = 160,
+    /// A panel of the agent's own over the field of the chat in front
+    /// (0.29, `app::talk::panels`).
+    AgentStatus = 260,
+    AgentContext = 261,
+    McpServers = 262,
+    MemoryFiles = 263,
+    AgentPermissions = 264,
+    SubAgents = 265,
+    AgentTodos = 266,
+    AgentReview = 267,
+    /// Of the chat in front (0.29): a new chat that goes on from its last
+    /// answer, the same agent beside it for a question on the side, and
+    /// another agent that continues it.
+    ForkConversation = 140,
+    AskOnTheSide = 141,
+    ContinueConversation = 142,
+    /// The page of Settings where each command's keys are changed.
+    Shortcuts = 230,
+    /// Look for words in the text of the files of the project in front.
+    FindInProject = 231,
+    /// The row in front, or the rows chosen, among their project's Done
+    /// ones, or back; snoozed until a time; archived off the list.
+    MarkDone = 300,
+    Snooze = 301,
+    Archive = 302,
+    /// The bell's list of what happened.
+    Notifications = 303,
+    /// The page of archived workspaces, to bring one back.
+    ArchivedWorkspaces = 304,
+    /// The alerts of the workspace in front, muted or not.
+    MuteWorkspace = 305,
+    /// The page of what rings.
+    NotificationSettings = 306,
 }
 
 impl Command {
-    const ALL: [Command; 71] = [
+    const ALL: [Command; 111] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -194,9 +257,54 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::PreviousMessage,
+        Command::NextMessage,
+        Command::AboutConversation,
+        Command::RunAction,
+        Command::ActionsMenu,
+        Command::EditActions,
+        Command::StopAction,
+        Command::HandFailure,
+        Command::Action1,
+        Command::Action2,
+        Command::Action3,
+        Command::Action4,
+        Command::Action5,
+        Command::Action6,
+        Command::Action7,
+        Command::Action8,
+        Command::Action9,
+        Command::OpenInEditor,
+        Command::OpenInMenu,
         Command::PullRequest,
         Command::PullRequests,
+        Command::AddToChat,
+        Command::AgentStatus,
+        Command::AgentContext,
+        Command::McpServers,
+        Command::MemoryFiles,
+        Command::AgentPermissions,
+        Command::SubAgents,
+        Command::AgentTodos,
+        Command::AgentReview,
+        Command::ForkConversation,
+        Command::AskOnTheSide,
+        Command::ContinueConversation,
+        Command::Shortcuts,
+        Command::FindInProject,
+        Command::MarkDone,
+        Command::Snooze,
+        Command::Archive,
+        Command::Notifications,
+        Command::ArchivedWorkspaces,
+        Command::MuteWorkspace,
+        Command::NotificationSettings,
     ];
+
+    /// Every command, in the order of their numbers.
+    pub fn all() -> &'static [Command] {
+        &Self::ALL
+    }
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
     pub fn browser(self) -> bool {
@@ -216,7 +324,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal
+                | Terminal7 | Terminal8 | LastTerminal | Shortcuts
         )
     }
 
@@ -229,16 +337,23 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew => Reach::Window,
-            ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
-                Reach::Behind
-            }
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            | CheckForUpdates | WhatsNew | AddToChat => Reach::Window,
+            ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
+            | NextMessage => Reach::Behind,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject => Reach::Front,
+            // A run comes in front in its tab; an editor opens beside the
+            // window, which keeps what it shows.
+            RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
+            | Action5 | Action6 | Action7 | Action8 | Action9 => Reach::Front,
+            OpenInEditor | OpenInMenu => Reach::Window,
+            AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
+            ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
+            MarkDone | Snooze | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
         }
     }
 }
@@ -269,6 +384,7 @@ const MOONSHIP: Menu = Menu {
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
+        Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION),
         Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
         Separator,
         #[cfg(target_os = "macos")]
@@ -302,8 +418,11 @@ const EDIT: Menu = Menu {
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),
         Do("Find Previous", Command::FindPrevious as isize, "g", COMMAND | SHIFT),
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
+        Do("Find in Project…", Command::FindInProject as isize, "f", COMMAND | SHIFT),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
+        Separator,
+        Do("Add to Chat", Command::AddToChat as isize, "l", COMMAND | SHIFT),
     ],
 };
 
@@ -344,12 +463,24 @@ const APP_VIEW: Menu = view!(
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
     Do("Pull Request", Command::PullRequest as isize, "", 0),
     Do("Switch Between Chat and Terminal", Command::SwitchForm as isize, "t", COMMAND | OPTION),
+    Do("About This Conversation", Command::AboutConversation as isize, "", 0),
+    Do("Previous Message", Command::PreviousMessage as isize, "", 0),
+    Do("Next Message", Command::NextMessage as isize, "", 0),
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),
     Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
+    Separator,
+    Do("Agent Status", Command::AgentStatus as isize, "", 0),
+    Do("Agent Context", Command::AgentContext as isize, "", 0),
+    Do("MCP Servers", Command::McpServers as isize, "", 0),
+    Do("Memory Files", Command::MemoryFiles as isize, "", 0),
+    Do("Agent Permissions", Command::AgentPermissions as isize, "", 0),
+    Do("Sub-agents", Command::SubAgents as isize, "", 0),
+    Do("To-dos", Command::AgentTodos as isize, "", 0),
+    Do("Review with Codex…", Command::AgentReview as isize, "", 0),
     Separator,
 );
 
@@ -364,13 +495,38 @@ pub const APP: [Menu; 7] = [
             Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),
+            Do("Fork Conversation", Command::ForkConversation as isize, "", 0),
+            Do("Ask on the Side", Command::AskOnTheSide as isize, "", 0),
+            Do("Continue with Another Agent…", Command::ContinueConversation as isize, "", 0),
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
+            Do("Open in Editor", Command::OpenInEditor as isize, "o", COMMAND | OPTION),
+            Do("Open In…", Command::OpenInMenu as isize, "", 0),
+            Separator,
+            Do("Run Action", Command::RunAction as isize, "r", COMMAND),
+            Do("Run Another Action…", Command::ActionsMenu as isize, "r", COMMAND | OPTION),
+            Do("Stop Action", Command::StopAction as isize, "", 0),
+            Do("Hand Failure to the Agent", Command::HandFailure as isize, "", 0),
+            Do("Edit Actions…", Command::EditActions as isize, "", 0),
+            Hidden(Command::Action1 as isize, "1", CONTROL | COMMAND),
+            Hidden(Command::Action2 as isize, "2", CONTROL | COMMAND),
+            Hidden(Command::Action3 as isize, "3", CONTROL | COMMAND),
+            Hidden(Command::Action4 as isize, "4", CONTROL | COMMAND),
+            Hidden(Command::Action5 as isize, "5", CONTROL | COMMAND),
+            Hidden(Command::Action6 as isize, "6", CONTROL | COMMAND),
+            Hidden(Command::Action7 as isize, "7", CONTROL | COMMAND),
+            Hidden(Command::Action8 as isize, "8", CONTROL | COMMAND),
+            Hidden(Command::Action9 as isize, "9", CONTROL | COMMAND),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
+            Separator,
+            Do("Mark as Done", Command::MarkDone as isize, "s", COMMAND | SHIFT),
+            Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),
+            Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
+            Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
         ],
     },
     EDIT,
@@ -411,6 +567,10 @@ pub const APP: [Menu; 7] = [
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),
+            Separator,
+            Do("Notifications", Command::Notifications as isize, "i", COMMAND | SHIFT),
+            Do("Archived Workspaces…", Command::ArchivedWorkspaces as isize, "", 0),
+            Do("Notification Settings…", Command::NotificationSettings as isize, "", 0),
         ],
     },
     Menu {
@@ -434,7 +594,10 @@ pub const APP: [Menu; 7] = [
 ];
 
 /// The Help menu, where AppKit puts its search of the menus.
-const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::Help as isize, "", 0)] };
+const HELP: Menu = Menu {
+    title: "Help",
+    items: &[Do("Moonship Help", Command::Help as isize, "", 0), Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION)],
+};
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.

@@ -425,12 +425,15 @@ fn orbit_keeps(app: &mut App, tabs: &[&str]) {
 
 /// The layout of the computer there has a new tab 3, and what is in front
 /// there is still what was: its Core puts a new tab in front only when the
-/// window asks, once it read the tab's number.
+/// window asks, once it read the tab's number. Its tab stands among
+/// Orbit's at once, behind them, as the Sidebar tells its workspace with it.
 #[track_caller]
 fn opened_behind(pair: &Pair, app: &mut App) {
     until(|| pair.there.ok(&["layout"]).lines().any(|line| line == "tab 3"));
     assert!(pair.there.ok(&["layout"]).lines().any(|line| line == "focus 1"));
-    orbit_keeps(app, &["1", "2"]);
+    until(|| strip(app) == ["1", "2", "3"]);
+    assert_eq!(panes(app), ["1"], "{}", app.scene());
+    orbit_keeps(app, &["1", "2", "3"]);
 }
 
 #[test]
@@ -562,17 +565,18 @@ fn a_split_comes_back_to_the_pane_in_front_last_before_the_list_of_projects_name
     assert_eq!(front().unwrap(), right, "{}", app.scene());
 }
 
-/// A Terminal that another opened stands alone until the list tells where
-/// it is, as it always did.
+/// A Terminal that another opened, from a shell, an agent or a phone,
+/// comes to the front among the other tabs of its workspace at once: the
+/// Sidebar tells its workspace with it, before a list of projects does.
 #[test]
-fn a_tab_opened_elsewhere_stands_alone_until_the_list_of_projects_tells_its_workspace() {
+fn a_tab_opened_elsewhere_shows_with_the_others_of_its_workspace_before_the_list_of_projects_came() {
     let (pair, held) = Pair::holding();
     let mut app = orbit_there(&pair);
     held.hold(&["listing"]);
     let id = terminal_in(&pair.there, "Orbit", "Phone");
     pair.there.ok(&["focus", &id]);
     until(|| panes(&mut app) == [id.as_str()]);
-    assert_eq!(strip(&mut app), [id.as_str()], "{}", app.scene());
+    assert_eq!(strip(&mut app), ["1", "2", id.as_str()], "{}", app.scene());
     held.release(&["listing"]);
     until(|| strip(&mut app) == ["1", "2", id.as_str()]);
     orbit_keeps(&mut app, &["1", "2", &id]);

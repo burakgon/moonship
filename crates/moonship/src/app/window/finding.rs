@@ -1,6 +1,10 @@
 //! Search in the window: what it can find here, and where a choice leads.
 use super::*;
+use crate::app::conversations::Conversation;
 use crate::app::finder::{Finder, Goal, Outcome, Scope, Starts};
+use crate::app::said::Saying;
+use crate::app::settings_screen::Now;
+use crate::app::text_field::TextField;
 
 impl Viewer {
     /// Opens it, or puts it away if it shows the same already.
@@ -21,13 +25,21 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents);
+        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents).with_actions(self.action_runs());
         if scope == Scope::Servers {
             finder = finder.with_servers(self.read_servers(view));
         }
         finder.belong(self.belongs());
         if scope == Scope::Conversations && !self.connection.stale() {
             finder = finder.with_conversations(self.read_conversations(view));
+        }
+        // What was said is asked of the computer in front, and of the others
+        // that answer and keep conversations.
+        if matches!(scope, Scope::Everything | Scope::Conversations) && !self.connection.stale() {
+            let keep: Vec<String> = self.fleet.ready_bars().filter(|(_, bar)| bar.projects.conversations).map(|(name, _)| name.to_owned()).collect();
+            let others = self.fleet.routes().into_iter().filter(|route| keep.iter().any(|name| name == route.name()) && !route.same(&self.connection));
+            let sayings = std::iter::once(self.connection.clone()).chain(others).map(Saying::new).collect();
+            finder = finder.with_saying(sayings);
         }
         if let Some(id) = bar.focus()
             && let Some(folder) = bar.works_in(id)
@@ -147,12 +159,57 @@ impl Viewer {
                 }
             }
             Goal::Resume(route, conversation, chat) => self.resume_conversation(view, route, conversation, chat),
+            Goal::Action(workspace, id) => self.run_found(view, &workspace, &id),
             Goal::Pull(workspace, number, url) => self.open_pull_page_of(view, workspace, number, url),
+            Goal::Said(route, conversation, words) => self.go_to_said(view, route, conversation, &words),
+            Goal::Setting(word) => self.show_setting(view, &word),
             Goal::Command(command) => {
                 self.return_to_document(view);
                 self.handle(view, Event::Command(command as isize));
             }
         }
+    }
+}
+
+impl Viewer {
+    /// A conversation found by what was said in it: on its computer, which
+    /// comes in front; in the tab that has it, its find bar at the words, or
+    /// resumed as Resume does.
+    fn go_to_said(&mut self, view: View, route: Connection, conversation: Conversation, words: &str) {
+        if !route.same(&self.connection) && !self.activate(view, route.name(), None) {
+            self.opening_failed(view, &format!("{} does not answer now. Try again once it is connected.", route.name()));
+            return;
+        }
+        let Some(terminal) = conversation.terminal else {
+            return self.resume_conversation(view, route, conversation, None);
+        };
+        self.list_action(view, sidebar::Action::Helper { computer: route.name().to_owned(), terminal });
+        if words.is_empty() {
+            return;
+        }
+        if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.id == terminal) {
+            pane.open_finding(view);
+            pane.edit_finding(view, |field| {
+                *field = TextField::new(words.to_owned(), false);
+                true
+            });
+            self.chat_find(view, None);
+        }
+    }
+
+    /// A setting found by its name: Settings opens there, the keyboard on it.
+    fn show_setting(&mut self, view: View, word: &str) {
+        if word == "keyboard-shortcuts" {
+            return self.open_shortcuts(view, false);
+        }
+        if self.screen.is_none() {
+            self.toggle_settings(view);
+        }
+        let now = Now { settings: &self.settings, chosen: self.remembered };
+        if let Some(card) = &mut self.screen {
+            card.show(word, &now, self.size, self.glyphs.scale);
+        }
+        view.request_frame();
     }
 }
 

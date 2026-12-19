@@ -72,6 +72,10 @@ impl Client {
             // folders it adds are this one of the test's own, empty unless
             // the test puts a stand-in there.
             .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
+            // The editors Open In finds: the stand-ins in this folder of the
+            // test's own, none unless a test puts one there; never those of
+            // whoever runs the tests.
+            .env("MOONSHIP_EDITORS", self.lab().join("editors"))
             // The addresses that tell the newest version of each agent:
             // files here, never the network.
             .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"));
@@ -743,7 +747,7 @@ fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier
     install(&pair.there, "claude");
     install(&pair.there, "claude-nightly");
     let file = pair.there.0.join("config/profiles");
-    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""agentVersions":true,"profileSetup":true}"#));
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""agentVersions":true,"profileSetup":true,"profileCarry":true}"#));
     // Whole in one request: its program there, a sign-in of its own, and a
     // variable whose value stays there.
     let whole = ["add", "claude", "Work", "program", "~/.local/bin/claude-nightly", "sign-in", "own", "model", "opus", "variable", "API_KEY=secret"];

@@ -1,7 +1,7 @@
 //! A Claude Code conversation that goes on in a Terminal, shown as a chat
 //! without stopping it: `moonship chat follow`, started by whoever wants
 //! the chat of a Terminal that holds none.
-use super::claude::{log, STAND_IN};
+use super::claude::{STAND_IN, log, send};
 use super::*;
 
 /// A Terminal running Claude Code's own program, the stand-in, that said
@@ -100,7 +100,7 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     let first = first.join("\n");
     assert!(first.contains(r#""text":"begun in the terminal","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"Terminal answer to: begun in the terminal""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""can":["images","queue","steer"]"#) && first.contains(r#""follows":true"#), "{first}");
+    assert!(first.contains(r#""can":["images","queue","steer","move","draft","status","memory","agents","rules"]"#) && first.contains(r#""follows":true"#), "{first}");
     let folder = field(first.lines().next().unwrap(), "folder").unwrap();
     // What is said there comes as it is written.
     let typed = Instant::now();
@@ -114,7 +114,7 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     say(&ms, &id, "append step", "appended", 1);
     let working = client.until(|l| l.contains(r#""phase":"working""#) && l.contains("Running sleep 30")).join("\n");
     assert!(working.contains(r#""verb":"run","title":"Running","what":"sleep 30 && echo late","state":"doing""#), "{working}");
-    assert!(working.contains(r#""can":["images","queue","steer","stop"]"#), "{working}");
+    assert!(working.contains(r#""can":["images","queue","steer","stop","move","draft","status","memory","agents","rules"]"#), "{working}");
     assert!(working.contains(r#""shown":"Haiku 5.5""#) && working.contains(r#""locked":true"#), "{working}");
     // The transcript doesn't say how much its model takes: nothing is told
     // of it before Claude has compacted by itself.
@@ -952,7 +952,7 @@ fn the_terminal_s_status_says_whether_it_works_with_or_without_a_turn_written_do
     // moment after Return.
     say(&ms, &id, "status working", "told", 1);
     let working = client.until(|l| l.contains(r#""state":{"phase":"working""#)).pop().unwrap();
-    assert!(working.contains(r#""stop"]"#), "{working}");
+    assert!(working.contains(r#""stop","move","draft","status","memory","agents","rules"]"#), "{working}");
     let stop = client.ask(r#"{"do":"stop"}"#);
     assert!(stop.contains(r#""ok":true"#), "{stop}");
     client.until(|l| l.contains(r#""state":{"phase":"quiet""#));
@@ -1284,4 +1284,123 @@ fn a_claude_code_that_was_suspended_shows_its_own_conversation_again() {
     offered(&ms, &id, false);
     offered(&ms, &id, true);
     reads(&ms, &id, "begun in the terminal", &[]);
+}
+
+/// Nobody has looked for more than a minute when Moonship cannot be
+/// reached for a few seconds, as while it updates: a message that waits
+/// while Claude Code asks is kept, and typed once it asks no more.
+#[test]
+fn a_message_waiting_while_claude_code_asks_outlives_moonship_out_of_reach_and_goes_once_it_asks_no_more() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let waiting = send(&mut client, "kept while away");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!log(&ms).contains("pasted"), "{}", log(&ms));
+    drop(client);
+    std::thread::sleep(Duration::from_secs(62));
+    // Every read of the screen and every ask of the Core fails meanwhile.
+    let (socket, away) = (ms.dir.join("run/core.sock"), ms.dir.join("run/core.sock.away"));
+    std::fs::rename(&socket, &away).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    std::fs::rename(&away, &socket).unwrap();
+    // Answered in the Terminal: it goes, from the chat that kept it.
+    say(&ms, &id, "status done", "told", 2);
+    // Its box drew anew over what was answered before.
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "answered"));
+    let (_, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    let sent = item(&first, &waiting).unwrap_or_else(|| panic!("{first}"));
+    assert!(sent.contains(r#""text":"kept while away""#) && sent.contains(r#""state":"sent""#), "{sent}");
+}
+
+/// The process that serves the chat of Terminal `id`, as its socket tells.
+fn server_of(ms: &Moonship, id: &str) -> u32 {
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" {
+        fn getsockopt(fd: i32, level: i32, name: i32, value: *mut std::ffi::c_void, len: *mut u32) -> i32;
+    }
+    let stream = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).unwrap();
+    // SOL_SOCKET and SO_PEERCRED: its pid, uid and gid.
+    #[cfg(target_os = "linux")]
+    let (level, name, mut value, mut len) = (1, 17, [0i32; 3], 12u32);
+    // SOL_LOCAL and LOCAL_PEERPID.
+    #[cfg(target_os = "macos")]
+    let (level, name, mut value, mut len) = (0, 2, [0i32; 1], 4u32);
+    // SAFETY: the buffer has room for what the option tells, and says how much.
+    assert_eq!(unsafe { getsockopt(stream.as_raw_fd(), level, name, value.as_mut_ptr().cast(), &mut len) }, 0);
+    value[0] as u32
+}
+
+/// A follower of this test's, ended at the test's end whatever came.
+struct Follower(u32);
+
+impl Follower {
+    /// Whether it still runs: an ended one left unreaped does not.
+    fn runs(&self) -> bool {
+        let stat = Command::new("ps").args(["-o", "stat=", "-p", &self.0.to_string()]).output().unwrap();
+        let stat = String::from_utf8_lossy(&stat.stdout);
+        !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    }
+
+    /// The processor time it uses in the next five seconds.
+    fn costs(&self) -> Duration {
+        let before = super::super::usage(self.0).1;
+        std::thread::sleep(Duration::from_secs(5));
+        Duration::from_nanos(super::super::usage(self.0).1 - before)
+    }
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        let command = Command::new("ps").args(["-o", "command=", "-p", &self.0.to_string()]).output().unwrap();
+        if String::from_utf8_lossy(&command.stdout).contains("chat follow") {
+            let _ = Command::new("kill").args(["-KILL", &self.0.to_string()]).status();
+        }
+    }
+}
+
+#[test]
+fn a_follower_with_a_message_waiting_and_nobody_there_costs_no_processor_also_once_moonship_is_gone_and_ends_within_a_minute_and_a_half() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let follower = Follower(server_of(&ms, &id));
+    send(&mut client, "waits with nobody there");
+    drop(client);
+    // Nobody there for longer than a minute while Claude Code asks: the
+    // message keeps it, and it waits quietly.
+    std::thread::sleep(Duration::from_secs(61));
+    assert!(follower.runs());
+    let cost = follower.costs();
+    assert!(cost < Duration::from_millis(200), "it used {cost:?} of the processor in five seconds, with nobody there");
+    // Moonship goes, and with it the Terminal.
+    ms.ok(&["shutdown"]);
+    let gone = Instant::now();
+    let cost = follower.costs();
+    assert!(cost < Duration::from_millis(200), "it used {cost:?} of the processor in five seconds, with Moonship gone");
+    while follower.runs() {
+        assert!(gone.elapsed() < Duration::from_secs(90), "it still runs a minute and a half after Moonship went");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    // What it could not type is kept for the next chat of its conversation.
+    let mut folders = vec![ms.dir.clone()];
+    let mut kept = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if path.parent().is_some_and(|p| p.ends_with("unsent")) {
+                kept.push(std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    assert!(kept.iter().any(|k| k.contains("waits with nobody there") && k.contains(r#""state":"failed""#)), "{kept:?}");
 }

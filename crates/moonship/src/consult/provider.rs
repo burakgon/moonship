@@ -183,7 +183,7 @@ fn command(turn: &Turn) -> Result<Command, String> {
                 policy,
             ]);
         }
-        None => {
+        Some(Agent::Acp(_)) | None => {
             command.env("MOONSHIP_MODE", if q.task { "assign" } else { "ask" }).env("MOONSHIP_MODEL", &q.model);
             return Ok(command);
         }

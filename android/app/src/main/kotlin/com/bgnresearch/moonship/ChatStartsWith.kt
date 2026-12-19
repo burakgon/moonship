@@ -42,7 +42,7 @@ internal object ChatStart {
 /** The chip of a chat's model: the agent's tile, the model, the effort in the second ink, and the ring of the profile the chat
  * runs in. A press opens what it starts with. */
 @Composable
-internal fun ChatModelChip(room: ChatRoom, model: ChatOption, effort: ChatOption?, open: () -> Unit) {
+internal fun ChatModelChip(room: ChatRoom, model: ChatOption, effort: ChatOption?, mark: Boolean = false, open: () -> Unit) {
     val host = room.host
     val agent = ChatStart.agent(host.facts[room.terminal], room.hello?.agent)
     val account = ChatStart.account(host.sidebar.profiles[room.terminal], agent)
@@ -63,10 +63,12 @@ internal fun ChatModelChip(room: ChatRoom, model: ChatOption, effort: ChatOption
         .semantics(mergeDescendants = true) {
             contentDescription = name
             stateDescription = value
-        }.testTag("chat-model").padding(start = 7.dp, end = 11.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        }.testTag("chat-model").padding(start = 7.dp, end = if (mark) 8.dp else 11.dp)
+        .then(if (mark) Modifier.heightIn(min = 38.dp) else Modifier),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mark) 5.dp else 7.dp)) {
         AgentTile(agent, 22.dp)
-        Row(Modifier.weight(1f, fill = false).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // As its mark only, in a composer of one row: the words are heard, and seen once it opens.
+        if (!mark) Row(Modifier.weight(1f, fill = false).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(main, Modifier.weight(1f, fill = false), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
@@ -93,8 +95,8 @@ internal fun ChatStartsWith(room: ChatRoom, close: () -> Unit) {
     val default = t(R.string.new_tab_default)
     val modelShown = model?.shown?.let { said(it) }?.ifEmpty { null } ?: default
     val effortShown = effort?.shown?.let { said(it) }?.ifEmpty { null } ?: default
-    ModalBottomSheet(onDismissRequest = close, sheetState = state, containerColor = ink.card, contentColor = ink.text, sheetMaxWidth = 560.dp,
-        modifier = Modifier.testTag("chat-start-sheet")) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = state, containerColor = ink.sheet, contentColor = ink.text, sheetMaxWidth = 560.dp,
+        modifier = Modifier.sheetEdge().testTag("chat-start-sheet")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (agent != null) ProfileHead(agent, profile?.account.orEmpty(), Modifier.weight(1f))
             else Spacer(Modifier.weight(1f))

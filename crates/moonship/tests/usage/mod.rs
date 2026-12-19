@@ -279,8 +279,10 @@ fn without_names_every_agent_installed_is_asked_and_one_not_installed_says_so() 
     std::fs::remove_file(ms.dir.join("bin/agy")).unwrap();
     assert_eq!(asked(&ms, &["antigravity"]), "Antigravity  not installed\n");
     assert!(!asked(&ms, &[]).contains("Antigravity"));
-    let wrong = ms.run(&["usage", "gemini"]);
-    assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("no agent called gemini"), "{wrong:?}");
+    // Gemini CLI is an agent since 0.29 (a chat by ACP): a name of none is
+    // refused instead, with every name there is.
+    let wrong = ms.run(&["usage", "nobody"]);
+    assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("no agent called nobody: claude, codex, agy, opencode, pi, gemini"), "{wrong:?}");
     nothing_left(&ms);
 }
 

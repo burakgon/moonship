@@ -44,6 +44,10 @@ mod releases;
 mod naming;
 mod search;
 mod settings_screen;
+pub mod shortcuts;
+mod shortcuts_page;
+mod project_find;
+mod said;
 mod shipping;
 mod sidebar;
 pub mod sounds;
@@ -57,7 +61,11 @@ pub mod theme;
 mod text_field;
 mod text_keys;
 mod undo;
+mod tidy;
+mod rings;
 pub mod window;
+mod actions;
+mod editors;
 
 use std::path::Path;
 

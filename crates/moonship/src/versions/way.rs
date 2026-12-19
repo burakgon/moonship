@@ -88,6 +88,12 @@ pub struct Here<'a> {
     pub system: &'a str,
 }
 
+/// The packages an agent is published as on npm, as its version does not
+/// matter for: none for one Moonship knows of nowhere.
+pub fn packages_of(agent: Agent) -> &'static [&'static str] {
+    packages(agent, None)
+}
+
 /// The packages an agent is published as on npm, the one its version
 /// would install first: OpenCode moved to another from 2.0.
 fn packages(agent: Agent, installed: Option<Version>) -> &'static [&'static str] {
@@ -98,6 +104,7 @@ fn packages(agent: Agent, installed: Option<Version>) -> &'static [&'static str]
         Agent::OpenCode if installed.is_some_and(|v| v >= Version::parse("2.0.0").expect("a version")) => &["@opencode/cli", "opencode-ai"],
         Agent::OpenCode => &["opencode-ai", "@opencode/cli"],
         Agent::Antigravity => &[],
+        Agent::Acp(at) => crate::agents::acp::spoken(at).map_or(&[], |spoken| spoken.npm),
     }
 }
 
@@ -108,6 +115,8 @@ fn own_source(agent: Agent, installed: Option<Version>, here: &Here) -> Source {
         Agent::Codex => Source::Codex,
         Agent::Antigravity => Source::Antigravity(here.system.to_owned()),
         Agent::OpenCode | Agent::Pi => Source::Npm(packages(agent, installed)[0]),
+        // One published nowhere Moonship knows is never asked of (`checks`).
+        Agent::Acp(_) => Source::Npm(packages(agent, installed).first().copied().unwrap_or(agent.name())),
     }
 }
 
@@ -255,7 +264,7 @@ fn found(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) 
             Agent::Codex => Some("codex"),
             Agent::Pi => Some("pi"),
             Agent::OpenCode => Some("opencode"),
-            Agent::Antigravity => None,
+            Agent::Antigravity | Agent::Acp(_) => None,
         };
         return shown(Method::Mise, tool.map(|tool| ["mise", "upgrade", tool].map(str::to_owned).to_vec()).unwrap_or_default());
     }
@@ -266,6 +275,6 @@ fn found(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) 
         // pages lies beside it.
         Agent::Pi if Path::new(&real).parent().is_some_and(|folder| folder.join("export-html").is_dir()) => shown(Method::Other, Vec::new()),
         Agent::Pi => own(&["update", "--self"], true),
-        Agent::Claude | Agent::Codex | Agent::Antigravity => shown(Method::Other, Vec::new()),
+        Agent::Claude | Agent::Codex | Agent::Antigravity | Agent::Acp(_) => shown(Method::Other, Vec::new()),
     }
 }

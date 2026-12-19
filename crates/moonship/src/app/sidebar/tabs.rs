@@ -203,6 +203,9 @@ impl Bar {
             strip.actions.push((Button::Panel, Rect { width, ..square(end) }));
             end -= px(GAP);
         }
+        if panes {
+            end = self.place_actions(&mut strip, x, end, y);
+        }
         let mut tabs: Vec<_> = tabs.into_iter().map(Tab::Panes).collect();
         tabs.extend(self.documents.iter().map(|document| Tab::File(document.key)));
         if panes && end - x >= px(230.) {
@@ -236,6 +239,8 @@ impl Bar {
                 let who = self.page_agents(ids[0]);
                 if who.is_empty() { 0 } else { self.wide(Style::Tab, &who) + px(5.) }
             }
+            // The colour of its profile, as a mark before its title.
+            Tab::Panes(ids) if self.browsers.page(ids[0]).is_none() && self.tab_hue(ids).is_some() => px(crate::app::new_tab::MARK),
             _ => 0,
         };
         let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
@@ -296,7 +301,7 @@ impl Bar {
         let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
         let forms = FORMS.map(|(_, name)| (Style::Tab, name.to_owned()));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).collect()
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -461,7 +466,18 @@ impl Bar {
         let (icon, color) = self.icon(id, theme);
         let mut p = Paint { marks, scale: self.scale };
         p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, icon, 14., color);
+        // The colour of the profile it runs in, before its title, where
+        // the tab has room for more than the mark.
+        let x = match self.tab_hue(ids) {
+            Some(hue) if end - x > p.px(40.) => crate::app::new_tab::mark(&mut p, x, r, hue, theme),
+            _ => x,
+        };
         p.text(Rect { x, width: end - x, ..r }, &title, Style::Tab, Align::Start, ink);
+    }
+
+    /// The colour of the profile a tab's first agent runs in.
+    fn tab_hue(&self, ids: &[u32]) -> Option<usize> {
+        ids.iter().filter(|&&id| self.browsers.page(id).is_none()).find_map(|&id| self.profile_hue(id))
     }
 
     pub(super) fn tab_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -524,6 +540,10 @@ impl Bar {
                 self.pill_marks(r, theme, marks);
                 continue;
             }
+            if matches!(button, Button::Run | Button::Actions | Button::OpenIn | Button::Editors | Button::Folded) {
+                self.action_marks(button, r, theme, marks);
+                continue;
+            }
             if let Button::Form(form) = button
                 && r.width > r.height
             {
@@ -574,6 +594,7 @@ impl Bar {
                 let words = match button {
                     Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
+                    Button::Run | Button::OpenIn | Button::Folded => self.action_words(*button),
                     _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };

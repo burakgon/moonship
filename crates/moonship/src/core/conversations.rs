@@ -14,6 +14,10 @@ impl Core {
     /// background runs its own; Codex's are run by the server all of a
     /// person's Codex share, and name their conversation.
     pub(super) fn owner_of(&self, pid: Pid) -> Option<u32> {
+        // The Keeper started this Core, as it starts each Terminal's program.
+        let keeper = std::os::unix::process::parent_id() as Pid;
+        // A program the Keeper started that no Terminal is known by yet.
+        let mut unheard = false;
         let mut at = pid;
         for _ in 0..64 {
             if at <= 1 {
@@ -23,7 +27,18 @@ impl Core {
             if let Some((&id, _)) = self.terminals.iter().find(|(id, t)| here(**id, t)) {
                 return Some(id);
             }
-            at = sys::process(at)?.parent;
+            let parent = sys::process(at)?.parent;
+            unheard |= parent == keeper && at != std::process::id() as Pid;
+            at = parent;
+        }
+        // Its Terminal was opened a moment ago and the Keeper's word of its
+        // program is still on its way: a command its shell runs at once is
+        // that Terminal's, where it is the one such Terminal.
+        if unheard {
+            let mut opening = self.terminals.iter().filter(|(_, t)| t.pid == 0 && !t.ended && t.exit_status.is_none());
+            if let (Some((&id, _)), None) = (opening.next(), opening.next()) {
+                return Some(id);
+            }
         }
         let thread = codex::runs(pid)?;
         let shows = |id: &u32| self.layout.conversation(*id).is_some_and(|shown| shown.agent == "codex" && shown.session == thread);

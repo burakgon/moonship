@@ -276,6 +276,8 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
         Agent::Antigravity => {
             command.args(["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "plan", "--settings", r#"{"permissions":{"deny":["command(*)","mcp(*)","read_url(*)","write_file(*)"]}}"#]);
         }
+        // An agent that speaks ACP alone answers only in a conversation.
+        Agent::Acp(_) => return Err(format!("{} cannot write without a conversation.", agent.title())),
     }
     Ok(command)
 }
@@ -365,6 +367,7 @@ fn invoke(profile: &crate::profiles::Profile, folder: &str, prompt: &str, stop: 
         Agent::OpenCode => crate::consult::provider::opencode(&raw),
         Agent::Antigravity => crate::consult::provider::antigravity(&raw),
         Agent::Codex => Ok(raw),
+        Agent::Acp(_) => Err(String::new()),
     }
     .map_err(|_| format!("{} could not write it. Check that it is signed in, in a terminal.", agent.title()))?;
     if answer.len() > ANSWER {

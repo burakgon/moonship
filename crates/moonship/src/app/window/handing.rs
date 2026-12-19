@@ -1,6 +1,7 @@
-//! Words on their way from a review or a file to an Agent's prompt. Its
-//! Terminal comes to the front, and they go in as a paste once its screen
-//! is there. Return stays the user's: they read what they send, and a
+//! Words on their way from a review, a file, a failed action or a pull
+//! request to an Agent. Its Terminal comes to the front, and they go in as
+//! a paste once its screen is there; one shown as a chat has them in its
+//! message field. Return stays the user's: they read what they send, and a
 //! permission question is never answered by accident.
 use super::*;
 use crate::app::changes::Origin;
@@ -60,10 +61,20 @@ impl Viewer {
             self.opening_failed(view, "Answer the agent first, then send this again.");
             return;
         }
+        if self.bar.as_ref().is_some_and(|bar| self.talks.shows(&self.connection, bar, id) == Some(true)) {
+            if let Some(origin) = &words.notes {
+                self.words_given(origin);
+            }
+            self.talks.paste(&self.connection, id, words.text);
+            return;
+        }
         self.go_to_opened(view, "the agent".into(), id);
         self.hold_words(view, words);
     }
 
+    /// A new Agent, in the form the settings say: one that starts as a chat
+    /// has the words in its field once its program says it is one, as a
+    /// paste (`settle_opening`); one in a Terminal at its prompt.
     pub(super) fn hand_to_new(&mut self, view: View, agent: agents::Agent, words: Words) {
         self.set_aside();
         self.open_agent(view, agent);

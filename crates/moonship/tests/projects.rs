@@ -252,14 +252,115 @@ impl Client {
     }
 }
 
-/// The revision of the projects in a Sidebar of no chats and no agents:
-/// before the counts of its chats, of its followed conversations and of
-/// since when its agents are as they are, and the clock at its end.
+/// A Sidebar as a window of 0.29 reads it, forward from its tag: the
+/// revision of the projects, how many chats and followed conversations it
+/// names, since when each agent is as it is, the clock and where the clock
+/// ends. What 0.29 tells after the clock is read whole, in its order, to the
+/// frame's end: the profiles and the awake flag; then, where there is any,
+/// each Terminal's workspace, the rows put away, the workspaces muted, the
+/// rows looked at lately, the notifications and the awake flag again.
+struct Told {
+    projects: u64,
+    named: usize,
+    since: Vec<(u32, u64)>,
+    clock: u64,
+    clock_end: usize,
+}
+
+fn sidebar_of(frame: &[u8]) -> Told {
+    struct At<'a>(&'a [u8], usize);
+    impl At<'_> {
+        fn take(&mut self, n: usize) {
+            assert!(self.1 + n <= self.0.len(), "a Sidebar cut short at {}", self.1);
+            self.1 += n;
+        }
+        fn u32(&mut self) -> u32 {
+            self.take(4);
+            u32::from_le_bytes(self.0[self.1 - 4..self.1].try_into().unwrap())
+        }
+        fn u64(&mut self) -> u64 {
+            self.take(8);
+            u64::from_le_bytes(self.0[self.1 - 8..self.1].try_into().unwrap())
+        }
+        fn str(&mut self) {
+            let n = self.u32() as usize;
+            self.take(n);
+        }
+        /// A count, then each one's number and a word: how many.
+        fn named(&mut self) -> usize {
+            let n = self.u32() as usize;
+            for _ in 0..n {
+                self.u32();
+                self.str();
+            }
+            n
+        }
+        fn node(&mut self) {
+            match self.u32() {
+                0 => drop(self.u32()),
+                1 | 2 => {
+                    for _ in 0..self.u32() {
+                        self.node();
+                        self.u64();
+                    }
+                }
+                kind => panic!("no row of kind {kind}"),
+            }
+        }
+        fn row(&mut self) {
+            match self.u32() {
+                0 => self.str(),
+                1 => drop(self.u32()),
+                kind => panic!("no row put away of kind {kind}"),
+            }
+        }
+    }
+    assert_eq!(frame[0], 13, "not a Sidebar");
+    let mut at = At(frame, 1);
+    for _ in 0..at.u32() {
+        at.node();
+    }
+    // The Pins, the Terminals not looked at and each Helper with its
+    // opener; the one in front and the revision of the inbox.
+    for size in [4, 4, 8] {
+        let n = at.u32() as usize;
+        at.take(size * n);
+    }
+    at.u32();
+    at.u64();
+    let projects = at.u64();
+    let named = at.named() + at.named();
+    let since = (0..at.u32()).map(|_| (at.u32(), at.u64())).collect();
+    let clock = at.u64();
+    let clock_end = at.1;
+    if at.1 < frame.len() {
+        at.named();
+        at.u32();
+    }
+    if at.1 < frame.len() {
+        at.named();
+        for _ in 0..at.u32() {
+            at.row();
+            at.take(4 + 8 + 8 + 4);
+        }
+        for _ in 0..at.u32() {
+            at.str();
+        }
+        for _ in 0..at.u32() {
+            at.row();
+            at.u64();
+        }
+        at.take(8 + 4 + 4);
+    }
+    assert_eq!(at.1, frame.len(), "more in the Sidebar than it tells");
+    Told { projects, named, since, clock, clock_end }
+}
+
+/// The revision of the projects in a Sidebar of no chats and no agents.
 fn revision_of(frame: &[u8]) -> u64 {
-    assert!(frame.len() > 5 * 4 + 2 * 8 + 3 * 4 + 8, "missing Sidebar revisions");
-    let (told, clock) = frame.split_at(frame.len() - 8);
-    assert!(told.ends_with(&[0; 12]) && clock != [0; 8], "more in the Sidebar than expected");
-    u64::from_le_bytes(*told[..told.len() - 12].last_chunk().unwrap())
+    let told = sidebar_of(frame);
+    assert!(told.named == 0 && told.since.is_empty() && told.clock != 0, "more in the Sidebar than expected");
+    told.projects
 }
 
 /// The PATH the Finder gives an App, to which Moonship adds the folders
@@ -394,6 +495,12 @@ mod last_start;
 
 #[path = "projects/watching.rs"]
 mod watching;
+
+#[path = "projects/actions.rs"]
+mod actions;
+
+#[path = "projects/list.rs"]
+mod list;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

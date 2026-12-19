@@ -385,9 +385,8 @@ private fun CommitSheet(page: ReviewPage, choice: CommitChoice) {
     }
     LaunchedEffect(message.text) { desk.message = message.text.toString() }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val card = ink.card
-    ModalBottomSheet({ desk.committing = null }, sheetState = sheet, containerColor = card, contentColor = ink.text,
-        modifier = Modifier.testTag("commit-sheet")) {
+    ModalBottomSheet({ desk.committing = null }, sheetState = sheet, containerColor = ink.sheet, contentColor = ink.text,
+        modifier = Modifier.sheetEdge().testTag("commit-sheet")) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 18.dp).imePadding()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)) {
@@ -467,9 +466,8 @@ private fun PullSheet(page: ReviewPage, answer: PullAnswer) {
         focus.requestFocus()
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val card = ink.card
-    ModalBottomSheet({ desk.pulling = null }, sheetState = sheet, containerColor = card, contentColor = ink.text,
-        modifier = Modifier.testTag("pull-sheet")) {
+    ModalBottomSheet({ desk.pulling = null }, sheetState = sheet, containerColor = ink.sheet, contentColor = ink.text,
+        modifier = Modifier.sheetEdge().testTag("pull-sheet")) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()) {
             val titleHint = t(R.string.ship_title)
             BasicTextField(title, Modifier.fillMaxWidth().focusRequester(focus).padding(horizontal = 4.dp, vertical = 6.dp)

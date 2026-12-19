@@ -279,12 +279,21 @@ private struct WorkspaceSheet: View {
                 }
             }
         }
-        .presentationBackground(fleet.panel?.isCard == true ? Ink.card : theme.sheet)
+        .modifier(Fit(fits: style == .sheet && fleet.panel?.fits == true))
+        .sheetGround(fleet.panel?.isCard == true && theme.background != 0 ? Ink.card : theme.raisedSheet)
         .tint(Color.primary)
         .preferredColorScheme(theme.isDark ? .dark : .light)
         .presentationDragIndicator(style == .sheet ? .visible : .hidden)
         .privacySensitive()
         .overlay { if phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
+    }
+}
+
+/// A list or page that is often short: as tall as it is.
+private struct Fit: ViewModifier {
+    let fits: Bool
+    func body(content: Content) -> some View {
+        if fits { content.fittedSheet() } else { content }
     }
 }
 

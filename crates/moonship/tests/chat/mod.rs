@@ -14,6 +14,7 @@ mod forms;
 mod joined;
 mod names;
 mod own;
+mod pi;
 mod pictures;
 mod review;
 mod second;
@@ -67,6 +68,14 @@ fn trust_in_records(ms: &Moonship, folder: &std::path::Path) {
 fn field(line: &str, name: &str) -> Option<String> {
     let at = line.find(&format!("\"{name}\":\""))? + name.len() + 4;
     Some(line[at..].split('"').next()?.to_owned())
+}
+
+/// What lines tell of item `id`, the last time: its members up to the
+/// next item's.
+fn item<'a>(lines: &'a str, id: &str) -> Option<&'a str> {
+    let at = lines.rfind(&format!(r#"{{"id":"{id}","#))?;
+    let rest = &lines[at + 1..];
+    Some(&lines[at..at + 1 + rest.find(r#"{"id":""#).unwrap_or(rest.len())])
 }
 
 /// The value of the number member `name` in a line.
@@ -349,7 +358,7 @@ fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
 }
 
 #[test]
-fn a_message_sent_while_a_turn_runs_waits_and_goes_once_the_turn_is_stopped() {
+fn a_message_sent_while_a_turn_runs_waits_through_a_stop_and_goes_on_resume() {
     let ms = Moonship::new();
     let id = play(
         &ms,
@@ -363,10 +372,15 @@ fn a_message_sent_while_a_turn_runs_waits_and_goes_once_the_turn_is_stopped() {
     let waiting = watcher.until(|l| l.contains(r#""queue":[""#)).join("\n");
     assert!(waiting.contains(r#""state":"waiting""#), "{waiting}");
     ms.ok(&["chat", "stop", &id]);
-    let after = watcher.until(|l| l.contains(r#""state":"sent""#)).join("\n");
-    assert!(after.contains(r#""state":"stopped""#) && after.contains(r#""end":"stopped""#), "{after}");
+    // A person stopped it: what waits stays, paused, until they say.
+    let paused = watcher.until(|l| l.contains(r#""end":"stopped""#)).join("\n");
+    assert!(paused.contains(r#""state":"stopped""#) && !paused.contains(r#""state":"sent""#), "{paused}");
     let read = ms.ok(&["chat", "read", &id]);
-    assert!(read.contains("› go") && read.contains("› and then this") && read.contains("Stopped after"), "{read}");
+    assert!(read.contains("› and then this (waiting)") && read.contains("Paused since you stopped it. `moonship chat resume"), "{read}");
+    ms.ok(&["chat", "resume", &id]);
+    watcher.until(|l| l.contains(r#""state":"sent""#));
+    let read = ms.ok(&["chat", "read", &id]);
+    assert!(read.contains("› go") && read.contains("› and then this") && read.contains("Stopped after") && !read.contains("Paused"), "{read}");
 }
 
 #[test]

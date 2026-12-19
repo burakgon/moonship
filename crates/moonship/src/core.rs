@@ -7,6 +7,8 @@ mod agent_tab;
 mod conversations;
 mod line_editor;
 mod projects;
+mod list;
+mod held;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::claude;
@@ -312,10 +314,15 @@ struct Core {
     /// its agent tells which one it has: a second resume in that moment
     /// would start it twice.
     resuming: BTreeMap<u32, (&'static str, String, Instant)>,
+    /// parity (0.29): what the agent a chat runs in its Terminal form told,
+    /// by Terminal, kept for the chat and taken for nothing else.
+    held: BTreeMap<u32, held::Kept>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
     keeping: crate::awake::Keeping,
+    /// The rows a person put away, and the notifications.
+    list: list::List,
 }
 
 impl Core {
@@ -482,6 +489,10 @@ impl Core {
             return;
         }
         let top = t.pid;
+        // The agent a chat runs in its Terminal form: the chat's (parity).
+        if self.held_report(id, &heard, body) {
+            return;
+        }
         let (chats, talks) = (self.layout.chats(), self.layout.talks());
         let changed = match heard.report {
             // A report that is no good takes back whatever its program
@@ -526,22 +537,25 @@ impl Core {
         if !self.live(id) {
             return Reply::Failed { reason: format!("no terminal {id}") };
         }
-        // One in the background goes on there: no other can take it up.
+        // One in the background goes on there: no other can take it up. A
+        // Pi's file is its alone.
         let own = self.layout.teller(id).is_some_and(|(_, own)| own);
-        let Some(Conversation { pid, session, folder, .. }) = self.layout.conversation(id).filter(|_| own) else {
+        let shown = self.layout.conversation(id).filter(|shown| own || shown.agent == "pi");
+        let Some(Conversation { agent: whose, pid, session, folder }) = shown else {
             return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation to go on with.".into() };
         };
+        let name = if whose == "pi" { "Pi" } else { "Claude Code" };
         // Its program ends for this: never in the middle of its work, nor
         // over what it asks.
         let status = self.terminals.get(&id).and_then(|t| agent(id, t, &self.layout)).map(|agent| agent.status).unwrap_or_default();
         match status.as_str() {
-            "working" => return Reply::Failed { reason: "Claude Code is working: stop it first.".into() },
-            "blocked" => return Reply::Failed { reason: "Claude Code asks something: answer it first.".into() },
+            "working" => return Reply::Failed { reason: format!("{name} is working: stop it first.") },
+            "blocked" => return Reply::Failed { reason: format!("{name} asks something: answer it first.") },
             _ => {}
         }
         let Some(exe) = self.exe.to_str().map(str::to_owned) else { return Reply::Failed { reason: "Moonship's path is not UTF-8".into() } };
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
-        let argv: Vec<String> = [exe.as_str(), "chat", "--agent", "claude", "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
+        let argv: Vec<String> = [exe.as_str(), "chat", "--agent", whose, "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
         let workspace = self.layout.workspaces.get(&id).cloned();
         let place = self.layout.place(id);
         // The same agent in the same home: its conversation is there.
@@ -852,6 +866,7 @@ impl Core {
             }
         }
         self.layout.restore(saved, &opened);
+        self.list_restored(&opened);
         self.keep_layout_now();
         Reply::Restored { ids }
     }
@@ -911,11 +926,14 @@ impl Core {
             antigravities: BTreeMap::new(),
             finds: Vec::new(),
             resuming: BTreeMap::new(),
+            held: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
+            list: list::List::default(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
+        core.list = list::List::load(core.owner);
         // A file of this Keeper's is this Core's to keep; one of another's
         // waits to be restored.
         core.kept = match core.restore_path.as_deref().and_then(restore::read) {
@@ -950,6 +968,7 @@ impl Core {
                 }
             }
             self.stamp();
+            self.tend_list();
             // Any agent at work keeps the computer awake, as the list shows
             // it: one that waits for the person or rests does not.
             self.keeping.works(self.layout.works());
@@ -1001,6 +1020,8 @@ impl Core {
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
+            // The list is tended as the turn ends.
+            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -1338,10 +1359,15 @@ impl Core {
             Request::Usage { .. } => Reply::Failed { reason: "Ask what a plan has left with `moonship usage`.".into() },
             // A version is asked of the agent's program and the network:
             // the same.
+            Request::Held { id, pid, mark } => self.held_told(client, id, pid, mark),
             Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();
+                // What a project always starts with is told in its row.
+                if words.first().is_some_and(|word| word == "always") && words.len() > 2 {
+                    self.projects.changed();
+                }
                 match told {
                     Ok(text) => Reply::Text { text },
                     Err(reason) => Reply::Failed { reason },
@@ -1492,6 +1518,7 @@ impl Core {
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
+            Request::List(words) => self.list_request(client, &words),
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
@@ -2194,7 +2221,7 @@ impl Core {
 
     /// What the Sidebar shows, told by this computer's clock.
     fn sidebar(&self) -> layout::Sidebar {
-        layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) }
+        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
     }
 
     /// Notes since when the Agents that changed are as they are now.
@@ -2244,6 +2271,7 @@ impl Core {
         self.layout.remove(id);
         self.codexes.remove(&id);
         self.antigravities.remove(&id);
+        self.held.remove(&id);
         // Followers forget it.
         self.changed.insert(id);
         self.send_keeper(&ToKeeper::Close { id });
@@ -2301,7 +2329,7 @@ impl Core {
         let mut start = Vec::new();
         if let Some(first) = argv.first()
             && (first.starts_with('/') || profile && !first.contains('/'))
-            && Path::new(first).file_name().and_then(|n| n.to_str()).is_some_and(crate::agents::interactive)
+            && Path::new(first).file_name().and_then(|n| n.to_str()).is_some_and(crate::agents::launched)
         {
             let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
             start.extend([exe.to_owned(), "exec-agent".into()]);
@@ -2326,6 +2354,10 @@ impl Core {
         // sees, named for them.
         let update = crate::versions::program_of(exe, argv).transpose().map_err(io::Error::other)?;
         let argv = update.as_ref().map_or(argv, |(argv, _)| &argv[..]);
+        // `action:test`: an action of the project the folder is in, in a
+        // Terminal named after it and known by the word.
+        let action = crate::projects::actions::program_of(exe, argv, cwd).transpose().map_err(io::Error::other)?;
+        let argv = action.as_ref().map_or(argv, |(argv, ..)| &argv[..]);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
@@ -2431,6 +2463,10 @@ impl Core {
         }
         if let Some((_, name)) = &update {
             let _ = self.layout.rename(id, name);
+        }
+        if let Some((_, name, word)) = action {
+            let _ = self.layout.rename(id, &name);
+            self.layout.set_program(id, word);
         }
         Ok(id)
     }

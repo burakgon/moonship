@@ -744,7 +744,7 @@ impl Driver for Joined {
     }
 
     fn wake(&self) -> Option<Instant> {
-        [self.watch.wake(self.out.under_way(), false), self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
+        [Some(self.watch.wake()), self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {

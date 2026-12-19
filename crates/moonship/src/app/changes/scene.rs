@@ -315,7 +315,21 @@ impl Changes {
             c.say(format_args!("change ask"), rect, &words);
             c.hit(Action::Send, rect);
         }
-        self.name(c, Rect { x: bar.x + c.px(16.), width: right - c.px(12.) - bar.x - c.px(16.), ..bar });
+        // Notes kept here that could not be read: said where they would be
+        // sent from, as long as the room lets it, the name keeping its own.
+        if let Some(why) = &self.unread {
+            let long = format!("The notes kept here could not be read ({why}): none is kept until they can be.");
+            let room = right - bar.x - c.px(240.);
+            let words = [long.as_str(), "Notes kept here could not be read"].into_iter().find(|w| c.wide(Style::Message, w) <= room);
+            if let Some(words) = words {
+                let width = c.wide(Style::Message, words);
+                right -= width + c.px(10.);
+                let rect = Rect { x: right, width, ..bar };
+                c.p.text(rect, words, Style::Message, Align::Start, chrome.status[2]);
+                c.say(format_args!("change notes-unread"), rect, &long);
+            }
+        }
+        self.name(c,Rect { x: bar.x + c.px(16.), width: right - c.px(12.) - bar.x - c.px(16.), ..bar });
         None
     }
 

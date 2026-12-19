@@ -79,10 +79,11 @@ fn server(ms: &Moonship) -> String {
 fn codex_is_offered_as_a_chat_where_it_is_installed() {
     let ms = agents();
     let list = ms.ok(&["projects", "list"]);
-    assert!(list.contains(r#""chatAgents":["claude","codex"]"#), "{list}");
+    // Pi and OpenCode are chats too since 0.29, and their stand-ins are installed.
+    assert!(list.contains(r#""chatAgents":["claude","codex","pi","opencode"]"#), "{list}");
     std::fs::remove_file(ms.dir.join("bin/codex")).unwrap();
     let list = ms.ok(&["projects", "list"]);
-    assert!(list.contains(r#""chatAgents":["claude"]"#), "{list}");
+    assert!(list.contains(r#""chatAgents":["claude","pi","opencode"]"#), "{list}");
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn a_chat_with_codex_begins_its_conversation_at_the_server_it_starts_with_the_fi
     assert!(said.contains(r#""text":"hello codex""#) && said.contains("You said: hello codex"), "{said}");
     assert!(!said.contains(r#""by":"Terminal""#), "the chat's own: {said}");
     let quiet = state(&mut client, &[], r#""compact""#);
-    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","compact"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
+    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","rewind","fork","side","mcp","shell","review","clear","compact","move","draft","status","memory","rules"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
     // Started in the background, in the chat's folder, with nothing chosen
     // for it: Codex's own settings say how it may work.
     let folder = folder(&ms);
@@ -129,7 +130,7 @@ fn what_was_chosen_before_the_first_message_is_codexs_from_the_start_of_the_conv
     // Chosen while nothing has begun: kept for the start.
     let chose = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
     assert!(chose.last().unwrap().contains(r#""ok":true"#), "{chose:?}");
-    state(&mut client, &chose, r#""value":"plan","shown":"Plan""#);
+    state(&mut client, &chose, r#""value":"plan","shown":"Plan First""#);
     send(&mut client, "plan the frames");
     turn(&mut client, "done");
     logs(&ms, "thread/start  model=gpt-6-mini cwd=");
@@ -138,6 +139,28 @@ fn what_was_chosen_before_the_first_message_is_codexs_from_the_start_of_the_conv
     // Then it is the conversation's, as Codex's server tells it.
     assert!(client.ask(r#"{"do":"option","id":"model","value":"gpt-6.3-astra"}"#).contains(r#""ok":true"#));
     logs(&ms, "model=gpt-6.3-astra");
+}
+
+#[test]
+fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with_the_next_turn() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &[]);
+    let options = state(&mut client, &first, r#""id":"mode""#);
+    for (id, name) in [("ask", "Ask First"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")] {
+        assert!(options.contains(&format!(r#""id":"{id}","name":"{name}","#)) && options.contains(&format!(r#""access":"{id}""#)), "{options}");
+    }
+    assert!(options.contains(r#""id":"plan","name":"Plan First""#) && options.contains(r#""plan":true"#), "{options}");
+    let chose = client.ask_lines(r#"{"do":"option","id":"mode","value":"full"}"#);
+    state(&mut client, &chose, r#""value":"full","shown":"Full Access""#);
+    send(&mut client, "go on");
+    turn(&mut client, "done");
+    logs(&ms, "approvalPolicy=never approvalsReviewer=user");
+    let started = log(&ms).lines().find(|line| line.starts_with("turn/start ")).map(str::to_owned).unwrap_or_default();
+    assert!(started.contains("approvalsReviewer=user") && started.contains(r#"sandboxPolicy={"type":"dangerFullAccess"}"#), "{}", log(&ms));
+    // Planning leaves it as it was and comes back to it.
+    let planned = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
+    assert!(planned.last().unwrap().contains(r#""ok":true"#), "{planned:?}");
 }
 
 #[test]
@@ -305,7 +328,7 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     // Before a message: Codex's own program as it was chosen.
     let (id, mut client, first) = chat(&ms, &["--model", "gpt-6-mini"]);
     let options = state(&mut client, &first, r#""shown":"GPT-6-Mini""#);
-    assert!(options.contains(r#""can":["images","queue","steer","terminal"]"#), "{options}");
+    assert!(options.contains(r#""can":["images","queue","steer","terminal","rewind","mcp","shell","review","move","draft","status","memory","rules"]"#), "{options}");
     assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
     logs(&ms, "argv -m gpt-6-mini");
@@ -352,6 +375,37 @@ fn a_conversation_its_terminal_begins_before_the_first_message_is_the_chats() {
     assert!(turn(&mut client, "done").contains("You said: from the chat"));
     assert!(!log(&ms).contains("thread/start "), "{}", log(&ms));
     assert_eq!(shown(&ms, &id).matches(r#""text":"typed there""#).count(), 1);
+}
+
+/// A new conversation begun by hand in Codex's own program, as /new begins
+/// one, is the chat's once it comes back: shown from its start after a note,
+/// and the next message goes on in it.
+#[test]
+fn a_conversation_begun_anew_in_its_terminal_is_the_chats_once_it_comes_back() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, first) = chat(&ms, &[]);
+    state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    send(&mut client, "first in the chat");
+    assert!(turn(&mut client, "done").contains("You said: first in the chat"));
+    let before = thread(&ms);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {before}"))));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("a new conversation")));
+    ms.ok(&["write", &id, "typed in the new one\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("typed: typed in the new one")));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    let back = client.until(|l| l.contains("You said: typed in the new one")).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal."), "{back}");
+    send(&mut client, "from the chat");
+    assert!(turn(&mut client, "done").contains("You said: from the chat"));
+    let after = thread(&ms);
+    assert_ne!(after, before);
+    // The chat holds it under its id.
+    let chats = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap();
+    let held = chats.flatten().any(|file| std::fs::read_to_string(file.path()).unwrap_or_default().contains(&format!(r#"{{"session":"{after}"}}"#)));
+    assert!(held, "no chat holds {after}");
 }
 
 /// Taken back in its Terminal, a message is gone from the chat with all that

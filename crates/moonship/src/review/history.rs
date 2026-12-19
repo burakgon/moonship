@@ -353,6 +353,18 @@ impl Comparison {
         comparison.list = changed(root, name, &data)?;
         Ok(comparison)
     }
+    /// What lies between two trees of the repository: what one turn of a
+    /// chat changed, as its checkpoints kept the files (0.29).
+    pub fn of_trees(root: &str, from: &str, to: &str) -> Result<Self> {
+        let tree = |id: &str| oid(id) && git(Path::new(root), &["cat-file", "-t", id], None, MISSING).is_ok_and(|kind| kind.trim_ascii() == b"tree");
+        if !tree(from) || !tree(to) {
+            return Err(MISSING);
+        }
+        let mut comparison = Self { list: List { root: root.into(), branch: String::new(), files: vec![] }, parent: Some(from.to_owned()), head: to.to_owned() };
+        let data = git(Path::new(root), &comparison.args(false), None, FAILED)?;
+        comparison.list = changed(root, String::new(), &data)?;
+        Ok(comparison)
+    }
     pub fn preview(&self, file: &File) -> Result<Patch> {
         let mut args = self.args(true);
         if let Some(path) = file.from.as_deref() {

@@ -54,7 +54,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Edit",
         &[
             &["Copy", "Paste", "Select All", "Copy Mode"],
-            &["Find…", "Find Next", "Find Previous", "Use Selection for Find"],
+            &["Find…", "Find Next", "Find Previous", "Use Selection for Find", "Find in Project…"],
             &["Clear Scrollback"],
         ],
     ),
@@ -94,7 +94,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
 
 /// What a GNOME primary menu ends with.
 const FOOT: &[&[&str]] = &[
-    &["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
+    &["Computers…", "Settings…", "Keyboard Shortcuts…", "Set Up Agents…", "Check for Updates…"],
     &["Moonship Help", "What’s New…", "About Moonship"],
     &["Quit Moonship"],
 ];
@@ -278,6 +278,8 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         ("c", COMMAND_SHIFT) => ("x", CS),
         ("g", COMMAND_SHIFT) => ("h", CS),
         ("d", COMMAND_SHIFT) => ("d", CS | OPTION),
+        // Ctrl+Shift+F is Find, so Find in Project takes Alt with it.
+        ("f", COMMAND_SHIFT) => ("f", CS | OPTION),
         // Ghostty zooms a split with Ctrl+Shift+Enter.
         ("p" | "\r", COMMAND_SHIFT) => (key, CS),
         ("b" | "m", COMMAND_SHIFT) if browser => (key, CS),
@@ -288,6 +290,15 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // The card that starts an agent: Ctrl+Shift+T is a plain new tab,
         // and with Alt it changes a conversation's form.
         ("t", CONTROL_COMMAND) => ("n", CS | OPTION),
+        // A project's actions by their keys: Ctrl+Alt and a digit, which
+        // GNOME and KDE leave to the window.
+        ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", CONTROL_COMMAND) => (key, CONTROL | OPTION),
+        // A row of the list marked Done, snoozed or archived, and the
+        // notifications: with Alt, as Ctrl+Shift and a letter is a
+        // terminal's own.
+        ("s" | "i", COMMAND_SHIFT) => (key, CS | OPTION),
+        ("s", CONTROL_COMMAND) => ("z", CS | OPTION),
+        ("a", CONTROL_COMMAND) => ("a", CS | OPTION),
         // Konsole goes from pane to pane with Ctrl+Shift and an arrow.
         (_, COMMAND_OPTION) if arrow => (key, CS),
         (_, CONTROL_COMMAND) if arrow => (key, OPTION | SHIFT),
@@ -348,6 +359,12 @@ fn key_label(key: &str, flags: usize, browser: bool) -> String {
 /// Use the very same keys in the command palette as the GTK menu.
 pub fn shortcut_label(key: &str, flags: usize) -> String {
     key_label(key, flags, super::browser::available())
+}
+
+/// The key and the modifiers Linux gives a command whose macOS menu item
+/// names these: none where it has none, or GTK cannot name the key.
+pub fn linux_keys(key: &str, flags: usize) -> Option<(String, usize)> {
+    linux_accel(key, flags, super::browser::available()).map(|(key, held)| (key.to_owned(), held))
 }
 
 /// What a command is called here, unless the App gave it another title.
@@ -865,6 +882,10 @@ impl View {
                 },
                 MenuItem::Hidden(..) | MenuItem::Services => continue,
             };
+            // GTK's rows dim no part of themselves: the line under the
+            // title follows it.
+            let joined = title.split_once(MENU_DETAIL).map(|(title, detail)| format!("{title} · {detail}"));
+            let title = joined.as_deref().unwrap_or(title);
             let label = linux_label(title, title, s.fullscreen.get());
             // A row can target a different terminal from the one with
             // focus. Only show a shortcut if it invokes the same action.

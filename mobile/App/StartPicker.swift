@@ -108,9 +108,10 @@ struct StartPicker: View {
                 }
             }
         }
-        .presentationDetents([.large])
+        // As tall as its rows; the choices of a model grow it.
+        .fittedSheet()
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.raisedSheet)
+        .sheetGround(theme.raisedSheet)
         .tint(.primary)
         .task(id: profile?.agent) {
             if let agent = profile?.agent { await computer.readModels(agent) }

@@ -1,0 +1,1744 @@
+//! Checkpoints: the files of a workspace as they were when a turn of an
+//! agent began and ended, kept in its Git repository's own object store.
+//! A checkpoint is a tree written through an index file of Moonship's own,
+//! so that the person's index, HEAD, branches and stash are never touched;
+//! the trees of one conversation are kept alive by a chain of commits under
+//! one ref of Moonship's own, `refs/moonship/checkpoints/CONVERSATION`, which
+//! `git status` never shows and a push never sends.
+//!
+//! What is kept: every file Git tracks, and every new file it does not
+//! ignore, but for a changed one larger than `FILE_MOST`, and all new files
+//! where there are more than `NEW_MOST` of them or more than
+//! `NEW_BYTES_MOST` in all. Files Git ignores are never kept, and never
+//! touched by taking files back: what was not kept stays as it is. No
+//! repository whose work tree is the home folder or the whole disk has any.
+//!
+//! Files are kept and written back byte for byte as they are: nothing of
+//! the repository's configuration runs (no filter, no line-end change, no
+//! hook, no signature check).
+//!
+//! Everything here runs Git and may take time: never on a thread that must
+//! not wait.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// An untracked file larger than this is not kept.
+pub const FILE_MOST: u64 = 10 << 20;
+/// More new files than this, and none of them is kept: tracked files are.
+pub const NEW_MOST: usize = 20_000;
+/// New files larger than this in all, and none of them is kept either.
+pub const NEW_BYTES_MOST: u64 = 200 << 20;
+/// A file larger than this is never written back: it stays as it is.
+const BLOB_MOST: u64 = 256 << 20;
+/// How many checkpoints a conversation keeps, at most: two for each turn,
+/// and one more for each time files are taken back. Older ones go once
+/// there are `CHAIN_PRUNE` of them.
+pub const CHAIN_MOST: usize = 200;
+const CHAIN_PRUNE: usize = 260;
+/// How long a checkpoint is kept, at most, after it was taken.
+pub const AGE_MOST: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The ref names begin with this.
+pub const REFS: &str = "refs/moonship/checkpoints/";
+
+const LONG: Duration = Duration::from_secs(120);
+const SHORT: Duration = Duration::from_secs(20);
+const OUT_MOST: usize = 64 << 20;
+/// What a listing of every file of the scope may be, at most.
+const LISTED_MOST: usize = 256 << 20;
+
+/// A checkpoint taken: its tree, the commit HEAD was at, and the files that
+/// were left out of it, by their paths in the repository.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Taken {
+    pub tree: String,
+    pub head: Option<String>,
+    pub left: Vec<String>,
+    /// Every new file was left out: there were too many.
+    pub new_left: bool,
+}
+
+/// What taking files back did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Restored {
+    /// The checkpoint of the files as they were just before: what an undo
+    /// brings back.
+    pub before: Taken,
+    /// How many files were written or removed.
+    pub changed: usize,
+    /// Files that were left as they are, as the person has them now: they
+    /// were not kept (too large), Git ignores them then or now, something
+    /// that is not a folder stands where their folder would be, or they
+    /// changed while they were being taken back.
+    pub kept_as_they_are: Vec<String>,
+    /// Files that could not be written or removed: each stays as it was.
+    pub failed: Vec<String>,
+    /// New files were left out of a checkpoint of either end, too many or
+    /// too large in all: those of either end stay as they are.
+    pub new_left: bool,
+    /// Of an undo: files changed since the going back, which stay as they
+    /// are now.
+    pub changed_since: Vec<String>,
+}
+
+/// What one turn changed, as two trees: `from` is the tree it began with,
+/// with what a pull or a merge brought in during it laid over, so that the
+/// difference to `to` is the turn's own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Turn {
+    pub from: String,
+    pub to: String,
+    pub files: u64,
+    pub add: u64,
+    pub del: u64,
+    /// How many files a pull, a merge or a checkout brought in.
+    pub brought: usize,
+}
+
+/// The repository a folder is in: its work tree's top folder and its own
+/// Git folder (a linked worktree has one of its own), and the folder inside
+/// it whose files are kept: a conversation in one folder of a larger
+/// repository keeps, shows and takes back only the files of that folder.
+#[derive(Debug, Clone)]
+pub struct Repo {
+    pub top: PathBuf,
+    git_dir: PathBuf,
+    /// The folder, from the top, with a slash at its end; empty for the top.
+    pub scope: String,
+    /// Each file read before, as the disk told it then, with its blob: one
+    /// still as it was is not read again.
+    known: RefCell<HashMap<String, (Stamp, String)>>,
+    /// Each file of the scope as the last checkpoint found it: one that is
+    /// no longer so is not written over nor removed by taking files back.
+    seen: RefCell<HashMap<String, Stamp>>,
+}
+
+/// What the disk tells of a file, to know whether it is still as it was;
+/// with the mode a tree gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+    ino: u64,
+    mode: u32,
+}
+
+impl Stamp {
+    /// Of a file or a link; none of anything else.
+    fn of(meta: &std::fs::Metadata) -> Option<Stamp> {
+        use std::os::unix::fs::MetadataExt;
+        let kind = meta.file_type();
+        let mode = if kind.is_symlink() {
+            0o120000
+        } else if kind.is_file() {
+            if meta.mode() & 0o100 != 0 { 0o100755 } else { 0o100644 }
+        } else {
+            return None;
+        };
+        Some(Stamp { size: meta.size(), mtime: (meta.mtime(), meta.mtime_nsec()), ctime: (meta.ctime(), meta.ctime_nsec()), ino: meta.ino(), mode })
+    }
+
+    fn mode_text(&self) -> &'static str {
+        match self.mode {
+            0o120000 => "120000",
+            0o100755 => "100755",
+            _ => "100644",
+        }
+    }
+}
+
+/// The empty blob, as SHA-1 and SHA-256 name it.
+const EMPTY: [&str; 2] = ["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"];
+
+/// What came of reading a file into Git's store.
+enum Read {
+    Blob(String),
+    /// No longer there.
+    Gone,
+    Unreadable,
+}
+
+/// Why no checkpoint is kept of a repository past what a listing of its
+/// files holds (about a million files).
+pub const TOO_MANY: &str = "This folder's Git repository has too many files to keep at every message.";
+
+/// What the person's index tells of a file: as `git ls-files -s -v
+/// --debug` lists it. Its times, inode and size are as Git keeps them, in 32
+/// bits.
+#[derive(Debug, Clone)]
+struct Tracked {
+    path: String,
+    mode: String,
+    oid: String,
+    stage: u8,
+    /// Marked as not in the work tree (a sparse checkout).
+    skip: bool,
+    stat: Option<(u32, u32, u32, u32, u32, u32)>,
+}
+
+impl Repo {
+    /// The repository of `folder`, if it is in the work tree of one.
+    pub fn of(folder: &Path) -> Option<Repo> {
+        let out = run(folder, &["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir", "--show-prefix"], &[], None, SHORT).ok()?;
+        let text = String::from_utf8(out).ok()?;
+        let mut lines = text.lines();
+        if lines.next()? != "true" {
+            return None;
+        }
+        let top = PathBuf::from(lines.next()?);
+        let git_dir = PathBuf::from(lines.next()?);
+        let scope = lines.next().unwrap_or_default().to_owned();
+        let fine = scope.is_empty() || (scope.ends_with('/') && safe_path(scope.trim_end_matches('/')));
+        let repo = (top.is_absolute() && git_dir.is_absolute() && fine).then(|| Repo { top, git_dir, scope, known: RefCell::default(), seen: RefCell::default() })?;
+        sweep(&repo.git_dir);
+        Some(repo)
+    }
+
+    /// Whether checkpoints are kept here: not where the repository's work
+    /// tree is the home folder `home` or the whole disk, whose files are too
+    /// many to keep at every message. Why not, in words for the chat.
+    pub fn keeps(&self, home: Option<&Path>) -> Result<(), String> {
+        let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let top = canonical(&self.top);
+        if top == Path::new("/") {
+            return Err("This folder is in a Git repository of the whole disk, whose files are too many to keep at every message.".into());
+        }
+        if home.is_some_and(|home| canonical(home) == top) {
+            return Err("This folder is in a Git repository of your whole home folder, whose files are too many to keep at every message.".into());
+        }
+        // Git may fetch a file it lacks from the network to read it there,
+        // asking for a password: before 2.44 whatever it is told.
+        if self.text(&["config", "--get", "extensions.partialClone"], &[]).is_ok_and(|v| !v.is_empty()) {
+            return Err("This folder is in a partial clone, whose files Git may fetch from the network to read them.".into());
+        }
+        Ok(())
+    }
+
+    /// The conversation's folder, where its files are.
+    fn floor(&self) -> PathBuf {
+        if self.scope.is_empty() { self.top.clone() } else { self.top.join(self.scope.trim_end_matches('/')) }
+    }
+
+    /// The pathspec of the scope's files, for Git: every file of the work
+    /// tree where the conversation is at its top.
+    fn spec(&self) -> String {
+        if self.scope.is_empty() { ".".into() } else { format!(":(literal){}", self.scope.trim_end_matches('/')) }
+    }
+
+    /// Whether `path`, from the top, is one of the scope's.
+    fn holds(&self, path: &str) -> bool {
+        path.starts_with(&self.scope)
+    }
+
+    fn git(&self, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        run(&self.top, args, env, input, LONG)
+    }
+
+    fn text(&self, args: &[&str], env: &[(&str, &Path)]) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&self.git(args, env, None)?).trim().to_owned())
+    }
+
+    /// Where a workspace of its own named `label` goes, beside those a new
+    /// workspace makes: `~/Moonship Workspaces/PROJECT-TAG/LABEL`, the tag
+    /// told by the repository's first work tree. Its folders are made, as
+    /// the person's alone; it is not there yet.
+    pub fn own_place(&self, label: &str) -> Result<PathBuf, String> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let listed = self.text(&["worktree", "list", "--porcelain", "-z"], &[])?;
+        let primary = listed.split('\0').next().and_then(|first| first.strip_prefix("worktree ")).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| self.top.clone());
+        let name = primary.file_name().and_then(|n| n.to_str()).unwrap_or("project");
+        let slug = crate::review::workspaces::slug(name);
+        let tag = crate::sys::sha256(primary.as_os_str().as_encoded_bytes());
+        let project = format!("{}-{:02x}{:02x}{:02x}{:02x}", if slug.is_empty() { "project" } else { &slug }, tag[0], tag[1], tag[2], tag[3]);
+        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or("There is no home folder to make the workspace in.")?;
+        let parent = home.join("Moonship Workspaces").join(project);
+        for folder in [parent.parent().unwrap_or(&home), &parent] {
+            match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("The workspace's folder could not be made ({e}).")),
+            }
+            let meta = folder.symlink_metadata().map_err(|e| e.to_string())?;
+            if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.mode() & 0o022 != 0 {
+                return Err(format!("{} is not a folder of yours alone, so no workspace is made there.", folder.display()));
+            }
+        }
+        let place = parent.join(label);
+        if place.symlink_metadata().is_ok() {
+            return Err(format!("{} is there already.", place.display()));
+        }
+        Ok(place)
+    }
+
+    /// The commit HEAD is at; none in a repository without one.
+    fn head(&self) -> Option<String> {
+        self.text(&["rev-parse", "--verify", "-q", "HEAD^{commit}"], &[]).ok().filter(|h| object_id(h))
+    }
+
+    /// Keeps the files of the work tree as they are now, as a checkpoint of
+    /// `conversation`, named in its commit by `what` ("turn i12 began").
+    pub fn take(&self, conversation: &str, what: &str) -> Result<Taken, String> {
+        let taken = self.snapshot()?;
+        self.keep(conversation, &taken, what)?;
+        Ok(taken)
+    }
+
+    /// The tree of the work tree as it is now, written into the object
+    /// store through an index of Moonship's own, kept by nothing yet: a copy
+    /// of the person's index, with what differs from it in the scope written
+    /// over it. Each file goes in byte for byte as it is (`hash-object
+    /// --no-filters`): none of the repository's filters runs, nor a line end
+    /// changes. One that is still as it was when it was last read, by
+    /// Moonship or by the person's Git, is not read again. A file that
+    /// vanished meanwhile is gone; one that cannot be read is left out and
+    /// named.
+    fn snapshot(&self) -> Result<Taken, String> {
+        let head = self.head();
+        let scope = self.spec();
+        let zero = zero_id(&self.text(&["rev-parse", "--verify", "-q", "HEAD^{tree}"], &[]).ok().filter(|t| object_id(t)).unwrap_or_else(|| {
+            if self.text(&["rev-parse", "--show-object-format"], &[]).is_ok_and(|f| f == "sha256") { "0".repeat(64) } else { "0".repeat(40) }
+        }));
+        let filemode = self.text(&["config", "--bool", "core.fileMode"], &[]).map_or(true, |v| v != "false");
+        // As Git reads it: `yes`, `on` and `1` are true too.
+        let autocrlf = self.text(&["config", "--type=bool-or-str", "core.autocrlf"], &[]).is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "input"));
+        // When the person's index was last written: a file changed within
+        // that tick Git cannot tell from one it read then.
+        let index_time = std::fs::symlink_metadata(self.git_dir.join("index")).ok().map(|m| {
+            use std::os::unix::fs::MetadataExt;
+            (m.mtime() as u32, m.mtime_nsec() as u32)
+        });
+        // The person's index, copied and never written: what the tree begins
+        // as, what it tracks here, and what Git last knew of each file. One
+        // that cannot be read as a copy is begun from HEAD.
+        let index = Scratch::new()?;
+        let env = [("GIT_INDEX_FILE", index.0.as_path())];
+        let mut listed = if std::fs::copy(self.git_dir.join("index"), &index.0).is_ok() { self.listed(&scope, &env) } else { Err(String::new()) };
+        if let Err(why) = &listed {
+            if why == TOO_MANY {
+                return Err(TOO_MANY.into());
+            }
+            let _ = std::fs::remove_file(&index.0);
+            match &head {
+                Some(head) => self.git(&["read-tree", head], &env, None)?,
+                None => self.git(&["read-tree", "--empty"], &env, None)?,
+            };
+            listed = self.listed(&scope, &env);
+        }
+        let listed = listed?;
+        let mut tracked: Vec<Tracked> = Vec::new();
+        let mut conflicted: HashSet<String> = HashSet::new();
+        for entry in listing(&listed) {
+            if entry.stage != 0 {
+                conflicted.insert(entry.path.clone());
+            }
+            match tracked.last_mut() {
+                // The stages of a conflict, one path: the work tree's file
+                // is what is kept.
+                Some(last) if last.path == entry.path => {
+                    if entry.stage == 0 || entry.mode == "160000" {
+                        *last = entry;
+                    }
+                }
+                _ => tracked.push(entry),
+            }
+        }
+        let mut taken = Taken { head: head.clone(), ..Taken::default() };
+        // New files: past what a listing holds, too many to keep.
+        let others = match run_capped(&self.top, &["ls-files", "-z", "--others", "--exclude-standard", "--", scope.as_str()], &env, None, LONG, LISTED_MOST) {
+            Err(why) if why == LARGE => {
+                taken.new_left = true;
+                Vec::new()
+            }
+            other => other?,
+        };
+        let mut dirs = Dirs::default();
+        let mut seen: HashMap<String, Stamp> = HashMap::new();
+        // What each path of the scope is in the tree: a blob, one to read,
+        // the index's entry as it is, gone, or nothing (a new file not kept);
+        // with whether the index tracks it.
+        enum Is {
+            Blob(String, Stamp),
+            Hash(Stamp),
+            AsIndexed,
+            Gone,
+            Nothing,
+        }
+        let mut is: Vec<(String, Is, bool)> = Vec::new();
+        let mut seedable: Vec<usize> = Vec::new();
+        let known = self.known.borrow();
+        for entry in &tracked {
+            if entry.mode == "160000" {
+                // A repository inside, as a commit of its own: as indexed.
+                is.push((entry.path.clone(), Is::AsIndexed, true));
+                continue;
+            }
+            let meta = dirs.below(&self.top, &entry.path).then(|| std::fs::symlink_metadata(self.top.join(&entry.path)).ok()).flatten();
+            let Some(raw) = meta.as_ref().and_then(Stamp::of) else {
+                // Not there: gone, but for what a sparse checkout keeps out.
+                let absent = meta.is_none();
+                is.push((entry.path.clone(), if absent && entry.skip && entry.stage == 0 { Is::AsIndexed } else { Is::Gone }, true));
+                continue;
+            };
+            // The disk as it is, for telling a change meanwhile; the mode the
+            // index gives it where the disk's exec bit is not to be trusted,
+            // for the tree.
+            seen.insert(entry.path.clone(), raw);
+            let mut stamp = raw;
+            if !filemode && stamp.mode != 0o120000 {
+                stamp.mode = if entry.mode == "100755" { 0o100755 } else { 0o100644 };
+            }
+            if let Some((was, oid)) = known.get(&entry.path).filter(|(was, _)| *was == stamp) {
+                is.push((entry.path.clone(), Is::Blob(oid.clone(), *was), true));
+                continue;
+            }
+            // As the person's Git last read it, and not since: its blob is
+            // the file's bytes where nothing converts them.
+            let index_type = if entry.mode == "120000" { 0o120000 } else { 0o100000 };
+            let same_type = (stamp.mode & 0o170000) == index_type;
+            let as_read = entry.stat.is_some_and(|(ctime_s, ctime_n, mtime_s, mtime_n, ino, size)| {
+                same_type
+                    && (mtime_s, mtime_n) == (stamp.mtime.0 as u32, stamp.mtime.1 as u32)
+                    && (ctime_s, ctime_n) == (stamp.ctime.0 as u32, stamp.ctime.1 as u32)
+                    && ino == stamp.ino as u32
+                    && size == stamp.size as u32
+                    && index_time.is_some_and(|index| (mtime_s, mtime_n) < index)
+            });
+            if as_read && entry.stage == 0 && !autocrlf {
+                seedable.push(is.len());
+                is.push((entry.path.clone(), Is::Blob(entry.oid.clone(), stamp), true));
+                continue;
+            }
+            is.push((entry.path.clone(), Is::Hash(stamp), true));
+        }
+        drop(known);
+        // Those the person's Git read through a filter or a line-end change
+        // are read again, as they are.
+        if !seedable.is_empty() {
+            let paths: Vec<&str> = seedable.iter().filter_map(|&n| is.get(n).map(|(p, _, _)| p.as_str())).collect();
+            let converted = self.converted(&paths)?;
+            for &n in &seedable {
+                if let Some((path, what, _)) = is.get_mut(n)
+                    && converted.contains(path.as_str())
+                    && let Is::Blob(_, stamp) = what
+                {
+                    *what = Is::Hash(*stamp);
+                }
+            }
+        }
+        // A blob is a file's bytes only where it is as large: a line end Git
+        // changed when the file was added, under settings since changed, is
+        // not, and the file is read.
+        if !seedable.is_empty() {
+            let ids: Vec<&str> = seedable.iter().filter_map(|&n| if let Some((_, Is::Blob(oid, _), _)) = is.get(n) { Some(oid.as_str()) } else { None }).collect();
+            let sizes = self.sizes(&ids).unwrap_or_default();
+            for &n in &seedable {
+                if let Some((_, what, _)) = is.get_mut(n)
+                    && let Is::Blob(oid, stamp) = what
+                    && sizes.get(oid.as_str()) != Some(&stamp.size)
+                {
+                    *what = Is::Hash(*stamp);
+                }
+            }
+        }
+        // Tracked files too large to read are left as the index has them.
+        for (path, what, _) in is.iter_mut() {
+            if let Is::Hash(stamp) = what
+                && stamp.size > FILE_MOST
+            {
+                taken.left.push(path.clone());
+                *what = Is::AsIndexed;
+            }
+        }
+        // New files, but for a repository of its own inside (not this
+        // one's), each too large, and all where they are too many or too
+        // large in all.
+        let mut new: Vec<(String, Stamp)> = Vec::new();
+        let mut bytes = 0u64;
+        for path in others.split(|&b| b == 0).filter(|p| !p.is_empty()) {
+            let Ok(path) = std::str::from_utf8(path) else { continue };
+            if path.ends_with('/') || !safe_path(path) || !dirs.below(&self.top, path) {
+                continue;
+            }
+            let Some(raw) = std::fs::symlink_metadata(self.top.join(path)).ok().as_ref().and_then(Stamp::of) else { continue };
+            seen.insert(path.to_owned(), raw);
+            let mut stamp = raw;
+            if !filemode && stamp.mode != 0o120000 {
+                stamp.mode = 0o100644;
+            }
+            if stamp.size > FILE_MOST {
+                taken.left.push(path.to_owned());
+                continue;
+            }
+            bytes += stamp.size;
+            new.push((path.to_owned(), stamp));
+        }
+        if new.len() > NEW_MOST || bytes > NEW_BYTES_MOST {
+            taken.new_left = true;
+        }
+        if !taken.new_left {
+            let known = self.known.borrow();
+            for (path, stamp) in new {
+                let what = match known.get(&path).filter(|(was, _)| *was == stamp) {
+                    Some((_, oid)) => Is::Blob(oid.clone(), stamp),
+                    None => Is::Hash(stamp),
+                };
+                is.push((path, what, false));
+            }
+        }
+        // Read what must be: one Git process for all, or fewer at a time
+        // where one of them cannot be read.
+        let wanted: Vec<(String, Stamp)> = is.iter().filter_map(|(p, what, _)| if let Is::Hash(stamp) = what { Some((p.clone(), *stamp)) } else { None }).collect();
+        let mut reads = self.hash(&wanted)?.into_iter();
+        for (path, what, tracked) in is.iter_mut() {
+            let Is::Hash(stamp) = what else { continue };
+            *what = match reads.next() {
+                Some(Read::Blob(oid)) => Is::Blob(oid, *stamp),
+                Some(Read::Gone) if *tracked => Is::Gone,
+                Some(Read::Gone) => Is::Nothing,
+                _ => {
+                    taken.left.push(path.clone());
+                    if *tracked { Is::AsIndexed } else { Is::Nothing }
+                }
+            };
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        {
+            // One changed in the last seconds may change again within the
+            // same tick: read again next time.
+            let mut known = self.known.borrow_mut();
+            for (path, what, _) in &is {
+                if let Is::Blob(oid, stamp) = what
+                    && stamp.mtime.0 < now - 2
+                {
+                    known.insert(path.clone(), (*stamp, oid.clone()));
+                }
+            }
+        }
+        // Lines only for what differs from the copy: a stage-0 line takes an
+        // entry's place, and a removal comes first only where the stages of a
+        // conflict are to go. An empty file is written anew all the same: one
+        // only meant to be added (`git add -N`) is not in a tree its entry
+        // gives.
+        let indexed: HashMap<&str, (&str, &str)> = tracked.iter().filter(|t| t.stage == 0 && !EMPTY.contains(&t.oid.as_str())).map(|t| (t.path.as_str(), (t.mode.as_str(), t.oid.as_str()))).collect();
+        let mut info = Vec::new();
+        for (path, what, _) in &is {
+            let line = |mode: &str, oid: &str| format!("{mode} {oid}\t{path}\0");
+            match what {
+                Is::AsIndexed if conflicted.contains(path) && !indexed.contains_key(path.as_str()) => info.extend_from_slice(line("0", &zero).as_bytes()),
+                Is::Gone => info.extend_from_slice(line("0", &zero).as_bytes()),
+                Is::Blob(oid, stamp) if indexed.get(path.as_str()) != Some(&(stamp.mode_text(), oid.as_str())) => {
+                    if conflicted.contains(path) {
+                        info.extend_from_slice(line("0", &zero).as_bytes());
+                    }
+                    info.extend_from_slice(line(stamp.mode_text(), oid).as_bytes());
+                }
+                _ => {}
+            }
+        }
+        // A conflict outside the scope leaves no tree to write: those paths
+        // are left out of it.
+        let unmerged = self.git(&["ls-files", "-z", "-u"], &env, None)?;
+        let mut outside = HashSet::new();
+        for record in unmerged.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let text = String::from_utf8_lossy(record);
+            if let Some((_, path)) = text.split_once('\t')
+                && !self.holds(path)
+                && outside.insert(path.to_owned())
+            {
+                info.extend_from_slice(format!("0 {zero}\t{path}\0").as_bytes());
+            }
+        }
+        if !info.is_empty() {
+            self.git(&["update-index", "-z", "--index-info"], &env, Some(&info))?;
+        }
+        taken.tree = self.text(&["write-tree"], &env)?;
+        if !object_id(&taken.tree) {
+            return Err("Git wrote no tree.".into());
+        }
+        *self.seen.borrow_mut() = seen;
+        Ok(taken)
+    }
+
+    /// What the copy of the index at `env` tracks in the scope, as
+    /// `git ls-files -s -v --debug` tells it; `TOO_MANY` past what a
+    /// listing holds.
+    fn listed(&self, scope: &str, env: &[(&str, &Path)]) -> Result<Vec<u8>, String> {
+        run_capped(&self.top, &["ls-files", "-z", "-s", "-v", "--debug", "--", scope], env, None, LONG, LISTED_MOST).map_err(|why| if why == LARGE { TOO_MANY.to_owned() } else { why })
+    }
+
+    /// The size of each blob of `ids` that is in Git's store, read from its
+    /// header.
+    fn sizes(&self, ids: &[&str]) -> Result<HashMap<String, u64>, String> {
+        let mut sizes = HashMap::new();
+        for chunk in ids.chunks(100_000) {
+            let input: String = chunk.iter().map(|id| format!("{id}\n")).collect();
+            let out = run_capped(&self.top, &["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], &[], Some(input.as_bytes()), LONG, LISTED_MOST)?;
+            for line in String::from_utf8_lossy(&out).lines() {
+                let mut fields = line.split(' ');
+                if let (Some(id), Some("blob"), Some(Ok(size))) = (fields.next(), fields.next(), fields.next().map(str::parse::<u64>)) {
+                    sizes.insert(id.to_owned(), size);
+                }
+            }
+        }
+        Ok(sizes)
+    }
+
+    /// Of `paths`, those whose blob is not their bytes as they are: a filter,
+    /// a line-end change, `ident` or an encoding of the work tree applies
+    /// to them. Git only reads what the attributes say; nothing runs.
+    fn converted(&self, paths: &[&str]) -> Result<HashSet<String>, String> {
+        let mut converted = HashSet::new();
+        for chunk in paths.chunks(20_000) {
+            let input: Vec<u8> = chunk.iter().flat_map(|p| p.bytes().chain([0])).collect();
+            let out = run_capped(&self.top, &["check-attr", "-z", "--stdin", "filter", "text", "eol", "crlf", "ident", "working-tree-encoding"], &[], Some(&input), LONG, LISTED_MOST)?;
+            let mut fields = out.split(|&b| b == 0);
+            while let (Some(path), Some(attr), Some(value)) = (fields.next(), fields.next(), fields.next()) {
+                let value = String::from_utf8_lossy(value);
+                let converts = match attr {
+                    b"eol" => value != "unspecified",
+                    b"ident" => value == "set",
+                    _ => value != "unspecified" && value != "unset",
+                };
+                if converts {
+                    converted.insert(String::from_utf8_lossy(path).into_owned());
+                }
+            }
+        }
+        Ok(converted)
+    }
+
+    /// Writes the bytes of each file of `files` as a blob, as they are, and
+    /// tells what came of each, in order. Where Git cannot read them all at
+    /// once, those it cannot are found: one no longer there is gone, one that
+    /// cannot be opened unreadable. Git's own trouble is an error.
+    fn hash(&self, files: &[(String, Stamp)]) -> Result<Vec<Read>, String> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Ok(blobs) = self.hash_all(files) {
+            return Ok(blobs.into_iter().map(Read::Blob).collect());
+        }
+        let mut reads = Vec::with_capacity(files.len());
+        for chunk in files.chunks(64) {
+            if let Ok(blobs) = self.hash_all(chunk) {
+                reads.extend(blobs.into_iter().map(Read::Blob));
+                continue;
+            }
+            // Each as it can be opened now, then those that can, together or
+            // alone.
+            let opened: Vec<Option<Read>> = chunk
+                .iter()
+                .map(|(path, stamp)| {
+                    let full = self.top.join(path);
+                    let open = if stamp.mode == 0o120000 { std::fs::read_link(&full).map(drop) } else { std::fs::File::open(&full).map(drop) };
+                    match open {
+                        Ok(()) => None,
+                        Err(_) if std::fs::symlink_metadata(&full).is_err() => Some(Read::Gone),
+                        Err(_) => Some(Read::Unreadable),
+                    }
+                })
+                .collect();
+            let readable: Vec<(String, Stamp)> = chunk.iter().zip(&opened).filter(|(_, read)| read.is_none()).map(|(one, _)| one.clone()).collect();
+            let blobs = match self.hash_all(&readable) {
+                Ok(blobs) => blobs.into_iter().map(Read::Blob).collect(),
+                Err(_) => {
+                    let mut each = Vec::with_capacity(readable.len());
+                    for one in &readable {
+                        each.push(match self.hash_all(std::slice::from_ref(one)).map(|mut b| b.pop()) {
+                            Ok(Some(oid)) => Read::Blob(oid),
+                            _ if std::fs::symlink_metadata(self.top.join(&one.0)).is_err() => Read::Gone,
+                            Err(why) => return Err(why),
+                            Ok(None) => return Err("Git did not read every file.".into()),
+                        });
+                    }
+                    each
+                }
+            };
+            let mut blobs: std::vec::IntoIter<Read> = blobs.into_iter();
+            for read in opened {
+                reads.push(match read {
+                    Some(read) => read,
+                    None => blobs.next().ok_or("Git did not read every file.")?,
+                });
+            }
+        }
+        Ok(reads)
+    }
+
+    /// Writes the bytes of each file of `files` as a blob, as they are, and
+    /// tells their names in order: all, or an error. A link's blob is where
+    /// it points.
+    fn hash_all(&self, files: &[(String, Stamp)]) -> Result<Vec<String>, String> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let aside = Aside::new(&std::env::temp_dir(), "moonship-read")?;
+        let mut input = Vec::new();
+        for (n, (path, stamp)) in files.iter().enumerate() {
+            let full = self.top.join(path);
+            // A link's target, and a file whose name Git would read
+            // otherwise (a new line or a carriage return in it, a quote at
+            // its start), are read from a copy: Git takes one name a line,
+            // unquotes one in quotes, and follows a link.
+            let odd = path.contains(['\n', '\r']) || path.starts_with('"');
+            let line = if stamp.mode == 0o120000 || odd {
+                let copy = aside.0.join(n.to_string());
+                if stamp.mode == 0o120000 {
+                    use std::os::unix::ffi::OsStrExt;
+                    let target = std::fs::read_link(&full).map_err(|e| format!("{path} could not be read ({e})."))?;
+                    std::fs::write(&copy, target.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+                } else {
+                    std::fs::copy(&full, &copy).map_err(|e| format!("{path} could not be read ({e})."))?;
+                }
+                copy.to_str().filter(|c| !c.contains(['\n', '\r']) && !c.starts_with('"')).ok_or("The temporary folder's name cannot be read by Git.")?.to_owned()
+            } else {
+                path.clone()
+            };
+            input.extend_from_slice(line.as_bytes());
+            input.push(b'\n');
+        }
+        let out = self.git(&["hash-object", "-w", "--no-filters", "--stdin-paths"], &[], Some(&input))?;
+        let blobs: Vec<String> = String::from_utf8_lossy(&out).lines().map(str::to_owned).collect();
+        if blobs.len() != files.len() || !blobs.iter().all(|b| object_id(b)) {
+            return Err("Git did not read every file.".into());
+        }
+        Ok(blobs)
+    }
+
+    /// Adds tree `tree` to the chain of `conversation`, so that it is kept.
+    fn keep(&self, conversation: &str, taken: &Taken, what: &str) -> Result<(), String> {
+        let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
+        let last = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[]).ok().filter(|c| object_id(c));
+        let record = Record::of(taken).text();
+        // The same files as the last, said the same way, are kept once: a
+        // turn mostly begins as the one before it ended.
+        if let Some(last) = &last {
+            let told = self.text(&["log", "--no-show-signature", "-1", "--format=%T%n%B", last], &[]).unwrap_or_default();
+            if let Some((tree, message)) = told.split_once('\n')
+                && tree == taken.tree
+                && message.split_once(&format!("conversation {conversation}\n")).is_some_and(|(_, said)| said.lines().filter(|l| !l.starts_with("folder ")).collect::<Vec<_>>() == record.lines().collect::<Vec<_>>())
+            {
+                return Ok(());
+            }
+        }
+        // The folder, so that the checkpoints go with a workspace deleted.
+        let folder = self.top.join(&self.scope);
+        let folder = folder.to_str().filter(|f| !f.contains(['\n', '\r'])).map(|f| format!("folder {f}\n")).unwrap_or_default();
+        let message = format!("Moonship checkpoint: {what}\n\nconversation {conversation}\n{folder}{record}");
+        let mut args = vec!["commit-tree", "--no-gpg-sign", taken.tree.as_str()];
+        if let Some(last) = &last {
+            args.extend(["-p", last.as_str()]);
+        }
+        let commit = String::from_utf8_lossy(&run_as_moonship(&self.top, &args, Some(message.as_bytes()))?).trim().to_owned();
+        if !object_id(&commit) {
+            return Err("Git wrote no commit.".into());
+        }
+        // Moved only from where it was seen: a second writer is told.
+        let old = last.clone().unwrap_or_default();
+        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &name, &commit, &old], &[], None)?;
+        if last.is_some() {
+            let count = self.text(&["rev-list", "--count", &name], &[]).ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            if count > CHAIN_PRUNE {
+                let _ = self.prune(conversation, CHAIN_MOST);
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps only the newest `most` checkpoints of `conversation`, and none
+    /// older than `AGE_MOST`: the chain is written anew with their trees.
+    pub fn prune(&self, conversation: &str, most: usize) -> Result<(), String> {
+        let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
+        let tip = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[])?;
+        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", &format!("--max-count={most}"), "--format=%T%n%ct%n%B", &tip], &[], None)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut kept: Vec<(String, String)> = Vec::new();
+        for record in listed.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let text = String::from_utf8_lossy(record);
+            let mut lines = text.splitn(3, '\n');
+            let (Some(tree), Some(time), message) = (lines.next(), lines.next(), lines.next().unwrap_or_default()) else { continue };
+            let old = time.parse::<u64>().is_ok_and(|t| now.saturating_sub(t) > AGE_MOST.as_secs());
+            if old || !object_id(tree) {
+                break;
+            }
+            kept.push((tree.to_owned(), message.to_owned()));
+        }
+        if kept.is_empty() {
+            return self.forget(conversation);
+        }
+        let mut parent: Option<String> = None;
+        for (tree, message) in kept.iter().rev() {
+            let mut args = vec!["commit-tree", "--no-gpg-sign", tree.as_str()];
+            if let Some(parent) = &parent {
+                args.extend(["-p", parent.as_str()]);
+            }
+            let commit = String::from_utf8_lossy(&run_as_moonship(&self.top, &args, Some(message.as_bytes()))?).trim().to_owned();
+            if !object_id(&commit) {
+                return Err("Git wrote no commit.".into());
+            }
+            parent = Some(commit);
+        }
+        let commit = parent.unwrap_or_default();
+        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &name, &commit, &tip], &[], None).map(drop)
+    }
+
+    /// Lets go of every checkpoint of `conversation`.
+    pub fn forget(&self, conversation: &str) -> Result<(), String> {
+        let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
+        self.git(&["update-ref", "-d", &name], &[], None).map(drop)
+    }
+
+    /// Whether tree `tree` is still in the object store.
+    pub fn has(&self, tree: &str) -> bool {
+        object_id(tree) && self.text(&["cat-file", "-t", tree], &[]).is_ok_and(|kind| kind == "tree")
+    }
+
+    /// What a turn did: from tree `before`, with HEAD at `head_before`, to
+    /// tree `after`, with HEAD at `head_after`, for a turn that began at
+    /// `began` (seconds since 1970). Commits HEAD came to during it that are
+    /// older than the turn were brought in, by a pull, a merge or a
+    /// checkout: the files they changed are laid over `before` as they are
+    /// in `after`, and are not the turn's. Kept in `conversation`'s chain.
+    pub fn turn(&self, conversation: &str, before: &str, head_before: Option<&str>, after: &str, head_after: Option<&str>, began: u64) -> Result<Turn, String> {
+        let mut from = before.to_owned();
+        let mut brought = Vec::new();
+        if let (Some(old), Some(new)) = (head_before, head_after)
+            && old != new
+            && object_id(old)
+            && object_id(new)
+        {
+            brought = self.brought_in(old, new, began).unwrap_or_default();
+        }
+        // In a folder of a larger repository, what changed outside it is
+        // not this conversation's either: the person's own work there,
+        // staged or committed meanwhile, is laid over as a pull's is.
+        let mut outside = Vec::new();
+        if !self.scope.is_empty() {
+            let exclude = format!(":(exclude,literal){}", self.scope.trim_end_matches('/'));
+            let names = self.git(&["diff-tree", "-r", "-z", "--name-only", "--no-renames", before, after, "--", ".", &exclude], &[], None)?;
+            outside = names.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect();
+        }
+        if !brought.is_empty() || !outside.is_empty() {
+            let mut laid = brought.clone();
+            laid.extend(outside);
+            laid.sort();
+            laid.dedup();
+            from = self.laid_over(before, after, &laid)?;
+            if from != before {
+                let laid = Taken { tree: from.clone(), head: head_after.map(str::to_owned), ..Taken::default() };
+                self.keep(conversation, &laid, "what a pull or a merge brought in")?;
+            }
+        }
+        let numbers = self.git(&["diff-tree", "-r", "-z", "--numstat", "--no-renames", &from, after, "--", &self.spec()], &[], None)?;
+        let mut turn = Turn { from, to: after.to_owned(), brought: brought.len(), ..Turn::default() };
+        // Each record: "ADD\tDEL\tPATH\0"; a binary file counts "-".
+        for record in numbers.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let text = String::from_utf8_lossy(record);
+            let mut parts = text.splitn(3, '\t');
+            let (Some(add), Some(del), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            turn.files += 1;
+            turn.add += add.parse::<u64>().unwrap_or(0);
+            turn.del += del.parse::<u64>().unwrap_or(0);
+        }
+        Ok(turn)
+    }
+
+    /// The paths that commits in `old..new` older than `began` changed.
+    fn brought_in(&self, old: &str, new: &str, began: u64) -> Result<Vec<String>, String> {
+        // A little room for a clock that the commit's computer had.
+        let before = began.saturating_sub(2);
+        let listed = self.text(&["log", "--no-show-signature", "--format=%H %ct", &format!("{old}..{new}")], &[])?;
+        let commits: Vec<&str> = listed
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(commit, time)| object_id(commit) && time.parse::<u64>().is_ok_and(|t| t < before))
+            .map(|(commit, _)| commit)
+            .collect();
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each commit against its first parent; a merge shows nothing of
+        // its own, and what it joined is among the commits.
+        let input = commits.join("\n") + "\n";
+        let names = self.git(&["diff-tree", "-r", "-z", "--name-only", "--no-commit-id", "--no-renames", "--stdin"], &[], Some(input.as_bytes()))?;
+        let mut paths: Vec<String> = names.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).filter(|p| !object_id(p)).collect();
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
+    /// Tree `base` with `paths` as they are in tree `over`.
+    fn laid_over(&self, base: &str, over: &str, paths: &[String]) -> Result<String, String> {
+        let index = Scratch::new()?;
+        let env = [("GIT_INDEX_FILE", index.0.as_path())];
+        self.git(&["read-tree", base], &env, None)?;
+        // Each path as `over` has it, or gone where it has none.
+        let found = self.entries(over, paths)?;
+        let mut info = Vec::new();
+        for path in paths {
+            match found.get(path) {
+                Some(entry) => info.extend_from_slice(format!("{} {}\t{path}\0", entry.mode, entry.oid).as_bytes()),
+                None => info.extend_from_slice(format!("0 {}\t{path}\0", zero_id(base)).as_bytes()),
+            }
+        }
+        self.git(&["update-index", "-z", "--index-info"], &env, Some(&info))?;
+        let tree = self.text(&["write-tree"], &env)?;
+        object_id(&tree).then_some(tree).ok_or_else(|| "Git wrote no tree.".into())
+    }
+
+    /// What the chain of `conversation` says of checkpoint `tree`: what it
+    /// left out. None once it is no longer kept.
+    pub fn record(&self, conversation: &str, tree: &str) -> Option<Record> {
+        let name = ref_name(conversation)?;
+        if !object_id(tree) {
+            return None;
+        }
+        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", "--format=%T%n%B", &name], &[], None).ok()?;
+        listed.split(|&b| b == 0).find_map(|record| {
+            let text = String::from_utf8_lossy(record);
+            let (found, message) = text.split_once('\n')?;
+            (found == tree).then(|| Record::read(message))
+        })
+    }
+
+    /// Takes the files of the work tree back to tree `to`, a checkpoint of
+    /// `conversation`. The files as they are now are kept as a checkpoint
+    /// first (what an undo brings back); nothing is taken back if they
+    /// cannot be. Only files both checkpoints hold are written or removed:
+    /// a file left out of either, or one Git ignores now or once taken back,
+    /// stays as the person has it. HEAD, the index and every branch stay as
+    /// they are.
+    pub fn restore(&self, conversation: &str, to: &str, what: &str) -> Result<Restored, String> {
+        let record = self.record(conversation, to).filter(|_| self.has(to)).ok_or("That checkpoint is no longer kept.")?;
+        let before = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was taken back ({why})."))?;
+        self.lay(to, &record, before, None, true)
+    }
+
+    /// Undoes a going back that took the files from `back` (as they were
+    /// just before it) to `to`: only the files it changed, and each only
+    /// where it is still as the going back left it. One changed since stays
+    /// as it is, and is named (`changed_since`).
+    pub fn undo(&self, conversation: &str, back: &str, to: &str, what: &str) -> Result<Restored, String> {
+        let record = self.record(conversation, back).filter(|_| self.has(back) && self.has(to)).ok_or("The files of before the going back are no longer kept.")?;
+        let now = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was undone ({why})."))?;
+        let changed = self.names(back, to)?;
+        let not_back = self.names(back, &now.tree)?;
+        let since = self.names(to, &now.tree)?;
+        let wanted: HashSet<String> = changed.intersection(&not_back).cloned().collect();
+        let only: HashSet<String> = wanted.difference(&since).cloned().collect();
+        let mut restored = self.lay(back, &record, now, Some(&only), true)?;
+        restored.changed_since = wanted.intersection(&since).cloned().collect();
+        restored.changed_since.sort();
+        Ok(restored)
+    }
+
+    /// The paths of the scope that differ between trees `a` and `b`.
+    fn names(&self, a: &str, b: &str) -> Result<HashSet<String>, String> {
+        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-only", a, b, "--", &self.spec()], &[], None)?;
+        Ok(listed.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    }
+
+    /// The entries of tree `tree` for `paths`: its mode, blob and size.
+    fn entries(&self, tree: &str, paths: &[String]) -> Result<HashMap<String, Entry>, String> {
+        let mut found = HashMap::new();
+        // As many paths a time as a command line surely holds.
+        let mut chunks: Vec<&[String]> = Vec::new();
+        let (mut from, mut bytes) = (0, 0);
+        for (n, path) in paths.iter().enumerate() {
+            if n > from && (n - from >= 200 || bytes + path.len() > 96 << 10) {
+                chunks.push(&paths[from..n]);
+                (from, bytes) = (n, 0);
+            }
+            bytes += path.len() + 12;
+        }
+        if from < paths.len() {
+            chunks.push(&paths[from..]);
+        }
+        for chunk in chunks {
+            let mut args: Vec<String> = ["ls-tree", "-r", "-z", "-l", "--full-tree", tree, "--"].map(str::to_owned).to_vec();
+            args.extend(chunk.iter().map(|p| format!(":(literal){p}")));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let listed = self.git(&args, &[], None)?;
+            for record in listed.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+                let text = String::from_utf8_lossy(record);
+                let Some((meta, path)) = text.split_once('\t') else { continue };
+                let fields: Vec<&str> = meta.split_whitespace().collect();
+                if let [mode, _, oid, size] = fields.as_slice()
+                    && object_id(oid)
+                {
+                    // A file whose size Git cannot tell is not in its store
+                    // whole: nothing is taken back.
+                    let size = size.parse().ok();
+                    if size.is_none() && *mode != "160000" {
+                        return Err("A file that was kept is no longer in Git's store, so nothing was taken back.".into());
+                    }
+                    found.insert(path.to_owned(), Entry { mode: (*mode).to_owned(), oid: (*oid).to_owned(), size });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Of `paths`, those the ignore rules as they stand in the work tree
+    /// now (and `.git/info/exclude`, and the person's own) ignore, whether
+    /// Git tracks them or not.
+    fn ignored(&self, paths: &[String]) -> Result<HashSet<String>, String> {
+        if paths.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
+        let out = run_none_is_one(&self.top, &["check-ignore", "--no-index", "-z", "--stdin"], Some(&input))?;
+        Ok(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    }
+
+    /// Of `paths`, those the ignore rules of tree `tree` ignore, with
+    /// `.git/info/exclude` and the person's own: asked of a folder of
+    /// Moonship's own that holds that tree's `.gitignore` files of the
+    /// folders the paths are in, and nothing else. A path with a new line
+    /// in it is taken as ignored: Git cannot be asked of its folders.
+    fn ignored_in(&self, tree: &str, paths: &[String]) -> Result<HashSet<String>, String> {
+        let (odd, paths): (Vec<&String>, Vec<&String>) = paths.iter().partition(|p| p.contains(['\n', '\r']));
+        let mut ignored: HashSet<String> = odd.into_iter().cloned().collect();
+        if paths.is_empty() {
+            return Ok(ignored);
+        }
+        let mut rules: HashSet<String> = HashSet::from([".gitignore".to_owned()]);
+        for path in &paths {
+            let mut at = path.as_str();
+            while let Some((parent, _)) = at.rsplit_once('/') {
+                rules.insert(format!("{parent}/.gitignore"));
+                at = parent;
+            }
+        }
+        let rules: Vec<String> = rules.into_iter().collect();
+        let found = self.entries(tree, &rules)?;
+        let staged: Vec<(String, bool, Entry)> = rules.iter().filter_map(|p| found.get(p).filter(|e| matches!(e.mode.as_str(), "100644" | "100755") && e.size.is_some_and(|s| s <= FILE_MOST)).map(|e| (p.clone(), true, e.clone()))).collect();
+        let blobs = Aside::new(&self.git_dir, "moonship-blobs")?;
+        self.read_blobs(&blobs.0, &staged)?;
+        let mirror = Aside::new(&self.git_dir, "moonship-rules")?;
+        for (n, (path, _, _)) in staged.iter().enumerate() {
+            let at = mirror.0.join(path);
+            if let Some(parent) = at.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("The rules of then could not be read ({e})."))?;
+            }
+            std::fs::rename(blobs.0.join(n.to_string()), &at).map_err(|e| format!("The rules of then could not be read ({e})."))?;
+        }
+        let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
+        let mut command = command(&mirror.0);
+        command.args(["check-ignore", "--no-index", "-z", "--stdin"]).env("GIT_DIR", &self.git_dir).env("GIT_WORK_TREE", &mirror.0);
+        let out = through_files(&mut command, Some(&input), LONG, OUT_MOST, true, "Git could not read the rules of then.")?;
+        ignored.extend(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()));
+        Ok(ignored)
+    }
+
+    /// Writes tree `to` over the work tree, whose files are as `before`
+    /// keeps them; with `only`, no other paths than those. Only the scope's
+    /// files are touched. Everything is read from Git first: where Git
+    /// fails, nothing has changed. Then what goes is removed and what comes
+    /// is written, each file on its own, byte for byte as kept: one that
+    /// cannot be stays as it was and is named, and the files as they were
+    /// are kept in `before` for an undo all the same. A file either the
+    /// ignore rules of `to` or those of now ignore is never removed, and the
+    /// `.gitignore` files of `to` are written first. With `guard`, a file
+    /// changed since `before` was taken stays as it is.
+    fn lay(&self, to: &str, record: &Record, before: Taken, only: Option<&HashSet<String>>, guard: bool) -> Result<Restored, String> {
+        let mut restored = Restored { before: before.clone(), new_left: before.new_left || record.unsure, ..Restored::default() };
+        if before.tree == to {
+            return Ok(restored);
+        }
+        let left: HashSet<&str> = before.left.iter().chain(&record.left).map(String::as_str).collect();
+        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-status", to, &before.tree, "--", &self.spec()], &[], None)?;
+        let mut fields = listed.split(|&b| b == 0).filter(|r| !r.is_empty());
+        // Paths to write, each with whether nothing stood there just before;
+        // paths to remove.
+        let (mut write, mut remove): (Vec<(String, bool)>, Vec<String>) = (Vec::new(), Vec::new());
+        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+            let Ok(path) = std::str::from_utf8(path).map(str::to_owned) else {
+                restored.kept_as_they_are.push(String::from_utf8_lossy(path).into_owned());
+                continue;
+            };
+            if only.is_some_and(|only| !only.contains(&path)) {
+                continue;
+            }
+            if !safe_path(&path) || !self.holds(&path) || left.contains(path.as_str()) {
+                restored.kept_as_they_are.push(path);
+                continue;
+            }
+            match status {
+                // In the files now and not then: removed, unless the
+                // checkpoint of then left out every new file, and so does not
+                // say that it was not there.
+                b"A" if record.unsure => restored.kept_as_they_are.push(path),
+                b"A" => remove.push(path),
+                b"D" => write.push((path, true)),
+                _ => write.push((path, false)),
+            }
+        }
+        // Files a sparse checkout keeps out of the work tree stay out.
+        let sparse = self.text(&["config", "--bool", "core.sparseCheckout"], &[]).is_ok_and(|v| v == "true");
+        if sparse {
+            let out = |(p, fresh): &(String, bool)| !fresh && std::fs::symlink_metadata(self.top.join(p)).is_err();
+            restored.kept_as_they_are.extend(write.iter().filter(|w| out(w)).map(|(p, _)| p.clone()));
+            write.retain(|w| !out(w));
+        }
+        // Everything Git is asked, before the first file changes: what `to`
+        // holds of each path, its bytes, and what the rules of now ignore.
+        let paths: Vec<String> = write.iter().map(|(p, _)| p.clone()).collect();
+        let entries = self.entries(to, &paths)?;
+        let mut staged: Vec<(String, bool, Entry)> = Vec::new();
+        for (path, fresh) in write {
+            match entries.get(&path) {
+                // A repository of its own inside is not this one's; one too
+                // large stays.
+                Some(entry) if entry.mode != "160000" && entry.size.is_some_and(|s| s <= BLOB_MOST) => staged.push((path, fresh, entry.clone())),
+                _ => restored.kept_as_they_are.push(path),
+            }
+        }
+        let aside = Aside::new(&self.git_dir, "moonship-files")?;
+        self.read_blobs(&aside.0, &staged)?;
+        // Nothing is removed through a link or a file where a folder was.
+        let mut dirs = Dirs::default();
+        let (remove, through): (Vec<String>, Vec<String>) = remove.into_iter().partition(|p| dirs.below(&self.top, p));
+        restored.kept_as_they_are.extend(through);
+        // A file either the rules of now or those of `to` ignore stays.
+        let ignored_now = self.ignored(&remove)?;
+        let ignored_then = self.ignored_in(to, &remove)?;
+        let (remove, ignored): (Vec<String>, Vec<String>) = remove.into_iter().partition(|p| !ignored_now.contains(p) && !ignored_then.contains(p));
+        restored.kept_as_they_are.extend(ignored);
+        // From here on files change. Nothing fails as a whole any more.
+        let seen = if guard { Some(self.seen.borrow().clone()) } else { None };
+        let rules = |p: &str| p == ".gitignore" || p.ends_with("/.gitignore");
+        // The ignore rules of `to` first: its .gitignore files written, and
+        // those it does not have removed.
+        let (old_rules, remove): (Vec<String>, Vec<String>) = remove.into_iter().partition(|p| rules(p));
+        for path in old_rules {
+            self.unlink(&path, seen.as_ref(), &mut dirs, &mut restored);
+        }
+        for (n, (path, fresh, entry)) in staged.iter().enumerate() {
+            if rules(path) {
+                self.place(path, *fresh, entry, &aside.0.join(n.to_string()), seen.as_ref(), &mut dirs, &mut restored);
+            }
+        }
+        for path in remove {
+            self.unlink(&path, seen.as_ref(), &mut dirs, &mut restored);
+        }
+        for (n, (path, fresh, entry)) in staged.iter().enumerate() {
+            if !rules(path) {
+                self.place(path, *fresh, entry, &aside.0.join(n.to_string()), seen.as_ref(), &mut dirs, &mut restored);
+            }
+        }
+        restored.kept_as_they_are.sort();
+        restored.kept_as_they_are.dedup();
+        restored.failed.sort();
+        Ok(restored)
+    }
+
+    /// Reads the blob of each of `staged` into a file of `aside` named by
+    /// its place in the list.
+    fn read_blobs(&self, aside: &Path, staged: &[(String, bool, Entry)]) -> Result<(), String> {
+        const BATCH: u64 = 32 << 20;
+        let mut n = 0;
+        while n < staged.len() {
+            let Some((_, _, entry)) = staged.get(n) else { break };
+            let size = entry.size.unwrap_or(0);
+            if size > BATCH {
+                let bytes = run_capped(&self.top, &["cat-file", "blob", &entry.oid], &[], None, LONG, (size as usize).saturating_add(1))?;
+                if bytes.len() as u64 != size {
+                    return Err("Git told a file of another size than it keeps.".into());
+                }
+                std::fs::write(aside.join(n.to_string()), bytes).map_err(|e| format!("A file could not be read out ({e})."))?;
+                n += 1;
+                continue;
+            }
+            // Those that follow, as many as one batch holds.
+            let mut end = n;
+            let mut total = 0;
+            while let Some((_, _, entry)) = staged.get(end) {
+                let size = entry.size.unwrap_or(0);
+                if end > n && (size > BATCH || total + size > BATCH) {
+                    break;
+                }
+                total += size;
+                end += 1;
+            }
+            let batch = staged.get(n..end).unwrap_or_default();
+            let input: String = batch.iter().map(|(_, _, e)| format!("{}\n", e.oid)).collect();
+            let out = run_capped(&self.top, &["cat-file", "--batch"], &[], Some(input.as_bytes()), LONG, (total as usize).saturating_add(128 * batch.len() + 1))?;
+            // What Git printed is read only within what it printed.
+            const LESS: &str = "Git told less than it was asked.";
+            let mut at = 0;
+            for (k, (_, _, entry)) in batch.iter().enumerate() {
+                let line_end = out.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')).ok_or(LESS)? + at;
+                let head = String::from_utf8_lossy(out.get(at..line_end).ok_or(LESS)?).into_owned();
+                let mut parts = head.split(' ');
+                let (Some(oid), Some(kind), Some(size)) = (parts.next(), parts.next(), parts.next().and_then(|s| s.parse::<usize>().ok())) else {
+                    return Err("A file that was kept is no longer in Git's store.".into());
+                };
+                if oid != entry.oid || kind != "blob" {
+                    return Err("Git told another file than it was asked.".into());
+                }
+                let from = line_end + 1;
+                let to = from.checked_add(size).ok_or(LESS)?;
+                let body = out.get(from..to).ok_or(LESS)?;
+                std::fs::write(aside.join((n + k).to_string()), body).map_err(|e| format!("A file could not be read out ({e})."))?;
+                at = to + 1;
+            }
+            n = end;
+        }
+        Ok(())
+    }
+
+    /// Removes file `path`: not where a folder it is in is a link or a
+    /// file, nor where it changed since it was seen; and the folders it
+    /// leaves empty, up to the conversation's own.
+    fn unlink(&self, path: &str, seen: Option<&HashMap<String, Stamp>>, dirs: &mut Dirs, restored: &mut Restored) {
+        let target = self.top.join(path);
+        if !dirs.below(&self.top, path) {
+            restored.kept_as_they_are.push(path.to_owned());
+            return;
+        }
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if !meta.is_dir() => {
+                if seen.is_some_and(|seen| seen.get(path) != Stamp::of(&meta).as_ref()) {
+                    restored.kept_as_they_are.push(path.to_owned());
+                } else if std::fs::remove_file(&target).is_ok() {
+                    restored.changed += 1;
+                    self.tidy(target.parent());
+                } else {
+                    restored.failed.push(path.to_owned());
+                }
+            }
+            Ok(_) => restored.kept_as_they_are.push(path.to_owned()),
+            Err(_) => {}
+        }
+    }
+
+    /// Writes file `path` as `entry` has it, from `staged`: beside it under
+    /// another name, then in its place, so that it is whole or as it was.
+    /// `fresh`: nothing stood there just before, and one that stands there
+    /// now stays. Not through a link or a file where a folder is to be,
+    /// nor over a file changed since it was seen, nor over a folder.
+    #[allow(clippy::too_many_arguments)]
+    fn place(&self, path: &str, fresh: bool, entry: &Entry, staged: &Path, seen: Option<&HashMap<String, Stamp>>, dirs: &mut Dirs, restored: &mut Restored) {
+        use std::os::unix::fs::PermissionsExt;
+        let target = self.top.join(path);
+        // Its folders: each a real folder, or made.
+        let mut at = self.top.clone();
+        let mut parts: Vec<&str> = path.split('/').collect();
+        parts.pop();
+        for part in parts {
+            at.push(part);
+            match std::fs::symlink_metadata(&at) {
+                Ok(meta) if meta.file_type().is_dir() => {}
+                Ok(_) => {
+                    restored.kept_as_they_are.push(path.to_owned());
+                    return;
+                }
+                Err(_) => {
+                    if std::fs::create_dir(&at).is_err() {
+                        restored.failed.push(path.to_owned());
+                        return;
+                    }
+                    dirs.0.insert(at.clone(), true);
+                }
+            }
+        }
+        let existing = std::fs::symlink_metadata(&target).ok();
+        match &existing {
+            // Nothing stood there just before, as far as is known: what
+            // stands there now stays. Where new files were left out of what
+            // was kept just before, it is one of them, and not named.
+            Some(_) if fresh => {
+                if !restored.before.new_left {
+                    restored.kept_as_they_are.push(path.to_owned());
+                }
+                return;
+            }
+            Some(meta) if meta.is_dir() => {
+                restored.kept_as_they_are.push(path.to_owned());
+                return;
+            }
+            Some(meta) if seen.is_some_and(|seen| seen.get(path) != Stamp::of(meta).as_ref()) => {
+                restored.kept_as_they_are.push(path.to_owned());
+                return;
+            }
+            _ => {}
+        }
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::MetadataExt;
+        // Made where it was read out and moved over its place in one step,
+        // where both are on one disk; else made beside it under a name of its
+        // own first.
+        let disk = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.dev()).ok();
+        let one_disk = disk(staged).is_some() && disk(staged) == target.parent().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.dev());
+        let from = if one_disk {
+            staged.with_extension("made")
+        } else {
+            let mut bytes = [0u8; 6];
+            let name = target.file_name().and_then(|n| n.to_str());
+            match (name, crate::sys::random(&mut bytes)) {
+                (Some(name), Ok(())) => target.with_file_name(format!(".{name}.moonship-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())),
+                _ => {
+                    restored.failed.push(path.to_owned());
+                    return;
+                }
+            }
+        };
+        let made = if entry.mode == "120000" {
+            std::fs::read(staged).and_then(|to| std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&to), &from))
+        } else {
+            let exec = entry.mode == "100755";
+            // The file's own permissions, or a new one's as the umask gives.
+            let made = std::fs::metadata(staged).map_or(0o644, |m| m.permissions().mode() & 0o666);
+            let base = existing.as_ref().filter(|m| m.is_file()).map_or(made, |m| m.permissions().mode() & 0o666);
+            let mode = if exec { base | ((base & 0o444) >> 2) } else { base };
+            let moved = if one_disk { std::fs::rename(staged, &from) } else { std::fs::copy(staged, &from).map(drop) };
+            moved.and_then(|()| std::fs::set_permissions(&from, std::fs::Permissions::from_mode(mode)))
+        };
+        match made.and_then(|()| std::fs::rename(&from, &target)) {
+            Ok(()) => restored.changed += 1,
+            Err(_) => {
+                let _ = std::fs::remove_file(&from);
+                restored.failed.push(path.to_owned());
+            }
+        }
+    }
+
+    /// Removes folders left empty by a removal, up to the conversation's
+    /// own folder, which stays.
+    fn tidy(&self, mut folder: Option<&Path>) {
+        let floor = self.floor();
+        while let Some(at) = folder {
+            if at == floor || !at.starts_with(&floor) || std::fs::remove_dir(at).is_err() {
+                return;
+            }
+            folder = at.parent();
+        }
+    }
+
+    /// Makes a work tree at `folder`, on a new branch `branch` at the
+    /// commit HEAD was at when tree `tree`, a checkpoint of `conversation`,
+    /// was kept, with the files of that tree as its uncommitted changes:
+    /// the code as it was then. Git checks nothing out (no filter, no
+    /// download of large files): Moonship lays HEAD's files and then the
+    /// checkpoint's scope as they are kept. The conversation's folder there
+    /// is answered.
+    pub fn branch_at(&self, conversation: &str, folder: &Path, branch: &str, head: &str, tree: &str) -> Result<PathBuf, String> {
+        let record = self.record(conversation, tree).filter(|_| object_id(head) && self.has(tree)).ok_or("That checkpoint is no longer kept.")?;
+        let folder_text = folder.to_str().ok_or("Use a folder whose name is UTF-8.")?;
+        self.git(&["worktree", "add", "--no-checkout", "-q", "-b", branch, folder_text, head], &[("GIT_LFS_SKIP_SMUDGE", Path::new("1"))], None)?;
+        let mut new = Repo::of(folder).ok_or("Git made no work tree there.")?;
+        // Its index as HEAD has it; nothing of the work tree is touched.
+        new.git(&["read-tree", head], &[], None)?;
+        let head_tree = new.text(&["rev-parse", "--verify", &format!("{head}^{{tree}}")], &[])?;
+        let empty = String::from_utf8_lossy(&new.git(&["mktree"], &[], None)?).trim().to_owned();
+        new.lay(&head_tree, &Record::default(), Taken { tree: empty, ..Taken::default() }, None, false)?;
+        new.scope = self.scope.clone();
+        new.lay(tree, &record, Taken { tree: head_tree, ..Taken::default() }, None, false)?;
+        let inside = new.top.join(&self.scope);
+        std::fs::create_dir_all(&inside).map_err(|e| format!("The conversation's folder could not be made there ({e})."))?;
+        Ok(inside)
+    }
+}
+
+/// What a tree holds at a path.
+#[derive(Debug, Clone)]
+struct Entry {
+    mode: String,
+    oid: String,
+    size: Option<u64>,
+}
+
+/// Lets go of the checkpoints of every conversation that was in `folder`
+/// or a folder inside it, in the repository whose work tree `main` is: a
+/// workspace deleted takes them along.
+pub fn forget_folder(main: &Path, folder: &str) {
+    let Ok(listed) = run(main, &["for-each-ref", "--format=%(refname)%00%(contents)%00", REFS], &[], None, SHORT) else { return };
+    let mut fields = listed.split(|&b| b == 0);
+    let inside = |f: &str| f == folder || f.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+    while let (Some(name), Some(message)) = (fields.next(), fields.next()) {
+        let name = String::from_utf8_lossy(name).trim().to_owned();
+        let message = String::from_utf8_lossy(message);
+        if name.starts_with(REFS) && message.lines().filter_map(|l| l.strip_prefix("folder ")).any(inside) {
+            let _ = run(main, &["update-ref", "-d", &name], &[], None, SHORT);
+        }
+    }
+}
+
+/// What a checkpoint's commit says of it beside its tree: the files it left
+/// out, and whether it left out every new one (then it cannot say which
+/// were there).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Record {
+    pub head: Option<String>,
+    pub left: Vec<String>,
+    pub unsure: bool,
+}
+
+impl Record {
+    /// How many left out are named, at most.
+    const NAMED: usize = 500;
+
+    fn of(taken: &Taken) -> Record {
+        let named = taken.left.len() <= Self::NAMED && taken.left.iter().all(|p| !p.contains(['\n', '\r']));
+        Record { head: taken.head.clone(), left: if named { taken.left.clone() } else { Vec::new() }, unsure: taken.new_left || !named }
+    }
+
+    fn text(&self) -> String {
+        let mut text = format!("head {}\n", self.head.as_deref().unwrap_or("none"));
+        if self.unsure {
+            text.push_str("unsure\n");
+        }
+        for path in &self.left {
+            text.push_str(&format!("left {path}\n"));
+        }
+        text
+    }
+
+    fn read(message: &str) -> Record {
+        let mut record = Record::default();
+        for line in message.lines() {
+            if let Some(head) = line.strip_prefix("head ") {
+                record.head = object_id(head).then(|| head.to_owned());
+            } else if let Some(path) = line.strip_prefix("left ") {
+                record.left.push(path.to_owned());
+            } else if line == "unsure" {
+                record.unsure = true;
+            }
+        }
+        record
+    }
+}
+
+/// The ref that keeps the checkpoints of `conversation`: letters, digits
+/// and dashes alone.
+pub fn ref_name(conversation: &str) -> Option<String> {
+    let fine = (1..=80).contains(&conversation.len()) && conversation.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    fine.then(|| format!("{REFS}{conversation}"))
+}
+
+/// Forty or sixty-four hexadecimal digits: an object's name.
+pub fn object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The name of no object, as long as `like`.
+fn zero_id(like: &str) -> String {
+    "0".repeat(like.len())
+}
+
+/// A path inside the work tree, as Git writes one: no `..`, not absolute,
+/// not into `.git`.
+fn safe_path(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('/') && !path.contains('\0') && path.split('/').all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
+}
+
+/// A file of Moonship's own for an index: removed when it goes.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        Scratch::named("moonship-index")
+    }
+
+    /// A file named `label` and a random tag, in the temporary folder.
+    fn named(label: &str) -> Result<Scratch, String> {
+        let mut bytes = [0u8; 8];
+        crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
+        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Scratch(std::env::temp_dir().join(format!("{label}-{name}"))))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(self.0.with_extension("lock"));
+    }
+}
+
+/// The entries of `git ls-files -z -s -v --debug`: a line `TAG MODE OID
+/// STAGE<TAB>PATH` ended by a NUL, then lines that begin with two spaces of
+/// what Git knew of the file. A path that is not UTF-8 is left out: what is
+/// left out is left as the index has it.
+fn listing(bytes: &[u8]) -> Vec<Tracked> {
+    let mut all = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let Some(rest) = bytes.get(at..) else { break };
+        let Some(end) = rest.iter().position(|&b| b == 0) else { break };
+        let head = rest.get(..end).unwrap_or_default();
+        at += end + 1;
+        // Its debug lines, as they stand.
+        let from = at;
+        while bytes.get(at) == Some(&b' ') {
+            let Some(len) = bytes.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')) else {
+                at = bytes.len();
+                break;
+            };
+            at += len + 1;
+        }
+        let stat = bytes.get(from..at).and_then(|lines| std::str::from_utf8(lines).ok()).unwrap_or_default();
+        let Ok(head) = std::str::from_utf8(head) else { continue };
+        let Some((meta, path)) = head.split_once('\t') else { continue };
+        let mut fields = meta.split(' ');
+        let (Some(tag), Some(mode), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        if !object_id(oid) || !safe_path(path) {
+            continue;
+        }
+        all.push(Tracked { path: path.to_owned(), mode: mode.to_owned(), oid: oid.to_owned(), stage: stage.parse().unwrap_or(0), skip: tag.eq_ignore_ascii_case("S"), stat: index_stat(stat) });
+    }
+    all
+}
+
+/// The ctime, mtime, inode and size Git keeps of a file, from its debug
+/// lines: `ctime: S:N`, `mtime: S:N`, `dev: D<TAB>ino: I`, `size: S<TAB>…`.
+fn index_stat(text: &str) -> Option<(u32, u32, u32, u32, u32, u32)> {
+    let (mut ctime, mut mtime, mut ino, mut size) = (None, None, None, None);
+    for part in text.lines().flat_map(|line| line.split('\t')) {
+        let Some((key, value)) = part.trim().split_once(": ") else { continue };
+        let value = value.trim();
+        let pair = || -> Option<(u32, u32)> {
+            let (s, n) = value.split_once(':')?;
+            Some((s.parse().ok()?, n.parse().ok()?))
+        };
+        match key {
+            "ctime" => ctime = pair(),
+            "mtime" => mtime = pair(),
+            "ino" => ino = value.parse().ok(),
+            "size" => size = value.parse().ok(),
+            _ => {}
+        }
+    }
+    let ((ctime_s, ctime_n), (mtime_s, mtime_n)) = (ctime?, mtime?);
+    Some((ctime_s, ctime_n, mtime_s, mtime_n, ino?, size?))
+}
+
+/// Which folders of the work tree are folders, not links nor files: a path
+/// below a link is not the repository's (Git says so too), and nothing is
+/// written or removed through one.
+#[derive(Default)]
+struct Dirs(HashMap<PathBuf, bool>);
+
+impl Dirs {
+    /// Whether every folder `path` (from the top) is in is a real folder.
+    fn below(&mut self, top: &Path, path: &str) -> bool {
+        let Some((parent, _)) = path.rsplit_once('/') else { return true };
+        // Its folder was found real for a file before it.
+        if self.0.get(&top.join(parent)) == Some(&true) {
+            return true;
+        }
+        let mut at = top.to_path_buf();
+        let mut parts: Vec<&str> = path.split('/').collect();
+        parts.pop();
+        for part in parts {
+            at.push(part);
+            let real = *self.0.entry(at.clone()).or_insert_with(|| std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_dir()));
+            if !real {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Folders of Moonship's own in the Git folder `git_dir` that a program which
+/// ended part way left behind: gone after an hour. Only folders of exactly
+/// those names, never through a link.
+fn sweep(git_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(git_dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(tag) = name.to_str().and_then(|name| ["moonship-blobs-", "moonship-rules-", "moonship-files-"].iter().find_map(|label| name.strip_prefix(label))) else { continue };
+        if tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        let old = meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(60 * 60));
+        if meta.file_type().is_dir() && old {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// A folder of Moonship's own for a while, removed with all it holds.
+struct Aside(PathBuf);
+
+impl Aside {
+    fn new(within: &Path, label: &str) -> Result<Aside, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut bytes = [0u8; 8];
+        crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
+        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let folder = within.join(format!("{label}-{name}"));
+        std::fs::DirBuilder::new().mode(0o700).create(&folder).map_err(|e| format!("A folder for the files could not be made ({e})."))?;
+        Ok(Aside(folder))
+    }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn command(folder: &Path) -> Command {
+    let mut command = Command::new(git_program());
+    command.current_dir(folder).args([
+        "--no-pager",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "color.ui=false",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+        // A file with mixed line ends is kept as it is, not refused.
+        "-c",
+        "core.safecrlf=false",
+        // Nothing of the repository's configuration runs: no signature is
+        // checked, and an index Moonship writes is one file, whole.
+        "-c",
+        "log.showSignature=false",
+        "-c",
+        "core.splitIndex=false",
+        "-c",
+        "index.sparse=false",
+        // What is kept is on the disk once Git says so.
+        "-c",
+        "core.fsync=objects,reference",
+        "-c",
+        if cfg!(target_os = "macos") { "core.fsyncMethod=batch" } else { "core.fsyncMethod=fsync" },
+    ]);
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_OPTIONAL_LOCKS", "0");
+    // Tests read no configuration of the computer they run on.
+    #[cfg(test)]
+    tests::own_git(&mut command);
+    command
+}
+
+fn git_program() -> &'static str {
+    if Path::new("/usr/bin/git").exists() { "/usr/bin/git" } else { "git" }
+}
+
+fn run(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut command = command(folder);
+    command.args(args);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    through_files(&mut command, input, timeout, OUT_MOST, false, "Git could not keep the files.")
+}
+
+/// As `run`, with what it may tell up to `cap`.
+fn run_capped(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>, timeout: Duration, cap: usize) -> Result<Vec<u8>, String> {
+    let mut command = command(folder);
+    command.args(args);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    through_files(&mut command, input, timeout, cap, false, "Git could not keep the files.")
+}
+
+/// As `run`, where an exit of 1 says "none" (check-ignore).
+fn run_none_is_one(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let mut command = command(folder);
+    command.args(args);
+    through_files(&mut command, input, LONG, OUT_MOST, true, "Git could not read its rules.")
+}
+
+/// Runs Git to write a commit of Moonship's, whoever the person is to Git.
+fn run_as_moonship(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let mut command = command(folder);
+    command.args(args);
+    for (name, value) in [("GIT_AUTHOR_NAME", "Moonship"), ("GIT_AUTHOR_EMAIL", "checkpoints@moonship.invalid"), ("GIT_COMMITTER_NAME", "Moonship"), ("GIT_COMMITTER_EMAIL", "checkpoints@moonship.invalid")] {
+        command.env(name, value);
+    }
+    through_files(&mut command, input, SHORT, OUT_MOST, false, "Git could not keep the files.")
+}
+
+/// Runs `command` to its end and tells what it printed: what it is given
+/// and what it tells go through files of Moonship's own, not pipes, so that
+/// a long listing goes at the speed of the disk. One that takes longer than
+/// `timeout` is asked to stop, then stopped, as one that tells more than
+/// `cap` bytes is (`LARGE`). It failed unless it ended well, or with 1 where
+/// `one_is_fine`.
+fn through_files(command: &mut std::process::Command, input: Option<&[u8]>, timeout: Duration, cap: usize, one_is_fine: bool, failure: &str) -> Result<Vec<u8>, String> {
+    use std::io::{Read as _, Seek, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let open = |path: &Path| std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path).map_err(|_| failure.to_owned());
+    let given = Scratch::named("moonship-given")?;
+    let stdin = match input {
+        Some(bytes) => {
+            let mut file = open(&given.0)?;
+            file.write_all(bytes).and_then(|()| file.rewind()).map_err(|_| failure.to_owned())?;
+            Stdio::from(file)
+        }
+        None => Stdio::null(),
+    };
+    let told = Scratch::named("moonship-told")?;
+    let mut out = open(&told.0)?;
+    let into = out.try_clone().map_err(|_| failure.to_owned())?;
+    let mut child = command.process_group(0).stdin(stdin).stdout(into).stderr(Stdio::null()).spawn().map_err(|_| failure.to_owned())?;
+    let deadline = Instant::now() + timeout;
+    let mut pause = Duration::from_micros(250);
+    let status = loop {
+        let over = out.metadata().is_ok_and(|m| m.len() > cap as u64);
+        match child.try_wait() {
+            Ok(Some(_)) if over => return Err(LARGE.to_owned()),
+            Ok(Some(status)) => break status,
+            Ok(None) if !over && Instant::now() < deadline => {}
+            // Only one that still runs is stopped: the number of one that
+            // ended may be another's.
+            Ok(None) => {
+                stop(&mut child);
+                return Err(if over { LARGE.to_owned() } else { failure.to_owned() });
+            }
+            Err(_) => return Err(failure.to_owned()),
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(5));
+    };
+    if !(status.success() || (one_is_fine && status.code() == Some(1))) {
+        return Err(failure.to_owned());
+    }
+    let mut bytes = Vec::new();
+    out.rewind().and_then(|()| out.read_to_end(&mut bytes)).map_err(|_| failure.to_owned())?;
+    Ok(bytes)
+}
+
+/// Git takes its lock files along when it is asked to stop; killed, it
+/// leaves them. Asked first, then killed a second later.
+fn stop(child: &mut std::process::Child) {
+    let group = child.id() as crate::sys::Pid;
+    let _ = crate::sys::signal_group(group, crate::sys::SIGTERM);
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = crate::sys::signal_group(group, crate::sys::SIGKILL);
+    let _ = child.wait();
+}
+
+/// What a command that told more than it may is failed with.
+const LARGE: &str = "Git told more than can be read.";
+
+#[cfg(test)]
+pub(crate) mod tests;
