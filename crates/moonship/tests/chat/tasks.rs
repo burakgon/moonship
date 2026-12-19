@@ -447,3 +447,30 @@ fn an_agent_whose_mode_is_no_flag_of_its_start_is_sent_no_word_before_it_said_it
     assert!(run.contains(r#""end":"failed""#) && run.contains("did not say it took the mode it was started in"), "{run}");
     assert!(said().contains("mode refused accept-edits") && said().matches("prompt Fix it").count() == 1, "{}", said());
 }
+
+#[test]
+fn a_task_s_words_waiting_in_a_chat_of_a_terminal_go_with_it_and_are_not_kept_as_the_person_s() {
+    use super::follow::{claude_terminal, say};
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    say(&ms, &id, "box", "boxed", 1);
+    // Its minute is ten seconds.
+    let mut follower = Follower::start(&ms, &id, 10_000);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    super::claude::send(&mut client, "the person's own words");
+    let marked = client.ask(r#"{"do":"send","text":"the task's words","task":{"id":"0123456789abcdef0123456789abcdef","name":"Morning check"}}"#);
+    let task = field(&marked, "id").unwrap_or_else(|| panic!("not sent: {marked}"));
+    let (_, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(item(&first, &task).is_some_and(|i| i.contains(r#""state":"waiting""#) && i.contains("Morning check")), "{first}");
+    drop(client);
+    // Moonship goes, and with it the Terminal: the follower ends and keeps
+    // what the person could not send, never the task's.
+    ms.ok(&["shutdown"]);
+    follower.ended(Duration::from_secs(90));
+    let kept = unsent(&ms);
+    assert!(kept.iter().any(|k| k.contains("the person's own words")), "{kept:?}");
+    assert!(!kept.iter().any(|k| k.contains("the task's words") || k.contains("Morning check")), "{kept:?}");
+}

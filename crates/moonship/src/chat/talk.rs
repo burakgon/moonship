@@ -1624,6 +1624,9 @@ impl Talk {
             .iter()
             .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || self.taken.contains(&e.id)))
             .filter_map(|e| self.item(&e.id))
+            // A scheduled task's words are its run's, never the person's to
+            // send again: they go with this chat.
+            .filter(|item| item.get("task").is_none())
             .filter_map(|item| {
                 let mut item = match item.str("state") {
                     Some("failed") => item,
@@ -1644,7 +1647,7 @@ impl Talk {
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
         let (items, claims) = super::unsent::take(&agent, &session);
-        for item in items {
+        for item in items.into_iter().filter(|item| item.get("task").is_none()) {
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
                 self.taken.push(id);

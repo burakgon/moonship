@@ -586,6 +586,11 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut tur
     let name = if task.name.is_empty() { "A scheduled task" } else { task.name.as_str() };
     loop {
         if !chat.pump(Duration::from_millis(500))? {
+            // A chat that followed its Terminal keeps no words of a task.
+            if run.waits && chat.state.flag("follows") {
+                run.waits = false;
+                return Ok((End::Stopped, "Its Terminal was closed while its words waited: they went with it, unsent.".into()));
+            }
             if run.waits {
                 return Ok((End::Stopped, "Its Terminal was closed while its words waited: they wait in that conversation for you to send or take out.".into()));
             }
