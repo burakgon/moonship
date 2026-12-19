@@ -82,6 +82,12 @@ pub fn runs_installs(program: &str) -> bool {
 /// for each agent, `install-claude`, run instead.
 pub const STAND_IN: &str = "MOONSHIP_AGENT_INSTALLS";
 
+/// The agent `argv` installs, where it is `install:NAME` of one offered.
+pub fn installs(argv: &[String]) -> Option<&str> {
+    let [word] = argv else { return None };
+    word.strip_prefix(INSTALL).filter(|name| OFFERED.iter().any(|agent| agent.name() == *name))
+}
+
 /// What a Core runs for `install:claude`, its own program `exe` installing
 /// that agent in a Terminal the person sees, and the Terminal's name:
 /// "Install Claude Code". None for any other start.

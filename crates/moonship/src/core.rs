@@ -316,6 +316,9 @@ struct Core {
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
     keeping: crate::awake::Keeping,
+    /// The agent each Terminal opened as `install:NAME` installs: a second
+    /// install of one waits until its first ended.
+    installs: BTreeMap<u32, String>,
 }
 
 impl Core {
@@ -913,6 +916,7 @@ impl Core {
             resuming: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
+            installs: BTreeMap::new(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -1091,6 +1095,13 @@ impl Core {
     fn respond(&mut self, client: RawFd, request: Request) -> Reply {
         match request {
             Request::Open { argv, cwd, env } => {
+                // An agent's install while its first still runs: that one,
+                // in front, rather than two installs of it at once.
+                if let Some(id) = crate::app::welcome::catalogue::installs(&argv).and_then(|agent| self.install_running(agent)) {
+                    let _ = self.layout.focus(id);
+                    self.keep_layout_now();
+                    return Reply::Opened { id };
+                }
                 // A shell or a newly launched Agent can open Helpers even
                 // before a first Status. A stale inherited id opens a Tab.
                 let parent = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL="))
@@ -2296,6 +2307,11 @@ impl Core {
     /// Opens a Terminal that runs `argv`. `through` is the profile of the
     /// Terminal this one stands in for, where it does.
     fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, through: Option<crate::profiles::Through>) -> io::Result<u32> {
+        // An agent's install, never a second one while its first runs.
+        let installs = crate::app::welcome::catalogue::installs(argv).map(str::to_owned);
+        if let Some(running) = installs.as_deref().and_then(|agent| self.install_running(agent)) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("It is being installed in Terminal {running}.")));
+        }
         // `claude@work`, from any client and over a Bridge: the agent as
         // it was set up on this computer, the one place its file is read.
         let opener = parent.map_or("", |parent| self.layout.profile(parent));
@@ -2422,7 +2438,19 @@ impl Core {
         if let Some((_, name)) = &install {
             let _ = self.layout.rename(id, name);
         }
+        if let Some(agent) = installs {
+            self.installs.insert(id, agent);
+        }
         Ok(id)
+    }
+
+    /// The Terminal that runs the install of `agent`, found as it was
+    /// opened, `install:NAME`, whatever it is called now; until its install
+    /// said it ended, as it does before it waits for Return.
+    fn install_running(&mut self, agent: &str) -> Option<u32> {
+        let terminals = &self.terminals;
+        self.installs.retain(|id, _| terminals.get(id).is_some_and(|t| !t.ended && t.exit_status.is_none()));
+        self.installs.iter().find(|(id, name)| name.as_str() == agent && terminals.get(id).is_some_and(|t| t.screen.title() != crate::app::welcome::catalogue::ENDED)).map(|(id, _)| *id)
     }
 
     /// Changes the layout as a client asked, answering whether it could.
