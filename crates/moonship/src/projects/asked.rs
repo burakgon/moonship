@@ -5,6 +5,11 @@
 use super::{Route, address::Protocol, cleanup, cloning, making, settings};
 use std::os::unix::net::UnixStream;
 
+/// The words of this part, the first of a request.
+const WORDS: [&str; 15] = [
+    "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove",
+];
+
 /// Whether `args` are of this part: each word in the very shapes this part
 /// answers, and no other, so that a word of another part, or a shape of one
 /// of these it adds later, is never taken for this part's.
@@ -63,7 +68,8 @@ fn root(folder: &str) -> Result<String, String> {
 /// the checks a person's request passes here before it goes to another.
 pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Option<Result<String, String>> {
     if !ours(args) {
-        return None;
+        // One of its words with too few or too many after it: how it goes.
+        return args.first().is_some_and(|word| WORDS.contains(word)).then(|| Err(USAGE.into()));
     }
     let remote = route == Route::Remote;
     let changes = matches!(args, ["settings", _, _, ..] | ["value", ..] | ["relocate", ..] | ["remove", ..]);
