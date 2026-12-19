@@ -249,7 +249,7 @@ moonship projects new "Weather Station" '~/Developer' --ignore node --github pri
 moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
 moonship projects find FOLDER
-moonship projects relocate FOLDER NEW
+moonship projects relocate FOLDER NEW [--anyway]
 moonship projects remove FOLDER
 ```
 
@@ -317,12 +317,36 @@ moonship projects remove FOLDER
   secret, such as `STRIPE_SECRET_KEY`, comes back as `"hidden":true`;
   `value` says it. Only a person changes settings, reads a value with
   `value`, moves or removes a project: a program in a Terminal, an agent
-  too, reads the rest.
+  too, reads the rest. Moonship tells a program in a Terminal by its
+  parents, by the session and the terminal it began in (one sent to the
+  background too), and takes a process it cannot place for a program. A
+  change asked of another computer is checked by this computer's Moonship,
+  and refused where none runs here. This keeps an agent's own commands in
+  a Terminal from changing what every Terminal of the project is given. It
+  is no wall against a program of your account that means to pass it:
+  such a program can write the settings file itself.
+- A settings file that does not read (another mode than 600, another
+  owner, a link, larger than 4 MB, or text Moonship did not write) is
+  left exactly as it is: every change is refused until it reads again,
+  and `settings` says why in `"trouble"`, naming the file. A change that
+  would make the file larger than 4 MB is refused. Two changes at once
+  both stay: each reads, changes and writes the file under one lock.
+- A new workspace brings along each folder `share` names, which is never
+  put in place of one already there. A link that `.gitignore` does not
+  leave out gets a line in the repository's own `info/exclude`, added to
+  what is there and never in its place; where that file does not read, the
+  workspace's `warning` says the link may show as a new file. Copies the
+  disk cannot make by sharing its blocks, more than 256 MB together, are
+  refused before anything is made, with words that say to bring them as a
+  Link: so a workspace from another computer never goes on being made
+  after it was told as failed.
 - `about` says a project's remote, its default and other branches, the
   folders Git ignores that a new workspace could bring along with their
   size, and whether this disk copies them sharing its blocks
   (`"copying":"cheap"`) or whole (`"plain"`); for a folder that is gone,
-  `"missing":true` and a clone of the same repository it `found`.
+  `"missing":true`, the folder where its repository was `found`, with
+  `"moved":true` where it is the very folder that moved and not a copy,
+  or the `copies` among which it cannot tell.
 - `clone` takes an HTTPS or SSH address, or `owner/name` for GitHub, and
   clones it in the background into a folder named after it, or after its
   host, owner and name with `--by-owner`. `clones` tells how far each is:
@@ -342,11 +366,24 @@ moonship projects remove FOLDER
   GitHub, its size and `"safe":true` for one that is proposed and holds
   nothing found nowhere else. Each has the key `delete` takes:
   `delete ID KEY` deletes it as **Delete…** does. `cleanup-auto` deletes
-  the merged ones that hold nothing and have no Terminal open, for the
-  projects whose rule says so, and nothing else.
-- `find` looks for a moved project's folder by its first commit and its
-  remote. `relocate` moves the project, its settings and its workspaces to
-  the new folder and joins the workspaces to it where Git can. `remove`
+  the merged ones that hold nothing, have no Terminal open and in which
+  nothing changed for a day (no file Git sees, no commit, no agent's
+  conversation; `"whole":true` where every file was looked at,
+  `"talking":true` where an agent's program has one open), for the
+  projects whose rule says so, and nothing else. A workspace counts as
+  merged only by commits of its own, after where Moonship noted its branch
+  began: one made before 0.29 never does.
+- `find` looks for a moved project's folder around where it was, in the
+  folder for projects and in the home folder: only one with the same first
+  commit and the same origin (without an origin, the same branch tips, or
+  Git's own folder that moved with it), never one that is a project or
+  has settings already, and never by name alone. `relocate` moves the
+  project, its settings and its workspaces to the new folder and joins the
+  workspaces to it where Git can. It refuses a folder that is a project or
+  has settings of its own, and one whose Git keeps a workspace of the same
+  name for another folder. Where the folder may hold another repository
+  (another origin, a copy, nothing noted to tell) it answers how it
+  differs as `"differs"` and does nothing; `--anyway` goes on. `remove`
   takes it out of the list with its settings; its folder and its
   workspaces stay on the disk.
 - After a lost connection look at `list` before you repeat a command.
@@ -369,7 +406,10 @@ command, whether it is ticked, and the SHA-256 of what it was proposed from.
 those of all projects, its variables too, readable by you alone; they
 never go into the repository or to a phone. `restore.projects.clones`
 holds the clones in the making and those that ended, one file each, and
-`restore.projects.cleaned` what the last cleanup by itself deleted.
+`restore.projects.cleaned` what the last cleanup by itself deleted. Each
+is written whole under a name of its own and then put in place. A clone
+whose process ended before Git did has its Git ended and the folder it
+began taken away, so that it can be tried again.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 
