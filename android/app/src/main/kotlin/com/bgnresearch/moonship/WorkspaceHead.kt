@@ -102,6 +102,8 @@ internal fun TabLine(state: WorkspaceState) {
             Text(pluralStringResource(R.plurals.workspace_tabs, count, count), color = ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
         Spacer(Modifier.weight(1f))
+        // "Terminal" or "Chat" here, so that the workspace's name keeps its line above.
+        FormWord(state, 36.dp)
         if (current != null) Box(Modifier.testTag("workspace-tools")) {
             Tool(G.Ellipsis, t(R.string.more), color = ink.muted) { focus.clearFocus(); more = true }
             ChatMoreMenu(state, Target(current), more) { more = false }

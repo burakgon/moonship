@@ -824,7 +824,9 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
     var renaming by remember { mutableStateOf<Target?>(null) }
     // While it works the row says for how long, then what it does (0.31): "Working · 4 m · cargo test".
     val working = agent.signal == Signal.Working && agent.since != null
-    val line = if (working) listOf(t(R.string.space_working), short(agent.since, clock), agent.line.words(clock)).filter { it.isNotEmpty() }.joinToString(" · ")
+    val now = t(R.string.ago_now)
+    val line = if (working) listOf(t(R.string.space_working), short(agent.since, clock).takeIf { it != now }.orEmpty(), agent.line.words(clock))
+        .filter { it.isNotEmpty() }.joinToString(" · ")
         else agent.line.words(clock)
     val two = agent.says
     Line(size, row.depth, if (two) size.two else size.one, lit, live, "agent-row-${agent.terminal}",

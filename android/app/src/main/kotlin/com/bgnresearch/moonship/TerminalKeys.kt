@@ -150,7 +150,7 @@ private fun Key(target: PressTarget, item: BarKey?, modifier: Modifier = Modifie
         },
     ) {
         Box(Modifier.matchParentSize().clip(RoundedCornerShape(11.dp)).background(fill))
-        Box(Modifier.align(Alignment.Center).padding(horizontal = 11.dp),
+        Box(Modifier.align(Alignment.Center).padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center) {
             KeyLegend(item, textColor)
         }
@@ -176,7 +176,7 @@ private fun KeyBand(target: PressTarget, keys: List<BarKey>, anchor: String, mod
     val short = shortWindow()
     val height = (if (short) 36.dp else 38.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
     LazyRow(modifier.height(if (short) 42.dp else 48.dp).testTag("strip-$anchor"), state = list,
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         items(keys, key = { it.id }) { item ->
             Key(target, item, Modifier.height(height).widthIn(min = height).testTag("strip-${item.id}"))
         }
@@ -228,10 +228,10 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                         Spacer(Modifier.width(after - before))
                         KeyBand(target, secondary, "right", Modifier.weight(1f))
                     } else KeyBand(target, primary, "all", Modifier.weight(1f))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     // Always in sight, whatever is in the row beside it.
                     DirectionKey(target) { if (target.enabled) { target.pulse(); session.arrows = true } }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Box {
                         ShelfButton(G.Paperclip, t(R.string.key_attach), Modifier.testTag("terminal-attach"), enabled = target.enabled) { attach = true }
                         Menu(attach, { attach = false }) {
@@ -247,7 +247,7 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                             }
                         }
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     if (split) ShelfButton(S.Prompt, t(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard),
                         Modifier.testTag("terminal-keyboard"), enabled = target.enabled, active = keyboard) {
                         if (target.enabled) {
@@ -257,7 +257,7 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                         }
                     }
                     else Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(11.dp)).background(if (more) ink.tint.copy(alpha = .22f) else ink.text.copy(alpha = .1f))
-                        .clickable(enabled = target.enabled, role = Role.Button) { more = !more }.testTag("terminal-more").padding(horizontal = 10.dp),
+                        .clickable(enabled = target.enabled, role = Role.Button) { more = !more }.testTag("terminal-more").padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(t(R.string.key_more_word), color = if (more) ink.tint else ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                         Glyph(if (more) G.ChevronDown else G.ChevronRight, tint = if (more) ink.tint else ink.muted, size = 14.dp)

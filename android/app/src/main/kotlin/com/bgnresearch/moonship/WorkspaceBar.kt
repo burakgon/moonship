@@ -56,7 +56,6 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
         }
         // 0.31: what the buttons are, in words: "Changes 2" and "Terminal" (or "Chat"); the tab and "…" on the line under.
         if (current != null) ChangesWord(state)
-        FormWord(state)
     }
     TabLine(state)
 }

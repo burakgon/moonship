@@ -111,7 +111,10 @@ internal fun TasksScreen(fleet: Fleet, page: TasksPage) {
         val first = hosts.firstOrNull { it === fleet.selected } ?: hosts.firstOrNull()
         Top(t(R.string.tasks_title), null, if (LocalAsTab.current) null else ({ Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })) {
             Tool(G.RefreshCw, t(R.string.tasks_refresh), Modifier.testTag("tasks-refresh")) { for (host in hosts) host.schedule.read() }
-            if (first != null) Tool(G.Plus, t(R.string.task_new), Modifier.testTag("tasks-new")) { fleet.newTask(first) }
+            if (first != null) androidx.compose.material3.TextButton({ fleet.newTask(first) }, Modifier.testTag("tasks-new")) {
+                Glyph(G.Plus, tint = ink.tint, size = 16.dp)
+                Text(t(R.string.list_new), Modifier.padding(start = 6.dp), color = ink.tint, fontSize = 15.sp)
+            }
         }
         if (hosts.any { it.schedule.asking && it.schedule.tasks == null }) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("tasks-list"), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 28.dp)) {
