@@ -97,6 +97,8 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     var search by mutableStateOf("")
     /** What was typed for a new workspace and not started yet. */
     val startWords = androidx.compose.foundation.text.input.TextFieldState()
+    /** A new scheduled task left with words in it, by its computer's id: New Task brings it back (0.30). */
+    var taskDraft: Pair<String, TaskFields>? = null
     /** Workspaces on their way, shown in the list from the first moment. */
     val starts = mutableStateListOf<Starting>()
     /** Counts what the user did, so a start only takes them along if nothing else happened. */

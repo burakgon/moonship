@@ -223,6 +223,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                         is DeleteWorkspace -> DeleteSheet(fleet, page)
                         is ResumeSheet -> ResumeSheetScreen(fleet, page)
                         is NewTab -> NewTabSheet(fleet, page)
+                        is TaskForm -> TaskSheet(fleet, page)
                         else -> Unit
                     }
                 }

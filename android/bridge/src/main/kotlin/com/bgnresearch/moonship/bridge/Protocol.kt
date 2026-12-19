@@ -317,8 +317,9 @@ class Request private constructor(
         57 -> 90_000L
         // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
-            // Another computer reads its agents' files first, or opens the one that goes on.
-            "ship", "pr", "bases", "conversations", "resume" -> 80_000L
+            // Another computer reads its agents' files first, or opens the one that goes on; a task in a conversation is
+            // made once its computer found that conversation among them.
+            "ship", "pr", "bases", "conversations", "resume", "tasks" -> 80_000L
             "create", "delete", "push", "commit" -> 155_000L
             else -> 20_000L
         }

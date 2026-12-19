@@ -200,7 +200,7 @@ private fun ChatRowView(
     link: (String) -> Unit,
 ) {
     when (row) {
-        is ChatRow.Said -> Said(room, row.item)
+        is ChatRow.Said -> Said(room, row.item) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(row.item, link)
         is ChatRow.Fold -> Fold(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
@@ -229,7 +229,7 @@ private fun ChatRowView(
 
 /** What you said: a bubble at the right, with what became of it. */
 @Composable
-private fun Said(room: ChatRoom, item: ChatItem) {
+private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.End) {
         // What went along stands over the words.
         val pictures = remember(item) { ChatPicture.of(item) }
@@ -247,7 +247,7 @@ private fun Said(room: ChatRoom, item: ChatItem) {
                     // Set as the answers are: Material spaces letters wider by itself.
                     color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp)
             }
-            Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu) { menu = false } }
+            Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
         val by = (item.json.opt("by") as? String).orEmpty()

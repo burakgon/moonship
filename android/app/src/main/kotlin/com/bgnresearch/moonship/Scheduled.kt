@@ -96,6 +96,28 @@ internal class TaskBook(private val host: Computer) {
         }
     }
 
+    /** What the computer reads of a schedule (`tasks when LINE`, 0.30): its words, the line and the next three runs, in its
+     * clock's words; the computer's own words where it is wrong. */
+    suspend fun preview(line: String): JSONObject = api.answer("tasks", "when", *line.split(' ').toTypedArray())
+
+    /** One task as it is now (`tasks show`), as a form takes it anew. */
+    suspend fun show(id: String): JSONObject? = api.answer("tasks", "show", id).optJSONObject("task")?.takeIf { it.text("id") == id }
+
+    /** `tasks add` or `tasks edit` as a form made them (0.30): the task as it is after, or the computer's words where it
+     * refused. */
+    suspend fun save(args: List<String>): JSONObject? {
+        val answer = api.answer(*args.toTypedArray())
+        val task = answer.optJSONObject("task")?.takeIf { it.text("id").isNotEmpty() }
+        // In the list at once, as it is now; the list is read anew behind it.
+        if (task != null) {
+            val id = task.text("id")
+            val all = tasks.orEmpty()
+            tasks = if (all.any { it.text("id") == id }) all.map { if (it.text("id") == id) task else it } else all + task
+        }
+        read()
+        return task
+    }
+
     /** `run`, `stop`, `pause`, `resume`, `duplicate` or `remove` of task [id]: the task as it is after, or the computer's
      * words where it refused. */
     suspend fun act(verb: String, id: String): JSONObject? {

@@ -109,9 +109,10 @@ internal fun RewindQuestion(room: ChatRoom) {
     )
 }
 
-/** What a press on a message of the person's own offers: Copy, and Edit from Here where it can be gone back to. */
+/** What a press on a message of the person's own offers: Copy, Edit from Here where it can be gone back to, and Repeat
+ * This… where a scheduled task can say its words again (0.30), as the window's menu of a message has them. */
 @Composable
-internal fun SaidMenu(room: ChatRoom, item: ChatItem, open: Boolean, dismiss: () -> Unit) {
+internal fun SaidMenu(room: ChatRoom, item: ChatItem, open: Boolean, dismiss: () -> Unit, repeat: (() -> Unit)? = null) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Menu(open, dismiss) {
         Choice(G.Copy, R.string.copy, "said-copy") {
@@ -122,6 +123,10 @@ internal fun SaidMenu(room: ChatRoom, item: ChatItem, open: Boolean, dismiss: ()
             dismiss()
             room.problem = null
             room.rewinding = item
+        }
+        if (repeat != null && room.repeats(item)) Choice(G.RotateCcwClock, R.string.task_repeat, "said-repeat") {
+            dismiss()
+            repeat()
         }
     }
 }
