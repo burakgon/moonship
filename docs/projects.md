@@ -293,7 +293,8 @@ moonship projects remove FOLDER
   answers its ID. `upload-part` adds its next part in base64, at most 600 KB
   at a time from where it got to, and answers `got BYTES` or, at the end,
   `done PATH`. A window of another computer sends a file so before it writes
-  the path there. Only a person sends one, never a program in a Terminal.
+  the path there. Only a person sends one, never a program in a Terminal,
+  checked as a change of settings is.
   `list` says `"uploads":true` where the computer takes them.
 - `conversations` lists the conversations of the agents on that computer,
   newest first, at most 400: `{"agent","id","title","folder","used"}`, where
@@ -319,18 +320,25 @@ moonship projects remove FOLDER
   `value`, moves or removes a project: a program in a Terminal, an agent
   too, reads the rest. Moonship tells a program in a Terminal by its
   parents, by the session and the terminal it began in (one sent to the
-  background too), and takes a process it cannot place for a program. A
-  change asked of another computer is checked by this computer's Moonship,
-  and refused where none runs here. This keeps an agent's own commands in
-  a Terminal from changing what every Terminal of the project is given. It
-  is no wall against a program of your account that means to pass it:
-  such a program can write the settings file itself.
+  background too), and takes a process it cannot place for a program.
+  Where a parent cannot be read, as root's `sshd` is where `/proc` hides
+  others' processes, it goes by the session and the terminal alone. A
+  process with tmux, screen, zellij, dtach or abduco among its parents is
+  a program wherever that server began, as its panes have sessions and
+  terminals of their own: a shell inside tmux or screen counts as a
+  program here, so use the App, or a shell outside it. A change, a setup
+  or a file asked of another computer is checked by this computer's
+  Moonship, and refused where none runs here. This keeps an agent's own
+  commands in a Terminal from changing what every Terminal of the project
+  is given. It is no wall against a program of your account that means to
+  pass it: such a program can write the settings file itself.
 - A settings file that does not read (another mode than 600, another
   owner, a link, larger than 4 MB, or text Moonship did not write) is
   left exactly as it is: every change is refused until it reads again,
   and `settings` says why in `"trouble"`, naming the file. A change that
   would make the file larger than 4 MB is refused. Two changes at once
-  both stay: each reads, changes and writes the file under one lock.
+  both stay: each reads, changes and writes the file under one lock. On
+  a disk that keeps no locks a change goes on without one.
 - A new workspace brings along each folder `share` names, which is never
   put in place of one already there. A link that `.gitignore` does not
   leave out gets a line in the repository's own `info/exclude`, added to
@@ -339,21 +347,26 @@ moonship projects remove FOLDER
   disk cannot make by sharing its blocks, more than 256 MB together, are
   refused before anything is made, with words that say to bring them as a
   Link: so a workspace from another computer never goes on being made
-  after it was told as failed.
+  after it was told as failed. A phone that asks the way of before 0.16 is
+  refused the same, told only that the project could not be read; the
+  project's page says why.
 - `about` says a project's remote, its default and other branches, the
   folders Git ignores that a new workspace could bring along with their
   size, and whether this disk copies them sharing its blocks
   (`"copying":"cheap"`) or whole (`"plain"`); for a folder that is gone,
   `"missing":true`, the folder where its repository was `found`, with
-  `"moved":true` where it is the very folder that moved and not a copy,
-  or the `copies` among which it cannot tell.
+  `"moved":true` where it is the very folder that moved and not a copy
+  (Git's own folder on the same disk with the same number), or the
+  `copies` among which it cannot tell.
 - `clone` takes an HTTPS or SSH address, or `owner/name` for GitHub, and
   clones it in the background into a folder named after it, or after its
   host, owner and name with `--by-owner`. `clones` tells how far each is:
   `{"id","address","folder","state","stage","percent","said"}`, where
   `state` is `running`, `done`, `failed` or `stopped` and `said` is what
   Git said last. A refused SSH address is tried again over HTTPS.
-  `clone-stop` ends one and takes away the folder it made;
+  `clone-stop` ends one and takes away the very folder its Git made, by
+  its disk and number; a folder there that Git did not make stays, and
+  `said` names it;
   `clone-dismiss` forgets one that ended. The project is added once it is
   there. `repositories` lists yours on GitHub through `gh`, last pushed
   first.
@@ -409,7 +422,11 @@ holds the clones in the making and those that ended, one file each, and
 `restore.projects.cleaned` what the last cleanup by itself deleted. Each
 is written whole under a name of its own and then put in place. A clone
 whose process ended before Git did has its Git ended and the folder it
-began taken away, so that it can be tried again.
+began taken away, so that it can be tried again: only the very Git it
+started, by its number, its start to the second and its group, and never
+the group of the Core, the Keeper or the one that looks; and only the very
+folder Git made, by its disk, number and birth. Where the clone's file
+does not tell, nothing is ended and the folder stays as it is.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 
