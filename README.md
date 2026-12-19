@@ -218,6 +218,8 @@ cargo build --release
 sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
 ```
 
+`tools/bundle.sh` writes the words macOS shows when Moonship asks for the microphone and speech recognition. To sign the bundle with your own identity and the hardened runtime, give `codesign` `--entitlements tools/moonship.entitlements`, as `tools/release.sh` does: signed without it, Moonship cannot ask for the microphone.
+
 The first build downloads the pinned Chromium Embedded Framework archive and verifies its SHA-256. Set `CEF_ARCHIVE` to use a local copy. The integration test starts a private app, two terminals and a local web server.
 
 ```sh
