@@ -248,7 +248,7 @@ fn an_error_keeps_its_number() {
         wire::send(&mut bridge, &Writer::default().tag(0).u32(number).finish()).unwrap();
         run(window, true, Call::saved("0102030405060708090a0b0c0d0e0f10", "/home/test/Orbit"))
     };
-    for (issue, number) in [(Issue::NotRepo, 0), (Issue::Access, 16), (Issue::Save, 18), (Issue::Capacity, 19)] {
+    for (issue, number) in [(Issue::NotRepo, 0), (Issue::Access, 16), (Issue::Save, 18), (Issue::Capacity, 19), (Issue::Settings, 20)] {
         assert_eq!((issue as u32, answered(number)), (number, Err(issue)));
     }
     // A GitHub task of another repository, up to 0.16.

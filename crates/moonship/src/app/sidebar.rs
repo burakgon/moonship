@@ -2005,6 +2005,11 @@ impl Bar {
         self.numbered = numbered;
     }
 
+    /// A Terminal's name as its tab says it, number and all.
+    pub fn terminal_title(&self, id: u32) -> Cow<'_, str> {
+        self.pane_title(id)
+    }
+
     /// Put the distinguishing number first so narrow headers can show it.
     fn pane_title(&self, id: u32) -> Cow<'_, str> {
         let name = self.name(id);

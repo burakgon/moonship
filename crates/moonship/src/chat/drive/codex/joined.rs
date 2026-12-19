@@ -524,6 +524,11 @@ impl Joined {
         if settings.members().len() > 1
             && let Err(why) = self.exchange("thread/settings/update", settings, until)
         {
+            // The mode it was started in, not taken: no word goes in another.
+            if plan {
+                self.events.extend(self.out.refuse(&format!("Codex did not take the mode it was started in: {why}")));
+                return false;
+            }
             self.notes += 1;
             let id = format!("{}-{}", self.notes, self.tag);
             self.note(&id, "bad", &format!("Codex did not take it: {why}"));
@@ -1386,6 +1391,10 @@ impl Driver for Joined {
         if self.own_ref().is_none() {
             return Err("It goes on in the Terminal already.".into());
         }
+        // A turn of the conversation before is followed to its end first.
+        if self.active || self.turn.is_some() {
+            return Err("Codex is working: stop it first.".into());
+        }
         self.there = None;
         self.session = session.to_owned();
         self.context = None;
@@ -1763,8 +1772,8 @@ impl Driver for Joined {
 /// for Codex (0.29).
 const ACCESS: [(&str, &str, &str); 4] = [
     ("ask", "Ask First", "Reads and runs what changes nothing; asks before anything else"),
-    ("edits", "Accept Edits", "Edits and runs commands in the workspace; asks before going outside it"),
-    ("auto", "Auto", "Works in the workspace; its reviewer allows what is routine and asks you the rest"),
+    ("edits", "Accept Edits", "Edits and runs commands in the workspace and the temporary folders; asks before going beyond them"),
+    ("auto", "Auto", "Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you"),
     ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),
 ];
 

@@ -125,7 +125,7 @@ fn a_moonship_put_in_the_background_in_a_terminal_never_answers_a_card() {
             std::thread::sleep(Duration::from_millis(20));
         }
         let said = std::fs::read_to_string(&out).unwrap();
-        assert!(said.contains("Only a person answers this") || said.contains("may read, send and stop"), "{said}");
+        assert!(said.contains("so nothing there can answer this") || said.contains("may read, send and stop"), "{said}");
     }
     let read = ms.ok(&["chat", "read", &id, "--json"]);
     assert!(!read.contains(r#""state":"answered""#), "{read}");

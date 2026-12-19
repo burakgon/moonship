@@ -250,6 +250,7 @@ fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
                 Access,
                 Save,
                 Capacity,
+                Settings,
             ];
             let n = r.u32()?;
             Err(issues.into_iter().find(|i| *i as u32 == n)?)
@@ -428,7 +429,7 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
         }
         return Ok(Answer::Folders(result));
     }
-    let root = repository(Path::new(&folder)).map_err(|_| Issue::NotRepo)?;
+    let root = repository(Path::new(&folder)).map_err(super::not_repo)?;
     if call.saved.is_some() && root != folder {
         return Err(Issue::Changed);
     }

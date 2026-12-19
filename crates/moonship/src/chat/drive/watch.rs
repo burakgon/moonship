@@ -55,6 +55,19 @@ pub struct Told {
 /// the Core read of the Terminal is read anew no sooner.
 pub const BEHIND: Duration = Duration::from_secs(1);
 
+/// How long words wait for the agent to be in front again at most, with
+/// somebody there to see them go.
+pub const HELD_MOST: Duration = Duration::from_secs(10 * 60);
+
+/// Why words that waited for the agent to be in front were not sent: it did
+/// not come back within [`HELD_MOST`], or nobody had the chat open for a
+/// minute meanwhile. Either way they are not typed by themselves later;
+/// `typed` where they were pasted already, and only Return was refused.
+pub fn not_sent(agent: &str, alone: bool, typed: bool) -> String {
+    let why = if alone { "It was not sent: nobody had this chat open for a minute while it waited.".to_owned() } else { format!("It was not sent: {agent} was not in front again within ten minutes.") };
+    if typed { format!("{why} Its words stand unsent in {agent}'s prompt.") } else { why }
+}
+
 /// Why a write into the Terminal did not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
@@ -227,6 +240,9 @@ impl Watch {
                 if stopped {
                     return Wrote::Behind(crate::wire::behind("The agent", self.terminal));
                 }
+                if bytes.is_empty() {
+                    return Wrote::Yes;
+                }
                 crate::cli::exchange(core, &Request::Write { id: self.terminal, bytes: bytes.to_vec() })
             }
             written => written,
@@ -244,6 +260,15 @@ impl Watch {
                 Wrote::Not
             }
         }
+    }
+
+    /// Whether the agent of the Terminal's conversation has it in front
+    /// now, as a write would find it, with nothing written: a `WriteFor`
+    /// of no bytes, which the Core answers after its checks and never hands
+    /// on. A Core of 0.28 knows no `WriteFor`: the agent's own terminal is
+    /// read here then.
+    pub fn front(&mut self, there: impl Fn(&Told) -> bool) -> Wrote {
+        self.write(&[], there)
     }
 
     /// How many clients there are now.

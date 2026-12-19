@@ -178,7 +178,7 @@ enum Ink {
 
 /// How a button looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look {
+pub(crate) enum Look {
     Plain,
     Primary,
     Quiet,
@@ -1846,11 +1846,12 @@ impl Agents {
                             }
                         }
                     }
-                    // In that form ⌘Return adds; Return goes on to the next
-                    // field, and adds from the last.
+                    // In that form ⌘Return adds (Ctrl+Return on Linux, as
+                    // every other form of the App sends or saves with it);
+                    // Return goes on to the next field, and adds from the last.
                     // The row being typed is kept first, as a press on the
                     // button keeps it; refused, nothing is added.
-                    (0x24 | 0x4c, modifiers::COMMAND) if self.adding.is_some() => {
+                    (0x24 | 0x4c, held) if held == if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND } && self.adding.is_some() => {
                         let kept = match field.and_then(Self::env_field) {
                             Some((at, _)) => {
                                 let typed = self.env.get(at).is_some_and(|row| row.held.is_none());
@@ -2740,7 +2741,7 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
 }
 
 /// What dims the window under the Agents page: the mock-up's scrim.
-fn scrim(theme: &Theme) -> [u8; 4] {
+pub(crate) fn scrim(theme: &Theme) -> [u8; 4] {
     theme.scrim()
 }
 
@@ -2760,7 +2761,7 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, t
 }
 
 /// A button: plain on the tile's ground, the accent's, quiet, or red.
-fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
+pub(crate) fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
     use crate::app::look::{self as the, Kind, State};
     let kind = match look {
         Look::Plain => Kind::Plain,
@@ -2772,7 +2773,7 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: boo
 }
 
 /// The sheet: as anything that floats, `radius` round.
-pub(super) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+pub(crate) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let mut p = Paint { marks, scale };
     crate::app::look::surface(&mut p, sheet, radius, theme.plane(2), true, theme);
 }

@@ -27,6 +27,9 @@ pub(crate) struct Progress {
     /// and that branch as Git names it here: origin/main.
     pub base_new: usize,
     pub base_from: String,
+    /// The repository has no remote at all: no commit is pushed anywhere,
+    /// and no step says it would be.
+    pub remoteless: bool,
 }
 
 /// Prefer the recorded start. Without one, follow the same convention
@@ -85,6 +88,7 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
         p.reason = if repo.busy { IN_PROGRESS } else { CONFLICT };
         return Ok(p);
     }
+    p.remoteless = !repo.config.0.iter().any(|(key, _)| key.strip_prefix("remote.").is_some_and(|rest| rest.contains('.')));
     match publish::preview(root, repo) {
         Ok(push) => p.push = Some(push),
         Err(reason) => p.reason = reason,
@@ -142,6 +146,8 @@ impl Progress {
         let some = |args: &[&str]| read(root, args).map_or(true, |found| !found.is_empty());
         let waits = !self.changes.files.is_empty() || match self.reason {
             READ | IN_PROGRESS | CONFLICT | INVALID => true,
+            // No Git runs here at all: said whatever is there.
+            reason if super::programs::unread(reason) => true,
             DETACHED => some(&["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--remotes", "--tags"]),
             // Without a remote nobody asked to push the project's own branch.
             _ if self.blocked || self.base == self.branch => {

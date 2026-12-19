@@ -60,7 +60,13 @@ pub struct Question {
     focus: Option<Part>,
     hover: Option<Part>,
     held: Option<Part>,
+    /// How far its block is scrolled, in points: a block of more lines than
+    /// it shows at once scrolls, as nothing of it is left out.
+    scrolled: f64,
 }
+
+/// The most lines a block shows at once.
+const BLOCK_ROWS: usize = 12;
 
 /// A line laid out: its tone, its text, its place, and whether it goes on
 /// with what the line before it says.
@@ -126,9 +132,15 @@ impl Question {
             focus: None,
             hover: None,
             held: None,
+            scrolled: 0.,
         };
         this.settle();
         this
+    }
+
+    /// How far its block can scroll, in points.
+    fn block_most(&self) -> f64 {
+        18. * self.block.len().saturating_sub(BLOCK_ROWS) as f64
     }
 
     /// What was done, and one answer to put it away.
@@ -190,9 +202,10 @@ impl Question {
             laid
         };
         let lines = said(&self.lines, &mut high);
+        let shown = self.block.len().min(BLOCK_ROWS);
         let block = (!self.block.is_empty()).then(|| {
             let at = high + px(3.);
-            high = at + px(16. + 18. * self.block.len() as f64) + px(10.);
+            high = at + px(16. + 18. * shown as f64) + px(10.);
             at
         });
         let after = said(&self.after, &mut high);
@@ -226,10 +239,16 @@ impl Question {
         let place = |laid: Vec<(Tone, String, i32, bool)>| -> Vec<Line> {
             laid.into_iter().map(|(tone, text, at, more)| (tone, text, Rect { x, y: y + at, width: wide, height: px(18.) }, more)).filter(|(_, _, r, _)| fits(r)).collect()
         };
-        let block = block.map(|at| Rect { x, y: y + at, width: wide, height: px(16. + 18. * self.block.len() as f64) });
+        let block = block.map(|at| Rect { x, y: y + at, width: wide, height: px(16. + 18. * shown as f64) });
+        let scrolled = self.scrolled.clamp(0., self.block_most());
         let code = block
             .iter()
-            .flat_map(|r| self.block.iter().enumerate().map(move |(i, text)| (text.clone(), Rect { x: r.x + px(10.), y: r.y + px(8. + 18. * i as f64), width: r.width - px(20.), height: px(18.) })))
+            .flat_map(|r| {
+                let r = *r;
+                self.block.iter().enumerate().map(move |(i, text)| (text.clone(), Rect { x: r.x + px(10.), y: r.y + px(8. + 18. * i as f64 - scrolled), width: r.width - px(20.), height: px(18.) }))
+                    // What is scrolled out of the block is not in it.
+                    .filter(move |(_, line)| line.y + line.height > r.y && line.y < r.y + r.height)
+            })
             .filter(|(_, r)| fits(r))
             .collect();
         Layout {
@@ -322,6 +341,13 @@ impl Question {
                     _ => {}
                 }
             }
+            Event::Scroll(scroll) => {
+                let over = self.lay_out(size, scale).block.is_some_and(|block| block.contains(scroll.x, scroll.y));
+                if over {
+                    let by = if scroll.precise { scroll.dy } else { scroll.dy * 30. };
+                    self.scrolled = (self.scrolled - by).clamp(0., self.block_most());
+                }
+            }
             Event::Left => (self.hover, self.held) = (None, None),
             Event::Focus(false) | Event::Visible(false) => self.held = None,
             _ => {}
@@ -340,9 +366,21 @@ impl Question {
         p.text(title, &self.title, Style::Headline, Align::Start, c.label);
         if let Some(block) = layout.block {
             p.fill(block, 8., tint(c.label, 0x0c));
+            p.marks.push(Mark::Clip(Some(block)));
         }
         for (text, r) in &layout.code {
             p.text(*r, text, Style::Code, Align::Start, c.secondary);
+        }
+        if let Some(block) = layout.block {
+            p.marks.push(Mark::Clip(None));
+            // A block that scrolls shows how far, at its edge.
+            let most = self.block_most();
+            if most > 0. {
+                let whole = f64::from(block.height) + most * scale;
+                let height = (f64::from(block.height) * f64::from(block.height) / whole).max(f64::from(p.px(20.))) as i32;
+                let at = block.y + (f64::from(block.height - height) * (self.scrolled / most).clamp(0., 1.)) as i32;
+                p.fill(Rect { x: block.x + block.width - p.px(5.), y: at, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+            }
         }
         for (tone, text, r, _) in layout.lines.iter().chain(&layout.after) {
             let ink = match tone {

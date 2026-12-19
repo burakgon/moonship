@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 mod takeback;
 mod held;
+mod front;
 
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
@@ -99,6 +100,19 @@ struct Client {
     /// Past hello: told every line from now on.
     ready: bool,
     who: Who,
+    /// The name of a program in a Terminal, as this computer's Core told
+    /// who is at the other end: its words go by it, whatever its hello says.
+    named: Option<String>,
+    /// The name its hello gave.
+    said: String,
+    /// The process at the other end, and whether the Core's answer of it
+    /// is to be asked again (an older Core, or none that answered): and
+    /// whether that answer was an older Core's.
+    peer: Option<sys::Pid>,
+    unsure: bool,
+    older: bool,
+    /// It said itself that it speaks for a program: nothing takes it back.
+    declared: bool,
     writing: bool,
 }
 
@@ -171,29 +185,29 @@ fn keeper() -> Option<sys::Pid> {
 
 /// Whether process `pid` runs Moonship's own program, also after an update
 /// replaced its file.
-fn moonship(pid: sys::Pid) -> bool {
+pub(super) fn moonship(pid: sys::Pid) -> bool {
     sys::program_path(pid).and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|name| name == "moonship" || name == "moonship (deleted)")
 }
 
-/// Whether process `pid` speaks for a program in one of the Terminals of
-/// `keeper`, and so may read, send and stop only. It does if it descends
-/// from the Keeper; if its session was begun by a Terminal's program, or its
-/// controlling terminal is a Terminal's (a program put in the background
-/// with `&` or `nohup` keeps both, even once its shell has ended); or if it
-/// runs any program but Moonship's own, through which a person's windows,
-/// phones and commands speak. A program that starts a session of its own
-/// on purpose (`setsid`) escapes this: it is no wall against one out to
-/// deceive, only against accidents and simple tricks.
-pub fn inside(pid: sys::Pid, keeper: sys::Pid) -> bool {
-    if descends(pid, keeper) || !moonship(pid) {
-        return true;
-    }
-    let terminals = sys::children(keeper);
-    if sys::session(pid).is_some_and(|sid| terminals.contains(&sid)) {
-        return true;
-    }
-    let tty = sys::process(pid).and_then(|p| p.tty);
-    tty.is_some_and(|tty| terminals.iter().any(|&t| sys::process(t).and_then(|p| p.tty) == Some(tty)))
+/// Whether process `pid` speaks for a program, and so may read, send and
+/// stop only: as this computer's Core told `who` it is, the one answer
+/// every part reads; or where it runs any program but Moonship's own,
+/// through which a person's windows, phones and commands speak.
+pub fn inside_as(pid: Option<sys::Pid>, who: crate::who::Who) -> bool {
+    pid.is_none_or(|pid| !moonship(pid)) || !who.person()
+}
+
+/// What a client of `pid` is, as this computer's Core tells it: whether it
+/// speaks for a program, the name its words go by where it is a program,
+/// and the answer itself.
+fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>, crate::who::Who) {
+    let told = crate::who::told(pid.and_then(|pid| u32::try_from(pid).ok()));
+    let named = match told {
+        crate::who::Who::Person => None,
+        crate::who::Who::Program(Some(terminal)) => Some(format!("Terminal {terminal}")),
+        _ => Some("A program in a Terminal".to_owned()),
+    };
+    (inside_as(pid, told), named, told)
 }
 
 /// Whether process `pid` is `ancestor` or below it.
@@ -251,19 +265,21 @@ pub struct Host {
     reading: Option<std::sync::mpsc::Receiver<Vec<J>>>,
     /// parity (0.29): which conversation the Terminal form held, asked of
     /// the Core on a thread; and the same, still asked after the chat came
-    /// back without an answer.
+    /// back without an answer, or to be gone on in once the chat is quiet.
     holding: Option<held::Holding>,
     late: Option<held::Holding>,
     /// The chat said that this computer's Moonship is of before 0.29.
     earlier_told: bool,
-    /// The chat told the agent's program in front to go, rather than it
-    /// ending itself.
-    ended_front: bool,
+    /// When the chat told the agent's program in front to go, in seconds:
+    /// none where it had ended by itself.
+    ended_front: Option<u64>,
     /// When the agent's program in front was started.
     front_begun: Option<std::time::SystemTime>,
-    /// The agent's own record of what its program in front held, read as
-    /// it was told to go.
-    said: Option<super::drive::Said>,
+    /// The agent's own record of what its program in front holds, read on
+    /// a thread while it runs.
+    recording: Option<held::Recording>,
+    /// Goes on with that program at once where it stops itself (parity).
+    keeping: Option<front::Keeping>,
     /// The socket's own file: only it is removed at the end.
     own: Option<u64>,
     /// The conversation of the agent's that was told beside the socket.
@@ -286,7 +302,7 @@ fn identity(path: &Path) -> Option<u64> {
 }
 
 impl Host {
-    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
+    pub fn new(mut talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
         let interactive = raw.is_some();
         let kq = Kqueue::new().map_err(|e| e.to_string())?;
         kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
@@ -299,7 +315,9 @@ impl Host {
         let exe = std::env::current_exe().ok().and_then(|path| Some((identity(&path)?, path))).map(|(id, path)| (path, id));
         // One that was killed here had no time to take back what it said.
         let _ = std::fs::remove_file(session_path(&path));
-        let taking = takeback::Taking::new(&talk, driver.as_ref());
+        let taking = takeback::Taking::new(&mut talk, driver.as_ref());
+        // A waiting message goes once its files are kept, as one sent does.
+        talk.keeps_first = taking.keeps();
         Ok(Host {
             taking,
             talk,
@@ -328,9 +346,10 @@ impl Host {
             holding: None,
             late: None,
             earlier_told: false,
-            ended_front: false,
+            ended_front: None,
             front_begun: None,
-            said: None,
+            recording: None,
+            keeping: None,
             yielded: false,
             later: HashMap::new(),
             closing,
@@ -359,8 +378,10 @@ impl Host {
             // front, or is about to: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none() && self.going.is_none()).map(|since| since + self.quiet);
             let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
-            // An answer that comes late is looked for now and then.
-            let later = self.late.as_ref().map(|_| Instant::now() + Duration::from_millis(250));
+            // An answer that comes late is looked for now and then, while
+            // its thread asks, and the conversation to go on in while the
+            // turn before still runs: it may end with nothing else to come.
+            let later = self.late.as_ref().filter(|late| late.asks() || late.waits()).map(|_| Instant::now() + Duration::from_millis(250));
             let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake()), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("soon", soon), ("later", later)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
@@ -470,7 +491,7 @@ impl Host {
         }
         let mut command = self.driver.terminal()?;
         self.late = None;
-        self.ended_front = false;
+        self.ended_front = None;
         // A Core of before would take what it tells for the Terminal's own
         // agent: it tells only to one that keeps it for the chat (parity).
         held::told_to(&mut command);
@@ -500,6 +521,9 @@ impl Host {
             match sys::in_front(&mut command) {
                 Ok(child) => {
                     let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
+                    // What it holds, in its own record, read meanwhile (parity).
+                    self.record_front(child.id());
+                    self.keeping = Some(front::Keeping::of(child.id()));
                     self.front = Some(child);
                 }
                 Err(e) => {
@@ -525,7 +549,17 @@ impl Host {
                     // reset is off for the turn its plan stopped.
                     let unread = items.iter().any(|item| item.flag("unread"));
                     items.retain(|item| !item.flag("unread"));
+                    // Turns that came in whole, begun in the Terminal form
+                    // shown last and ended there (0.29): not one of a
+                    // conversation shown from its start.
+                    let shown = self.front_begun.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map(|at| at.as_millis() as f64);
+                    let typed: Vec<String> = items
+                        .iter()
+                        .filter(|i| i.str("kind") == Some("turn") && i.get("end").is_some() && shown.is_some_and(|shown| i.num("began").is_some_and(|began| began >= shown)))
+                        .filter_map(|i| i.str("id").map(str::to_owned))
+                        .collect();
                     self.talk.import(items);
+                    self.typed(&typed);
                     if unread {
                         self.talk.going_unread();
                     }
@@ -555,7 +589,7 @@ impl Host {
         }
         let Some(pid) = self.front.as_ref().map(std::process::Child::id) else { return };
         if self.leaving_front.is_none() {
-            // What it holds, in its own words, before it goes (parity).
+            // Whether it ended by itself, before it is told to (parity).
             self.heed(pid);
             // TERM now; the loop kills it after the grace, if need be.
             let _ = sys::signal_group(pid as sys::Pid, sys::SIGTERM);
@@ -571,6 +605,7 @@ impl Host {
             let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
             let _ = child.wait();
         }
+        self.keeping = None;
         let _ = sys::foreground(0, sys::own_group());
         if self.interactive || sys::window_size(0).is_ok() {
             self.raw = sys::RawMode::editor(0).ok();
@@ -665,7 +700,7 @@ impl Host {
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
             self.ahead_of_next();
-            self.talk.next(self.driver.as_mut());
+            self.talk.send_next(self.driver.as_mut());
         }
         for _ in 0..64 {
             let events = self.driver.events();
@@ -676,6 +711,15 @@ impl Host {
             for event in events {
                 self.talk.apply(event, self.driver.as_mut());
             }
+        }
+        // The turns that began and ended in what it told go to the
+        // checkpoints' thread first, each with what was kept for it.
+        self.checkpoints();
+        // One that the turn's end let go goes once its files are kept, as
+        // one sent while nothing ran (0.29): kept after what came before.
+        if !self.driver.blocked() {
+            self.ahead_of_next();
+            self.talk.send_next(self.driver.as_mut());
         }
         self.checkpoints();
         self.tell_session();
@@ -746,18 +790,39 @@ impl Host {
                 continue;
             }
             let fd = stream.as_raw_fd();
-            let inside = match (self.keeper, sys::peer_pid(fd)) {
-                (Some(keeper), Some(pid)) => inside(pid as sys::Pid, keeper),
-                // A peer that cannot be told is no person's window.
-                (Some(_), None) => true,
-                (None, _) => false,
+            // A peer that cannot be told is no person's window.
+            let pid = sys::peer_pid(fd).map(|pid| pid as sys::Pid);
+            let (inside, named, told) = match self.keeper {
+                Some(_) => peer(pid),
+                None => (false, None, crate::who::Who::Person),
             };
             if self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0).is_err() {
                 continue;
             }
-            let who = Who { inside, by: String::new() };
-            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, writing: false });
+            let who = Who { inside, by: named.clone().unwrap_or_default() };
+            let (unsure, older) = (!told.lasting(), told == crate::who::Who::Older);
+            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, said: String::new(), peer: pid, unsure, older, declared: false, writing: false });
         }
+    }
+
+    /// Asks this computer's Core again who a client is, where its answer
+    /// was not to be kept: what the client is now, and whether it is still
+    /// taken for a program only as the Core is older. None where nothing
+    /// was to be asked.
+    fn ask_again(&mut self, fd: RawFd) -> Option<(Who, bool)> {
+        let client = self.clients.get_mut(&fd)?;
+        if !client.unsure {
+            return None;
+        }
+        let (inside, named, told) = peer(client.peer);
+        client.unsure = !told.lasting();
+        client.older = told == crate::who::Who::Older;
+        if !client.declared {
+            client.who.inside = inside;
+        }
+        client.who.by = named.clone().unwrap_or_else(|| client.said.clone());
+        client.named = named;
+        Some((client.who.clone(), client.older && client.who.inside && !client.declared))
     }
 
     fn drop_client(&mut self, fd: RawFd) {
@@ -819,9 +884,26 @@ impl Host {
             if value.flag("inside") {
                 if let Some(client) = self.clients.get_mut(&fd) {
                     client.who.inside = true;
+                    client.declared = true;
                 }
                 who.inside = true;
                 if value.get("hello").is_none() && value.get("do").is_none() {
+                    continue;
+                }
+            }
+            // Taken for a program only as this computer's Core could not
+            // tell yet: asked again for what a program may not do.
+            // A message too, as whose it is goes with it.
+            let reads = matches!(value.str("do"), Some("stop" | "page" | "item" | "commands" | "picture" | "file" | "part"));
+            if ready && !reads && let Some(older) = self.ask_again(fd) {
+                who = older.0;
+                if older.1 && value.str("do") != Some("send") {
+                    let key = value.str("key").unwrap_or_default();
+                    if let Some(client) = self.clients.get_mut(&fd) {
+                        client.outbox.extend_from_slice(J::obj().with("re", key).with("error", crate::who::OLDER).text().as_bytes());
+                        client.outbox.push(b'\n');
+                    }
+                    self.flush(fd);
                     continue;
                 }
             }
@@ -874,7 +956,9 @@ impl Host {
         let lines = self.talk.hello(since.as_ref().map(|(e, n)| (e.as_str(), *n)), last);
         self.settle();
         let Some(client) = self.clients.get_mut(&fd) else { return };
-        client.who.by = by;
+        // A program in a Terminal is named by its Terminal, never as it says.
+        client.who.by = client.named.clone().unwrap_or_else(|| by.clone());
+        client.said = by;
         for line in lines {
             client.outbox.extend_from_slice(line.as_bytes());
             client.outbox.push(b'\n');

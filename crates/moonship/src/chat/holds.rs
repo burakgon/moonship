@@ -781,7 +781,7 @@ pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
 
 /// The branch `folder` is on; none outside a repository, or detached.
 pub fn branch(folder: &str) -> Option<String> {
-    let out = std::process::Command::new("git").arg("-C").arg(folder).args(["symbolic-ref", "--quiet", "--short", "HEAD"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let out = crate::review::ship::programs::git(std::path::Path::new(folder)).ok()?.args(["symbolic-ref", "--quiet", "--short", "HEAD"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
     let on = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     (out.status.success() && !on.is_empty()).then_some(on)
 }
@@ -790,7 +790,7 @@ pub fn branch(folder: &str) -> Option<String> {
 /// one it is on first, and its last commits, each with its first line.
 pub fn review_targets(folder: &str) -> Result<J, String> {
     let git = |args: &[&str]| -> Option<String> {
-        let out = std::process::Command::new("git").arg("-C").arg(folder).args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+        let out = crate::review::ship::programs::git(std::path::Path::new(folder)).ok()?.args(["--no-pager", "-c", "core.hooksPath=/dev/null"]).args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
     let Some(on) = git(&["rev-parse", "--abbrev-ref", "HEAD"]) else {

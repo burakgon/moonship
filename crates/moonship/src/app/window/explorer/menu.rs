@@ -133,7 +133,8 @@ impl Viewer {
                 items.push(item("New Folder…", Do::NewFolder));
                 items.push(MenuItem::Separator);
                 items.push(keyed("Rename…", Do::Rename, "\r", 0));
-                items.push(keyed("Duplicate", Do::Duplicate, "d", modifiers::COMMAND));
+                // ⌘D is Split Right's on a Mac: Duplicate has a key on Linux alone.
+                items.push(if cfg!(target_os = "linux") { keyed("Duplicate", Do::Duplicate, "d", modifiers::COMMAND) } else { item("Duplicate", Do::Duplicate) });
                 items.push(keyed(TRASH, Do::Trash, "\u{8}", modifiers::COMMAND));
             }
             items.push(MenuItem::Separator);

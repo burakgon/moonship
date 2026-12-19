@@ -1370,7 +1370,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     // is not there is refused under its field in the computer's words,
     // and nothing was made.
     let arguments = place(&line(&mut app, "agents-field new-arguments "));
-    app.ask("key down 24 100000 0d 0d 0d");
+    app.ask(COMMAND_RETURN);
     holds(&mut app, "agents-refused local.claude@work ", " | Nothing to run at /nowhere/claude");
     // In the sentence's place: no row moved.
     assert_eq!(place(&line(&mut app, "agents-field new-arguments ")), arguments, "{}", app.scene());
@@ -1458,7 +1458,7 @@ fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_
     see(&mut app, "\nbutton agents-choose-folder local");
     reads(&mut app, "button agents-form-add local", " | Add profile");
     // None given: said at its field, nothing asked.
-    app.ask("key down 24 100000 0d 0d 0d");
+    app.ask(COMMAND_RETURN);
     holds(&mut app, "agents-refused local.claude ", " | Give the folder it signs in with, as ~/.claude-work.");
     holds(&mut app, "agents-field new-home ", " focused");
     assert!(!profiles_file(&host.0).contains("Hand"), "{}", profiles_file(&host.0));
@@ -1468,7 +1468,7 @@ fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-field new-program ", " focused");
     let before = tabs(&host);
-    app.ask("key down 24 100000 0d 0d 0d");
+    app.ask(COMMAND_RETURN);
     holds(&mut app, "agents-account local.claude@hand ", " chosen | Claude Code · Hand | ");
     assert!(profiles_file(&host.0).ends_with("\n[claude@hand]\nname = Hand\nhome = ~/.claude-hand\n"), "{}", profiles_file(&host.0));
     see(&mut app, "\nbutton agents-sign-in local.claude@hand ");
@@ -2282,8 +2282,9 @@ fn a_key_typed_pasted_or_refused_is_dotted_once_its_field_has_not_the_keys() {
 }
 
 /// Return with Command as a keyboard sends it, with what it types: a Mac's
-/// view takes a key held with Command by its characters, as AppKit does.
-const COMMAND_RETURN: &str = "key down 24 100000 0d 0d 0d";
+/// view takes a key held with Command by its characters, as AppKit does. On
+/// Linux Ctrl+Return, as every form there saves with it.
+const COMMAND_RETURN: &str = if cfg!(target_os = "linux") { "key down 24 40000 0d 0d 0d" } else { "key down 24 100000 0d 0d 0d" };
 
 #[test]
 fn command_return_in_the_form_keeps_the_row_being_typed_first_and_adds_nothing_where_it_is_refused() {

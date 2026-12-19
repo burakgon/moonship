@@ -101,7 +101,10 @@ fn step(p: &ship::Progress, paused: &ship::Paused, next: &str, reason: &str) -> 
     if next == "open" {
         return ("open", String::new());
     }
-    let why = if !reason.is_empty() {
+    let why = if p.remoteless && p.push.is_none() && (reason.is_empty() || reason == ship::NO_ORIGIN) {
+        // No count of commits to push where there is nowhere to push them.
+        "Nothing to commit. This repository has no remote.".into()
+    } else if !reason.is_empty() {
         reason.to_owned()
     } else if p.behind && p.behind_count == 0 {
         "Its remote has commits that this computer has not fetched yet.".into()
@@ -154,15 +157,33 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         p.branch.clone_from(&paused.branch);
     }
     let (step, why) = if git { step(&p, &paused, next, reason) } else { ("none", PLAIN.to_owned()) };
+    // Since 0.29's last round: no Continue where Git would not go on. A
+    // rebase that still runs commands goes on in Terminal, where they run
+    // as long as they take; at a command or a `break`, what is changed is
+    // committed or stashed first.
+    let (step, why) = match step {
+        "continue" if git && paused.operation == Some(ship::Operation::Rebase) => match (ship::runs_commands(folder), ship::commit_first(folder)) {
+            (0, None) => (step, why),
+            (0, Some(words)) => ("none", words),
+            (runs, _) => ("none", super::onward::commands(runs)),
+        },
+        _ => (step, why),
+    };
+    // Where the work tree is another folder, both folders are named.
+    let elsewhere = (reason == ship::programs::ELSEWHERE).then(|| super::onward::elsewhere(folder));
+    let (reason, why) = match &elsewhere {
+        Some(words) => (words.as_str(), if why == ship::programs::ELSEWHERE { words.clone() } else { why }),
+        None => (reason, why),
+    };
     let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
     let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
     let own = if p.base == p.branch { None } else { review::own(folder, &p.head, &p.base).unwrap_or_default() };
-    Ok(format!(
+    let body = format!(
         concat!(
             r#"{{"version":1,"workspace":{},"git":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
             r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
             r#""pr":{},"next":"{}","reason":{},"changes":[{}],"commits":{},"#,
-            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{},"recent":[{}]}}"#,
+            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{},"recent":[{}]{}}}"#,
         ),
         quoted(id), git, quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.changes.files.len(),
         p.changes.added, p.changes.removed, p.changes.complete, p.ahead, p.published, quoted(remote), quoted(target),
@@ -172,7 +193,15 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         kept(folder, git, &p.branch),
         // A branch with nothing of its own, as its base is: its newest commits.
         if own.as_ref().is_some_and(|own| !own.commits.is_empty()) || !git { String::new() } else { recent(folder, &p.head) },
-    ))
+        // Since 0.29's last round, at the end and only where it is so.
+        if git && p.remoteless { r#","remoteless":true"# } else { "" },
+    );
+    // Since 0.29, at the end: the repository's own settings that run
+    // programs: to allow, or, where a person allowed them, to stop.
+    match ship::programs(folder).ok().filter(|programs| git && !programs.listed.is_empty()) {
+        Some(_) => Ok(format!(r#"{},"programs":{}}}"#, body.strip_suffix('}').unwrap_or(&body), super::onward::programs_json(folder)?)),
+        None => Ok(body),
+    }
 }
 
 /// What was kept in Git's stash when the person last switched away from
