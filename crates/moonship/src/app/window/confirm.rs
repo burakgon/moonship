@@ -38,6 +38,8 @@ pub(super) enum Matter {
     Ship(crate::app::shipping::Asking),
     /// A browser profile's data to clear, or the profile to delete.
     Browser(super::browser_more::Asked),
+    /// The key of a service that hears, by its id.
+    ForgetKey(&'static str),
 }
 
 pub(super) struct Asked {
@@ -278,6 +280,7 @@ impl Viewer {
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
             Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
             Matter::Browser(asked) => self.browser_go_on(view, asked),
+            Matter::ForgetKey(id) => self.voice_forgotten(view, id),
         }
     }
 }

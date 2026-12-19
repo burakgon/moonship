@@ -133,7 +133,10 @@ impl Viewer {
                 return true;
             }
             // A field typed in says a moment that it was kept.
-            if let ("command" | "folder" | "voice-words" | "sound-file" | "quiet-hours", Some(card)) = (name, &mut self.screen) {
+            if name == "voice-server" {
+                self.voice_check(view, "server");
+            }
+            if let ("command" | "folder" | "voice-words" | "sound-file" | "quiet-hours" | "voice-server", Some(card)) = (name, &mut self.screen) {
                 card.saved(name);
                 view.waker().wake_after(crate::app::card::SAVED_FOR + std::time::Duration::from_millis(5));
             }
@@ -147,6 +150,9 @@ impl Viewer {
             Outcome::File => self.open_settings_file(view),
             Outcome::CheckUpdates => self.handle(view, Event::Command(Command::CheckForUpdates as isize)),
             Outcome::Licences => self.open_licences(view),
+            Outcome::VoiceTest => self.voice_test(view),
+            Outcome::VoiceModel => self.voice_model(view),
+            Outcome::VoiceForget(i) => self.voice_forget(view, i),
         }
         true
     }
@@ -154,6 +160,15 @@ impl Viewer {
     /// Writes a setting to the file, its own line and no other, and applies
     /// what the file says then. Why it could not is said on the card.
     pub(super) fn write_setting(&mut self, view: View, name: &'static str, value: &str) -> Result<(), ()> {
+        // A key is kept where keys are, never in the file; a model named by
+        // hand is the service's, in the file's own line of models.
+        if name.starts_with("voice-key") {
+            self.voice_key(view, name, value);
+            return Ok(());
+        }
+        if name.starts_with("voice-model-") {
+            return self.voice_named_model(view, name, value);
+        }
         // New Work's: which projects its rows are for, and a project's own,
         // which its computer keeps.
         match name {

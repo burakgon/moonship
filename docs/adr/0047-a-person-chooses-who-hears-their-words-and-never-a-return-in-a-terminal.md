@@ -1,0 +1,26 @@
+# A person chooses who hears their words, and a Terminal still never gets a Return
+
+ADR 0040 said two things of talking instead of typing: speech is heard by the Mac's own recognizer, on the device alone; and in a Terminal the words land as one pasted line, never with a Return. The owner has decided against the first. The two products the owner makes, OpenDictate on the desktop and OpenTranscriptor on the iPhone, and both peers, T3 Code and Orca, let a person choose who hears: a model on the computer, a service with their own key, a server of their own, another computer. Moonship alone did not, and Linux had nothing.
+
+From 0.30:
+
+- **Settings › Voice lists who may hear, each row saying where the words go**: Apple Speech (on a Mac, on the device); a Whisper model downloaded to this computer and run on it (ADR 0045); another computer of the person's, which hears with its own models and keys over the connection the window already has; OpenRouter, OpenAI, Groq, Mistral, ElevenLabs and Grok with the person's key; and their own server at any OpenAI-compatible address. The choice is kept per device, in its settings file.
+- **Nothing is sent anywhere the person did not choose, and nothing falls back to another place.** Where who was chosen cannot hear, the field says why and offers Settings.
+- **A key is kept in the login keychain on a Mac and in a file only its owner may read on Linux**, never in the settings file, never sent to a phone, never drawn after it is saved. A service is called through the system's own `curl`, the key on its standard input, never in its arguments.
+- **Words come as they are said where the hearer can** (Apple Speech, a Whisper model fast enough), and once the person stops where it cannot (every service); the strip under the field says which. A recording a service could not hear is kept for Try Again.
+- **Tidying is the person's**: as heard, without filler words, or rewritten by a model of a service of theirs, with the words as heard one press away.
+- **Linux has the whole of it**, recording through the system's own recorder (`pw-record`, `parec` or `arecord`).
+- **In a Terminal the words are typed at the cursor as one pasted line, never with a Return**, whoever hears them. This half of ADR 0040 stands.
+
+## Considered options
+
+- **The Mac's recognizer alone** (ADR 0040): the owner's own products and both peers offer more; Linux has nothing.
+- **Services alone**: the sound of a person's work leaves the computer, under a key they must pay for.
+- **Falling back to another hearer when the chosen one fails**: words sent somewhere the person did not choose.
+- **This one** (chosen).
+
+## Consequences
+
+- ADR 0040's first half is replaced; its second half, the Terminal's, stands.
+- The settings file gains `voice-hears`, `voice-models`, `voice-server`, `voice-microphone` and `voice-tidy`; a Linux file has talking's lines too.
+- Another computer answers `Request::Voice` through its bridge, beside its Core: what it can hear with, a recording to hear, its services' models, a key given to it. A Moonship before 0.30 answers that it does not know it, and the window says to update it.

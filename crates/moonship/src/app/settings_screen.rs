@@ -109,6 +109,22 @@ pub enum Part {
     Sends,
     Silence,
     Words,
+    /// Who hears (0.30), by their place in `voice::HEARS`: the round that
+    /// chooses it, the model it hears with, its key and the field it is
+    /// typed in; the address of the person's own server; the microphone
+    /// and its test; how the words are tidied.
+    Pick(u8),
+    Model(u8),
+    /// A model named by hand, where a service lists none or not the one
+    /// wanted; and a key forgotten, asked once.
+    ModelField(u8),
+    AddKey(u8),
+    KeyField(u8),
+    Forget(u8),
+    Server,
+    Microphone,
+    Test,
+    Tidy,
     /// The Browser Profiles page.
     Browser,
     /// The Projects page: where projects and workspaces go, and cleanup.
@@ -152,6 +168,14 @@ pub enum Outcome {
     Licences,
     /// The sound of a notification, as it is set, to hear it.
     Play,
+    /// The microphone's test, begun or ended.
+    VoiceTest,
+    /// The model chosen on this computer downloaded, or its download
+    /// stopped.
+    VoiceModel,
+    /// A service's key to forget, by its place in `voice::HEARS`, once
+    /// the person said so.
+    VoiceForget(u8),
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -219,6 +243,11 @@ enum Row {
     Sends,
     Silence,
     Words,
+    /// Who may hear, by their place in `voice::HEARS`; the microphone; how
+    /// the words are tidied.
+    Hears(u8),
+    Microphone,
+    Tidy,
     /// The browser's profiles and the cookies brought into them.
     Browser,
     Projects,
@@ -343,7 +372,12 @@ impl Section {
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
-            Section::Voice => &[("Talking", &[Row::Voice, Row::Language, Row::TalkKey]), ("Sending", &[Row::Sends, Row::Silence]), ("Words", &[Row::Words])],
+            Section::Voice => &[
+                ("Talking", &[Row::Voice, Row::TalkKey]),
+                ("Who Hears Your Words", &[Row::Hears(0), Row::Hears(1), Row::Hears(2), Row::Hears(3), Row::Hears(4), Row::Hears(5), Row::Hears(6), Row::Hears(7), Row::Hears(8), Row::Hears(9)]),
+                ("Listening", &[Row::Microphone, Row::Language, Row::Silence]),
+                ("Words", &[Row::Tidy, Row::Words, Row::Sends]),
+            ],
             Section::Git => &[("Writing", &[Row::Writer]), ("Pull Requests", &[Row::PullWatch])],
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
@@ -371,7 +405,7 @@ impl Section {
     /// Whether this computer has it.
     fn here(self) -> bool {
         match self {
-            Section::Voice => cfg!(target_os = "macos") && crate::app::voice::known().possible,
+            Section::Voice => crate::app::voice::known().possible,
             Section::Browser => cfg!(target_os = "macos") && BROWSER.load(Ordering::Relaxed),
             _ => true,
         }
@@ -395,7 +429,7 @@ const RINGING: &str = "When Something Happens";
 
 /// Every row this computer has, in the order of the page.
 fn every_row() -> impl Iterator<Item = Row> {
-    listed().into_iter().flat_map(|(section, _)| section.groups().iter().flat_map(|(_, rows)| rows.iter().copied()))
+    listed().into_iter().flat_map(|(section, _)| section.groups().iter().flat_map(|(_, rows)| rows.iter().copied())).filter(|row| row.here())
 }
 
 /// Every setting, for Search to find it by name: the seam's word for its
@@ -410,6 +444,20 @@ pub fn findable() -> Vec<(String, &'static str, &'static str, String)> {
 }
 
 impl Row {
+    /// Whether this computer has it now: the Mac's own recognizer where it
+    /// is, another computer where one is connected.
+    fn here(self) -> bool {
+        let known = crate::app::voice::known();
+        match self {
+            Row::Hears(i) => match crate::app::voice::HEARS.get(usize::from(i)).copied() {
+                Some(crate::app::voice::APPLE) => known.recognizes,
+                Some("computer") => !known.computers.is_empty(),
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Row::Theme => "Theme",
@@ -453,6 +501,16 @@ impl Row {
             Row::Sends => "Send when I stop",
             Row::Silence => "Stop after silence",
             Row::Words => "Your words",
+            Row::Hears(i) => match crate::app::voice::HEARS.get(usize::from(i)).copied() {
+                Some(crate::app::voice::APPLE) => "Apple Speech",
+                Some("model") if cfg!(target_os = "macos") => "Whisper on this Mac",
+                Some("model") => "Whisper on this computer",
+                Some("computer") => "Another computer",
+                Some(id) => crate::hearing::providers::of(id).map_or("", |p| p.name),
+                None => "",
+            },
+            Row::Microphone => "Microphone",
+            Row::Tidy => "Tidy the text",
             Row::Browser => "Profiles and cookies",
             Row::Projects => "Projects and workspaces",
             Row::Computers => "Computers and phones",
@@ -501,6 +559,9 @@ impl Row {
             Row::Sends => "send return enter automatically submit voice",
             Row::Silence => "silence stop pause timeout voice",
             Row::Words => "words vocabulary names dictionary custom voice",
+            Row::Hears(_) => "voice speech transcribe transcription model provider whisper openai openrouter groq mistral elevenlabs grok server key api dictation who hears",
+            Row::Microphone => "microphone mic input device test level headset",
+            Row::Tidy => "tidy clean cleanup filler words punctuation rewrite format model",
             Row::Browser => "browser profiles cookies chrome safari firefox sign in login web",
             Row::Projects => "projects workspaces folders branches cleanup worktrees",
             Row::Writer => "writer commit message pull request generate sparkle text agent model",
@@ -561,7 +622,7 @@ impl Row {
                 Some(days) => format!("A row whose agent finished is marked Done once it is left unopened for {days} days."),
                 None => "A row whose agent finished stays until you mark it Done.".into(),
             },
-            Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words => voice_line(self, settings),
+            Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
             Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
@@ -640,6 +701,10 @@ impl Row {
             "voice-sends" => Row::Sends,
             "voice-silence" => Row::Silence,
             "voice-words" => Row::Words,
+            "voice-hears" | "voice-models" => Row::Hears(0),
+            "voice-server" => Row::Hears(9),
+            "voice-microphone" => Row::Microphone,
+            "voice-tidy" => Row::Tidy,
             _ => return RINGS.iter().position(|(kind, _)| ring_name(*kind) == name).map(|at| Row::Ring(at as u8)),
         })
     }
@@ -686,6 +751,10 @@ impl Row {
             Part::Sends => Row::Sends,
             Part::Silence => Row::Silence,
             Part::Words => Row::Words,
+            Part::Pick(i) | Part::Model(i) | Part::ModelField(i) | Part::AddKey(i) | Part::KeyField(i) | Part::Forget(i) => Row::Hears(i),
+            Part::Server => Row::Hears(9),
+            Part::Microphone | Part::Test => Row::Microphone,
+            Part::Tidy => Row::Tidy,
             Part::Browser => Row::Browser,
             Part::Projects => Row::Projects,
             Part::Computers => Row::Computers,
@@ -765,12 +834,147 @@ fn open_as_line(chat: bool) -> &'static str {
     }
 }
 
+/// What a row of who hears, the microphone and tidying say, as chosen now.
+fn hears_line(row: Row, settings: &Settings) -> Option<String> {
+    use crate::app::voice::{APPLE, HEARS, known};
+    use crate::hearing::providers;
+    let known = known();
+    let voice = &settings.voice;
+    let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    Some(match row {
+        Row::Hears(i) => {
+            let id = HEARS.get(usize::from(i)).copied().unwrap_or_default();
+            let chosen = voice.hears == id || id == "computer" && voice.hears.starts_with("computer ");
+            let now = if chosen && !known.hearer.is_empty() { "Hears your words now. " } else { "" };
+            let check = known.checks.iter().find(|(of, _)| of == id).map(|(_, said)| format!(" {said}")).unwrap_or_default();
+            match id {
+                APPLE => format!("{now}On {here}, built in, nothing to set up. Words come as you talk."),
+                "model" => {
+                    let models = &known.models;
+                    if !models.helper {
+                        return Some(format!("This Moonship has no program to hear with a model on {here}. Hear with a service or another computer."));
+                    }
+                    match models.chosen(voice) {
+                        None => format!("Whisper, downloaded to {here} and heard on it: nothing leaves it. Choose a model to download."),
+                        Some(m) => {
+                            let state = match m.state.as_str() {
+                                "ready" => format!("Downloaded. Words come as you talk{}.", if models.backend.is_empty() { String::new() } else { format!(", on {}", backend_name(&models.backend)) }),
+                                "downloading" => format!("Downloading: {} of {}.", crate::hear::bytes(m.have), crate::hear::bytes(m.size)),
+                                "stopped" => format!("Stopped at {} of {}.", crate::hear::bytes(m.have), crate::hear::bytes(m.size)),
+                                "failed" => format!("The download failed: {}", m.error.trim_end_matches('.')).trim_end().to_owned() + ".",
+                                _ => format!("Not downloaded yet: {}.", crate::hear::bytes(m.size)),
+                            };
+                            format!("{now}{}. {state} Nothing leaves {here}.", m.about)
+                        }
+                    }
+                }
+                "computer" => match voice.hears.strip_prefix("computer ") {
+                    Some(name) => format!("{now}{name} hears with its own keys and models: its services when you stop, its Whisper models as you talk.{check}"),
+                    None => format!("One of your computers hears with its own keys and models.{check}"),
+                },
+                "server" if providers::root(&voice.server).is_none() => format!("{}. Words come when you stop.", providers::CUSTOM.line),
+                "server" => format!("{now}Sent to {} alone. Words come when you stop.{check}", voice.server),
+                id => {
+                    let p = providers::of(id)?;
+                    if known.ready.contains(&p.id) {
+                        let keeper = crate::hearing::keys::kept_where();
+                        format!("{now}{}. Your key, {keeper}; sent to {} alone. Words come when you stop.{check}", p.line, p.name)
+                    } else {
+                        format!("{}. Add your key to hear with it.{check}", p.line)
+                    }
+                }
+            }
+        }
+        Row::Microphone => match (known.testing, &known.tested) {
+            (true, _) if known.level.is_empty() => "Say a sentence, then press Stop.".into(),
+            (true, _) => format!("Listening {}", known.level),
+            (false, Some(said)) => said.clone(),
+            (false, None) if known.microphones.is_empty() && !cfg!(target_os = "macos") => "The system's own. Test records a sentence and shows what was heard.".into(),
+            (false, None) => "Test records a sentence and shows what whoever hears made of it.".into(),
+        },
+        Row::Tidy => match voice.tidy.as_str() {
+            "off" => "Written as heard, every word.".into(),
+            "fillers" => "Without “um”, “uh”, “ııı” and their like. Your words spelled your way.".into(),
+            other => {
+                let name = other.split_once(' ').and_then(|(id, _)| providers::of(id)).map_or("a model", |p| p.name);
+                format!("Rewritten by {name}: punctuation, numbers and spoken corrections. Shows what it changed; where it fails, the words are as heard.")
+            }
+        },
+        _ => return None,
+    })
+}
+
+/// What the model control of who hears shows.
+fn model_label(i: u8, settings: &Settings) -> String {
+    use crate::hearing::providers;
+    let voice = &settings.voice;
+    match crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default() {
+        "model" => crate::app::voice::known().models.chosen(voice).map_or_else(|| "Choose a Model".into(), |m| format!("{} · {}", m.name, crate::hear::bytes(m.size))),
+        "computer" => match voice.hears.strip_prefix("computer ") {
+            Some(name) => match voice.model(&format!("@{name}")) {
+                Some(what) => {
+                    let (id, model) = what.split_once(' ').unwrap_or((what.as_str(), ""));
+                    format!("{name}: {} {model}", providers::of(id).map_or(id, |p| p.name))
+                }
+                None => format!("{name}: choose"),
+            },
+            None => "Choose a Computer".into(),
+        },
+        id => match providers::of(id) {
+            Some(p) => {
+                let model = voice.model(p.id).unwrap_or_else(|| p.models.first().map(|(m, _)| (*m).to_owned()).unwrap_or_default());
+                p.models.iter().find(|(m, _)| *m == model).map_or_else(|| visible(&model), |(_, name)| (*name).to_owned())
+            }
+            None => String::new(),
+        },
+    }
+}
+
+/// What a model runs on, as a person says it.
+fn backend_name(backend: &str) -> &str {
+    match backend {
+        "metal" => "the graphics card",
+        "vulkan" => "the graphics card",
+        _ => "the processor",
+    }
+}
+
+/// What the microphone control shows.
+fn microphone_label(settings: &Settings) -> String {
+    let held = &settings.voice.microphone;
+    if held.is_empty() {
+        return "The system's own".into();
+    }
+    crate::app::voice::known().microphones.into_iter().find(|(id, _)| id == held).map_or_else(|| format!("{} (not connected)", visible(held)), |(_, name)| name)
+}
+
+/// What tidying shows, by the setting.
+fn tidy_label(held: &str) -> String {
+    match held {
+        "off" => "As heard".into(),
+        "fillers" => "Without filler words".into(),
+        other => {
+            let (id, model) = other.split_once(' ').unwrap_or((other, ""));
+            let p = crate::hearing::providers::of(id);
+            let name = p.and_then(|p| p.writers.iter().find(|(m, _)| *m == model).map(|(_, n)| (*n).to_owned())).unwrap_or_else(|| model.to_owned());
+            format!("Rewritten by {}: {name}", p.map_or(id, |p| p.name))
+        }
+    }
+}
+
 /// What a row of talking says under its title, as it is chosen now.
 fn voice_line(row: Row, settings: &Settings) -> String {
     use crate::app::voice::{KEY_SHOWN, KEYBOARD, known};
     let voice = &settings.voice;
+    if let Some(line) = hears_line(row, settings) {
+        return line;
+    }
     match row {
-        Row::Voice => format!("Hold {KEY_SHOWN} or click the microphone in a chat, and what you say is written where you type. Heard on this Mac alone; nothing is sent anywhere."),
+        Row::Voice => format!("Hold {KEY_SHOWN} or click the microphone in a field, and what you say is written where you type, heard by whoever you choose below."),
+        Row::Language if voice.hears != crate::app::voice::APPLE => match voice.language.as_str() {
+            KEYBOARD | crate::app::voice::AUTO => "Left to the model: it hears which language you speak, Turkish and English alike.".into(),
+            _ => "Told to the model: a little faster and surer on short sentences in that language.".into(),
+        },
         Row::Language => match known().keyboard.filter(|_| voice.language == KEYBOARD) {
             Some(name) => format!("{name} now, from the keyboard. Add languages in System Settings, Keyboard, Dictation."),
             None if voice.language == KEYBOARD => "This Mac recognizes no language of the keyboard by itself. Add one in System Settings, Keyboard, Dictation.".into(),
@@ -799,6 +1003,12 @@ fn silence_label(seconds: u32) -> String {
 fn language_label(id: &str) -> String {
     if id == crate::app::voice::KEYBOARD {
         return "Follow the keyboard".into();
+    }
+    if id == crate::app::voice::AUTO {
+        return "The model's own guess".into();
+    }
+    if let Some((_, name)) = crate::app::voice::LANGUAGES.iter().find(|(code, _)| *code == id) {
+        return (*name).into();
     }
     crate::app::voice::known().languages.iter().flatten().find(|l| l.id == id).map_or_else(|| id.to_owned(), |l| l.name.clone())
 }
@@ -880,13 +1090,13 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
         )
     }
 
     /// Whether it is a field typed in.
     fn field(self) -> bool {
-        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet)
+        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet | Part::Server | Part::KeyField(_) | Part::ModelField(_))
     }
 
     /// The setting a field writes.
@@ -896,15 +1106,26 @@ impl Part {
             Part::Words => "voice-words",
             Part::SoundFile => "sound-file",
             Part::Quiet => "quiet-hours",
+            Part::Server => "voice-server",
+            Part::KeyField(i) => KEY_FIELDS.get(usize::from(i)).copied().unwrap_or("voice-key"),
+            Part::ModelField(i) => MODEL_FIELDS.get(usize::from(i)).copied().unwrap_or("voice-model"),
             _ => "folder",
         }
     }
 
     /// The part of a field by the setting it writes.
     fn of_field(name: &str) -> Option<Part> {
-        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet].into_iter().find(|part| part.field_name() == name)
+        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server].into_iter().chain((0..10).map(Part::KeyField)).chain((0..10).map(Part::ModelField)).find(|part| part.field_name() == name)
     }
 }
+
+/// The names a model typed by hand writes, by the same places: the window
+/// makes them the service's model in `voice-models`.
+pub const MODEL_FIELDS: [&str; 10] = ["voice-model", "voice-model-model", "voice-model-computer", "voice-model-openrouter", "voice-model-openai", "voice-model-groq", "voice-model-mistral", "voice-model-elevenlabs", "voice-model-grok", "voice-model-server"];
+
+/// The names a key's field writes, by its place in `voice::HEARS`: never
+/// to the settings file; the window keeps the key where keys are kept.
+pub const KEY_FIELDS: [&str; 10] = ["voice-key", "voice-key-model", "voice-key-computer", "voice-key-openrouter", "voice-key-openai", "voice-key-groq", "voice-key-mistral", "voice-key-elevenlabs", "voice-key-grok", "voice-key-server"];
 
 /// How a field is left keeping what it says: Return and Tab stay while
 /// that cannot be kept; a click elsewhere and closing the card let it go
@@ -1234,6 +1455,18 @@ impl SettingsScreen {
         self.reveal(now, size, scale);
     }
 
+    /// Opens the field of a model named by hand, by its place.
+    pub fn type_model(&mut self, i: u8, now: &Now) {
+        self.show_section(Section::Voice);
+        self.open(Part::ModelField(i), now);
+    }
+
+    /// Opens the field for a key of who hears, by its place.
+    pub fn type_key(&mut self, i: u8, now: &Now) {
+        self.show_section(Section::Voice);
+        self.open(Part::KeyField(i), now);
+    }
+
     /// Shows talking's rows, the keyboard at its language.
     pub fn show_voice(&mut self, now: &Now, size: (usize, usize), scale: f64) {
         self.keys = None;
@@ -1306,14 +1539,53 @@ impl SettingsScreen {
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
                 .collect(),
             Part::After => AFTER.into_iter().map(|days| (after_words(days), days == settings.rings.done_after, "done-after", days.map_or("off".into(), |days| days.to_string()))).collect(),
+            Part::Microphone => {
+                let held = &settings.voice.microphone;
+                let mut all = vec![("The system's own".to_owned(), held.is_empty(), "voice-microphone", String::new())];
+                let microphones = crate::app::voice::known().microphones;
+                if !held.is_empty() && !microphones.iter().any(|(id, _)| id == held) {
+                    all.push((format!("{} (not connected)", visible(held)), true, "voice-microphone", held.clone()));
+                }
+                all.extend(microphones.into_iter().map(|(id, name)| (name, id == *held, "voice-microphone", id)));
+                all
+            }
+            Part::Tidy => {
+                use crate::hearing::providers;
+                let held = &settings.voice.tidy;
+                let mut all = vec![
+                    ("Without filler words".to_owned(), held == "fillers", "voice-tidy", "fillers".to_owned()),
+                    ("As heard".to_owned(), held == "off", "voice-tidy", "off".to_owned()),
+                ];
+                let ready = crate::app::voice::known().ready;
+                for p in providers::ALL.iter().filter(|p| p.writes && ready.contains(&p.id)) {
+                    for (model, name) in p.writers {
+                        let value = format!("{} {model}", p.id);
+                        all.push((format!("Rewritten by {}: {name}", p.name), *held == value, "voice-tidy", value));
+                    }
+                }
+                if !all.iter().any(|(_, holds, ..)| *holds) {
+                    all.push((tidy_label(held), true, "voice-tidy", held.clone()));
+                }
+                all
+            }
             Part::Language => {
-                use crate::app::voice::{KEYBOARD, known};
+                use crate::app::voice::{AUTO, KEYBOARD, known};
                 let held = &settings.voice.language;
                 let keyboard = match known().keyboard {
                     Some(name) => format!("Follow the keyboard ({name})"),
                     None => "Follow the keyboard".into(),
                 };
+                let apple = settings.voice.hears == crate::app::voice::APPLE;
                 let mut all = vec![(keyboard, held == KEYBOARD, "voice-language", KEYBOARD.to_owned())];
+                if !apple {
+                    // A model elsewhere does not follow the keyboard: it guesses.
+                    all = vec![("The model's own guess".to_owned(), held == AUTO || held == KEYBOARD, "voice-language", AUTO.to_owned())];
+                    all.extend(crate::app::voice::LANGUAGES.iter().map(|(code, name)| ((*name).to_owned(), held == code, "voice-language", (*code).to_owned())));
+                    if !all.iter().any(|(_, holds, ..)| *holds) {
+                        all.push((language_label(held), true, "voice-language", held.clone()));
+                    }
+                    return all;
+                }
                 let languages: Vec<_> = known().languages.unwrap_or_default().into_iter().filter(|l| l.on_device).collect();
                 if held != KEYBOARD && !languages.iter().any(|l| l.id == *held) {
                     all.push((language_label(held), true, "voice-language", held.clone()));
@@ -1348,7 +1620,9 @@ impl SettingsScreen {
             Part::Light => look(now.settings) != Look::Dark,
             Part::Dark => look(now.settings) != Look::Light,
             // Talking off, its choices wait.
-            Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words => now.settings.voice.on,
+            Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words | Part::Pick(_) | Part::Model(_) | Part::ModelField(_) | Part::AddKey(_) | Part::KeyField(_) | Part::Forget(_) | Part::Server | Part::Microphone | Part::Test | Part::Tidy => {
+                now.settings.voice.on
+            }
             // Sounds off, what a sound is waits.
             Part::Way(_, 0) | Part::SoundFile | Part::Play | Part::Quieter | Part::Louder => now.settings.sounds,
             _ => true,
@@ -1391,10 +1665,33 @@ impl SettingsScreen {
             Part::Quiet => quiet_words(settings.rings.quiet),
             Part::Quieter | Part::Louder => format!("{}%", settings.rings.volume),
             Part::After => after_words(settings.rings.done_after),
+            Part::Language if settings.voice.hears != crate::app::voice::APPLE && settings.voice.language == crate::app::voice::KEYBOARD => "The model's own guess".into(),
             Part::Language => language_label(&settings.voice.language),
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
             Part::Words => visible(&settings.voice.words),
+            Part::Model(i) => model_label(i, settings),
+            Part::AddKey(i) if crate::app::voice::HEARS.get(usize::from(i)) == Some(&"model") => {
+                let models = crate::app::voice::known().models;
+                match models.chosen(&settings.voice).map(|m| m.state.as_str()) {
+                    Some("downloading") => "Stop".into(),
+                    Some("stopped" | "failed") => "Go On".into(),
+                    _ => "Download".into(),
+                }
+            }
+            Part::AddKey(i) => {
+                let id = crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default();
+                let has = crate::app::voice::known().ready.contains(&id) && id != "server";
+                (if has { "Change Key" } else { "Add Key" }).into()
+            }
+            Part::Server => visible(&settings.voice.server),
+            Part::KeyField(_) => String::new(),
+            Part::ModelField(i) => crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| settings.voice.model(id)).unwrap_or_default(),
+            Part::Forget(_) => "Forget Key…".into(),
+            Part::Microphone => microphone_label(settings),
+            Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
+            Part::Tidy => tidy_label(&settings.voice.tidy),
+            Part::Pick(_) => String::new(),
             Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
@@ -1433,7 +1730,7 @@ impl SettingsScreen {
             if self.section.page() {
                 return Vec::new();
             }
-            return self.section.groups().iter().map(|(title, rows)| (*title, rows.to_vec())).collect();
+            return self.section.groups().iter().map(|(title, rows)| (*title, rows.iter().copied().filter(|row| row.here()).collect())).collect();
         }
         let mut groups: Vec<(&'static str, Vec<Row>)> = Vec::new();
         for row in self.results(settings) {
@@ -1588,6 +1885,31 @@ impl SettingsScreen {
                     }
                     Row::Quiet => controls.push((Part::Quiet, at(right, px(150.).min(room), CONTROL))),
                     Row::Words => controls.push((Part::Words, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL))),
+                    Row::Hears(i) => {
+                        // Right to left: the round that chooses it, then
+                        // what it needs, the last first.
+                        let mut end = right;
+                        for part in self.hears_parts(i, now).into_iter().rev() {
+                            let width = match part {
+                                Part::Pick(_) => px(22.),
+                                Part::KeyField(_) | Part::ModelField(_) => px(240.).min(room).max(px(160.).min(room)),
+                                Part::Server => px(220.).min(room).max(px(150.).min(room)),
+                                Part::Model(_) => the::select_wide(&Self::shows(part, now), scale).max(px(120.)).min(px(260.)).min(room),
+                                _ => the::button_wide(&self.button(part, now), false, scale),
+                            };
+                            let r = at(end, width, if matches!(part, Part::Pick(_)) { 22. } else { CONTROL });
+                            end = r.x - px(8.);
+                            controls.insert(0, (part, r));
+                        }
+                    }
+                    Row::Microphone => {
+                        let test = button(Part::Test);
+                        let end = test.1.x - px(8.);
+                        let width = the::select_wide(&Self::shows(Part::Microphone, now), scale).max(px(140.)).min(px(260.)).min((room - test.1.width - px(8.)).max(px(100.)));
+                        controls.push((Part::Microphone, at(end, width, CONTROL)));
+                        controls.push(test);
+                    }
+                    Row::Tidy => controls.push(pop(Part::Tidy)),
                     Row::Profiles => controls.push(button(Part::Profiles)),
                     Row::Skill => controls.push(button(Part::Agents)),
                     Row::Computers => controls.push(button(Part::Computers)),
@@ -1755,6 +2077,9 @@ impl SettingsScreen {
                     Row::Sends => vec![Part::Sends],
                     Row::Silence => vec![Part::Silence],
                     Row::Words => vec![Part::Words],
+                    Row::Hears(i) => self.hears_parts(i, now),
+                    Row::Microphone => vec![Part::Microphone, Part::Test],
+                    Row::Tidy => vec![Part::Tidy],
                     Row::Browser => vec![Part::Browser],
                     Row::Projects => vec![Part::Projects],
                     Row::Writer => vec![Part::Writer],
@@ -1805,6 +2130,16 @@ impl SettingsScreen {
         let Some((part, field)) = &self.typing else { return Ok(None) };
         let (name, held) = (part.field_name(), &Self::held(*part, now));
         let text = field.value.clone();
+        // A key goes where keys are kept, as typed; a model named by hand
+        // becomes the service's. Empty, nothing is written: a key is
+        // forgotten by its own button.
+        if let Part::KeyField(_) | Part::ModelField(_) = *part {
+            self.left = Some((*part, String::new()));
+            self.typing = None;
+            (self.refused, self.told) = (None, None);
+            let text = text.trim().to_owned();
+            return Ok((!text.is_empty() && !text.chars().any(char::is_control)).then_some((name, text)));
+        }
         let kept = match *part {
             _ if text == *held => Ok(held.clone()),
             // No quiet hours are written as off.
@@ -1840,8 +2175,58 @@ impl SettingsScreen {
             Part::Words => settings.voice.words.clone(),
             Part::SoundFile => settings.rings.sound_file.clone(),
             Part::Quiet => quiet_words(settings.rings.quiet),
+            Part::Server => settings.voice.server.clone(),
+            Part::KeyField(_) => String::new(),
+            Part::ModelField(i) => crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| settings.voice.model(id)).unwrap_or_default(),
             _ => settings.folder.clone(),
         }
+    }
+
+    /// The controls of a row of who hears, left to right: what it needs,
+    /// then the round that chooses it.
+    fn hears_parts(&self, i: u8, now: &Now) -> Vec<Part> {
+        let id = crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default();
+        let ready = crate::app::voice::known().ready.contains(&id);
+        let typing = matches!(self.typing, Some((Part::KeyField(j), _)) if j == i);
+        let naming = matches!(self.typing, Some((Part::ModelField(j), _)) if j == i);
+        let model = if naming { Part::ModelField(i) } else { Part::Model(i) };
+        let mut parts = Vec::new();
+        match id {
+            crate::app::voice::APPLE => {}
+            "model" => {
+                let models = crate::app::voice::known().models;
+                if !models.helper {
+                    return Vec::new();
+                }
+                parts.push(Part::Model(i));
+                if models.chosen(&now.settings.voice).is_some_and(|m| m.state != "ready") {
+                    parts.push(Part::AddKey(i));
+                }
+                if models.chosen(&now.settings.voice).is_some_and(|m| m.state != "ready") {
+                    return parts;
+                }
+            }
+            "computer" => parts.push(Part::Model(i)),
+            "server" => {
+                parts.push(Part::Server);
+                if crate::hearing::providers::root(&now.settings.voice.server).is_some() {
+                    if typing {
+                        parts.push(Part::KeyField(i));
+                        if crate::hearing::keys::has(id) {
+                            parts.push(Part::Forget(i));
+                        }
+                    } else {
+                        parts.extend([model, Part::AddKey(i)]);
+                    }
+                }
+            }
+            _ if typing && ready => parts.extend([Part::KeyField(i), Part::Forget(i)]),
+            _ if typing => parts.push(Part::KeyField(i)),
+            _ if ready => parts.extend([model, Part::AddKey(i)]),
+            _ => parts.push(Part::AddKey(i)),
+        }
+        parts.push(Part::Pick(i));
+        parts
     }
 
     /// What closing the card keeps: a field's value to write. While it
@@ -1877,6 +2262,44 @@ impl SettingsScreen {
                 Answer::default()
             }
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
+            Part::Pick(i) => {
+                let id = crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default();
+                let ready = crate::app::voice::known().ready.contains(&id);
+                match id {
+                    "computer" if settings.voice.hears.starts_with("computer ") => Answer::default(),
+                    "computer" => match form.rect(Part::Model(i)) {
+                        Some(r) => Outcome::Menu(Part::Model(i), r).into(),
+                        None => Answer::default(),
+                    },
+                    crate::app::voice::APPLE => write("voice-hears", id.into()),
+                    "model" if ready => write("voice-hears", id.into()),
+                    "model" => match form.rect(Part::Model(i)) {
+                        Some(r) => Outcome::Menu(Part::Model(i), r).into(),
+                        None => Answer::default(),
+                    },
+                    "server" if crate::hearing::providers::root(&settings.voice.server).is_none() => {
+                        self.open(Part::Server, now);
+                        Answer::default()
+                    }
+                    "server" => write("voice-hears", id.into()),
+                    _ if ready => write("voice-hears", id.into()),
+                    _ => {
+                        self.open(Part::KeyField(i), now);
+                        Answer::default()
+                    }
+                }
+            }
+            // Of the models on this computer, the button downloads or stops.
+            Part::AddKey(i) if crate::app::voice::HEARS.get(usize::from(i)) == Some(&"model") => Outcome::VoiceModel.into(),
+            Part::AddKey(i) => {
+                self.open(Part::KeyField(i), now);
+                Answer::default()
+            }
+            Part::Test => Outcome::VoiceTest.into(),
+            Part::Forget(i) => {
+                self.typing = None;
+                Outcome::VoiceForget(i).into()
+            }
             menu if menu.menu() => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
@@ -2377,7 +2800,11 @@ impl SettingsScreen {
                     p.saved(Rect { x: r.x + r.width - w - p.px(8.), width: w, ..r }, theme);
                     text.width -= w + p.px(6.);
                 }
+                let key_shape = |i: u8| crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| crate::hearing::providers::of(id)).map_or("Your key", |p| if p.key_shape.is_empty() { "Your key" } else { p.key_shape });
                 let empty = match part {
+                    Part::KeyField(i) => key_shape(i),
+                    Part::ModelField(_) => "The model's name, as the service writes it",
+                    Part::Server => "http://localhost:8000/v1",
                     Part::Command => "Login shell",
                     Part::Words => "None yet",
                     Part::SoundFile => "Moonship's tones",
@@ -2385,6 +2812,11 @@ impl SettingsScreen {
                     _ => "~",
                 };
                 if let Some((_, field)) = typing {
+                    // A key is never drawn: a dot for each of its letters.
+                    if let Part::KeyField(_) = part {
+                        let masked = TextField::new("•".repeat(field.value.chars().count()), false);
+                        return masked.paint_in(Style::Quiet, p, theme, text, true, empty);
+                    }
                     return field.paint_in(Style::Quiet, p, theme, text, true, empty);
                 }
                 let value = Self::shows(part, now);
@@ -2413,13 +2845,40 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace => {
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace | Part::AddKey(_) | Part::Test | Part::Forget(_) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
+            }
+            Part::Pick(i) => {
+                // A round: filled where it hears now.
+                let on = Self::picked(i, now);
+                let side = p.px(18.);
+                let ring = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+                let ink = if state.off { c.tertiary } else if on { theme.accent() } else { c.secondary };
+                p.fill(ring, 9., tint(ink, if on { 0xff } else { 0x90 }));
+                let inner = Rect { x: ring.x + p.px(1.5), y: ring.y + p.px(1.5), width: ring.width - p.px(3.), height: ring.height - p.px(3.) };
+                p.fill(inner, 7.5, tint(theme.plane(2), 0xff));
+                if on {
+                    let dot = Rect { x: ring.x + p.px(5.), y: ring.y + p.px(5.), width: ring.width - p.px(10.), height: ring.height - p.px(10.) };
+                    p.fill(dot, 4., tint(ink, 0xff));
+                }
+                if state.hover && !on {
+                    p.fill(ring, 9., tint(c.label, 0x14));
+                }
             }
             menu if menu.menu() => the::select(p, r, &Self::shows(part, now), state, theme),
             _ => {}
         }
         None
+    }
+
+    /// Whether who hears, by its place, hears now.
+    fn picked(i: u8, now: &Now) -> bool {
+        let hears = &now.settings.voice.hears;
+        match crate::app::voice::HEARS.get(usize::from(i)).copied() {
+            Some("computer") => hears.starts_with("computer "),
+            Some(id) => hears == id,
+            None => false,
+        }
     }
 
     /// Whether a way of what rings is ticked.
@@ -2495,6 +2954,16 @@ impl SettingsScreen {
                 Part::Sends => "voice-sends".to_owned(),
                 Part::Silence => "voice-silence".to_owned(),
                 Part::Words => "voice-words".to_owned(),
+                Part::Pick(i) => format!("voice-hears.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::Model(i) => format!("voice-model.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::AddKey(i) => format!("voice-key.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::KeyField(i) => format!("voice-key-field.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::ModelField(i) => format!("voice-model-field.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::Forget(i) => format!("voice-forget.{}", crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default()),
+                Part::Server => "voice-server".to_owned(),
+                Part::Microphone => "voice-microphone".to_owned(),
+                Part::Test => "voice-test".to_owned(),
+                Part::Tidy => "voice-tidy".to_owned(),
                 Part::Browser => "browser-profiles".to_owned(),
                 Part::Projects => "projects".to_owned(),
             };
@@ -2512,6 +2981,8 @@ impl SettingsScreen {
                 Part::Ghostty => (if now.settings.ghostty_keys { "on" } else { "off" }).into(),
                 Part::Merged => (if now.settings.rings.done_when_merged { "on" } else { "off" }).into(),
                 Part::Voice => (if now.settings.voice.on { "on" } else { "off" }).into(),
+                Part::Pick(i) => (if Self::picked(i, now) { "on" } else { "off" }).into(),
+                Part::KeyField(_) => String::new(),
                 Part::Sends if Self::usable(part, now) => (if now.settings.voice.sends { "on" } else { "off" }).into(),
                 Part::Way(..) if Self::usable(part, now) => (if self.ticked(part, now) { "on" } else { "off" }).into(),
                 Part::Way(..) => format!("off {}", if self.ticked(part, now) { "on" } else { "off" }),
@@ -2561,7 +3032,9 @@ impl SettingsScreen {
                 said if said.is_empty() => "caret".to_owned(),
                 said => said.trim_start().to_owned(),
             };
-            let _ = writeln!(out, "field {} {r} {state} {}", part.field_name(), field.value);
+            let value = if let Part::KeyField(_) = part { "•".repeat(field.value.chars().count()) } else { field.value.clone() };
+            let state = if let Part::KeyField(_) = part { "typed".to_owned() } else { state };
+            let _ = writeln!(out, "field {} {r} {state} {value}", part.field_name());
         }
         out
     }

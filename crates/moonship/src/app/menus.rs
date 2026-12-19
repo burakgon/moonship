@@ -519,9 +519,7 @@ const EDIT: Menu = Menu {
         Separator,
         Do("Add to Chat", Command::AddToChat as isize, "l", COMMAND | SHIFT),
         // Shown with its key; the view takes the key itself, held or not.
-        #[cfg(target_os = "macos")]
         Separator,
-        #[cfg(target_os = "macos")]
         Do("Start Talking", Command::Talk as isize, " ", COMMAND | SHIFT),
     ],
 };

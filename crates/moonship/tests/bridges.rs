@@ -58,6 +58,8 @@ impl Client {
         c.args(args)
             .env("HOME", &self.0)
             .env("MOONSHIP_SETTINGS", self.0.join("config/settings"))
+            // No talking: on Linux it would find the system's recorder.
+            .env("MOONSHIP_RECORDER", "none")
             .env("MOONSHIP_RUNTIME_DIR", self.0.join("r"))
             .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
             // Nothing keeps the computer awake for a test, but the

@@ -50,6 +50,7 @@ methods! {
     fn record_permission() -> isize = Instance c"AVAudioApplication" c"recordPermission";
     fn request_record_permission(handler: BlockPtr) = Class c"AVAudioApplication" c"requestRecordPermissionWithCompletionHandler:";
     fn input_node() -> Id = Instance c"AVAudioEngine" c"inputNode";
+    fn audio_unit() -> *mut c_void = Instance c"AVAudioIONode" c"audioUnit";
     fn prepare_engine() = Instance c"AVAudioEngine" c"prepare";
     fn start_engine(error: *mut Id) -> bool = Instance c"AVAudioEngine" c"startAndReturnError:";
     fn stop_engine() = Instance c"AVAudioEngine" c"stop";
@@ -387,8 +388,21 @@ struct Shared {
     done: AtomicBool,
     /// macOS stopped the engine: the microphone changed or went.
     moved: AtomicBool,
+    /// Recording alone: the sound kept, 16 kHz mono, for a hearer that
+    /// takes it whole; the microphone's rate; and where the next sample
+    /// falls between two of the microphone's.
+    record: bool,
+    pcm: Mutex<Vec<i16>>,
+    rate: f64,
+    phase: Mutex<f64>,
     waker: Waker,
 }
+
+/// The rate a recording is kept at: what every hearer of a whole
+/// recording takes.
+pub const RATE: u32 = 16_000;
+/// At most this many samples are kept: ten minutes.
+const MOST_SAMPLES: usize = RATE as usize * 600;
 
 // SAFETY: the request is only sent `appendAudioPCMBuffer:`, which Apple's
 // samples call from the tap's thread, and is otherwise touched by the
@@ -410,7 +424,7 @@ impl Shared {
 pub struct Listener {
     engine: Retained,
     input: Id,
-    recognizer: Retained,
+    recognizer: Option<Retained>,
     task: Option<Retained>,
     shared: Arc<Shared>,
     words: Vec<String>,
@@ -433,43 +447,73 @@ pub enum Fault {
     NoMicrophone,
     /// A microphone that would not start.
     Microphone(String),
+    /// The microphone chosen is not connected.
+    Absent,
     Other(String),
 }
 
+/// What listening is for: the Mac's own recognizer, in a language and told
+/// the person's words; or the sound alone, kept for a hearer elsewhere.
+#[derive(Debug, Clone, Copy)]
+pub enum Mode<'a> {
+    Recognize { language: &'a str, words: &'a [String] },
+    Record,
+}
+
 impl Listener {
-    /// Starts listening in `language` (`tr-TR`), the recognizer told the
-    /// person's `words` (at most a hundred are taken). Only after the
-    /// person allowed both, or macOS would ask now; never from a test.
-    pub fn start(language: &str, words: &[String], waker: Waker) -> Result<Listener, Fault> {
+    /// Starts listening: in `language` (`tr-TR`), the recognizer told the
+    /// person's `words` (at most a hundred are taken); or recording alone.
+    /// `microphone` is the id of the one chosen, none for the Mac's own.
+    /// Only after the person allowed what it needs, or macOS would ask now;
+    /// never from a test.
+    pub fn start(mode: Mode<'_>, microphone_id: Option<&str>, waker: Waker) -> Result<Listener, Fault> {
         ready().map_err(Fault::Other)?;
-        if microphone() != Access::Allowed || recognition() != Access::Allowed {
+        let recognizes = matches!(mode, Mode::Recognize { .. });
+        if microphone() != Access::Allowed || recognizes && recognition() != Access::Allowed {
             return Err(Fault::Other("not allowed".into()));
         }
         let other = |what: &str| Fault::Other(what.to_owned());
         let engine_class = objc::class(c"AVAudioEngine").ok_or_else(|| other("no AVAudioEngine"))?;
-        let recognizer_class = objc::class(c"SFSpeechRecognizer").ok_or_else(|| other("no SFSpeechRecognizer"))?;
-        let locale_class = objc::class(c"NSLocale").ok_or_else(|| other("no NSLocale"))?;
-        let id = cf::string(language).map_err(Fault::Other)?;
+        let (language, words) = match mode {
+            Mode::Recognize { language, words } => (language, words),
+            Mode::Record => ("", &[][..]),
+        };
         objc::autoreleasepool(|| {
             // SAFETY: objects made here are owned (alloc and init) or
             // autoreleased and used within the pool; the input node lives
             // as long as its engine, which the listener keeps.
             unsafe {
-                let locale = locale_with_identifier(locale_class, id.as_id());
-                if locale.is_null() {
-                    return Err(Fault::Language(language.to_owned()));
-                }
-                let recognizer = Retained::take(init_with_locale(alloc(recognizer_class), locale)).ok_or_else(|| Fault::Language(language.to_owned()))?;
-                if !supports_on_device(recognizer.id()) {
-                    return Err(Fault::Language(language.to_owned()));
-                }
-                if !recognizer_available(recognizer.id()) {
-                    return Err(Fault::Unavailable);
-                }
+                let recognizer = if recognizes {
+                    let recognizer_class = objc::class(c"SFSpeechRecognizer").ok_or_else(|| other("no SFSpeechRecognizer"))?;
+                    let locale_class = objc::class(c"NSLocale").ok_or_else(|| other("no NSLocale"))?;
+                    let id = cf::string(language).map_err(Fault::Other)?;
+                    let locale = locale_with_identifier(locale_class, id.as_id());
+                    if locale.is_null() {
+                        return Err(Fault::Language(language.to_owned()));
+                    }
+                    let recognizer = Retained::take(init_with_locale(alloc(recognizer_class), locale)).ok_or_else(|| Fault::Language(language.to_owned()))?;
+                    if !supports_on_device(recognizer.id()) {
+                        return Err(Fault::Language(language.to_owned()));
+                    }
+                    if !recognizer_available(recognizer.id()) {
+                        return Err(Fault::Unavailable);
+                    }
+                    Some(recognizer)
+                } else {
+                    None
+                };
                 let engine = Retained::take(init(alloc(engine_class))).ok_or_else(|| other("no audio engine"))?;
                 let input = input_node(engine.id());
                 if input.is_null() {
                     return Err(Fault::NoMicrophone);
+                }
+                // The microphone chosen, before its format is read: the
+                // format is then that microphone's.
+                if let Some(id) = microphone_id {
+                    let unit = audio_unit(input);
+                    if unit.is_null() || crate::audio::choose(unit, id).is_err() {
+                        return Err(Fault::Absent);
+                    }
                 }
                 // The hardware's side and the side a tap sees: both must
                 // have a rate and a channel, or installing a tap raises an
@@ -492,10 +536,16 @@ impl Listener {
                     wake_every: (rate / 20.0).max(1.0) as u64,
                     done: AtomicBool::new(false),
                     moved: AtomicBool::new(false),
+                    record: !recognizes,
+                    pcm: Mutex::new(Vec::new()),
+                    rate,
+                    phase: Mutex::new(0.0),
                     waker,
                 });
                 let mut listener = Listener { engine, input, recognizer, task: None, shared, words: words.iter().take(100).cloned().collect(), tapped: false, observer: None };
-                listener.recognize()?;
+                if recognizes {
+                    listener.recognize()?;
+                }
                 // macOS stops the engine when the microphone changes or
                 // goes, and says so on a queue of its own: the window is
                 // woken to finish, with what was heard kept. Nothing else
@@ -577,7 +627,8 @@ impl Listener {
                         shared.push(Heard::Failed { domain, code, text });
                     }
                 });
-                let task = recognition_task(self.recognizer.id(), request.id(), handler.as_ptr());
+                let Some(recognizer) = &self.recognizer else { return Ok(()) };
+                let task = recognition_task(recognizer.id(), request.id(), handler.as_ptr());
                 self.task = Retained::retain(task);
                 *self.shared.request.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(request);
             }
@@ -614,7 +665,7 @@ impl Listener {
     /// Hears on after the recognizer ended what it heard, while the person
     /// goes on talking.
     pub fn again(&mut self) -> Result<(), Fault> {
-        if self.shared.done.load(Ordering::Acquire) {
+        if self.shared.done.load(Ordering::Acquire) || self.recognizer.is_none() {
             return Ok(());
         }
         self.recognize()
@@ -629,6 +680,12 @@ impl Listener {
             // SAFETY: a live request.
             unsafe { end_audio(request.id()) };
         }
+    }
+
+    /// The sound recorded so far, 16 kHz mono, taken: none when it
+    /// recognizes.
+    pub fn recorded(&self) -> Vec<i16> {
+        std::mem::take(&mut *self.shared.pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     /// Stops listening, and throws away what was heard.
@@ -673,6 +730,45 @@ fn usable(rate: f64, channels: u32) -> bool {
 }
 
 impl Shared {
+    /// Keeps a moment of sound at 16 kHz, its first channel, each sample
+    /// drawn between the two of the microphone's it falls between.
+    ///
+    /// # Safety
+    /// `buffer` is a live buffer of float samples, as the input node gives.
+    unsafe fn keep(&self, buffer: Id) {
+        // SAFETY: as the caller says.
+        let (first, frames, stride) = unsafe {
+            let channels = float_channel_data(buffer).cast::<*const f32>();
+            if channels.is_null() || (*channels).is_null() {
+                return;
+            }
+            (*channels, frame_length(buffer) as usize, buffer_stride(buffer).max(1))
+        };
+        let step = self.rate / f64::from(RATE);
+        if !step.is_finite() || step <= 0.0 {
+            return;
+        }
+        let mut pcm = self.pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut phase = self.phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sample = |i: usize| -> f32 {
+            // SAFETY: `i` is below `frames`, each `stride` apart.
+            let value = unsafe { *first.add(i * stride) };
+            if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 }
+        };
+        while *phase < frames as f64 && pcm.len() < MOST_SAMPLES {
+            let at = *phase as usize;
+            let between = (*phase - at as f64) as f32;
+            let next = if at + 1 < frames { sample(at + 1) } else { sample(at) };
+            let value = sample(at) * (1.0 - between) + next * between;
+            pcm.push((value * f32::from(i16::MAX)) as i16);
+            *phase += step;
+        }
+        *phase -= frames as f64;
+        if *phase < 0.0 {
+            *phase = 0.0;
+        }
+    }
+
     /// A moment of sound from the microphone, on its thread: to the
     /// recognizer, and how loud it is for the window.
     fn feed(&self, buffer: Id) {
@@ -699,7 +795,10 @@ impl Shared {
                 (((sum / frames as f64).sqrt()) as f32, peak.min(1.0), frames)
             }
         };
-        if let Some(request) = self.request.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+        if self.record {
+            // SAFETY: as above.
+            unsafe { self.keep(buffer) };
+        } else if let Some(request) = self.request.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
             // SAFETY: a live request, and the buffer the tap was given.
             unsafe { append_buffer(request.id(), buffer) };
         }

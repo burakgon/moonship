@@ -1,0 +1,242 @@
+//! Hearing with a Whisper model as one talks (the `hear` part's helper):
+//! on this computer, or on another over the bridge. The microphone records
+//! here; its sound goes to the model as it comes, and the words come back
+//! settled and tentative, as the Mac's own recognizer gives them. The model
+//! is loaded and fed on a thread of its own: the window never waits on it.
+
+use super::ear::{Failure, Hearing, Heard};
+use crate::app::connection::Connection;
+use crate::hear::listen::Heard as Said;
+use desktop::window::Waker;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::time::Duration;
+
+/// Where the model is.
+#[derive(Clone)]
+pub enum Way {
+    Here(String),
+    There(Connection, String),
+}
+
+enum Order {
+    Sound(Vec<f32>),
+    Stop,
+    Cancel,
+}
+
+/// What the thread tells.
+enum Told {
+    Words { settled: String, tentative: String },
+    Slow,
+    Done,
+    Failed(String),
+}
+
+/// Either kind of hearing the `hear` part gives.
+enum Model {
+    Here(crate::hear::listen::Listening),
+    There(crate::hear::over::Remote),
+}
+
+impl Model {
+    fn send(&mut self, samples: &[f32]) -> Result<(), String> {
+        match self {
+            Model::Here(l) => l.send(samples),
+            Model::There(r) => r.send(samples),
+        }
+    }
+    fn stop(&mut self) {
+        match self {
+            Model::Here(l) => l.stop(),
+            Model::There(r) => r.stop(),
+        }
+    }
+    fn cancel(&mut self) {
+        match self {
+            Model::Here(l) => l.cancel(),
+            Model::There(r) => r.cancel(),
+        }
+    }
+    fn next(&mut self, wait: Duration) -> Option<Said> {
+        match self {
+            Model::Here(l) => l.next(wait),
+            Model::There(r) => r.next(wait),
+        }
+    }
+}
+
+pub struct Streamed {
+    recording: Box<dyn Hearing>,
+    orders: Sender<Order>,
+    told: Receiver<Told>,
+    settled: String,
+    tentative: String,
+    stopped: bool,
+    done: bool,
+    slow: bool,
+}
+
+impl Streamed {
+    /// Begins: the model is loaded beside the window while the microphone
+    /// already records; nothing said is lost meanwhile.
+    pub fn begin(recording: Box<dyn Hearing>, way: Way, language: Option<String>, waker: &Waker) -> Streamed {
+        let (orders, inbox) = mpsc::channel::<Order>();
+        let (tell, told) = mpsc::channel::<Told>();
+        let waker = waker.clone();
+        let spawned = std::thread::Builder::new().name("voice-model".into()).spawn(move || {
+            let language = language.unwrap_or_else(|| "auto".into());
+            let model = match way {
+                Way::Here(id) => crate::hear::listen::listen(&id, &language, false).map(Model::Here),
+                Way::There(route, id) => route
+                    .stream(false)
+                    .map_err(|_| "That computer cannot be reached.".to_owned())
+                    .and_then(|stream| crate::hear::over::Remote::begin(stream, &id, &language, false))
+                    .map(Model::There),
+            };
+            let mut model = match model {
+                Ok(model) => model,
+                Err(why) => {
+                    let _ = tell.send(Told::Failed(why));
+                    waker.wake();
+                    return;
+                }
+            };
+            let mut ending = false;
+            loop {
+                loop {
+                    match inbox.try_recv() {
+                        Ok(Order::Sound(samples)) if !ending => {
+                            if let Err(why) = model.send(&samples) {
+                                let _ = tell.send(Told::Failed(why));
+                                waker.wake();
+                                return;
+                            }
+                        }
+                        Ok(Order::Sound(_)) => {}
+                        Ok(Order::Stop) if !ending => {
+                            ending = true;
+                            model.stop();
+                        }
+                        Ok(Order::Stop) => {}
+                        Ok(Order::Cancel) | Err(TryRecvError::Disconnected) => {
+                            model.cancel();
+                            while let Some(said) = model.next(Duration::from_millis(500)) {
+                                if matches!(said, Said::Done { .. } | Said::Error(_)) {
+                                    break;
+                                }
+                            }
+                            return;
+                        }
+                        Err(TryRecvError::Empty) => break,
+                    }
+                }
+                let Some(said) = model.next(Duration::from_millis(20)) else { continue };
+                let told = match said {
+                    Said::Words { settled, tentative } => Told::Words { settled, tentative },
+                    Said::Slow => Told::Slow,
+                    Said::Done { .. } => Told::Done,
+                    Said::Error(why) => Told::Failed(why),
+                };
+                let last = matches!(told, Told::Done | Told::Failed(_));
+                if tell.send(told).is_err() {
+                    return;
+                }
+                waker.wake();
+                if last {
+                    return;
+                }
+            }
+        });
+        if spawned.is_err() {
+            let (tell, told2) = mpsc::channel();
+            let _ = tell.send(Told::Failed("Moonship could not start hearing.".into()));
+            return Streamed { recording, orders, told: told2, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false };
+        }
+        Streamed { recording, orders, told, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false }
+    }
+
+    /// The sound recorded since last, to the model.
+    fn feed(&mut self) {
+        let pcm = self.recording.recorded();
+        if !pcm.is_empty() {
+            let samples: Vec<f32> = pcm.iter().map(|&s| f32::from(s) / 32768.).collect();
+            let _ = self.orders.send(Order::Sound(samples));
+        }
+    }
+}
+
+impl Hearing for Streamed {
+    fn take(&mut self) -> Vec<Heard> {
+        // The recording's own moments, for its level.
+        let _ = self.recording.take();
+        if !self.stopped {
+            self.feed();
+        }
+        let mut out = Vec::new();
+        while let Ok(told) = self.told.try_recv() {
+            match told {
+                Told::Words { settled, tentative } => {
+                    self.settled.push_str(&settled);
+                    self.tentative = tentative;
+                    out.push(Heard::Words { text: format!("{}{}", self.settled, self.tentative).trim().to_owned(), last: false });
+                }
+                Told::Slow => self.slow = true,
+                Told::Done => {
+                    self.done = true;
+                    out.push(Heard::Words { text: std::mem::take(&mut self.settled).trim().to_owned(), last: true });
+                    self.tentative.clear();
+                }
+                Told::Failed(why) => {
+                    self.done = true;
+                    out.push(Heard::Failed(Failure::Other(why)));
+                }
+            }
+        }
+        out
+    }
+
+    fn level(&self) -> (f32, f32, u64) {
+        self.recording.level()
+    }
+
+    fn running(&self) -> bool {
+        self.recording.running()
+    }
+
+    fn moved(&self) -> bool {
+        self.recording.moved()
+    }
+
+    fn again(&mut self) -> Result<(), Failure> {
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        if !self.stopped {
+            self.recording.finish();
+            self.feed();
+            self.stopped = true;
+            let _ = self.orders.send(Order::Stop);
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.recording.cancel();
+        self.stopped = true;
+        let _ = self.orders.send(Order::Cancel);
+    }
+
+    fn slow(&self) -> bool {
+        self.slow
+    }
+
+    fn pending(&self) -> bool {
+        !self.done
+    }
+}
+
+impl Drop for Streamed {
+    fn drop(&mut self) {
+        let _ = self.orders.send(Order::Cancel);
+    }
+}

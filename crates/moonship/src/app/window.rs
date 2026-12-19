@@ -568,6 +568,7 @@ fn open(
         chats: Default::default(),
         talks: Default::default(),
         voice: Default::default(),
+        voice_remote: None,
         notebooks: Notebooks::default(),
         review_split: !control && native::remembered(REVIEW_SPLIT),
         pull_request: None,
@@ -1246,6 +1247,8 @@ struct Viewer {
     talks: super::talk::Talks,
     /// Talking instead of typing (0.29).
     voice: super::voice::Voice,
+    /// The computer and the service a key typed next is for.
+    voice_remote: Option<(String, String)>,
     notebooks: Notebooks,
     /// Diffs are read in two columns.
     review_split: bool,
