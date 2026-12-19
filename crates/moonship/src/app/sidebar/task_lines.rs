@@ -88,7 +88,6 @@ pub fn local(has_terminal: impl Fn(u32) -> bool) -> Vec<TaskLine> {
     use crate::tasks::store::{End, Place};
     let book = crate::tasks::store::read();
     let now = crate::core::seconds();
-    let clock = crate::plan_stop::clock(now);
     book.tasks
         .iter()
         .map(|task| {
@@ -106,7 +105,7 @@ pub fn local(has_terminal: impl Fn(u32) -> bool) -> Vec<TaskLine> {
             };
             let last_words = last.map_or_else(
                 || if task.on { "Not run yet".to_owned() } else { "Off".to_owned() },
-                |run| format!("{} · {}", clock(u64::try_from(run.slot.max(run.began)).unwrap_or(0)), ended(run.end)),
+                |run| format!("{} · {}", when(u64::try_from(run.slot.max(run.began)).unwrap_or(0), now), ended(run.end)),
             );
             let folder = match &task.place {
                 Place::New { folder, .. } | Place::Conversation { folder, .. } => folder.clone(),
@@ -131,4 +130,26 @@ pub fn local(has_terminal: impl Fn(u32) -> bool) -> Vec<TaskLine> {
             }
         })
         .collect()
+}
+
+/// When a run was, short, by this computer's clock: "Today 09:00",
+/// "Yesterday 09:00", "Sat 09:00" within the week, else "19 Dec 09:00", as
+/// the tasks part tells it.
+pub fn when(at: u64, now: u64) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]; // 1970-01-01 was a Thursday.
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let offset = crate::sys::utc_offset(at);
+    let (at, now) = (at as i64 + offset, now as i64 + offset);
+    let day = at.div_euclid(86_400);
+    let minutes = at.rem_euclid(86_400) / 60;
+    let clock = format!("{:02}:{:02}", minutes / 60, minutes % 60);
+    match now.div_euclid(86_400) - day {
+        ..=0 => format!("Today {clock}"),
+        1 => format!("Yesterday {clock}"),
+        2..=6 => format!("{} {clock}", DAYS[day.rem_euclid(7) as usize]),
+        _ => {
+            let (_, month, date) = crate::crash::civil(day.max(0) as u64);
+            format!("{date} {} {clock}", MONTHS[(month as usize).clamp(1, 12) - 1])
+        }
+    }
 }
