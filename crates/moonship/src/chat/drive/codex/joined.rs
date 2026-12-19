@@ -6,6 +6,8 @@
 //! chat's own (`own`), which Codex's own program joins in the Terminal when
 //! the person wants it there. Nothing is typed into a Terminal.
 
+mod parity;
+
 use super::items;
 use super::own::{self, Chosen, Own};
 use crate::chat::drive::claude::uuid_of;
@@ -63,6 +65,8 @@ enum For {
     /// Whether another conversation that asks is a sub-agent's of this one.
     Whose(Beside),
     Rest,
+    /// A request of the chat's panels (0.29): its key, and what it was.
+    Look(String, &'static str),
 }
 
 /// What another conversation the server has open asks.
@@ -1056,6 +1060,7 @@ impl Joined {
     fn answered(&mut self, id: u64, message: &J) {
         let error = message.get("error").map(|e| e.str("message").unwrap_or("It did not say why.").to_owned());
         match (self.pending.remove(&id), error) {
+            (Some(For::Look(key, what)), error) => self.answered_for_panel(key, what, error.map_or_else(|| Ok(message.get("result").cloned().unwrap_or_default()), Err)),
             (Some(For::Whose(beside)), None) => self.whose(beside, message.get("result").unwrap_or(&J::Null)),
             (Some(For::Models), None) => self.models = message.get("result").map(|r| r.arr("data").to_vec()).unwrap_or_default(),
             (Some(For::Kept), None) => self.reverted(message.get("result").unwrap_or(&J::Null)),
@@ -1219,6 +1224,11 @@ impl Joined {
         let own = self.own_ref().is_some();
         if own {
             can.push(J::from("terminal"));
+        }
+        // What its panels ask of Codex's server (0.29).
+        can.extend(["mcp", "shell", "review"].map(J::from));
+        if own && !self.active && !self.session.is_empty() {
+            can.push(J::from("clear"));
         }
         if self.active {
             can.push(J::from("stop"));
@@ -1430,6 +1440,14 @@ impl Driver for Joined {
             self.events.push(Event::Gone(vec![message.id.to_owned()]));
             return Ok(false);
         }
+        // `/init` with Codex's own words; the conversation shows `/init`.
+        if command == Some("init") && message.text.trim() == "/init" {
+            let words = self.init()?;
+            let item = J::obj().with("id", message.id).with("kind", "user").with("text", "/init").with("files", J::Arr(Vec::new())).with("key", message.key);
+            self.out.put(uuid_of(message.key), item, words, false, None);
+            self.give(Instant::now());
+            return Ok(false);
+        }
         if let Some(command) = command.filter(|command| COMMANDS.contains(command)) {
             return Err(format!("Codex takes /{command} in the Terminal only."));
         }
@@ -1576,8 +1594,15 @@ impl Driver for Joined {
         Err("Codex has nothing to do about this here.".into())
     }
 
+    fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        self.panel_asks(key, what, request)
+    }
+
     fn commands(&mut self) -> J {
-        J::Arr(vec![J::obj().with("name", "/compact").with("about", "Sum up the conversation so far, to make room").with("hint", "")])
+        J::Arr(vec![
+            J::obj().with("name", "/compact").with("about", "Sum up the conversation so far, to make room").with("hint", ""),
+            J::obj().with("name", "/init").with("about", "Write an AGENTS.md with what Codex should know of this project").with("hint", ""),
+        ])
     }
 
     fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
@@ -1586,6 +1611,20 @@ impl Driver for Joined {
             "compact" if self.away.is_some() => Err(GONE.into()),
             "compact" => {
                 self.call("thread/compact/start", self.thread(), For::Choice);
+                Ok(())
+            }
+            // A chat's own begins another conversation at Codex's (0.29),
+            // as `/new` does there; what was said stays in sight.
+            "clear" if self.own_ref().is_none() => Err("It goes on in the Terminal: begin anew there.".into()),
+            "clear" if self.active => Err("Begin anew once it is quiet.".into()),
+            "clear" => {
+                self.session.clear();
+                self.context = None;
+                self.events.push(Event::Session(String::new()));
+                self.notes += 1;
+                let id = format!("anew-{}-{}", self.notes, self.tag);
+                self.note(&id, "plain", "A new conversation begins here: Codex no longer has what was said above in mind.");
+                self.tell_state();
                 Ok(())
             }
             _ => Err("Do it in the Terminal.".into()),

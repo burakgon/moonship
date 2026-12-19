@@ -105,6 +105,8 @@ pub(super) enum TalkDo {
     CopyLast,
     Compact,
     Clear,
+    /// A panel of the agent's own (0.29, `window/parity.rs`).
+    Panel(&'static str),
 }
 
 #[derive(Default)]
@@ -195,7 +197,7 @@ impl Viewer {
         let Some(state) = self.talks.options(&self.connection, id) else { return };
         let mut menu = Menu::new();
         let of = |name: &str| state.arr("options").iter().find(|o| o.str("id") == Some(name)).cloned();
-        let names: &[&str] = if option == "model" { &["model", "effort"] } else { &[option] };
+        let names: &[&str] = if option == "model" { &["model", "effort", "thinking"] } else { &[option] };
         for name in names {
             let Some(o) = of(name) else { continue };
             menu.rule();
@@ -506,6 +508,7 @@ impl Viewer {
             if self.talks.can(&self.connection, id, "clear") {
                 menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
             }
+            self.panel_items(&mut menu, id);
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
@@ -832,6 +835,7 @@ impl Viewer {
             }
             TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),
             TalkDo::Clear => self.talks.act(&self.connection, id, crate::app::talk::Act::Clear),
+            TalkDo::Panel(of) => self.open_panel(view, id, of),
         }
         view.request_frame();
     }

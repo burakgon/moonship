@@ -4,12 +4,14 @@
 //! journal and serves it on a socket of its own; the same command reads,
 //! sends, stops and answers from a script.
 
+mod asked;
 pub mod diff;
 mod drive;
 /// The id of the step a new workspace's setup is in a chat.
 pub use drive::setup::STEP as SETUP_STEP;
 /// What speaks with Codex's shared server, which `usage` asks too.
 pub(crate) use drive::socket::Socket;
+mod holds;
 mod host;
 pub use host::session_of;
 pub(crate) mod journal;
@@ -378,6 +380,10 @@ fn program(start: Start) -> Result<(), String> {
                     // the mode of the person's own settings (rule 7).
                     let mut claude = drive::claude::Claude::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode);
                     claude.begun(talk.head.str("begun") == Some("yes"));
+                    // Thinking as it was chosen for this conversation (0.29).
+                    if let Some(thinking) = chosen("thinking") {
+                        let _ = drive::Driver::option(&mut claude, "thinking", &js::J::from(thinking));
+                    }
                     Box::new(claude)
                 }
                 Some("codex") => {

@@ -391,6 +391,60 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      "terminal"; a compact may carry "words" (0.29):
                                                                      what Claude Code is to keep
 
+The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory", "rules"
+and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", "shell", "background", "thinking",
+"review" where the agent has them); an older program answers that it does not know the request, and a client leaves the
+panel out. These answers may come after others: by their key, once the agent or a look at its files has answered, within
+20 seconds, else "Claude Code did not answer. Try again." (the agent's name) or "The files did not answer in time. Try
+again." A look is read anew each time; a change counts once for its key.
+
+    {"key","do":"look","at":"status"}                                → {"re","agent","version"?,"email"?,"plan"?,"folder",
+                                                                     "place","branch"?,"session"?,"model"?,"effort"?,
+                                                                     "mode"?,"profile"?}: `place` is the folder from home
+                                                                     with ~; "status" is in every chat's `can`
+    {"key","do":"look","at":"context"}                               → {"re","used","of","compacts"?,"kinds":[{"name",
+                                                                     "tokens","later"?}],"files"?:[{"path","shown",
+                                                                     "tokens"}]}: what fills it by kind, as Claude Code
+                                                                     counts it; `later`: loaded when it is used
+    {"key","do":"look","at":"mcp"}                                   → {"re","servers":[{"name","state":"on|off|signin|
+                                                                     starting|failed|ready","where"?,"why"?,"version"?,
+                                                                     "tools":[{"name","about"}],"can":["toggle",
+                                                                     "reconnect","signin"]}]}
+    {"key","do":"mcp","server","act":"on|off|reconnect"}             → the servers as `look` gives them, after the change
+    {"key","do":"mcp","server","act":"signin"}                       → {"re","url"?,"waits"}: the page to sign in on;
+                                                                     `waits`: Claude Code waits for the address the
+                                                                     browser ends on
+    {"key","do":"mcp","server","act":"finish","address"}             → the servers, once signed in
+    {"key","do":"look","at":"memory"}                                → {"re","files":[{"path","shown","kind","about",
+                                                                     "there","lines"?}],"targets":[{"path","shown","name"}]}
+                                                                     in the order the agent reads them
+    {"key","do":"remember","file","text"}                            → the memory files, with "added": a point added at the
+                                                                     end of `file`, which must be one of the targets
+    {"key","do":"look","at":"rules"}                                 → {"re","rules":[{"rule","list":"allow|ask|deny|folder|
+                                                                     unread","file","shown","where","fixed"?}]}
+    {"key","do":"forget","file","list","rule"}                       → the rules, without that one; the rest of its file is
+                                                                     kept as it was
+    {"key","do":"look","at":"agents"}                                → {"re","agents":[{"name","about","kind","path"?,
+                                                                     "shown"?,"model"?,"tools"?}]}: the project's, the
+                                                                     person's, then the agent's own ("built-in")
+    {"key","do":"new-agent"}                                         → the sub-agents with "made": a new file in the
+                                                                     project's .claude/agents
+    {"key","do":"look","at":"review"}                                → {"re","git","on"?,"branches"?,"commits"?:[{"sha",
+                                                                     "title"}],"changed"?}
+    {"key","do":"review","target":"changes|branch|commit|custom","branch"?,"sha"?,"title"?,"instructions"?}
+                                                                     Codex reviews it; what it finds comes as items
+    {"key","do":"shell","command"}                                   the line runs in the chat's folder as the agent's own
+                                                                     `!` runs it, and the agent is told it: a `step` item
+                                                                     with "verb":"run","by":"you"; Claude Code takes the
+                                                                     line and its output with the next message
+    {"key","do":"shell","stop":true}                                 stops the line that runs
+    {"key","do":"background"}                                        the command the agent runs now goes on in the
+                                                                     background (Claude Code)
+    {"key","do":"option","id":"thinking","value":"on|off"}           Claude Code thinks before it answers, or not; kept in
+                                                                     the head as `thinking`
+    {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own
+                                                                     (0.29): a new conversation begins, said by a note
+
 ## Rules that keep trust
 
 1. Nothing is sent twice. `user` items are written before they go out, carry the key as the agent's own message id where it

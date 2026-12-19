@@ -583,6 +583,17 @@ impl Talk {
     pub fn send(&mut self, after: bool) {
         if self.composer.quotes.is_empty() && self.composer.files.is_empty() && self.composer.editing.is_none() {
             let text = self.composer.text().to_owned();
+            // A line that begins with ! runs in the workspace (0.29, parity).
+            match super::panels::bang(self, &text) {
+                Some(true) => {
+                    self.composer.clear();
+                    self.composer.keep();
+                    self.say_draft(true);
+                    return;
+                }
+                Some(false) => return,
+                None => {}
+            }
             let facts = self.facts();
             if let Some((slash, rest)) = slash::typed(&text, &facts) {
                 let rest = rest.to_owned();
@@ -806,6 +817,11 @@ impl Talk {
                 self.panel = None;
                 return true;
             }
+        }
+        // The agent's keys for its modes, thinking, background and to-dos
+        // (0.29, parity).
+        if super::panels::key(self, key) {
+            return true;
         }
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;

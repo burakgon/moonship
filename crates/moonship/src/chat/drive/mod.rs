@@ -237,6 +237,9 @@ pub enum Event {
     /// A change to the chat's head, on the disk before the next tick: how
     /// many times a new workspace's setup began and ended.
     Head(J),
+    /// The answer to a request of a panel's that the driver took to answer
+    /// later (`Driver::asks`, 0.29): its key, and what it says or why not.
+    Answer(String, Result<J, String>),
 }
 
 /// A user message on its way to the agent.
@@ -313,6 +316,12 @@ pub trait Driver {
     fn act(&mut self, item: &J, action: &str) -> Result<(), String>;
     fn commands(&mut self) -> J {
         J::Arr(Vec::new())
+    }
+    /// A request of the chat's panels (0.29) that asks the agent itself:
+    /// `what` is its `do`. Answered now, or later with `Event::Answer` and
+    /// `key`; a driver that cannot says so.
+    fn asks(&mut self, _key: &str, _what: &str, _request: &J) -> Result<Option<J>, String> {
+        Err(crate::chat::asked::NOT_HERE.into())
     }
     /// compact, clear or form.
     fn control(&mut self, what: &str, request: &J) -> Result<(), String>;

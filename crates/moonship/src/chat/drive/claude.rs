@@ -4,6 +4,8 @@
 //! block is `<message>.<index>`, a step its tool call's id, a card its
 //! request's; so a frame heard twice changes the same item.
 
+mod parity;
+
 use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::chat::js::{self, J};
@@ -175,6 +177,8 @@ pub struct Claude {
     said_inside: HashMap<String, String>,
     /// What the conversation was last found to be named.
     called: String,
+    /// What the chat's panels asked and what they show (0.29).
+    parity: parity::Parity,
 }
 
 impl Claude {
@@ -234,6 +238,7 @@ impl Claude {
             cost: None,
             said_inside: HashMap::new(),
             called: String::new(),
+            parity: Default::default(),
         };
         // One taken up again has its name already.
         claude.called();
@@ -262,7 +267,8 @@ impl Claude {
 
     /// What every chat with Claude can do.
     pub fn can() -> J {
-        J::Arr(["images", "steer", "queue", "compact", "stop"].map(J::from).to_vec())
+        // From 0.29 also: begin anew, and what its panels ask (`asked`).
+        J::Arr(["images", "steer", "queue", "compact", "stop", "clear", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
     }
 
     /// Starts `claude` without its interface, and asks it what it is.
@@ -417,6 +423,9 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
+        if self.heard_for_panel(&response) {
+            return;
+        }
         if response.str("request_id") != Some("initialize") {
             return;
         }
@@ -426,6 +435,7 @@ impl Claude {
         self.models = answer.arr("models").to_vec();
         self.name_model();
         self.commands = answer.arr("commands").to_vec();
+        self.told_of_itself(&answer);
         if let Some(mode) = answer.str("current_permission_mode") {
             self.current_mode = mode.to_owned();
         }
@@ -519,12 +529,18 @@ impl Claude {
             option.set("before", self.before_plan.clone().filter(|b| !b.is_empty() && b != "plan").unwrap_or_else(|| "default".into()));
         }
         options.push(option);
+        // Whether it thinks before it answers (0.29): on, as Claude Code
+        // begins, until it is turned off.
+        let thinking = if self.parity.thinking == Some(false) { "off" } else { "on" };
+        let choices = J::Arr(vec![J::obj().with("id", "on").with("name", "Think Before Answering"), J::obj().with("id", "off").with("name", "Answer Without Thinking")]);
+        options.push(J::obj().with("id", "thinking").with("name", "Thinking").with("value", thinking).with("shown", if thinking == "off" { "No thinking" } else { "" }).with("choices", choices));
         J::Arr(options)
     }
 
     fn system(&mut self, frame: &J) {
         match frame.str("subtype").unwrap_or_default() {
             "init" => {
+                self.heard_init(frame);
                 if let Some(session) = frame.str("session_id").filter(|s| *s != self.session) {
                     self.session = session.to_owned();
                     self.events.push(Event::Session(self.session.clone()));
@@ -1271,6 +1287,7 @@ impl Claude {
     /// given is sent again.
     fn lost(&mut self) {
         let Some(process) = self.process.take() else { return };
+        self.panels_lost();
         self.stop_behind();
         // Whether Claude got as far as reading what it was given.
         let was_ready = self.ready;
@@ -1348,10 +1365,15 @@ impl Claude {
 
 impl Driver for Claude {
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
-        self.process.as_ref().map(Process::fds).unwrap_or_default()
+        let mut fds = self.process.as_ref().map(Process::fds).unwrap_or_default();
+        fds.extend(self.shell_fds());
+        fds
     }
 
     fn ready(&mut self, fd: std::os::fd::RawFd) {
+        if self.shell_ready(fd) {
+            return;
+        }
         let Some(process) = self.process.as_mut() else { return };
         for line in process.read(fd) {
             self.frame(&line);
@@ -1363,13 +1385,14 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
         if !self.behind.is_empty() {
             self.tail_behind(now);
         }
+        self.shell_tick(now);
         if self.process.as_mut().is_some_and(Process::gone) {
             self.lost();
         } else if self.booted.is_some_and(|at| now >= at + BOOT) {
@@ -1400,6 +1423,8 @@ impl Driver for Claude {
                 _ => text += &format!("\n\n[Attached file: {path}]"),
             }
         }
+        // What lines run with ! printed meanwhile, as Claude Code gives it.
+        let text = self.with_ran(text);
         // Claude reads only the last text block: images first, then all the
         // words in one (orca.md, trap 1).
         content.push(J::obj().with("type", "text").with("text", text.trim_start_matches('\n')));
@@ -1535,6 +1560,14 @@ impl Driver for Claude {
                 }
                 self.effort = Some(value);
             }
+            // Thinking on or off, as ⌥T in Claude Code (0.29).
+            "thinking" => {
+                let on = value != "off";
+                self.parity.thinking = Some(on);
+                if live {
+                    self.control("set_max_thinking_tokens", J::obj().with("max_thinking_tokens", if on { J::Null } else { J::from(0.0) }));
+                }
+            }
             "mode" => {
                 if value == "plan" && self.current_mode != "plan" {
                     self.before_plan = Some(self.current_mode.clone());
@@ -1563,6 +1596,10 @@ impl Driver for Claude {
             "continue-at-reset" => Err("Send a message once the limit resets.".into()),
             _ => Err("Sign in with claude in a Terminal, then send again.".into()),
         }
+    }
+
+    fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        self.panel_asks(key, what, request)
     }
 
     fn commands(&mut self) -> J {
@@ -1608,6 +1645,9 @@ impl Driver for Claude {
                 self.working = true;
                 Ok(())
             }
+            // Begins anew (0.29), as `/clear` does in Claude Code: another
+            // conversation at Claude's; what was said stays in sight here.
+            "clear" => self.clear(),
             _ => Err("Claude Code does not do that here yet.".into()),
         }
     }
@@ -1678,6 +1718,7 @@ impl Driver for Claude {
 
     fn rest(&mut self) -> bool {
         let Some(mut process) = self.process.take() else { return false };
+        self.panels_lost();
         process.rest();
         self.stop_behind();
         self.ready = false;
@@ -2268,8 +2309,14 @@ pub fn config_file() -> Option<PathBuf> {
     }
 }
 
+/// Claude Code's own folder, where its program keeps the person's memory,
+/// settings, sub-agents and commands (0.29).
+pub fn own_folder() -> Option<PathBuf> {
+    claude_env("CLAUDE_CONFIG_DIR").or_else(|| claude_env("HOME").map(|h| h.join(".claude")))
+}
+
 pub fn transcript(session: &str) -> Option<PathBuf> {
-    let config = claude_env("CLAUDE_CONFIG_DIR").or_else(|| claude_env("HOME").map(|h| h.join(".claude")))?;
+    let config = own_folder()?;
     kept_in(&config, session)
 }
 

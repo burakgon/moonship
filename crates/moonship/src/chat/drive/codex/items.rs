@@ -62,6 +62,9 @@ fn ran(item: &J, done: bool, folder: &str) -> J {
         step("read", ("Reading", "Read"), &read.join(", "), state)
     } else if looks {
         step("search", ("Listing", "Listed"), if sought.is_empty() { &command } else { sought[0].as_str() }, state)
+    } else if item.str("source") == Some("userShell") {
+        // A line the person ran with ! (0.29).
+        step("run", ("Running", "You ran"), &command, state).with("by", "you")
     } else {
         step("run", ("Running", "Ran"), &command, state)
     };
@@ -594,7 +597,7 @@ mod tests {
         assert!(ran(&format!(r#"{search},"status":"failed","aggregatedOutput":"rg: no such","exitCode":2"#), true).contains(r#""state":"failed""#));
         assert!(ran(r#""command":"ls","commandActions":[{"type":"listFiles","command":"ls"}],"status":"completed""#, true).contains(r#""title":"Listed","what":"ls""#));
         // One a person ran is their command, whatever it does.
-        assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"Ran","what":"rg -n todo src""#));
+        assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"You ran","what":"rg -n todo src""#));
         assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""state":"refused""#));
     }
 

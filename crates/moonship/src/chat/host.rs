@@ -191,6 +191,8 @@ pub struct Host {
     keeper: Option<sys::Pid>,
     interactive: bool,
     watched: Vec<RawFd>,
+    /// Who asked what is answered later (0.29), by its key.
+    later: HashMap<String, RawFd>,
     quiet: Duration,
     /// Since when nothing works, and whether the agent has rested since.
     quiet_since: Option<Instant>,
@@ -270,6 +272,7 @@ impl Host {
             session: String::new(),
             reading: None,
             yielded: false,
+            later: HashMap::new(),
             closing,
             path,
         })
@@ -592,6 +595,15 @@ impl Host {
                 self.flush(fd);
             }
         }
+        // The answers the panels waited for go to whoever asked.
+        for (key, line) in self.talk.take_later() {
+            let Some(fd) = self.later.remove(&key) else { continue };
+            if let Some(client) = self.clients.get_mut(&fd) {
+                client.outbox.extend_from_slice(line.as_bytes());
+                client.outbox.push(b'\n');
+            }
+            self.flush(fd);
+        }
         self.show.items(self.talk.take_shown());
         let state = self.talk.state();
         let ask = state.arr("asks").first().and_then(|id| id.as_str()).and_then(|id| self.talk.item(id));
@@ -705,6 +717,13 @@ impl Host {
                 };
                 // What the request changed goes first, then its answer.
                 self.settle();
+                // One answered later goes to whoever asked last by its key.
+                if answer.is_empty() {
+                    if let Some(key) = value.str("key") {
+                        self.later.insert(key.to_owned(), fd);
+                    }
+                    continue;
+                }
                 if let Some(client) = self.clients.get_mut(&fd) {
                     client.outbox.extend_from_slice(answer.as_bytes());
                     client.outbox.push(b'\n');

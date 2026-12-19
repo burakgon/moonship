@@ -78,7 +78,7 @@ pub const MOONSHIP: &[Slash] = &[
 
 /// Every part's commands: a part adds its own table here, in one line.
 /// The first of a name wins.
-pub const TABLES: &[&[Slash]] = &[MOONSHIP];
+pub const TABLES: &[&[Slash]] = &[MOONSHIP, super::panels::PARITY];
 
 /// Every command of Moonship's, in the order the list shows them.
 pub fn all() -> impl Iterator<Item = &'static Slash> {
@@ -133,7 +133,8 @@ mod tests {
         let agents = vec![("/compact".to_owned(), "Claude's own".to_owned(), String::new()), ("/review".to_owned(), "Review a pull request".to_owned(), String::new())];
         let names = |lower: &str| offered(&agents, &facts, lower).into_iter().map(|c| c.0).collect::<Vec<_>>();
         // No fork or side question here; the agent's /compact is Moonship's.
-        assert_eq!(names(""), ["/clear", "/compact", "/plan", "/model", "/drafts", "/resume", "/review"]);
+        // The agent's own panels that need no word of `can` (part `parity`).
+        assert_eq!(names(""), ["/clear", "/compact", "/plan", "/model", "/drafts", "/resume", "/todos", "/diff", "/review"]);
         assert_eq!(names("c"), ["/clear", "/compact"]);
         // What it does is looked in too, after the names.
         assert_eq!(names("pull"), ["/review"]);
