@@ -183,3 +183,26 @@ fn another_computer_makes_a_temp_project_in_its_home_and_tells_of_it() {
     assert!(row.contains(r#""name":"Home""#) && row.contains(r#""terminals":[1]"#), "{list}");
     assert!(list.contains(r#""workspaces":[]"#) && list.contains(r#""tempProjects":true"#), "{list}");
 }
+
+#[test]
+fn a_kept_temp_project_comes_back_after_a_reboot_at_once() {
+    let host = Host::new();
+    let folder = host.0.join("Notes");
+    std::fs::create_dir(&folder).unwrap();
+    let made = temp_in(&host, &folder);
+    let id = field(&made, "id").to_owned();
+    host.ok(&["projects", "keep", &id]);
+    // What comes back after a reboot is written at once, not with the next
+    // change of the layout: as the power goes now, the file is as it is.
+    let restore = host.0.join("state/restore");
+    let mut written = Vec::new();
+    until(|| {
+        written = std::fs::read(&restore).unwrap_or_default();
+        !written.is_empty() && String::from_utf8_lossy(&written).contains("Notes")
+    });
+    host.ok(&["shutdown"]);
+    std::fs::write(&restore, &written).unwrap();
+    assert_eq!(host.ok(&["restore"]), "1");
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(&id) && list.contains(r#""terminals":[1]"#) && list.ends_with(r#""temps":[]}"#), "{list}");
+}

@@ -353,6 +353,16 @@ impl Shipping {
         let mut y = area.y + d.px(2.);
         let first = Rect { y, height: d.px(36.), ..area };
         y = branch(&mut d, first, state);
+        // A temp project inside a repository reads that repository whole:
+        // said once, under its branch (0.31).
+        if let Some(name) = &work.whole {
+            let row = Rect { x: area.x + d.px(32.), y: y - d.px(8.), width: area.width - d.px(32. + SIDE), height: d.px(18.) };
+            let words = format!("{}'s repository · every change in it", visible(name));
+            let shown = cut(Style::Message, &words, f64::from(row.width) / d.p.scale).into_owned();
+            d.p.text(row, &shown, Style::Message, Align::Start, d.theme.chrome.tertiary);
+            d.say(format_args!("ship repository"), row, &words);
+            y = row.y + row.height + d.px(6.);
+        }
         if let Some(pull) = &state.pull {
             let row = Rect { y: y - d.px(4.), height: d.px(ROW), ..area };
             pulled(&mut d, row, pull, look.step);

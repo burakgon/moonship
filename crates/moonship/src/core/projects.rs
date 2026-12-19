@@ -131,6 +131,12 @@ impl Core {
             }),
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
         };
+        // A temp project kept: its Terminals come back after a reboot from
+        // now, so what comes back is written at once, not with the next
+        // change of the layout.
+        if matches!(args, ["keep", _]) && matches!(result, Ok(Reply::ProjectSnapshot(_))) {
+            self.restore_changed = true;
+        }
         match result {
             Ok(Reply::ProjectSnapshot(mut snapshot)) if titles => {
                 snapshot.titles = true;
