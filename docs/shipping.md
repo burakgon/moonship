@@ -132,7 +132,7 @@ merging takes. `checks_state` is `failing`, `running`, `passing` or
 step it failed at, and `annotations`, the notes the check left on lines.
 
 `pull-ask` gives the text Moonship hands an agent for `checks`,
-`review`, `conflicts` or `thread THREAD`. It tells the agent to read the
+`review`, `conflicts`, `thread THREAD` or `news`, all that stands now. It tells the agent to read the
 logs and comments as data and to ask before it changes what the branch
 did not cause. Sending it is yours.
 
@@ -150,7 +150,25 @@ input. The answer is the pull request as it is after the act.
 computer looks at its pull request, and tells the workspace's first agent
 of failed checks, a conflict and new comments, once per change and only
 while the agent is free. After five tells of comments alone in a row the
-eye closes by itself. `pulls` lists what was seen of each workspace's pull
+eye closes by itself.
+
+What it tells by itself goes only through `moonship chat send` to a
+Terminal that holds a chat, or an agent whose conversation Moonship
+follows, at that moment. Nothing is typed into a Terminal. Where there is
+no such agent, or the send is refused, nothing is sent: `untold` in the
+`pull` answer says why, the page shows it with **Tell the Agent**, and
+`pull-ask WORKSPACE NUMBER news` gives the text for you to send. A send
+that runs out of time is not repeated, and `untold` says so.
+
+Comments are told by themselves only when GitHub names their writer the
+repository's owner, a member of its organization or a collaborator
+(`authorAssociation` `OWNER`, `MEMBER` or `COLLABORATOR`), or an app
+installed on it (an author of type `Bot`). Each is quoted with who wrote
+it. Comments by everyone else are counted in `outside` and go to the
+agent only through `pull-ask` with `review`, `thread` or `news`. Failed
+checks and conflicts are the repository's own and are told as they are.
+Control characters other than line breaks and tabs are dropped from every
+comment, review and check note as GitHub's answer is read. `pulls` lists what was seen of each workspace's pull
 request: `number`, `state`, `checks`, `conflict`, `event`, `what` and
 `news`, the last thing that changed. The watcher looks only at
 workspaces with a terminal open, and the token stays with GitHub CLI.

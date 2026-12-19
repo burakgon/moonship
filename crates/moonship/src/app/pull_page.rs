@@ -100,6 +100,9 @@ enum Spot {
     CopyLog(usize),
     LogSite(usize),
     DeleteBranch,
+    /// Hands over what the watcher did not tell, or did not tell by
+    /// itself: never sent without the person.
+    Untold,
 }
 
 impl Spot {
@@ -133,7 +136,7 @@ enum Log {
 }
 
 enum Done {
-    Read(Result<(Option<Page>, bool), String>),
+    Read(Result<Seen, String>),
     Log(String, Result<Read, String>),
     Acted(Spot, Result<Page, String>),
     Asked(Result<String, String>),
@@ -148,6 +151,10 @@ pub struct PullPage {
     url: String,
     page: Option<Page>,
     watch: bool,
+    /// What the watcher could not tell, and the comments it does not tell
+    /// by itself, as the computer said last.
+    untold: String,
+    outside: u64,
     tab: Tab,
     /// The person chose the tab: the page no more chooses it for them.
     chosen: bool,
@@ -234,6 +241,7 @@ fn in_body(spot: Spot) -> bool {
             | Spot::Unrequest(_)
             | Spot::CopyLog(_)
             | Spot::LogSite(_)
+            | Spot::Untold
     )
 }
 
@@ -249,9 +257,20 @@ fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
-/// A computer's answer to `pull`: the pull request, if there is one, and
-/// whether its agent is told of it without a press.
-fn parse_read(body: &str) -> Option<(Option<Page>, bool)> {
+/// A computer's answer to `pull`.
+struct Seen {
+    /// The pull request, if there is one.
+    page: Option<Page>,
+    /// Whether its agent is told of it without a press.
+    watch: bool,
+    /// Why the agent was not told what waits, where it was not.
+    untold: String,
+    /// How many comments of people outside the repository it is not told
+    /// of by itself.
+    outside: u64,
+}
+
+fn parse_read(body: &str) -> Option<Seen> {
     let root = J::parse(body)?;
     if root.num("version") != Some(1.) {
         return None;
@@ -260,7 +279,8 @@ fn parse_read(body: &str) -> Option<(Option<Page>, bool)> {
         J::Null => None,
         pull => Some(Page::read(pull)?),
     };
-    Some((page, root.flag("watch")))
+    let outside = root.num("outside").filter(|n| *n >= 0. && *n < 1e6).unwrap_or(0.) as u64;
+    Some(Seen { page, watch: root.flag("watch"), untold: visible(root.str("untold").unwrap_or_default()), outside })
 }
 
 fn failed(reason: String) -> String {
@@ -320,6 +340,8 @@ impl PullPage {
             url,
             page: None,
             watch: false,
+            untold: String::new(),
+            outside: 0,
             tab: Tab::Checks,
             chosen: false,
             tx,
@@ -470,8 +492,8 @@ impl PullPage {
                 Done::Read(answer) => {
                     (self.reading, self.read) = (None, Some(Instant::now()));
                     match answer {
-                        Ok((page, watch)) => {
-                            self.watch = watch;
+                        Ok(Seen { page, watch, untold, outside }) => {
+                            (self.watch, self.untold, self.outside) = (watch, untold, outside);
                             // What a press did is said until the page is read anew.
                             if self.says.as_ref().is_some_and(|(_, wrong)| !wrong) {
                                 self.says = None;
@@ -521,7 +543,13 @@ impl PullPage {
                 Done::Asked(answer) => {
                     self.asking = false;
                     match answer {
-                        Ok(text) => told = Some(Outcome::Tell(text)),
+                        Ok(text) => {
+                            told = Some(Outcome::Tell(text));
+                            // What was handed over is no more waiting.
+                            if !self.untold.is_empty() || self.outside > 0 {
+                                self.refresh(view);
+                            }
+                        }
                         Err(reason) => self.says = Some((reason, true)),
                     }
                 }
@@ -786,6 +814,7 @@ impl PullPage {
             Spot::Answer => format!("Puts the open comments with their files and lines before {agent}, with a request to answer them. You read it and send it."),
             Spot::Conflicts => format!("Puts a request to bring {} in and resolve the conflicts before {agent}. You read it and send it.", page.base),
             Spot::Hand(_) => format!("Puts this thread before {agent}. You read it and send it."),
+            Spot::Untold => format!("Puts what waits, with who wrote each comment, before {agent}. You read it and send it."),
             Spot::ThreadSite(_) => format!("Open this thread on {}", page.host),
             Spot::LogSite(_) => format!("Open its whole log on {}", page.host),
             Spot::CopyLog(_) => "Copy what is shown of its log".into(),
@@ -846,6 +875,7 @@ impl PullPage {
             Spot::Ready => self.act(view, spot, vec!["ready".into()]),
             Spot::Reopen => self.act(view, spot, vec!["reopen".into()]),
             Spot::Fix => self.ask(view, vec!["checks".into()]),
+            Spot::Untold => self.ask(view, vec!["news".into()]),
             Spot::Answer => self.ask(view, vec!["review".into()]),
             Spot::Conflicts => self.ask(view, vec!["conflicts".into()]),
             Spot::Hand(at) => {
@@ -1519,6 +1549,38 @@ impl PullPage {
         }
     }
 
+    /// With the eye open, what the agent was not told and why, and the
+    /// comments it is not told of by itself, with the button that hands
+    /// them over: where the next line starts.
+    fn untold_notice(&self, d: &mut Draw<'_>, at: Rect, y: i32) -> i32 {
+        if !self.watch || (self.untold.is_empty() && self.outside == 0) {
+            return y;
+        }
+        let mut words = Vec::new();
+        if !self.untold.is_empty() {
+            words.push(self.untold.clone());
+        }
+        match self.outside {
+            0 => {}
+            1 => words.push("1 comment by someone outside the repository is not told by itself.".into()),
+            n => words.push(format!("{n} comments by people outside the repository are not told by themselves.")),
+        }
+        let words = words.join(" ");
+        let label = if self.asking { "Asking…" } else { "Tell the Agent" };
+        let w = d.wide(Style::Tab, label) + d.px(26. + 20.);
+        let button = Rect { x: at.x + at.width - w, y, width: w, height: d.px(BUTTON) };
+        let text = Rect { x: at.x, y: y + d.px(6.), width: (button.x - at.x - d.px(16.)).max(1), height: 0 };
+        let end = d.sentence(text, &words, d.theme.status_label("blocked")).max(button.y + button.height);
+        let usable = self.agent.is_some() && !self.asking;
+        d.button(Spot::Untold, button, "", Look::Plain, usable);
+        let ink = if usable { d.theme.chrome.label } else { d.theme.chrome.tertiary };
+        d.icon(Rect { x: button.x + d.px(12.), width: d.px(14.), ..button }, Icon::Agent, 14., ink);
+        d.text(Rect { x: button.x + d.px(32.), width: button.width - d.px(40.), ..button }, label, Style::Tab, Align::Start, ink);
+        let _ = writeln!(d.words, "pr untold {} {words}", Rect { x: at.x, y, width: at.width, height: end - y });
+        let _ = writeln!(d.words, "pr tell {button} {label}{}", if usable { "" } else { " off" });
+        end + d.px(12.)
+    }
+
     fn checks_body(&self, d: &mut Draw<'_>, page: &Page, at: Rect, body: Rect, step: u8) -> i32 {
         let c = d.theme.chrome;
         let mut y = at.y;
@@ -1526,6 +1588,7 @@ impl PullPage {
             y = d.sentence(Rect { y, ..at }, says, if *wrong { d.theme.status_label("error") } else { c.secondary }) + d.px(10.);
             let _ = writeln!(d.words, "pr says {} {says}", Rect { y: at.y, height: y - at.y, ..at });
         }
+        y = self.untold_notice(d, at, y);
         if page.checks.is_empty() {
             let r = Rect { y, height: d.px(22.), ..at };
             d.text(r, "No checks ran on this pull request.", Style::Quiet, Align::Start, c.tertiary);
@@ -1703,6 +1766,7 @@ impl PullPage {
             y = d.sentence(Rect { y, ..at }, says, if *wrong { d.theme.status_label("error") } else { c.secondary }) + d.px(10.);
             let _ = writeln!(d.words, "pr says {} {says}", Rect { y: at.y, height: y - at.y, ..at });
         }
+        y = self.untold_notice(d, at, y);
         let live = matches!(page.state, "open" | "draft");
         let ground = tint(c.label, if d.theme.is_dark() { 0x08 } else { 0x06 });
         // What it says of itself, or the fields that change it.
