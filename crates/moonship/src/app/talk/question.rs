@@ -195,15 +195,17 @@ impl Talk {
 
     /// Words of one's own on a card that is gone: not told, they are in the
     /// composer, if nothing else is.
-    pub(super) fn keep_own(&mut self, over: &Asking) {
-        let Some(own) = over.own.get(over.question).filter(|own| own.on && !own.blank()) else { return };
-        let words = own.words.field.value.trim().to_owned();
+    /// Every question's, also words left in their row: none is ever
+    /// dropped (0.30.2). What the field held and holds after, where they
+    /// went there.
+    pub(super) fn keep_own(&mut self, over: &Asking) -> Option<(String, String)> {
         if over.told {
-            self.own_told = Some((over.ask.clone(), words));
-        } else if self.composer.empty() {
-            self.composer.set(&words);
-            self.composer.keep();
+            let own = over.own.get(over.question).filter(|own| !own.blank())?;
+            self.own_told = Some((over.ask.clone(), own.words.field.value.trim().to_owned()));
+            return None;
         }
+        let words: Vec<&str> = over.own.iter().filter(|own| !own.blank()).map(|own| own.words.field.value.trim()).collect();
+        self.words_to_field(&words.join("\n\n"))
     }
 
     /// Chooses choice `n` of the question shown: one alone, or one more of
@@ -263,10 +265,17 @@ impl Talk {
     /// Goes to the next question, or answers the card when it was the last.
     fn next_question(&mut self) {
         let Some(ask) = self.open_ask().cloned() else { return };
+        let lingers = self.lingering_ask().is_some_and(|item| item.id == ask.id) && !self.is_live(&ask.id);
         let Some(a) = &mut self.asking else { return };
         let questions = ask.j.arr("questions");
         if a.question + 1 < questions.len() {
             (a.question, a.at, a.reveal, a.writing) = (a.question + 1, 0, true, false);
+            return;
+        }
+        // The agent does not ask it this moment: no answer goes to it, and
+        // all that was chosen and written stays (0.30.2).
+        if lingers {
+            a.said = Some(super::answers::LINGERS.to_owned());
             return;
         }
         let mut answers = J::obj();

@@ -1,5 +1,13 @@
 # Moonship release notes
 
+## 0.30.2 · 2026-12-20
+
+### Put right
+
+- What you chose and wrote for an agent’s question is no longer thrown away when the agent does something else while the question stands open. It used to be lost when the question left the screen for a moment or was shown again, as happens with Antigravity in a Terminal while it goes on working; the question that came back could also ignore your keys. Now the same question keeps your answer however often it is shown again and takes keys at once. If it really goes, what you wrote for it is in the chat’s field, with a line that says so. A question you answered that is asked again starts empty and is never answered by a Return you typed for something else.
+- Words in a chat’s field are no longer emptied when the chat’s program starts anew, or when the Terminal it follows shows another conversation: they stay, or they are put aside (/drafts) with a line that says so.
+- A Return that sends nothing, or a message the chat refuses, no longer lets the next Return answer a question’s card with words written before the card came.
+
 ## 0.30.1 · 2026-12-19
 
 ### Put right

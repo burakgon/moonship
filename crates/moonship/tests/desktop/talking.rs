@@ -2991,3 +2991,315 @@ fn a_return_that_sends_nothing_leaves_words_from_before_a_card_its_own() {
     assert!(answer_of(&host, &id, "q3").is_none(), "words from before the card answered it: {:?}", answer_of(&host, &id, "q3"));
     assert_eq!(composer(&mut app), "!");
 }
+
+/// Types `text` key by key, as a person does: a letter's key, then the next.
+fn type_keys(app: &mut App, text: &str, gap: std::time::Duration) {
+    for letter in text.chars() {
+        let letter = letter.to_string();
+        press(app, if letter == " " { 0x31 } else { 0x00 }, 0, [letter.as_str(); 3]);
+        std::thread::sleep(gap);
+    }
+}
+
+/// Where words a person wrote stand now: in the row of the question shown,
+/// in the chat's field, kept on the disk for the field, or put aside.
+fn where_words(host: &Client, app: &mut App, words: &str) -> String {
+    let scene = app.scene();
+    let mut found = vec![];
+    if let Some(own) = scene.lines().find(|l| l.starts_with("talk-own ")) {
+        found.push(format!("row: {}", own.splitn(7, ' ').nth(6).unwrap_or_default()));
+    }
+    if scene.lines().any(|l| l.starts_with("talk-composer ") && l.contains(words)) {
+        found.push("field".to_owned());
+    }
+    let kept = std::fs::read_dir(host.0.join("state/drafts")).map(|d| d.filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<Vec<_>>().concat()).unwrap_or_default();
+    if kept.contains(words) {
+        found.push("kept for the field".to_owned());
+    }
+    if put_aside(host).contains(words) {
+        found.push("put aside".to_owned());
+    }
+    let shown: Vec<&str> = scene.lines().filter(|l| ["talk-own ", "talk-composer ", "talk-ask ", "talk-warning ", "talk-said "].iter().any(|p| l.starts_with(p))).collect();
+    eprintln!("where {words:?}: {found:?}\n  {}\n  kept: {kept}", shown.join("\n  "));
+    if found.is_empty() { "nowhere".to_owned() } else { found.join(", ") }
+}
+
+/// A question of Antigravity's, in a chat that follows it in its Terminal:
+/// what is written for it in its own row stays there whatever the agent does
+/// meanwhile (a step of work, a sub-agent, the question gone for a moment and
+/// asked again, its server gone and back, the follower started anew, the
+/// Terminal's conversation unknown for a moment), keys typed on as that
+/// happens are written there too, and Return answers with all of it.
+#[test]
+fn words_written_for_a_question_stay_with_it_whatever_the_agent_does_meanwhile() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "agy", include_str!("../chat/agy.pl"));
+    say("agy", "Stand-in Antigravity in a terminal");
+    say("begun in a terminal", "You said: begun in a terminal");
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "You said: begun in a terminal");
+    app.ask("commit question");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "choose Which colour? question 1 ");
+    see(&mut app, "guarded false");
+    let gap = std::time::Duration::from_millis(60);
+    // The third row is one's own words.
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    see(&mut app, "\ntalk-own ");
+    type_keys(&mut app, "green", gap);
+    let mut want = "green".to_owned();
+    let mut lost: Vec<String> = vec![];
+    let check = |app: &mut App, what: &str, want: &str| {
+        let found = where_words(&host, app, want);
+        (found != format!("row: written {want}")).then(|| format!("{what}: {found} (wanted {want:?} in the row)"))
+    };
+    // Typed on as the question goes for a moment and comes back.
+    host.ok(&["write", &id, "/blink\r"]);
+    type_keys(&mut app, " and blue", std::time::Duration::from_millis(150));
+    want.push_str(" and blue");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    lost.extend(check(&mut app, "typed on as the question blinked", &want));
+    let sock = host.0.join(format!("r/chat/{id}.sock"));
+    for (what, moves) in [
+        ("a step of work", &["/tick"][..]),
+        ("a sub-agent at work", &["/kid"]),
+        ("the question gone for a moment", &["/blink"]),
+        ("the server away and back", &["/away", "/back"]),
+        ("the follower started anew", &["follower"]),
+        ("two conversations' locks for a moment", &["/twolocks", "/onelock"]),
+    ] {
+        for one in moves {
+            if *one == "follower" {
+                drop(Followed(sock.clone()));
+            } else {
+                host.ok(&["write", &id, &format!("{one}\r")]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !app.scene().contains("choose Which colour? question 1 ") && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1600));
+        lost.extend(check(&mut app, &format!("after {what}"), &want));
+        // Whatever stands, a letter typed now goes to the row.
+        if app.scene().contains("\ntalk-own ") && !app.scene().contains(" written ") {
+            app.ask("click-on talk-card own");
+        }
+        type_keys(&mut app, "!", gap);
+        want.push('!');
+        let now = where_words(&host, &mut app, &want);
+        if now != format!("row: written {want}") {
+            lost.push(format!("a key after {what}: {now} (wanted {want:?} in the row)"));
+            // Go on from what stands in the row, if anything.
+            want = app.scene().lines().find(|l| l.starts_with("talk-own ")).and_then(|l| l.splitn(8, ' ').nth(7)).unwrap_or_default().to_owned();
+        }
+    }
+    assert!(lost.is_empty(), "words written for the question were lost:\n{}", lost.join("\n"));
+    // Return goes on to the next question, which takes its first choice.
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "choose Which colour? question 2 ");
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    // Answered while the agent does not ask it, for a moment: nothing goes,
+    // the card says so, and all that was chosen and written stays.
+    host.ok(&["write", &id, "/blink\r"]);
+    until(|| host.ok(&["read", &id]).contains("blinked"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "The agent is not asking this right now.");
+    assert!(app.scene().contains("question 2 at 0 chosen choice-1 "), "{}", app.scene());
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!host.ok(&["read", &id]).contains("Answers: "), "{}", host.ok(&["read", &id]));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["read", &id]).contains(&format!("Answers: {want}; 1")));
+}
+
+/// A chat's own program takes a question back and, later, asks it again
+/// under another id: what was written for it waits in the field meanwhile,
+/// as the field says, and is in its row again once it is asked again; then
+/// it answers it.
+#[test]
+fn words_written_for_a_question_taken_back_wait_in_the_field_and_come_back_with_it() {
+    let host = Client::new();
+    let question = r#""of":"choose","title":"How should a hidden pane behave?","questions":[{"id":"q1","title":"How should a hidden pane behave?","own":true,"choices":[{"id":"keep","name":"Keep its last frame"},{"id":"drop","name":"Drop its frame"}]}]"#;
+    let script = format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":0,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":9000,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"gone"}}]}}
+{{"after":6000,"hold":true,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":0,"set":[{{"id":"i6","kind":"text","turn":"i2","text":"Thanks."}}]}}
+"#
+    );
+    let id = play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "only when idle", std::time::Duration::from_millis(40));
+    see(&mut app, " written only when idle\n");
+    // Taken back: a moment later the words are in the field, which says so.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.scene().contains("\ntalk-ask ") {
+        assert!(std::time::Instant::now() < deadline, "the question was never taken back: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    until(|| written(&app.scene()).as_deref() == Some("only when idle"));
+    see(&mut app, "The question went before it was answered: what you wrote for it is in the field.");
+    // Asked again: they are its answer again, and the field is as it was.
+    see(&mut app, "\ntalk-ask i5 0 0 0 0 choose");
+    see(&mut app, " written only when idle\n");
+    assert_eq!(written(&app.scene()).as_deref(), Some(""), "{}", app.scene());
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i5").is_some());
+    let answer = answer_of(&host, &id, "i5").unwrap();
+    assert!(answer.contains("only when idle"), "{answer}");
+}
+
+/// Words written in the field of a chat that follows Antigravity in its
+/// Terminal, and told to its program: whatever the agent or its program does
+/// next, they stand in the field, or are put aside with a sentence that
+/// says so; never neither.
+#[test]
+fn words_written_in_a_followed_chat_outlive_what_the_agent_and_its_program_do() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "agy", include_str!("../chat/agy.pl"));
+    say("agy", "Stand-in Antigravity in a terminal");
+    say("begun in a terminal", "You said: begun in a terminal");
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "You said: begun in a terminal");
+    see(&mut app, "\ntalk-composer ");
+    let words = "half a thought";
+    type_keys(&mut app, words, std::time::Duration::from_millis(60));
+    // Told to the chat's program, once nothing was typed for a moment.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let sock = host.0.join(format!("r/chat/{id}.sock"));
+    let mut lost = vec![];
+    for (what, moves, shown) in [
+        ("a step of work", &["/tick"][..], "ticked"),
+        ("a turn begun and ended in the Terminal", &["and on"], "You said: and on"),
+        ("a question asked and answered in the Terminal", &["question", "2"], "Answers: "),
+        ("the server away and back", &["/away", "/back"], "the server is back"),
+        ("the follower started anew", &["follower"], ""),
+        ("two conversations' locks for a moment", &["/twolocks", "/onelock"], "one lock"),
+        ("another conversation in the Terminal", &["/clear", "in the new one"], "You said: in the new one"),
+    ] {
+        for one in moves {
+            if *one == "follower" {
+                drop(Followed(sock.clone()));
+            } else {
+                host.ok(&["write", &id, &format!("{one}\r")]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
+        if !shown.is_empty() {
+            until(|| host.ok(&["read", &id]).contains(shown));
+        }
+        // The chat is shown again where its conversation went for a moment.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !app.scene().contains("\ntalk-composer ") && std::time::Instant::now() < deadline {
+            app.answer("click-on button show-chat");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let found = where_words(&host, &mut app, words);
+        let said = app.scene().lines().filter(|l| l.starts_with("talk-warning ")).map(|l| l.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).collect::<Vec<_>>().join(" ");
+        let kept = found.contains("field") && written(&app.scene()).is_some_and(|w| w.contains(words));
+        let aside = found.contains("put aside") && said.contains("put aside");
+        if !kept && !aside {
+            lost.push(format!("after {what}: {found}; the field says {said:?}"));
+            // Go on with them in the field again.
+            type_keys(&mut app, words, std::time::Duration::from_millis(60));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
+    }
+    assert!(lost.is_empty(), "the words were lost:\n{}", lost.join("\n"));
+}
+
+/// A question answered here and asked again, the same words and choices,
+/// is asked anew: nothing chosen, and a Return typed for the field as it
+/// comes answers nothing. Told again by the program once answered, it goes
+/// no second time by itself.
+#[test]
+fn a_question_answered_and_asked_again_is_asked_anew() {
+    let host = Client::new();
+    let question = r#""of":"choose","title":"Which database?","questions":[{"id":"q1","title":"Which database?","own":true,"choices":[{"id":"pg","name":"Postgres"},{"id":"lite","name":"SQLite"}]}]"#;
+    let script = format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":0,"hold":true,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":1500,"hold":true,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":1500,"hold":true,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":0,"set":[{{"id":"i6","kind":"text","turn":"i2","text":"Thanks."}}]}}
+"#
+    );
+    let id = play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x13, 0, ["2", "2", "\""]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    // Words for the field, typed as the same question comes again.
+    let started = std::time::Instant::now();
+    while !app.scene().contains("\ntalk-ask i5 ") {
+        type_keys(&mut app, "n", std::time::Duration::from_millis(40));
+        assert!(started.elapsed() < std::time::Duration::from_secs(8), "no second card");
+    }
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    assert!(answer_of(&host, &id, "i5").is_none(), "a Return for the field answered it: {:?}", answer_of(&host, &id, "i5"));
+    assert!(app.scene().contains("talk-ask i5 0 0 0 0 choose Which database? question 1 at 0 chosen  "), "{}", app.scene());
+    // Chosen by the person, it goes; told again, it waits for them again.
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    until(|| answer_of(&host, &id, "i5").is_some_and(|a| a.contains("pg")));
+    let open = || host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""id":"i5""#) && l.contains(r#""state":"open""#));
+    until(open);
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    assert!(open(), "it went a second time: {}", host.ok(&["chat", "read", &id, "--json"]));
+    assert!(app.scene().contains("talk-ask i5 0 0 0 0 choose Which database? question 1 at 0 chosen  "), "{}", app.scene());
+}
+
+/// A question that goes and comes back twice while the person writes in
+/// the field: its words are in one place only, never twice.
+#[test]
+fn words_of_a_question_that_comes_and_goes_are_in_one_place_only() {
+    let host = Client::new();
+    let question = r#""of":"choose","title":"How should a hidden pane behave?","questions":[{"id":"q1","title":"How should a hidden pane behave?","own":true,"choices":[{"id":"keep","name":"Keep its last frame"},{"id":"drop","name":"Drop its frame"}]}]"#;
+    let script = format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":0,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":9000,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"gone"}}]}}
+{{"after":7000,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":3000,"set":[{{"id":"i5","kind":"ask","turn":"i2",{question},"state":"gone"}}]}}
+{{"after":6000,"hold":true,"set":[{{"id":"i7","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+"#
+    );
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "only when idle", std::time::Duration::from_millis(40));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while written(&app.scene()).as_deref() != Some("only when idle") || app.scene().contains("\ntalk-ask ") {
+        assert!(std::time::Instant::now() < deadline, "the words never came to the field: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Written on in the field meanwhile.
+    type_keys(&mut app, " and more", std::time::Duration::from_millis(40));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while !app.scene().contains("\ntalk-ask i7 ") {
+        assert!(std::time::Instant::now() < deadline, "no last card: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let scene = app.scene();
+    let field = written(&scene).unwrap_or_default();
+    let row = scene.lines().find(|l| l.starts_with("talk-own ")).unwrap_or_default().to_owned();
+    assert_eq!(field.matches("only when idle").count() + row.matches("only when idle").count(), 1, "field {field:?}, row {row:?}");
+}

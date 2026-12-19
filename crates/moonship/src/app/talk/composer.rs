@@ -90,6 +90,10 @@ pub struct Composer {
     /// the draft as the chat's program last had it, whoever wrote it.
     pub at: f64,
     pub synced: Option<String>,
+    /// What the program of the connection before had of the field, until
+    /// this one's draft is weighed: the field's words are let go of, not
+    /// put aside, where they are just that and a newer draft came (0.30.2).
+    pub synced_before: Option<String>,
     /// Why the chat's program would not keep the last draft it was told:
     /// that draft stands on this computer only, and is never taken for an
     /// older one the program has.
@@ -317,6 +321,7 @@ impl Composer {
             kept: String::new(),
             at: 0.,
             synced: None,
+            synced_before: None,
             refused: None,
             unsaid: None,
             since: None,

@@ -5,6 +5,7 @@
 //! whose program it is shows as its chat while the chat's form is a chat.
 
 pub(crate) mod access;
+mod answers;
 mod asking;
 pub(crate) mod chips;
 pub(crate) mod composer;
@@ -102,6 +103,10 @@ pub(crate) struct Talks {
     /// What other parts put in the fields of chats not yet made, by their
     /// Terminal (0.29).
     fills: Vec<(Connection, u32, Fill)>,
+    /// What chats that went left: the conversation they followed, and
+    /// their questions with what was written for them, for the chat of the
+    /// same Terminal made next (0.30.2).
+    asks_left: Vec<Gone>,
 }
 
 /// Why words handed to a chat did not go into its field (`Talks::paste_now`):
@@ -124,6 +129,22 @@ impl Refused {
             Refused::OwnAnswer => "Finish your answer in the chat first, then send this again.",
             Refused::Untaken => "The chat did not take the words. Nothing was sent; send this again.",
         }
+    }
+}
+
+/// What a chat that went left for the next chat of its Terminal: its
+/// computer and Terminal, the conversation it followed, and its questions
+/// with what was written for them (0.30.2).
+type Gone = (Connection, u32, Option<String>, Vec<answers::Left>);
+
+/// Keeps what chats that went left, the last few.
+fn left_asks(asks_left: &mut Vec<Gone>, gone: Vec<Gone>) {
+    for (route, terminal, session, left) in gone.into_iter().filter(|(_, _, session, left)| session.is_some() || !left.is_empty()) {
+        asks_left.retain(|(r, t, ..)| !(r.same(&route) && *t == terminal));
+        if asks_left.len() >= 16 {
+            asks_left.remove(0);
+        }
+        asks_left.push((route, terminal, session, left));
     }
 }
 
@@ -219,16 +240,27 @@ impl Talks {
         let talks = self.talks.get_mut();
         // A chat that began where a conversation was followed is another, and
         // the other way round.
-        talks.retain(|t| {
+        let mut gone = Vec::new();
+        for mut t in talks.extract_if(.., |t| {
             let (chat, talk) = (bar.chat_of(t.terminal).is_some(), bar.talk_of(t.terminal).is_some());
-            !t.route.same(route) || if t.followed { !chat } else { chat || !talk }
-        });
+            t.route.same(route) && !if t.followed { !chat } else { chat || !talk }
+        }) {
+            gone.push((t.route.clone(), t.terminal, t.session.clone().filter(|_| t.followed), t.let_go_of_asks()));
+        }
+        left_asks(&mut self.asks_left, gone);
         for &id in &shown {
             match talks.iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
                 Some(talk) => {
                     talk.seen = Instant::now();
-                    if talk.followed && talk.session.as_deref() != bar.talk_of(id) {
-                        talk.session = bar.talk_of(id).map(str::to_owned);
+                    // One that shows none for a moment stays that of the
+                    // one it showed, until it goes.
+                    if talk.followed
+                        && let Some(now) = bar.talk_of(id)
+                        && talk.session.as_deref() != Some(now)
+                    {
+                        talk.session = Some(now.to_owned());
+                        // Another conversation, whose field is its own.
+                        talk.conversation_changed();
                     }
                     if talk.resting() {
                         talk.wake(view);
@@ -239,6 +271,17 @@ impl Talks {
                         Some(chat) => Talk::new(view, route, id, Some(chat), false),
                         None => Talk::new(view, route, id, bar.talk_of(id), true),
                     };
+                    if let Some(at) = self.asks_left.iter().position(|(r, terminal, ..)| r.same(route) && *terminal == id) {
+                        let (_, _, session, left) = self.asks_left.remove(at);
+                        talk.take_left(left);
+                        // The chat that went followed another conversation
+                        // of this Terminal: what was written for that one is
+                        // not lost with it.
+                        if talk.followed && session.is_some() && talk.session != session {
+                            talk.composer.project = bar.workspace_of(id).map(|ws| (route.name().to_owned(), ws.project.clone()));
+                            talk.hand_over(composer::Composer::new(session.as_deref()));
+                        }
+                    }
                     talk.set_shows(self.steps);
                     talks.push(talk);
                     redraw = true;
@@ -248,12 +291,14 @@ impl Talks {
         if !wake {
             return redraw;
         }
-        // A closed tab's chat goes, and all it held with it.
+        // A closed tab's chat goes, and all it held with it: what was
+        // written for its questions is in its field, kept on the disk.
         let before = talks.len();
-        if !route.stale() {
-            talks.retain(|t| !t.route.same(route) || bar.chat_of(t.terminal).is_some() || bar.talk_of(t.terminal).is_some());
+        let mut gone = Vec::new();
+        for mut t in talks.extract_if(.., |t| t.route.retired() || !route.stale() && t.route.same(route) && bar.chat_of(t.terminal).is_none() && bar.talk_of(t.terminal).is_none()) {
+            gone.push((t.route.clone(), t.terminal, t.session.clone().filter(|_| t.followed), t.let_go_of_asks()));
         }
-        talks.retain(|t| !t.route.retired());
+        left_asks(&mut self.asks_left, gone);
         self.closed |= talks.len() < before;
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
@@ -303,6 +348,15 @@ impl Talks {
             }
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
+            }
+            // A question in sight a moment after it was told goes once its
+            // moment is over, and leaves what was written for it (0.30.2).
+            if talk.lingering.is_some() {
+                talk.follow_ask();
+                redraw |= visible && talk.lingering.is_none();
+                if let Some(end) = talk.linger_ends() {
+                    view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
+                }
             }
             // A panel's question no answer came to says so in time.
             if let Some(open) = &mut talk.panel {
