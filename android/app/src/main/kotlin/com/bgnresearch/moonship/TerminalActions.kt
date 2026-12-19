@@ -60,6 +60,7 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     val host = state.host
     val context = LocalContext.current
     state.rename?.let { RenameTab(it) { state.rename = null } }
+    state.actions?.let { ws -> ActionsSheet(state.fleet, host, ws) { state.actions = null } }
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
     state.asChat?.let { intent ->
         val facts = intent.target.session.facts

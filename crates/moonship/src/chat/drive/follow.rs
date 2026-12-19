@@ -10,7 +10,7 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
-use super::watch::{CLOSED, OUT_OF_REACH, Told, Watch};
+use super::watch::{BEHIND, CLOSED, Fault, OUT_OF_REACH, Told, Watch, worked};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -57,7 +57,11 @@ struct Out {
     /// When the step is looked at next, and until when it may take.
     at: Instant,
     until: Instant,
+    /// Why it waits, as the client was told: Claude Code is stopped, or
+    /// behind another program.
+    behind: Option<String>,
 }
+
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Step {
@@ -439,18 +443,36 @@ impl Follow {
 
     /// Writes into the Terminal, as keys typed there, while it shows this
     /// conversation still: Claude Code's list of sessions has a prompt, too,
-    /// where words begin a new one.
-    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+    /// where words begin a new one. The Core writes only while Claude Code
+    /// has the Terminal in front.
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Fault> {
         let pid = self.told.pid;
-        match self.watch.write(bytes, |told| told.pid == pid) {
-            Some(true) => Ok(()),
-            Some(false) => Err(ELSEWHERE.into()),
-            None => Err("The Terminal could not be written to.".into()),
+        self.watch.write(bytes, |told| told.pid == pid).result()
+    }
+
+    /// The message being typed waits, as it stands, for Claude Code to have
+    /// the Terminal in front again; its client is told why once.
+    fn behind(&mut self, words: String, now: Instant) {
+        let Some(out) = self.out.front_mut() else { return };
+        out.at = now + BEHIND;
+        out.until = out.until.max(now + SHOWS);
+        if out.behind.as_ref() != Some(&words) {
+            let item = J::obj()
+                .with("id", out.id.as_str())
+                .with("kind", "user")
+                .with("text", out.text.as_str())
+                .with("files", J::Arr(out.files.clone()))
+                .with("key", out.key.as_str())
+                .with("state", "sending")
+                .with("why", words.as_str());
+            out.behind = Some(words);
+            self.events.push(Event::Set(item));
         }
     }
 
     /// Asks the Core what goes on in the Terminal.
     fn hear(&mut self, now: Instant) {
+        let began = Instant::now();
         match self.watch.hear(now) {
             Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
@@ -465,7 +487,7 @@ impl Follow {
             None => return,
         }
         if self.held.is_some() {
-            self.watch.again(now + STEP);
+            self.watch.again(worked(now, began) + STEP);
         }
     }
 
@@ -492,6 +514,7 @@ impl Follow {
         if now < out.at {
             return;
         }
+        let began = Instant::now();
         let (step, until) = (out.step, out.until);
         if step == Step::Lands {
             // Taken once the prompt no longer shows it: empty, the words put
@@ -508,7 +531,7 @@ impl Follow {
                 self.events.push(Event::Unsure(id));
                 self.next_out(now);
             } else {
-                self.out[0].at = now + STEP;
+                self.out[0].at = worked(now, began) + STEP;
             }
             return;
         }
@@ -519,11 +542,17 @@ impl Follow {
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = self.watch.after(now);
+            self.out[0].at = self.watch.after(worked(now, began));
             return;
         };
         let modes = screen.modes();
         let Some(shown) = prompt::prompt(&screen).filter(|_| modes.bracketed_paste) else {
+            // Brought back to the front, it draws its prompt and sets its
+            // modes again: a moment for that.
+            if self.out[0].behind.is_some() && now < self.out[0].until {
+                self.out[0].at = worked(now, began) + STEP;
+                return;
+            }
             self.fail(ELSEWHERE, now);
             return self.shown_there();
         };
@@ -558,9 +587,10 @@ impl Follow {
                 let out = &mut self.out[0];
                 out.step = step;
                 out.until = until;
-                out.at = now + STEP;
+                out.at = worked(now, began) + STEP;
             }
-            Err(why) => self.fail(&why, now),
+            Err(Fault::Behind(words)) => self.behind(words, worked(now, began)),
+            Err(Fault::Failed(why)) => self.fail(&why, now),
         }
     }
 
@@ -815,7 +845,7 @@ impl Driver for Follow {
         }
         let now = Instant::now();
         let at = if self.out.is_empty() { now } else { now + LANDS };
-        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at, until: now });
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at, until: now, behind: None });
         Ok(false)
     }
 
@@ -1029,7 +1059,7 @@ mod turns {
     /// A message of a client's that waits to be typed.
     fn waits(follow: &mut Follow, id: &str, now: Instant) {
         let words = format!("the words of {id}");
-        follow.out.push_back(Out { id: id.into(), key: format!("key-{id}"), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now });
+        follow.out.push_back(Out { id: id.into(), key: format!("key-{id}"), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now, behind: None });
     }
 
     /// Turns it as the chat's loop does, from `from` until `until` or its

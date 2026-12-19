@@ -45,6 +45,9 @@ pub struct Files {
     /// Files the checkpoint of then did not hold, which may be some it left
     /// out without naming them: they stay as they are.
     pub unnamed: Vec<String>,
+    /// Repositories inside at that checkpoint that are no longer there:
+    /// files made since stayed as they are, as some may be theirs.
+    pub gone: Vec<String>,
 }
 
 /// What a note says where new files were left out of a checkpoint.
@@ -179,9 +182,21 @@ impl Talk {
         if files.as_ref().is_some_and(|f| f.new_left) {
             text.push_str(&format!(" New files were not taken back: {NEW_LEFT}."));
         }
-        if let Some(files) = files.as_ref().filter(|f| !f.left_out.is_empty()) {
-            let one = files.left_out.len() == 1;
-            text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", files.left_out.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&files.left_out)));
+        if let Some(files) = &files {
+            // Folders of a repository of their own (`x/`), and files.
+            let (own, single): (Vec<String>, Vec<String>) = files.left_out.iter().filter(|p| !files.gone.contains(p)).cloned().partition(|p| p.ends_with('/'));
+            if !single.is_empty() {
+                let one = single.len() == 1;
+                text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", single.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&single)));
+            }
+            if !own.is_empty() {
+                let one = own.len() == 1;
+                text.push_str(&format!(" {} inside this one {} not kept and {}: {}.", if one { "1 repository".to_owned() } else { format!("{} repositories", own.len()) }, if one { "was" } else { "were" }, if one { "stays as it is" } else { "stay as they are" }, list(&own)));
+            }
+            if !files.gone.is_empty() {
+                let one = files.gone.len() == 1;
+                text.push_str(&format!(" {} inside this folder at that checkpoint, {}, {} no longer there: files made since were kept, as some may be {}.", if one { "A repository" } else { "Repositories" }, list(&files.gone), if one { "is" } else { "are" }, if one { "its own" } else { "theirs" }));
+            }
         }
         if let Some(files) = files.as_ref().filter(|f| !f.unnamed.is_empty()) {
             let one = files.unnamed.len() == 1;
@@ -275,7 +290,7 @@ impl Talk {
             return;
         }
         let text = format!("New files of this turn were not kept: {NEW_LEFT}. Taking its files back leaves new files as they are.");
-        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text));
     }
 
     /// Says once, after turn `turn`, that a checkpoint of its beginning, or
@@ -292,7 +307,8 @@ impl Talk {
         } else {
             format!("This turn could not be recorded, so it cannot be taken back: {why}{stop}")
         };
-        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+        // In its own turn, also where the next one runs by now.
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text));
     }
 
     /// Says once that this conversation's turns cannot be taken back with

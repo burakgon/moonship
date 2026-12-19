@@ -286,6 +286,19 @@ final class Projects {
     /// names of workspaces.
     func canStart(in item: ProjectWorkspace) -> Bool { item.isGit || catalog?.named == true }
 
+    /// The computer is known to be of before 0.16: it refused the catalog as
+    /// such a one does, or its catalog has no shared workspaces. Not while
+    /// the catalog has not come: that says nothing of its age.
+    var older: Bool { legacy || catalog.map { !$0.named } ?? false }
+    /// The catalog is on its way: neither come nor refused. A new workspace
+    /// waits for it, so that it goes the computer's own road.
+    var awaited: Bool { catalog == nil && !legacy && failure == nil }
+
+    /// Asks for the catalog where it is awaited and no read is on its way.
+    func readIfAwaited(on host: Computer) {
+        if awaited && read == nil { refresh(on: host) }
+    }
+
     /// The project a new workspace is for until the user chooses another.
     func start(beside terminal: TerminalID? = nil) -> ProjectWorkspace? {
         let root = row(for: terminal)?.workspace.map { Data($0.root.utf8) }

@@ -48,6 +48,36 @@ else:
 AGENT
 chmod 700 "$dir/.config/moonship/agents/orbit-check"
 fixture_path=
+if [[ "${MS_TEST_STAND_INS:-}" == 1 ]]; then
+    # No agent and no GitHub: each of their names prints one line and fails.
+    # Profiles of the pictures: colours, a hidden one, and a fallback.
+    mkdir -p "$dir/stand-ins" "$dir/config" "$dir/tmp"
+    for name in gh claude codex pi agy opencode gemini; do
+        printf '#!/bin/sh\necho "%s: a stand-in of the test computer"\nexit 1\n' "$name" >"$dir/stand-ins/$name"
+        chmod 700 "$dir/stand-ins/$name"
+    done
+    cat >"$dir/config/profiles" <<'PROFILES'
+[claude]
+colour = blue
+fallback = codex
+
+[claude@work]
+name = Work
+colour = orange
+fallback = claude
+
+[claude@old]
+name = Old
+hidden = yes
+
+[codex]
+colour = teal
+PROFILES
+    fixture_path="$dir/stand-ins:"
+    export PATH="$fixture_path/usr/bin:/bin:/usr/sbin:/sbin"
+    unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+    [[ "$(command -v gh)" == "$dir/stand-ins/gh" && "$(command -v claude)" == "$dir/stand-ins/claude" ]] || exit 2
+fi
 if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
     # The stand-in GitHub CLI of the host's ship tests; without its reply
     # files it answers like a GitHub that can't be reached.
@@ -77,9 +107,18 @@ X11Forwarding no
 # The SFTP subsystem chooses its own start directory, independently of HOME.
 Subsystem sftp internal-sftp -d "$dir"
 EOF
+# A lab whose HOME is outside the account's own (under /private/tmp, whose
+# folder anyone may write in) has its key refused by sshd's check of the
+# folders above it: that check is for the account's own keys, not this one.
+account_home=$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
+case "$dir" in "$account_home"/*) ;; *) printf 'StrictModes no\n' >>"$dir/configuration" ;; esac
 # sshd accepts the first SetEnv block only.
 printf 'SetEnv XDG_CONFIG_HOME=%s/.config MOONSHIP_RUNTIME_DIR=%s/run MOONSHIP_SETTINGS=%s/config/settings MOONSHIP_RESTORE=%s/state/restore' \
     "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+# The pull requests' watcher never asks GitHub from a test computer.
+printf ' MOONSHIP_PULL_WATCH=off' >>"$dir/configuration"
+export MOONSHIP_PULL_WATCH=off
+if [[ "${MS_TEST_STAND_INS:-}" == 1 ]]; then printf ' TMPDIR=%s/tmp' "$dir" >>"$dir/configuration"; fi
 # Keep desktop skill and hook reads and writes in the disposable HOME.
 printf ' HOME=%s ZDOTDIR=%s CODEX_HOME=%s/.codex CLAUDE_CONFIG_DIR=%s/.claude OPENCODE_CONFIG_DIR=%s/.config/opencode PI_CODING_AGENT_DIR=%s/.pi/agent' \
     "$dir" "$dir" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"

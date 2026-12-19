@@ -162,6 +162,7 @@ unsafe extern "C" {
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
+    fn statvfs(path: *const c_char, buf: *mut u64) -> c_int;
 
 }
 
@@ -177,6 +178,20 @@ pub struct Process {
     pub started: u64,
     /// Its controlling terminal's device, if it has one.
     pub tty: Option<u64>,
+    /// Its own process group.
+    pub group: Pid,
+}
+
+/// The process group in front of the terminal of `program`, a Terminal's
+/// own program, as `tcgetpgrp` on its pty tells it: the kernel's own
+/// record of that terminal, read now. None where it has no terminal.
+pub fn front_group(program: Pid) -> Option<Pid> {
+    process(program).filter(|program| program.tty.is_some() && program.foreground > 0).map(|program| program.foreground)
+}
+
+/// Whether process `pid` is in group `group`.
+pub fn in_group(pid: Pid, group: Pid) -> bool {
+    process(pid).is_some_and(|process| process.group > 0 && process.group == group)
 }
 
 /// The session process `pid` is in: the pid of the one that began it.
@@ -337,6 +352,22 @@ fn variable_in(environment: &[u8], name: &str) -> Option<Vec<u8>> {
 }
 
 /// The user this process runs as.
+/// The bytes this user may still write on the disk that holds `path`.
+pub fn free_bytes(path: &Path) -> io::Result<u64> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    // Larger than `struct statvfs` on either system (64 bytes on macOS, 112
+    // on Linux), and as aligned.
+    let mut buf = [0u64; 32];
+    // SAFETY: the path is NUL-terminated; statvfs writes one struct into
+    // the buffer, which holds it.
+    check(unsafe { statvfs(path.as_ptr(), buf.as_mut_ptr()) })?;
+    // `f_frsize`, then `f_bavail`: after three blocks counts of 32 bits on
+    // macOS, of 64 on Linux.
+    let size = buf.get(1).copied().unwrap_or(0);
+    let free = if cfg!(target_os = "macos") { buf.get(3).map_or(0, |pair| u64::from(pair.to_ne_bytes().first_chunk::<4>().map_or(0, |b| u32::from_ne_bytes(*b)))) } else { buf.get(4).copied().unwrap_or(0) };
+    Ok(size.saturating_mul(free))
+}
+
 pub fn uid() -> u32 {
     // SAFETY: getuid cannot fail.
     unsafe { getuid() }
@@ -923,6 +954,16 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(!open_files(own).contains(&path));
         assert!(open_files(Pid::MAX).is_empty());
+    }
+
+    #[test]
+    fn the_free_bytes_of_a_disk_are_as_df_tells_them() {
+        let dir = std::env::temp_dir();
+        let told = std::process::Command::new("df").arg("-Pk").arg(&dir).output().unwrap();
+        let told = String::from_utf8(told.stdout).unwrap();
+        let kib: u64 = told.lines().nth(1).and_then(|line| line.split_whitespace().nth(3)).and_then(|n| n.parse().ok()).unwrap();
+        let free = free_bytes(&dir).unwrap();
+        assert!(free.abs_diff(kib * 1024) < 256 << 20, "{free} {kib} KiB");
     }
 
     #[test]
