@@ -201,6 +201,9 @@ public final class Bridge {
                     // GitHub's own answers through the computer (0.31): as long as
                     // a window waits for a remote one (`projects/mod.rs`).
                     case .projects where request?.waitsForGitHub == true: 75
+                    // Git's own steps, which may merge, rebase or switch a large
+                    // tree and run hooks: as long as the Core lets them run, and a little more.
+                    case .projects where request?.waitsForGit == true: 205
                     case .review, .projects: 35
                     case .workspace: 125
                     case .document: 42

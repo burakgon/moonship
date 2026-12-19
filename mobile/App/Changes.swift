@@ -43,6 +43,9 @@ struct ChangesView: View {
     @State private var olderMore = true
     @State private var amending: AmendDraft?
     @State private var switching: BranchChoice?
+    /// A step has been at work for some seconds (0.31): Git may merge,
+    /// rebase or run hooks there for minutes.
+    @State private var slowStep = false
     @State private var discarded: String?
 
     private var item: ProjectWorkspace? { host.projects.row(for: terminal.id)?.workspace }
@@ -98,6 +101,14 @@ struct ChangesView: View {
                     }
                     fileSection
                     commitSection
+                    if busy && slowStep {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Still working on the computer…")
+                        }
+                        .font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 10).padding(.top, 8)
+                        .accessibilityIdentifier("changes-still-working")
+                    }
                     if let failure {
                         Text(verbatim: failure).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 10)
                             .padding(.top, 12)
@@ -126,6 +137,12 @@ struct ChangesView: View {
         }
         .tint(.primary)
         .task(id: revision) { await load() }
+        .task(id: busy) {
+            slowStep = false
+            guard busy else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled && busy { slowStep = true }
+        }
         .onAppear { refresh(github: true) }
         .sheet(item: $committing) { preview in
             NavigationStack {
