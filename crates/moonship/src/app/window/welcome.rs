@@ -21,8 +21,9 @@ pub(super) struct WelcomeCard {
     /// Put away while an install it started runs in front: it comes back
     /// when that ends, or where its Terminal never opened.
     aside: bool,
-    /// The install asked for, until its Terminal is seen.
-    pending: Option<(Agent, Instant)>,
+    /// The install asked for, until its Terminal is seen, with the
+    /// Terminals there were before it.
+    pending: Option<(Agent, Instant, Vec<u32>)>,
     /// The profiles whose plans and versions were asked for.
     asked: Vec<String>,
     /// The skill's question was asked from it.
@@ -139,9 +140,15 @@ impl Viewer {
 
     /// The agents whose install's Terminal is open on the computer in front.
     fn installs_open(&self) -> Vec<Agent> {
+        self.installs().into_iter().filter(|(_, _, open)| *open).map(|(_, agent, _)| agent).collect()
+    }
+
+    /// Every install's Terminal on the computer in front: its id, its
+    /// agent and whether it still runs.
+    fn installs(&self) -> Vec<(u32, Agent, bool)> {
         let Some(bar) = &self.bar else { return Vec::new() };
-        let open: Vec<&str> = bar.ids().into_iter().filter_map(|id| bar.terminal_facts(id)).filter(|facts| facts.exited.is_none() && facts.title != catalogue::ENDED).map(|facts| facts.name.as_str()).collect();
-        catalogue::CATALOGUE.iter().map(|entry| entry.agent).filter(|agent| open.iter().any(|name| name.strip_prefix("Install ") == Some(agent.title()))).collect()
+        let of = |name: &str| catalogue::CATALOGUE.iter().map(|entry| entry.agent).find(|agent| name.strip_prefix("Install ") == Some(agent.title()));
+        bar.ids().into_iter().filter_map(|id| bar.terminal_facts(id).and_then(|facts| Some((id, of(&facts.name)?, facts.exited.is_none() && facts.title != catalogue::ENDED)))).collect()
     }
 
     /// What the page shows of the computer in front.
@@ -271,11 +278,14 @@ impl Viewer {
         // An install ended: its agent is listed once the computer is asked
         // again, and the page comes back where it was put away for it.
         let open = self.installs_open();
-        let lost = card.pending.is_some_and(|(agent, at)| !open.contains(&agent) && at.elapsed() > Duration::from_secs(15));
-        if card.pending.is_some_and(|(agent, _)| open.contains(&agent)) || lost {
+        // One that ended before it was ever seen running, as an install
+        // that fails at once does, brings the page back as well.
+        let ended = card.pending.as_ref().is_some_and(|(agent, _, before)| self.installs().iter().any(|(id, of, running)| of == agent && !running && !before.contains(id)));
+        let lost = card.pending.as_ref().is_some_and(|(agent, at, _)| !open.contains(agent) && at.elapsed() > Duration::from_secs(15));
+        if card.pending.as_ref().is_some_and(|(agent, _, _)| open.contains(agent)) || lost || ended {
             card.pending = None;
         }
-        if lost || card.installing.iter().any(|agent| !open.contains(agent)) {
+        if lost || ended || card.installing.iter().any(|agent| !open.contains(agent)) {
             if let Some(bar) = &mut self.bar {
                 bar.projects.refresh();
             }
@@ -467,6 +477,7 @@ impl Viewer {
             return;
         }
         self.set_aside();
+        let before = self.installs().into_iter().map(|(id, _, _)| id).collect();
         let (_, start, env) = self.connection.shell(&self.settings);
         let argv = vec![format!("{}{}", catalogue::INSTALL, agent.name())];
         let Some(request) = self.agent_request(None, argv, start, env) else { return };
@@ -478,7 +489,7 @@ impl Viewer {
         }
         if let Some(card) = &mut self.welcome {
             card.aside = true;
-            card.pending = Some((agent, Instant::now()));
+            card.pending = Some((agent, Instant::now(), before));
         }
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
