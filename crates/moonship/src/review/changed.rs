@@ -122,6 +122,12 @@ fn entries(root: &str) -> Result<(String, BTreeMap<String, Changed>)> {
     Ok((branch, files))
 }
 
+/// Each listed file with what of it is staged and what is not, its lines
+/// not counted.
+pub(super) fn staging(root: &str) -> Result<Vec<Changed>> {
+    Ok(entries(root)?.1.into_values().collect())
+}
+
 pub(super) fn list(root: &str) -> Result<List> {
     let (branch, files) = entries(root)?;
     Ok(List { root: root.into(), branch, files: files.into_values().map(|change| change.file).collect() })

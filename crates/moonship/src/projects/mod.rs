@@ -47,7 +47,8 @@ const REPLY_LIMIT: usize = 8 << 20;
 /// The verbs of 0.29 that go to the worker of a workspace's changes, as
 /// ship, commit, push and pr do.
 fn shipping_verb(verb: &str) -> bool {
-    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve" | "programs" | "allow-programs" | "forget-programs")
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve" | "programs" | "allow-programs" | "forget-programs"
+        | "stage" | "unstage" | "stage-all" | "unstage-all" | "halves" | "stage-hunk" | "unstage-hunk" | "stage-lines" | "unstage-lines" | "discard-hunk" | "restore-hunk")
 }
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";

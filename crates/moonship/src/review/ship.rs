@@ -19,6 +19,7 @@ pub(crate) use programs::{UNALLOWED, allow, disallow, programs};
 mod publish;
 pub use publish::{Push, push, push_preview, replace};
 pub(crate) use publish::NO_ORIGIN;
+pub(crate) mod staging;
 mod switch;
 pub(crate) use switch::{branches, switch};
 mod sync;
@@ -27,6 +28,8 @@ pub(crate) use sync::{OFFLINE, SLOW, UNREACHABLE, Way, bring, bring_preview, fet
 pub(super) mod tests;
 #[cfg(test)]
 mod onward_tests;
+#[cfg(test)]
+mod staging_tests;
 
 const READ: &str = "Cannot inspect this checkout. Refresh Changes or check Git in Terminal.";
 const STALE: &str = "Git changed since the preview. Refresh Changes and review again.";

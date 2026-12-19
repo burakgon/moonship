@@ -244,6 +244,46 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
                 quoted(&format!("Discarded {files}. They are in Git’s stash as “{}”.", label.trim_end_matches(' '))), quoted(&label),
             ))
         }
+        // Since 0.31: what a person stages, takes back out of the index and
+        // throws away, by file, by hunk and by line. A hunk is named by its
+        // `@@` line and the digest of its lines as they were seen.
+        ("stage", ["--", paths @ ..]) if !paths.is_empty() => {
+            ship::staging::stage(folder, paths)?;
+            Ok(message(String::new()))
+        }
+        ("unstage", ["--", paths @ ..]) if !paths.is_empty() => {
+            ship::staging::unstage(folder, paths)?;
+            Ok(message(String::new()))
+        }
+        ("stage-all", []) => {
+            ship::staging::stage_all(folder)?;
+            Ok(message(String::new()))
+        }
+        ("unstage-all", []) => {
+            ship::staging::unstage_all(folder)?;
+            Ok(message(String::new()))
+        }
+        ("halves", [path]) => {
+            let (staged, unstaged) = ship::staging::halves(folder, path)?;
+            Ok(format!(r#"{{"version":1,"staged":{},"unstaged":{}}}"#, quoted(&staged), quoted(&unstaged)))
+        }
+        ("stage-hunk" | "unstage-hunk", [path, header, seen]) => {
+            ship::staging::hunk(folder, path, header, seen, action == "unstage-hunk", None)?;
+            Ok(message(String::new()))
+        }
+        ("stage-lines" | "unstage-lines", [path, header, seen, lines]) => {
+            let chosen = lines.split(',').map(|n| n.trim().parse::<usize>()).collect::<Result<Vec<_>, _>>().map_err(|_| "Choose lines that were added or removed.")?;
+            ship::staging::hunk(folder, path, header, seen, action == "unstage-lines", Some(&chosen))?;
+            Ok(message(String::new()))
+        }
+        ("discard-hunk", [path, header, seen]) => {
+            let kept = ship::staging::discard_hunk(folder, path, header, seen)?;
+            Ok(format!(r#"{{"version":1,"message":"","undo":"{kept}"}}"#))
+        }
+        ("restore-hunk", [kept]) => {
+            ship::staging::restore_hunk(folder, kept)?;
+            Ok(message(String::new()))
+        }
         ("restore", [stash]) => {
             let (count, lost) = ship::restore(folder, stash)?;
             let words = if count == 1 { "Brought back 1 file.".into() } else { format!("Brought back {count} files.") };
