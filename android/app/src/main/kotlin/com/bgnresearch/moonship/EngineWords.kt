@@ -105,6 +105,8 @@ internal class EngineWords(table: String) {
     fun step(title: String, verb: String, state: String): String {
         val told = say(title)
         if (title.isNotEmpty() && told != title) return told
+        // One refused, failed or stopped keeps its title as told: a verb's done words would say it ran ("Not run", 0.29).
+        if (title.isNotEmpty() && state in setOf("refused", "failed", "stopped")) return title
         val english = when (verb) {
             "read" -> "Reading" to "Read"
             "edit" -> "Editing" to "Edited"

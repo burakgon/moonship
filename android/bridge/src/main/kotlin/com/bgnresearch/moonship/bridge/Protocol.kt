@@ -252,6 +252,14 @@ data class Facts(
         ?: if (app.isBlank() && program == "moonship") "Chat" else app.ifBlank { program.ifBlank { "Terminal $id" } }
     val needsAttention get() = exitStatus == null &&
         (openAsyncQuestions > 0 || status == "blocked" || status == "done" || status == "error")
+    /** Its agent is a job its shell holds stopped, as Ctrl-Z leaves one, until `fg` (0.29, the Core's `Facts::stopped`): it
+     * is there, rings nothing and takes no words. */
+    val stopped get() = exitStatus == null && status == "idle" && message == STOPPED_JOB
+
+    companion object {
+        /** The computer's line of an agent stopped with Ctrl-Z (`core::STOPPED_JOB`). */
+        const val STOPPED_JOB = "Stopped with Ctrl-Z · type fg"
+    }
 }
 
 data class Turn(
