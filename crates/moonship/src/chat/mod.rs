@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "moonship chat --agent claude|codex|antigravity [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
+       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL";
 
 /// The agents a chat can be held with, by the names clients use. One comes
@@ -231,6 +231,9 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["read", id, "--json"] => read(id, true).map(|()| 0),
         ["send", id, text] => send(id, text),
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
+        // Going on once its plan starts anew, or not.
+        ["go-on", id] => simple(id, J::obj().with("do", "go-on").with("at", "reset")),
+        ["go-on", id, "off"] => simple(id, J::obj().with("do", "go-on").with("at", "off")),
         ["form", id, form @ ("terminal" | "chat")] => {
             person()?;
             simple(id, J::obj().with("do", "form").with("form", *form))
