@@ -52,4 +52,6 @@
     <string name="snooze_until">Belirli Bir Saate Kadar…</string>
     <string name="snooze_at">Ertele</string>
     <string name="list_muted_mark">Bildirimler susturuldu</string>
+    <string name="space_plan">Planını bekliyor</string>
+    <string name="space_plan_needs">Planı durdurdu, sizi bekliyor</string>
 </resources>

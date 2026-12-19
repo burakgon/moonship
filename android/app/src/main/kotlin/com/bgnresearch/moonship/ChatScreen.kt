@@ -291,12 +291,17 @@ private val read = object : android.util.LruCache<Pair<String, Boolean>, List<Md
 private fun readCached(text: String, open: Boolean): List<MdBlock> =
     read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
 
-/** "Worked for 1 m 12 s ›": a finished turn, folded or open. */
+/** "Worked for 1 m 12 s ›": a finished turn, folded or open. One its plan stopped did not fail: "Plan ran out after 5 m 12 s",
+ * in the warning's ink, as the window folds it. */
 @Composable
 private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
     val ms = row.turn.json.optLong("ms", -1)
-    val worked = if (ms < 1_000 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
-        else t(R.string.chat_worked, duration(ms))
+    val plan = byPlan(row.turn)
+    val worked = when {
+        plan -> if (ms < 1_000) t(R.string.plan_ran_out) else t(R.string.plan_ran_out_after, duration(ms))
+        ms < 1_000 || row.turn.json.optString("end") == "unknown" -> t(R.string.chat_worked_plain)
+        else -> t(R.string.chat_worked, duration(ms))
+    }
     // What it folds: how many steps.
     val label = if (row.steps > 0) worked + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else worked
     val opened = if (row.open) t(R.string.chat_opened) else t(R.string.chat_folded)
@@ -305,8 +310,8 @@ private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
             .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
             .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, color = ink.muted, fontSize = 14.sp)
-            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = ink.quiet, size = 14.dp)
+            Text(label, color = if (plan) ink.warning else ink.muted, fontSize = 14.sp)
+            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = if (plan) ink.warning else ink.quiet, size = 14.dp)
         }
         if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 4.dp)) { room.opened[row.turn.id] = true }
     }

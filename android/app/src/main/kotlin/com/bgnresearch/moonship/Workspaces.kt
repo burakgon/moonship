@@ -47,11 +47,22 @@ import kotlinx.coroutines.launch
 /** What a row says of its agents, in the desktop's order: the one that asks
  * most speaks for the workspace. */
 internal enum class Signal(val label: Int) {
-    None(0), Done(R.string.space_done), Working(R.string.space_working),
+    None(0),
+    /** Its conversation waits for its plan, which goes on by itself or could once the person sets it to (0.29). */
+    Plan(R.string.space_plan),
+    Done(R.string.space_done), Working(R.string.space_working),
+    /** Its conversation waits for its plan, and nothing goes on without the person (0.29). */
+    PlanNeedsYou(R.string.space_plan_needs),
     Waiting(R.string.space_waiting), Failed(R.string.space_failed),
 }
 
-internal val Session.signal: Signal get() = signal(facts, latestTurn, id in host.sidebar.unseen, ended)
+/** What its computer told of its conversation waiting for its plan (0.29): only while its program runs with the Status
+ * `error`, which a computer or a phone of before shows as the failure. */
+internal val Session.plan: PlanStop?
+    get() = host.sidebar.list?.plans?.get(id)?.takeIf { facts.status == "error" && facts.exitStatus == null && !ended }
+
+internal val Session.signal: Signal
+    get() = signal(facts, latestTurn, id in host.sidebar.unseen, ended, plan, System.currentTimeMillis() / 1000)
 
 /** A wait status as a shell says it: the exit code, or 128 and the signal. */
 internal val Facts.exitCode: Int?
@@ -153,6 +164,8 @@ internal fun SignalMark(signal: Signal, size: Dp = 20.dp, quiet: Boolean = false
     val description = if (signal == Signal.None) null else t(signal.label)
     val mark = Modifier.semantics { if (description != null) contentDescription = description }
     when (signal) {
+        // A plan's stop is no failure: the clock, in the warning's ink, as the window marks it.
+        Signal.Plan, Signal.PlanNeedsYou -> Glyph(G.Clock3, mark, ink.warning, size)
         Signal.Failed -> Sign(S.Failed, mark, ink.danger, size)
         Signal.Working -> WorkSign(mark, size)
         Signal.Waiting -> AskSign(mark, size)
@@ -373,7 +386,7 @@ private fun Session.tab(say: (String) -> String): Tab {
     val line = text.summaryLine()
     // A chat asks in the engine's own words.
     val said = visibleText(if (id in host.sidebar.chats) say(line) else line)
-    return Tab(facts, signal, visibleText(tabTitle), said, facts.exitStatus != null || ended, id in host.sidebar.unseen)
+    return Tab(facts, signal, visibleText(tabTitle), said, facts.exitStatus != null || ended, id in host.sidebar.unseen, plan)
 }
 
 /** The engine's fixed words as this phone says them. */
@@ -427,7 +440,11 @@ private fun spoken(since: Long?, clock: Long): String? {
 }
 
 @Composable
-private fun Said.words() = if (word != 0) t(word) else text
+private fun Said.words(clock: Long) = when {
+    plan != null -> planWords(plan, clock)
+    word != 0 -> t(word)
+    else -> text
+}
 
 /** A row read as one: its name, its agent, how it goes, what it says, since when. */
 @Composable
@@ -562,7 +579,7 @@ private fun RowScope.Words(name: String, shared: Int, apart: Boolean, signal: Si
 
 @Composable
 private fun lineInk(signal: Signal) = when (signal) {
-    Signal.Waiting -> ink.warning
+    Signal.Waiting, Signal.PlanNeedsYou -> ink.warning
     Signal.Failed -> ink.danger
     Signal.None -> ink.quiet
     else -> ink.muted
@@ -740,7 +757,7 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
     val one = entry.one
     val says = entry.says
     val signal = if (entry.spreads) Signal.None else entry.signal
-    val line = if (says) entry.line.words() else ""
+    val line = if (says) entry.line.words(clock) else ""
     val since = entry.since.takeIf { says }
     val allow = localNetwork()
     var renaming by remember { mutableStateOf(false) }
@@ -756,7 +773,7 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
             when {
                 term.isNotEmpty() && hit != null -> { fleet.show(host, hit.id); doc?.select() }
                 // An agent that waits: straight to its question.
-                entry.speaker != null && entry.signal == Signal.Waiting -> fleet.show(host, entry.speaker)
+                entry.speaker != null && (entry.signal == Signal.Waiting || entry.signal == Signal.PlanNeedsYou) -> fleet.show(host, entry.speaker)
                 else -> host.projects.activate(fleet, ws)
             }
             fleet.search = ""
@@ -779,7 +796,7 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
     val live = host.interactive
     val allow = localNetwork()
     var renaming by remember { mutableStateOf<Target?>(null) }
-    val line = agent.line.words()
+    val line = agent.line.words(clock)
     val two = agent.says
     Line(size, row.depth, if (two) size.two else size.one, lit, live, "agent-row-${agent.terminal}",
         told(agent.name, agent.made, agent.signal, line, agent.since, clock),
@@ -804,7 +821,7 @@ private fun HelperLine(fleet: Fleet, host: Computer, row: HelperRow, size: ListS
     val allow = localNetwork()
     var renaming by remember { mutableStateOf<Target?>(null) }
     val rests = helper.signal == Signal.None
-    val line = helper.line.words()
+    val line = helper.line.words(System.currentTimeMillis())
     Line(size, row.depth, size.helper, lit, live, "helper-${helper.terminal}",
         told(helper.name, helper.made, helper.signal, line, null, 0), listTabOffers(fleet, host, helper.terminal) { renaming = it },
         press = {

@@ -268,6 +268,76 @@ class ProtocolTest {
         assertNull(read(frame + timed + noProfiles + awake + rubbish).list)
     }
 
+    /** 0.29 tells after the bell each Terminal whose conversation waits for its plan (layout.rs `Sidebar::write`,
+     * plan_stop.rs `PlanStop::write`), and the awake flag after them: a Core that tells none ends with the flag alone. */
+    @Test fun eachTerminalWhoseConversationWaitsForItsPlanComesAfterTheBellAndBeforeTheFlag() {
+        val frame = Writer().apply { tag(13, 2, 0, 1, 0, 2, 0, 0, 0, 0); long(7); long(0); int(0); int(0) }.data()
+        // The clock says 5060; no profiles, the awake flag, then the list: no workspaces, marks, muted or looked at.
+        val before = Writer().apply { int(1); int(1); long(5000); long(5060); int(0); int(1); int(0); int(0); int(0); int(0) }.data()
+        val bell = Writer().apply { long(31); int(4) }.data()
+        val flag = Writer().apply { int(1) }.data()
+        fun plans(vararg told: Triple<Int, String, Pair<Long, String>>) = Writer().apply {
+            int(told.size)
+            for ((terminal, case, rest) in told) { int(terminal); string(case); long(rest.first); string(rest.second) }
+        }.data()
+        fun read(bytes: ByteArray) = (Reply.decode(bytes) as Reply.Layout).sidebar
+        // Terminal 2 goes on by itself at 5600; 1 is used up with no time and no name; a way of a later version is read past,
+        // and so is a Terminal not in the list.
+        val told = plans(Triple(1, "sleeps", 9L to "x"), Triple(2, "goes-on", 5600L to "5-hour limit"), Triple(1, "used-up", 0L to ""),
+            Triple(9, "passed", 5000L to "weekly limit"))
+        read(frame + before + bell + told + flag).list!!.let {
+            assertEquals(mapOf(2 to PlanStop(PlanStop.Case.GoesOn, 5600, "5-hour limit"), 1 to PlanStop(PlanStop.Case.UsedUp, 0, "usage limit")), it.plans)
+            assertEquals(31L to 4, it.notices to it.unread)
+        }
+        // With an empty list, and from a Core before it that ends with the flag after the bell: none, the bell as told.
+        for (bytes in listOf(frame + before + bell + plans() + flag, frame + before + bell + flag)) read(bytes).list!!.let {
+            assertEquals(emptyMap<Int, PlanStop>(), it.plans)
+            assertEquals(31L to 4, it.notices to it.unread)
+        }
+        // A computer of 0.28 tells no list at all.
+        assertNull(read(frame + Writer().apply { int(1); int(1); long(5000); long(5060); int(0); int(1) }.data()).list)
+        // By this phone's clock, an hour ahead: it goes on an hour later here; no time stays none.
+        read(frame + before + bell + told + flag).byClock(8660).list!!.plans.let {
+            assertEquals(9200L, it.getValue(2).until)
+            assertEquals(0L, it.getValue(1).until)
+        }
+        // Cut short, or a count the bytes cannot hold: no plan, and the rest of the list as told.
+        val whole = frame + before + bell + told + flag
+        for (wrong in listOf(whole.copyOf(whole.size - 10), frame + before + bell + Writer().apply { int(5); int(2) }.data() + flag)) {
+            read(wrong).list!!.let {
+                assertEquals(emptyMap<Int, PlanStop>(), it.plans)
+                assertEquals(31L to 4, it.notices to it.unread)
+            }
+        }
+        // A limit's name is kept to 48 bytes, never in the middle of a letter.
+        assertEquals("x".repeat(48), PlanStop.called("x".repeat(60)))
+        assertEquals("ö".repeat(24), PlanStop.called("ö".repeat(30)))
+    }
+
+    /** Whether a plan's stop needs the person decides whether its row is under Needs You or Working (plan_stop.rs
+     * `needs_you`); a chat tells it in its state, or of a program before it, as `usedUp` and `goOn` (`of_state`). */
+    @Test fun aPlansStopNeedsThePersonOnlyWhereNothingGoesOnWithoutThem() {
+        fun stop(case: PlanStop.Case, until: Long) = PlanStop(case, until, "5-hour limit")
+        val now = 30_000L
+        assertFalse(stop(PlanStop.Case.GoesOn, 34_200).needsYou(now))
+        assertFalse(stop(PlanStop.Case.UsedUp, 34_200).needsYou(now))
+        assertEquals(PlanStop.Case.Anew, stop(PlanStop.Case.UsedUp, 27_000).caseAt(now))
+        assertTrue(stop(PlanStop.Case.UsedUp, 27_000).needsYou(now))
+        assertTrue(stop(PlanStop.Case.UsedUp, 0).needsYou(now))
+        for (case in listOf(PlanStop.Case.Passed, PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation)) {
+            assertTrue(stop(case, 34_200).needsYou(now))
+        }
+        fun state(text: String) = PlanStop.ofState(org.json.JSONObject(text))
+        assertEquals(PlanStop(PlanStop.Case.GoesOn, 1_766_140_440, "5-hour limit"),
+            state("""{"planStop":{"case":"goes-on","until":1766140440000,"limit":"5-hour limit"}}"""))
+        assertNull(state("""{"planStop":{"case":"sleeps","until":1766140440000}}"""))
+        assertEquals(PlanStop(PlanStop.Case.GoesOn, 34_200, "usage limit"), state("""{"usedUp":{"until":34200000},"goOn":{"at":34200000}}"""))
+        assertEquals(PlanStop(PlanStop.Case.Passed, 27_000, "usage limit"), state("""{"usedUp":{"until":27000000,"passed":true}}"""))
+        assertEquals(PlanStop.Case.WillNotTerminal, state("""{"usedUp":{"missed":"terminal"}}""")?.case)
+        assertEquals(PlanStop(PlanStop.Case.UsedUp, 0, "usage limit"), state("""{"usedUp":{}}"""))
+        assertNull(state("""{"usedUp":null,"phase":"quiet"}"""))
+    }
+
     /** The bell's list as `moonship list notifications` writes it (notifications.rs `json`), and the request's words. */
     @Test fun theBellsListIsReadEntryByEntryAndAskedInTheListsWords() {
         assertArrayEquals(Writer().apply { tag(130, 3); blob("snooze".encodeToByteArray()); blob("w2".encodeToByteArray()); blob("+3600".encodeToByteArray()) }.frame(),

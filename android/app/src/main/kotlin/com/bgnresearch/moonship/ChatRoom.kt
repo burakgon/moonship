@@ -607,6 +607,9 @@ private fun worked(item: ChatItem) = when (item.kind) {
     else -> false
 }
 
+/** A turn that ended `failed` because its agent's plan stopped it (0.29, `"by":"plan"`): it waits for its plan. */
+internal fun byPlan(turn: ChatItem) = turn.json.optString("end") == "failed" && turn.json.optString("by") == "plan"
+
 /** A step that failed, was stopped or refused, or whose command ended with another code than 0 (feed.rs `went_wrong`). */
 internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in setOf("failed", "stopped", "refused") ||
     (item.json.opt("exit") as? Number)?.toDouble()?.let { it != 0.0 } == true)
@@ -659,7 +662,8 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                             (!messages || opened[stripKey(member.id)] == true) || wrong && wentWrong(member) && at > lastAt))
                             add(rows, member, 0, agents, opened)
                     }
-                    if (item.json.optString("end") in setOf("failed", "unknown")) rows.add(ChatRow.Lost(item))
+                    // One its plan stopped waits for its plan: its fold says so, and nothing failed.
+                    if (item.json.optString("end") in setOf("failed", "unknown") && !byPlan(item)) rows.add(ChatRow.Lost(item))
                     // Alone, the button stands right under the words it copies, or nowhere.
                     val under = last != null && (rows.lastOrNull() as? ChatRow.Words)?.item === last
                     if (item.json.optInt("files") > 0 || under) rows.add(ChatRow.Foot(item, last))

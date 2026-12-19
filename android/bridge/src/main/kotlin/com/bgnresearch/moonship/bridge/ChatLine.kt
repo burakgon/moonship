@@ -100,6 +100,8 @@ class ChatState internal constructor(val json: JSONObject) {
     val limitName: String? = json.optJSONObject("limit")?.optString("name")?.ifEmpty { null }
     /** It goes on by itself at this time, unless someone writes first (0.29). */
     val goOn: Long? = json.optJSONObject("goOn")?.tally("at")?.takeIf { it > 0 }
+    /** Its plan stopped its turn: which way it waits, and until when by its computer's clock (0.29). */
+    val planStop: PlanStop? = PlanStop.ofState(json)
     /** Sub-agents and commands still at work in the background (0.29); none where none. */
     val background: Int = json.tally("background")?.toInt()?.coerceAtMost(9999) ?: 0
     /** What the whole conversation used (0.29), where the agent tells it. */

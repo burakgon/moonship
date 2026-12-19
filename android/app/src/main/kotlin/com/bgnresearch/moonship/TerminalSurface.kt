@@ -376,7 +376,9 @@ private fun PaneSurface(
                 ) {
                     val options = t(R.string.pane_options, visibleText(session.tabTitle))
                     val info = session.facts
-                    val status = info.summary()
+                    // A conversation its plan stopped waits for it: the plan's words and clock, not the error's.
+                    val plan = session.plan
+                    val status = if (plan != null) planWords(plan, System.currentTimeMillis()) else info.summary()
                     Row(Modifier.weight(1f).fillMaxHeight().testTag("pane-title-${session.id}")
                         .semantics { stateDescription = status }
                         .selectable(active, enabled = !session.closing, role = Role.Tab) {
@@ -388,7 +390,8 @@ private fun PaneSurface(
                             fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Text(visibleText(session.tabTitle), Modifier.weight(1f).padding(horizontal = 7.dp),
                             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (info.needsAttention) Glyph(info.icon, tint = info.accent(), size = 16.dp)
+                        if (plan != null) Glyph(G.Clock3, tint = ink.warning, size = 16.dp)
+                        else if (info.needsAttention) Glyph(info.icon, tint = info.accent(), size = 16.dp)
                     }
                 }
             }

@@ -89,14 +89,17 @@ class ListCasesTest {
             is AgentRow -> with(row.agent) { listOf("agent", name, signal.word, age(since), text(line)) }
             is HelperRow -> with(row.helper) { listOf("helper", name, signal.word, "", text(line)) }
             is StartRow -> listOf("start", row.start.name, "", "", "")
+            is AwayRow -> listOf("away", row.kind, "", row.count.toString(), "")
         }
         (listOf(row.depth.toString()) + words).joinToString("\t") { it.ifEmpty { "-" } }
     }
 
     private val Signal.word get() = when (this) {
         Signal.None -> "quiet"
+        Signal.Plan -> "plan"
         Signal.Done -> "done"
         Signal.Working -> "working"
+        Signal.PlanNeedsYou -> "plan-needs-you"
         Signal.Waiting -> "waiting"
         Signal.Failed -> "failed"
     }
