@@ -47,6 +47,9 @@ pub enum Done {
     /// files were too many or too large to keep, and the turn before's were
     /// not.
     Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)>, unkept: bool },
+    /// The checkpoint of turn `turn`'s beginning, or of its `end`, could
+    /// not be made, for `why`.
+    Unrecorded { turn: String, why: String, end: bool },
     Restored { key: String, result: Result<Restored, String> },
     /// The files are kept ahead of a turn; whether that took long.
     Ahead { slow: bool },
@@ -81,7 +84,7 @@ impl Turns {
         let off = Arc::new(OnceLock::new());
         let found = off.clone();
         let (conversation, folder) = (conversation.to_owned(), std::path::PathBuf::from(folder));
-        let _ = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
             // What a program of before that ended part way left.
             super::checkpoint::sweep_scratch();
             let mut repo = Repo::of(&folder).filter(|repo| match repo.keeps(home.as_deref()) {
@@ -98,18 +101,17 @@ impl Turns {
             // A repository too large to list at every message: no more
             // checkpoints are tried.
             let too_many = std::cell::Cell::new(false);
-            let take = |repo: &Repo, what: &str| match repo.take(&conversation, what) {
-                Ok(taken) => Some(taken),
-                Err(why) => {
-                    too_many.set(why == TOO_MANY);
-                    None
-                }
+            let take = |repo: &Repo, what: &str| {
+                repo.take(&conversation, what).inspect_err(|why| too_many.set(why == TOO_MANY))
             };
+            // A checkpoint that could not be made is told, but where the
+            // repository is too large for any: that is told once, as such.
+            let unrecorded = |turn: String, why: String, end: bool| (why != TOO_MANY).then_some(Done::Unrecorded { turn, why, end });
             for job in asked {
                 let done = (|| match job {
                     Job::Ahead => {
                         let start = std::time::Instant::now();
-                        ahead = repo.as_ref().and_then(|repo| take(repo, "before a message")).map(|taken| (taken, start));
+                        ahead = repo.as_ref().and_then(|repo| take(repo, "before a message").ok()).map(|taken| (taken, start));
                         Some(Done::Ahead { slow: start.elapsed() > AHEAD_MOST })
                     }
                     Job::Began { turn } => {
@@ -117,7 +119,10 @@ impl Turns {
                         let kept = ahead.take().filter(|(_, at)| at.elapsed() < AHEAD_KEPT).map(|(taken, _)| taken);
                         let taken = match kept {
                             Some(taken) => taken,
-                            None => take(repo.as_ref()?, &format!("turn {turn} began"))?,
+                            None => match take(repo.as_ref()?, &format!("turn {turn} began")) {
+                                Ok(taken) => taken,
+                                Err(why) => return unrecorded(turn, why, false),
+                            },
                         };
                         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                         let checkpoint = told(&taken, "before", "head");
@@ -126,7 +131,10 @@ impl Turns {
                     }
                     Job::Ended { turn, checkpoint, began: began_ms } => {
                         let repo = repo.as_ref()?;
-                        let after = take(repo, &format!("turn {turn} ended"))?;
+                        let after = match take(repo, &format!("turn {turn} ended")) {
+                            Ok(after) => after,
+                            Err(why) => return unrecorded(turn, why, true),
+                        };
                         let mut told_now = told(&after, "after", "then");
                         if after.new_left {
                             told_now.set("unkept", true);
@@ -173,6 +181,11 @@ impl Turns {
                 }
             }
         });
+        // No checkpoint is made without its thread: said, as for a folder
+        // that keeps none.
+        if let Err(e) = spawned {
+            let _ = off.set(format!("Moonship could not start keeping its files ({e})."));
+        }
         Turns { jobs, done, owed: 0, off }
     }
 
@@ -275,6 +288,20 @@ mod tests {
         }
         assert!(!turns.owed());
         all
+    }
+
+    #[test]
+    fn a_checkpoint_that_could_not_be_made_is_told_with_its_reason() {
+        let lab = Lab::new("unrecorded");
+        // A file where Git keeps the checkpoints' folder: none can be kept.
+        lab.write(".git/refs/moonship", "in the way\n");
+        let mut turns = Turns::new("c48", lab.dir.to_str().unwrap());
+        turns.began("t1");
+        let [Done::Unrecorded { turn, why, end: false }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
+        assert_eq!(turn, "t1");
+        assert!(!why.is_empty());
+        turns.ended("t1", J::Null, 0.0);
+        let [Done::Unrecorded { end: true, .. }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
     }
 
     #[test]

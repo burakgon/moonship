@@ -145,3 +145,12 @@ fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
     assert!(text.contains(" 1 file the checkpoint did not hold stays as it is, as it left out more files than it could name: by-the-turn.txt."), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_turn_whose_checkpoint_could_not_be_made_says_so_once() {
+    let (mut talk, dir) = lab("unrecorded");
+    talk.unrecorded("t3", "Git could not keep the files.", false);
+    talk.unrecorded("t3", "Git could not keep the files.", true);
+    assert_eq!(talk.item("unrecorded-t3").unwrap().str("text"), Some("This turn could not be recorded, so it cannot be taken back: Git could not keep the files."));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -278,6 +278,23 @@ impl Talk {
         self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
     }
 
+    /// Says once, after turn `turn`, that a checkpoint of its beginning, or
+    /// of its `end`, could not be made, and `why`.
+    pub fn unrecorded(&mut self, turn: &str, why: &str, end: bool) {
+        let id = format!("unrecorded-{turn}");
+        if self.ids.contains_key(&id) {
+            return;
+        }
+        let why = why.trim();
+        let stop = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+        let text = if end {
+            format!("The end of this turn could not be recorded, so its changes cannot be shown, nor a fork from it take its files: {why}{stop}")
+        } else {
+            format!("This turn could not be recorded, so it cannot be taken back: {why}{stop}")
+        };
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+    }
+
     /// Says once that this conversation's turns cannot be taken back with
     /// their files, and why.
     pub fn checkpoints_off(&mut self, why: &str) {

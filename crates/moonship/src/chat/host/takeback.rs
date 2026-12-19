@@ -234,6 +234,7 @@ impl Host {
                         self.talk.unkept(&turn);
                     }
                 }
+                Done::Unrecorded { turn, why, end } => self.talk.unrecorded(&turn, &why, end),
                 Done::Restored { key, result } => {
                     if let Some(later) = self.taking.later.take_if(|later| later.key == key) {
                         self.finish(later, result);
