@@ -404,9 +404,7 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
 /// in a turn that runs, and go as if the person had typed them then, with
 /// the mode, model and effort the conversation has.
 fn in_conversation(task: &Task, run: &mut Run, chat: &mut Chat) -> Result<(End, String), String> {
-    if !chat.marks_tasks() {
-        return Err("Its conversation is open in a chat of an earlier Moonship, which would not show the words as the task's: close its Terminal, and the next run opens it anew.".into());
-    }
+    marks_tasks(chat.hello.str("version").unwrap_or_default(), env!("CARGO_PKG_VERSION"))?;
     let mut files = Vec::new();
     for path in task.file_paths() {
         files.push(J::from(chat.upload(&path)?));
@@ -701,6 +699,22 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut tur
             None => return Ok((End::Stopped, why)),
         }
     }
+}
+
+/// The first version whose chats mark a task's message as the task's.
+const MARKING: [u32; 3] = [0, 29, 0];
+
+/// Whether a chat of `chat`'s version marks a task's message, for a run of
+/// version `own`: one of 0.29.0 or later, as one of this build's own does
+/// before its version is set for the release. A chat that went to rest
+/// before an update is of the version before it, and is taken.
+fn marks_tasks(chat: &str, own: &str) -> Result<(), String> {
+    let version = |text: &str| text.split('.').map_while(|p| p.parse::<u32>().ok()).collect::<Vec<_>>();
+    let first = version(own).min(MARKING.to_vec());
+    if version(chat) < first {
+        return Err("Its conversation is open in a chat of an earlier Moonship, which would not show the words as the task's: close its Terminal, and the next run opens it anew.".into());
+    }
+    Ok(())
 }
 
 /// What a conversation has now, as a run there would meet it: its mode, by
@@ -1023,13 +1037,6 @@ impl Chat {
         [named("mode"), named("model")].into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 
-    /// Whether the chat shows a message of a task as the task's: one of
-    /// this version or later.
-    fn marks_tasks(&self) -> bool {
-        let version = |text: &str| text.split('.').map_while(|p| p.parse::<u32>().ok()).collect::<Vec<_>>();
-        version(self.hello.str("version").unwrap_or_default()) >= version(env!("CARGO_PKG_VERSION"))
-    }
-
     fn ask_words(&self, id: &str) -> String {
         let item = self.items.iter().find(|i| i.str("id") == Some(id));
         let words = item.and_then(|i| i.str("title").or_else(|| i.str("what"))).unwrap_or("It waits for your answer.");
@@ -1098,6 +1105,18 @@ fn access_of(agent: &str, choice: &J) -> Option<May> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_of_0_29_is_taken_by_a_run_of_a_later_version_and_one_of_0_28_is_not() {
+        // A conversation that went to rest before an update: its chat is of
+        // the version before.
+        assert_eq!(marks_tasks("0.29.0", "0.29.1"), Ok(()));
+        assert_eq!(marks_tasks("0.29.3", "0.30.0"), Ok(()));
+        assert_eq!(marks_tasks("0.30.0", "0.29.1"), Ok(()));
+        let refused = marks_tasks("0.28.0", "0.29.1").unwrap_err();
+        assert!(refused.starts_with("Its conversation is open in a chat of an earlier Moonship"), "{refused}");
+        assert!(marks_tasks("", "0.29.1").is_err() && marks_tasks("0.27.9", "0.29.0").is_err());
+    }
 
     #[test]
     fn a_mode_no_one_can_tell_is_never_taken_for_one_that_asks() {
