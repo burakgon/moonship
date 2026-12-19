@@ -31,6 +31,9 @@ const PANEL_GAP: f64 = 8.;
 /// What Reply quotes of a message: so many of its first lines.
 const REPLY_LINES: usize = 4;
 
+/// The key that sends the first waiting message now, as tips name it.
+pub const FIRST_NOW: &str = if cfg!(target_os = "linux") { "Ctrl+Return with the field empty" } else { "⌘↩ with the field empty" };
+
 /// Codes of the keys the composer reads itself.
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
@@ -793,7 +796,9 @@ impl Talk {
         word.starts_with('/') && self.composer.commands.as_ref().is_some_and(|list| list.iter().any(|(name, _, _)| name == word))
     }
 
-    /// The first waiting message goes now (⌘⇧Return, as in both peers).
+    /// The first waiting message goes now: ⌘Return in an empty field. Both
+    /// peers' ⇧⌘Return is Zoom Pane here (Ghostty's key), and ⌥⌘Return is
+    /// Always Allow on a card that asks: it has no other key.
     fn send_first_now(&mut self) {
         let Some((id, _)) = self.queued().first().cloned() else { return };
         if self.can("move") {
@@ -844,9 +849,9 @@ impl Talk {
                         } else {
                             self.follow_menu();
                         }
-                    } else if primary && !key.repeat && (shift || self.composer.empty()) && self.working() && self.composer.editing.is_none() {
-                        // ⌘⇧Return, and ⌘Return with nothing written: the
-                        // first waiting message goes now, as in both peers.
+                    } else if primary && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() {
+                        // ⌘Return with nothing written: the first waiting
+                        // message goes now.
                         self.send_first_now();
                     } else if !key.repeat {
                         // Return as the settings say while it works; ⌘Return
@@ -857,10 +862,9 @@ impl Talk {
                     self.composer.keep();
                     return true;
                 }
-                RETURN | ENTER if shift && primary && !key.repeat && self.working() && self.composer.editing.is_none() => {
-                    self.send_first_now();
-                    return true;
-                }
+                // ⇧⌘Return is Zoom Pane's, in the Window menu, also while
+                // the field has the keys: the field takes nothing of it.
+                RETURN | ENTER if shift && primary => return false,
                 ESCAPE => {
                     if self.composer.menu.take().is_some() {
                     } else if self.composer.editing.is_some() {

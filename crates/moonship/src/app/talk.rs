@@ -344,6 +344,9 @@ impl Talks {
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
+                            // The first to go has a key of its own.
+                            (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
+                            (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;
