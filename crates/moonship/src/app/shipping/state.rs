@@ -335,6 +335,57 @@ pub struct State {
     pub kept: Option<(String, String)>,
     /// It told the steps of 0.29: it knows their requests too.
     pub onward: bool,
+    /// The repository's own settings that run programs no person allowed
+    /// yet: the panel asks for them in place of the changes.
+    pub programs: Option<Programs>,
+}
+
+/// The settings of a repository that run programs, as its computer tells
+/// them, to be allowed by their fingerprint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Programs {
+    pub hash: String,
+    /// The repository's settings file.
+    pub file: String,
+    pub list: Vec<Program>,
+    /// Settings that were there when the person allowed them last, and are
+    /// not any more.
+    pub gone: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub key: String,
+    pub value: String,
+    pub file: String,
+    /// It changes with what is pulled.
+    pub moves: bool,
+    /// What it was when the person allowed it last: none where it was as it
+    /// is, or nothing was allowed; empty where it was not there.
+    pub was: Option<String>,
+}
+
+impl Programs {
+    pub fn read(body: &str, value: &Value) -> Option<Self> {
+        let hash = text(value, "hash")?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || flag(body, value, "allowed")? {
+            return None;
+        }
+        let list: Vec<Program> = array(value, "list")?
+            .iter()
+            .map(|item| {
+                Some(Program {
+                    key: name(item, "key")?,
+                    value: name(item, "value")?,
+                    file: name(item, "file").unwrap_or_default(),
+                    moves: flag(body, item, "moves").unwrap_or(false),
+                    was: item.get("was").and_then(Value::as_str).map(str::to_owned),
+                })
+            })
+            .collect::<Option<_>>()?;
+        let gone = array(value, "gone").map(|gone| gone.iter().filter_map(|key| key.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+        (!list.is_empty()).then(|| Self { hash, file: text(value, "file").unwrap_or_default(), list, gone })
+    }
 }
 
 pub(super) fn flag(body: &str, value: &Value, key: &str) -> Option<bool> {
@@ -452,6 +503,7 @@ impl State {
             why: text(&root, "why").unwrap_or_default(),
             kept: root.get("kept").and_then(|kept| Some((text(kept, "stash")?, text(kept, "to")?))).filter(|(stash, _): &(String, String)| stash.len() >= 40 && stash.bytes().all(|b| b.is_ascii_hexdigit())),
             onward: onward.is_some(),
+            programs: root.get("programs").and_then(|value| Programs::read(body, value)),
         })
     }
 
@@ -460,7 +512,7 @@ impl State {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
             next: None, reason: String::new(), commits: None, recent: Vec::new(), behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
-            why: String::new(), kept: None, onward: false,
+            why: String::new(), kept: None, onward: false, programs: None,
         }
     }
 

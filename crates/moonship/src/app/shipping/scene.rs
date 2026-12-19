@@ -1,6 +1,6 @@
 //! Where everything in the panel's Changes goes. One pass draws it, tells
 //! where a press lands and says it in words, so that the three never differ.
-use super::state::{Checks, Conflict, Operation, Paused, Settled, Standing, State, Step, Took, age, files};
+use super::state::{Checks, Conflict, Operation, Paused, Programs, Settled, Standing, State, Step, Took, age, files};
 use super::{Doing, Shipping, Work};
 use crate::app::{
     card::{Paint, tint},
@@ -55,6 +55,10 @@ pub enum Action {
     Unsettle(usize),
     /// Brings back what a switch of branch kept.
     Restore,
+    /// The repository's own settings that run programs are allowed, or
+    /// their file is shown where the system shows files.
+    Allow,
+    Settings,
 }
 
 /// Sizes, in points, as the design has them.
@@ -300,6 +304,12 @@ impl Shipping {
             pulled(&mut d, row, pull, look.step);
             y = row.y + row.height + d.px(8.);
         }
+        // Settings of the repository's own that run programs are asked for
+        // first, in place of the changes: nothing is done there until then.
+        if let Some(programs) = &state.programs {
+            (scene.list, scene.most) = card(&mut d, Rect { y, height: area.y + area.height - y, ..area }, work, programs, look.step);
+            return scene;
+        }
         let writing = work.form.is_some();
         if let Some(paused) = &state.paused {
             y = held(&mut d, Rect { y, ..area }, work, state, paused, look.step);
@@ -378,6 +388,157 @@ impl Shipping {
         (scene.list, scene.most) = (list, most);
         scene
     }
+}
+
+/// One line of the card of a repository's own programs.
+struct Line {
+    text: String,
+    style: Style,
+    ink: Rgb,
+    /// Points in from the side, whether it goes on from the line above, and
+    /// the room above it.
+    indent: f64,
+    fold: bool,
+    gap: f64,
+    /// What it says in the panel's words, on its first line.
+    say: Option<String>,
+}
+
+/// Lines of `text`, folded to the room, never cut: each that goes on from
+/// the one above is marked.
+fn folded(out: &mut Vec<Line>, text: &str, (style, ink): (Style, Rgb), indent: f64, room: f64, gap: f64, say: Option<String>) {
+    let room = (room - indent).max(40.);
+    for (at, range) in wrap(text, room, |part| style.wide(part)).into_iter().enumerate() {
+        let first = at == 0;
+        out.push(Line {
+            text: text[range].trim_end_matches('\n').to_owned(),
+            style,
+            ink,
+            indent,
+            fold: !first,
+            gap: if first { gap } else { 0. },
+            say: if first { say.clone() } else { None },
+        });
+    }
+}
+
+/// In place of the changes, where the repository's own Git settings run
+/// programs that were not allowed: what they are, each whole, and the
+/// buttons that allow them or show their file. What scrolls, and how far.
+fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u8) -> (Rect, f64) {
+    let c = d.theme.chrome;
+    let warn = d.theme.status_label("blocked");
+    let mut y = area.y + d.px(4.);
+    let room = f64::from(area.width) / d.p.scale - 2. * 12.;
+    let title = "This repository’s own Git settings run programs.";
+    let top = y;
+    for range in wrap(title, room.max(40.), |part| wide(Style::Heading, part)) {
+        let row = Rect { x: area.x + d.px(12.), y, width: area.width - d.px(24.), height: d.px(20.) };
+        d.p.text(row, title[range].trim_end(), Style::Heading, Align::Start, c.label);
+        y += d.px(20.);
+    }
+    d.say(format_args!("ship programs"), Rect { y: top, height: y - top, ..area }, title);
+    let words = "Moonship runs none of them until you allow it.";
+    let top = y;
+    y = d.sentence(area, y - d.px(6.), words, c.secondary);
+    d.say(format_args!("ship programs-why"), Rect { y: top, height: y - top, ..area }, words);
+    let changed = !programs.gone.is_empty() || programs.list.iter().any(|program| program.was.is_some());
+    if changed {
+        let words = "They changed since you allowed them: each change is marked.";
+        let top = y;
+        y = d.sentence(area, y, words, warn);
+        d.say(format_args!("ship programs-changed"), Rect { y: top, height: y - top, ..area }, words);
+    }
+    let rect = Rect { x: area.x + d.px(8.), y: y + d.px(12.), width: area.width - d.px(16.), height: d.px(BUTTON) };
+    let label = "Allow for This Repository";
+    if let Some(doing) = work.doing() {
+        let ink = d.raised(rect, 10., false);
+        turning(d, rect, doing.says(), step, ink);
+        d.say(format_args!("ship busy"), rect, doing.says());
+    } else if d.away.is_some() {
+        d.p.fill(rect, 10., tint(c.label, 0x12));
+        d.p.text(rect, label, Style::Heading, Align::Center, c.tertiary);
+        d.say(format_args!("ship allow"), rect, &format!("{label} off"));
+    } else {
+        let ink = d.face(rect, 10., if d.over(Action::Allow) { 0xdd } else { 0xff });
+        d.p.text(rect, label, Style::Heading, Align::Center, ink);
+        d.say(format_args!("ship allow"), rect, label);
+        d.hit(Action::Allow, rect);
+    }
+    y = rect.y + rect.height;
+    // The file is shown where this computer shows files: of another
+    // computer, each setting says where it is.
+    if !work.connection.remote() && d.away.is_none() {
+        y = small(d, area, y + d.px(2.), "Show the Settings File", Action::Settings, "settings-file");
+    }
+    if let Some((reason, _)) = &work.trouble {
+        let top = y;
+        y = d.sentence(area, y + d.px(4.), reason, d.theme.status_label("error"));
+        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, reason);
+    }
+    // The settings, each whole: what scrolls.
+    let mut lines = Vec::new();
+    let text = |value: &str| crate::review::ship::shown(value);
+    for (at, program) in programs.list.iter().enumerate() {
+        let gap = if at == 0 { 4. } else { 12. };
+        folded(&mut lines, &text(&program.key), (Style::Code, c.label), 0., room, gap, Some(format!("{} = {}", text(&program.key), text(&program.value))));
+        folded(&mut lines, &text(&program.value), (Style::Code, c.secondary), 14., room, 2., None);
+        match program.was.as_deref() {
+            Some("") => {
+                let new = "New since you allowed them.";
+                folded(&mut lines, new, (Style::Note, warn), 14., room, 4., Some(new.into()));
+            }
+            Some(was) => {
+                folded(&mut lines, "Was:", (Style::Note, warn), 14., room, 4., Some(format!("Was: {}", text(was))));
+                folded(&mut lines, &text(was), (Style::Code, c.tertiary), 14., room, 0., None);
+            }
+            None => {}
+        }
+        let file = if program.file.is_empty() { String::new() } else { format!("In {}.", visible(&program.file)) };
+        if !file.is_empty() {
+            folded(&mut lines, &file, (Style::Note, c.tertiary), 14., room, 4., Some(file.clone()));
+        }
+        if program.moves {
+            let moves = "These change with what you pull.";
+            folded(&mut lines, moves, (Style::Note, warn), 14., room, if file.is_empty() { 4. } else { 0. }, Some(moves.into()));
+        }
+    }
+    for key in &programs.gone {
+        let gone = format!("No longer set: {}", text(key));
+        folded(&mut lines, &gone, (Style::Note, warn), 0., room, 12., Some(gone.clone()));
+    }
+    let list = Rect { y: y + d.px(12.), height: (area.y + area.height - y - d.px(12.)).max(0), ..area };
+    let line = d.px(LINE + 1.);
+    let full: i32 = lines.iter().map(|row| d.px(row.gap) + line).sum::<i32>() + d.px(12.);
+    let most = f64::from(full - list.height).max(0.);
+    let mut at = list.y - work.scroll.clamp(0., most).round() as i32;
+    d.p.marks.push(Mark::Clip(Some(list)));
+    d.clip = Some(list);
+    let rule = d.px(0.5).max(1);
+    d.p.fill(Rect { y: list.y, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
+    for row in &lines {
+        at += d.px(row.gap);
+        let rect = Rect { x: area.x + d.px(12. + row.indent), y: at, width: area.width - d.px(24. + row.indent), height: line };
+        if rect.y + rect.height > list.y && rect.y < list.y + list.height {
+            if row.fold {
+                let mark = Rect { x: rect.x - d.px(12.), width: d.px(12.), ..rect };
+                d.p.text(mark, "↪", Style::Note, Align::Start, c.tertiary);
+            }
+            d.p.text(rect, &row.text, row.style, Align::Start, row.ink);
+        }
+        if let Some(say) = &row.say {
+            d.say(format_args!("ship program"), rect, say);
+        }
+        at += line;
+    }
+    d.p.marks.push(Mark::Clip(None));
+    d.clip = None;
+    if most > 0. {
+        let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
+        let at = list.y + (f64::from(list.height - height) * (work.scroll / most).clamp(0., 1.)) as i32;
+        d.p.fill(Rect { x: area.x + area.width - d.px(3.), y: at, width: d.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+    }
+    (list, most)
 }
 
 /// The one thing there is to say, where everything else would be, and the

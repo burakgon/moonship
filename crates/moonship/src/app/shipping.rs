@@ -76,6 +76,8 @@ enum Doing {
     Unsettle,
     /// What a question is about is read before it is asked.
     Reading,
+    /// The repository's own settings that run programs are allowed.
+    Allow,
 }
 
 impl Doing {
@@ -97,6 +99,7 @@ impl Doing {
             Self::Settle => "Resolving…",
             Self::Unsettle => "Putting it back…",
             Self::Reading => "Reading…",
+            Self::Allow => "Allowing…",
         }
     }
 }
@@ -131,6 +134,10 @@ struct Undo {
 /// back, and else now and then while the panel is in sight.
 const FETCH_SOON: Duration = Duration::from_secs(60);
 const FETCH_EVERY: Duration = Duration::from_secs(300);
+/// The longest pause between looks at a remote that could not be reached.
+const FETCH_AGAIN_MOST: Duration = Duration::from_secs(900);
+/// Looks in a row that did not reach the remote before the panel says so.
+const FETCH_LASTS: u32 = 4;
 /// The seconds a look at the remote has first, and at most.
 const FETCH_LIMIT: u64 = 30;
 const FETCH_MOST: u64 = 180;
@@ -194,6 +201,8 @@ struct Work {
     fetch_stopped: bool,
     /// Looks in a row that ran out of time.
     fetch_slow: u8,
+    /// Looks in a row that did not reach the remote: the next waits longer.
+    fetch_missed: u32,
     /// A question that came, for the window to ask.
     question: Option<Asking>,
     /// The branches read for a switch, for the window to show.
@@ -237,6 +246,7 @@ impl Work {
             fetch_limit: FETCH_LIMIT,
             fetch_stopped: false,
             fetch_slow: 0,
+            fetch_missed: 0,
             question: None,
             branches: None,
         }
@@ -342,9 +352,18 @@ impl Work {
     fn fetch_due(&self, now: Instant) -> bool {
         let Some(state) = &self.state else { return false };
         let since = self.fetched.map_or(Duration::MAX, |at| now.duration_since(at));
-        let due = self.fetch_soon && since >= FETCH_SOON || since >= FETCH_EVERY;
+        let due = self.fetch_soon && since >= FETCH_SOON || since >= self.fetch_every();
         due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && !self.fetch_stopped
             && self.fetching.is_none() && self.job.is_none() && self.question.is_none()
+    }
+
+    /// How long the looks by themselves wait: more after each one that did
+    /// not reach the remote, from a minute to a quarter of an hour.
+    fn fetch_every(&self) -> Duration {
+        match self.fetch_missed {
+            0 => FETCH_EVERY,
+            missed => FETCH_SOON.saturating_mul(1 << (missed - 1).min(8)).min(FETCH_AGAIN_MOST),
+        }
     }
 
     /// What came of a look at its remote, `None` where the answer was lost,
@@ -356,12 +375,28 @@ impl Work {
         if !matches!(answer, Some(Fetched::Slow)) {
             self.fetch_slow = 0;
         }
+        if !matches!(answer, Some(Fetched::Offline) | None) {
+            self.fetch_missed = 0;
+        }
         match answer {
             // What it saw is read as soon as nothing else is done.
             Some(Fetched::Looked) => {
                 (self.fetch_never, self.fetch_stopped) = (false, false);
                 self.clock.again(Look::Here);
                 asked.then(|| format!("Fetched from {remote}."))
+            }
+            // No network, or a server that is down, can pass, as can an
+            // answer that was lost: it is looked at again by itself after a
+            // pause that grows, and said only where it lasts, once, or where
+            // the person asked.
+            Some(Fetched::Offline) | None => {
+                self.fetch_missed = self.fetch_missed.saturating_add(1);
+                if asked {
+                    Some(format!("{remote} could not be reached. Moonship looks again in a while."))
+                } else {
+                    (self.fetch_missed == FETCH_LASTS)
+                        .then(|| format!("{remote} could not be reached for a while: it may have commits the panel does not count yet. Moonship keeps looking."))
+                }
             }
             Some(Fetched::Never) => {
                 self.fetch_never = true;
@@ -385,7 +420,7 @@ impl Work {
                     asked.then(|| format!("{remote} did not answer in time."))
                 }
             }
-            Some(Fetched::Refused) | None => {
+            Some(Fetched::Refused) => {
                 let first = !std::mem::replace(&mut self.fetch_stopped, true);
                 (asked || first).then(|| format!("{remote} did not answer without a password or a prompt. {stopped}"))
             }
@@ -708,6 +743,8 @@ pub enum Outcome {
     Ask(Asking),
     /// Words for the agent of the workspace.
     Hand(String),
+    /// A file of its computer, shown where this computer shows files.
+    Reveal(String),
 }
 
 /// A row of the list of what a diff can be of.
@@ -729,6 +766,9 @@ pub struct Asking {
     pub title: String,
     /// Each line, and whether it tells of something that is lost.
     pub lines: Vec<(bool, String)>,
+    /// Commands as they are typed, each line whole, in a block that
+    /// scrolls under the lines.
+    pub block: Vec<String>,
     pub accept: String,
     /// A box to tick, and what it does.
     pub check: Option<String>,
@@ -920,7 +960,7 @@ impl Shipping {
                 let what = Asked::Switch { to: name.clone(), new };
                 // The yes is to the list as it was read.
                 let key = switcher.key().to_owned();
-                let asking = Asking { connection: switcher.connection, id: switcher.id, what, title: String::new(), lines: Vec::new(), accept: String::new(), check: None, key };
+                let asking = Asking { connection: switcher.connection, id: switcher.id, what, title: String::new(), lines: Vec::new(), block: Vec::new(), accept: String::new(), check: None, key };
                 if changed == 0 {
                     self.answered(view, asking, false);
                     return Some(Outcome::Stay);
@@ -1147,6 +1187,7 @@ impl Shipping {
             what,
             title,
             lines,
+            block: Vec::new(),
             accept: accept.into(),
             check: None,
             key: String::new(),
@@ -1254,6 +1295,7 @@ impl Shipping {
             what: Asked::Discard(files),
             title: String::new(),
             lines: Vec::new(),
+            block: Vec::new(),
             accept: String::new(),
             check: None,
             key: String::new(),
@@ -1344,7 +1386,7 @@ impl Shipping {
             vec![(true, "The markers are committed as they are.".to_owned())],
             "Mark as Resolved".to_owned(),
         );
-        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, accept, check: None, key: String::new() };
+        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, block: Vec::new(), accept, check: None, key: String::new() };
         work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "resolve", asking, |asking, _| Ok(asking)));
         Outcome::Stay
     }
@@ -1465,6 +1507,16 @@ impl Shipping {
                     work.notice = None;
                     work.run(view, Some(Doing::Restore), move |connection, id| onward::restore(connection, id, &undo.stash));
                 }
+            }
+            Action::Allow => {
+                if let Some(hash) = state.programs.as_ref().map(|programs| programs.hash.clone()).filter(|_| !work.offline() && work.doing().is_none()) {
+                    (work.notice, work.trouble, work.scroll) = (None, None, 0.);
+                    work.run(view, Some(Doing::Allow), move |connection, id| onward::allow_programs(connection, id, &hash));
+                }
+            }
+            Action::Settings => {
+                let file = state.programs.as_ref().map(|programs| programs.file.clone()).filter(|file| !file.is_empty() && !work.connection.remote());
+                return file.map_or(Outcome::Stay, Outcome::Reveal);
             }
             Action::Restore => {
                 if let Some((stash, _)) = state.kept.clone().filter(|_| !work.offline() && work.doing().is_none()) {
