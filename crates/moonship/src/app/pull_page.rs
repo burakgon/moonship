@@ -99,6 +99,7 @@ enum Spot {
     Unrequest(usize),
     CopyLog(usize),
     LogSite(usize),
+    DeleteBranch,
 }
 
 impl Spot {
@@ -471,6 +472,10 @@ impl PullPage {
                     match answer {
                         Ok((page, watch)) => {
                             self.watch = watch;
+                            // What a press did is said until the page is read anew.
+                            if self.says.as_ref().is_some_and(|(_, wrong)| !wrong) {
+                                self.says = None;
+                            }
                             let none = if self.number == 0 { "This branch has no pull request on GitHub yet. Changes opens one." } else { "This branch has no pull request any more." };
                             self.unread = page.is_none().then(|| none.into());
                             if let Some(page) = page {
@@ -505,6 +510,7 @@ impl PullPage {
                                 Spot::Rerun(_) => Some(("Its checks run again. The page follows them.".into(), false)),
                                 Spot::Request => Some(("Asked.".into(), false)),
                                 Spot::Update => Some(("Its branch has the base's commits now; its checks run again.".into(), false)),
+                                Spot::DeleteBranch => Some(("Its branch is deleted on GitHub.".into(), false)),
                                 _ => None,
                             };
                             self.take(page);
@@ -556,6 +562,7 @@ impl PullPage {
         self.number = page.number;
         self.url.clone_from(&page.url);
         // What a person wrote for a thread that went stays with it.
+        self.open.retain(|name| page.checks.iter().any(|check| check.name == *name && check.failed()));
         let threads: HashSet<&str> = page.threads.iter().map(|thread| thread.id.as_str()).collect();
         self.replies.retain(|id, editor| threads.contains(id.as_str()) || !editor.field.value.trim().is_empty());
         self.page = Some(page);
@@ -859,6 +866,7 @@ impl PullPage {
             Spot::Rerun(failed) => self.act(view, spot, vec!["rerun".into(), if failed { "failed" } else { "all" }.into()]),
             Spot::Enqueue => self.act(view, spot, vec!["queue".into(), page.head.clone()]),
             Spot::Dequeue => self.act(view, spot, vec!["unqueue".into()]),
+            Spot::DeleteBranch => self.act(view, spot, vec!["delete-branch".into()]),
             Spot::Update => self.act(view, spot, vec!["update".into(), "merge".into(), page.head.clone()]),
             Spot::Edit => self.edit(&page),
             Spot::Unedit => (self.editing, self.focus) = (None, None),
@@ -952,7 +960,7 @@ impl PullPage {
             items.push(Some(("Update Branch With a Merge", "update-merge")));
             items.push(Some(("Update Branch With a Rebase", "update-rebase")));
         }
-        if page.write && page.checks.iter().any(|check| !check.run.is_empty() || !check.job.is_empty()) {
+        if live && page.write && page.checks.iter().any(|check| !check.run.is_empty() || !check.job.is_empty()) {
             if page.checks.iter().any(|check| check.failed() || check.state == "cancelled") {
                 items.push(Some(("Rerun Failed Checks", "rerun-failed")));
             }
@@ -1015,7 +1023,7 @@ impl PullPage {
             "rerun-failed" => self.act(view, Spot::Rerun(true), act(&["rerun", "failed"])),
             "rerun-all" => self.act(view, Spot::Rerun(false), act(&["rerun", "all"])),
             "request" => return self.menu_at.map_or(Outcome::Stay, Outcome::People),
-            "delete-branch" => self.act(view, Spot::More, act(&["delete-branch"])),
+            "delete-branch" => self.act(view, Spot::DeleteBranch, act(&["delete-branch"])),
             "close" => {
                 self.armed = Some((Spot::Shut, Instant::now()));
                 view.waker().wake_after(ARMED + Duration::from_millis(5));
@@ -1100,6 +1108,10 @@ impl PullPage {
             Some(Spot::Shut) => (Spot::Shut, "Confirm Close".to_owned(), Look::Danger),
             _ => (Spot::Shut, "Close".to_owned(), Look::Quiet),
         };
+        // Its branch, once it served, is deleted as on GitHub.
+        if matches!(page.state, "merged" | "closed") && !page.branch_ref.is_empty() {
+            buttons.push((Spot::DeleteBranch, "Delete Branch".to_owned(), Look::Plain));
+        }
         let (icon, ink, first, mut second) = match page.state {
             "merged" => (Icon::PullRequest, MERGED, format!("Merged into {}.", page.base), checks),
             "closed" => {
@@ -1130,7 +1142,7 @@ impl PullPage {
                 } else if approval {
                     (Icon::Warn, waiting, "Its workflows wait for a maintainer to approve them on GitHub.".to_owned(), Look::Plain)
                 } else if page.behind {
-                    (Icon::Warn, waiting, format!("{} has commits this branch lacks.", page.base), Look::Plain)
+                    (Icon::Warn, waiting, format!("Behind {}, which has commits this branch lacks.", page.base), Look::Plain)
                 } else if page.review == "changes" {
                     (Icon::Warn, waiting, format!("Changes asked for by {}.", reviewers("changes")), Look::Plain)
                 } else if page.review == "required" {
@@ -1150,7 +1162,7 @@ impl PullPage {
                 };
                 let second = if page.mergeable == "no" {
                     format!("Bring {} into {} first, or ask the agent to.", page.base, page.branch)
-                } else if failing > 0 || running {
+                } else if failing > 0 || running || page.behind && !review.is_empty() {
                     review
                 } else {
                     checks.clone()
@@ -1524,7 +1536,7 @@ impl PullPage {
         let line = Rect { y, height: d.px(28.), ..at };
         let short = page.head.get(..7).unwrap_or(&page.head);
         let mut end = at.x + at.width;
-        if page.write && page.checks.iter().any(|check| !check.run.is_empty() || !check.job.is_empty()) {
+        if page.write && matches!(page.state, "open" | "draft") && page.checks.iter().any(|check| !check.run.is_empty() || !check.job.is_empty()) {
             let again = [(true, "Rerun Failed"), (false, "Rerun All")];
             for (failed, words) in again.into_iter().rev() {
                 if failed && !page.checks.iter().any(|check| check.failed() || check.state == "cancelled") {
@@ -2134,6 +2146,7 @@ impl Draw<'_> {
             Spot::Reopen => "reopen",
             Spot::Disarm => "cancel",
             Spot::Dequeue => "unqueue",
+            Spot::DeleteBranch => "delete-branch",
             Spot::Enqueue => "queue",
             Spot::Update => "update",
             Spot::Rerun(true) => "rerun-failed",

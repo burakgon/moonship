@@ -367,7 +367,12 @@ impl PullRequest {
 
     /// It takes long enough for an arc to turn.
     pub fn turns(&self) -> bool {
-        self.writing.is_some() || self.job.as_ref().is_some_and(|job| job.opens || job.since.elapsed() >= PATIENCE)
+        self.writing.is_some() || self.waits()
+    }
+
+    /// Its computer takes long enough to open it for the button's arc to turn.
+    fn waits(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.opens || job.since.elapsed() >= PATIENCE)
     }
 
     fn note(&self) -> Option<(String, bool)> {
@@ -657,7 +662,7 @@ impl PullRequest {
         let face = if self.opening() { 0xff } else if !self.ready() { 0x50 } else if lit { 0xdd } else { 0xff };
         p.fill(form.open, 9., tint(c.label, face));
         let label = self.label();
-        let icon = if self.turns() { Icon::Spinner(step) } else { Icon::PullRequest };
+        let icon = if self.waits() { Icon::Spinner(step) } else { Icon::PullRequest };
         let width = (Style::Heading.wide(label) * scale).ceil() as i32 + 1;
         let whole = self.label() == "Open pull request";
         let keys = if whole { (Style::Heading.wide(key()) * scale).ceil() as i32 + 1 + p.px(8.) } else { 0 };
