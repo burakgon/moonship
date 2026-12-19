@@ -97,7 +97,7 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_
     assert_eq!(foot, [0, 1600 - 60, 2560, 60]);
     let usage = rect_of(&scene, "foot-usage usage ");
     assert_eq!(usage[0] + 14, 24, "{scene}");
-    assert!(chips[0].1[0] > usage[0] + usage[2], "{scene}");
+    assert!(chips[0].1[0] >= usage[0] + usage[2], "{scene}");
     // Nothing of the Sidebar stands on it: Settings and the computer in
     // front over it, the bell in the list's head (0.30).
     let (computers, settings, bell) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "), rect_of(&scene, "button bell "));

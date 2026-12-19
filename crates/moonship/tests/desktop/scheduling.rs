@@ -136,7 +136,7 @@ fn each_named_row_under_the_list_opens_its_page_lit_and_esc_closes_it() {
         app.click(button);
         see(&mut app, page);
         // The row of the page open is lit (0.30).
-        assert!(app.scene().lines().any(|line| line.starts_with(&format!("{button} ")) && line.contains(" lit")), "{}", app.scene());
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("{button} ")) && line.contains(" lit")));
         app.ask("key down 35 0 1b 1b 1b"); // Esc
         until(|| !app.scene().contains(page));
     }

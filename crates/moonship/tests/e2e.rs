@@ -6235,6 +6235,10 @@ fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_the
     let off = edge as isize - 284 * scale as isize;
     let at = |points: usize| (points * scale) as isize + off;
     assert_eq!(app.ask(&format!("mouse down 0 {edge} {y}")), "ok");
+    // Once across and back, for what shows only where there is room for
+    // it whole, as the computer's name at the list's foot (0.30).
+    assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(400))), "ok");
+    app.frame(&ms);
     assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(240))), "ok");
     app.frame(&ms);
     let before = uploaded(&mut app);
