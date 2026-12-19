@@ -188,7 +188,7 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         quoted(id), git, quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.changes.files.len(),
         p.changes.added, p.changes.removed, p.changes.complete, p.ahead, p.published, quoted(remote), quoted(target),
         quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason), rows(&p.changes),
-        own.as_ref().map_or_else(|| "null".into(), commits),
+        own.as_ref().map_or_else(|| "null".into(), |own| commits(own, folder)),
         p.behind_count, p.base_new, quoted(&p.base_from), p.rewritten, held(&paused), step, quoted(&why),
         kept(folder, git, &p.branch),
         // A branch with nothing of its own, as its base is: its newest commits.
@@ -196,6 +196,12 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         // Since 0.29's last round, at the end and only where it is so.
         if git && p.remoteless { r#","remoteless":true"# } else { "" },
     );
+    // Since 0.31, at the end: the repository's default branch, and whether
+    // this is it, for "You are on main." and "Make a branch first".
+    let body = match ship::steps::default_branch(folder).filter(|_| git) {
+        Some(main) => format!(r#"{},"defaultBranch":{},"onDefault":{}}}"#, body.strip_suffix('}').unwrap_or(&body), quoted(&main), main == p.branch),
+        None => body,
+    };
     // Since 0.29, at the end: the repository's own settings that run
     // programs: to allow, or, where a person allowed them, to stop.
     match ship::programs(folder).ok().filter(|programs| git && !programs.listed.is_empty()) {
@@ -239,19 +245,25 @@ fn rows(changes: &Changes) -> String {
     changes.files.iter().map(row).collect::<Vec<_>>().join(",")
 }
 
-fn recent(folder: &str, head: &str) -> String {
-    let hex = |key: &[u8; 32]| key.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let list = review::recent(folder, head).unwrap_or_default();
-    list.iter().map(|c| format!(r#"{{"key":"{}","subject":{},"time":{}}}"#, hex(&c.key), quoted(&c.subject), c.time)).collect::<Vec<_>>().join(",")
+/// A commit as the panel lists it. Since 0.31, at its end: its whole hash,
+/// who wrote it, and whether a remote branch has it (true where there is
+/// no remote to push to).
+pub(super) fn commit(c: &review::Commit, unpushed: Option<&std::collections::HashSet<String>>) -> String {
+    let hex = c.key.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let pushed = unpushed.is_none_or(|list| !list.contains(&c.hash));
+    format!(r#"{{"key":"{hex}","subject":{},"time":{},"hash":"{}","author":{},"pushed":{pushed}}}"#, quoted(&c.subject), c.time, c.hash, quoted(&c.author))
 }
 
-fn commits(own: &review::Own) -> String {
+fn recent(folder: &str, head: &str) -> String {
+    let list = review::recent(folder, head).unwrap_or_default();
+    let unpushed = review::unpushed(folder);
+    list.iter().map(|c| commit(c, unpushed.as_ref())).collect::<Vec<_>>().join(",")
+}
+
+fn commits(own: &review::Own, folder: &str) -> String {
     let hex = |key: &[u8; 32]| key.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let list: Vec<_> = own
-        .commits
-        .iter()
-        .map(|c| format!(r#"{{"key":"{}","subject":{},"time":{}}}"#, hex(&c.key), quoted(&c.subject), c.time))
-        .collect();
+    let unpushed = review::unpushed(folder);
+    let list: Vec<_> = own.commits.iter().map(|c| commit(c, unpushed.as_ref())).collect();
     format!(
         r#"{{"key":"{}","list":[{}],"more":{},"added":{},"removed":{}}}"#,
         hex(&own.key), list.join(","), own.more, own.added, own.removed,

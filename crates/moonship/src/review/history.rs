@@ -34,6 +34,8 @@ pub(super) struct Version {
     pub(super) parent: Option<String>,
     pub(super) branch: bool,
     time: u64,
+    /// Who wrote it, for a commit.
+    author: String,
 }
 impl Version {
     fn new(
@@ -65,6 +67,7 @@ impl Version {
             parent: parent.map(str::to_string),
             branch,
             time: 0,
+            author: String::new(),
         }
     }
 }
@@ -107,7 +110,7 @@ fn commits(root: &str, most: usize, range: &str) -> Result<Vec<Version>> {
             subject
         };
         let detail = format!("{author}  ·  {date}");
-        result.push(Version { time, ..Version::new(root, id, parent, title, &detail, false) });
+        result.push(Version { time, author: author.to_owned(), ..Version::new(root, id, parent, title, &detail, false) });
     }
     Ok(result)
 }
@@ -182,6 +185,47 @@ pub(crate) struct Commit {
     pub key: [u8; 32],
     pub subject: String,
     pub time: u64,
+    /// Since 0.31: its whole hash and who wrote it.
+    pub hash: String,
+    pub author: String,
+}
+
+impl From<Version> for Commit {
+    fn from(v: Version) -> Commit {
+        Commit { key: v.label.key, subject: v.label.name, time: v.time, hash: v.head, author: v.author }
+    }
+}
+
+/// The commits of what is checked out that no remote branch has, of the
+/// newest 1000; none where the repository has no remote branch at all.
+pub(crate) fn unpushed(root: &str) -> Option<std::collections::HashSet<String>> {
+    let remotes = git(Path::new(root), &["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"], None, FAILED).ok()?;
+    if remotes.is_empty() {
+        return None;
+    }
+    let data = git(Path::new(root), &["rev-list", "--max-count=1000", "HEAD", "--not", "--remotes"], None, FAILED).ok()?;
+    Some(String::from_utf8_lossy(&data).lines().filter(|id| oid(id)).map(str::to_owned).collect())
+}
+
+/// The branch's commits after the newest `skip`, at most `count`: its own
+/// since `base` where that is known, else all it has; and whether there are
+/// more.
+pub(crate) fn page(root: &str, head: &str, base: &str, skip: usize, count: usize) -> Result<(Vec<Commit>, bool)> {
+    if head.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let names = [format!("refs/remotes/origin/{base}"), format!("refs/heads/{base}")];
+    let mut found = if base.is_empty() { Vec::new() } else { references(root, head, &[&names[0], &names[1]])? };
+    found.retain(|v| v.label.name == base || v.label.name.strip_prefix("origin/") == Some(base));
+    let range = match found.into_iter().min_by_key(|v| v.label.name == base).and_then(|whole| whole.parent) {
+        Some(start) => format!("{start}..{head}"),
+        None => head.to_owned(),
+    };
+    let wanted = skip + count + 1;
+    let mut all = commits(root, wanted, &range)?;
+    let more = all.len() > skip + count;
+    all.truncate(skip + count);
+    Ok((all.into_iter().skip(skip).map(Commit::from).collect(), more))
 }
 
 /// None where the base is not in this clone, or before the first commit.
@@ -207,7 +251,7 @@ pub(crate) fn own(root: &str, head: &str, base: &str) -> Result<Option<Own>> {
     };
     Ok(Some(Own {
         key: whole.label.key,
-        commits: commits.into_iter().map(|v| Commit { key: v.label.key, subject: v.label.name, time: v.time }).collect(),
+        commits: commits.into_iter().map(Commit::from).collect(),
         more,
         added: lines("insertion"),
         removed: lines("deletion"),
@@ -222,7 +266,7 @@ pub(crate) fn recent(root: &str, head: &str) -> Result<Vec<Commit>> {
     if head.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(commits(root, OWN, "HEAD")?.into_iter().map(|v| Commit { key: v.label.key, subject: v.label.name, time: v.time }).collect())
+    Ok(commits(root, OWN, "HEAD")?.into_iter().map(Commit::from).collect())
 }
 
 pub(super) fn catalog(root: &str) -> Result<Catalog> {

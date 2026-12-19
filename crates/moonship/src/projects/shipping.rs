@@ -67,6 +67,20 @@ fn run_in(mut core: UnixStream, action: &str, id: &str, rest: &[&str], folder: &
                 list(&p.unstaged), quoted(&name), p.staged.hooks, p.staged.signed,
             ))
         }
+        // Since 0.31: what is staged, committed on a new branch made from
+        // here first, as "Make a branch first" asks on the default branch.
+        ("commit", [given, text, "--branch", name]) => {
+            if text.len() > TEXT || text.trim().is_empty() || text.contains('\0') {
+                return Err("Write a commit message of up to 24 KB.".into());
+            }
+            let p = ship::commit_preview(&folder)?;
+            if *given != key(action, id, &p.fingerprint()) || super::saved_folder(&mut core, id)? != folder {
+                return Err(CHANGED.into());
+            }
+            ship::steps::branch_here(&folder, name)?;
+            let p = ship::commit_preview(&folder)?;
+            Ok(message(ship::commit(p, text).map(|said| format!("On the new branch {name}: {said}"))?))
+        }
         ("commit", [given, text] | [given, text, "--", _, ..]) => {
             if text.len() > TEXT || text.trim().is_empty() || text.contains('\0') {
                 return Err("Write a commit message of up to 24 KB.".into());

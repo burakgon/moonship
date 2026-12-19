@@ -284,6 +284,32 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             ship::staging::restore_hunk(folder, kept)?;
             Ok(message(String::new()))
         }
+        // Since 0.31: a commit's menu, the stash, and a repository's
+        // beginning.
+        ("log", [skip, count] | [skip, count, _]) => {
+            let (skip, count) = (skip.parse().unwrap_or(0), count.parse::<usize>().unwrap_or(20).clamp(1, 200));
+            let base = rest.get(2).copied().unwrap_or("");
+            let head = crate::review::ship::steps::head(folder);
+            let (list, more) = crate::review::page(folder, &head, base, skip, count)?;
+            let unpushed = crate::review::unpushed(folder);
+            let list: Vec<String> = list.iter().map(|c| super::status::commit(c, unpushed.as_ref())).collect();
+            Ok(format!(r#"{{"version":1,"commits":[{}],"more":{more}}}"#, list.join(",")))
+        }
+        ("revert", [hash]) => Ok(message(ship::steps::revert(folder, hash)?)),
+        ("cherry-pick", [hash, branch]) => Ok(message(ship::steps::cherry_pick(folder, hash, branch)?)),
+        ("checkout", [hash]) => Ok(message(ship::steps::checkout(folder, hash)?)),
+        ("stash", [text]) => Ok(message(ship::steps::stash(folder, text)?)),
+        ("stashes", []) => {
+            let list: Vec<String> = ship::steps::stashes(folder)?
+                .iter()
+                .map(|s| format!(r#"{{"hash":"{}","ref":{},"message":{},"time":{}}}"#, s.hash, quoted(&s.name), quoted(&s.message), s.time))
+                .collect();
+            Ok(format!(r#"{{"version":1,"stashes":[{}]}}"#, list.join(",")))
+        }
+        ("stash-apply", [hash]) => Ok(message(ship::steps::stash_apply(folder, hash)?)),
+        ("stash-drop", [hash]) => Ok(message(ship::steps::stash_drop(folder, hash)?)),
+        ("init", []) => Ok(message(ship::steps::init(folder)?)),
+        ("publish", [name, how @ ("private" | "public")]) => Ok(message(ship::steps::publish(folder, name, *how == "private")?)),
         ("restore", [stash]) => {
             let (count, lost) = ship::restore(folder, stash)?;
             let words = if count == 1 { "Brought back 1 file.".into() } else { format!("Brought back {count} files.") };
