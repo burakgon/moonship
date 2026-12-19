@@ -225,7 +225,8 @@ pub enum Event {
     /// What the driver knows of the state: `phase` (only starting,
     /// compacting or ended), `options`, `can`, `context`, `limit`,
     /// `signin`, `form`, `doing`. Merged into what it told before; a null
-    /// takes a member back.
+    /// takes a member back. `usedUp: true`, told once and not kept, says
+    /// that the plan stops the turn that runs, which ends failed next.
     State(J),
     /// The agent's own id of this conversation, for its resume.
     Session(String),

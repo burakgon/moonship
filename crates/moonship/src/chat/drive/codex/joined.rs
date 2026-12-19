@@ -930,6 +930,8 @@ impl Joined {
         self.behind(Some(&id));
         self.open.retain(|_, open| open.item.flag("behind"));
         if crate::usage::codex::stopped_by_plan(&turn) {
+            // Its plan stops this turn: the chat may go on at the reset.
+            self.events.push(Event::State(J::obj().with("usedUp", true)));
             self.tell_limit(self.limit.clone().or_else(|| Some(J::obj())));
         } else if how == "done" {
             self.tell_limit(None);
