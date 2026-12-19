@@ -6013,8 +6013,9 @@ final class Flows: XCTestCase {
         let named = NSPredicate(format: "label == %@ OR label ENDSWITH %@", name, " " + name)
         let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
             .containing(named).firstMatch
-        if !tab.exists, !app.buttons["new-workspace"].exists { showList() }
-        if !tab.exists, app.buttons["new-workspace"].exists {
+        let listShown = { app.buttons["new-workspace"].firstMatch.exists && app.buttons["new-workspace"].firstMatch.isHittable }
+        if !tab.exists || !tab.isHittable, !listShown() { showList() }
+        if !tab.exists || !tab.isHittable, listShown() {
             // From the list: its row, else the workspace it was opened in.
             let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
                 .containing(NSPredicate(format: "label == %@", name)).firstMatch
@@ -6469,7 +6470,8 @@ final class Flows: XCTestCase {
     /// An iPad on its side (0.31): the third column, Changes and then the
     /// pull request.
     private func iPadPictures() {
-        XCUIDevice.shared.orientation = .landscapeLeft
+        // Turned in a test the app keeps its upright layout and the picture
+        // comes out sideways: the large iPad upright has room for the column.
         sleep(2)
         capture("iPad, the list", fold: false)
         openPlayed("Draw less", chat: false)
@@ -6865,9 +6867,11 @@ final class Flows: XCTestCase {
 
     /// Back to the list, from wherever a step left the app.
     private func backToList() {
-        if app.buttons["new-workspace"].exists { return }
+        // The list stays alive under a pushed workspace: in sight, not merely there.
+        let list = app.buttons["new-workspace"].firstMatch
+        if list.exists && list.isHittable { return }
         putAway()
-        if !app.buttons["new-workspace"].exists { showList() }
+        if !app.buttons["new-workspace"].firstMatch.isHittable { showList() }
     }
 
     private func chatPictures() {
