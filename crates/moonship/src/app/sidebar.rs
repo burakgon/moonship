@@ -2030,7 +2030,7 @@ impl Bar {
 
     /// Where the name of a workspace's row of the computer in front stands.
     pub fn workspace_row(&self, id: &str) -> Option<Rect> {
-        self.row_name(id)
+        self.row_or_heading(id)
     }
 
     /// The agent a Terminal runs, where it says which.

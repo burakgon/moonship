@@ -2490,6 +2490,14 @@ impl AgentPicker {
         // composer as under "+".
         if let Some(profile) = self.account(self.at).filter(|_| self.columns() || self.setting.is_some()) {
             draw_meters(p, theme, Rect { x, width: stop - x, ..foot }, self.connection.reading(&profile.id).as_ref());
+        } else if self.at == Row::Shell {
+            // A setting's choice of no profile says there what it does.
+            let says = match (self.fallback_of(), self.always_of()) {
+                (Some(_), _) => "No other profile starts in its place.",
+                (_, Some(_)) => "New work starts with the one started last.",
+                _ => "",
+            };
+            p.text(Rect { x, width: stop - x, ..foot }, says, Style::Message, Align::Start, c.secondary);
         }
         if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {
             let lit = self.hover == Some(Part::Always);
