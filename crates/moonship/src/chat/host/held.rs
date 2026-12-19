@@ -434,8 +434,9 @@ impl Host {
             Holds::Same => {}
             // Nothing was the chat's yet: there is nothing to tell apart;
             // nor where Pi never wrote the one it knew, as before a first
-            // message that went, or a sign-in in its Terminal.
-            Holds::Untold | Holds::Earlier if holding.knew.is_empty() || (holding.agent == "pi" && holding.sent == 0 && crate::chat::drive::pi::file::file_of(&holding.knew, self.talk.head.str("folder").unwrap_or_default()).is_none()) => {}
+            // answer (a message that failed leaves none), or a sign-in in its
+            // Terminal.
+            Holds::Untold | Holds::Earlier if holding.knew.is_empty() || (holding.agent == "pi" && crate::chat::drive::pi::file::file_of(&holding.knew, self.talk.head.str("folder").unwrap_or_default()).is_none()) => {}
             Holds::Untold => {
                 holding.untold = true;
                 self.untold(UNTOLD, None);

@@ -54,7 +54,15 @@ impl Kind for Context {
             return lines;
         }
         // The kinds that take room now; those loaded when used come after.
-        let kinds: Vec<&J> = told.arr("kinds").iter().filter(|k| k.num("tokens").is_some_and(|n| n > 0.) && !k.str("name").is_some_and(|n| n.eq_ignore_ascii_case("free space"))).collect();
+        let mut kinds: Vec<J> = told.arr("kinds").iter().filter(|k| k.num("tokens").is_some_and(|n| n > 0.) && !k.str("name").is_some_and(|n| n.eq_ignore_ascii_case("free space"))).cloned().collect();
+        // What the kinds told leave of what is used is the conversation's
+        // own messages, where no row of them was told.
+        let counted: f64 = kinds.iter().filter(|k| !k.flag("later")).filter_map(|k| k.num("tokens")).sum();
+        let rest = used - counted;
+        if !kinds.iter().any(|k| k.str("name").is_some_and(|n| n.eq_ignore_ascii_case("messages"))) && rest >= of * 0.005 {
+            let at = kinds.iter().position(|k| k.flag("later")).unwrap_or(kinds.len());
+            kinds.insert(at, J::obj().with("name", "Messages").with("tokens", rest));
+        }
         let parts: Vec<(f64, usize)> = kinds.iter().filter(|k| !k.flag("later")).enumerate().map(|(n, k)| (k.num("tokens").unwrap_or(0.) / of, INKS[n % INKS.len()])).collect();
         let share = (used / of * 100.).round();
         let left = format!("{} of {} used · {share:.0}%", tokens(used), tokens(of));

@@ -131,6 +131,43 @@ fn changed(item: &J, done: bool, folder: &str) -> J {
     step("edit", titles, &paths.join(", "), state).with("add", add).with("del", del).with("diff", diff)
 }
 
+/// A write Codex refused before it began (`patch rejected: …`, core
+/// `apply_patch.rs`): its server tells no item of it, only the model's own
+/// call and the answer it was given, so the step is made from the patch.
+/// It reads as an edit not made, with why.
+pub fn refused_patch(id: &str, patch: &str, why: &str, folder: &str) -> J {
+    let mut changes: Vec<J> = Vec::new();
+    for line in patch.lines() {
+        let named = [("*** Add File: ", "add"), ("*** Delete File: ", "delete"), ("*** Update File: ", "update")].into_iter().find_map(|(head, kind)| line.strip_prefix(head).map(|path| (path.trim(), kind)));
+        if let Some((path, kind)) = named {
+            changes.push(J::obj().with("path", path).with("kind", J::obj().with("type", kind)).with("diff", ""));
+            continue;
+        }
+        let Some(change) = changes.last_mut() else { continue };
+        if line.starts_with("*** ") {
+            continue;
+        }
+        let kind = change.get("kind").and_then(|k| k.str("type")).unwrap_or_default().to_owned();
+        let line = if kind == "add" { line.strip_prefix('+').unwrap_or(line) } else { line };
+        let body = format!("{}{line}\n", change.str("diff").unwrap_or_default());
+        change.set("diff", body);
+    }
+    let item = J::obj().with("type", "fileChange").with("id", id).with("status", "declined").with("changes", J::Arr(changes));
+    let mut step = changed(&item, true, folder);
+    let why = why.trim();
+    let reason = why.strip_prefix("patch rejected:").map_or(why, str::trim);
+    let title = if reason.contains("read-only sandbox") {
+        "Not made, Codex may not write here"
+    } else if reason.contains("outside of the project") {
+        "Not made, it is outside the project"
+    } else {
+        "Not made"
+    };
+    step.set("title", title);
+    step.set("out", why);
+    step
+}
+
 /// A step Codex's own reviewer judged (`item/autoApprovalReview/completed`,
 /// told before the step's end): one it refused says so, one whose review
 /// failed or ran out of time says that, each with the reviewer's words.
