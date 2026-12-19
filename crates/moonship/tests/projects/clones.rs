@@ -13,7 +13,9 @@ fn note(host: &Host, id: &str, fields: &str) {
     let dir = host.0.join("state/restore.projects.clones");
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dir.join(id)).unwrap();
-    let text = format!(r#"{{"id":"{id}","url":"","shown":"/srv/lab.git","chosen":false,"state":"running","stage":"receiving","percent":10,"detail":"","said":"","workspace":"",{fields}}}"#);
+    // The address only where the clone is to run.
+    let url = if fields.contains(r#""url":"#) { "" } else { r#""url":"","# };
+    let text = format!(r#"{{"id":"{id}",{url}"shown":"/srv/lab.git","chosen":false,"state":"running","stage":"receiving","percent":10,"detail":"","said":"","workspace":"",{fields}}}"#);
     std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
 }
 
@@ -115,4 +117,101 @@ fn a_clone_git_finished_stays_when_its_process_ended_before_it_was_added() {
     assert_eq!(std::fs::read_to_string(folder.join("work.txt")).ok().as_deref(), Some("a day's work"), "the finished clone was taken away: {listed}");
     assert!(folder.join(".git/HEAD").exists(), "{listed}");
     assert!(listed.contains(r#""state":"done""#) && listed.contains("but Moonship could not add it as a project: Add Project… takes it."), "{listed}");
+}
+
+/// Where a folder is, by its disk, number and birth, as a clone notes it.
+fn noted(folder: &std::path::Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(folder).unwrap();
+    let born = meta.created().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |at| at.as_nanos() as u64);
+    format!(r#""device":{},"inode":{},"born":{born}"#, meta.dev(), meta.ino())
+}
+
+#[test]
+fn a_clone_whose_end_could_not_be_written_is_never_added_and_its_folder_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    host.ok(&["projects", "clones"]);
+    let origin = host.repo();
+    let folder = host.0.join("clones/orbit");
+    let id = "0123456789abcdef0123456789abcdef";
+    note(&host, id, &format!(r#""url":"{}","folder":"{}","started":{}"#, origin.display(), folder.display(), begun() + 60));
+    // From here no file of the clones can be written: the disk is full.
+    let jobs = host.0.join("state/restore.projects.clones");
+    std::fs::set_permissions(&jobs, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let mut clone = host.command(&["projects", "clone-run", id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    // Git ends well.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !Command::new("/usr/bin/git").arg("-C").arg(&folder).args(["rev-parse", "--verify", "-q", "HEAD"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
+        assert!(std::time::Instant::now() < deadline, "Git did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    std::fs::write(folder.join("work.txt"), "a day's work").unwrap();
+    // The disk takes writes again; the clone's process ends.
+    std::fs::set_permissions(&jobs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while clone.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if clone.try_wait().unwrap().is_none() {
+        let _ = clone.kill();
+        let _ = clone.wait();
+    }
+
+    let listed = host.ok(&["projects", "clones"]);
+    assert_eq!(std::fs::read_to_string(folder.join("work.txt")).ok().as_deref(), Some("a day's work"), "{listed}");
+    assert!(folder.join(".git/HEAD").exists(), "{listed}");
+    assert!(listed.contains(r#""state":"failed""#) && listed.contains("but Moonship could not record it: Add Project… takes it."), "{listed}");
+    let projects = host.ok(&["projects", "list"]);
+    assert!(!projects.contains(folder.to_str().unwrap()), "it was added: {projects}");
+}
+
+/// When a process of the test's own began, as the kernel tells it.
+#[cfg(target_os = "linux")]
+fn began(pid: u32) -> u64 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let ticks: u64 = stat.rsplit_once(") ").unwrap().1.split_whitespace().nth(19).unwrap().parse().unwrap();
+    let boot: u64 = std::fs::read_to_string("/proc/stat").unwrap().lines().find_map(|line| line.strip_prefix("btime ")?.trim().parse().ok()).unwrap();
+    boot * 1_000_000 + ticks * 10_000
+}
+
+#[test]
+fn a_clone_whose_folder_moonship_lists_is_never_taken_away() {
+    let host = Host::new();
+    let (orbit, _) = host.saved_repo();
+    let atlas = host.0.join("Atlas");
+    std::fs::create_dir(&atlas).unwrap();
+    git(&atlas, &["init", "--quiet", "-b", "main"]);
+    git(&atlas, &["commit", "--quiet", "--allow-empty", "-m", "Initial"]);
+    host.ok(&["projects", "add", atlas.to_str().unwrap()]);
+    for folder in [&orbit, &atlas] {
+        std::fs::write(folder.join("work.txt"), "a day's work").unwrap();
+    }
+    let (pid, started) = (ended(), begun());
+    // Git's number only, and Git gone: its notes are all there is.
+    let gone = ended();
+    note(&host, "0123456789abcdef0123456789abcdef", &format!(r#""folder":"{}","started":{started},"pid":{pid},"git":{gone},{}"#, orbit.display(), noted(&orbit)));
+    // Git still runs, by its number, start and group: a process of the
+    // test's own stands for it, and is ended; the folder is a project.
+    let mut git_stand_in = stand_in();
+    #[cfg(target_os = "linux")]
+    {
+        let (git_pid, git_started) = (git_stand_in.id(), began(git_stand_in.id()));
+        note(&host, "fedcba9876543210fedcba9876543210", &format!(r#""folder":"{}","started":{started},"pid":{pid},"git":{git_pid},"gitStarted":{git_started},"group":{git_pid},{}"#, atlas.display(), noted(&atlas)));
+    }
+
+    let listed = host.ok(&["projects", "clones"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let ended_by_look = git_stand_in.try_wait().unwrap().is_some();
+    let _ = git_stand_in.kill();
+    let _ = git_stand_in.wait();
+    for folder in [&orbit, &atlas] {
+        assert_eq!(std::fs::read_to_string(folder.join("work.txt")).ok().as_deref(), Some("a day's work"), "{} was taken away: {listed}", folder.display());
+    }
+    assert!(listed.contains("Moonship left it as it is."), "{listed}");
+    // The look found Git running and ended it, and still kept the folder.
+    assert!(!cfg!(target_os = "linux") || ended_by_look, "{listed}");
+    // A command with too few words says how it goes.
+    assert!(host.fails(&["projects", "clone-stop"]).contains("Use projects settings"));
 }

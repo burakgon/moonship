@@ -10,6 +10,7 @@ use crate::json::{self, Kind, Value, quoted};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -113,10 +114,9 @@ impl Job {
         })
     }
 
-    fn save(&self) {
-        if let Some(path) = job_path(&self.id) {
-            let _ = super::tools::write_whole(&path, self.text().as_bytes());
-        }
+    /// Writes the clone's file whole: whether it is on the disk now.
+    fn save(&self) -> bool {
+        job_path(&self.id).is_some_and(|path| super::tools::write_whole(&path, self.text().as_bytes()).is_ok())
     }
 
     fn load(id: &str) -> Option<Job> {
@@ -128,7 +128,7 @@ impl Job {
 /// Begins cloning `input` into the folder for it under `parent`: its name,
 /// or with `by_owner` its host and owner. `protocol` is the one the person
 /// chose, if any.
-pub(super) fn begin(input: &str, parent: &str, by_owner: bool, protocol: Option<Protocol>) -> Result<String, String> {
+pub(super) fn begin(core: &mut UnixStream, input: &str, parent: &str, by_owner: bool, protocol: Option<Protocol>) -> Result<String, String> {
     let prefer = protocol.unwrap_or_else(preferred);
     let address = address::read(input, prefer)?;
     let url = match (protocol, address.local) {
@@ -140,7 +140,7 @@ pub(super) fn begin(input: &str, parent: &str, by_owner: bool, protocol: Option<
     let folder = base.join(&below);
     // A clone whose process ended before it did leaves nothing in the way.
     for mut job in list_jobs() {
-        settle(&mut job);
+        settle(&mut job, core);
     }
     // Only a folder Git makes is ever taken away again.
     if folder.symlink_metadata().is_ok() {
@@ -165,7 +165,10 @@ pub(super) fn begin(input: &str, parent: &str, by_owner: bool, protocol: Option<
         started: now(),
         ..Job::default()
     };
-    job.save();
+    // Its process begins from this file: without it, nothing is begun.
+    if !job.save() {
+        return Err("Moonship could not keep the clone’s file on this computer.".into());
+    }
     let exe = std::env::current_exe().map_err(|_| "Moonship could not start the clone.")?;
     let mut command = Command::new(exe);
     command.args(["projects", "clone-run", &id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).current_dir("/");
@@ -207,13 +210,13 @@ fn list_jobs() -> Vec<Job> {
 
 /// The clones of this computer, newest first; one whose process is gone
 /// without a word failed. Finished ones are kept a day.
-pub(super) fn list() -> String {
+pub(super) fn list(core: &mut UnixStream) -> String {
     let now = now();
     let mut shown = Vec::new();
     for mut job in list_jobs() {
-        settle(&mut job);
+        settle(&mut job, core);
         if job.state != "running" && now.saturating_sub(job.started) > 86_400 {
-            dismiss(&job.id).ok();
+            forget(&job.id);
             continue;
         }
         shown.push(job.shown_json());
@@ -253,12 +256,14 @@ fn end(group: i32, signal: i32) -> bool {
     crate::sys::signal_group(group, signal).is_ok()
 }
 
-/// A clone whose process ended before the clone did, as a crash ends it:
-/// its Git is ended, where it is the very process the clone began, and the
-/// very folder Git made is taken away, so that it can be tried again. It
-/// failed. Where the clone's notes do not tell, nothing is signalled and
-/// no folder is taken away.
-fn settle(job: &mut Job) {
+/// A clone whose process ended before the clone did, as a crash ends it.
+/// Where its Git still runs, the very process the clone began, Git is
+/// ended, and only then is the folder known to be a half clone: it is
+/// taken away, so that the clone can be tried again, unless this
+/// computer's Moonship lists it, or does not answer. Where Git ended
+/// already, however it ended, the folder stays: a clone Git finished is
+/// the person's, and the notes may not have reached the disk.
+fn settle(job: &mut Job, core: &mut UnixStream) {
     if job.state != "running" {
         return;
     }
@@ -276,17 +281,23 @@ fn settle(job: &mut Job) {
         return;
     }
     let folder = PathBuf::from(&job.folder);
+    let parent = folder.parent().map(Path::to_path_buf).filter(|_| job.made_parent);
+    job.url.clear();
     // Git ended well: the folder is the person's, a project perhaps with
     // work in it already. It stays, whatever was left undone.
     if job.cloned {
         job.git = 0;
         job.state = "done".into();
         job.percent = 100;
-        job.url.clear();
-        job.said = if job.workspace.is_empty() { format!("The clone is at {}, but Moonship could not add it as a project: Add Project… takes it.", tilde(&folder)) } else { String::new() };
+        job.said = match (job.workspace.is_empty(), listed(core, &folder)) {
+            (false, _) | (true, Some(true)) => String::new(),
+            (true, Some(false)) => format!("The clone is at {}, but Moonship could not add it as a project: Add Project… takes it.", tilde(&folder)),
+            (true, None) => format!("The clone is at {}. Where it is not among the projects, Add Project… takes it.", tilde(&folder)),
+        };
         job.save();
         return;
     }
+    let mut ended = false;
     if job.git > 0 && git_runs(job) {
         end(job.group, 15);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -297,14 +308,34 @@ fn settle(job: &mut Job) {
             end(job.group, 9);
             std::thread::sleep(Duration::from_millis(100));
         }
+        ended = !git_runs(job);
     }
-    let parent = folder.parent().map(Path::to_path_buf).filter(|_| job.made_parent);
-    let stays = take_away(job, parent.as_deref());
+    // Moonship's own list, asked only here, on the way to taking a folder
+    // away: one that is a project or a workspace, inside one or holding
+    // one, stays, as does every one where the list does not answer.
+    let stays = if ended && listed(core, &folder) == Some(false) {
+        take_away(job, parent.as_deref())
+    } else {
+        let there = folder.symlink_metadata().is_ok();
+        if let Some(parent) = parent.filter(|_| !there) {
+            let _ = fs::remove_dir(parent);
+        }
+        there
+    };
     job.git = 0;
     job.state = "failed".into();
-    job.url.clear();
     job.said = if stays { format!("The clone stopped before it ended. {}", left(&folder)) } else { "The clone stopped before it ended. Nothing was kept.".into() };
     job.save();
+}
+
+/// Whether this computer's Moonship lists `folder` as a project or a
+/// workspace, or one inside it or around it: none where it does not
+/// answer, or its answer does not read.
+fn listed(core: &mut UnixStream, folder: &Path) -> Option<bool> {
+    let all = super::making::listed(core, &super::settings::read().ok()?).ok()?;
+    // By its real path too, as the list has its folders.
+    let real = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    Some(all.iter().map(Path::new).any(|other| [folder, real.as_path()].into_iter().any(|here| other.starts_with(here) || here.starts_with(other))))
 }
 
 /// What is said of a folder at the clone's place that is not Git's.
@@ -313,11 +344,11 @@ fn left(folder: &Path) -> String {
 }
 
 /// Stops a clone: its process ends Git and takes away what it made.
-pub(super) fn stop(id: &str) -> Result<String, String> {
+pub(super) fn stop(core: &mut UnixStream, id: &str) -> Result<String, String> {
     let path = job_path(id).ok_or("No such clone.")?;
     let job = Job::load(id).ok_or("No such clone.")?;
     if job.state != "running" {
-        return Ok(list());
+        return Ok(list(core));
     }
     let mut stop = path.into_os_string();
     stop.push(".stop");
@@ -326,24 +357,29 @@ pub(super) fn stop(id: &str) -> Result<String, String> {
     while Instant::now() < deadline && Job::load(id).is_some_and(|job| job.state == "running") {
         std::thread::sleep(Duration::from_millis(50));
     }
-    Ok(list())
+    Ok(list(core))
 }
 
 /// Takes a finished clone out of the list.
-pub(super) fn dismiss(id: &str) -> Result<String, String> {
+pub(super) fn dismiss(core: &mut UnixStream, id: &str) -> Result<String, String> {
     let path = job_path(id).ok_or("No such clone.")?;
     // Only one that reads, and has ended: never one taken for gone.
     match Job::load(id) {
         Some(job) if job.state == "running" => return Err("Stop the clone first.".into()),
-        Some(_) => {}
+        Some(_) => forget(id),
         None if path.symlink_metadata().is_ok() => return Err("That clone’s file does not read. It stays as it is.".into()),
-        None => return Ok(list()),
+        None => {}
     }
+    Ok(list(core))
+}
+
+/// Takes an ended clone's file away, and its Stop's: never its folder.
+fn forget(id: &str) {
+    let Some(path) = job_path(id) else { return };
     let _ = fs::remove_file(&path);
     let mut stop = path.into_os_string();
     stop.push(".stop");
     let _ = fs::remove_file(PathBuf::from(stop));
-    Ok(list())
 }
 
 /// What the clone process does: Git, its progress, the fallback, and the
@@ -413,6 +449,13 @@ pub fn run(id: &str) -> Result<(), String> {
             }
         }
     }
+    // Git ended well, and that is on the disk before anything else is
+    // done: a clone whose file still says Git runs is never a project.
+    if !job.save() {
+        let said = format!("The clone is at {}, but Moonship could not record it: Add Project… takes it.", tilde(&folder));
+        finish_at_last(&mut job, "failed", &said);
+        return Ok(());
+    }
     // The project, added as a person adds a folder.
     let added = crate::cli::connect().map_err(|_| ()).and_then(|stream| super::run(stream, false, &["add", &job.folder]).map_err(|_| ()));
     if let Ok(listing) = added {
@@ -436,7 +479,7 @@ fn workspace_of(listing: &str, folder: &str) -> Option<String> {
     items.iter().find(|item| item.get("folder").and_then(Value::as_str) == Some(folder)).and_then(|item| item.get("id")?.as_str().map(str::to_owned))
 }
 
-fn finish(job: &mut Job, state: &str, said: &str) {
+fn finish(job: &mut Job, state: &str, said: &str) -> bool {
     job.state = state.into();
     job.git = 0;
     // What may hold a login is not kept past the clone.
@@ -445,7 +488,17 @@ fn finish(job: &mut Job, state: &str, said: &str) {
     if state == "done" {
         job.percent = 100;
     }
-    job.save();
+    job.save()
+}
+
+/// Ends the clone as `finish` does, trying again for a while where its
+/// file cannot be written now, as on a disk that is full: so that the
+/// list tells why, rather than a clone that runs on.
+fn finish_at_last(job: &mut Job, state: &str, said: &str) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !finish(job, state, said) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 /// Takes away a clone that did not end: the very folder Git made, as the

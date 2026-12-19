@@ -87,10 +87,10 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["cleanup", "all"] => cleanup::propose(stream, "all"),
         ["cleanup", folder] => root(folder).and_then(|root| cleanup::propose(stream, &root)),
         ["cleanup-auto"] => cleanup::by_itself(stream),
-        ["clone", address, parent, options @ ..] => clone(address, parent, options),
-        ["clones"] => Ok(cloning::list()),
-        ["clone-stop", id] => cloning::stop(id),
-        ["clone-dismiss", id] => cloning::dismiss(id),
+        ["clone", address, parent, options @ ..] => clone(stream, address, parent, options),
+        ["clones"] => Ok(cloning::list(stream)),
+        ["clone-stop", id] => cloning::stop(stream, id),
+        ["clone-dismiss", id] => cloning::dismiss(stream, id),
         ["repositories"] => cloning::repositories(),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
@@ -101,7 +101,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
     })
 }
 
-fn clone(address: &str, parent: &str, options: &[&str]) -> Result<String, String> {
+fn clone(stream: &mut UnixStream, address: &str, parent: &str, options: &[&str]) -> Result<String, String> {
     let mut by_owner = false;
     let mut protocol = None;
     for option in options {
@@ -112,7 +112,7 @@ fn clone(address: &str, parent: &str, options: &[&str]) -> Result<String, String
             _ => return Err(USAGE.into()),
         }
     }
-    cloning::begin(address, parent, by_owner, protocol)
+    cloning::begin(stream, address, parent, by_owner, protocol)
 }
 
 fn new(stream: &mut UnixStream, name: &str, parent: &str, options: &[&str]) -> Result<String, String> {
