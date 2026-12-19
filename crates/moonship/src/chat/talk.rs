@@ -123,6 +123,11 @@ pub struct Talk {
     /// nowhere its epoch, too. The next one to follow it counts anew, and
     /// what a client keeps by an id, such as a picture, is not that one's.
     own: String,
+    /// What a chat of before could not type, taken in here: kept again, as
+    /// what is its own, while it is still not sent.
+    taken: Vec<String>,
+    /// The files it took them from, removed once it has them kept.
+    claims: Vec<std::path::PathBuf>,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -268,6 +273,8 @@ impl Talk {
             gone: Vec::new(),
             next_id: 1,
             own: "i".into(),
+            taken: Vec::new(),
+            claims: Vec::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -308,12 +315,12 @@ impl Talk {
             let entry = &talk.entries[index];
             if index >= last_turn.saturating_sub(1) || matches!(entry.kind.as_str(), "user" | "ask") {
                 let item = entry.place.and_then(|place| talk.journal.read(place));
-                // A message of the person's that says the kept draft, kept
-                // before it: the draft went, from a program that keeps none
-                // (0.28) or from the Terminal.
+                // A message of the person's that this chat sent after the
+                // draft was kept, saying its words: the draft went, from a
+                // program that keeps none (0.28).
                 if let (Some((after, words)), Some(message)) = (&kept, &item)
                     && entry.kind == "user"
-                    && entry.at >= *after
+                    && talk.sent_after(message, *after)
                     && says(message, words)
                 {
                     spent = Some(message.str("by").unwrap_or("someone").to_owned());
@@ -337,9 +344,10 @@ impl Talk {
         talk
     }
 
-    /// The kept draft's words, trimmed, and its place in the record: where
-    /// it has both, and nothing else that a message of the same words may
-    /// not have taken along (quotes, files).
+    /// The kept draft's words, trimmed, and the number of the first
+    /// message this chat sent after it: where it has both, and nothing else
+    /// that a message of the same words may not have taken along (quotes,
+    /// files).
     fn draft_words(&self) -> Option<(f64, String)> {
         let draft = self.draft.as_ref()?;
         let words = draft.str("text")?.trim();
@@ -347,11 +355,21 @@ impl Talk {
         alone.then(|| Some((draft.num("after")?, words.to_owned())))?
     }
 
+    /// Whether this chat sent `message` itself, at a client's word (it has
+    /// the request's key), after a draft kept when its next message was to
+    /// be number `after`. History a follower reads back has no key, and a
+    /// message moved behind the draft keeps its number: neither went after
+    /// it. Where this cannot be told, it did not.
+    fn sent_after(&self, message: &J, after: f64) -> bool {
+        let ours = message.str("id").and_then(|id| id.strip_prefix(self.own.as_str())).and_then(|n| n.parse::<u64>().ok());
+        message.str("key").is_some_and(|key| !key.is_empty()) && ours.is_some_and(|n| n as f64 >= after)
+    }
+
     /// The kept draft went as a message: an empty one stands in its place,
     /// told to every client where `tell`. Words that did not go are never
     /// let go of here.
     fn spend_draft(&mut self, by: &str, tell: bool) -> Result<(), String> {
-        let draft = J::obj().with("text", "").with("at", js::now_ms()).with("by", by).with("after", self.next_at);
+        let draft = J::obj().with("text", "").with("at", js::now_ms()).with("by", by).with("after", self.next_id as f64);
         self.keep_draft(&draft)?;
         self.draft = Some(draft.clone());
         if tell {
@@ -678,11 +696,11 @@ impl Talk {
     /// What follows an item: a turn that begins, or ends. A new turn lets
     /// memory go of what came before it.
     fn after_put(&mut self, item: &J, new: bool) {
-        // A message of the person's that says the kept draft, kept before
-        // it, took the draft along.
+        // A message of the person's that this chat sent after the draft
+        // was kept, saying its words, took the draft along.
         if item.str("kind") == Some("user")
             && let Some((after, words)) = self.draft_words()
-            && item.num("at").is_some_and(|at| at >= after)
+            && self.sent_after(item, after)
             && says(item, &words)
         {
             let _ = self.spend_draft(item.str("by").unwrap_or("someone"), true);
@@ -1278,9 +1296,9 @@ impl Talk {
         if text.len() > TEXT_MAX || quotes.iter().map(|q| q.str("text").map_or(0, str::len)).sum::<usize>() > TEXT_MAX || files.len() > crate::uploads::MOST {
             return Err("A draft says at most 1 MB.".into());
         }
-        // With its place in the record: a message of the person's after it
-        // that says it took it along (`after_put`).
-        let mut draft = J::obj().with("text", text).with("at", js::now_ms()).with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() }).with("after", self.next_at);
+        // With the number of the next message this chat sends: one sent
+        // after it that says it took it along (`after_put`).
+        let mut draft = J::obj().with("text", text).with("at", js::now_ms()).with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() }).with("after", self.next_id as f64);
         if !quotes.is_empty() {
             draft.set("quotes", J::Arr(quotes.to_vec()));
         }
@@ -1573,14 +1591,15 @@ impl Talk {
     /// What a chat that followed a Terminal ends with of the person's that
     /// did not reach the agent, kept by `session` for the next chat of that
     /// conversation on this computer: each message it took that failed, or
-    /// still waited, as not sent with its words. One on its way (`sending`)
+    /// still waited, as not sent with its words, and what it took in of a
+    /// chat before that is still not sent. One on its way (`sending`)
     /// the driver ends first; one that may have gone (`unsure`) is in the
     /// agent's own record if it did.
     pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
         let items: Vec<J> = self
             .entries
             .iter()
-            .filter(|e| e.kind == "user" && e.id.starts_with(&self.own))
+            .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || self.taken.contains(&e.id)))
             .filter_map(|e| self.item(&e.id))
             .filter_map(|item| {
                 let mut item = match item.str("state") {
@@ -1601,11 +1620,21 @@ impl Talk {
     /// sent, with its words, and kept here from now on.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
-        for item in super::unsent::take(&agent, &session) {
-            if item.str("id").is_some_and(|id| !self.ids.contains_key(id)) {
+        let (items, claims) = super::unsent::take(&agent, &session);
+        for item in items {
+            if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
+                self.taken.push(id);
             }
         }
+        self.claims.extend(claims);
+    }
+
+    /// What it took in is kept: in its journal, or anew for the next chat
+    /// as a follower ends. Till then its file waits, for the next chat if
+    /// this one ends before.
+    pub fn let_go_unsent(&mut self) {
+        super::unsent::let_go(std::mem::take(&mut self.claims));
     }
 
     /// The program ends: files uploaded for a message that never went are
@@ -2053,24 +2082,41 @@ mod tests {
         assert!(left.contains(r#""id":"r1""#) && ["u2", "t2", "a2"].iter().all(|id| !left.contains(&format!(r#""id":"{id}""#))), "{left}");
     }
 
-    /// A kept draft whose words a later message of the person's says went
-    /// with it, from wherever it was sent (a window of 0.28, the
-    /// Terminal): it is let go and clients are told. One with other words,
-    /// or older than the message, stays.
+    /// A kept draft whose words a message this chat sent after it says
+    /// went with it: it is let go and clients are told. History read back
+    /// (a `/resume` in the Terminal reads another conversation from its
+    /// start), a message moved back behind it, and one with other words
+    /// never spend it.
     #[test]
-    fn a_kept_draft_goes_once_a_later_message_of_the_person_says_it() {
+    fn a_kept_draft_goes_only_with_a_message_this_chat_sent_after_it() {
         let mut t = talk("spent");
+        let mut d = Taker { turns: true, ..Taker::default() };
         let text = |t: &Talk| t.draft.as_ref().and_then(|d| d.str("text")).map(str::to_owned);
-        t.put(request(r#"{"id":"u1","kind":"user","text":"deploy it","state":"sent"}"#));
-        t.draft = Some(request(r#"{"text":"deploy it","at":1,"by":"Ada's iPhone"}"#).with("after", t.next_at));
-        t.put(request(r#"{"id":"u2","kind":"user","text":"deploy it to staging","state":"sent"}"#));
-        t.put(request(r#"{"id":"u1","kind":"user","text":"deploy it","state":"sent"}"#));
+        let answer = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"deploy it"}"#), &mut d);
+        let sent = J::parse(&answer).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_else(|| panic!("{answer}"));
+        t.request(&person(), &request(r#"{"key":"d1","do":"draft","text":"continue"}"#), &mut d);
+        // A follower reads an older conversation from its start: its
+        // "continue" was said long before, and the draft stays.
+        for item in [
+            r#"{"id":"h1","kind":"user","text":"continue","state":"sent"}"#,
+            r#"{"id":"h2","kind":"turn","began":1,"end":"done","ms":5}"#,
+            r#"{"id":"h3","kind":"text","text":"Went on.","turn":"h2"}"#,
+        ] {
+            t.apply(Event::Set(request(item)), &mut d);
+        }
+        assert_eq!(text(&t).as_deref(), Some("continue"));
+        // The draft says what an earlier message said, which then comes
+        // back to wait: it was not sent after the draft.
+        t.request(&person(), &request(r#"{"key":"d2","do":"draft","text":"deploy it"}"#), &mut d);
+        t.apply(Event::Unread(sent), &mut d);
         assert_eq!(text(&t).as_deref(), Some("deploy it"));
+        t.request(&person(), &request(r#"{"key":"k2","do":"send","text":"deploy it to staging"}"#), &mut d);
+        assert_eq!(text(&t).as_deref(), Some("deploy it"));
+        // Sent from here after it, the same words take it along.
         t.take_out();
-        t.put(request(r#"{"id":"u3","kind":"user","text":"deploy it\n","state":"sent","by":"Terminal"}"#));
+        t.request(&person(), &request(r#"{"key":"k3","do":"send","text":"deploy it\n"}"#), &mut d);
         assert_eq!(text(&t).as_deref(), Some(""));
-        let told = t.take_out().concat();
-        assert!(told.contains(r#""draft":{"text":"","#) && told.contains(r#""by":"Terminal""#), "{told}");
+        assert!(t.take_out().concat().contains(r#""draft":{"text":"","#));
     }
 
     #[test]

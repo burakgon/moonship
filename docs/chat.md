@@ -208,14 +208,16 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
     {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
-                                          client last wrote it (0.29); `at` and `by` say when and who, `after` its place
-                                          in the conversation. An empty `text` with no quotes or files is a field emptied:
-                                          a client that holds older words for this chat lets them go rather than bring
-                                          them back. A later message of the person's that says the same words (sent,
-                                          sending, waiting or unsure), from any client or the Terminal, takes a draft of
-                                          words alone along: the chat tells it emptied, at its start and at that message.
-                                          One with quotes or files stays. What a client that keeps no draft (0.28)
-                                          changed or cleared without sending is not known to the chat
+                                          client last wrote it (0.29); `at` and `by` say when and who, `after` the number
+                                          of the next message the chat makes. An empty `text` with no quotes or files is a
+                                          field emptied: a client that holds older words for this chat lets them go rather
+                                          than bring them back. A message the chat sent at a client's word (it has the
+                                          request's `key`) whose number is at least `after` and that says the same words
+                                          (sent, sending, waiting or unsure) takes a draft of words alone along: the chat
+                                          tells it emptied, at its start and at that message. History a follower reads
+                                          back, a message moved back to wait, and one typed in the Terminal never do; one
+                                          with quotes or files stays. What a client that keeps no draft (0.28) changed or
+                                          cleared without sending is not known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
@@ -385,17 +387,27 @@ has no `turn`; a message sent into a running turn has it.
             their counts. Files Git ignores are not kept, nor a file over 10 MB, one that cannot be read or one
             that is no regular file or link (a pipe, a socket, a device: never opened): each is left out of the
             tree, and its commit's record names it (`named PATH`, a backslash before a backslash, line break or
-            carriage return in it; `unnamed` past 20 000 names), nor any new file where there are more than
+            carriage return in it; `unnamed` past 20 000 names), nor the files of a repository of its own inside
+            (named as its folder, `named vendor/lib/`; nothing under it, nor under a submodule's link, is written or
+            removed by taking files back), nor any new file where there are more than
             20 000 of them or more than 200 MB in all (then `"unkept":true`, and a note `unkept-TURN` after the
             first turn it happens to); files are kept and written back byte for byte, no filter, line end change,
             hook or signature check of the repository's running, and no blob is taken from the index where a
-            filter is set up. A checkpoint that could not be made is said once on its turn, in a note
-            `unrecorded-TURN` with the reason. A chain keeps at most
+            filter other than Git LFS's is set up. A checkpoint that could not be made, or whose tree holds fewer
+            files than the folder's listing, is said once on its turn, in a note `unrecorded-TURN` (with `turn`)
+            with the reason. A chain keeps at most
             200 checkpoints and none older than 30 days, and goes with the conversation or its workspace. No Git
             repository: no `checkpoint`; nor where the repository's work tree is the home folder or `/`, in a
-            partial clone, or past about a million files, where a note `checkpoints-off` says so once. A
+            partial clone, past about a million files, or where the program cannot use its folder for temporary
+            files, where a note `checkpoints-off` says so once. A
             message waits at most 5 seconds for the files to be kept before it goes (after two such waits, none for
-            five minutes).
+            five minutes). A turn whose message went before they were, or that began with no message from here, has
+            its files kept as it begins; they are its `before` only where they are the tree of the last checkpoint
+            done before it was seen to begin, and no file of them changed in any way since that one began (the
+            program keeps one at its start, at each turn's end and after files are taken back). Else, and in a
+            folder resting from slow checkpoints, it has no `before`, and its note `unrecorded-TURN` says why ("its
+            files were not yet kept when it began." or "its files were not kept when it began, and some had changed
+            since they last were.").
 
 ### What a client asks
 

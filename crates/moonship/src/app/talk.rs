@@ -45,6 +45,7 @@ use view::{Frame, Hit, Talk};
 pub(crate) use reading::Read;
 pub(crate) use view::Want;
 pub(crate) use chips::{Fill, Quote};
+pub(crate) use drafts::let_go_pending;
 
 /// Who holds the conversation of Terminal `id`, as its computer tells:
 /// the account it runs in and what that has left where its computer lists

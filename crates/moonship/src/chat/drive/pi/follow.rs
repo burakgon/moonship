@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, not_sent};
+use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, not_sent, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -311,7 +311,10 @@ impl Follow {
     /// Core: a line run with `!` no later than its five seconds.
     fn again(&self, now: Instant) -> Instant {
         let at = self.watch.after(now);
-        self.out.front().filter(|out| out.id.is_empty()).map_or(at, |out| at.min(out.since + LINE_MOST))
+        // Never a time gone by: past its five seconds a line that is typed
+        // already goes on at its own pace.
+        let bound = self.out.front().filter(|out| out.id.is_empty()).map(|out| out.since + LINE_MOST).filter(|bound| *bound > now);
+        bound.map_or(at, |bound| at.min(bound))
     }
 
     fn hear(&mut self, now: Instant) {
@@ -377,6 +380,7 @@ impl Follow {
         if now < out.at {
             return;
         }
+        let began = Instant::now();
         let (step, until) = (out.step, out.until);
         if self.too_late(now) {
             return;
@@ -388,7 +392,7 @@ impl Follow {
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = self.again(now);
+            self.out[0].at = self.again(worked(now, began));
             return;
         };
         let draft = editor(&screen);
@@ -403,7 +407,7 @@ impl Follow {
                     self.told_of(id, Event::Unsure);
                     self.next_out(now);
                 } else {
-                    self.out[0].at = now + STEP;
+                    self.out[0].at = worked(now, began) + STEP;
                 }
             }
             Step::Waits => {
@@ -412,7 +416,7 @@ impl Follow {
                     // Brought back to the front, it draws its prompt and sets
                     // its modes again: a moment for that.
                     if self.out[0].behind.is_some() && now < self.out[0].until {
-                        self.out[0].at = now + STEP;
+                        self.out[0].at = worked(now, began) + STEP;
                         return;
                     }
                     let out = self.out.pop_front();
@@ -433,9 +437,9 @@ impl Follow {
                 match self.write(&modes.paste(&words)) {
                     Ok(()) => {
                         let out = &mut self.out[0];
-                        (out.step, out.until, out.at, out.behind) = (Step::Pastes, now + SHOWS, now + STEP, None);
+                        (out.step, out.until, out.at, out.behind) = (Step::Pastes, now + SHOWS, worked(now, began) + STEP, None);
                     }
-                    Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), now),
+                    Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
                     Err(Fault::Failed(why)) => {
                         let out = self.out.pop_front();
                         if let Some(out) = out {
@@ -451,9 +455,9 @@ impl Follow {
                     match self.write(b"\r") {
                         Ok(()) => {
                             let out = &mut self.out[0];
-                            (out.step, out.until, out.at, out.behind) = (Step::Lands, now + LANDS, now + STEP, None);
+                            (out.step, out.until, out.at, out.behind) = (Step::Lands, now + LANDS, worked(now, began) + STEP, None);
                         }
-                        Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), now),
+                        Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
                         Err(Fault::Failed(why)) => {
                             let out = self.out.pop_front();
                             if let Some(out) = out {
@@ -469,7 +473,7 @@ impl Follow {
                     }
                     self.next_at(now);
                 } else {
-                    self.out[0].at = now + STEP;
+                    self.out[0].at = worked(now, began) + STEP;
                 }
             }
         }
