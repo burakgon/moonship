@@ -175,6 +175,9 @@ pub enum Change {
     Project(Source),
     /// Another folder of this computer.
     Folder,
+    /// Add Project…: a folder, a clone or a new project, on the Projects
+    /// page (0.31).
+    AddProject,
     Agent(String),
     /// A profile, by its id; the shell where empty.
     Profile(String),
@@ -1105,7 +1108,7 @@ impl NewWorkspace {
                     .mains()
                     .map(|ws| Line::Choice(bar.called(&ws.root, &ws.project), self.source.as_ref().is_some_and(|source| ws.root == source.root), Change::Project(Source::of(ws, bar))))
                     .collect();
-                lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder)]);
+                lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder), Line::Choice("Add Project… (Folder, Clone or New)".into(), false, Change::AddProject)]);
                 lines
             }
             // The page draws it, a line under each title: see `place`.
@@ -1166,7 +1169,7 @@ impl NewWorkspace {
                 let at = self.base().and_then(|base| self.found("").iter().position(|found| found.key == base.key));
                 self.branches = Some(Picker::on(at.unwrap_or(0)));
             }
-            Change::Folder => {}
+            Change::Folder | Change::AddProject => {}
             Change::Form(chat) => self.chat = chat,
             // Kept for the agent on this computer, beside the agent last
             // chosen: a level the next model has too stays.

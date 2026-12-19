@@ -669,6 +669,12 @@ impl Viewer {
         if matches!(change, Change::Folder) {
             return self.want_folder(view, Wanted::Card);
         }
+        // Add Project…: the Projects page at Add, on the card's computer;
+        // what was written stays with the card.
+        if matches!(change, Change::AddProject) {
+            let computer = self.starting.card.as_ref().map(|card| card.connection.name().to_owned());
+            return self.open_projects(view, crate::app::projects_page::Pick::Add, computer);
+        }
         // What was chosen last stands there next time, and behind the "+".
         if let Change::Form(chat) = change {
             self.set_open_as(view, chat);
