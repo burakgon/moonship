@@ -244,6 +244,9 @@ pub enum Want {
     Pick(u32, Vec<(String, bool, String)>, Rect),
     /// A file of this computer to read, as the system opens one.
     Read(String),
+    /// A file of this computer outside the chat's folder, to read as text
+    /// (0.29, parity).
+    Text(String),
 }
 
 impl Talk {

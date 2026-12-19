@@ -1615,6 +1615,7 @@ impl Viewer {
                     super::talk::Want::Slash(id, name, words) => self.slash(view, id, &name, &words),
                     super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
                     super::talk::Want::Read(path) => self.read_kept(&path),
+                    super::talk::Want::Text(path) => self.read_as_text(&path),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {

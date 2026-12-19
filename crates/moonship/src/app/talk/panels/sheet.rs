@@ -19,6 +19,10 @@ use crate::app::{
 use crate::chat::js::J;
 use desktop::window::{Key, Mouse, MouseKind, modifiers};
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+/// How long a panel asks before it says that no answer came.
+const UNANSWERED: Duration = Duration::from_secs(20);
 
 /// Its title's line, and the room under its lines, in points.
 const HEAD: f64 = 38.;
@@ -176,12 +180,15 @@ pub struct Sheet {
     writing: bool,
     /// Whether it is waiting for what one of its acts asked.
     busy: bool,
+    /// Since when it asks, while it does.
+    since: Option<Instant>,
 }
 
 impl Sheet {
     pub fn new(of: &'static str, agent: &str, kind: Box<dyn Kind>) -> Sheet {
         let asking = kind.look().is_some();
-        Sheet { of, kind, agent: agent.to_owned(), asking, failed: None, notice: None, chosen: None, top: 0., tall: 0., room: 0., hits: vec![], pressed: None, field: TextField::default(), writing: false, busy: false }
+        let since = asking.then(Instant::now);
+        Sheet { of, kind, agent: agent.to_owned(), asking, failed: None, notice: None, chosen: None, top: 0., tall: 0., room: 0., hits: vec![], pressed: None, field: TextField::default(), writing: false, busy: false, since }
     }
 
     /// The lines as they are now: what it says while it asks, or why it
@@ -243,6 +250,7 @@ impl Sheet {
         match self.kind.look() {
             Some(look) => {
                 self.asking = true;
+                self.since = Some(Instant::now());
                 Reply::taken().and(Do::Ask(look))
             }
             None => Reply::taken(),
@@ -254,11 +262,16 @@ impl Sheet {
         if act == "\u{1}again" {
             return self.again();
         }
+        // One change at a time: a press while one is asked is no other.
+        if self.busy {
+            return Reply::taken();
+        }
         let typed = self.field.value.trim().to_owned();
         let does = self.kind.act(act, &typed);
         if does.iter().any(|d| matches!(d, Do::Ask(_))) {
             self.busy = true;
             self.notice = None;
+            self.since = Some(Instant::now());
         }
         let mut reply = Reply::taken();
         reply.does = does;
@@ -522,6 +535,11 @@ impl Panel for Sheet {
             }
             MouseKind::Up if m.button == 0 => {
                 let pressed = self.pressed.take();
+                // The second press of a double click does nothing more: what
+                // stands under it may have moved since the first.
+                if m.clicks > 1 && matches!(pressed, Some(Spot::Row(_) | Spot::Act(_))) {
+                    return Reply::taken();
+                }
                 match spot.filter(|s| Some(s) == pressed.as_ref()) {
                     Some(Spot::Close) => Reply::taken().and(Do::Close),
                     Some(Spot::Refresh) => self.again(),
@@ -634,6 +652,7 @@ impl Panel for Sheet {
     fn heard(&mut self, request: &J, answer: &J) -> bool {
         let error = answer.str("error").map(str::to_owned);
         self.busy = false;
+        self.since = None;
         if request.str("do") == Some("look") {
             self.asking = false;
             match error {
@@ -665,6 +684,17 @@ impl Panel for Sheet {
 
     fn state(&mut self, state: &J) {
         self.kind.state(state);
+    }
+
+    fn tick(&mut self) -> (bool, Option<Instant>) {
+        let Some(since) = self.since.filter(|_| self.asking || self.busy) else { return (false, None) };
+        if since.elapsed() < UNANSWERED {
+            return (false, Some(since + UNANSWERED));
+        }
+        // Asked for long with no answer: it says so, with Try Again.
+        (self.asking, self.busy, self.since) = (false, false, None);
+        self.failed = Some(format!("No answer came from {}.", self.agent));
+        (true, None)
     }
 
     fn describe(&self, _r: Rect, out: &mut String) {

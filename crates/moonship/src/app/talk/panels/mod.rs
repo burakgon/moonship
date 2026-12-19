@@ -132,18 +132,25 @@ impl Place {
         path.strip_prefix(&self.folder)?.strip_prefix('/').filter(|_| !self.folder.is_empty())
     }
 
-    /// What opens `path`: Files for one of the folder's, else the program
-    /// this computer opens it with.
+    /// What opens `path`: Files for one of the folder's, else this
+    /// computer's text editor, never what the system would run it with.
     pub fn open(&self, path: &str) -> Do {
         let want = self.inside(path).map(str::to_owned);
         let path = path.to_owned();
         let remote = self.remote;
         Do::Then(Box::new(move |talk| match want {
             Some(inside) => talk.wants.push(Want::File(talk.terminal, inside, 0)),
-            None if !remote => talk.wants.push(Want::Read(path)),
+            None if !remote => talk.wants.push(Want::Text(path)),
             None => talk.composer.warning = Some("That file is on the other computer: open it there.".into()),
         }))
     }
+}
+
+/// What a listed file says of itself where it is a link out of the
+/// folder it is listed from; such a file is not opened by a press.
+pub fn link_words(file: &J) -> Option<String> {
+    let to = file.str("link")?;
+    Some(if to.is_empty() { "A link that leads nowhere".to_owned() } else { format!("A link to {to}") })
 }
 
 /// A count of tokens as a person reads it: 812, 84.2k, 1.2M.

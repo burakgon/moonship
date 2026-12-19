@@ -237,6 +237,14 @@ impl Talks {
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
             }
+            // A panel's question no answer came to says so in time.
+            if let Some(open) = &mut talk.panel {
+                let (changed, next) = open.panel.tick();
+                redraw |= changed && visible;
+                if visible && let Some(next) = next {
+                    view.waker().wake_after(next.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
+                }
+            }
             if !visible && talk.seen.elapsed() > REST && !talk.resting() {
                 talk.rest();
             }
