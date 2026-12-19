@@ -161,3 +161,20 @@ fn a_turn_whose_checkpoint_could_not_be_made_says_so_once() {
     assert_eq!(talk.item("unkept-t3").unwrap().str("turn"), Some("t3"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fork_and_side_stay_offered_after_a_going_back_while_its_copy_waits_for_the_next_message() {
+    let (mut talk, dir) = lab("offered");
+    let mut driver = Back::default();
+    talk.apply(Event::State(J::obj().with("can", J::Arr(vec![J::from("fork"), J::from("side")]))), &mut driver);
+    let offered = |talk: &Talk| talk.state().arr("can").iter().filter(|c| matches!(c.as_str(), Some("fork" | "side"))).count();
+    assert_eq!(offered(&talk), 2);
+    // A conversation its agent never began has none to go on from.
+    talk.head.set("session", "");
+    assert_eq!(offered(&talk), 0);
+    // Gone back to before a message: none of its own until the next, and
+    // the one its copy comes from.
+    talk.head.set("fork", J::obj().with("from", "thread-1").with("at", "turn-1"));
+    assert_eq!(offered(&talk), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
