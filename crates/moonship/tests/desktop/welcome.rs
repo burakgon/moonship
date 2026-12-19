@@ -72,13 +72,11 @@ fn more_agents_open_by_themselves_where_one_is_found_and_each_missing_one_shows_
     see(&mut app, "\nwelcome-button install-kimi ");
 }
 
-/// The page as a person sees it: each step and button, where it is; but
-/// the button that goes on, whose words follow what is done.
+/// The page as a person sees it: how much is done, each step and button
+/// where it is and what it says.
 #[cfg(all(debug_assertions, target_os = "linux"))]
 fn page(app: &mut App) -> Vec<String> {
-    let scene = app.scene();
-    let shown = scene.lines().filter(|line| (line.starts_with("welcome-step ") || line.starts_with("welcome-button ")) && !line.starts_with("welcome-button next "));
-    shown.map(|line| line.split(' ').take(6).collect::<Vec<_>>().join(" ")).collect()
+    app.scene().lines().filter(|line| line.starts_with("welcome-")).map(str::to_owned).collect()
 }
 
 /// What the window runs of its own, by process number.
@@ -121,11 +119,13 @@ fn connect_a_phone_on_the_first_start_page_opens_the_pairing_sheet_over_it_and_e
     assert!(line(&mut app, "computers-network").ends_with(" Local network"), "{scene}");
     assert!(!scene.contains("192.0.2.") && !scene.contains("SHA256:"), "{scene}");
     // Esc goes to the sheet, which is in front: it closes, and the page is
-    // as it was, on its Devices step, now counted as done.
+    // as it was. Its Devices step is not done, as no phone was connected,
+    // and Start Working is still the way past it.
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\ncomputers card "));
     see(&mut app, "\nwelcome-page ");
-    assert!(line(&mut app, "welcome-step devices").ends_with(" done shown"), "{}", app.scene());
+    assert!(line(&mut app, "welcome-step devices").ends_with(" open shown"), "{}", app.scene());
+    assert!(line(&mut app, "welcome-button next").ends_with(" Start Working"), "{}", app.scene());
     assert_eq!(page(&mut app), before);
     // Nothing it started outlives it: no Terminal, no process, no dial.
     assert_eq!(host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), tabs);
