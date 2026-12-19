@@ -319,7 +319,7 @@ impl Talk {
         if let Some(editing) = &self.composer.editing {
             let _ = writeln!(out, "write-editing {} {} 0 0 0 {}", self.terminal, editing.place, editing.id.as_deref().unwrap_or("back to its place"));
         }
-        if super::panels::runs(&self.composer) {
+        if super::panels::runs(&self.composer, &self.conv.state) {
             let _ = writeln!(out, "parity-bang {} 0 0 0 0", self.terminal);
         }
         for (press, r) in &self.dock_hits {
@@ -920,6 +920,8 @@ impl Talk {
                 return true;
             }
         }
+        // A ! typed first makes the field a line to run (0.29, parity).
+        let begins = super::panels::begins(self, key);
         let before = self.composer.text().to_owned();
         if !self.composer.editor.key(view, key, field, scale) {
             self.composer.warning = Some("A message says at most 1 MB.".into());
@@ -929,6 +931,9 @@ impl Talk {
             self.composer.warning = None;
         }
         self.after_edit();
+        if begins {
+            super::panels::began(self);
+        }
         true
     }
 

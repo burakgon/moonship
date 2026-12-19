@@ -1,7 +1,8 @@
 //! The agent's own commands in its chat (0.29, part `parity`), where a
-//! person's file or a command run by mistake is at stake: a text pasted
-//! with a `!` at its start is words, and a double press on Remove takes out
-//! the one rule pressed. The agent is a script; its rules are files.
+//! person's file or a command run by mistake is at stake: a `!` typed on
+//! the keyboard runs its line, one pasted or handed in as text is words,
+//! and a double press on Remove takes out the one rule pressed. The agent
+//! is a script; its rules are files.
 use super::*;
 
 /// A chat of Claude Code's that may run lines in its workspace and show
@@ -26,26 +27,44 @@ fn chat(host: &Client) -> (String, App) {
     (String::from_utf8(out.stdout).unwrap().trim().to_owned(), app)
 }
 
-/// Return, as a keyboard sends it.
-fn enter(app: &mut App) {
+/// A key as a keyboard sends it, down and up: its code, what is held, and
+/// what it types with them, alone and with Shift.
+fn key(app: &mut App, code: u16, held: usize, typed: [&str; 3]) {
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let [a, b, c] = typed.map(hex);
     for kind in ["down", "up"] {
-        app.ask(&format!("key {kind} 24 0 0d 0d 0d"));
+        app.ask(&format!("key {kind} {code:x} {held:x} {a} {b} {c}"));
     }
 }
 
+/// Return, as a keyboard sends it.
+fn enter(app: &mut App) {
+    key(app, 0x24, 0, ["\r", "\r", "\r"]);
+}
+
+const SHIFT: usize = 1 << 17;
+
 #[test]
-fn a_pasted_text_that_begins_with_a_bang_is_sent_as_words_and_runs_nothing() {
+fn a_bang_typed_first_runs_its_line_and_one_pasted_or_handed_in_as_text_is_words() {
     let host = Client::new();
     let (id, mut app) = chat(&host);
-    // A notebook's cell, pasted to ask about it.
-    app.ask("paste-lines !pip install -U transformers\\nimport torch");
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    // A line pasted whole, as it was copied from a notebook.
+    app.ask("paste !echo x");
     enter(&mut app);
-    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""text":"!pip install -U transformers\nimport torch""#));
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""text":"!echo x""#));
     let read = host.ok(&["chat", "read", &id, "--json"]);
     assert!(!read.contains(r#""by":"you""#), "{read}");
-    // One line, its ! typed into the empty field, runs.
+    // A ! handed in as text, as dictation and the Character Viewer give
+    // it, is words.
     app.ask("commit !");
-    app.ask("commit ls");
+    assert!(!app.scene().contains("\nparity-bang"), "{}", app.scene());
+    key(&mut app, 0x33, 0, ["\u{7f}", "\u{7f}", "\u{7f}"]);
+    // Shift-1 on the keyboard, then the line: it runs.
+    key(&mut app, 0x12, SHIFT, ["!", "1", "!"]);
+    see(&mut app, "\nparity-bang");
+    key(&mut app, 0x25, 0, ["l", "l", "L"]);
+    key(&mut app, 0x01, 0, ["s", "s", "S"]);
     see(&mut app, "\nparity-bang");
     enter(&mut app);
     until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""what":"ls""#));

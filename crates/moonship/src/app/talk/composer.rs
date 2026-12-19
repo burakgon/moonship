@@ -589,7 +589,7 @@ impl Composer {
         p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
         let ring = px(0.5).max(1);
         // A line to run is marked as one, as the agent's own shell mode is.
-        let runs = super::panels::runs(self);
+        let runs = super::panels::runs(self, shown.options);
         let ring = if runs { px(1.5).max(2) } else { ring };
         let edge = if runs { tint(t.palette[5], 0xff) } else if dark { c.edge } else { [0, 0, 0, 0x12] };
         p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18. + f64::from(ring) / scale, edge);
