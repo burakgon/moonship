@@ -9,6 +9,7 @@ methods! {
     fn play() -> bool = Instance c"NSSound" c"play";
     fn stop() -> bool = Instance c"NSSound" c"stop";
     fn duration() -> f64 = Instance c"NSSound" c"duration";
+    fn set_volume(volume: f32) = Instance c"NSSound" c"setVolume:";
 }
 
 /// A sound, ready to play.
@@ -42,5 +43,11 @@ impl Sound {
             stop(self.0.id());
             play(self.0.id())
         }
+    }
+
+    /// How loud it plays, from 0 to 1.
+    pub fn set_volume(&mut self, volume: f32) {
+        // SAFETY: an NSSound.
+        unsafe { set_volume(self.0.id(), volume.clamp(0., 1.)) }
     }
 }

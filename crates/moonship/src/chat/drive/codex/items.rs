@@ -62,6 +62,9 @@ fn ran(item: &J, done: bool, folder: &str) -> J {
         step("read", ("Reading", "Read"), &read.join(", "), state)
     } else if looks {
         step("search", ("Listing", "Listed"), if sought.is_empty() { &command } else { sought[0].as_str() }, state)
+    } else if item.str("source") == Some("userShell") {
+        // A line the person ran with ! (0.29).
+        step("run", ("Running", "You ran"), &command, state).with("by", "you")
     } else {
         step("run", ("Running", "Ran"), &command, state)
     };
@@ -495,19 +498,19 @@ pub fn reply(method: &str, params: &J, answer: &J) -> J {
     chosen.or(no).map(|(_, told)| told.clone()).unwrap_or_default()
 }
 
-/// A message's words and files as Codex takes them: pictures by their
-/// `data`, or by where they are.
+/// A message's words and files as Codex takes them: a picture given whole
+/// (`drive::whole`) by its `data`, or by where it is for Codex to read it;
+/// every other file by its path.
 pub fn input(text: &str, files: &[J], data: bool) -> J {
     let (mut input, mut text) = (Vec::new(), text.to_owned());
     for file in files {
         let path = file.str("path").unwrap_or_default();
-        let picture = file.str("type").filter(|t| t.starts_with("image/"));
-        match (picture, data) {
-            (Some(_), false) => input.push(J::obj().with("type", "localImage").with("path", path)),
-            (Some(kind), true) if let Ok(bytes) = std::fs::read(path) => {
+        match (super::super::whole(file), data) {
+            (true, false) => input.push(J::obj().with("type", "localImage").with("path", path)),
+            (true, true) if let Some((kind, bytes)) = super::super::picture(file) => {
                 input.push(J::obj().with("type", "image").with("url", format!("data:{kind};base64,{}", crate::resume::encoded(&bytes))));
             }
-            _ => text += &format!("\n\n[Attached file: {path}]"),
+            _ => text += &super::super::path_words(file),
         }
     }
     let text = text.trim_start();
@@ -594,7 +597,7 @@ mod tests {
         assert!(ran(&format!(r#"{search},"status":"failed","aggregatedOutput":"rg: no such","exitCode":2"#), true).contains(r#""state":"failed""#));
         assert!(ran(r#""command":"ls","commandActions":[{"type":"listFiles","command":"ls"}],"status":"completed""#, true).contains(r#""title":"Listed","what":"ls""#));
         // One a person ran is their command, whatever it does.
-        assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"Ran","what":"rg -n todo src""#));
+        assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"You ran","what":"rg -n todo src""#));
         assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""state":"refused""#));
     }
 
@@ -682,7 +685,22 @@ mod tests {
     fn a_person_s_words_come_with_their_pictures_and_go_by_where_those_are() {
         let said = user(&J::parse(r#"{"type":"userMessage","content":[{"type":"localImage","path":"/nowhere/shot.png"},{"type":"text","text":"[Image #1] What is it?"}]}"#).unwrap());
         assert_eq!((said.str("text"), said.arr("files")[0].str("name")), (Some("What is it?"), Some("shot.png")));
-        let files = [J::parse(r#"{"name":"shot.png","type":"image/png","path":"/nowhere/shot.png"}"#).unwrap(), J::parse(r#"{"name":"log.txt","type":"text/plain","path":"/nowhere/log.txt"}"#).unwrap()];
-        assert_eq!(input("Look", &files, false).text(), r#"[{"type":"localImage","path":"/nowhere/shot.png"},{"type":"text","text":"Look\n\n[Attached file: /nowhere/log.txt]","text_elements":[]}]"#);
+        // A picture of at most 5 MB goes for Codex to read, a larger one and
+        // any other file by its path in the words.
+        let dir = std::env::temp_dir().join(format!("ms-codex-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, kind: &str, size: u64| {
+            let path = dir.join(name);
+            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+            J::obj().with("name", name).with("type", kind).with("path", path.display().to_string())
+        };
+        let files = [file("shot.png", "image/png", 812), file("log.txt", "text/plain", 3), file("orbit.png", "image/png", 12 << 20)];
+        let at = dir.display().to_string();
+        assert_eq!(
+            input("Look", &files, false).text(),
+            format!(r#"[{{"type":"localImage","path":"{at}/shot.png"}},{{"type":"text","text":"Look\n\n[Attached file: {at}/log.txt]\n\n[Attached file: {at}/orbit.png]\norbit.png, 12 MB, is given by its path.","text_elements":[]}}]"#)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -7,8 +7,35 @@ use std::time::{Duration, Instant};
 
 /// How often the Core is asked while a client is there.
 pub const EVERY: Duration = Duration::from_millis(250);
+/// The longest pause between two asks, which grows to it from [`EVERY`]
+/// while nobody is there and a message waits, or while the Core is out of
+/// reach: a follower costs nothing then.
+pub const SLOWEST: Duration = Duration::from_secs(1);
 /// How long a follower waits for a client once the last has gone.
 const ALONE: Duration = Duration::from_secs(60);
+/// Why a message was not typed: its Terminal was closed.
+pub const CLOSED: &str = "The Terminal was closed.";
+/// Why a message was not typed: the Core was out of reach for too long.
+pub const OUT_OF_REACH: &str = "Moonship could not reach the Terminal for a minute.";
+/// How long the Core may be out of reach before the Terminal is taken for
+/// gone with it: longer than any update takes.
+const AWAY: Duration = Duration::from_secs(60);
+
+/// [`ALONE`] and [`AWAY`], as this program takes them: in a build for
+/// tests `MOONSHIP_FOLLOW_MINUTE_MS` gives both, so that a test need not
+/// wait a minute; a release build has nothing that reads it.
+#[cfg(debug_assertions)]
+fn minutes() -> (Duration, Duration) {
+    match std::env::var("MOONSHIP_FOLLOW_MINUTE_MS").ok().and_then(|ms| ms.parse().ok()) {
+        Some(ms) => (Duration::from_millis(ms), Duration::from_millis(ms)),
+        None => (ALONE, AWAY),
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn minutes() -> (Duration, Duration) {
+    (ALONE, AWAY)
+}
 
 /// What the Terminal's program does, as the Core tells it.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -24,13 +51,79 @@ pub struct Told {
     pub reports: u64,
 }
 
+/// How often words that wait for the agent to be in front again try: what
+/// the Core read of the Terminal is read anew no sooner.
+pub const BEHIND: Duration = Duration::from_secs(1);
+
+/// Why a write into the Terminal did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    /// The agent is stopped, or another program has the Terminal in
+    /// front: what was not written waits for it, and the words say so.
+    Behind(String),
+    Failed(String),
+}
+
+impl From<Fault> for String {
+    fn from(fault: Fault) -> String {
+        match fault {
+            Fault::Behind(words) | Fault::Failed(words) => words,
+        }
+    }
+}
+
+/// What came of a write into the Terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wrote {
+    Yes,
+    /// The Terminal tells of another conversation now.
+    Elsewhere,
+    /// The agent is stopped, or another program has the Terminal in front:
+    /// nothing was written, and the words say so. It may take them later.
+    Behind(String),
+    /// The Terminal could not be written to.
+    Not,
+}
+
+impl Wrote {
+    /// As a follower takes it: written, or why not.
+    pub fn result(self) -> Result<(), Fault> {
+        match self {
+            Wrote::Yes => Ok(()),
+            Wrote::Elsewhere => Err(Fault::Failed(super::ELSEWHERE.into())),
+            Wrote::Behind(words) => Err(Fault::Behind(words)),
+            Wrote::Not => Err(Fault::Failed("The Terminal could not be written to.".into())),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Watch {
     pub terminal: u32,
     core: Option<UnixStream>,
+    /// How the Core is reached anew once its connection broke.
+    reach: fn() -> Option<UnixStream>,
+    /// When the Core is asked next, and the pause after that ask.
     next: Instant,
+    pause: Duration,
     clients: usize,
     alone: Option<Instant>,
+    /// Since when the Core could not be reached, every time it was asked.
+    away: Option<Instant>,
+    /// How long it waits for a client, and for the Core.
+    alone_for: Duration,
+    away_for: Duration,
+    /// The follower's last turn, and whether something of it waited on the
+    /// Terminal then: it stays for that with nobody there.
+    served: Instant,
+    busy: bool,
+}
+
+/// The turn's `now`, moved on by what its work since `began` took: what
+/// comes next is set from there, so that work that waited on the Core never
+/// leaves it in the past.
+pub fn worked(now: Instant, began: Instant) -> Instant {
+    now + began.elapsed()
 }
 
 /// The ask of the Core, or why there is none.
@@ -51,43 +144,104 @@ fn core() -> Option<UnixStream> {
 impl Watch {
     /// The conversation in Terminal `terminal`, as the Core tells of it.
     pub fn open(terminal: u32) -> Result<(Watch, Told), String> {
-        let mut core = core().ok_or("Moonship is not running.")?;
-        let told = ask(&mut core, terminal).map_err(|e| e.to_string())??;
-        Ok((Watch { terminal, core: Some(core), next: Instant::now(), clients: 0, alone: Some(Instant::now()) }, told))
+        let mut reached = core().ok_or("Moonship is not running.")?;
+        let told = ask(&mut reached, terminal).map_err(|e| e.to_string())??;
+        let (alone_for, away_for) = minutes();
+        Ok((Watch { alone_for, away_for, ..Watch::with(terminal, Some(reached), core, Instant::now()) }, told))
+    }
+
+    /// One that asks `core`, and reaches the Core anew by `reach`, with
+    /// nobody there since `now`.
+    fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
+        Watch { terminal, core, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false }
+    }
+
+    /// One whose Core is `core` alone, from `now`: none is reached anew.
+    #[cfg(test)]
+    pub fn stand_in(terminal: u32, core: UnixStream, now: Instant) -> Watch {
+        Watch::with(terminal, Some(core), || None, now)
     }
 
     /// Asks the Core: what it tells, or why there is no conversation any
     /// more; nothing while the Core is away, as for an update: the next is
     /// asked.
     pub fn hear(&mut self, now: Instant) -> Option<Result<Told, String>> {
-        self.next = now + EVERY;
+        let began = Instant::now();
         if self.core.is_none() {
-            self.core = core();
+            self.core = (self.reach)();
         }
-        match ask(self.core.as_mut()?, self.terminal) {
-            Ok(told) => Some(told),
-            Err(_) => {
-                self.core = None;
-                None
-            }
+        let heard = self.core.as_mut().and_then(|core| ask(core, self.terminal).ok());
+        if heard.is_some() {
+            self.away = None;
+        } else {
+            self.core = None;
+            self.away.get_or_insert(now);
         }
+        // Asked again soon for a client the Core answers; else each time a
+        // while later, up to a second: a pause after this ask began, and
+        // half of one at least after it ended, however long it waited.
+        self.pause = if heard.is_some() && self.clients > 0 { EVERY } else { (self.pause * 2).clamp(EVERY, SLOWEST) };
+        self.next = (now + self.pause).max(worked(now, began) + self.pause / 2);
+        heard
+    }
+
+    /// Whether the Core has not been reached for longer than an update
+    /// takes, however often it was asked: the Terminal is gone with it.
+    pub fn lost(&self, now: Instant) -> bool {
+        self.away.is_some_and(|since| now >= since + self.away_for)
+    }
+
+    /// Whether the Core says Terminal `terminal` is gone, by `reason`.
+    pub fn closed(reason: &str) -> bool {
+        reason.starts_with("no terminal ")
     }
 
     /// Writes into the Terminal, as keys typed there, if `there` holds of
-    /// what the Core tells of it right before: whether it did hold, or
-    /// nothing where the Terminal could not be written to.
-    pub fn write(&mut self, bytes: &[u8], there: impl Fn(&Told) -> bool) -> Option<bool> {
+    /// what the Core tells of it right before, and only while the agent it
+    /// tells of has the Terminal in front: the Core refuses words for an
+    /// agent stopped with Ctrl-Z, or behind another program, which would
+    /// land on a shell's command line, and says so.
+    pub fn write(&mut self, bytes: &[u8], there: impl Fn(&Told) -> bool) -> Wrote {
         if self.core.is_none() {
-            self.core = core();
+            self.core = (self.reach)();
         }
-        let core = self.core.as_mut()?;
-        let there = ask(core, self.terminal).map(|told| told.is_ok_and(|told| there(&told)));
-        match there.and_then(|there| if there { crate::cli::exchange(core, &Request::Write { id: self.terminal, bytes: bytes.to_vec() }).map(Some) } else { Ok(None) }) {
-            Ok(Some(Reply::Failed { .. })) => None,
-            Ok(written) => Some(written.is_some()),
+        let Some(core) = self.core.as_mut() else { return Wrote::Not };
+        let pid = match ask(core, self.terminal) {
+            Ok(Ok(told)) if there(&told) => told.pid,
+            Ok(_) => {
+                self.away = None;
+                return Wrote::Elsewhere;
+            }
             Err(_) => {
                 self.core = None;
-                None
+                return Wrote::Not;
+            }
+        };
+        let written = crate::cli::exchange(core, &Request::WriteFor { id: self.terminal, pid, bytes: bytes.to_vec() });
+        // A Core of before 0.29 knows no such request: the follower, on the
+        // same computer, reads the agent's own terminal, where it has one.
+        let written = match written {
+            Ok(Reply::Failed { reason }) if reason == "malformed request" => {
+                self.away = None;
+                let stopped = crate::sys::process(pid).is_some_and(|agent| agent.tty.is_some() && agent.foreground != agent.group);
+                if stopped {
+                    return Wrote::Behind(crate::wire::behind("The agent", self.terminal));
+                }
+                crate::cli::exchange(core, &Request::Write { id: self.terminal, bytes: bytes.to_vec() })
+            }
+            written => written,
+        };
+        if written.is_ok() {
+            self.away = None;
+        }
+        match written {
+            Ok(Reply::Failed { reason }) if reason.ends_with(crate::wire::BEHIND) => Wrote::Behind(reason),
+            Ok(Reply::Failed { reason }) if reason == crate::wire::ELSEWHERE => Wrote::Elsewhere,
+            Ok(Reply::Failed { .. }) => Wrote::Not,
+            Ok(_) => Wrote::Yes,
+            Err(_) => {
+                self.core = None;
+                Wrote::Not
             }
         }
     }
@@ -98,15 +252,17 @@ impl Watch {
             return;
         }
         if count > 0 && self.clients == 0 {
-            self.next = Instant::now();
+            (self.next, self.pause) = (Instant::now(), EVERY);
         }
         self.clients = count;
         self.alone = (count == 0).then(Instant::now);
     }
 
     /// Whether the Core is to be asked now: for a client, or for what is
-    /// `busy` without one.
-    pub fn due(&self, now: Instant, busy: bool) -> bool {
+    /// `busy` without one. Each turn of the follower tells it, after what
+    /// the turn did.
+    pub fn due(&mut self, now: Instant, busy: bool) -> bool {
+        (self.served, self.busy) = (now, busy);
         (self.clients > 0 || busy) && now >= self.next
     }
 
@@ -117,10 +273,67 @@ impl Watch {
 
     /// Whether the last client has been gone for long enough.
     pub fn left(&self, now: Instant) -> bool {
-        self.alone.is_some_and(|since| now >= since + ALONE)
+        self.alone.is_some_and(|since| now >= since + self.alone_for)
     }
 
+    /// When the follower looks again, always after its last turn: at the
+    /// next ask while a client is there or something waits; else when the
+    /// last client has been gone for long enough, or, once that is past and
+    /// it stays for something of its own, a while later.
     pub fn wake(&self) -> Instant {
-        self.alone.map_or(self.next, |since| since + ALONE)
+        match self.alone {
+            _ if self.clients > 0 || self.busy => self.next,
+            Some(since) if since + self.alone_for > self.served => since + self.alone_for,
+            _ => self.served + SLOWEST,
+        }
+    }
+
+    /// When a step that waits for what the Core tells looks again: at the
+    /// next ask, or a pause on if that ask is now.
+    pub fn after(&self, now: Instant) -> Instant {
+        if self.next > now { self.next } else { now + self.pause }
+    }
+}
+
+/// A follower that meets a Core of 0.28, as for the minutes of an update.
+#[cfg(test)]
+mod older_core {
+    use super::{Watch, Wrote};
+    use crate::wire::{Reply, Request};
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// A Core of 0.28 knows no `WriteFor`: it answers it as a request it
+    /// cannot read and keeps the connection, as its loop does. The
+    /// follower then writes as 0.28 wrote, at once, and goes on with the
+    /// same connection. The conversation's process is pid 1, which is never
+    /// stopped in a terminal of its own.
+    #[test]
+    fn words_for_a_core_of_0_28_go_as_0_28_wrote_them_at_once_on_the_same_connection() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let (written, writes) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(frame) = crate::wire::receive(&mut theirs, crate::wire::MAX_FRAME) {
+                let reply = match Request::decode(&frame) {
+                    Some(Request::Talk { .. }) => Reply::Talk { session: "s".into(), folder: "/nowhere".into(), pid: 1, status: "idle".into(), kind: String::new(), message: String::new(), reports: 1, agent: "claude".into() },
+                    Some(Request::Write { id, bytes }) => {
+                        let _ = written.send((id, bytes));
+                        Reply::Done
+                    }
+                    Some(Request::WriteFor { .. }) | None => Reply::Failed { reason: "malformed request".into() },
+                    Some(_) => Reply::Failed { reason: "Not in this test.".into() },
+                };
+                if crate::wire::send(&mut theirs, &reply.encode()).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut watch = Watch::stand_in(7, ours, Instant::now());
+        for words in ["\x1b[200~first\x1b[201~", "\r"] {
+            assert_eq!(watch.write(words.as_bytes(), |told| told.pid == 1), Wrote::Yes);
+            assert_eq!(writes.recv_timeout(Duration::from_secs(5)), Ok((7, words.as_bytes().to_vec())));
+        }
+        assert!(watch.core.is_some() && watch.away.is_none());
     }
 }

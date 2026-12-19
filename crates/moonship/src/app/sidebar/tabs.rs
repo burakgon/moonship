@@ -239,6 +239,8 @@ impl Bar {
                 let who = self.page_agents(ids[0]);
                 if who.is_empty() { 0 } else { self.wide(Style::Tab, &who) + px(5.) }
             }
+            // The colour of its profile, as a mark before its title.
+            Tab::Panes(ids) if self.browsers.page(ids[0]).is_none() && self.tab_hue(ids).is_some() => px(crate::app::new_tab::MARK),
             _ => 0,
         };
         let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
@@ -382,7 +384,7 @@ impl Bar {
                 let folder = self.works_in(ids[0]).map(|folder| self.abbreviate(folder)).unwrap_or_default();
                 let title = self.tab_title(&item.tab);
                 // The profile it runs in, where the title does not say it.
-                let profile = self.profile_title(ids[0]).filter(|profile| !title.contains(profile)).unwrap_or_default();
+                let profile = self.profile_title(ids[0]).or_else(|| self.page_profile_name(ids[0])).filter(|profile| !title.contains(profile)).unwrap_or_default();
                 if folder.is_empty() && profile.is_empty() {
                     return Some(title);
                 }
@@ -448,6 +450,10 @@ impl Bar {
             && self.browsers.page(key).is_some()
         {
             self.page_icon(key, Rect { x: r.x + self.px(10.), width: self.px(14.), ..r }, 14., theme, marks);
+            let end = match self.tab_rect(key).filter(|tab| (tab.x, tab.y) == (r.x, r.y)) {
+                Some(tab) => self.page_tab_end(key, tab, end, theme, marks),
+                None => end,
+            };
             let who = self.page_agents(key);
             let wide = if who.is_empty() { end - x } else { self.wide(Style::Tab, &title).min(end - x) + 1 };
             let mut p = Paint { marks, scale: self.scale };
@@ -464,7 +470,18 @@ impl Bar {
         let (icon, color) = self.icon(id, theme);
         let mut p = Paint { marks, scale: self.scale };
         p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, icon, 14., color);
+        // The colour of the profile it runs in, before its title, where
+        // the tab has room for more than the mark.
+        let x = match self.tab_hue(ids) {
+            Some(hue) if end - x > p.px(40.) => crate::app::new_tab::mark(&mut p, x, r, hue, theme),
+            _ => x,
+        };
         p.text(Rect { x, width: end - x, ..r }, &title, Style::Tab, Align::Start, ink);
+    }
+
+    /// The colour of the profile a tab's first agent runs in.
+    fn tab_hue(&self, ids: &[u32]) -> Option<usize> {
+        ids.iter().filter(|&&id| self.browsers.page(id).is_none()).find_map(|&id| self.profile_hue(id))
     }
 
     pub(super) fn tab_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {

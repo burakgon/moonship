@@ -2,7 +2,8 @@
 //! no agent, so that windows and phones can be built and pictured.
 //!
 //! A script is JSON lines. A first line without `after` may name the
-//! agent: `{"agent":"claude","name":"Claude Code"}`. Every other line plays
+//! agent: `{"agent":"claude","name":"Claude Code"}`, and the session it
+//! seems to have, which forks and side questions need. Every other line plays
 //! `after` milliseconds after the one before it and carries what the
 //! program tells clients (CONTRACT.md, section 3), without `n`:
 //!
@@ -14,6 +15,11 @@
 //!                                           from the items
 //!     {"after":0,"commands":[{"name":"/review","about":"…","hint":"…"}]}
 //!                                           what "/" offers from then on
+//!     {"after":0,"looks":{"mcp":{…},"context":{…}}}
+//!                                           what the chat's panels are answered (0.29),
+//!                                           by what they look at; a change is answered
+//!                                           with the look of its panel, and a look the
+//!                                           script has not is never answered
 //!     {"after":0,"sent":"i8"}               the agent took a scripted message
 //!     {"after":0,"end":"failed"}            the turn that runs ends: done, stopped,
 //!                                           failed or unknown, and all in it with it
@@ -46,6 +52,8 @@ pub struct Player {
     options: J,
     /// What `commands` answers, as the script last said.
     commands: J,
+    /// What the chat's panels are answered, by what they look at.
+    looks: J,
     events: Vec<Event>,
 }
 
@@ -66,7 +74,7 @@ pub fn load(path: &str) -> Result<(J, Player), String> {
         }
     }
     let mut player =
-        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, options: J::Arr(Vec::new()), commands: J::Arr(Vec::new()), events: Vec::new() };
+        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, options: J::Arr(Vec::new()), commands: J::Arr(Vec::new()), looks: J::obj(), events: Vec::new() };
     player.schedule(Instant::now());
     Ok((head, player))
 }
@@ -123,6 +131,9 @@ impl Player {
         if let Some(commands) = line.get("commands") {
             self.commands = commands.clone();
         }
+        for (at, look) in line.get("looks").map(J::members).unwrap_or_default() {
+            self.looks.set(at, look.clone());
+        }
         if let Some(id) = line.str("sent") {
             self.events.push(Event::Sent(id.to_owned()));
         }
@@ -171,11 +182,17 @@ impl Driver for Player {
         }
         // One line a round: what it brings is taken in and told before the
         // next is read, so that a long script never sits in memory at once.
-        if !self.holding && self.due.is_some_and(|due| due <= now) {
+        // A line that tells nothing (what "/" offers, the panels' looks, one
+        // a stop skips) lets the next that is due play in the same round.
+        while !self.holding && self.due.is_some_and(|due| due <= now) {
             let line = self.ahead.take().unwrap_or_default();
             self.next += 1;
+            let told = self.events.len();
             self.play(line);
             self.schedule(now);
+            if self.events.len() > told {
+                break;
+            }
         }
     }
 
@@ -198,6 +215,25 @@ impl Driver for Player {
         self.commands.clone()
     }
 
+    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        let at = match what {
+            "look" => request.str("at").unwrap_or_default(),
+            "mcp" if request.str("act") == Some("signin") => "signin",
+            "mcp" => "mcp",
+            "listed-agents" => "listed-agents",
+            "shell" => {
+                let line = request.str("command").unwrap_or_default();
+                let id = format!("shell-{}", js::now_ms());
+                self.events.push(Event::Set(J::obj().with("id", id).with("kind", "step").with("verb", "run").with("title", "You ran").with("what", line).with("state", "done").with("by", "you").with("out", "").with("exit", 0.0).with("ms", 40.0)));
+                return Ok(Some(J::obj()));
+            }
+            _ => return Ok(Some(J::obj())),
+        };
+        // What the script does not answer is never answered, as an agent
+        // that is slow: the panel says so in its time.
+        Ok(self.looks.get(at).cloned())
+    }
+
     fn stop(&mut self, _hard: bool) -> Result<(), String> {
         self.open.clear();
         self.holding = false;
@@ -210,6 +246,14 @@ impl Driver for Player {
         let J::Arr(options) = &mut self.options else { return Err("This play has no options.".into()) };
         let option = options.iter_mut().find(|o| o.str("id") == Some(id)).ok_or("This play has no such option.")?;
         let shown = option.arr("choices").iter().find(|c| c.get("id") == Some(value)).and_then(|c| c.str("name")).map(str::to_owned);
+        // Planning first, it goes back to the mode it was in, as Claude's
+        // driver tells it.
+        let plans = option.arr("choices").iter().any(|c| c.get("id") == Some(value) && c.flag("plan"));
+        let was = option.get("value").cloned().unwrap_or(J::Null);
+        let planned = option.arr("choices").iter().any(|c| c.get("id") == Some(&was) && c.flag("plan"));
+        if plans && !planned {
+            option.set("before", was);
+        }
         option.set("value", value.clone());
         if let Some(shown) = shown {
             option.set("shown", shown);
@@ -222,6 +266,20 @@ impl Driver for Player {
         if action == "continue-at-reset" {
             self.events.push(Event::State(J::obj().with("limit", J::Null)));
         }
+        Ok(())
+    }
+
+    /// A played conversation goes back as any other, its agent with it.
+    fn can_go_back(&self) -> bool {
+        true
+    }
+
+    fn go_back(&mut self, _message: &J, _before: Option<&str>) -> Result<(), String> {
+        self.skipping = false;
+        Ok(())
+    }
+
+    fn undo_back(&mut self, _was: &J) -> Result<(), String> {
         Ok(())
     }
 

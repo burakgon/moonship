@@ -37,6 +37,8 @@ pub struct Action {
 
 /// The action every message has: its words into the clipboard.
 pub const COPY: &str = "copy";
+/// write: its first lines, quoted in the field.
+pub const REPLY: &str = "reply";
 
 /// How wide a button of a sign alone is, and the room between two.
 pub const SIGN: f64 = 28.;
@@ -57,8 +59,11 @@ impl Action {
 pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     let _ = (conv, under);
     let mut all = vec![Action { id: COPY.into(), icon: Icon::Copy, words: None, tip: "Copy".into() }];
-    let _ = item;
     // Further actions go here, each with an id of its own part.
+    if item.str("text").lines().any(|l| !l.trim().is_empty()) {
+        all.push(Action { id: REPLY.into(), icon: Icon::Reply, words: None, tip: "Reply".into() });
+    }
+    all.extend(super::takeback::actions(conv, item, under));
     all.retain(|a| !a.id.is_empty());
     all
 }
@@ -72,7 +77,9 @@ pub fn width(actions: &[Action]) -> f64 {
 /// A press on action `id` of message `item`. Copy is the chat's own; any
 /// other is the part's that added it.
 pub fn press(talk: &mut Talk, item: &str, id: &str) {
-    if id == COPY {
-        talk.copy_item(item);
+    match id {
+        COPY => talk.copy_item(item),
+        REPLY => talk.reply(item),
+        _ => super::takeback::press(talk, item, id),
     }
 }

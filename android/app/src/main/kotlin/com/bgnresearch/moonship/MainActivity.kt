@@ -210,6 +210,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is BrowserPage -> BrowserScreen(fleet, below)
                             is LivePage -> LiveScreens(fleet, below)
                             is MarkupPage -> MarkupScreen(fleet, below)
+                            is PullPage -> PullScreen(fleet, below)
                             is Overlay -> Unit
                         }
                     }

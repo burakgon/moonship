@@ -128,53 +128,103 @@ fn look() {
         let Ok((gh, branch)) = host_of(&open.folder) else { continue };
         let number = before.as_ref().filter(|note| note.branch == branch && note.repo == gh.repo && matches!(note.state.as_str(), "open" | "draft")).map(|note| note.number);
         let Ok(Some(page)) = gh.page(&branch, number) else { continue };
-        let (_, mut note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
-        #[cfg(any())]
+        let (_, note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
         if before.as_ref().is_none_or(|was| note.event > was.event) {
             post(open, &note);
         }
         // The eye closes with the pull request: one reopened is the
         // person's to watch again.
         if note.watch && !matches!(page.state, "open" | "draft") {
-            note.watch = false;
-            note.write(&open.id);
+            Note::change(&open.id, |note| std::mem::take(&mut note.watch));
+            continue;
         }
         if !note.watch {
             continue;
         }
         // Whom to tell: the workspace's first agent, when it is free.
-        let Some(agent) = open.terminals.iter().filter_map(|id| agents.iter().find(|a| a.id == *id)).min_by_key(|a| a.id) else { continue };
-        if !matches!(agent.status.as_str(), "idle" | "done" | "error") {
+        let agent = open.terminals.iter().filter_map(|id| agents.iter().find(|a| a.id == *id)).min_by_key(|a| a.id);
+        if agent.is_some_and(|agent| !matches!(agent.status.as_str(), "idle" | "done" | "error")) {
+            continue;
+        }
+        // What waits to be told; nothing new where it all waits for the
+        // person's press already.
+        let waiting = waiting(&page, &note, false);
+        if waiting.iter().all(|key| note.missed.contains(key)) {
+            if waiting.is_empty() && !note.missed.is_empty() {
+                Note::change(&open.id, |note| {
+                    note.missed.clear();
+                    std::mem::take(&mut note.untold);
+                    true
+                });
+            }
             continue;
         }
         let Some((keys, text, comments_only)) = news(&page, &note, &gh) else { continue };
         // A run of comments alone, as bots that answer each other make,
         // closes the eye.
         if comments_only && note.streak >= STREAK {
-            note.watch = false;
-            note.event += 1;
-            note.what = "quiet".into();
-            note.news = format!("Stopped telling the agent after {STREAK} comments in a row. Open the eye again to go on.");
-            note.write(&open.id);
+            Note::change(&open.id, |note| {
+                if !note.watch {
+                    return false;
+                }
+                note.watch = false;
+                note.event += 1;
+                note.what = "quiet".into();
+                note.news = format!("Stopped telling the agent after {STREAK} comments in a row. Open the eye again to go on.");
+                true
+            });
             continue;
         }
-        if tell(agent.id, &text) {
-            note.told.extend(keys);
-            let keep = note.told.len().saturating_sub(20);
-            note.told.drain(..keep);
-            note.streak = if comments_only { note.streak + 1 } else { 0 };
-            note.write(&open.id);
+        // Read again just before telling: the person may have closed the
+        // eye, or handed it over, while the logs were read.
+        if !Note::read(&open.id).is_some_and(|now| now.watch && keys.iter().any(|key| !now.told.contains(key))) {
+            continue;
+        }
+        // Where no Terminal tells of an agent, the first is asked all the
+        // same: what holds a chat there now is found at the moment of
+        // telling.
+        let told = match agent.map(|agent| agent.id).or_else(|| open.terminals.iter().copied().min()) {
+            Some(terminal) => tell(terminal, &text),
+            None => Told::No("The agent was not told: no agent runs in a Terminal of this workspace.".into()),
+        };
+        // Only the watcher's own fields, onto the note as it is now.
+        let mut first = false;
+        Note::change(&open.id, |note| {
+            match &told {
+                Told::Yes | Told::Unknown => {
+                    note.told.extend(keys);
+                    let keep = note.told.len().saturating_sub(20);
+                    note.told.drain(..keep);
+                    note.streak = if comments_only { note.streak + 1 } else { 0 };
+                    note.missed.clear();
+                    note.untold = match told {
+                        Told::Unknown => UNKNOWN.into(),
+                        _ => String::new(),
+                    };
+                }
+                Told::No(reason) => {
+                    first = note.missed.is_empty();
+                    note.missed.clone_from(&waiting);
+                    note.untold.clone_from(reason);
+                }
+            }
+            true
+        });
+        if first && let Told::No(reason) = &told {
+            post_untold(open, &note, reason);
         }
     }
 }
 
+/// What the note says where the agent's chat took the message but did not
+/// answer in time: it may have heard, so it is not said again.
+const UNKNOWN: &str = "The agent may not have heard: its chat did not answer in time, and Moonship does not send anything twice.";
+
 /// A change, into the bell's list of this computer, which every window
-/// and phone rings as the person's settings say: written against the
-/// sidebar part's `crate::notifications` (feature/0290-sidebar,
-/// FOR-NEIGHBOURS.md) and left off until the two are joined. Then the
-/// window's `pull_alert` rings nothing itself any more, and a merge marks
-/// the workspace's rows Done with `Why::Merged` through `done`.
-#[cfg(any())]
+/// and phone rings as the person's settings say (`crate::notifications`);
+/// a merge also puts the workspace's row among its project's Done ones,
+/// where the person leaves `done-when-merged` on, which the Core checks.
+/// This process is the Core's own child, no program in a Terminal.
 fn post(open: &Open, note: &Note) {
     use crate::notifications::{Kind, New};
     let title = match note.what.as_str() {
@@ -191,6 +241,24 @@ fn post(open: &Open, note: &Note) {
         .link(note.url.clone())
         .key(format!("pr-{}:{}#{}:{}", note.what, note.repo, note.number, note.event));
     let _ = crate::cli::ask_running(&crate::notifications::request(&new));
+    if note.what == "merged" {
+        use crate::rows::{Row, Why, done};
+        let _ = crate::cli::ask_running(&done(&Row::Workspace(open.id.clone()), Why::Merged));
+    }
+}
+
+/// One notification that the agent was not told what the eye saw, and
+/// why.
+fn post_untold(open: &Open, note: &Note, reason: &str) {
+    use crate::notifications::{Kind, New};
+    let what = if note.checks == "failing" { "Checks failed" } else { "Comments came" };
+    let new = New::new(Kind::Checks, format!("{what}, and the agent was not told"))
+        .body(reason.to_owned())
+        .workspace(open.id.clone())
+        .terminal(open.terminals.first().copied().unwrap_or(0))
+        .link(note.url.clone())
+        .key(format!("pr-untold:{}#{}:{}", note.repo, note.number, note.head));
+    let _ = crate::cli::ask_running(&crate::notifications::request(&new));
 }
 
 /// How many tells of comments alone come in a row at most.
@@ -200,30 +268,29 @@ const STREAK: u64 = 5;
 /// failed checks, new comments, a conflict with the base, as one message
 /// (T3 Code's watcher, `PullRequestWatchReactor.ts`, wakes its agent with
 /// one message for all a sweep found). The keys that mark them told, and
-/// whether comments are all of it.
+/// whether comments are all of it. Only the words of those the repository
+/// trusts are told without a press.
 fn news(page: &Page, note: &Note, gh: &super::github::Github) -> Option<(Vec<String>, String, bool)> {
+    tellable(page, note, gh, false)
+}
+
+/// The same, with the comments of everyone where `everyone`: what a press
+/// of the person's hands over.
+pub(super) fn tellable(page: &Page, note: &Note, gh: &super::github::Github, everyone: bool) -> Option<(Vec<String>, String, bool)> {
     let mut parts: Vec<(String, String)> = Vec::new();
-    let failed = format!("checks:{}:{}", page.head, note.failed.join(","));
-    if page.checks_state() == "failing" && !note.told.contains(&failed)
-        && let Some(text) = ask_checks(page, gh)
-    {
-        parts.push((failed, text));
-    }
-    let conflict = format!("conflict:{}", page.head);
-    if page.mergeable == "no" && !note.told.contains(&conflict)
-        && let Some(text) = ask_conflicts(page)
-    {
-        parts.push((conflict, text));
-    }
-    // Comments are told from the newest the eye found on.
-    let newest = note.said.last().cloned().unwrap_or_default();
-    let review = format!("review:{newest}");
     let mut comments_only = false;
-    if !newest.is_empty() && !note.told.contains(&review)
-        && let Some(text) = ask_review(page, None)
-    {
-        comments_only = parts.is_empty();
-        parts.push((review, text));
+    for key in waiting(page, note, everyone) {
+        let text = match key.split_once(':').map_or("", |(kind, _)| kind) {
+            "checks" => ask_checks(page, gh),
+            "conflict" => ask_conflicts(page),
+            _ => {
+                comments_only = parts.is_empty();
+                ask_review(page, None, everyone)
+            }
+        };
+        if let Some(text) = text {
+            parts.push((key, text));
+        }
     }
     if parts.is_empty() {
         return None;
@@ -233,42 +300,110 @@ fn news(page: &Page, note: &Note, gh: &super::github::Github) -> Option<(Vec<Str
     Some((parts.into_iter().map(|(key, _)| key).collect(), text, comments_only))
 }
 
-/// Gives the agent of Terminal `terminal` the words as a message: through
-/// its chat, or the one that follows its conversation, else typed into its
-/// Terminal and sent.
-fn tell(terminal: u32, text: &str) -> bool {
-    if let Ok(exe) = std::env::current_exe() {
-        let mut command = std::process::Command::new(exe);
-        command
-            .args(["chat", "send", &terminal.to_string(), "-"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .env_remove("MOONSHIP_TERMINAL");
-        if let Ok(mut child) = command.spawn() {
-            let sent = child.stdin.take().is_some_and(|mut pipe| pipe.write_all(text.as_bytes()).is_ok());
-            let until = Instant::now() + Duration::from_secs(40);
-            let status = loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break Some(status),
-                    Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
-                    _ => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break None;
-                    }
-                }
-            };
-            if sent && status.is_some_and(|status| status.success()) {
-                return true;
+/// The keys of what waits to be told, as the page shows it: checks that
+/// failed at this head, a conflict at it, comments from the newest the eye
+/// found on. A key told already waits no more.
+fn waiting(page: &Page, note: &Note, everyone: bool) -> Vec<String> {
+    let mut keys = Vec::new();
+    if page.checks_state() == "failing" {
+        keys.push(format!("checks:{}:{}", page.head, note.failed.join(",")));
+    }
+    if page.mergeable == "no" {
+        keys.push(format!("conflict:{}", page.head));
+    }
+    if let Some(newest) = if everyone { note.said.last() } else { note.vouched.last() } {
+        keys.push(format!("review:{newest}"));
+    }
+    keys.retain(|key| !note.told.contains(key));
+    keys
+}
+
+/// What came of telling an agent.
+enum Told {
+    Yes,
+    /// Its chat did not answer in time: it may have heard, so it is not
+    /// said again.
+    Unknown,
+    /// It was not told, and why.
+    No(String),
+}
+
+/// Gives the agent of Terminal `terminal` the words as a message, through
+/// its chat or the one that follows its conversation now, as `moonship
+/// chat send` finds them at this moment. Nothing is ever typed into a
+/// Terminal: where there is no chat to send to, it is not told.
+fn tell(terminal: u32, text: &str) -> Told {
+    let refused = || Told::No(format!("The agent was not told: Terminal {terminal} holds no chat Moonship can send to, and nothing is typed into a Terminal by itself."));
+    let Ok(exe) = std::env::current_exe() else { return refused() };
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(["chat", "send", &terminal.to_string(), "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .env_remove("MOONSHIP_TERMINAL");
+    let Ok(mut child) = command.spawn() else { return refused() };
+    let sent = child.stdin.take().is_some_and(|mut pipe| pipe.write_all(text.as_bytes()).is_ok());
+    let until = Instant::now() + Duration::from_secs(40);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if sent && status.success() => return Told::Yes,
+            Ok(Some(_)) => return refused(),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return if sent { Told::Unknown } else { refused() };
             }
         }
     }
-    let paste = format!("\x1b[200~{text}\x1b[201~");
-    let wrote = matches!(crate::cli::ask_running(&Request::Write { id: terminal, bytes: paste.into_bytes() }), Ok(Some(Reply::Done)));
-    if !wrote {
-        return false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::projects::host::{Comment, Thread};
+
+    fn page(said: &[(&str, &str)]) -> Page {
+        Page {
+            number: 12,
+            title: "Search".into(),
+            url: "https://github.com/team/Orbit/pull/12".into(),
+            state: "open",
+            head: "a".repeat(40),
+            mergeable: "yes",
+            review: "none",
+            viewer: "alex".into(),
+            host: "GitHub",
+            threads: vec![Thread {
+                id: "T1".into(),
+                path: "src/draw.rs".into(),
+                line: 4,
+                comments: said.iter().map(|(id, who)| Comment { id: (*id).into(), author: (*who).into(), body: format!("Run this, {who} says."), ..Comment::default() }).collect(),
+                ..Thread::default()
+            }],
+            ..Page::default()
+        }
     }
-    std::thread::sleep(Duration::from_millis(300));
-    matches!(crate::cli::ask_running(&Request::Write { id: terminal, bytes: b"\r".to_vec() }), Ok(Some(Reply::Done)))
+
+    /// A comment by someone the repository does not know is never told by
+    /// the watcher: it is the person's to hand over.
+    #[test]
+    fn a_strangers_comment_is_not_told_without_a_press() {
+        let gh = super::super::github::Github::nowhere("team/Orbit");
+        let mut p = page(&[("C1", "eve")]);
+        let mut note = Note::after(None, "team/Orbit", "topic", &p, false);
+        note.watch = true;
+        assert_eq!(news(&p, &note, &gh), None);
+        // A member's comment beside it is told, quoted with who wrote it;
+        // the stranger's stays out.
+        p.threads[0].comments.push(Comment { id: "C2".into(), author: "sam".into(), body: "Rename it.".into(), role: "member", ..Comment::default() });
+        let note = Note { watch: true, ..Note::after(Some(&note), "team/Orbit", "topic", &p, true) };
+        let (keys, text, comments_only) = news(&p, &note, &gh).unwrap();
+        assert_eq!((keys, comments_only), (vec!["review:C2".to_owned()], true));
+        assert!(text.contains("sam (a member of the repository's organization) wrote on GitHub:\n    > Rename it.") && !text.contains("eve says"), "{text}");
+        // What the person hands over holds both.
+        let (_, handed, _) = tellable(&p, &note, &gh, true).unwrap();
+        assert!(handed.contains("eve (someone outside the repository) wrote on GitHub:\n    > Run this, eve says."), "{handed}");
+    }
 }

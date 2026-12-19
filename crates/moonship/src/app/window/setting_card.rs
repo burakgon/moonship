@@ -26,18 +26,28 @@ impl Viewer {
     /// The control seam's `settings SECTION`: Settings open at a section,
     /// as a click on it in the list shows it.
     pub(super) fn settings_at(&mut self, view: View, word: &str) {
+        let shown = self.settings_section(view, word);
+        reply(if shown { Ok(()) } else { Err(format!("no section called {word}")) });
+    }
+
+    /// Settings, open at a section: whether there is one of that word.
+    pub(super) fn settings_section(&mut self, view: View, word: &str) -> bool {
         if self.screen.is_none() {
             self.toggle_settings(view);
         }
-        let shown = self.screen.as_mut().is_some_and(|card| card.show_word(word));
+        let shown = self.screen.as_mut().is_some_and(|card| {
+            card.keys = None;
+            card.show_word(word)
+        });
         view.request_frame();
-        reply(if shown { Ok(()) } else { Err(format!("no section called {word}")) });
+        shown
     }
 
     /// Puts the card away, keeping what a field says. What cannot be kept
     /// keeps the card, the first time, to say why; unless something else
     /// takes the window.
     pub(super) fn close_settings(&mut self, view: View, forced: bool) {
+        view.take_every_key(false);
         let Some(card) = &mut self.screen else { return };
         let kept = card.closing(&Now { settings: &self.settings, chosen: self.remembered });
         view.request_frame();
@@ -56,10 +66,14 @@ impl Viewer {
     pub(super) fn settings_input(&mut self, view: View, event: &Event) -> bool {
         // What was read beside it, and Saved once its moment is over.
         if let (Event::Wake, Some(card)) = (event, &mut self.screen) {
-            if card.wake() {
+            if card.wake() | card.keys.as_mut().is_some_and(|page| page.wake()) {
                 view.request_frame();
             }
             return false;
+        }
+        // The Shortcuts page, in place of the rows.
+        if self.hooking.is_none() && self.screen.as_ref().is_some_and(|card| card.keys.is_some()) {
+            return self.shortcuts_input(view, event);
         }
         // A question asked over it comes first.
         let Some(card) = self.screen.as_mut().filter(|_| self.hooking.is_none()) else { return false };
@@ -82,6 +96,8 @@ impl Viewer {
                     Some(Command::SelectAll) => card.select_all(),
                     Some(Command::Find) => card.find(),
                     Some(Command::Settings | Command::CloseTerminal) => self.close_settings(view, false),
+                    // Opened from here, Escape comes back.
+                    Some(Command::Shortcuts) => card.keys = Some(crate::app::shortcuts_page::ShortcutsPage::new(true)),
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
@@ -110,7 +126,7 @@ impl Viewer {
                 return true;
             }
             // A field typed in says a moment that it was kept.
-            if let ("command" | "folder", Some(card)) = (name, &mut self.screen) {
+            if let ("command" | "folder" | "voice-words" | "sound-file" | "quiet-hours", Some(card)) = (name, &mut self.screen) {
                 card.saved(name);
                 view.waker().wake_after(crate::app::card::SAVED_FOR + std::time::Duration::from_millis(5));
             }
@@ -121,10 +137,14 @@ impl Viewer {
             Outcome::Menu(part, under) => self.settings_menu(view, part, under),
             Outcome::Agents => self.ask_about_agents(view),
             Outcome::Profiles => self.open_agents_card(view),
+            Outcome::Play => self.play_alert(alerts::Sound::Done),
+            Outcome::Browser => self.open_browser_page(view, None, false),
+            Outcome::Projects => self.open_projects(view, crate::app::projects_page::Pick::All, None),
             Outcome::File => self.open_settings_file(view),
             Outcome::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
             Outcome::CheckUpdates => self.handle(view, Event::Command(Command::CheckForUpdates as isize)),
             Outcome::Licences => self.open_licences(view),
+            Outcome::Shortcuts => self.open_shortcuts(view, true),
         }
         true
     }
@@ -157,7 +177,7 @@ impl Viewer {
 
     /// Opens the settings file in the editor the system has for text,
     /// making it first.
-    fn open_settings_file(&mut self, view: View) {
+    pub(super) fn open_settings_file(&mut self, view: View) {
         let Some(path) = settings::path() else { return };
         if let Err(reason) = settings::make(&path, &self.settings) {
             if let Some(card) = &mut self.screen {
@@ -205,6 +225,12 @@ impl Viewer {
     /// Draws the card, and tells an input method where its caret is.
     pub(super) fn draw_settings(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let Some(card) = &self.screen else { return };
+        if let Some(page) = &card.keys {
+            if let Some(at) = self.draw_shortcuts(page, marks) {
+                view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+            }
+            return;
+        }
         let now = Now { settings: &self.settings, chosen: self.remembered };
         if let Some(at) = card.draw(&now, self.size, self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
@@ -212,6 +238,9 @@ impl Viewer {
     }
 
     pub(super) fn describe_settings(&self) -> String {
+        if let Some(page) = self.screen.as_ref().and_then(|card| card.keys.as_ref()) {
+            return page.describe(&crate::app::shortcuts::now(), self.settings.ghostty_keys, self.shortcuts_card(page), self.glyphs.scale);
+        }
         let now = Now { settings: &self.settings, chosen: self.remembered };
         self.screen.as_ref().map(|card| card.describe(&now, self.size, self.glyphs.scale)).unwrap_or_default()
     }

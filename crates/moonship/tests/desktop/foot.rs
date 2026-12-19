@@ -97,7 +97,9 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_
     let (computers, settings) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "));
     assert!(scene.contains(" Computers\n") && scene.contains(" Settings\n"), "{scene}");
     assert_eq!((computers[1], computers[3], settings[1], settings[2], settings[3]), (1544, 52, 1544, 52, 52));
-    assert!(computers[2] > 300, "{scene}");
+    // Each a square sign with its tip, the bell between them (0.29).
+    let bell = rect_of(&scene, "button bell ");
+    assert!(computers[2] == 52 && computers[0] < bell[0] && bell[0] < settings[0], "{scene}");
     // The work's card begins at the Sidebar's edge, and ends above the bar
     // as far from it as it was from the window's edge.
     let card = rect_of(&scene, "card window ");
@@ -181,7 +183,7 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     let scene = app.scene();
     let (computers, settings) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "));
     // Each a square on the bar, Computers its sign alone, with its tip.
-    assert_eq!((computers, settings), ([30, 1544, 52, 52], [90, 1544, 52, 52]));
+    assert_eq!((computers, settings), ([30, 1544, 52, 52], [150, 1544, 52, 52]));
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
     assert_eq!(chips(&mut app)[0].1[0] + 14, settings[0] + settings[2] + 24);
     // Too narrow for all: those with most left go into the last chip

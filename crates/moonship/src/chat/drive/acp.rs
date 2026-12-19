@@ -275,26 +275,23 @@ impl Acp {
         }
         let modes = self.modes.arr("availableModes");
         if !modes.is_empty() {
-            // Moonship's words, the agent's own in `about`.
-            let word = |id: &str, name: &str| -> String {
+            // Moonship's words for every agent (0.29), the agent's own in
+            // `about`.
+            let choice = |m: &J| -> J {
+                let (id, name) = (m.str("id").unwrap_or_default(), m.str("name").unwrap_or_default());
+                let about = m.str("description").filter(|d| !d.is_empty()).unwrap_or(name);
                 match id {
-                    "default" => "Ask before edits".into(),
-                    "accept-edits" | "acceptEdits" => "Edit without asking".into(),
-                    "auto" => "Auto".into(),
-                    "plan" => "Plan".into(),
-                    "yolo" => "Full access".into(),
-                    _ => name.to_owned(),
+                    "default" => super::access_choice(id, "ask", about),
+                    "accept-edits" | "acceptEdits" => super::access_choice(id, "edits", about),
+                    "auto" => super::access_choice(id, "auto", about),
+                    "yolo" => super::access_choice(id, "full", about),
+                    "plan" => super::plan_choice(id, about),
+                    _ => J::obj().with("id", id).with("name", name).with("about", about),
                 }
             };
             let value = self.mode.clone().or_else(|| self.modes.str("currentModeId").map(str::to_owned)).unwrap_or_default();
-            let shown = modes.iter().find(|m| m.str("id") == Some(value.as_str())).map(|m| word(&value, m.str("name").unwrap_or_default())).unwrap_or_else(|| value.clone());
-            let choices: Vec<J> = modes
-                .iter()
-                .map(|m| {
-                    let id = m.str("id").unwrap_or_default();
-                    J::obj().with("id", id).with("name", word(id, m.str("name").unwrap_or_default())).with("about", m.str("description").or_else(|| m.str("name")).unwrap_or_default())
-                })
-                .collect();
+            let choices: Vec<J> = modes.iter().map(choice).collect();
+            let shown = choices.iter().find(|c| c.str("id") == Some(value.as_str())).and_then(|c| c.str("name")).unwrap_or(value.as_str()).to_owned();
             options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
         } else if let Some(mode) = self.config_option("mode", "mode", "Mode", self.mode.as_ref()) {
             options.push(mode);
@@ -462,6 +459,8 @@ impl Acp {
                         }
                         self.note("plain", &format!("{} is finishing work of its own. Send again in a moment.", self.title()));
                     } else if dialect::limited(agent, &refusal) {
+                        // Its provider's limit stops this turn: the chat waits for it (0.29).
+                        self.events.push(Event::State(J::obj().with("usedUp", true)));
                         self.note("bad", &format!("{} reached a usage limit of its model's provider: {error}", self.title()));
                     } else {
                         self.note("bad", &error);
@@ -963,17 +962,12 @@ impl Driver for Acp {
         if message.steer {
             return Err("It reads messages between turns.".into());
         }
+        // Each picture is looked at before the agent is started for it; one
+        // it cannot see goes by its path, unread.
+        let (pictures, words) = super::given(message.files, self.images);
+        let mut prompt: Vec<J> = pictures.into_iter().map(|(kind, bytes)| J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))).collect();
+        let text = format!("{}{words}", message.text);
         self.start()?;
-        let mut prompt = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") && self.images => prompt.push(J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))),
-                _ => text += &format!("\n\n[Attached file: {path}]"),
-            }
-        }
         prompt.push(J::obj().with("type", "text").with("text", text));
         self.prompts += 1;
         let id = self.call("session/prompt", J::obj().with("sessionId", self.session.as_str()).with("prompt", J::Arr(prompt)), "prompt", false);
@@ -1098,6 +1092,7 @@ impl Driver for Acp {
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
         self.ready = false;
+        self.booted = None;
         true
     }
 }

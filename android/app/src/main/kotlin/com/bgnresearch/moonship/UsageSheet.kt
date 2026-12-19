@@ -88,8 +88,8 @@ internal fun UsageSheet(host: Computer, close: () -> Unit) {
     val shown = UsageList.shown(profiles, host.plans)
     val say = appWords()
     val fine = UsageList.leftOut(profiles, host.plans, say)
-    ModalBottomSheet(onDismissRequest = close, sheetState = state, containerColor = ink.card, contentColor = ink.text, sheetMaxWidth = 560.dp,
-        modifier = Modifier.testTag("usage-sheet")) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = state, containerColor = ink.sheet, contentColor = ink.text, sheetMaxWidth = 560.dp,
+        modifier = Modifier.sheetEdge().testTag("usage-sheet")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             val age = UsageList.read(shown, host.plans)?.let { ReadingAge.words(it, host.clockNow, say) }
             val title = t(R.string.usage)

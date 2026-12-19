@@ -203,6 +203,11 @@ pub fn children(pid: Pid) -> Vec<Pid> {
         .collect()
 }
 
+/// The parent of process `pid`, whoever's it is.
+pub fn parent(pid: Pid) -> Option<Pid> {
+    since_boot(pid).map(|process| process.parent)
+}
+
 pub fn process(pid: Pid) -> Option<Process> {
     let mut process = since_boot(pid)?;
     // A PID and time since boot can recur on the next boot. Include when
@@ -231,7 +236,8 @@ fn since_boot(pid: Pid) -> Option<Process> {
         return None;
     }
     let parent = fields.next()?.parse().ok()?; // field 4
-    let tty = fields.nth(2)?.parse::<u64>().ok().filter(|&t| t != 0); // 7
+    let group = fields.next()?.parse::<Pid>().ok()?; // 5
+    let tty = fields.nth(1)?.parse::<u64>().ok().filter(|&t| t != 0); // 7
     let foreground = fields.next()?.parse::<Pid>().ok()?.max(0); // 8
     let ticks = fields.nth(13)?.parse::<u64>().ok()?; // 22
     static HZ: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -246,6 +252,7 @@ fn since_boot(pid: Pid) -> Option<Process> {
         foreground,
         started: ticks * 1_000_000 / hz,
         tty,
+        group,
     })
 }
 
@@ -671,4 +678,14 @@ impl Termios {
     pub(super) fn keep_editor_flags(&mut self, saved: &Self) {
         self.flags[1] = saved.flags[1]; // c_oflag
     }
+}
+
+/// A folder is cloned whole on APFS alone: `cp --reflink` does it here.
+pub fn clone_tree(_: &std::path::Path, _: &std::path::Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Whether the disk shares blocks between copies is asked of `cp` here.
+pub fn copies_cheaply(_: &std::path::Path) -> bool {
+    false
 }

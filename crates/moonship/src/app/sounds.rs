@@ -42,8 +42,9 @@ fn recipe(sound: Sound) -> Recipe {
             seconds: 0.45,
             peak: 0.5,
         },
-        // One soft note, G5, coming in slower and fading long: finished.
-        Sound::Done => Recipe {
+        // One soft note, G5, coming in slower and fading long: finished,
+        // or a plan that stopped, which is no failure.
+        Sound::Done | Sound::Limit => Recipe {
             notes: &[Note { at: 0.0, hz: 783.99, decay: 0.16 }],
             partials: &[(1.0, 1.0), (2.0, 0.12)],
             attack: 0.008,
@@ -109,11 +110,78 @@ fn rise(x: f64) -> f64 {
 /// Plays the Alerts' sounds, each made the first time it sounds.
 #[derive(Debug, Default)]
 pub struct Player {
-    made: [Option<desktop::sound::Sound>; 3],
+    made: [Option<desktop::sound::Sound>; 4],
+    /// The person's own sound, by the file the settings named when it was
+    /// read: none where it did not read or play.
+    own: Option<(std::path::PathBuf, Option<desktop::sound::Sound>)>,
+    /// A file being read off the window's thread.
+    reading: Option<(std::path::PathBuf, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
 }
 
+/// The largest sound file of the person's own that is read.
+const OWN_MOST: u64 = 8 << 20;
+
 impl Player {
-    pub fn play(&mut self, sound: Sound) {
+    /// Plays a sound at a loudness from 0 to 100.
+    pub fn play_at(&mut self, sound: Sound, volume: u8) {
+        self.play_with(sound, f32::from(volume.min(100)) / 100.);
+    }
+
+    /// Reads the person's own sound file off the window's thread where the
+    /// settings name another than the one read: a file in a folder the
+    /// system keeps elsewhere may take long to come. Until it is read the
+    /// window plays its own sounds.
+    pub fn want_own(&mut self, path: Option<&std::path::Path>, waker: &desktop::window::Waker) {
+        let Some(path) = path else {
+            (self.own, self.reading) = (None, None);
+            return;
+        };
+        if self.own.as_ref().is_some_and(|(was, _)| was == path) || self.reading.as_ref().is_some_and(|(was, _)| was == path) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (file, waker) = (path.to_owned(), waker.clone());
+        let spawned = std::thread::Builder::new().name("sound file".into()).spawn(move || {
+            let _ = tx.send(crate::notifications::read_limited(&file, OWN_MOST));
+            waker.wake();
+        });
+        if spawned.is_ok() {
+            self.reading = Some((path.to_owned(), rx));
+        }
+    }
+
+    /// Takes in a file that was read: its sound, kept in memory.
+    pub fn take_own(&mut self) {
+        let Some((path, rx)) = &self.reading else { return };
+        let bytes = match rx.try_recv() {
+            Ok(bytes) => bytes,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        let sound = bytes.and_then(|bytes| match desktop::sound::Sound::new(&bytes) {
+            Ok(sound) => Some(sound),
+            Err(reason) => {
+                eprintln!("moonship: cannot play {}: {reason}", path.display());
+                None
+            }
+        });
+        self.own = Some((path.clone(), sound));
+        self.reading = None;
+    }
+
+    /// Plays the person's own sound at a loudness from 0 to 100, from
+    /// memory: false where the file `path` names is not read yet or did not
+    /// play, for the window to play its own.
+    pub fn play_own(&mut self, path: &std::path::Path, volume: u8) -> bool {
+        let Some((was, Some(own))) = &mut self.own else { return false };
+        if was != path {
+            return false;
+        }
+        own.set_volume(f32::from(volume.min(100)) / 100.);
+        own.play()
+    }
+
+    fn play_with(&mut self, sound: Sound, volume: f32) {
         let made = &mut self.made[sound as usize];
         if made.is_none() {
             match desktop::sound::Sound::new(&wav(sound)) {
@@ -122,7 +190,10 @@ impl Player {
             }
         }
         if let Some(made) = made
-            && !made.play()
+            && !{
+                made.set_volume(volume);
+                made.play()
+            }
         {
             eprintln!("moonship: could not play the {} sound", sound.name());
         }

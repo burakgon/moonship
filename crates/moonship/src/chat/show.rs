@@ -129,7 +129,13 @@ impl Show {
         };
         let kind = if kind.is_empty() { String::new() } else { format!(":kind={kind}") };
         let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
-        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}\x1b\\", self.app);
+        // That its plan stopped it is no failure: told beside the error a
+        // reader of before shows as it did (0.29).
+        let plan = match crate::plan_stop::PlanStop::of_state(state) {
+            Some(stop) if status == "error" => format!(":plan={}", stop.osc()),
+            _ => String::new(),
+        };
+        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}{plan}\x1b\\", self.app);
         if report != self.status {
             let mut out = io::stdout().lock();
             let _ = out.write_all(report.as_bytes());
@@ -141,15 +147,29 @@ impl Show {
     /// Tells the Terminal how this conversation opens again: signed with
     /// its secret, as the Program Resume Protocol asks.
     pub fn resume(&self, chat: &str, folder: &str) {
-        let Ok(token) = std::env::var("OSC7577_TOKEN") else { return };
-        let Ok(exe) = std::env::current_exe() else { return };
-        let Some(exe) = exe.to_str() else { return };
+        self.tell_resume(chat, folder, None);
+    }
+
+    /// The same, with `mark` (parity): once the Core heard it, it heard all
+    /// the agent's own program wrote here before it. Whether it was told.
+    pub fn mark(&self, chat: &str, folder: &str, mark: u64) -> bool {
+        self.tell_resume(chat, folder, Some(mark))
+    }
+
+    fn tell_resume(&self, chat: &str, folder: &str, mark: Option<u64>) -> bool {
+        let Ok(token) = std::env::var("OSC7577_TOKEN") else { return false };
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let Some(exe) = exe.to_str() else { return false };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let cwd = Some(folder).filter(|f| f.starts_with('/'));
-        let body = crate::resume::signed(std::process::id() as i32, now, &[exe, "chat", "--open", chat], cwd, &token);
+        let (pid, argv) = (std::process::id() as i32, [exe, "chat", "--open", chat]);
+        let body = match mark {
+            Some(mark) => crate::resume::marked(pid, now, mark, &argv, cwd, &token),
+            None => crate::resume::signed(pid, now, &argv, cwd, &token),
+        };
         let mut out = io::stdout().lock();
         let _ = write!(out, "\x1b]7577;{}\x1b\\", String::from_utf8_lossy(&body));
-        let _ = out.flush();
+        out.flush().is_ok()
     }
 
     fn prompt(&self) {
@@ -344,6 +364,7 @@ fn render_alone(item: &J) -> Option<String> {
         "turn" => {
             let ms = item.num("ms");
             let line = match (item.str("end")?, ms) {
+                ("failed", ms) if item.str("by") == Some("plan") => format!("  {}", crate::plan_stop::fold(ms.map(took))),
                 ("done", Some(ms)) => format!("  Worked for {}", took(ms)),
                 ("stopped", Some(ms)) => format!("  Stopped after {}", took(ms)),
                 ("failed", Some(ms)) => format!("  Failed after {}", took(ms)),

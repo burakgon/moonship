@@ -8,6 +8,7 @@ pub(crate) mod claude;
 mod codex;
 mod opencode;
 mod pi;
+pub mod said;
 
 use crate::json::quoted;
 use std::collections::{HashMap, HashSet};

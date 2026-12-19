@@ -2,7 +2,10 @@
 //! What can be found is read once as it opens, so that no row moves under a
 //! hand. Nothing typed here is sent anywhere.
 use super::{
+    card::{Paint, tint},
     connection::Connection,
+    glyphs::Style,
+    renderer::Align,
     files::{Recent, Search, parse},
     icons::Icon,
     menus::{self, Command},
@@ -13,10 +16,12 @@ use super::{
     theme::Theme,
 };
 use super::conversations::{Conversation, Conversations};
+use super::said::Saying;
 use super::servers::Servers;
 use crate::bridge::preview::Server;
 use crate::review::files::{self, Answer, Call, Catalog, Issue};
-use desktop::window::{Event, KeyKind, MouseKind, View};
+use desktop::window::{Event, KeyKind, MouseKind, View, modifiers};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 /// Where a row leads.
@@ -51,6 +56,11 @@ pub enum Goal {
     Action(String, String),
     /// The page of a workspace's pull request, by its number and address.
     Pull(String, u64, String),
+    /// The same, found by what was said in it: with the words to look for
+    /// where it is open.
+    Said(Connection, Conversation, String),
+    /// A setting, by the seam's word for its row in Settings.
+    Setting(String),
 }
 
 /// An action Search offers to run: "Run Test in orbit".
@@ -124,7 +134,7 @@ impl Entry {
                 // Its number finds it whole: #1 is not #12.
                 return if word.starts_with('#') { (place == word).then_some(0) } else { near.filter(|grade| *grade <= 2) };
             }
-            let near = near.filter(|grade| !matches!(self.goal, Goal::Command(_)) || *grade <= 3);
+            let near = near.filter(|grade| !matches!(self.goal, Goal::Command(_) | Goal::Setting(_)) || *grade <= 3);
             // A conversation's words are found as they were said, not
             // letter by letter.
             let near = near.filter(|grade| !matches!(self.goal, Goal::Resume(..)) || *grade <= 4);
@@ -132,7 +142,7 @@ impl Entry {
             // what was typed begins it, as "pref" does "preferences" and
             // "ren" does not.
             let hidden = match self.goal {
-                Goal::Command(_) => more.split_whitespace().any(|said| said.starts_with(word.as_str())),
+                Goal::Command(_) | Goal::Setting(_) => more.split_whitespace().any(|said| said.starts_with(word.as_str())),
                 _ => more.contains(word.as_str()),
             };
             near.or_else(|| hidden.then_some(4))
@@ -161,6 +171,11 @@ enum Row {
     Command(usize),
     Server(usize),
     Conversation(usize),
+    /// A message found in a conversation.
+    Said(usize),
+    Setting(usize),
+    /// What a sign typed first keeps Search to.
+    Kind(usize),
 }
 
 pub enum Outcome {
@@ -186,6 +201,14 @@ pub struct Finder {
     belongs: Belongs,
     rows: Vec<Row>,
     pub scope: Scope,
+    /// What was said in the conversations of the computer in front, once
+    /// something is typed; and the rows of what it found.
+    said: Vec<Saying>,
+    hits: Vec<Entry>,
+    /// The settings, found by their names.
+    settings: Vec<Entry>,
+    /// Only the conversations of the project in front.
+    pub here_only: bool,
 }
 
 /// As many of each kind as leave the others in sight.
@@ -218,6 +241,10 @@ impl Finder {
             belongs: Belongs::default(),
             rows: vec![],
             scope,
+            said: vec![],
+            hits: vec![],
+            settings: if matches!(scope, Scope::Everything | Scope::Commands) { settings() } else { vec![] },
+            here_only: HERE_ONLY.load(Ordering::Relaxed),
         };
         this.find();
         this
@@ -311,6 +338,94 @@ impl Finder {
         self.servers = Some(servers);
         self.find();
         self
+    }
+
+    /// What was said in the conversations of these computers, the one in
+    /// front first, is looked through too.
+    pub fn with_saying(mut self, sayings: Vec<Saying>) -> Self {
+        if matches!(self.scope, Scope::Everything | Scope::Conversations) {
+            self.said = sayings;
+        }
+        self
+    }
+
+    /// Whether the chips of where conversations are looked for show: in
+    /// its own scope, or where `@` keeps Search to conversations.
+    fn chips(&self) -> bool {
+        self.scope == Scope::Conversations || self.scope == Scope::Everything && prefixed(self.typed()).0 == Some(Only::Conversations)
+    }
+
+    /// Only the project in front's, where there is one.
+    fn only_here(&self) -> bool {
+        self.here_only && !self.belongs.here.is_empty() && self.chips()
+    }
+
+    /// Asks again for what was said, as the words and the chips are now.
+    fn ask_saying(&mut self, view: View) {
+        let (only, rest) = prefixed(self.typed());
+        let words = match (self.scope, only) {
+            (Scope::Conversations, _) | (Scope::Everything, None | Some(Only::Conversations)) => rest.to_owned(),
+            _ => String::new(),
+        };
+        // A tab's number, a port or a server is not looked for there.
+        let words = if words.starts_with('#') || words.starts_with(':') || "localhost".starts_with(&words) && words.len() >= 5 { String::new() } else { words };
+        let here = self.only_here().then(|| self.belongs.here.clone());
+        for (at, said) in self.said.iter_mut().enumerate() {
+            match &here {
+                // The project in front is on the computer in front.
+                Some(_) if at > 0 => said.ask(view, "", &[]),
+                Some(folders) => said.ask(view, &words, folders),
+                None => said.ask(view, &words, &[]),
+            }
+        }
+    }
+
+    /// The rows of the messages found: of the computer in front first, each
+    /// computer's newest first.
+    fn take_hits(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let terms = crate::conversations::said::Words::of(prefixed(self.typed()).1).0;
+        // Where it is open, its find bar looks for the longest of them.
+        let look = terms.iter().max_by_key(|term| term.chars().count()).cloned().unwrap_or_default();
+        let mut hits = Vec::new();
+        for (at, said) in self.said.iter().enumerate() {
+            let Some(found) = &said.found else { continue };
+            let computer = match said.route().name() {
+                _ if at == 0 => String::new(),
+                "local" if cfg!(target_os = "macos") => " · This Mac".to_owned(),
+                "local" => " · This computer".to_owned(),
+                name => format!(" · {name}"),
+            };
+            for (c, told) in &found.talks {
+                let profile = if at == 0 { self.belongs.profiles.iter().find(|(id, _)| *id == c.profile).map(|(_, title)| title.as_str()) } else { None };
+                let agent = profile.unwrap_or_else(|| crate::conversations::title(&c.agent));
+                let end = match (c.terminal, c.elsewhere()) {
+                    (Some(_), _) => "Open".to_owned(),
+                    (None, true) => "Running".to_owned(),
+                    (None, false) => super::shipping::age(now, c.used / 1000),
+                };
+                for hit in told {
+                    let who = if hit.you { "You" } else { agent };
+                    hits.push(Entry {
+                        goal: Goal::Said(said.route().clone(), c.clone(), look.clone()),
+                        face: Face::Icon(Icon::agent(&c.agent)),
+                        name: hit.line.clone(),
+                        aside: format!("{who} · {}{computer}", c.title),
+                        end: end.clone(),
+                        state: Default::default(),
+                        inferred: false,
+                        words: [fold(&hit.line), fold(&c.title), String::new()],
+                        tab: false,
+                    });
+                }
+            }
+        }
+        self.hits = hits;
+    }
+
+    /// Whether any computer is still reading for what is typed.
+    fn saying_waits(&self) -> bool {
+        self.said.iter().any(Saying::waits)
     }
 
     /// Where conversations belong, as the computer's list of projects says
@@ -407,6 +522,15 @@ impl Finder {
             self.find_again();
             return true;
         }
+        let mut heard = false;
+        for said in &mut self.said {
+            heard |= said.poll(view);
+        }
+        if heard {
+            self.take_hits();
+            self.find_again();
+            return true;
+        }
         let Some(names) = &mut self.names else { return false };
         if let Some(reading) = &names.reading {
             match reading.try_recv() {
@@ -414,7 +538,7 @@ impl Finder {
                 Ok(Ok(catalog)) => {
                     names.reading = None;
                     names.take(view, Arc::new(catalog), recent);
-                    names.ask(&self.list.text.value);
+                    names.ask(parse_file(&self.list.text.value));
                 }
                 _ => names.reading = None,
             }
@@ -454,10 +578,13 @@ impl Finder {
 
     fn find(&mut self) {
         let typed = self.typed().to_owned();
-        let words: Vec<String> = fold(&typed).split_whitespace().map(str::to_owned).collect();
+        let words: Vec<String> = fold(&typed.replace('"', " ")).split_whitespace().map(str::to_owned).collect();
         self.rows.clear();
+        let only_here = self.only_here();
         if self.scope == Scope::Conversations {
-            let found: Vec<usize> = (0..self.talks.len()).filter(|&at| words.is_empty() || self.talks[at].grade(&words).is_some()).collect();
+            let typed = prefixed(&typed).1;
+            let words: Vec<String> = fold(&typed.replace('"', " ")).split_whitespace().map(str::to_owned).collect();
+            let found: Vec<usize> = (0..self.talks.len()).filter(|&at| !only_here || at < self.talks_here).filter(|&at| words.is_empty() || self.talks[at].grade(&words).is_some()).collect();
             let here = found.iter().filter(|&&at| at < self.talks_here).count();
             // A head only where there are both.
             for (at, &row) in found.iter().enumerate() {
@@ -465,6 +592,12 @@ impl Finder {
                     self.rows.push(Row::Head("Other projects"));
                 }
                 self.rows.push(Row::Conversation(row));
+            }
+            if !words.is_empty() && !self.hits.is_empty() {
+                if !found.is_empty() {
+                    self.rows.push(Row::Head("Said in conversations"));
+                }
+                self.rows.extend((0..self.hits.len()).map(Row::Said));
             }
             return;
         }
@@ -478,13 +611,30 @@ impl Finder {
             };
             return;
         }
+        // A sign before the words keeps to one kind, as the foot says.
+        let (only, rest) = prefixed(&typed);
+        let (typed, words) = match only {
+            Some(_) => (rest.to_owned(), fold(&rest.replace('"', " ")).split_whitespace().map(str::to_owned).collect::<Vec<String>>()),
+            None => (typed, words),
+        };
+        if only.is_some() && words.is_empty() {
+            self.rows = match only {
+                Some(Only::Commands) => (0..self.commands.len()).map(Row::Command).collect(),
+                Some(Only::Conversations) => (0..self.talks.len()).filter(|&at| !only_here || at < self.talks_here).map(Row::Conversation).collect(),
+                _ => (0..KINDS.len()).map(Row::Kind).collect(),
+            };
+            return;
+        }
         let servers: Vec<_> = self.servers.iter().flat_map(|servers| servers.matches(&typed)).map(Row::Server).collect();
         let ranked = |entries: &[Entry]| {
             let mut found: Vec<_> = entries.iter().enumerate().filter_map(|(at, entry)| Some((entry.grade(&words)?, at))).collect();
             found.sort_by_key(|&(grade, _)| grade);
             found
         };
-        let (places, commands, talks) = (ranked(&self.places), ranked(&self.commands), ranked(&self.talks));
+        let (places, commands, mut talks, settings) = (ranked(&self.places), ranked(&self.commands), ranked(&self.talks), ranked(&self.settings));
+        if only_here {
+            talks.retain(|&(_, at)| at < self.talks_here);
+        }
         // The file search has its own order: how good its first is, is
         // judged by the same rule.
         let files: Vec<usize> = self.names.as_ref().map(|names| names.found.clone()).unwrap_or_default();
@@ -500,8 +650,17 @@ impl Finder {
             (commands.first().map(|found| found.0), "Commands", commands.iter().map(|&(_, at)| Row::Command(at)).collect()),
             ((!servers.is_empty()).then_some(0), "Servers", servers),
             (talks.first().map(|found| found.0), "Conversations", talks.iter().map(|&(_, at)| Row::Conversation(at)).collect()),
+            (settings.first().map(|found| found.0), "Settings", settings.iter().map(|&(_, at)| Row::Setting(at)).collect()),
+            // Found by its computer: after what is found by its name.
+            ((!self.hits.is_empty()).then_some(4 * words.len()), "Said in conversations", (0..self.hits.len()).map(Row::Said).collect()),
         ];
         kinds.retain(|(grade, ..)| grade.is_some());
+        match only {
+            Some(Only::Commands) => kinds.retain(|(_, name, _)| matches!(*name, "Commands" | "Settings")),
+            Some(Only::Conversations) => kinds.retain(|(_, name, _)| matches!(*name, "Conversations" | "Said in conversations")),
+            Some(Only::Kinds) => kinds.clear(),
+            None => {}
+        }
         // What answers best comes first.
         kinds.sort_by_key(|(grade, ..)| grade.map(|grade| grade / words.len().max(1)));
         let most = if kinds.len() > 1 { FEW } else { MANY };
@@ -515,12 +674,34 @@ impl Finder {
 
     fn lay_out(&self, size: (usize, usize), scale: f64) -> super::picker::Layout {
         let heads = self.rows.iter().enumerate().filter(|(_, row)| matches!(row, Row::Head(_))).map(|(at, _)| at).collect();
-        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), None).with_heads(heads)
+        // A foot for what it can find, or for where it looks.
+        let foot = matches!(self.scope, Scope::Everything | Scope::Conversations).then_some("");
+        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), foot).with_heads(heads)
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let layout = self.lay_out(size, scale);
+        // The chips of where conversations are looked for: a click, or Tab.
+        if self.chips() {
+            let chips = self.chip_rects(&layout, scale);
+            let chosen = match event {
+                Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 0 => chips.iter().find(|(_, r)| r.contains(mouse.x, mouse.y)).map(|(here, _)| *here),
+                Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == 0x30 && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => Some(!self.here_only),
+                _ => None,
+            };
+            if let Some(here) = chosen {
+                if here && self.belongs.here.is_empty() {
+                    return Outcome::Stay;
+                }
+                self.here_only = here;
+                HERE_ONLY.store(here, Ordering::Relaxed);
+                self.list.reset();
+                self.ask_saying(view);
+                self.find();
+                return Outcome::Stay;
+            }
+        }
         // A server can be opened in more than one way.
         let asked = match event {
             Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 1 => layout.row_at(mouse.x, mouse.y),
@@ -534,21 +715,30 @@ impl Finder {
             return Outcome::Menu(goal, rect);
         }
         // So can a conversation that is not open or running.
+        let resumes = |row: Option<&Row>| match row {
+            Some(Row::Conversation(talk)) => Some(self.talks[*talk].goal.clone()),
+            Some(Row::Said(hit)) => match &self.hits[*hit].goal {
+                Goal::Said(route, conversation, _) => Some(Goal::Resume(route.clone(), conversation.clone(), None)),
+                _ => None,
+            },
+            _ => None,
+        };
         if let Some(at) = asked
-            && let Some(Row::Conversation(talk)) = self.rows.get(at)
-            && let Goal::Resume(_, conversation, _) = &self.talks[*talk].goal
+            && let Some(goal) = resumes(self.rows.get(at))
+            && let Goal::Resume(_, conversation, _) = &goal
             && conversation.terminal.is_none()
             && !conversation.elsewhere()
             && let Some(rect) = layout.rect(at)
         {
-            return Outcome::Menu(self.talks[*talk].goal.clone(), rect);
+            return Outcome::Menu(goal, rect);
         }
         match self.list.input(view, event, &layout) {
-            Pick::Stay | Pick::Done => Outcome::Stay,
+            Pick::Stay => Outcome::Stay,
             Pick::Typed => {
                 if let Some(names) = &mut self.names {
-                    names.ask(&self.list.text.value);
+                    names.ask(parse_file(&self.list.text.value));
                 }
+                self.ask_saying(view);
                 self.find();
                 Outcome::Stay
             }
@@ -556,17 +746,34 @@ impl Finder {
             // delete in the prompt behind it.
             Pick::Back if !matches!(event, Event::Key(key) if key.code == 0x35) => Outcome::Stay,
             Pick::Close | Pick::Back => Outcome::Close,
-            Pick::Take(at) => match self.rows.get(at) {
+            // ⌘Return, as the foot is laid out as a button's would be.
+            Pick::Done => self.list.chosen(&layout).map_or(Outcome::Stay, |at| self.take(view, at)),
+            Pick::Take(at) => self.take(view, at),
+        }
+    }
+
+    /// Where the row at `at` leads.
+    fn take(&mut self, view: View, at: usize) -> Outcome {
+        match self.rows.get(at) {
                 Some(Row::Place(at)) => Outcome::Go(self.places[*at].goal.clone()),
                 Some(Row::Command(at)) => Outcome::Go(self.commands[*at].goal.clone()),
                 Some(Row::Conversation(at)) => Outcome::Go(self.talks[*at].goal.clone()),
+                Some(Row::Said(at)) => Outcome::Go(self.hits[*at].goal.clone()),
+                Some(Row::Setting(at)) => Outcome::Go(self.settings[*at].goal.clone()),
                 Some(Row::Server(at)) => self.server(*at).map_or(Outcome::Stay, Outcome::Go),
                 Some(Row::File(at)) => {
                     let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(*at).cloned());
                     path.map_or(Outcome::Stay, |path| Outcome::Go(Goal::File(path, parse(self.typed()).1)))
                 }
+                // A kind: its sign is typed, for what follows it.
+                Some(Row::Kind(kind)) => {
+                    self.list.text = super::text_field::TextField::new(KINDS[*kind].0.to_owned(), false);
+                    self.list.reset();
+                    self.ask_saying(view);
+                    self.find();
+                    Outcome::Stay
+                }
                 _ => Outcome::Stay,
-            },
         }
     }
 
@@ -597,6 +804,12 @@ impl Finder {
             Row::Place(at) => entry(&self.places[at]),
             Row::Command(at) => entry(&self.commands[at]),
             Row::Conversation(at) => entry(&self.talks[at]),
+            Row::Said(at) => entry(&self.hits[at]),
+            Row::Setting(at) => entry(&self.settings[at]),
+            Row::Kind(at) => {
+                let (sign, name, aside) = KINDS[at];
+                Item { face: Face::Tile(sign.into(), 0), name: name.into(), aside: aside.into(), end: "".into(), ink: None, state: None }
+            }
             Row::Server(at) => {
                 let servers = self.servers.as_ref().and_then(|servers| Some((servers.row(at)?, servers.route.name())));
                 let (name, aside, end) = servers.map_or_else(Default::default, |(server, computer)| {
@@ -615,7 +828,7 @@ impl Finder {
 
     fn hint(&self) -> &'static str {
         match self.scope {
-            Scope::Everything => "Search workspaces, files and commands",
+            Scope::Everything => "Search workspaces, files, commands, settings and conversations",
             Scope::Commands => "Run a command",
             Scope::Servers => "Find a development server by name or port",
             Scope::Conversations => "Find a conversation to resume",
@@ -629,13 +842,16 @@ impl Finder {
         } else if let (Scope::Conversations, Some(conversations)) = (self.scope, &self.conversations) {
             match &conversations.error {
                 Some(reason) => reason,
-                None if conversations.waits() => "Looking…",
+                None if conversations.waits() || self.saying_waits() => "Looking…",
+                None if self.typed().is_empty() && self.only_here() => "No conversations of this project yet",
                 None if self.typed().is_empty() => "No conversations to resume here yet",
-                None => "Nothing found",
+                None => self.said.first().and_then(|said| said.error.as_deref()).unwrap_or("Nothing found"),
             }
         } else if self.scope == Scope::PullRequests && self.places.is_empty() {
             "No workspace here has a pull request Moonship has seen yet"
-        } else if self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
+        } else if self.scope == Scope::Everything && self.typed().is_empty() {
+            "No workspaces yet: type to find a command, a setting or a conversation"
+        } else if self.saying_waits() || self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
             "Looking…"
         } else {
             "Nothing found"
@@ -644,7 +860,120 @@ impl Finder {
 
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, step: u8, marks: &mut Vec<Mark<'_>>) -> Rect {
         super::picker::behind(size, theme, marks);
-        self.list.draw(&self.lay_out(size, scale), theme, self.hint(), self.note(), None, |at| self.item(at, Some((theme, step))), marks)
+        let layout = self.lay_out(size, scale);
+        let caret = self.list.draw(&layout, theme, self.hint(), self.note(), None, |at| self.item(at, Some((theme, step))), marks);
+        let hits = self.marked(&layout);
+        let mut p = Paint { marks, scale };
+        // The words in the lines that were said.
+        for (rect, hit) in hits {
+            let (line, Some(spots)) = (self.hits[hit].name.as_str(), self.spots(hit)) else { continue };
+            let name = Rect { x: rect.x + p.px(38.), width: rect.width - p.px(48.), ..rect };
+            for &(at, end) in spots {
+                let before = (Style::Title.wide(&line[..at]) * scale).round() as i32;
+                let wide = (Style::Title.wide(&line[at..end]) * scale).round() as i32;
+                if before + wide > name.width {
+                    break;
+                }
+                let under = Rect { x: name.x + before, y: rect.y + rect.height / 2 + p.px(8.), width: wide, height: p.px(2.).max(1) };
+                p.fill(under, 1., tint(theme.accent(), 0xff));
+            }
+        }
+        self.draw_foot(&layout, theme, &mut p);
+        caret
+    }
+
+    /// The rows of messages in sight, by the message each shows.
+    fn marked(&self, layout: &super::picker::Layout) -> Vec<(Rect, usize)> {
+        let said = |at: usize| if let Some(Row::Said(hit)) = self.rows.get(at) { Some(*hit) } else { None };
+        (0..self.rows.len()).filter_map(|at| Some((layout.rect(at)?, said(at)?))).collect()
+    }
+
+    /// Where the words are in a message's line, as its computer told.
+    fn spots(&self, hit: usize) -> Option<&[(usize, usize)]> {
+        let mut left = hit;
+        for said in &self.said {
+            for (_, hits) in said.found.iter().flat_map(|found| &found.talks) {
+                if left < hits.len() {
+                    return Some(&hits[left].spots);
+                }
+                left -= hits.len();
+            }
+        }
+        None
+    }
+
+    /// The chips of where conversations are looked for, at the foot's
+    /// start: This Project, Everything.
+    fn chip_rects(&self, layout: &super::picker::Layout, scale: f64) -> [(bool, Rect); 2] {
+        let px = |n: f64| (n * scale).round() as i32;
+        let card = layout.card;
+        let y = card.y + card.height - px(super::picker::FOOT) + px(10.);
+        let wide = |words: &str| (Style::Note.wide(words) * scale).ceil() as i32 + px(22.);
+        let here = Rect { x: card.x + px(16.), y, width: wide("This Project"), height: px(26.) };
+        let all = Rect { x: here.x + here.width + px(6.), y, width: wide("Everything"), height: px(26.) };
+        [(true, here), (false, all)]
+    }
+
+    /// The foot: what each sign finds, or where conversations are looked
+    /// for; and how far the computers read.
+    fn draw_foot(&self, layout: &super::picker::Layout, theme: &Theme, p: &mut Paint<'_, '_>) {
+        if !matches!(self.scope, Scope::Everything | Scope::Conversations) {
+            return;
+        }
+        let c = &theme.chrome;
+        let card = layout.card;
+        let foot = Rect { x: card.x, y: card.y + card.height - p.px(super::picker::FOOT), width: card.width, height: p.px(super::picker::FOOT) };
+        p.fill(Rect { height: p.px(0.5).max(1), ..foot }, 0., c.rule);
+        let right = foot.x + foot.width - p.px(16.);
+        let mut x = foot.x + p.px(16.);
+        let row = Rect { y: foot.y + p.px(10.), height: p.px(26.), ..foot };
+        if self.chips() {
+            let here_off = self.belongs.here.is_empty();
+            for (here, r) in self.chip_rects(layout, p.scale) {
+                let on = here == self.only_here() ;
+                let face = if on { tint(c.label, 0x22) } else { tint(c.label, 0x08) };
+                p.fill(r, 13., face);
+                let ink = if here && here_off { c.tertiary } else if on { c.label } else { c.secondary };
+                p.text(r, if here { "This Project" } else { "Everything" }, Style::Note, Align::Center, ink);
+                x = r.x + r.width + p.px(14.);
+            }
+            let tab = "Tab switches";
+            let w = (Style::Note.wide(tab) * p.scale).ceil() as i32;
+            if x + w + p.px(8.) <= right && !here_off {
+                p.text(Rect { x, width: w, ..row }, tab, Style::Note, Align::Start, c.tertiary);
+                x += w + p.px(14.);
+            }
+        } else {
+            // What each sign keeps Search to, as many as fit.
+            for (sign, word) in [(">", "Commands"), ("@", "Conversations"), ("#", "Tab"), (":", "Server"), ("?", "Help")] {
+                let cap = p.px(20.).max((Style::Chip.wide(sign) * p.scale).ceil() as i32 + p.px(10.));
+                let w = (Style::Note.wide(word) * p.scale).ceil() as i32;
+                if x + cap + p.px(6.) + w > right - p.px(130.) {
+                    break;
+                }
+                let r = Rect { x, y: row.y + (row.height - p.px(20.)) / 2, width: cap, height: p.px(20.) };
+                p.fill(r, 5., tint(c.label, 0x14));
+                p.text(r, sign, Style::Chip, Align::Center, c.label);
+                p.text(Rect { x: x + cap + p.px(6.), width: w, ..row }, word, Style::Note, Align::Start, c.secondary);
+                x += cap + p.px(6.) + w + p.px(14.);
+            }
+        }
+        // How far the computers have read, while they read.
+        let reading = self.said.iter().filter_map(Saying::reading).next();
+        // Or why a computer could not tell.
+        let failed = self.said.iter().find_map(|said| said.error.as_deref());
+        let told = match (&reading, failed) {
+            (Some(words), _) => Some(words.as_str()),
+            (None, Some(why)) if !self.rows.is_empty() => Some(why),
+            (None, _) if self.chips() && self.typed().len() < 2 => Some("\"two words\" finds them together"),
+            _ => None,
+        };
+        if let Some(words) = told {
+            let w = ((Style::Note.wide(words) * p.scale).ceil() as i32).min(right - x);
+            if w > p.px(60.) {
+                p.text(Rect { x: right - w, width: w, ..row }, words, Style::Note, Align::End, c.tertiary);
+            }
+        }
     }
 
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
@@ -657,8 +986,76 @@ impl Finder {
             Scope::PullRequests => "pull-requests",
         };
         let note = if self.rows.is_empty() { format!("search-note 0 0 0 0 {}\n", self.note()) } else { String::new() };
-        format!("search {mode} {}\n{note}{}", layout.card, self.list.describe(&layout, |at| self.item(at, None)))
+        let mut foot = String::new();
+        if self.chips() {
+            for (here, rect) in self.chip_rects(&layout, scale) {
+                let on = if here == self.only_here() { " on" } else { "" };
+                foot.push_str(&format!("search-chip {} {rect}{on}\n", if here { "here" } else { "everything" }));
+            }
+        }
+        if let Some(reading) = self.said.iter().filter_map(Saying::reading).next() {
+            foot.push_str(&format!("search-reading 0 0 0 0 {reading}\n"));
+        }
+        format!("search {mode} {}\n{note}{foot}{}", layout.card, self.list.describe(&layout, |at| self.item(at, None)))
     }
+}
+
+/// Whether conversations are looked for in the project in front alone, as
+/// it was chosen last while Moonship runs.
+static HERE_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// What a sign typed first keeps Search to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Only {
+    Commands,
+    Conversations,
+    /// What each sign finds, as rows.
+    Kinds,
+}
+
+/// The signs, what each finds and how, as `?` lists them.
+const KINDS: [(&str, &str, &str); 4] = [
+    (">", "Commands and settings", "by name"),
+    ("@", "Conversations", "by title, or by what was said in them"),
+    ("#", "Tabs", "by number, as #3"),
+    (":", "Development servers", "by port, as :3000"),
+];
+
+/// The sign typed first, and the words after it.
+fn prefixed(typed: &str) -> (Option<Only>, &str) {
+    let only = match typed.chars().next() {
+        Some('>') => Only::Commands,
+        Some('@') => Only::Conversations,
+        Some('?') => Only::Kinds,
+        _ => return (None, typed),
+    };
+    (Some(only), typed[1..].trim_start())
+}
+
+/// What the file search looks for: nothing after a sign that keeps Search
+/// to another kind.
+fn parse_file(typed: &str) -> &str {
+    if prefixed(typed.trim_start()).0.is_some() { "" } else { typed }
+}
+
+/// Every setting, found by its title, its group and its name in the file.
+fn settings() -> Vec<Entry> {
+    super::settings_screen::findable()
+        .into_iter()
+        // Its command is found, with its keys.
+        .filter(|(word, ..)| word != "keyboard-shortcuts")
+        .map(|(word, title, group, keys)| Entry {
+            goal: Goal::Setting(word),
+            face: Face::Icon(Icon::Settings),
+            name: title.to_owned(),
+            aside: format!("Settings · {group}"),
+            end: String::new(),
+            state: Default::default(),
+            inferred: false,
+            words: [fold(title), fold(group), fold(&format!("settings preferences {keys}"))],
+            tab: false,
+        })
+        .collect()
 }
 
 impl Names {
@@ -792,9 +1189,15 @@ fn pulls_of(bar: &Bar, typed: bool) -> Vec<Entry> {
 /// What the menus can do, with their keys. A computer elsewhere has no
 /// browser here.
 fn commands(remote: bool) -> Vec<Entry> {
+    let mut seen = Vec::new();
     let mut all: Vec<_> = menus::APP.into_iter().flat_map(|menu| menu.items.iter().map(move |item| (menu.title, item))).filter_map(|(menu, item)| {
-        let &desktop::window::MenuItem::Command(mut title, tag, key, held) = item else { return None };
+        let &desktop::window::MenuItem::Command(mut title, tag, ..) = item else { return None };
         let command = Command::numbered(tag)?;
+        // A command in two menus is one.
+        if seen.contains(&command) {
+            return None;
+        }
+        seen.push(command);
         match command {
             Command::Commands | Command::GoToTerminal | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
             command if command.browser() && (remote || !desktop::browser::available()) => return None,
@@ -807,7 +1210,7 @@ fn commands(remote: bool) -> Vec<Entry> {
             face: Face::Icon(Icon::Right),
             name: title.trim_end_matches('…').to_owned(),
             aside: menu.to_owned(),
-            end: shortcut(key, held),
+            end: super::shortcuts::label(command),
             state: Default::default(),
             inferred: false,
             words,
@@ -854,6 +1257,21 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::AgentStatus => "/status /cost /usage chat agent version account model plan left durum",
+        Command::AgentContext => "/context chat tokens room full compact bağlam",
+        Command::McpServers => "/mcp chat tools servers sign in connect",
+        Command::MemoryFiles => "/memory chat claude.md agents.md instructions remember hafıza",
+        Command::AgentPermissions => "/permissions chat rules allow deny always allowed tools izinler",
+        Command::SubAgents => "/agents chat subagents sub agents",
+        Command::AgentTodos => "/todos chat tasks plan list yapılacaklar",
+        Command::AgentReview => "/review codex chat diff branch commit inceleme",
+        Command::Shortcuts => "keys keyboard keybindings keybind hotkeys bind remap ghostty kısayol tuş",
+        Command::FindInProject => "search text files grep ripgrep find in files code project ara dosyalarda bul",
+        Command::Welcome => "welcome start set up onboarding first run install agent sign in getting started hoş geldin kurulum başlangıç",
+        Command::BrowserProfiles => "browser chromium cookies sign in accounts separate profil çerez oturum",
+        Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
+        Command::PrivateBrowser => "incognito private browser page window gizli",
+        Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         _ => "",
     }
 }
@@ -921,6 +1339,10 @@ mod tests {
             belongs: Belongs::default(),
             rows: vec![],
             scope: Scope::Everything,
+            said: vec![],
+            hits: vec![],
+            settings: settings(),
+            here_only: false,
         };
         this.list.text = super::super::text_field::TextField::new(typed.into(), false);
         this.find();
@@ -1096,6 +1518,59 @@ mod tests {
         assert!(has("what's", "What’s New"));
         // What the row shows is found as before: "ttings" stands in its name.
         assert!(has("ttings", "Settings"));
+    }
+
+    #[test]
+    fn a_setting_is_found_by_its_title_and_by_its_name_in_the_file() {
+        let settings = |typed: &str| {
+            let finder = finder(typed);
+            finder.rows.iter().filter_map(|row| if let Row::Setting(at) = row { Some(finder.settings[*at].name.clone()) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(settings("font size"), ["Text size"]);
+        assert_eq!(settings("font")[..2], ["Font", "Text size"]);
+        assert!(settings("agents open as").contains(&"Agents open as".to_owned()));
+        // Its command has its keys: the setting is not shown twice.
+        assert!(settings("keyboard shortcuts").is_empty() && names(&finder("keyboard shortcuts")).contains(&"Keyboard Shortcuts".to_owned()));
+    }
+
+    #[test]
+    fn a_sign_typed_first_keeps_search_to_its_kind_and_a_question_mark_lists_them() {
+        assert_eq!(names(&finder(">split right"))[..2], ["Commands", "Split Right"]);
+        assert!(!names(&finder(">orbit")).contains(&"orbit".to_owned()));
+        assert_eq!(names(&finder("?")), ["Commands and settings", "Conversations", "Tabs", "Development servers"]);
+        let found = names(&talking("@picker", Scope::Everything));
+        assert_eq!(found[0], "Conversations");
+        assert!(!found.contains(&"Picker notes".to_owned()), "{found:?}");
+        assert_eq!(parse_file(">split"), "");
+        assert_eq!(parse_file("main.rs:12"), "main.rs:12");
+    }
+
+    #[test]
+    fn a_message_found_says_whose_it_is_and_of_which_conversation_and_the_chips_keep_to_the_project() {
+        let mut finder = talking("socket", Scope::Conversations);
+        let mut said = Saying::new(Connection::default());
+        let line = |you: bool, line: &str| crate::app::said::Hit { you, at: 0, line: line.into(), spots: vec![] };
+        said.found = Some(crate::app::said::Found {
+            talks: vec![(talk("Picker drawing", "claude", "/w/atlas", None, false), vec![line(false, "the socket list"), line(true, "Draw the socket")])],
+            read: 4,
+            of: 4,
+        });
+        finder.said = vec![said];
+        finder.take_hits();
+        finder.find();
+        assert_eq!(shown(&finder), [
+            "Rename the socket | Codex | Running",
+            "Said in conversations |  | ",
+            "the socket list | Claude Code · Picker drawing | 3h",
+            "Draw the socket | You · Picker drawing | 3h",
+        ]);
+        // This Project: the conversations of the project in front alone.
+        finder.here_only = true;
+        finder.find();
+        assert_eq!(shown(&finder)[0], "Rename the socket | Codex | Running");
+        finder.list.text = super::super::text_field::TextField::new(String::new(), false);
+        finder.find();
+        assert_eq!(names(&finder), ["Flaky bridge test", "Rename the socket"]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Where everything in a diff goes. One pass draws it, tells where a press
 //! lands and says it in words, so that the three never differ.
-use super::{Action, Changes, Kind, Source, diff::{Diff, Row}, find::Hit, notes::Editor, rows::{Band, Room}, visible};
+use super::{Action, Changes, Kind, diff::{Diff, Row}, find::Hit, notes::Editor, rows::{Band, Room}, visible};
 use crate::app::{
     card::{self, Paint, tint},
     files::syntax,
@@ -304,7 +304,7 @@ impl Changes {
             right -= small;
             c.square(Action::Previous, "previous", Rect { width: small, ..square(right) }, Icon::Left, 14., false);
         }
-        let notes = self.review.notes.len();
+        let notes = self.notes_waiting();
         if notes > 0 {
             let words = if notes == 1 { "Send 1 note…".into() } else { format!("Send {notes} notes…") };
             let width = c.wide(Style::Branch, &words) + c.px(20.);
@@ -315,7 +315,32 @@ impl Changes {
             c.say(format_args!("change ask"), rect, &words);
             c.hit(Action::Send, rect);
         }
-        self.name(c, Rect { x: bar.x + c.px(16.), width: right - c.px(12.) - bar.x - c.px(16.), ..bar });
+        // Notes kept here that could not be read: said where they would be
+        // sent from, as long as the room lets it, the name keeping its own.
+        if let Some(why) = &self.unread {
+            let long = format!("The notes kept here could not be read ({why}): none is kept until they can be.");
+            let room = right - bar.x - c.px(240.);
+            let words = [long.as_str(), "Notes kept here could not be read"].into_iter().find(|w| c.wide(Style::Message, w) <= room);
+            if let Some(words) = words {
+                let width = c.wide(Style::Message, words);
+                right -= width + c.px(10.);
+                let rect = Rect { x: right, width, ..bar };
+                c.p.text(rect, words, Style::Message, Align::Start, chrome.status[2]);
+                c.say(format_args!("change notes-unread"), rect, &long);
+            }
+        }
+        // What the diff is of, in a chip that opens the others there are.
+        let title = visible(&self.source_title());
+        let most = ((right - bar.x) / 3).max(c.px(80.));
+        let label = cut(Style::Message, &title, f64::from(most - c.px(34.)).max(20.) / c.p.scale);
+        let chip = Rect { x: bar.x + c.px(10.), y: bar.y + (bar.height - c.px(24.)) / 2, width: c.wide(Style::Message, &label) + c.px(32.), height: c.px(24.) };
+        c.p.fill(chip, 7., tint(chrome.label, if c.hover == Some(Action::Sources) { 0x20 } else { 0x10 }));
+        c.p.text(Rect { x: chip.x + c.px(10.), width: chip.width - c.px(30.), ..chip }, &label, Style::Message, Align::Start, chrome.label);
+        c.p.sized(Rect { x: chip.x + chip.width - c.px(22.), width: c.px(14.), ..chip }, Icon::Down, 12., chrome.secondary);
+        c.say(format_args!("change source"), chip, &title);
+        c.hit(Action::Sources, chip);
+        let x = chip.x + chip.width + c.px(10.);
+        self.name(c, Rect { x, width: right - c.px(12.) - x, ..bar });
         None
     }
 
@@ -343,17 +368,8 @@ impl Changes {
         let lines: i32 = counts.iter().map(|(text, _)| c.wide(Style::Count, text) + c.px(4.)).sum::<i32>() + c.px(6.);
         let told = width + lines <= room.width;
         let mut left = room.width - width - if told { lines } else { 0 };
-        let source = if late { &self.source } else { &self.seen };
-        let mut parts: Vec<String> = match source {
-            Some(Source { name, .. }) => vec![visible(name)],
-            None if self.connection.remote() => vec![visible(self.connection.name()), visible(&self.home.project)],
-            None => vec![visible(&self.home.project)],
-        };
-        if let Some(Source { name, .. }) = source {
-            // A commit's subject can be long. The folders need some of it.
-            let least = points(left) - if folder.is_empty() { 20. } else { Style::Message.wide(folder) + 40. };
-            parts[0] = cut(Style::Message, &visible(name), least.max(60.));
-        }
+        // The chip before it says what the diff is of.
+        let mut parts: Vec<String> = if self.connection.remote() { vec![visible(self.connection.name()), visible(&self.home.project)] } else { vec![visible(&self.home.project)] };
         parts.extend(folder.split('/').filter(|part| !part.is_empty()).map(str::to_owned));
         let lead = if name.is_empty() { String::new() } else { lead(&parts, points(left) - 1.) };
         let before = if lead.is_empty() { 0 } else { c.wide(Style::Message, &lead) };

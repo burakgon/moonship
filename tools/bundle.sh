@@ -96,6 +96,10 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 	<string>Share the selected display or window with a paired device.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Allow input from a paired device while sharing a display or window.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Moonship listens while you hold or press its talk key or microphone, to write what you say, and for websites you allow in its browser.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Moonship turns what you say into text on this Mac. Nothing is sent anywhere.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

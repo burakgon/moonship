@@ -3,14 +3,18 @@
 use super::*;
 
 /// GitHub CLI as a broken connection or a broken GitHub would answer: JSON
-/// cut short, nothing at all, a line of 200 KB, one after the other.
+/// cut short, nothing at all, a line of 200 KB, one after the other, or the
+/// one that `answer` names. Who asked is written down with what it got.
 const RUBBISH_GH: &str = r#"#!/bin/sh
 [ "$1 $2" = "auth status" ] && exit 0
 cat > /dev/null
 n=$(cat "$HOME/looks" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$HOME/looks"
-case $((n % 3)) in
+mode=$((n % 3))
+[ -f "$HOME/answer" ] && mode=$(cat "$HOME/answer")
+echo "$PPID $mode" >> "$HOME/answered"
+case $mode in
     1) printf '{"data":{"repository":{"pullRequest":{"id":"PR_1","number":12,"title":"Sea' ;;
     2) ;;
     0) head -c 200000 /dev/zero | tr '\000' '{' ;;
@@ -56,4 +60,92 @@ fn rubbish_from_github_leaves_the_core_answering_and_the_note_as_it_was() {
     assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
     let pulls = host.ok(&["projects", "pulls"]);
     assert!(pulls.contains(r#""number":12"#), "{pulls}");
+    // A look of its own against each answer ends with a code, never by a
+    // signal: one that died so every two minutes would leave a crash
+    // report on the computer each time.
+    for mode in ["1", "2", "0"] {
+        std::fs::write(host.0.join("answer"), mode).unwrap();
+        let mut look = host.command(&["projects", "pull-watch", "--once"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let pid = look.id();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = look.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > end {
+                let _ = look.kill();
+                panic!("the look of answer {mode} did not end");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(status.code().is_some(), "the look of answer {mode} ended by {status:?}");
+        let answered = std::fs::read_to_string(host.0.join("answered")).unwrap();
+        assert!(answered.lines().any(|line| line == format!("{pid} {mode}")), "the look {pid} never asked GitHub: {answered}");
+    }
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
+}
+
+/// What GitHub answers for pull request #12: a check that failed, whose log
+/// the watcher reads before it tells.
+const FAILING_PAGE: &str = r#"{"data":{"viewer":{"login":"alex"},"repository":{"nameWithOwner":"team/Orbit","pullRequest":{"id":"PR_1","number":12,"title":"Search","url":"https://github.com/team/Orbit/pull/12","state":"OPEN","isDraft":false,"headRefName":"topic","headRefOid":"0123456789abcdef0123456789abcdef01234567","baseRefName":"main","mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"0123456789abcdef0123456789abcdef01234567","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":null,"isRequired":true,"checkSuite":null}]}}}}]}}}}}"#;
+
+/// The person closes the eye while the watcher reads a failed check's log:
+/// the agent is not told, and the eye stays closed.
+#[test]
+fn an_eye_closed_during_a_look_tells_nothing_and_stays_closed() {
+    let host = Host::new();
+    let folder = host.repo();
+    git(&folder, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
+    git(&folder, &["switch", "-c", "topic"]);
+    // The workspace's Terminal says it holds an idle agent.
+    write_lab_program(
+        &host.lab().join("shell/sh"),
+        "#!/bin/sh\n[ -t 1 ] && printf '\\033]7501;state=idle:app=test-agent\\007'\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n",
+    );
+    let added = host.command(&["projects", "add", folder.to_str().unwrap()]).env("MOONSHIP_PULL_WATCH", "1").output().unwrap();
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    let id = field(std::str::from_utf8(&added.stdout).unwrap(), "id").to_owned();
+    host.install(
+        "bin/gh",
+        &format!(
+            r#"#!/bin/sh
+[ "$1 $2" = "auth status" ] && exit 0
+case "$*" in
+    *graphql*) cat > /dev/null; echo page >> "$HOME/calls"; printf '%s' '{FAILING_PAGE}' ;;
+    *jobs/4711/logs*) echo log >> "$HOME/calls"; /usr/bin/env -i HOME='{dir}' PATH='{dir}/bin:/usr/bin:/bin' TMPDIR='{dir}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' '{bin}' projects pull-watch {id} off > '{dir}/off' 2>&1; echo 'error: the test failed' ;;
+    *) echo '{{}}' ;;
+esac
+"#,
+            bin = env!("CARGO_BIN_EXE_moonship"),
+            // GitHub CLI runs with no variable of Moonship's: the person's
+            // own Core is never asked.
+            dir = host.0.display()
+        ),
+    );
+    let note = host.0.join(format!("state/restore.projects.{id}.pull"));
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, r#"{"version":1,"repo":"team/Orbit","branch":"topic","number":12,"title":"Search","url":"https://github.com/team/Orbit/pull/12","state":"open","checks":"passing","failed":[],"conflict":false,"review":"","open":0,"head":"0123456789abcdef0123456789abcdef01234567","said":[],"seen":1,"watch":true,"told":[],"event":0,"what":"","news":"","streak":0}"#).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    host.ok(&["projects", "open", &id]);
+    // The look that read the log is over once the next one asks for the page.
+    let calls = || std::fs::read_to_string(host.0.join("calls")).unwrap_or_default();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !calls().split_once("log\n").is_some_and(|(_, after)| after.contains("page")) {
+        assert!(std::time::Instant::now() < end, "the watcher asked GitHub for: {:?}", calls());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(std::fs::read_to_string(host.0.join("off")).unwrap().trim(), r#"{"version":1,"watch":false}"#);
+    let after = std::fs::read_to_string(&note).unwrap();
+    // Nothing was told, and nothing was tried: a try where no chat is
+    // would be noted as untold and missed.
+    assert!(after.contains(r#""watch":false"#) && after.contains(r#""told":[]"#), "{after}");
+    assert!(after.contains(r#""untold":"""#) && after.contains(r#""missed":[]"#), "{after}");
+    assert!(after.contains(r#""checks":"failing""#), "the look was noted: {after}");
+    // And what it saw is in the bell's list of the computer, which every
+    // window rings.
+    let bell = host.ok(&["notifications"]);
+    assert!(bell.contains("Checks failed"), "{bell}");
 }

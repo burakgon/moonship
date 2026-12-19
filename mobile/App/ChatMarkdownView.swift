@@ -51,6 +51,9 @@ enum ChatType {
     static let text: CGFloat = 16
     static let leading: CGFloat = 8
     static let code: CGFloat = 13
+    /// The reading column at the standard text size: lines of about seventy
+    /// characters, centred on a wide screen. It grows with the text.
+    static let measure: CGFloat = 600
 }
 
 struct ChatBlockView: View {

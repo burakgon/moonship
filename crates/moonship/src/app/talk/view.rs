@@ -256,6 +256,16 @@ pub struct Talk {
     pub(super) waker: desktop::window::Waker,
     /// The head, the rail, the strip and the card about the conversation.
     pub(super) reading: super::reading::Reading,
+    /// The panel a command opened over the field (0.29), and where the
+    /// pointer is, for it to light what it is over.
+    pub panel: Option<super::panel::Open>,
+    pub panel_pointer: Option<(f64, f64)>,
+    /// A picture being marked up in the chat's place (0.29).
+    pub marking: Option<Box<super::marking::Marking>>,
+    /// What taking back keeps of this chat (0.29).
+    pub(super) takeback: super::takeback::Kept,
+    /// The line over the field while its plan is used up.
+    pub(super) going: super::going_on::Line,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -283,6 +293,22 @@ pub enum Want {
     Picture(String, std::sync::Arc<Vec<u8>>),
     /// What reading a conversation asks: a menu, a new name.
     Reading(super::reading::Read),
+    /// A command of Moonship's the window does, typed in the chat of a
+    /// Terminal: its name and the words after it (0.29).
+    Slash(u32, String, String),
+    /// A menu of the chat's own, under a place: each line's title, whether
+    /// it holds now, and the key it answers `Talk::picked` with.
+    Pick(u32, Vec<(String, bool, String)>, Rect),
+    /// A file of this computer to read, as the system opens one.
+    Read(String),
+    /// What taking back asks of the window (0.29).
+    Takeback(super::takeback::Ask),
+    /// A chat its plan stopped goes on now with another profile, chosen
+    /// under a place where it names none, handed these words.
+    Carry(u32, Rect, String),
+    /// A file of this computer outside the chat's folder, to read as text
+    /// (0.29, parity).
+    Text(String),
 }
 
 impl Talk {
@@ -355,12 +381,17 @@ impl Talk {
             look_hover: None,
             look_pressed: None,
             reading: Default::default(),
+            takeback: Default::default(),
             waker: view.waker(),
+            going: Default::default(),
             files: None,
             files_coming: None,
             files_at: None,
             files_due: None,
             files_failed: 0,
+            panel: None,
+            panel_pointer: None,
+            marking: None,
         }
     }
 
@@ -387,7 +418,7 @@ impl Talk {
     }
 
     pub fn dock_pressed_any(&self) -> bool {
-        self.dock_pressed.is_some() || self.card_pressed.is_some()
+        self.dock_pressed.is_some() || self.card_pressed.is_some() || self.panel.as_ref().is_some_and(|o| o.pressed)
     }
 
     pub fn resting(&self) -> bool {
@@ -419,7 +450,7 @@ impl Talk {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
         let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some();
-        let made = self.pictures.poll() || again;
+        let made = self.pictures.poll() | self.marking_poll() || again;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() {
@@ -479,6 +510,7 @@ impl Talk {
             self.follow = true;
             self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
             self.pictures.renew();
+            super::takeback::opened(self);
         }
         self.follow_ask();
         // An approval past 64 KB came as its beginning: it is fetched whole
@@ -807,6 +839,7 @@ impl Talk {
                     return;
                 }
                 match act {
+                    Act::Changes(turn) if super::takeback::changes(self, turn) => {}
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     Act::Note(id, action) => {
@@ -820,10 +853,8 @@ impl Talk {
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
                     Act::SendAgain(id) => {
-                        if let Some(text) = self.conv.get(id).map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()) {
-                            self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(vec![])).with("when", "now"));
-                            self.follow_end();
-                        }
+                        let id = id.clone();
+                        self.send_again(&id);
                     }
                     _ => {}
                 }
@@ -970,6 +1001,11 @@ impl Talk {
         self.spin = spin;
         self.pictures.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
+        if self.marking.is_some() {
+            self.paint_marking(frame, p, t);
+            self.caret = None;
+            return;
+        }
         if self.looks() {
             self.paint_look(frame, p, t);
             self.caret = None;
@@ -1092,6 +1128,10 @@ impl Talk {
             let _ = writeln!(out, "talk-jump {} {} {} {} {}{latest}", self.terminal, r.x, r.y, r.width, r.height);
         }
         self.describe_reading(frame, out);
+        if self.marking.is_some() {
+            self.describe_marking(frame, out);
+            return;
+        }
         if self.looking.is_some() {
             self.describe_look(frame, out);
             return;
@@ -1537,7 +1577,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 fade(p, Rect { x: bubble.x, y: bubble.y + bubble.height - px(40.), width: bubble.width, height: px(32.) }, blend(t.background, c.label, 0x14), 0.);
             }
             if *unsure || *failed {
-                let words = if *unsure { "It may have arrived." } else { "It was not sent." };
+                let words = if *unsure { "It may have arrived." } else { "Not sent." };
                 let again = "Send Again";
                 let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
                 let right = x + px(*width);
@@ -1561,10 +1601,15 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             shown += found_in(laid, found, p, t, x, y, scale);
             text::paint(laid, p, t, x, y, clip, hover, pans);
         }
-        Body::Fold { label, open } => {
+        Body::Fold { label, open, warn } => {
             let r = Rect { x, y, width: w, height: h };
             let width = text::wide(Style::Fold, label);
-            p.text(Rect { width: px(width) + 2, ..r }, label, Style::Fold, Align::Start, if lit { c.label } else { c.secondary });
+            let ink = match (lit, *warn) {
+                (true, _) => c.label,
+                (false, true) => t.status_label("blocked"),
+                (false, false) => c.secondary,
+            };
+            p.text(Rect { width: px(width) + 2, ..r }, label, Style::Fold, Align::Start, ink);
             // A long message's opens down and closes up; the rest point to
             // what they open.
             let icon = match (row.part == 7, *open) {

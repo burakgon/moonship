@@ -46,7 +46,7 @@ struct NewTabSheet: View {
             height: popover != nil ? (path.isEmpty ? min(height, 680) : min(max(asked + SheetFit.bar, 320), 680)) : nil)
         .presentationDetents(path.isEmpty ? [.height(max(height + 24, 120))] : SheetFit.detents(asked))
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.raisedSheet)
+        .sheetGround(theme.raisedSheet)
         .presentationCompactAdaptation(.sheet)
         .tint(.primary)
         .accessibilityIdentifier("new-tab-sheet")
@@ -69,7 +69,7 @@ struct NewTabSheet: View {
             if host.profile.mode == .moonship {
                 heading
                 if let profiles = host.agentProfiles {
-                    ForEach(profiles) { row($0) }
+                    ForEach(profiles.filter { !$0.hidden }) { row($0) }
                 } else {
                     ForEach(host.installedAgents, id: \.self) { agent in
                         plain(
@@ -152,6 +152,16 @@ struct NewTabSheet: View {
     /// what a press starts; at its end what its plan has left, and the
     /// button that asks first. At the largest sizes what is left goes under
     /// the name; the button stays a press of its own.
+    /// What its plan has left; used up, until when and what starts instead.
+    @ViewBuilder private func share(_ profile: AgentProfile, _ left: PlanLeft) -> some View {
+        if let out = ProfileWords.usedUp(host, profile) {
+            Text(verbatim: out).font(.subheadline).foregroundStyle(Ink.failed).lineLimit(2)
+                .multilineTextAlignment(.trailing)
+        } else {
+            PlanShare(left: left, ring: 18 * size.signs)
+        }
+    }
+
     private func row(_ profile: AgentProfile) -> some View {
         let words = NewTabRow(profile, plan: host.plans[profile.id], models: host.modelLists[profile.agent])
         let left = host.planLeft(profile)
@@ -164,7 +174,7 @@ struct NewTabSheet: View {
                 host.openAgent(words: AgentStarts.press(profile, chat: chat, canChat: canChat))
             } label: {
                 HStack(spacing: 14) {
-                    AgentTile(agent: profile.agent, size: 30 * size.signs).opacity(off ? 0.5 : 1)
+                    ProfileTile(profile: profile, size: 30 * size.signs).opacity(off ? 0.5 : 1)
                     VStack(alignment: .leading, spacing: 1) {
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .firstTextBaseline, spacing: 7) { names(profile) }
@@ -173,10 +183,10 @@ struct NewTabSheet: View {
                         .opacity(off ? 0.5 : 1)
                         Text(words.line).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
                             .lineLimit(tall ? 2 : 1).accessibilityIdentifier("new-tab-starts-" + profile.id)
-                        if tall { PlanShare(left: left, ring: 18 * size.signs).padding(.top, 4) }
+                        if tall { share(profile, left).padding(.top, 4) }
                     }
                     Spacer(minLength: 8)
-                    if !tall { PlanShare(left: left, ring: 18 * size.signs) }
+                    if !tall { share(profile, left) }
                 }
                 .padding(.leading, 20).padding(.vertical, tall ? 8 : 0)
                 .frame(maxWidth: .infinity, minHeight: 60 * scale, alignment: .leading)
@@ -186,7 +196,10 @@ struct NewTabSheet: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: profile.title))
             .accessibilityValue(
-                Text(verbatim: [words.plan == nil ? left.spoken : nil, words.words].compactMap { $0 }.joined(separator: ", ")))
+                Text(
+                    verbatim: [
+                        ProfileWords.usedUp(host, profile) ?? (words.plan == nil ? left.spoken : nil), words.words,
+                    ].compactMap { $0 }.joined(separator: ", ")))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("new-tab-profile-" + profile.id)
             Button {
@@ -206,7 +219,7 @@ struct NewTabSheet: View {
     @ViewBuilder private func names(_ profile: AgentProfile) -> some View {
         // Whole at the largest sizes, on two lines where one is not enough.
         let lines = type.isAccessibilitySize ? 2 : 1
-        Text(verbatim: AgentName.title(profile.agent)).font(.system(size: 17 * scale, weight: .medium))
+        Text(verbatim: profile.agentTitle).font(.system(size: 17 * scale, weight: .medium))
             .foregroundStyle(.primary).lineLimit(lines)
         if !profile.account.isEmpty {
             Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(lines)

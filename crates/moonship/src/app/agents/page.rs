@@ -80,6 +80,10 @@ pub enum Spot {
     FormSignIn(String),
     /// Choose… beside the folder of the form's sign-in: the system's panel.
     ChooseFolder,
+    /// Since 0.29: a colour of a profile, by its hue, none for no mark; and
+    /// the switch that shows it in pickers.
+    Colour(Option<usize>),
+    Pickers,
 }
 
 impl Spot {
@@ -115,6 +119,8 @@ impl Spot {
             Spot::FormAgent(_) => "new-agent",
             Spot::FormSignIn(_) => "new-sign-in",
             Spot::ChooseFolder => "choose-folder",
+            Spot::Colour(_) => "colour",
+            Spot::Pickers => "pickers",
         }
     }
 
@@ -138,6 +144,26 @@ pub enum Outcome {
     ChooseFolder,
     /// The system's panel, for a program.
     ChooseProgram,
+    /// The one picker, under the Fallback control, for the profile chosen.
+    Fallback(Rect),
+}
+
+/// Keys typed into a field of a profile while a change of it was on its
+/// way, and the field they are for: a row's by the name it has then.
+#[derive(Debug)]
+pub struct Typed {
+    section: usize,
+    id: String,
+    control: Control,
+    row: Option<String>,
+    keys: Vec<Typing>,
+}
+
+/// A key kept, or words typed or pasted.
+#[derive(Debug)]
+enum Typing {
+    Key(window::Key),
+    Text(String, bool),
 }
 
 /// The ink of words.
@@ -192,6 +218,11 @@ enum Part {
     /// A way to sign in: who, its title, what it does, and whether chosen.
     Choice(String, String, String, bool),
     Rule,
+    /// A profile's colour to choose, by its hue, none for no mark, and
+    /// whether it is the one it has.
+    Swatch(Option<usize>, bool),
+    /// A switch, on or off.
+    Switch(Spot, bool),
 }
 
 impl Part {
@@ -204,6 +235,8 @@ impl Part {
             Part::Cross(at) => Some(Spot::Unset(*at)),
             Part::AgentChip(agent, _) => Some(Spot::FormAgent(*agent)),
             Part::Choice(who, ..) => Some(Spot::FormSignIn(who.clone())),
+            Part::Swatch(hue, _) => Some(Spot::Colour(*hue)),
+            Part::Switch(spot, _) => Some(spot.clone()),
             _ => None,
         }
     }
@@ -460,7 +493,9 @@ impl Agents {
             _ => String::new(),
         };
         let version = section.end(profile).words();
-        [how, version].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+        // One pickers leave out says so first.
+        let hidden = if profile.hidden { "Hidden from pickers".to_owned() } else { String::new() };
+        [hidden, how, version].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 
     /// A row's second line, then in fewer words for where the whole has
@@ -474,6 +509,13 @@ impl Agents {
                 let Some(profile) = section.profile(id) else { return lines };
                 let end = section.end(profile);
                 let version = end.words();
+                // One left out of pickers keeps saying so before its plan.
+                if profile.hidden {
+                    if !version.is_empty() {
+                        lines.push(format!("Hidden · {version}"));
+                    }
+                    lines.push("Hidden".to_owned());
+                }
                 if !version.is_empty() {
                     lines.push(version);
                 }
@@ -1389,6 +1431,12 @@ impl Agents {
                 line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
             }
         }
+        // Its colour, and whether pickers offer it, after what it starts
+        // with: on a computer that keeps them, 0.29 or later, which says it
+        // with its fallbacks.
+        if section.carries {
+            self.carry_parts(section, &profile, &mut parts, &mut y, (r, label_w, value_x, value_w), scale);
+        }
         if !section.problems.is_empty() {
             y += px(10.);
             for problem in &section.problems {
@@ -1396,6 +1444,147 @@ impl Agents {
             }
         }
         (parts, y - r.y)
+    }
+
+    /// What carries a profile on, after what it starts with: its colour, whether
+    /// pickers offer it, and, under their own caption, what starts in its
+    /// place while its plan is used up. Each with a line on what it does,
+    /// which a refusal of it takes.
+    #[allow(clippy::too_many_arguments)]
+    fn carry_parts(&self, section: &Section, profile: &Profile, parts: &mut Vec<(Part, Rect)>, y: &mut i32, (r, label_w, value_x, value_w): (Rect, i32, i32, i32), scale: f64) {
+        let px = |n: f64| (n * scale).round() as i32;
+        let row = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, label: &str| -> Rect {
+            let row = Rect { x: r.x, y: *y, width: r.width, height: px(SET) };
+            parts.push((Part::Label(label.to_owned()), Rect { width: label_w, ..row }));
+            *y += px(SET);
+            Rect { x: value_x, width: value_w, ..row }
+        };
+        let note = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: String, refused: Option<&str>| {
+            let (words, ink) = match refused {
+                Some(why) => (section.said(why), Ink::Blocked),
+                None => (words, Ink::Tertiary),
+            };
+            for line in lines_of(&words, Style::Note, value_w, 2, scale) {
+                parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y: *y - px(3.), width: value_w, height: px(16.) }));
+                *y += px(16.);
+            }
+        };
+        let caption = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: &str| {
+            *y += px(16.);
+            parts.push((Part::Caption(words.to_owned()), Rect { x: r.x, y: *y, width: r.width, height: px(14.) }));
+            *y += px(14. + 4.);
+        };
+        // Its colour: none, then each, as round marks, the one it has ringed.
+        caption(parts, y, "Where it is named");
+        let at = row(parts, y, "Colour");
+        let has = match self.on_its_way(Control::Colour) {
+            Some(colour) => new_tab::hue_of(colour),
+            None => profile.colour,
+        };
+        let side = px(24.);
+        let mut x = at.x;
+        for hue in std::iter::once(None).chain((0..crate::profiles::COLOURS.len()).map(Some)) {
+            if x + side > at.x + at.width {
+                break;
+            }
+            parts.push((Part::Swatch(hue, hue == has), Rect { x, y: at.y + (at.height - side) / 2, width: side, height: side }));
+            x += side + px(6.);
+        }
+        note(parts, y, "Marks it wherever it is named: in pickers, on tabs and in the list.".to_owned(), self.refusal(Control::Colour));
+        // Whether pickers offer it.
+        let at = row(parts, y, "In pickers");
+        let switch = Rect { x: at.x, y: at.y + (at.height - px(20.)) / 2, width: px(36.), height: px(20.) };
+        parts.push((Part::Switch(Spot::Pickers, self.shown_in_pickers()), switch));
+        let words_x = switch.x + switch.width + px(10.);
+        parts.push((Part::Words("Show in Pickers".to_owned(), Ink::Label, Style::Quiet), Rect { x: words_x, width: (at.x + at.width - words_x).max(0), ..at }));
+        note(parts, y, "Off, no picker offers it. It stays here and signed in, and its conversations still resume.".to_owned(), self.refusal(Control::Shown));
+        // What starts in its place while its plan is used up.
+        caption(parts, y, "When its plan is used up");
+        let at = row(parts, y, "Start");
+        let fallback = match self.on_its_way(Control::Fallback) {
+            Some(shown) => shown.to_owned(),
+            None => section.profile(&profile.fallback).map_or_else(|| if profile.fallback.is_empty() { "None".to_owned() } else { profile.fallback.clone() }, |to| to.title.clone()),
+        };
+        let w = (wide(Style::Quiet, &fallback, scale) + px(10. + 8. + 10. + 9.)).max(px(120.)).min(at.width);
+        parts.push((Part::Select(Control::Fallback, fallback), Rect { x: at.x, y: at.y + (at.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
+        let says = if profile.fallback.is_empty() {
+            "A start of it starts it, its plan used up or not. Choose a profile to start in its place, which the start then says.".to_owned()
+        } else {
+            format!("A start of {} starts that one in its place while its plan is used up, and says so.", profile.called())
+        };
+        note(parts, y, says, self.refusal(Control::Fallback));
+    }
+
+    /// Keeps a key typed into a field while a change of its profile is on
+    /// its way: the field takes it once that is answered.
+    fn keep_typed(&mut self, control: Control, key: Typing) {
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
+        if self.adding.is_some() {
+            return;
+        }
+        let row = Self::env_field(control).and_then(|(at, _)| self.env.get(at)).map(|row| row.held.clone().unwrap_or_else(|| row.name.value.trim().to_owned()));
+        let same = self.typed.as_ref().is_some_and(|typed| typed.section == self.tab && typed.id == id && typed.control == control && typed.row == row);
+        if !same {
+            self.typed = Some(Typed { section: self.tab, id, control, row, keys: Vec::new() });
+        }
+        if let Some(typed) = &mut self.typed {
+            typed.keys.push(key);
+        }
+    }
+
+    /// The keys kept for a field, once no change of its profile is on its
+    /// way: in the field they were typed into, found by its row's name
+    /// where the rows moved; kept, as leaving it keeps it, where the
+    /// person went on to another.
+    pub fn take_typed(&mut self, view: View) {
+        let Some(typed) = &self.typed else { return };
+        if self.busy(&typed.id) {
+            return;
+        }
+        let Some(typed) = self.typed.take() else { return };
+        if typed.section != self.tab || self.chosen_id() != Some(typed.id.as_str()) || self.adding.is_some() {
+            return;
+        }
+        let control = match (Self::env_field(typed.control), &typed.row) {
+            (Some((_, half)), Some(name)) => {
+                let Some(at) = self.env.iter().position(|row| row.held.as_deref() == Some(name.as_str())).or_else(|| self.env.iter().position(|row| row.held.is_none() && row.name.value.trim() == name)) else { return };
+                let at = environment::field_at(at);
+                match half {
+                    Half::Name => Control::EnvName(at),
+                    Half::Value => Control::EnvValue(at),
+                }
+            }
+            _ => typed.control,
+        };
+        let focused = self.focus == Some(Spot::Field(typed.control));
+        let Some(field) = self.field(control) else { return };
+        for key in &typed.keys {
+            match key {
+                Typing::Key(key) => _ = field.edit_key(view, key),
+                Typing::Text(words, pasted) => _ = field.insert(words, *pasted),
+            }
+        }
+        self.forget_refusal(control);
+        self.grow_env(control);
+        if focused {
+            self.focus = Some(Spot::Field(control));
+        } else if self.focus != Some(Spot::Field(control)) {
+            self.keep(control, &view.waker());
+        }
+    }
+
+    /// Whether keys typed into `control` wait for its profile's change.
+    fn typed_for(&self, control: Control) -> bool {
+        self.typed.as_ref().is_some_and(|typed| typed.control == control && !typed.keys.is_empty())
+    }
+
+    /// Whether the chosen profile shows in pickers, or will once its
+    /// change is kept.
+    fn shown_in_pickers(&self) -> bool {
+        match self.on_its_way(Control::Shown) {
+            Some(shown) => shown == "on",
+            None => !self.chosen_id().and_then(|id| self.section()?.profile(id)).is_some_and(|profile| profile.hidden),
+        }
     }
 
     /// Whether the Copy Command of `spot` was pressed a moment ago.
@@ -1465,6 +1654,9 @@ impl Agents {
                 | Spot::Unset(_)
                 | Spot::KeyRemove(_)
                 | Spot::Field(Control::Name | Control::Arguments | Control::Program | Control::EnvName(_) | Control::EnvValue(_))
+                | Spot::Select(Control::Fallback)
+                | Spot::Colour(_)
+                | Spot::Pickers
         )
             && self.chosen_id().is_some_and(|id| self.busy(id))
     }
@@ -1514,6 +1706,19 @@ impl Agents {
             Spot::SharedLogin(id) => self.own_login(&id, false, waker),
             Spot::Field(control) => self.focus = Some(Spot::Field(control)),
             Spot::Select(Control::Model | Control::NewModel) => return Outcome::Models(layout.rect(self, &spot).unwrap_or_default()),
+            Spot::Select(Control::Fallback) => return Outcome::Fallback(layout.rect(self, &spot).unwrap_or_default()),
+            Spot::Colour(hue) => {
+                let colour = hue.and_then(|hue| crate::profiles::COLOURS.get(hue)).copied().unwrap_or_default().to_owned();
+                if let Some(id) = self.chosen_id().map(str::to_owned) {
+                    self.change(self.tab, &id, super::Change::Colour(colour), waker);
+                }
+            }
+            Spot::Pickers => {
+                if let Some(id) = self.chosen_id().map(str::to_owned) {
+                    let shown = self.shown_in_pickers();
+                    self.change(self.tab, &id, super::Change::Shown(!shown), waker);
+                }
+            }
             Spot::Select(_) => return Outcome::Efforts(layout.rect(self, &spot).unwrap_or_default()),
             Spot::FormAgent(agent) => self.choose_agent(agent),
             Spot::FormSignIn(who) => {
@@ -1725,7 +1930,11 @@ impl Agents {
                             self.reveal(&layout, scale);
                         }
                     }
-                    _ if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
+                    _ if field.is_some_and(|control| self.held(&Spot::Field(control))) => {
+                        if let Some(control) = field {
+                            self.keep_typed(control, Typing::Key(key.clone()));
+                        }
+                    }
                     _ => {
                         if let Some(control) = field
                             && let Some(text) = self.field(control)
@@ -1737,7 +1946,12 @@ impl Agents {
                     }
                 }
             }
-            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
+            Event::Text(words) | Event::Paste(words) if field.is_some_and(|control| self.held(&Spot::Field(control))) => {
+                if let Some(control) = field {
+                    self.keep_typed(control, Typing::Text(words.clone(), matches!(event, Event::Paste(_))));
+                }
+            }
+            Event::Marked { .. } if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
             Event::Paste(words) if matches!(field, Some(Control::EnvName(_))) && {
                 let at = field.and_then(Self::env_field).map_or(0, |(at, _)| at);
                 self.paste_env(at, words, &waker)
@@ -2004,11 +2218,22 @@ impl Agents {
                 let account = visible(account);
                 let gap = p.px(6.);
                 let account_w = wide(Style::Quiet, &account, scale);
-                if name_w + gap + account_w <= first.width {
+                // Its colour's mark before its own name.
+                let hue = profile.and_then(|profile| profile.colour);
+                let mark_w = if hue.is_some() { p.px(new_tab::MARK) } else { 0 };
+                if name_w + gap + mark_w + account_w <= first.width {
                     p.text(first, name, Style::Quiet, Align::Start, if dim { c.tertiary } else { c.label });
-                    p.text(Rect { x: first.x + name_w + gap, width: first.width - name_w - gap, ..first }, &account, Style::Quiet, Align::Start, c.secondary);
+                    let mut x = first.x + name_w + gap;
+                    if let Some(hue) = hue {
+                        x = new_tab::mark(&mut p, x, first, hue, theme);
+                    }
+                    p.text(Rect { x, width: (first.x + first.width - x).max(0), ..first }, &account, Style::Quiet, Align::Start, c.secondary);
                 } else {
-                    p.text(first, &account, Style::Quiet, Align::Start, if dim { c.tertiary } else { c.label });
+                    let mut x = first.x;
+                    if let Some(hue) = hue {
+                        x = new_tab::mark(&mut p, x, first, hue, theme);
+                    }
+                    p.text(Rect { x, width: (first.x + first.width - x).max(0), ..first }, &account, Style::Quiet, Align::Start, if dim { c.tertiary } else { c.label });
                 }
             }
             let lines = self.second_lines(section, pick);
@@ -2116,7 +2341,11 @@ impl Agents {
                         p.text(inner, &visible(&field.value), Style::Mono, Align::Start, c.label);
                         continue;
                     }
-                    let field = self.field_of(*control);
+                    // A field clips its words to itself: one the detail
+                    // scrolled partly out of its view shows none.
+                    let foot = layout.foot.iter().any(|(_, at)| at == r);
+                    let whole = foot || r.y >= view.y && r.y + r.height <= view.y + view.height;
+                    let field = self.field_of(*control).filter(|_| whole);
                     if let Some(field) = field
                         && let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint)
                     {
@@ -2127,7 +2356,7 @@ impl Agents {
                     if !layout.foot.iter().any(|(_, at)| at == r) {
                         p.marks.push(Mark::Clip(Some(view)));
                     }
-                    if self.on_its_way(*control).is_some() || (*control == Control::Add && self.adding_sent()) {
+                    if self.on_its_way(*control).is_some() || (*control == Control::Add && self.adding_sent()) || self.typed_for(*control) {
                         p.sized(Rect { x: r.x + r.width - p.px(24.), width: p.px(16.), ..*r }, Icon::Spinner(0), 12., c.tertiary);
                     }
                 }
@@ -2222,6 +2451,44 @@ impl Agents {
                     }
                 }
                 Part::Rule => p.fill(*r, 0., c.rule),
+                Part::Swatch(hue, chosen) => {
+                    let spot = Spot::Colour(*hue);
+                    if focused(&spot) {
+                        card::ring(&mut p, *r, r.width as f64 / 2. / scale, theme);
+                    }
+                    // The one it has in a ring of the label's ink, around it.
+                    let quiet = self.on_its_way(Control::Colour).is_some() || self.held(&spot);
+                    if *chosen {
+                        p.fill(*r, r.width as f64 / 2. / scale, tint(if quiet { c.tertiary } else { c.label }, 0xff));
+                    } else if lit(&spot) {
+                        p.fill(*r, r.width as f64 / 2. / scale, c.hover);
+                    }
+                    let edge = p.px(3.);
+                    let dot = Rect { x: r.x + edge, y: r.y + edge, width: r.width - 2 * edge, height: r.height - 2 * edge };
+                    p.fill(dot, dot.width as f64 / 2. / scale, tint(c.card, 0xff));
+                    match hue {
+                        Some(hue) => {
+                            let (ink, _) = theme.hue(*hue);
+                            p.fill(dot, dot.width as f64 / 2. / scale, tint(ink, 0xff));
+                        }
+                        // None: a ring of the tile's face, with a stroke across.
+                        None => {
+                            p.fill(dot, dot.width as f64 / 2. / scale, c.tile);
+                            p.sized(Rect { x: dot.x + (dot.width - p.px(10.)) / 2, width: p.px(10.), ..dot }, Icon::Close, 9., c.tertiary);
+                        }
+                    }
+                }
+                Part::Switch(spot, on) => {
+                    if focused(spot) {
+                        card::ring(&mut p, *r, 10., theme);
+                    }
+                    let quiet = self.held(spot);
+                    let face = if *on { tint(theme.accent(), if quiet { 0x80 } else { 0xff }) } else { tint(c.label, 0x26) };
+                    p.fill(*r, 10., face);
+                    let side = p.px(16.);
+                    let x = if *on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
+                    p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
+                }
             }
         }
         if !matches!(p.marks.last(), Some(Mark::Clip(None))) {
@@ -2387,6 +2654,16 @@ impl Agents {
                 Part::Choice(who, title, line, on) => {
                     let spot = Spot::FormSignIn(who.clone());
                     let _ = writeln!(out, "button agents-new-sign-in {computer}.{who} {r}{}{} | {title} | {line}", if *on { " chosen" } else { "" }, focused(&spot));
+                }
+                Part::Swatch(hue, chosen) => {
+                    let spot = Spot::Colour(*hue);
+                    let colour = hue.and_then(|hue| crate::profiles::COLOURS.get(hue)).copied().unwrap_or("none");
+                    let held = if self.held(&spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-colour {name} {colour} {r}{}{held}{} | {colour}", if *chosen { " chosen" } else { "" }, focused(&spot));
+                }
+                Part::Switch(spot, on) => {
+                    let held = if self.held(spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-{} {name} {r} {}{held}{} | Show in Pickers", spot.word(), if *on { "on" } else { "off" }, focused(spot));
                 }
                 Part::Button(spot, words, _) => {
                     let pressed = if self.waits(spot) { " pressed" } else if self.was_copied(spot) { " copied" } else { "" };

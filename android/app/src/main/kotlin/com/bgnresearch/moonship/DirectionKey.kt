@@ -100,13 +100,14 @@ internal enum class Way(val code: Int, val x: Int, val y: Int, val arrow: G, val
 internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
     val density = LocalDensity.current
     val scale = density.fontScale.coerceIn(1f, 1.4f)
+    val short = shortWindow()
     val width = 56.dp * scale
-    val height = 39.dp * scale
+    val height = (if (short) 36.dp else 39.dp) * scale
     val context = LocalContext.current
     // With animations turned off the dot stays put and nothing slides.
     val still = remember(context) { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    // A finger has the whole height of the bar.
-    val room = max(52f, height.value + 13f).dp
+    // A finger has the whole height of the bar; a short window gives the rest to the terminal.
+    val room = if (short) height + 6.dp else max(52f, height.value + 13f).dp
     val scope = rememberCoroutineScope()
     /** Where it goes now, once it goes. */
     var way by remember(target) { mutableStateOf<Way?>(null) }

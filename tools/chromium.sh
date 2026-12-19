@@ -65,16 +65,19 @@ printf 'APPL????' > "$helper/Contents/PkgInfo"
 # strings it needs if the user then elects to grant a device permission.
 for plist in "$app/Contents/Info.plist" "$helper/Contents/Info.plist"; do
     plutil -insert NSCameraUsageDescription -string 'Allow camera access for websites you approve in Moonship.' "$plist"
-    plutil -insert NSMicrophoneUsageDescription -string 'Allow microphone access for websites you approve in Moonship.' "$plist"
     plutil -insert NSLocationUsageDescription -string 'Share your location with websites you approve in Moonship.' "$plist"
 done
+# The App's own plist has its microphone sentence already (bundle.sh), one
+# for talking and for websites both: `plutil -insert` refuses a key that is
+# there, so the Helper's alone is given one here.
+plutil -insert NSMicrophoneUsageDescription -string 'Allow microphone access for websites you approve in Moonship.' "$helper/Contents/Info.plist"
 plutil -insert NSLocalNetworkUsageDescription -string 'Open websites and development servers on your local network.' "$helper/Contents/Info.plist"
 compile() {
     xcrun clang -I "$sdk" -mmacosx-version-min=26.0 -DCEF_API_VERSION=15600 -O2 -Wall -Werror -fblocks "$@"
 }
 compile "$root/browser/helper.c" -o "$helper/Contents/MacOS/Moonship Helper"
 compile -fobjc-arc -dynamiclib "$root/browser/Browser.m" "$root/browser/Control.m" \
-    "$root/browser/Capture.m" "$root/browser/Review.m" -framework AppKit -framework CoreGraphics -framework ImageIO \
+    "$root/browser/Capture.m" "$root/browser/Review.m" "$root/browser/Profiles.m" "$root/browser/Values.m" -framework AppKit -framework CoreGraphics -framework ImageIO \
     -install_name @rpath/MoonshipBrowser.dylib -o "$frameworks/MoonshipBrowser.dylib"
 compile -fobjc-arc -dynamiclib "$root/browser/Recorder.m" -framework AppKit -framework ImageIO \
     -framework CoreGraphics -framework CoreVideo -framework CoreMedia -framework AVKit -framework AVFoundation \

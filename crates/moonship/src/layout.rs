@@ -683,6 +683,16 @@ impl Layout {
     }
 
     /// How many times an Agent came to need the user.
+    /// The Agent in Terminal `id` came to need the user again while its
+    /// Status stayed as it was: a conversation its plan stopped, which
+    /// could not go on at the reset (0.29). It waits unseen, and counts.
+    pub fn needs_again(&mut self, id: u32) {
+        if self.contains(id) {
+            self.unseen.insert(id);
+            *self.marks.entry(id).or_default() += 1;
+        }
+    }
+
     pub fn marks(&self, id: u32) -> u64 {
         self.marks.get(&id).copied().unwrap_or(0)
     }
@@ -913,6 +923,10 @@ impl Layout {
             profiles: self.profiles.iter().filter(|(_, profile)| profile.contains('@')).map(|(&id, profile)| (id, profile.clone())).collect(),
             clock: 0,
             awake: false,
+            workspaces: self.workspaces.iter().map(|(&id, workspace)| (id, workspace.clone())).collect(),
+            list: Default::default(),
+            notices: (0, 0),
+            plans: Vec::new(),
         }
     }
 
@@ -1347,6 +1361,22 @@ impl Layout {
         }
         r.end(layout)
     }
+
+    /// What goes on in the agent of Terminal `id`, and since which second:
+    /// what brings a row put away back into the list.
+    pub fn since_of(&self, id: u32) -> Option<(Phase, u64)> {
+        self.since.get(&id).copied()
+    }
+
+    /// The tab a Terminal is in: itself, or the first of its openers.
+    pub fn tab_of(&self, id: u32) -> u32 {
+        self.helpers.root(id)
+    }
+
+    /// The Terminal keys go to, as the windows last said.
+    pub fn focused(&self) -> Option<u32> {
+        self.focus
+    }
 }
 
 /// Bumped whenever the encoding changes. A Core reads the layouts older
@@ -1591,6 +1621,23 @@ pub struct Sidebar {
     /// Core holds it now. After the profiles, where a reader of 0.25 stops,
     /// and told only while it holds.
     pub awake: bool,
+    /// Each Terminal in a workspace, with that workspace's id: told with
+    /// the Terminal, so that a window shows its tab among the rest at once
+    /// and not alone until the next listing (0.29). After `awake`, where a
+    /// reader of 0.28 stops, which is then told also when it does not hold.
+    pub workspaces: Vec<(u32, String)>,
+    /// The rows a person put away, the workspaces muted and the rows they
+    /// looked at lately (0.29). After the workspaces.
+    pub list: crate::rows::Told,
+    /// How the notifications changed, and how many are unread (0.29). After
+    /// the list; the three are told, each with its count, only where one of
+    /// them holds any, and then the awake flag once more, so that it still
+    /// ends the answer.
+    pub notices: (u64, u32),
+    /// Each Terminal whose conversation waits for its plan, which its
+    /// program told beside the error a reader of before shows (0.29). After
+    /// the notifications, with its count, and before the flag again.
+    pub plans: Vec<(u32, crate::plan_stop::PlanStop)>,
 }
 
 impl Sidebar {
@@ -1609,6 +1656,9 @@ impl Sidebar {
         for (_, since) in &mut self.since {
             *since = now.saturating_sub(self.clock.saturating_sub(*since));
         }
+        self.list = std::mem::take(&mut self.list).by_clock(self.clock, now);
+        let clock = self.clock;
+        self.plans = std::mem::take(&mut self.plans).into_iter().map(|(id, stop)| (id, stop.by_clock(clock, now))).collect();
         self.clock = now;
         self
     }
@@ -1640,14 +1690,38 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        if !self.profiles.is_empty() || self.awake {
+        let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty();
+        if !self.profiles.is_empty() || self.awake || tail {
             w.u32(self.profiles.len() as u32);
             for (id, profile) in &self.profiles {
                 w.u32(*id).str(profile);
             }
         }
-        if self.awake {
-            w.u32(1);
+        if self.awake || tail {
+            w.u32(u32::from(self.awake));
+        }
+        // What 0.29 tells comes after the awake flag, where a reader of
+        // 0.28 stops, and only where there is any: each Terminal in a
+        // workspace with that workspace's id; then the rows a person put
+        // away, the workspaces muted and the rows looked at lately; then how
+        // the notifications changed and how many are unread; then each
+        // Terminal whose conversation waits for its plan. Each list is told
+        // with its count first, also where it holds none.
+        if tail {
+            w.u32(self.workspaces.len() as u32);
+            for (id, workspace) in &self.workspaces {
+                w.u32(*id).str(workspace);
+            }
+            self.list.write(w);
+            w.u64(self.notices.0).u32(self.notices.1);
+            w.u32(self.plans.len() as u32);
+            for (id, stop) in &self.plans {
+                w.u32(*id);
+                stop.write(w);
+            }
+            // The awake flag ends the answer, as it has since 0.26: told
+            // again after them, and this last one is the one read.
+            w.u32(u32::from(self.awake));
         }
     }
 
@@ -1685,8 +1759,34 @@ impl Sidebar {
             Some(_) => return None,
             None => Vec::new(),
         };
-        let awake = r.u32() == Some(1);
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake })
+        let mut awake = r.u32() == Some(1);
+        // What 0.29 tells after that, read forward in the order it is told.
+        let workspaces = match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>()?,
+            Some(_) => return None,
+            None => Vec::new(),
+        };
+        // What the list is told: a part that does not read leaves the rows
+        // as they stand.
+        let list = crate::rows::Told::read(r).unwrap_or_default();
+        let notices = r.u64().zip(r.u32()).unwrap_or_default();
+        // Each takes 24 bytes at least: its number, its case's, the time
+        // and its name's length. One whose case is of a later version is
+        // passed by; one that does not read leaves the flag unread.
+        let mut plans = Vec::new();
+        if let Some(n) = r.u32()
+            && n as usize <= r.0.len() / 24
+        {
+            for _ in 0..n {
+                let Some((id, stop)) = r.u32().zip(crate::plan_stop::PlanStop::read(r)) else { break };
+                plans.extend(stop.map(|stop| (id, stop)));
+            }
+        }
+        // The flag told again at the end, where it closes every answer.
+        if let Some(last) = r.u32() {
+            awake = last == 1;
+        }
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, workspaces, list, notices, plans })
     }
 }
 
@@ -1723,6 +1823,11 @@ impl fmt::Display for Sidebar {
         }
         for (id, profile) in &self.profiles {
             writeln!(f, "profile {id} {profile}")?;
+        }
+        // Its plan's stop: the way it waits, the time (0 for none) and the
+        // limit's name.
+        for (id, stop) in &self.plans {
+            writeln!(f, "plan {id} {} {} {}", stop.case.word(), stop.until.unwrap_or(0), stop.limit)?;
         }
         Ok(())
     }
@@ -1900,6 +2005,106 @@ mod tests {
             // What a Core of before tells, or one that holds nothing: not held.
             assert_eq!(Sidebar::read(&mut Reader(&before[5..])).as_ref(), Some(&sidebar));
             assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - 4])), Some(sidebar));
+        }
+    }
+
+    #[test]
+    fn a_terminals_workspace_is_told_after_what_a_reader_of_0_28_reads() {
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let plain = Sidebar { rows: vec![Node::Terminal(3)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let placed = Sidebar { workspaces: vec![(3, "w1".to_owned())], ..plain.clone() };
+        let after = bytes(&placed);
+        assert_eq!(Sidebar::read(&mut Reader(&after[5..])).as_ref(), Some(&placed));
+        // All before is as without it; then no profiles and not awake, as a
+        // reader of 0.28 reads them, though the awake mark is told now where
+        // it does not hold; then the workspaces, which it leaves unread, an
+        // empty list, the notifications unchanged, no plan's stop and the
+        // flag again.
+        let more = 4 + 4 + 4 + 4 + 4 + "w1".len() + 3 * 4 + 8 + 4 + 4 + 4;
+        assert_eq!(after[5..after.len() - more], bytes(&plain)[5..]);
+        assert_eq!(after[after.len() - more..after.len() - more + 8], [0u8; 8]);
+        assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - more + 8])), Some(plain));
+    }
+
+    #[test]
+    fn what_the_person_put_away_comes_after_the_awake_and_a_reader_of_0_28_reads_all_before_it_as_it_was() {
+        use crate::rows::{Mark, Put, Row, Told, Why};
+        let plain = Sidebar { rows: vec![Node::Terminal(3)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let list = Told { marks: vec![(Row::Terminal(3), Mark { put: Put::Snoozed(9000), at: 5000, why: Why::Person })], muted: vec!["ab".repeat(16)], touched: vec![] };
+        let told = Sidebar { list, notices: (4, 2), ..plain.clone() };
+        let mut w = Writer::default();
+        told.write(w.tag(13));
+        let bytes = w.finish();
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])).as_ref(), Some(&told));
+        // Where nothing is put away it is all told as 0.28 told it; with
+        // something, that comes first byte for byte, then no profile and
+        // not awake, where a reader of 0.28 stops.
+        let mut w = Writer::default();
+        plain.write(w.tag(13));
+        let before = w.finish();
+        assert!(before.ends_with(&5060u64.to_le_bytes()));
+        assert_eq!((&bytes[5..before.len()], &bytes[before.len()..before.len() + 8]), (&before[5..], &[0u8; 8][..]));
+        // What is cut anywhere after the clock never fails the rows.
+        for end in before.len()..bytes.len() {
+            let read = Sidebar::read(&mut Reader(&bytes[5..end])).expect("the rows read");
+            assert_eq!((read.rows, read.since), (plain.rows.clone(), plain.since.clone()));
+        }
+        // The awake flag still ends the answer, told again after the list.
+        let held = Sidebar { awake: true, ..told };
+        let mut w = Writer::default();
+        held.write(w.tag(13));
+        let bytes = w.finish();
+        assert!(bytes.ends_with(&1u32.to_le_bytes()));
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])), Some(held));
+    }
+
+    #[test]
+    fn what_0_29_tells_after_the_awake_flag_is_read_forward_and_a_reader_of_before_reads_what_it_knew() {
+        use crate::rows::{Mark, Put, Row, Told, Why};
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let plain = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], since: vec![(3, 5000)], clock: 5060, profiles: vec![(4, "claude@work".to_owned())], ..Sidebar::default() };
+        let workspaces = vec![(3, "w1".to_owned()), (4, "w22".to_owned())];
+        let list = Told { marks: vec![(Row::Workspace("w1".to_owned()), Mark { put: Put::Done, at: 5000, why: Why::Merged })], muted: vec!["w22".to_owned()], touched: vec![(Row::Terminal(4), 5050)] };
+        let stop = crate::plan_stop::PlanStop { case: crate::plan_stop::Case::GoesOn, until: Some(9000), limit: "5-hour limit".to_owned() };
+        let plans = vec![(3, stop.clone()), (4, crate::plan_stop::PlanStop { case: crate::plan_stop::Case::WillNot(crate::plan_stop::Missed::Terminal), until: None, ..stop })];
+        let cases = [
+            plain.clone(),
+            Sidebar { workspaces: workspaces.clone(), ..plain.clone() },
+            Sidebar { list: list.clone(), notices: (7, 1), ..plain.clone() },
+            Sidebar { plans: plans.clone(), ..plain.clone() },
+            Sidebar { workspaces, list, notices: (7, 1), plans, ..plain.clone() },
+        ];
+        for case in cases.into_iter().flat_map(|case| [Sidebar { awake: true, ..case.clone() }, case]) {
+            let told = bytes(&case);
+            // Read whole, forward.
+            assert_eq!(Sidebar::read(&mut Reader(&told[5..])).as_ref(), Some(&case));
+            // As 0.28 told it, byte for byte up to its awake flag, where a
+            // reader of 0.28 stops and finds all it knew.
+            let of_0_28 = Sidebar { workspaces: Vec::new(), list: Told::default(), notices: (0, 0), plans: Vec::new(), ..case.clone() };
+            // The flag is told, as not held, also where only what comes
+            // after it is.
+            let before = bytes(&of_0_28);
+            let flagged = case.awake || case != of_0_28;
+            let flag_end = if flagged && !case.awake { before.len() + 4 } else { before.len() };
+            assert_eq!(told[5..before.len()], before[5..]);
+            assert_eq!(Sidebar::read(&mut Reader(&told[5..flag_end])), Some(of_0_28.clone()));
+            // Where the flag is told, a reader of 0.25 stops after the
+            // profiles, before it; and it is the last four bytes, where the
+            // answer has ended so since 0.26.
+            if flagged {
+                assert_eq!(told[flag_end - 4..flag_end], u32::from(case.awake).to_le_bytes());
+                let of_0_25 = Sidebar { awake: false, ..of_0_28 };
+                assert_eq!(Sidebar::read(&mut Reader(&told[5..flag_end - 4])), Some(of_0_25));
+                assert_eq!(told[told.len() - 4..], u32::from(case.awake).to_le_bytes());
+            }
         }
     }
 

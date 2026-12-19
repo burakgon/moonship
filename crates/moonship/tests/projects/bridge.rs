@@ -161,7 +161,7 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
     let card = there.ok(&["projects", "add", folder.to_str().unwrap()]);
     let id = field(&card, "id");
     let news = watcher.read();
-    assert_eq!(news.len(), 1 + 5 * 4 + 2 * 8 + 3 * 4 + 8);
+    assert_eq!(sidebar_of(&news).clock_end, 1 + 5 * 4 + 2 * 8 + 3 * 4 + 8);
     assert!(!String::from_utf8_lossy(&news).contains("Private name"));
     let added = revision_of(&news);
     assert_ne!(first, added);
@@ -184,9 +184,11 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
 /// Since when the one agent of a computer is as it is, and the computer's
 /// clock as it was told: the last of a Sidebar.
 fn since_of(frame: &[u8]) -> Option<(u64, u64)> {
-    let (told, clock) = frame.split_at(frame.len() - 8);
-    let last = told.last_chunk::<16>()?;
-    (last[..8] == [1, 0, 0, 0, 1, 0, 0, 0]).then(|| (u64::from_le_bytes(last[8..].try_into().unwrap()), u64::from_le_bytes(clock.try_into().unwrap())))
+    let told = sidebar_of(frame);
+    match told.since[..] {
+        [(1, since)] => Some((since, told.clock)),
+        _ => None,
+    }
 }
 
 #[test]

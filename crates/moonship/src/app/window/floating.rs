@@ -39,6 +39,8 @@ pub(super) struct Floating {
 /// since when it shows, or whether the pointer holds it.
 pub(super) struct Shown {
     icon: Option<Icon>,
+    /// It says that something could not be done: its mark in red.
+    failed: bool,
     words: String,
     action: Option<(&'static str, isize)>,
     since: Instant,
@@ -142,9 +144,17 @@ impl Viewer {
         if toasts.len() >= TOASTS {
             toasts.remove(0);
         }
-        toasts.push(Shown { icon, words: words.into(), action, since: Instant::now(), held: false });
+        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false });
         view.waker().wake_after(TOAST_FOR);
         view.request_frame();
+    }
+
+    /// Says for a moment that something could not be done, and why.
+    pub(super) fn toast_failed(&mut self, view: View, words: impl Into<String>) {
+        self.toast(view, Some(Icon::Problem), words, None);
+        if let Some(shown) = self.floating.toasts.last_mut() {
+            shown.failed = true;
+        }
     }
 
     /// Where each toast stands: the newest at the bottom right, the older
@@ -160,7 +170,7 @@ impl Viewer {
             .iter()
             .rev()
             .map(|shown| {
-                let wide = look::toast_wide(&Self::toast_of(shown), scale).min(w - px(32.)).min(px(420.)).max(0);
+                let wide = look::toast_wide(&Self::toast_of(shown, &self.theme), scale).min(w - px(32.)).min(px(420.)).max(0);
                 y -= px(36.);
                 let r = Rect { x: w - px(16.) - wide, y, width: wide, height: px(36.) };
                 y -= px(8.);
@@ -171,8 +181,9 @@ impl Viewer {
         rects
     }
 
-    fn toast_of(shown: &Shown) -> Toast<'_> {
-        Toast { icon: shown.icon.map(|icon| (icon, [0x8e, 0x8e, 0x93])), words: &shown.words, action: shown.action.map(|(words, _)| words) }
+    fn toast_of<'a>(shown: &'a Shown, theme: &Theme) -> Toast<'a> {
+        let ink = if shown.failed { theme.status_label("error") } else { [0x8e, 0x8e, 0x93] };
+        Toast { icon: shown.icon.map(|icon| (icon, ink)), words: &shown.words, action: shown.action.map(|(words, _)| words) }
     }
 
     /// Where a toast's action is, inside it.
@@ -378,7 +389,7 @@ impl Viewer {
             over.push(Mark::Clip(None));
             let mut p = Paint { marks: over, scale };
             for (at, (shown, r)) in self.floating.toasts.iter().zip(self.toast_rects()).enumerate() {
-                look::toast(&mut p, r, &Self::toast_of(shown), self.floating.over_action == Some(at), &self.theme);
+                look::toast(&mut p, r, &Self::toast_of(shown, &self.theme), self.floating.over_action == Some(at), &self.theme);
             }
         }
         if let Some(menu) = &self.floating.menu {

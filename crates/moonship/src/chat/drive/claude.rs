@@ -4,6 +4,8 @@
 //! block is `<message>.<index>`, a step its tool call's id, a card its
 //! request's; so a frame heard twice changes the same item.
 
+mod parity;
+
 use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::chat::js::{self, J};
@@ -108,6 +110,9 @@ pub struct Claude {
     working: bool,
     stopping: bool,
     result: bool,
+    /// This turn said its plan is used up: its result, which says it too,
+    /// says it not twice.
+    limit_said: bool,
     /// Claude said it runs since this turn's message went: an idle before
     /// that belongs to the turn before.
     running: bool,
@@ -175,6 +180,11 @@ pub struct Claude {
     said_inside: HashMap<String, String>,
     /// What the conversation was last found to be named.
     called: String,
+    /// What the chat's panels asked and what they show (0.29).
+    parity: parity::Parity,
+    /// The conversation this one begins as a copy of, up to an answer:
+    /// Claude Code makes the copy as it takes the next message.
+    fork: Option<super::back::Fork>,
 }
 
 impl Claude {
@@ -220,6 +230,7 @@ impl Claude {
             begun: false,
             fresh: false,
             limit_until: None,
+            limit_said: false,
             after: None,
             after_since: None,
             background: false,
@@ -234,6 +245,8 @@ impl Claude {
             cost: None,
             said_inside: HashMap::new(),
             called: String::new(),
+            parity: Default::default(),
+            fork: None,
         };
         // One taken up again has its name already.
         claude.called();
@@ -247,11 +260,21 @@ impl Claude {
     }
 
     /// The conversation has begun at Claude's: kept in the journal's head.
+    /// A copy it began as is made by now.
     fn taken(&mut self) {
         if !self.begun {
             self.begun = true;
             self.events.push(Event::Chosen("begun", "yes".into()));
         }
+        if self.fork.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
+    }
+
+    /// Begins as a copy of another conversation, up to an answer of it,
+    /// as the head says.
+    pub fn forked(&mut self, fork: Option<super::back::Fork>) {
+        self.fork = fork;
     }
 
     /// Starts the agent only once process `pid` is gone.
@@ -262,7 +285,8 @@ impl Claude {
 
     /// What every chat with Claude can do.
     pub fn can() -> J {
-        J::Arr(["images", "steer", "queue", "compact", "stop"].map(J::from).to_vec())
+        // From 0.29 also: begin anew, and what its panels ask (`asked`).
+        J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
     }
 
     /// Starts `claude` without its interface, and asks it what it is.
@@ -322,7 +346,16 @@ impl Claude {
         if let Some(mode) = &self.mode {
             command.args(["--permission-mode", mode]);
         }
-        if self.resume {
+        if let Some(fork) = self.fork.clone().filter(|_| !self.begun) {
+            // A copy of another conversation up to an answer, made under
+            // this one's id as Claude takes the next message; the other
+            // stays as it is. Begun before anything was said: anew.
+            match &fork.at {
+                Some(at) => command.args(["--resume", &fork.from, "--fork-session", "--session-id", &self.session, "--resume-session-at", at]),
+                None => command.args(["--session-id", &self.session]),
+            };
+            command.env_remove("CLAUDE_CODE_RESUME_INTERRUPTED_TURN").env_remove("CLAUDE_CODE_RESUME_REASON");
+        } else if self.resume {
             // Without CLAUDE_CODE_RESUME_INTERRUPTED_TURN: with it, a turn
             // that was lost is taken up again by itself before the next
             // message (tried on 2.1.348): nothing is to run twice unasked.
@@ -417,6 +450,9 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
+        if self.heard_for_panel(&response) {
+            return;
+        }
         if response.str("request_id") != Some("initialize") {
             return;
         }
@@ -426,6 +462,7 @@ impl Claude {
         self.models = answer.arr("models").to_vec();
         self.name_model();
         self.commands = answer.arr("commands").to_vec();
+        self.told_of_itself(&answer);
         if let Some(mode) = answer.str("current_permission_mode") {
             self.current_mode = mode.to_owned();
         }
@@ -494,28 +531,43 @@ impl Claude {
             let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
             options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)));
         }
-        // Moonship's words, with Claude's own in `about`.
-        let mut modes = vec![("default", "Ask before edits", "Default"), ("acceptEdits", "Edit without asking", "Accept edits")];
+        // Moonship's words for every agent, each with what it means for
+        // Claude Code (0.29).
+        use super::{access_choice, plan_choice};
+        let mut choices = vec![
+            access_choice("default", "ask", "Asks before it edits a file or runs a command"),
+            access_choice("acceptEdits", "edits", "Edits files without asking, asks before commands"),
+        ];
         if found.is_none_or(|m| m.flag("supportsAutoMode")) {
-            modes.push(("auto", "Auto", "Auto mode"));
+            choices.push(access_choice("auto", "auto", "Decides what is safe to do unasked, asks about the rest"));
         }
-        modes.push(("plan", "Plan", "Plan mode"));
-        modes.push(("bypassPermissions", "Full access", "Bypass permissions"));
+        choices.push(plan_choice("plan", "Plans and changes nothing until you agree"));
+        choices.push(access_choice("bypassPermissions", "full", "Edits and runs anything without asking"));
         let mode = self.mode.clone().unwrap_or_else(|| if self.current_mode.is_empty() { "default".into() } else { self.current_mode.clone() });
         // The person's settings may start it in a mode Moonship offers no
         // way into: it is shown as what it is.
         if mode == "dontAsk" {
-            modes.push(("dontAsk", "Don’t ask", "Don’t ask"));
+            choices.push(J::obj().with("id", "dontAsk").with("name", "Don’t Ask").with("about", "Does only what your settings allow, and never asks"));
         }
-        let shown = modes.iter().find(|(id, _, _)| *id == mode).map_or(mode.as_str(), |(_, name, _)| name).to_owned();
-        let choices: Vec<J> = modes.iter().map(|(id, name, about)| J::obj().with("id", *id).with("name", *name).with("about", *about)).collect();
-        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
+        let shown = choices.iter().find(|c| c.str("id") == Some(mode.as_str())).and_then(|c| c.str("name")).unwrap_or(mode.as_str()).to_owned();
+        let mut option = J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices));
+        // While it plans, what it goes back to once the plan is agreed.
+        if mode == "plan" {
+            option.set("before", self.before_plan.clone().filter(|b| !b.is_empty() && b != "plan").unwrap_or_else(|| "default".into()));
+        }
+        options.push(option);
+        // Whether it thinks before it answers (0.29): on, as Claude Code
+        // begins, until it is turned off.
+        let thinking = if self.parity.thinking == Some(false) { "off" } else { "on" };
+        let choices = J::Arr(vec![J::obj().with("id", "on").with("name", "Think Before Answering"), J::obj().with("id", "off").with("name", "Answer Without Thinking")]);
+        options.push(J::obj().with("id", "thinking").with("name", "Thinking").with("value", thinking).with("shown", if thinking == "off" { "No thinking" } else { "" }).with("choices", choices));
         J::Arr(options)
     }
 
     fn system(&mut self, frame: &J) {
         match frame.str("subtype").unwrap_or_default() {
             "init" => {
+                self.heard_init(frame);
                 if let Some(session) = frame.str("session_id").filter(|s| *s != self.session) {
                     self.session = session.to_owned();
                     self.events.push(Event::Session(self.session.clone()));
@@ -1145,6 +1197,11 @@ impl Claude {
     fn failure(&mut self, error: &str, text: &str) {
         match error {
             "rate_limit" => {
+                // Its plan stops this turn: the chat may go on at the reset.
+                self.events.push(Event::State(J::obj().with("usedUp", true)));
+                if std::mem::replace(&mut self.limit_said, true) {
+                    return;
+                }
                 let until = self.limit_until;
                 let words = match until {
                     Some(until) => format!("Your usage limit is used up until {}.", clock(until)),
@@ -1166,12 +1223,13 @@ impl Claude {
 
     fn limit(&mut self, frame: &J) {
         let info = frame.get("rate_limit_info").cloned().unwrap_or_default();
-        let name = match info.str("rateLimitType") {
-            Some("five_hour") => "5-hour limit",
-            Some("seven_day") => "weekly limit",
-            Some("seven_day_opus") => "weekly Opus limit",
-            Some("seven_day_sonnet") => "weekly Sonnet limit",
-            _ => "usage limit",
+        const HOUR: f64 = 3_600_000.0;
+        let (name, span) = match info.str("rateLimitType") {
+            Some("five_hour") => ("5-hour limit", Some(5.0 * HOUR)),
+            Some("seven_day") => ("weekly limit", Some(168.0 * HOUR)),
+            Some("seven_day_opus") => ("weekly Opus limit", Some(168.0 * HOUR)),
+            Some("seven_day_sonnet") => ("weekly Sonnet limit", Some(168.0 * HOUR)),
+            _ => ("usage limit", None),
         };
         match info.str("status") {
             Some("allowed" | "allowed_warning") | None => {
@@ -1182,7 +1240,11 @@ impl Claude {
             Some(_) => {
                 if let Some(resets) = info.num("resetsAt") {
                     self.limit_until = Some(resets * 1000.0);
-                    self.events.push(Event::State(J::obj().with("limit", J::obj().with("until", resets * 1000.0).with("name", name))));
+                    let mut limit = J::obj().with("until", resets * 1000.0).with("name", name);
+                    if let Some(span) = span {
+                        limit.set("span", span);
+                    }
+                    self.events.push(Event::State(J::obj().with("limit", limit)));
                 }
             }
         }
@@ -1235,6 +1297,7 @@ impl Claude {
         self.stopping = false;
         self.result = false;
         self.own = false;
+        self.limit_said = false;
         let open: Vec<String> = self.tools.iter().filter(|(_, t)| !self.inside_behind(t.inside.as_deref())).map(|(id, _)| id.clone()).collect();
         for id in open {
             let Some(tool) = self.tools.remove(&id) else { continue };
@@ -1262,6 +1325,7 @@ impl Claude {
     /// given is sent again.
     fn lost(&mut self) {
         let Some(process) = self.process.take() else { return };
+        self.panels_lost();
         self.stop_behind();
         // Whether Claude got as far as reading what it was given.
         let was_ready = self.ready;
@@ -1281,6 +1345,9 @@ impl Claude {
             self.tried_fresh = true;
             self.fresh = true;
             self.begun = false;
+            if self.fork.take().is_some() {
+                self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+            }
             self.note("warn", "Claude Code has no record of this conversation on this computer: it goes on without what was said before.", None);
             true
         } else if last.contains("is already in use") && !self.tried_resume {
@@ -1339,10 +1406,15 @@ impl Claude {
 
 impl Driver for Claude {
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
-        self.process.as_ref().map(Process::fds).unwrap_or_default()
+        let mut fds = self.process.as_ref().map(Process::fds).unwrap_or_default();
+        fds.extend(self.shell_fds());
+        fds
     }
 
     fn ready(&mut self, fd: std::os::fd::RawFd) {
+        if self.shell_ready(fd) {
+            return;
+        }
         let Some(process) = self.process.as_mut() else { return };
         for line in process.read(fd) {
             self.frame(&line);
@@ -1354,13 +1426,14 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
         if !self.behind.is_empty() {
             self.tail_behind(now);
         }
+        self.shell_tick(now);
         if self.process.as_mut().is_some_and(Process::gone) {
             self.lost();
         } else if self.booted.is_some_and(|at| now >= at + BOOT) {
@@ -1379,18 +1452,14 @@ impl Driver for Claude {
         self.start()?;
         let uuid = uuid_of(message.key);
         let mut content: Vec<J> = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") && bytes.len() <= 5 << 20 => {
-                    let data = crate::resume::encoded(&bytes);
-                    content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
-                }
-                _ => text += &format!("\n\n[Attached file: {path}]"),
-            }
+        let (pictures, words) = super::given(message.files, true);
+        for (kind, bytes) in pictures {
+            let data = crate::resume::encoded(&bytes);
+            content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
         }
+        let text = format!("{}{words}", message.text);
+        // What lines run with ! printed meanwhile, as Claude Code gives it.
+        let text = self.with_ran(text);
         // Claude reads only the last text block: images first, then all the
         // words in one (orca.md, trap 1).
         content.push(J::obj().with("type", "text").with("text", text.trim_start_matches('\n')));
@@ -1526,6 +1595,14 @@ impl Driver for Claude {
                 }
                 self.effort = Some(value);
             }
+            // Thinking on or off, as ⌥T in Claude Code (0.29).
+            "thinking" => {
+                let on = value != "off";
+                self.parity.thinking = Some(on);
+                if live {
+                    self.control("set_max_thinking_tokens", J::obj().with("max_thinking_tokens", if on { J::Null } else { J::from(0.0) }));
+                }
+            }
             "mode" => {
                 if value == "plan" && self.current_mode != "plan" {
                     self.before_plan = Some(self.current_mode.clone());
@@ -1556,6 +1633,10 @@ impl Driver for Claude {
         }
     }
 
+    fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        self.panel_asks(key, what, request)
+    }
+
     fn commands(&mut self) -> J {
         J::Arr(
             self.commands
@@ -1568,7 +1649,7 @@ impl Driver for Claude {
         )
     }
 
-    fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
+    fn control(&mut self, what: &str, request: &J) -> Result<(), String> {
         match what {
             "compact" => {
                 if self.working {
@@ -1581,7 +1662,9 @@ impl Driver for Claude {
                 let uuid = uuid_of(&crate::chat::journal_id());
                 let turn = format!("t-{uuid}");
                 self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", js::now_ms())));
-                let content = J::Arr(vec![J::obj().with("type", "text").with("text", "/compact")]);
+                // What it is to keep, where it was said (0.29).
+                let words = request.str("words").map(str::trim).filter(|w| !w.is_empty()).map_or_else(|| "/compact".to_owned(), |w| format!("/compact {w}"));
+                let content = J::Arr(vec![J::obj().with("type", "text").with("text", words)]);
                 self.running = false;
                 self.result = false;
                 self.own = false;
@@ -1597,6 +1680,9 @@ impl Driver for Claude {
                 self.working = true;
                 Ok(())
             }
+            // Begins anew (0.29), as `/clear` does in Claude Code: another
+            // conversation at Claude's; what was said stays in sight here.
+            "clear" => self.clear(),
             _ => Err("Claude Code does not do that here yet.".into()),
         }
     }
@@ -1616,12 +1702,17 @@ impl Driver for Claude {
         if self.working {
             return Err("Claude Code is working: stop it first.".into());
         }
+        // Its own program cannot begin a copy up to an answer.
+        if self.fork.is_some() && !self.begun {
+            return Err("Claude Code goes on from there with the next message: send it, then show the Terminal.".into());
+        }
         // Only once this agent is proven gone does the other start.
         if let Some(mut process) = self.process.take() {
             process.rest();
             self.stop_behind();
         }
         self.ready = false;
+        self.booted = None;
         let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
         command.args(profile_words());
@@ -1636,8 +1727,22 @@ impl Driver for Claude {
                 command.args([flag, chosen]);
             }
         }
-        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CLAUDECODE");
+        // It tells which conversation it holds, through Moonship's hook: the
+        // Core keeps that for the chat alone (parity).
+        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("CLAUDECODE");
         Ok(command)
+    }
+
+    fn tells(&self) -> Option<&'static str> {
+        Some("claude")
+    }
+
+    fn says(&self, pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::Said> {
+        parity::own_record(pid, begun)
+    }
+
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        self.take_up_session(session)
     }
 
     fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
@@ -1650,7 +1755,13 @@ impl Driver for Claude {
         self.name_model();
         self.called();
         let (session, after, folder) = (self.session.clone(), after.map(uuid_of), self.folder.clone());
-        Box::new(move || said_since(&session, after.as_deref(), &folder))
+        Box::new(move || {
+            read_since(&session, after.as_deref(), &folder).unwrap_or_else(|| {
+                // A conversation where nothing was said yet has no record:
+                // there is nothing to read (parity).
+                if after.is_none() && transcript(&session).is_none() { Vec::new() } else { vec![J::obj().with("unread", true)] }
+            })
+        })
     }
 
     fn blocked(&self) -> bool {
@@ -1665,11 +1776,58 @@ impl Driver for Claude {
         }
     }
 
+    fn can_go_back(&self) -> bool {
+        true
+    }
+
+    fn go_back(&mut self, message: &J, _before: Option<&str>) -> Result<(), String> {
+        let key = message.str("key").unwrap_or_default();
+        if self.working {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        // A copy not made yet is cut in the conversation it copies.
+        let source = match &self.fork {
+            Some(fork) if !self.begun => fork.from.clone(),
+            _ => self.session.clone(),
+        };
+        let at = super::back::claude_before(&source, &uuid_of(key)).ok_or("Claude Code has no record of that message on this computer, so it cannot go back to it.")?;
+        // The next message starts Claude anew, as a copy up to there under
+        // an id of its own: the conversation it had stays whole.
+        self.rest();
+        let fork = super::back::Fork { from: source, at };
+        self.session = uuid_of(&crate::chat::journal_id());
+        self.begun = false;
+        self.resume = false;
+        self.fresh = false;
+        self.tried_fresh = false;
+        self.tried_resume = false;
+        self.events.push(Event::Session(self.session.clone()));
+        self.events.push(Event::Chosen("begun", "no".into()));
+        self.events.push(Event::Head(J::obj().with("fork", fork.json())));
+        self.fork = Some(fork);
+        Ok(())
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        if self.working {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        let session = was.str("session").filter(|s| crate::resume::uuid(s)).ok_or("The conversation before is not known.")?;
+        self.rest();
+        self.session = session.to_owned();
+        self.begun = was.str("begun") == Some("yes");
+        self.fork = super::back::Fork::of(was.get("fork"));
+        self.resume = self.begun || transcript(&self.session).is_some();
+        Ok(())
+    }
+
     fn rest(&mut self) -> bool {
         let Some(mut process) = self.process.take() else { return false };
+        self.panels_lost();
         process.rest();
         self.stop_behind();
         self.ready = false;
+        self.booted = None;
         self.held.clear();
         self.sent.clear();
         true
@@ -2198,16 +2356,22 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
 /// Claude said and did in it, as items. For a conversation that went on
 /// in a Terminal, or began there.
 pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
+    read_since(session, after, folder).unwrap_or_default()
+}
+
+/// As `said_since`; none where it cannot be read: no transcript, or one
+/// without the message `after`.
+fn read_since(session: &str, after: Option<&str>, folder: &str) -> Option<Vec<J>> {
     use std::io::BufRead;
-    let Some((path, file)) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file))) else { return Vec::new() };
+    let (path, file) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file)))?;
     let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(&path, &meta));
     let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
     let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines);
-    let Some(after) = after else { return items };
+    let Some(after) = after else { return Some(items) };
     // What follows the turn of that message: it is known already.
     let (user, turn) = (format!("u-{after}"), format!("t-{after}"));
-    let Some(at) = items.iter().position(|item| item.str("id") == Some(user.as_str())) else { return Vec::new() };
-    items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect()
+    let at = items.iter().position(|item| item.str("id") == Some(user.as_str()))?;
+    Some(items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect())
 }
 
 /// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in
@@ -2257,8 +2421,14 @@ pub fn config_file() -> Option<PathBuf> {
     }
 }
 
+/// Claude Code's own folder, where its program keeps the person's memory,
+/// settings, sub-agents and commands (0.29).
+pub fn own_folder() -> Option<PathBuf> {
+    claude_env("CLAUDE_CONFIG_DIR").or_else(|| claude_env("HOME").map(|h| h.join(".claude")))
+}
+
 pub fn transcript(session: &str) -> Option<PathBuf> {
-    let config = claude_env("CLAUDE_CONFIG_DIR").or_else(|| claude_env("HOME").map(|h| h.join(".claude")))?;
+    let config = own_folder()?;
     kept_in(&config, session)
 }
 

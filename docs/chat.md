@@ -24,8 +24,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   followed there, and offers no change of form that stops an agent. A client that remembers how a person looks at a
   conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
   chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
-  socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
-  Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one serves both.
+  socket and lines for as long as it has clients and a minute more, and while a message waits to be typed, keeps
+  nothing on the disk, and ends when the Terminal, its conversation or its program ends, a chat takes the Terminal, or
+  Moonship stays out of reach for a minute (the moments of an update are waited through). What it could not type then
+  (0.29) is kept by the agent's conversation, `failed` with its words and `why`, and the next chat of that conversation
+  on the computer shows it after what was said. Started twice at once, one serves both.
   Which conversation a Terminal shows (0.19.1): the one its program told of (OSC 7577, or the hook), until that program
   takes its Status back. Claude Code does as it leaves a session to the background (`←`), where the session goes on in a
   process of its own, under another id, with a transcript that begins with a copy. From then on `talks` has the
@@ -42,7 +45,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   none where two could be meant. An Antigravity is there with the conversation whose lock (`presence/ID.lock`) it keeps
   open, while it has written down where its own server is heard. A follower joins either's server as one more client
   (ADR-0023): nothing is typed into the Terminal.
-  `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
+  `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what waits after a stop goes on, `{"do":"go"}`;
+  `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
@@ -50,6 +54,19 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
   something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
+- A chat's agent in its terminal form tells how its conversation is resumed as any agent in a Terminal does (OSC 7577,
+  Claude Code through Moonship's hook) since 0.29. The Core keeps what each program other than the chat's own told in
+  a chat's Terminal aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in
+  what is saved for a restore or passed on at a handoff; it goes with the Terminal. Once the program is gone the chat
+  tells its own report again with a pair `mark=N` (a Core of before leaves the key unread) and asks
+  `Held { id, pid, mark }`, tag 66, answered `Text`: "waiting" until the Core heard that mark, and so all the program
+  wrote before it; then when it told it, in seconds since 1970 by its own clock, and its command, a line each; "clear"
+  where it took that back, which says nothing of which
+  conversation (Codex takes it back for one not written down yet, a sub-agent's or under Full Access) but where Pi
+  took it back before the chat ended it: a new one without a file; nothing where it told nothing.
+  Only the chat program of Terminal `id` is told: any other caller hears nothing, and asking changes nothing. A Core
+  of before answers `Failed`, and would take such a report for the Terminal's own agent: the chat asks `Held` with
+  pid 0 and mark 0 as it starts, and its agent's program is given `OSC7577_TOKEN` only once a Core answered it.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, those installed
 there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23; from 0.29 `pi`, `opencode` and each agent of
@@ -94,13 +111,19 @@ by. What Pi streams comes as items: its thinking, words, steps (an edit's patch 
 shows, a note when it retries or compacts (`"of":"compact"` with `from` and `to` in tokens). Its models and thinking
 levels are its options, its context and what the conversation used (`usage`) its state; `can` has "compact". Stop is
 Pi's `abort`, and what waited in its queue comes back to the chat's. What an extension asks (select, confirm, input,
-editor) is a card; a confirmation allowed "for the rest of this chat" is not asked again. A message that begins with
-`!` runs as a command as in Pi's own prompt, `!!` without its output going to the model. Signed out (no provider it can
+editor) is a card; a confirmation allowed "for the rest of this chat" is not asked again. `can` has "shell": a line
+the person typed after a `!` (`{"do":"shell"}`, below) runs as a command as in Pi's own prompt, in a turn of its own,
+`!!` without its output going to the model; a message is words, one that begins with `!` too. A picture goes whole
+as for every agent (`send`, below), and by its path where Pi's model takes none. Signed out (no provider it can
 use, or Pi's own words for a key or a sign-in that failed), the message is not sent and `"signin":true` shows the
 Terminal. `moonship chat --agent pi --resume ID` goes on with a conversation Pi keeps; `form terminal` puts `pi
 --session ID` in the Terminal once Pi rests. Pi typed into a shell tells its conversation itself (OSC 7577, `pi --session
 ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads Pi's file of it as it grows, types a
-message into Pi's prompt as for Claude Code, and stops it with one Esc.
+message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
+its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
+refused, not typed. Neither a message nor a `shell` line is typed while Pi is stopped (Ctrl-Z) or another
+program has the Terminal in front: a message stays `sending` with its `why`, a line gets a note that it waits, and
+each goes once Pi is in front again.
 
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
 and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
@@ -155,7 +178,8 @@ answers with
     {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit"}
 
 and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
-or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`); then the `state`.
+or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`); then the `draft`
+where there is one (0.29), then the `state`.
 `{"ready":true,"n":815}` ends this first part. Every line of the first part carries the `n` it brings the client to. An
 epoch is one run of numbering; it changes when the program starts anew or the conversation is cleared. A client with
 another epoch drops what it held. An id is never another item's later, in an epoch to come either: what a client keeps by
@@ -173,6 +197,17 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           waited and was taken back, or what came since where the Terminal goes on from
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
+    {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
+                                          client last wrote it (0.29); `at` and `by` say when and who, `after` the number
+                                          of the next message the chat makes. An empty `text` with no quotes or files is a
+                                          field emptied: a client that holds older words for this chat lets them go rather
+                                          than bring them back. A message the chat sent at a client's word (it has the
+                                          request's `key`) whose number is at least `after` and that says the same words
+                                          (sent, sending, waiting or unsure) takes a draft of words alone along: the chat
+                                          tells it emptied, at its start and at that message. History a follower reads
+                                          back, a message moved back to wait, and one typed in the Terminal never do; one
+                                          with quotes or files stays. What a client that keeps no draft (0.28) changed or
+                                          cleared without sending is not known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
@@ -182,9 +217,18 @@ STATE:
      "turn":{"began":1797…,"doing":"Running cargo bench"},          only while a turn runs
      "options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id","name","about"?}]},
                 {"id":"effort",…},{"id":"mode",…},{"id":"fast",…}],  only what this agent has; "locked":true while it can't change
+          A choice of "mode" may carry, since 0.29, "access":"ask|edits|auto|full": what it lets the agent do unasked,
+          the same four for every agent, its `name` "Ask First", "Accept Edits", "Auto", "Full Access" and its `about`
+          what that means for this agent; or "plan":true for the mode that plans first and changes nothing ("Plan
+          First"). While the plan's choice holds, the option has "before": the access choice it goes back to. A client
+          shows the access choices as one control and the plan's as a switch beside it; choices with neither are the
+          agent's own and are shown as they are. A client before 0.29 shows every choice by its name
      "asks":["i40"],                      items that wait for an answer, oldest first
-     "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves
-     "can":["images","steer","queue","terminal","compact","clear","stop"],   "hard" too, ten seconds into a stop;
+     "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves;
+                                          "Paused since you stopped it." after a stop while some waited (0.29): `go`
+                                          sends them, and the pause ends by itself once none waits
+     "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
+                                          "move" and "draft": it takes the requests of 0.29 below;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all, and what is sent
                                           meanwhile goes on to the agent (Codex, 0.23); without it a client stops a
@@ -192,7 +236,17 @@ STATE:
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
-     "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
+     "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
+     "usedUp":{"until":1797…,"passed":true?,"missed":"terminal|conversation"?}?,
+                                          its plan stopped the last turn and nothing happened since: no turn, no
+                                          message, the same conversation (0.29); `until` where the agent told when
+                                          the plan starts anew (Claude Code and Codex). A limit told in a turn that
+                                          ended well is none. `passed`: that time was over when it stopped, so it
+                                          does not go on. `missed`: it was to go on, and did not, because what was
+                                          said in the Terminal could not be read back, or which conversation the
+                                          chat holds could not be told
+     "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29); `can` has
+                                          "go-on" while `usedUp` has an `until` and nothing waits in `queue`
      "background":3?,                     sub-agents still at work in the background; absent when none
      "usage":{"input":1200000,"cached":980000,"output":45000,"cost":4.12?}?,   the tokens the whole conversation
                                           used (0.29): read fresh, read from the cache, written; `cost` in US dollars
@@ -226,7 +280,13 @@ has no `turn`; a message sent into a running turn has it.
             was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
             lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
-            else now." (a picker, a pager, a question) when it cannot go. Words that begin with `!` go with a
+            else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
+            or another program has the Terminal in front, nothing is typed there: the message stays `sending`
+            with `why` "Claude Code in Terminal 2 is stopped or behind another program: bring it to the front
+            and try again." and goes once Claude Code is in front again. The Core does that check as it writes
+            (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
+            chat then looks itself whether the agent's own process is stopped in its terminal, and else types
+            as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a
             space before them, so that they stay words. Files go as their paths in its words, and stay on
             that computer for 30 days; Claude Code takes a picture in from its path (0.19.2). When the Terminal
             shows something of its own in place of its prompt (after `/model`, or with such a failure), a note
@@ -305,6 +365,36 @@ has no `turn`; a message sent into a running turn has it.
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
             is back): stopped, joined and waited for like any other.
+            `"checkpoint":{"before","head"?,"after"?,"then"?,"base"?}` (0.29): the files of the chat's folder as Git
+            trees, kept in the repository's own object store under `refs/moonship/checkpoints/CHAT` (never a branch,
+            the person's index, HEAD or stash; never pushed), when the turn began (`before`, with the commit `head`
+            then) and ended (`after`, `then`). `base` is `before` with what commits older than the turn brought in
+            (a pull, a merge) and, in a folder of a larger repository, what changed outside the folder, laid over:
+            the turn's own changes are those between `base` (else `before`) and `after`, `files`, `add` and `del`
+            their counts. Files Git ignores are not kept, nor a file over 10 MB, one that cannot be read or one
+            that is no regular file or link (a pipe, a socket, a device: never opened): each is left out of the
+            tree, and its commit's record names it (`named PATH`, a backslash before a backslash, line break or
+            carriage return in it; `unnamed` past 20 000 names), nor the files of a repository of its own inside
+            (named as its folder, `named vendor/lib/`; nothing under it, nor under a submodule's link, is written or
+            removed by taking files back), nor any new file where there are more than
+            20 000 of them or more than 200 MB in all (then `"unkept":true`, and a note `unkept-TURN` after the
+            first turn it happens to); files are kept and written back byte for byte, no filter, line end change,
+            hook or signature check of the repository's running, and no blob is taken from the index where a
+            filter other than Git LFS's is set up. A checkpoint that could not be made, or whose tree holds fewer
+            files than the folder's listing, is said once on its turn, in a note `unrecorded-TURN` (with `turn`)
+            with the reason. A chain keeps at most
+            200 checkpoints and none older than 30 days, and goes with the conversation or its workspace. No Git
+            repository: no `checkpoint`; nor where the repository's work tree is the home folder or `/`, in a
+            partial clone, past about a million files, or where the program cannot use its folder for temporary
+            files, where a note `checkpoints-off` says so once. A
+            message waits at most 5 seconds for the files to be kept before it goes (after two such waits, none for
+            five minutes). A turn whose message went before they were, or that began with no message from here, has
+            its files kept as it begins; they are its `before` only where they are the tree of the last checkpoint
+            done before it was seen to begin, and no file of them changed in any way since that one began (the
+            program keeps one at its start, at each turn's end and after files are taken back). Else, and in a
+            folder resting from slow checkpoints, it has no `before`, and its note `unrecorded-TURN` says why ("its
+            files were not yet kept when it began." or "its files were not kept when it began, and some had changed
+            since they last were.").
 
 ### What a client asks
 
@@ -317,7 +407,21 @@ A Terminal may show another conversation by the time a request comes there, as a
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
 
-    {"key","do":"send","text","files":[FILE_ID],"when":"now|after"}     now: read at the agent's next step; after: in the queue
+    {"key","do":"send","text","files":[FILE_ID],"when":"now|after","place"?}     now: read at the agent's next step; after: in the
+                                                                     queue, at `place` there from 0 where given (0.29),
+                                                                     else last. A person's client may name a file already
+                                                                     on this computer in `files` as {"path","name","type"}
+                                                                     (0.29), a file of at most 50 MB as an upload is; a
+                                                                     program in a Terminal sends upload ids only. One
+                                                                     that cannot be read where the agent runs is refused,
+                                                                     before the send and again before it goes from the
+                                                                     queue (0.29). Every agent is given a picture of at
+                                                                     most 5 MB whole, kind and size looked at before it is
+                                                                     read; a larger one goes by its path with words that
+                                                                     say so ("orbit.png, 12 MB, is given by its path."),
+                                                                     also in a note of the conversation; an agent that
+                                                                     takes no pictures gets each by its path, as any other
+                                                                     file
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
@@ -325,7 +429,33 @@ other conversation there refuses the request (0.19.1). Versions before take it f
          person's next message, sent as any other. Nothing said is dropped.
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
     {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
-    {"key","do":"edit","id":"i44","text"} {"do":"drop","id":"i44"} {"do":"go"}        the queue; go: send the held ones
+    {"key","do":"edit","id":"i44","text","files"?} {"do":"drop","id":"i44"} {"do":"go"}   the queue; go: send the held ones;
+                                                                     `files` (0.29) as in `send`, in place of its own
+    {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
+                                                                     from 0; past the end it goes last
+    {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that
+                                                                     runs where `can` has "steer", else as the next turn,
+                                                                     past a held queue. "It is not waiting any more." where
+                                                                     it went meanwhile
+    {"key","do":"draft","text","quotes"?:[QUOTE],"files"?:[FILE]}    (0.29) what stands in the field, as the client has it
+                                                                     now: its words at most 1 MB, its quotes' words at most
+                                                                     1 MB together, and the `draft` line it makes at most
+                                                                     3 MB as it is told (a 0.28 phone drops a line of 4 MB);
+                                                                     else an error, and nothing is kept or told. Told to
+                                                                     every client as `draft` and kept beside the
+                                                                     conversation, so a window, a phone or the same window
+                                                                     after a restart or an update finds it. A client says it
+                                                                     a moment after the person stops typing, and at once
+                                                                     when the field is emptied or sent. A client whose draft
+                                                                     was refused keeps it as its own: a `draft` told later
+                                                                     does not take its place. A window holds its quotes to
+                                                                     1 MB together: one past that goes as a file of its own,
+                                                                     as a long paste does
+         QUOTE: {"from":"src/render.rs, lines 12 to 30","text","code"?:"rust"}, where it was taken and what; `code` (a
+         language, or "") where it is code. A message is sent with its quotes in its `text`, each a Markdown quote
+         ("> " lines) whose first line says in bold where it is from, code fenced inside it, then the person's words.
+         FILE: as an item's `files`: {"name","type","bytes","path","w"?,"h"?}, files on this computer; "pasted":412 (its
+         lines) for a long paste kept as a file, which a client may show as words again
     {"key","do":"page","before":"i12","count":40}                    → {"re","items":[…],"more":true}; no `before`: the end;
                                                                      at most 200, and at most about 1 MB of them, the
                                                                      newest: `more` says what is left
@@ -348,10 +478,176 @@ other conversation there refuses the request (0.19.1). Versions before take it f
     {"key","do":"act","id":"i50","action":"continue-at-reset"}       the action of a note
     {"key","do":"act","id":"i61","action":"stop"}                    stops a step that says `"stop":true`, and nothing
                                                                      else (0.29); an older program answers with an error
+    {"key","do":"go-on","at":"reset|off"}                            → {"re","at":1797…}: reset sends “continue” once
+                                                                     the plan of `usedUp` starts anew, only while that
+                                                                     stopped turn is still the last thing: no turn, no
+                                                                     message of anyone's, nothing waiting, no stop since,
+                                                                     the same profile, the same conversation of its
+                                                                     agent's (its `session`, as the agent tells it, and
+                                                                     as it says at the time: `/clear`, `/new`, going back
+                                                                     or a copy in its place each take it off); else it is
+                                                                     taken off unsaid. Off and any stop take it off.
+                                                                     Refused without `usedUp` and its `until`, with
+                                                                     `passed`, while a message waits, or a day after the
+                                                                     reset (0.29). The note action
+                                                                     continue-at-reset does the same. The “continue” it
+                                                                     sends has "by":"Moonship at the reset"
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has
-                                                                     "terminal"
+                                                                     "terminal"; a compact may carry "words" (0.29):
+                                                                     what Claude Code is to keep. Back in the chat
+                                                                     (0.29) it holds the conversation its Terminal
+                                                                     held: where one was begun or taken up there, a
+                                                                     note `note-…` "A new conversation began in the
+                                                                     Terminal.", its items from the start and its
+                                                                     `session`; the one before stays to resume.
+                                                                     Claude Code's own record of that very process,
+                                                                     read as the chat tells it to go, counts as its
+                                                                     report does: where they differ, the later by its
+                                                                     own time. Where
+                                                                     nothing tells, a note `untold-…` says so for that
+                                                                     return and the chat goes on at no reset; an
+                                                                     answer within a minute still takes the other up.
+                                                                     Against a Core of before, the note
+                                                                     `untold-earlier` says so once
+    {"key","do":"rewind","id":MESSAGE,"files"?:true}                 (0.29, where `can` has "rewind") back to before a
+                                                                     message that began a turn: it and all after it go
+                                                                     (`gone`), the agent goes back too (Claude Code from
+                                                                     the record before it, Codex with `thread/rollback`),
+                                                                     and → {"re","ok":true,"text","files"} the message's
+                                                                     words and files, for the field. With `files`, the
+                                                                     folder's files first go back to the turn's
+                                                                     `before`, what stood there kept as a checkpoint
+                                                                     first; Git is asked all it must be before the
+                                                                     first file changes (an error then: nothing
+                                                                     changed). A file not kept then or now, one the
+                                                                     ignore rules of then or of now ignore, one below a
+                                                                     link or a file where a folder was, one a sparse
+                                                                     checkout keeps out, and one that changed
+                                                                     meanwhile stays and is named; where the record of
+                                                                     then could not name all it left out, so does each
+                                                                     file it does not hold; one that
+                                                                     cannot be written stays as it was, is named too,
+                                                                     and the undo still brings all back; new files left
+                                                                     out of either checkpoint stay, and the note says
+                                                                     so. Refused while another agent works in the
+                                                                     folder, in any Terminal of this computer's
+                                                                     Moonship, as its Core tells (the error names it),
+                                                                     and where that cannot be told within 2 seconds.
+                                                                     If the agent then cannot go back, the files are
+                                                                     put back first and the error says how that went.
+                                                                     A note `back-…` says what
+                                                                     happened, with the action `undo`; refused while it
+                                                                     works, asks, or goes on in its Terminal
+    {"key","do":"undo"}                                              the last going back, while no message was sent
+                                                                     since (also the note's `undo`); its files only
+                                                                     where each is still as the going back left it: a
+                                                                     file changed or made since stays, and a note
+                                                                     `undone-…` names those it left as they are
+    {"key","do":"continued","chat":CHAT}                             (0.29) chat CHAT of this computer, begun with `--as
+                                                                     continue` from this one, says so: a note
+                                                                     `continued-CHAT` names its agent, once. Checked
+                                                                     against CHAT's journal; any client may say it
+
+The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory", "rules"
+and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", "shell", "background", "thinking",
+"review" where the agent has them); an older program answers that it does not know the request, and a client leaves the
+panel out. These answers may come after others: by their key, once the agent or a look at its files has answered, within
+20 seconds, else "Claude Code did not answer. Try again." (the agent's name) or "The files did not answer in time. Try
+again." A look is read anew each time; a change counts once for its key.
+
+    {"key","do":"look","at":"status"}                                → {"re","agent","version"?,"email"?,"plan"?,"folder",
+                                                                     "place","branch"?,"session"?,"model"?,"effort"?,
+                                                                     "mode"?,"profile"?}: `place` is the folder from home
+                                                                     with ~; "status" is in every chat's `can`
+    {"key","do":"look","at":"context"}                               → {"re","used","of","compacts"?,"kinds":[{"name",
+                                                                     "tokens","later"?}],"files"?:[{"path","shown",
+                                                                     "tokens","link"?}]}: what fills it by kind, as
+                                                                     Claude Code counts it; `later`: loaded when it is
+                                                                     used; `link`: below
+    {"key","do":"look","at":"mcp"}                                   → {"re","servers":[{"name","state":"on|off|signin|
+                                                                     starting|failed|ready","where"?,"why"?,"version"?,
+                                                                     "tools":[{"name","about"}],"can":["toggle",
+                                                                     "reconnect","signin"]}]}
+    {"key","do":"mcp","server","act":"on|off|reconnect"}             → the servers as `look` gives them, after the change
+    {"key","do":"mcp","server","act":"signin"}                       → {"re","url"?,"waits"}: the page to sign in on;
+                                                                     `waits`: Claude Code waits for the address the
+                                                                     browser ends on
+    {"key","do":"mcp","server","act":"finish","address"}             → the servers, once signed in
+    {"key","do":"look","at":"memory"}                                → {"re","files":[{"path","shown","kind","about",
+                                                                     "there","lines"?,"link"?}],"targets":[{"path","shown",
+                                                                     "name"}]} in the order the agent reads them; `link`:
+                                                                     the file is a link out of the folder it is listed
+                                                                     from, and this is where it leads ("" for nowhere): a
+                                                                     client shows it as a link and does not open it on a
+                                                                     press
+    {"key","do":"remember","file","text"}                            → the memory files, with "added": a point added at the
+                                                                     end of `file`, which must be one of the targets
+    {"key","do":"look","at":"rules"}                                 → {"re","rules":[{"rule","list":"allow|ask|deny|folder|
+                                                                     unread","file","shown","where","fixed"?,"why"?}]}:
+                                                                     `unread` with `why`, never changed: a settings file
+                                                                     that is not strict JSON, a line of Codex's rules
+                                                                     with more than one rule or one not read whole
+    {"key","do":"forget","file","list","rule"}                       → the rules, without that one, named by what it says:
+                                                                     cut out of the file where it stands, with its comma
+                                                                     and the white space that went with it, every other
+                                                                     byte as it was; refused, the file untouched, where
+                                                                     the rule is written twice in its list
+
+A change (`remember`, `forget`) is made to the file a link leads to, so that the link stays one: one in the agent's own
+folder wherever it really is; one in the project only where it really is in the project too, whether a link of its own
+or a linked folder on its way leads there (the project is the repository, or the folder where the repository is the home
+folder or above it); one above the project within the project its link is in; or a file the panel lists. A link that
+leads nowhere or elsewhere is refused, and so is a file this user may not write ("settings.json is read-only, so it was
+not changed."). One change to a file at a time; a file another program changed meanwhile is read and changed again. A
+file of more than one name (`CLAUDE.md` and `AGENTS.md` as one, hard linked) is written where it is, so that it stays
+one file; any other is written beside it and put in its place. What a change left beside a file
+(`.<name>.moonship-<pid>-<n>`) goes at the next change to it, once its program has ended or five minutes after.
+    {"key","do":"look","at":"agents"}                                → {"re","agents":[{"name","about","kind","path"?,
+                                                                     "shown"?,"model"?,"tools"?,"link"?}]}: the
+                                                                     project's, the person's, then the agent's own
+                                                                     ("built-in")
+    {"key","do":"new-agent"}                                         → the sub-agents with "made": a new file in the
+                                                                     project's .claude/agents
+    {"key","do":"look","at":"review"}                                → {"re","git","on"?,"branches"?,"commits"?:[{"sha",
+                                                                     "title"}],"changed"?}
+    {"key","do":"review","target":"changes|branch|commit|custom","branch"?,"sha"?,"title"?,"instructions"?}
+                                                                     Codex reviews it; what it finds comes as items
+    {"key","do":"shell","command"}                                   the line runs in the chat's folder as the agent's own
+                                                                     `!` runs it, and the agent is told it: a `step` item
+                                                                     with "verb":"run","by":"you"; Claude Code takes the
+                                                                     line and its output with the next message, as Pi
+                                                                     does. A message is never run, for any agent. A client
+                                                                     sends it only for one line whose `!` the person
+                                                                     typed into the empty field; a text with a line
+                                                                     break, or one pasted, quoted or brought back, is
+                                                                     sent as words
+    {"key","do":"shell","stop":true}                                 stops the line that runs
+    {"key","do":"background"}                                        the command the agent runs now goes on in the
+                                                                     background (Claude Code)
+    {"key","do":"option","id":"thinking","value":"on|off"}           Claude Code thinks before it answers, or not; kept in
+                                                                     the head as `thinking`
+    {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own
+                                                                     (0.29): a new conversation begins, said by a note;
+                                                                     refused while Claude Code runs anything in the
+                                                                     background, with what it runs and how to end it
+
+A chat begun as a copy of another of this computer, up to the end of a turn (0.29): `chat:AGENT --from CHAT --at ITEM`
+(ITEM an answer, or a turn) forks it, the same agent going on from its own copy of the conversation (Claude Code
+`--resume --fork-session --resume-session-at`, Codex `thread/fork` with the turns after left out); `--as side` makes it a
+side question, beside the chat (what is said there does not go back); `--as continue` lets any agent go on with it,
+told what was said with its first message (the first message whole, the last four turns whole, each turn between in a
+line with the files it changed, at most 48 KB, and the files as they are now); `--as own` forks it into a workspace of its own, a new branch
+`ms/fork-…` at the turn's commit with its files laid over. `--draft TEXT` puts words in its field, unsent; `--first
+TEXT` sends them. Its hello has `"from":{"chat","at","as","agent","name"}`, and `draft` until a message is sent in it.
+Antigravity forks nothing: `--as continue` only. Its journal's `title` says where it comes from: "Fork of …",
+"Side question", "Continued: …". `moonship chat rewind ID MESSAGE [--files]`, `undo ID`, `turns ID` and `brief ID` do the
+same from a shell outside Moonship.
+
+What one turn changed is reviewed as Changes reviews a commit (`Review`, tag 45): its source the byte 3 where a commit's
+is 2, then the two trees as byte strings (20 bytes each, or 32 where the repository names objects by SHA-256), `base` or `before` and `after`. A host
+before 0.29 refuses the request; one whose repository no longer has a tree says "not found".
 
 ## Rules that keep trust
 

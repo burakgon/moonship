@@ -52,11 +52,12 @@ extension EnvironmentValues {
 /// A row in the reading column: its leading edge where the stack had it.
 struct ChatListColumn<Content: View>: View {
     let content: Content
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18).frame(maxWidth: 720).frame(maxWidth: .infinity)
+            .padding(.horizontal, 18).frame(maxWidth: measure).frame(maxWidth: .infinity)
     }
 }
 
@@ -412,7 +413,7 @@ final class ChatListView: UIView, UICollectionViewDelegate {
 
     private func make() -> Made {
         let items = ChatFeed.whole(feed.items, more: feed.more)
-        let rows = ChatFeed.rows(Array(items), state: feed.state, opened: feed.opened)
+        let rows = ChatFeed.rows(Array(items), state: feed.state, opened: feed.opened, over: feed.over)
         let running = items.last { $0.kind == "turn" && $0["end"] == nil }
         var cut = rows.count
         if let running, let at = rows.firstIndex(where: { $0.id == "turn-" + running.id }) { cut = at }

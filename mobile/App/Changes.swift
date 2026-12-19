@@ -23,6 +23,7 @@ struct ChangesView: View {
     var inPanel = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.openURL) private var openURL
+    @Environment(\.theme) private var theme
     @State private var repo: Repository?
     @State private var failure: String?
     @State private var revision = UUID()
@@ -35,6 +36,9 @@ struct ChangesView: View {
     @State private var proposing: PullRequestPreview?
     @State private var pushing: PushPreview?
     @State private var issue: String?
+    /// A step of 0.29 that asks first, and the stash a discard kept, for Undo.
+    @State private var asking: OnwardQuestion?
+    @State private var discarded: String?
 
     private var item: ProjectWorkspace? { host.projects.row(for: terminal.id)?.workspace }
     private var ship: ShipStatus? { item.flatMap { host.projects.ships[$0.id.key] } }
@@ -81,6 +85,12 @@ struct ChangesView: View {
                     branchLine
                     pullRequestLine
                     nextStep
+                    if let paused = ship?.paused {
+                        PausedSection(
+                            paused: paused, branch: ship?.branch ?? "", busy: busy,
+                            settle: { path, how in settle(path, how) }, hand: { hand(paused) },
+                            take: { onward($0) })
+                    }
                     fileSection
                     commitSection
                     if let failure {
@@ -95,7 +105,8 @@ struct ChangesView: View {
                 .padding(.horizontal, 8).padding(.bottom, 20)
             }
             .refreshable { refresh(github: true) }
-            .background(inPanel ? Color.clear : Ink.card)
+            // In OLED the sheet's own ground, the one every sheet has.
+            .background(inPanel || theme.background == 0 ? Color.clear : Ink.card)
             .navigationTitle(inPanel ? "" : String(localized: "Changes")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !inPanel {
@@ -115,7 +126,7 @@ struct ChangesView: View {
             NavigationStack {
                 CommitSheet(preview: preview) { message, paths in commit(preview, message: message, paths: paths) }
             }
-            .presentationBackground(Ink.card)
+            .sheetGround(theme.background == 0 ? theme.raisedSheet : Ink.card)
         }
         .sheet(item: $proposing) { preview in
             NavigationStack {
@@ -123,7 +134,7 @@ struct ChangesView: View {
                     open(preview, title: title, body: body, draft: draft)
                 }
             }
-            .presentationBackground(Ink.card)
+            .sheetGround(theme.background == 0 ? theme.raisedSheet : Ink.card)
         }
         .confirmationDialog(
             pushing.map { String(localized: "Push \($0.branch) to \($0.remote)?") } ?? "",
@@ -136,6 +147,15 @@ struct ChangesView: View {
             Text(
                 "Hooks run on \(fleet.computerName(host)) before it goes to \(preview.destination). \(preview.signed ? String(localized: "The commits are signed there.") : "")"
             )
+        }
+        .alert(
+            Text(verbatim: asking?.title ?? ""), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            presenting: asking
+        ) { question in
+            Button(question.button, role: question.step == .continue ? nil : .destructive) { answer(question) }
+            Button("Cancel", role: .cancel) {}
+        } message: { question in
+            Text(verbatim: question.message)
         }
         .alert("Changes", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
@@ -162,7 +182,12 @@ struct ChangesView: View {
     @ViewBuilder private var pullRequestLine: some View {
         if let pr = ship?.pr {
             Button {
-                if let url = URL(string: pr.url) { openURL(url) }
+                // A computer that reads pull requests shows its page here.
+                if host.readsPulls {
+                    fleet.panel = .pull(host.id, terminal.id)
+                } else if let url = URL(string: pr.url) {
+                    openURL(url)
+                }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.pull").font(.system(size: 13))
@@ -186,23 +211,32 @@ struct ChangesView: View {
     /// The one wide button that names what comes next, and a menu of the
     /// other steps that can be taken. When nothing comes next, a quiet line.
     @ViewBuilder private var nextStep: some View {
-        if let ship, ship.next != .none {
+        let onwardLabel = ship.flatMap { Onward.label($0.step, $0) }
+        if let ship, onwardLabel != nil || (ship.next != .none && ship.step != "none") {
             HStack(spacing: 0) {
                 Button {
-                    take(ship.next)
+                    if onwardLabel != nil { onwardFirst(ship) } else { take(ship.next) }
                 } label: {
                     Group {
-                        if busy { ProgressView().tint(Ink.buttonLabel) } else { Text(label(ship.next, ship)) }
+                        if busy {
+                            ProgressView().tint(Ink.buttonLabel)
+                        } else {
+                            Text(onwardLabel ?? label(ship.next, ship))
+                        }
                     }
                     .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(busy || !host.canInteract)
                 .accessibilityIdentifier("next-step")
-                let others = steps(ship).filter { $0 != ship.next }
-                if !others.isEmpty {
+                let others = steps(ship).filter { onwardLabel != nil || $0 != ship.next }
+                let more = onwardSteps(ship)
+                if !others.isEmpty || !more.isEmpty {
                     Rectangle().fill(Ink.buttonLabel.opacity(0.18)).frame(width: 1, height: 44)
                     Menu {
                         ForEach(others, id: \.self) { step in Button(label(step, ship)) { take(step) } }
+                        ForEach(more, id: \.0) { step in
+                            Button(step.0, role: step.1 == .discard ? .destructive : nil) { onward(step.1) }
+                        }
                     } label: {
                         Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
                             .frame(width: 44, height: 44).contentShape(.rect)
@@ -212,9 +246,33 @@ struct ChangesView: View {
             }
             .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 12))
             .buttonStyle(.plain).padding(.horizontal, 4).padding(.bottom, 4)
-            if let result { quiet(result) }
-        } else if let line = result ?? ship.flatMap({ $0.reason.isEmpty ? nil : $0.reason }) {
-            quiet(line)
+            if let result {
+                said(result)
+            } else if !ship.why.isEmpty, onwardLabel != nil {
+                quiet(ship.why)
+            }
+        } else if let line = result ?? ship.flatMap({ ($0.step.isEmpty ? $0.reason : $0.why).nilIfEmpty }) {
+            said(line)
+            if let ship, !onwardSteps(ship).isEmpty, result == nil {
+                HStack(spacing: 14) {
+                    ForEach(onwardSteps(ship), id: \.0) { step in
+                        Button(step.0, role: step.1 == .discard ? .destructive : nil) { onward(step.1) }
+                            .font(.footnote.weight(.semibold)).disabled(busy)
+                    }
+                }
+                .padding(.horizontal, 10).padding(.top, 6)
+            }
+        }
+    }
+
+    /// The result of a step, with Undo after a discard.
+    private func said(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            quiet(text)
+            if let stash = discarded, result == text {
+                Button("Undo") { restore(stash) }.font(.footnote.weight(.semibold)).disabled(busy)
+                    .accessibilityIdentifier("changes-undo")
+            }
         }
     }
 
@@ -345,7 +403,11 @@ struct ChangesView: View {
         guard let item, let bridge = host.bridge, !busy else { return }
         switch step {
         case .view:
-            if let url = (ship?.pr?.url).flatMap(URL.init(string:)) { openURL(url) }
+            if host.readsPulls {
+                fleet.panel = .pull(host.id, terminal.id)
+            } else if let url = (ship?.pr?.url).flatMap(URL.init(string:)) {
+                openURL(url)
+            }
         case .delete:
             fleet.panel = .delete(host.id, item)
         case .commit, .push, .open:
@@ -413,6 +475,192 @@ struct ChangesView: View {
                 issue = error.localizedDescription
             }
             refresh(github: true)
+        }
+    }
+
+    // MARK: Steps of 0.29
+
+    /// The steps of 0.29 under the arrow: those that are not the button's.
+    private func onwardSteps(_ ship: ShipStatus) -> [(String, OnwardStep)] {
+        guard !ship.step.isEmpty, ship.paused == nil else { return [] }
+        var steps = [(String, OnwardStep)]()
+        if ship.behind > 0, ship.step != "pull", !ship.rewritten { steps.append((String(localized: "Pull"), .pull)) }
+        if ship.baseNew > 0, ship.step != "update" {
+            steps.append(
+                (String(localized: "Update from \(Onward.plain(ship.baseFrom.isEmpty ? ship.base : ship.baseFrom))"), .update))
+        }
+        if ship.keptStash != nil { steps.append((String(localized: "Restore What You Kept"), .restore)) }
+        if !ship.remote.isEmpty { steps.append((String(localized: "Fetch from \(ship.remote)"), .fetch)) }
+        if ship.files > 0 { steps.append((String(localized: "Discard All Changes…"), .discard)) }
+        return steps
+    }
+
+    private func onwardFirst(_ ship: ShipStatus) {
+        switch ship.step {
+        case "pull": onward(.pull)
+        case "update": onward(.update)
+        case "continue": onward(.continue)
+        case "replace": onward(.replace)
+        default: break
+        }
+    }
+
+    /// Asks the computer for the step's preview, then takes it: at once for
+    /// pull, update and a continue that runs no hooks; after a question for
+    /// abort, discard and a continue that does.
+    private func onward(_ step: OnwardStep) {
+        guard let item, !busy else { return }
+        let id = item.id.word
+        busy = true
+        result = nil
+        discarded = nil
+        Task {
+            defer { busy = false }
+            switch step {
+            case .fetch:
+                switch await host.projectAnswer(["fetch", id]) {
+                case .success(let answer): result = answer["message"]?.string
+                case .failure(let refusal): issue = refusal.words
+                }
+                refresh(github: true)
+                return
+            case .restore:
+                if let stash = ship?.keptStash { await restoring(stash) }
+                return
+            default: break
+            }
+            let asked = await host.projectAnswer([step.words, id])
+            guard case .success(let preview) = asked else {
+                if case .failure(let refusal) = asked { issue = refusal.words }
+                return
+            }
+            guard let key = preview["key"]?.string else { return }
+            let operation = Onward.operationWord(preview["operation"]?.string ?? "merge")
+            let yes = [step.words, id, key]
+            switch step {
+            case .replace:
+                // As the window asks: how many commits of the remote it
+                // takes the place of, and only where the remote stood then.
+                let lease = preview["lease"]?.string ?? ""
+                let remote = [preview["remote"]?.string, preview["target"]?.string].compactMap { $0 }
+                    .joined(separator: "/")
+                let count = preview["replacing"]?.int ?? 0
+                guard preview["replaces"]?.bool == true, !lease.isEmpty else {
+                    await finish(yes)
+                    return
+                }
+                asking = OnwardQuestion(
+                    step: step, words: yes + ["replace", lease],
+                    title: String(localized: "Replace \(remote)?"),
+                    message: count == 1
+                        ? String(localized: "The push takes the place of 1 commit on \(remote) that this branch no longer has. It stays only where someone else has it.")
+                        : String(localized: "The push takes the place of \(count) commits on \(remote) that this branch no longer has. They stay only where someone else has them."),
+                    button: String(localized: "Push and Replace"))
+            case .continue where preview["hooks"]?.bool == true:
+                asking = OnwardQuestion(
+                    step: step, words: yes, title: String(localized: "Continue the \(operation)?"),
+                    message: String(localized: "The repository's hooks run on \(fleet.computerName(host)) as it commits."),
+                    button: String(localized: "Continue"))
+            case .abort:
+                asking = OnwardQuestion(
+                    step: step, words: yes, title: String(localized: "Abort the \(operation)?"),
+                    message: String(
+                        localized: "The branch goes back to before it began. The files settled meanwhile go back with it."),
+                    button: String(localized: "Abort"))
+            case .discard:
+                let paths = preview["paths"]?.strings ?? []
+                let named = paths.prefix(6).joined(separator: "\n") + (paths.count > 6 ? "\n…" : "")
+                asking = OnwardQuestion(
+                    step: step, words: yes,
+                    title: paths.count == 1
+                        ? String(localized: "Discard 1 File?") : String(localized: "Discard \(paths.count) Files?"),
+                    message: named + "\n\n"
+                        + String(localized: "They are kept in Git's stash first, and Undo brings them back."),
+                    button: String(localized: "Discard"))
+            default:
+                await finish(yes)
+            }
+        }
+    }
+
+    private func answer(_ question: OnwardQuestion) {
+        asking = nil
+        busy = true
+        Task {
+            defer { busy = false }
+            // What changed while it was asked is asked again, as it is now.
+            if await finish(question.words) {
+                busy = false
+                onward(question.step)
+            }
+        }
+    }
+
+    /// Takes a step with its key, and says what it did; true where the
+    /// workspace or its remote changed since the preview.
+    @discardableResult private func finish(_ words: [String]) async -> Bool {
+        var changed = false
+        switch await host.projectAnswer(words) {
+        case .success(let answer):
+            result = answer["message"]?.string
+            if words.first == "discard" { discarded = answer["kept"]?.string }
+        case .failure(let refusal):
+            changed = refusal.words.contains("changed since the preview") || refusal.words.contains("changed while you were asked")
+            if changed { result = refusal.words } else { issue = refusal.words }
+        }
+        refresh(github: words.first == "pull" || words.first == "push")
+        return changed
+    }
+
+    private func settle(_ path: String, _ how: String) {
+        guard let item, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            switch await host.projectAnswer(["resolve", item.id.word]) {
+            case .success(let preview):
+                guard let key = preview["key"]?.string else { return }
+                await finish(["resolve", item.id.word, key, how, path])
+            case .failure(let refusal): issue = refusal.words
+            }
+        }
+    }
+
+    private func restore(_ stash: String) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            await restoring(stash)
+        }
+    }
+
+    private func restoring(_ stash: String) async {
+        guard let item else { return }
+        switch await host.projectAnswer(["restore", item.id.word, stash]) {
+        case .success(let answer):
+            result = answer["message"]?.string
+            discarded = nil
+        case .failure(let refusal): issue = refusal.words
+        }
+        refresh()
+    }
+
+    /// The conflict, as a message in the field of the workspace's chat, to
+    /// be read before it is sent; copied where it has none.
+    private func hand(_ paused: ShipStatus.Paused) {
+        let words = Onward.conflictWords(paused, branch: ship?.branch ?? "")
+        let chats = host.projects.row(for: terminal.id)?.terminals.compactMap { host.terminals[$0] }
+            .filter { $0.chatID != nil } ?? []
+        if let chat = chats.first {
+            let feed = chat.chatFeed()
+            feed.draft = feed.draft.isEmpty ? words : feed.draft + "\n\n" + words
+            feed.typed()
+            fleet.panel = nil
+            fleet.select(host, chat.id)
+        } else {
+            UIPasteboard.general.string = words
+            result = String(localized: "Copied: this workspace has no chat to put it in.")
         }
     }
 

@@ -32,7 +32,26 @@ const ERRORS: &[&str] = &[
     OVERLOAD,
     UNKNOWN,
     OFFLINE,
+    SPACES,
+    NO_SIDE,
+    SIDE_GONE,
+    SIDE_SAME,
 ];
+
+/// How a diff is shaped, since 0.29: whitespace hidden, the whole file, and
+/// of a file in conflict one side against the version both started from.
+/// A host before 0.29 refuses a call with any of them.
+pub const HIDE_SPACE: u8 = 1;
+pub const WHOLE: u8 = 2;
+pub const OURS: u8 = 4;
+pub const THEIRS: u8 = 8;
+const SHAPES: u8 = HIDE_SPACE | WHOLE | OURS | THEIRS;
+
+/// Whether a reason is that the other computer did not take the call, as
+/// one before a shape does.
+pub fn older(reason: &str) -> bool {
+    reason == UPDATE
+}
 
 /// What a window says for a reason. A computer's own words are fixed, since
 /// older windows know them by heart, and some name what a window had before
@@ -55,6 +74,53 @@ enum Source {
     Working,
     Catalog,
     Revision([u8; 32]),
+    /// What one turn of a chat changed, between two trees its checkpoints
+    /// kept (0.29), by their object ids: 20 bytes each, or 32 where the
+    /// repository names objects by SHA-256.
+    Turn(Trees),
+}
+
+/// Two trees, the first the turn began with and the second it ended with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trees {
+    from: [u8; 32],
+    to: [u8; 32],
+    wide: bool,
+}
+
+impl Trees {
+    /// Two object ids as Git writes them: forty or sixty-four hexadecimal
+    /// digits, both alike.
+    pub fn of(from: &str, to: &str) -> Option<Trees> {
+        let raw = |hex: &str| -> Option<([u8; 32], usize)> {
+            if !matches!(hex.len(), 40 | 64) {
+                return None;
+            }
+            let mut out = [0u8; 32];
+            for (byte, digits) in out.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+                *byte = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
+            }
+            Some((out, hex.len() / 2))
+        };
+        let ((from, a), (to, b)) = (raw(from)?, raw(to)?);
+        (a == b).then_some(Trees { from, to, wide: a == 32 })
+    }
+
+    fn len(&self) -> usize {
+        if self.wide { 32 } else { 20 }
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    pub fn began_hex(&self) -> String {
+        Self::hex(&self.from[..self.len()])
+    }
+
+    pub fn ended_hex(&self) -> String {
+        Self::hex(&self.to[..self.len()])
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +138,8 @@ pub struct Call {
     place: Place,
     selected: Option<[u8; 32]>,
     digest: Option<[u8; 32]>,
+    /// Of a saved workspace only.
+    shape: u8,
 }
 impl Call {
     pub fn list(id: u32, folder: &str) -> Self {
@@ -89,7 +157,15 @@ impl Call {
         Some(Self::of(Place::Workspace(bytes)))
     }
     fn of(place: Place) -> Self {
-        Self { source: Source::Working, place, selected: None, digest: None }
+        Self { source: Source::Working, place, selected: None, digest: None, shape: 0 }
+    }
+    /// The same, shaped. A Terminal's folder is as it was before.
+    pub fn shaped(self, shape: u8) -> Self {
+        let shape = if matches!(self.place, Place::Workspace(_)) { shape & SHAPES } else { 0 };
+        Self { shape, ..self }
+    }
+    pub fn shape(&self) -> u8 {
+        self.shape
     }
     /// As windows from before 0.17 ask for the commits and the branches.
     #[cfg(test)]
@@ -104,6 +180,16 @@ impl Call {
     pub fn compare(self, key: [u8; 32]) -> Self {
         Self {
             source: Source::Revision(key),
+            selected: None,
+            digest: None,
+            ..self
+        }
+    }
+    /// What one turn of a chat changed (0.29). A host before it refuses
+    /// the call: the source's length is one it does not take.
+    pub fn turn(self, trees: Trees) -> Self {
+        Self {
+            source: Source::Turn(trees),
             selected: None,
             digest: None,
             ..self
@@ -130,8 +216,10 @@ impl Call {
     pub fn write(self, w: &mut Writer) {
         // No Terminal has the number 0, and no older reader takes a folder
         // of this length.
+        // A shape goes after the id: no host before it takes that length.
         match self.place {
             Place::Terminal(id, folder) => w.u32(id).bytes(&folder),
+            Place::Workspace(id) if self.shape != 0 => w.u32(0).bytes(&[&id[..], &[self.shape]].concat()),
             Place::Workspace(id) => w.u32(0).bytes(&id),
         };
         // Invalid selection lengths for pre-history hosts. An older
@@ -145,6 +233,9 @@ impl Call {
             Source::Revision(key) => {
                 w.bytes(&[2]).bytes(&key);
             }
+            Source::Turn(trees) => {
+                w.bytes(&[3]).bytes(&trees.from[..trees.len()]).bytes(&trees.to[..trees.len()]);
+            }
         }
         if let Some(hash) = self.selected {
             w.bytes(&hash);
@@ -156,8 +247,16 @@ impl Call {
     pub fn read(r: &mut Reader) -> Option<Self> {
         let id = r.u32()?;
         let folder = r.bytes()?;
-        let place = match id {
-            0 => Place::Workspace(folder.try_into().ok()?),
+        let mut shape = 0;
+        let place = match (id, folder.len()) {
+            (0, 17) => {
+                shape = *folder.last()?;
+                if shape == 0 || shape & !SHAPES != 0 {
+                    return None;
+                }
+                Place::Workspace(folder.get(..16)?.try_into().ok()?)
+            }
+            (0, _) => Place::Workspace(folder.try_into().ok()?),
             _ => Place::Terminal(id, folder.try_into().ok()?),
         };
         let mut source = Source::Working;
@@ -171,6 +270,21 @@ impl Call {
                 }
                 [2] => {
                     source = Source::Revision(r.bytes()?.try_into().ok()?);
+                    if r.0.is_empty() {
+                        None
+                    } else {
+                        Some(r.bytes()?.try_into().ok()?)
+                    }
+                }
+                [3] => {
+                    let (from, to) = (r.bytes()?, r.bytes()?);
+                    if from.len() != to.len() || !matches!(from.len(), 20 | 32) {
+                        return None;
+                    }
+                    let mut trees = Trees { from: [0; 32], to: [0; 32], wide: from.len() == 32 };
+                    trees.from[..from.len()].copy_from_slice(from);
+                    trees.to[..to.len()].copy_from_slice(to);
+                    source = Source::Turn(trees);
                     if r.0.is_empty() {
                         None
                     } else {
@@ -195,6 +309,7 @@ impl Call {
             place,
             selected,
             digest,
+            shape,
         })
     }
 }
@@ -386,19 +501,20 @@ pub(super) fn perform(folder: &Path, call: Call) -> Result<Answer> {
         let comparison = match (call.source, call.place) {
             (Source::Revision(rev), Place::Terminal(..)) => history::Comparison::resolve(&root, rev)?,
             (Source::Revision(rev), Place::Workspace(_)) => history::Comparison::of_workspace(&root, rev)?,
+            (Source::Turn(trees), _) => history::Comparison::of_trees(&root, &trees.began_hex(), &trees.ended_hex())?,
             _ => return history::catalog(&root).map(Answer::Catalog),
         };
         let Some(hash) = call.selected else {
             return Ok(Answer::Files(comparison.list));
         };
-        return comparison.preview(chosen(&comparison.list, hash)?).map(Answer::Preview);
+        return comparison.preview(chosen(&comparison.list, hash)?, call.shape).map(Answer::Preview);
     }
     if let Place::Workspace(_) = call.place {
         let files = changed::list(&repository(folder)?)?;
         let Some(hash) = call.selected else {
             return Ok(Answer::Files(files));
         };
-        return changed::patch(&files.root, chosen(&files, hash)?).map(Answer::Preview);
+        return changed::patch(&files.root, chosen(&files, hash)?, call.shape).map(Answer::Preview);
     }
     let files = list(folder)?;
     let Some(hash) = call.selected else {

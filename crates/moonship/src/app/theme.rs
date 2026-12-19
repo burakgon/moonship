@@ -540,7 +540,7 @@ pub fn run_remove(name: &str) -> Result<(), String> {
 }
 
 /// Where Ghostty looks for named theme files, in order.
-fn ghostty_theme_dirs() -> Vec<PathBuf> {
+pub(crate) fn ghostty_theme_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
     if let Some(config) = config.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))) {

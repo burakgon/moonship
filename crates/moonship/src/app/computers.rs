@@ -542,7 +542,7 @@ impl Computers {
         self.focus = Some(Spot::Address);
     }
 
-    fn add(&mut self) {
+    pub fn add(&mut self) {
         self.face = Face::Form(self.draft.take().unwrap_or_else(Form::adding));
         self.focus = Some(Spot::Address);
         self.select_field();

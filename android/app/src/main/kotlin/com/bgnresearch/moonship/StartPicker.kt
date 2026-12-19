@@ -92,13 +92,14 @@ internal fun StartChipButton(form: StartForm) {
 internal fun StartPicker(form: StartForm) {
     val host = form.host
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val profiles = host.agentProfiles.orEmpty()
     val profile = form.profile
+    // A hidden profile is offered by no picker; one chosen already stays in sight.
+    val profiles = host.agentProfiles.orEmpty().filter { !it.hidden || it.id == profile?.id }
     val say = appWords()
     LaunchedEffect(host) { host.readPlans() }
     LaunchedEffect(host, profile?.program) { profile?.program?.let { host.readModels(it) } }
-    ModalBottomSheet(onDismissRequest = { form.choosing = false }, sheetState = state, containerColor = ink.card, contentColor = ink.text,
-        sheetMaxWidth = 560.dp, modifier = Modifier.testTag("picker-sheet")) {
+    ModalBottomSheet(onDismissRequest = { form.choosing = false }, sheetState = state, containerColor = ink.sheet, contentColor = ink.text,
+        sheetMaxWidth = 560.dp, modifier = Modifier.sheetEdge().testTag("picker-sheet")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(t(R.string.start_with), Modifier.weight(1f).semantics { heading() }, color = ink.text, fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 2)
@@ -133,7 +134,7 @@ internal fun StartPicker(form: StartForm) {
 /** A profile: its tile, the agent's and the profile's names, what its plan has left, and a check where it is the one chosen. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PickerRow(host: Computer, profile: AgentProfile, chosen: Boolean, say: Words, choose: () -> Unit) {
+internal fun PickerRow(host: Computer, profile: AgentProfile, chosen: Boolean, say: Words, choose: () -> Unit) {
     val reading = host.reading(profile)
     val left = host.planLeft(profile, say)
     val faint = if (reading?.problem == PlanReading.Problem.SignedOut) .5f else 1f
@@ -142,6 +143,18 @@ private fun PickerRow(host: Computer, profile: AgentProfile, chosen: Boolean, sa
         .filter { it.isNotEmpty() }.joinToString(", ")
     // The profile's own arguments, which go with every start; what the one chosen starts with is under the list.
     val arguments = profile.arguments.trim()
+    // A used-up plan says when it starts anew, in red, and what starts in its place (0.29).
+    val usedUp = host.usedUp(profile)
+    val instead = usedUp?.let { host.startsInstead(profile) }
+    val clock = planClock(System.currentTimeMillis() / 1000)
+    val resets = usedUp?.takeIf { it > 0 }?.let { ResetWords.at(it, System.currentTimeMillis(), clock.zone, clock.locale, clock.hours24, ending = false) }
+    val outWords = when {
+        usedUp == null -> null
+        resets != null && instead != null -> t(R.string.picker_until_instead, resets, instead.title)
+        resets != null -> t(R.string.picker_until, resets)
+        instead != null -> t(R.string.picker_instead, instead.title)
+        else -> null
+    }
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = choose)
         .semantics(mergeDescendants = true) {
             contentDescription = profile.title
@@ -151,13 +164,16 @@ private fun PickerRow(host: Computer, profile: AgentProfile, chosen: Boolean, sa
         AgentTile(profile.program, 26.dp, Modifier.alpha(faint))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            FlowRow(Modifier.alpha(faint), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            FlowRow(Modifier.alpha(faint), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.Center) {
                 Text(profile.program.label, color = ink.text, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                ProfileDot(profile, Modifier.align(Alignment.CenterVertically))
                 if (profile.account.isNotEmpty()) Text(profile.account, color = ink.muted, fontSize = 17.sp, lineHeight = 22.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
             if (arguments.isNotEmpty()) Text(codeAfter(arguments, 0), Modifier.testTag("picker-arguments-" + profile.id), color = ink.muted,
                 fontSize = 14.sp, lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (outWords != null) Text(outWords, Modifier.testTag("picker-out-" + profile.id), color = ink.danger, fontSize = 14.sp,
+                lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (tall) PlanShare(left)
         }
         if (!tall) {

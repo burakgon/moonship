@@ -55,6 +55,64 @@ fn next<'a>(
     ("none", error)
 }
 
+/// The next step as Moonship 0.29 tells it, beside `next` for those before
+/// it: also pull, update from the base, replace the remote branch after a
+/// rewrite and continue a paused operation; and one line that says what
+/// the step is about, or why there is none.
+fn step(p: &ship::Progress, paused: &ship::Paused, next: &str, reason: &str) -> (&'static str, String) {
+    let count = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
+    if paused.operation.is_some() {
+        return match paused.unresolved.len() {
+            0 if paused.conflicts.is_empty() => ("continue", String::new()),
+            0 => ("continue", "Nothing is in conflict any more.".into()),
+            n => ("none", format!("{} in conflict.", if n == 1 { "1 file is".into() } else { format!("{n} files are") })),
+        };
+    }
+    let target = p.push.as_ref().map(|push| format!("{}/{}", push.remote, push.target)).unwrap_or_default();
+    if next == "commit" {
+        return ("commit", String::new());
+    }
+    if next == "delete" {
+        return ("delete", String::new());
+    }
+    if p.push.is_some() && p.behind_count > 0 && !p.blocked {
+        if p.rewritten {
+            let theirs = count(p.behind_count, "commit");
+            return ("replace", format!("This branch was rewritten: it takes the place of the {theirs} on {target}."));
+        }
+        let mine = if p.ahead > 0 { format!(" They are merged with your {}.", count(p.ahead, "commit")) } else { String::new() };
+        return ("pull", format!("{target} has {} new.{mine}", count(p.behind_count, "commit")));
+    }
+    if next == "push" {
+        return ("push", String::new());
+    }
+    if !reason.is_empty() && next == "none" && p.blocked {
+        return ("none", reason.to_owned());
+    }
+    // An open pull request is what comes next; its branch is updated from
+    // the menu beside it, as GitHub offers too.
+    if next == "view" {
+        return ("view", String::new());
+    }
+    if p.base_new > 0 && p.base != p.branch && !p.blocked && reason != ACCESS {
+        let from = if p.base_from.is_empty() { p.base.as_str() } else { p.base_from.as_str() };
+        return ("update", format!("{from} has {} new: update first.", count(p.base_new, "commit")));
+    }
+    if next == "open" {
+        return ("open", String::new());
+    }
+    let why = if !reason.is_empty() {
+        reason.to_owned()
+    } else if p.behind && p.behind_count == 0 {
+        "Its remote has commits that this computer has not fetched yet.".into()
+    } else if p.ahead == 0 && p.published {
+        "Nothing to commit. Everything is pushed.".into()
+    } else {
+        "Nothing to commit.".into()
+    };
+    ("none", why)
+}
+
 pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: bool) -> Result<String, String> {
     let mut git = true;
     let mut p = ship::progress(folder).unwrap_or_else(|reason| match super::super::checkout::describe(folder) {
@@ -91,6 +149,11 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         }
     }
     let (next, reason) = if git { next(folder, &p, &repo, server.as_ref(), &error) } else { ("none", PLAIN) };
+    let paused = if git { ship::paused(folder) } else { ship::Paused::default() };
+    if p.branch.is_empty() {
+        p.branch.clone_from(&paused.branch);
+    }
+    let (step, why) = if git { step(&p, &paused, next, reason) } else { ("none", PLAIN.to_owned()) };
     let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
     let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
     let own = if p.base == p.branch { None } else { review::own(folder, &p.head, &p.base).unwrap_or_default() };
@@ -98,13 +161,40 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         concat!(
             r#"{{"version":1,"workspace":{},"git":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
             r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
-            r#""pr":{},"next":"{}","reason":{},"changes":[{}],"commits":{}}}"#,
+            r#""pr":{},"next":"{}","reason":{},"changes":[{}],"commits":{},"#,
+            r#""behind":{},"baseNew":{},"baseFrom":{},"rewritten":{},"paused":{},"step":"{}","why":{},"kept":{},"recent":[{}]}}"#,
         ),
         quoted(id), git, quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.changes.files.len(),
         p.changes.added, p.changes.removed, p.changes.complete, p.ahead, p.published, quoted(remote), quoted(target),
         quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason), rows(&p.changes),
         own.as_ref().map_or_else(|| "null".into(), commits),
+        p.behind_count, p.base_new, quoted(&p.base_from), p.rewritten, held(&paused), step, quoted(&why),
+        kept(folder, git, &p.branch),
+        // A branch with nothing of its own, as its base is: its newest commits.
+        if own.as_ref().is_some_and(|own| !own.commits.is_empty()) || !git { String::new() } else { recent(folder, &p.head) },
     ))
+}
+
+/// What was kept in Git's stash when the person last switched away from
+/// this branch, while it is there: `{"stash":OID,"to":BRANCH}`, or null.
+fn kept(folder: &str, git: bool, branch: &str) -> String {
+    match ship::kept(folder, branch).filter(|_| git && !branch.is_empty()) {
+        Some((stash, to)) => format!(r#"{{"stash":"{stash}","to":{}}}"#, quoted(&to)),
+        None => "null".into(),
+    }
+}
+
+/// A paused operation, or null.
+fn held(paused: &ship::Paused) -> String {
+    let Some(operation) = paused.operation else { return "null".into() };
+    let list = |paths: &[String]| paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",");
+    let (at, of) = paused.step.unwrap_or_default();
+    format!(
+        r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}],"kinds":[{}],"settled":[{}]}}"#,
+        operation.word(), quoted(&paused.onto), quoted(&paused.branch), list(&paused.conflicts), list(&paused.unresolved),
+        paused.kinds.iter().map(|kind| format!("\"{}\"", kind.word())).collect::<Vec<_>>().join(","),
+        paused.settled.iter().zip(paused.undoable.iter().chain(std::iter::repeat(&false))).map(|((path, took, kind), undo)| format!(r#"{{"path":{},"took":"{}","kind":"{}","undo":{undo}}}"#, quoted(path), took.word(), kind.word())).collect::<Vec<_>>().join(","),
+    )
 }
 
 fn rows(changes: &Changes) -> String {
@@ -118,6 +208,12 @@ fn rows(changes: &Changes) -> String {
         )
     };
     changes.files.iter().map(row).collect::<Vec<_>>().join(",")
+}
+
+fn recent(folder: &str, head: &str) -> String {
+    let hex = |key: &[u8; 32]| key.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let list = review::recent(folder, head).unwrap_or_default();
+    list.iter().map(|c| format!(r#"{{"key":"{}","subject":{},"time":{}}}"#, hex(&c.key), quoted(&c.subject), c.time)).collect::<Vec<_>>().join(",")
 }
 
 fn commits(own: &review::Own) -> String {
