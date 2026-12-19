@@ -35,7 +35,7 @@
     <string name="pull_threads">Review threads · %1$d</string>
     <string name="pull_answer_review">Answer the Review</string>
     <string name="pull_reviewers">Reviewers</string>
-    <string name="pull_size">+%1$d −%2$d · %3$d files</string>
+    <string name="pull_size">+%1$d −%2$d · %3$s</string>
     <string name="pull_stands_merged">It is merged.</string>
     <string name="pull_stands_closed">It is closed without a merge.</string>
     <string name="pull_stands_conflicts">It conflicts with %1$s: the conflicts are resolved before it can merge.</string>

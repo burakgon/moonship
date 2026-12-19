@@ -377,7 +377,7 @@ private fun PullHead(pull: JSONObject) {
             Text(visibleText(pull.text("branch", 200)) + " → " + visibleText(pull.text("base", 200)), Modifier.weight(1f, false), color = ink.muted,
                 fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
-        Text(t(R.string.pull_size, pull.whole("added"), pull.whole("removed"), pull.whole("files")) + " · " + visibleText(pull.text("author", 100)),
+        Text(t(R.string.pull_size, pull.whole("added"), pull.whole("removed"), pull.whole("files").coerceAtMost(Int.MAX_VALUE.toLong()).toInt().let { pluralStringResource(R.plurals.file_count, it, it) }) + " · " + visibleText(pull.text("author", 100)),
             color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

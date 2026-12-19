@@ -35,7 +35,7 @@
     <string name="pull_threads">İnceleme konuşmaları · %1$d</string>
     <string name="pull_answer_review">İncelemeyi Yanıtla</string>
     <string name="pull_reviewers">İnceleyenler</string>
-    <string name="pull_size">+%1$d −%2$d · %3$d dosya</string>
+    <string name="pull_size">+%1$d −%2$d · %3$s</string>
     <string name="pull_stands_merged">Birleştirildi.</string>
     <string name="pull_stands_closed">Birleştirilmeden kapandı.</string>
     <string name="pull_stands_conflicts">%1$s ile çakışıyor: birleşebilmesi için çakışmalar çözülmeli.</string>
