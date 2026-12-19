@@ -131,8 +131,10 @@ impl Moonship {
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
-            // The clock of scheduled tasks looks a second after its Core starts.
-            .env("MOONSHIP_TASKS_CLOCK", "1")
+            // The clock of scheduled tasks runs in this Core, beside its own
+            // restore file, and looks a second after it starts.
+            .env("MOONSHIP_TASKS_CLOCK", "on")
+            .env("MOONSHIP_TASKS_SETTLE", "1")
             // Nothing keeps the computer awake for a test, but the
             // stand-in one names in `awake-tool`.
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.dir.join("awake-tool")).unwrap_or_default().trim())

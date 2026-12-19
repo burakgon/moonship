@@ -26,14 +26,18 @@ const LOOK: Duration = Duration::from_secs(10);
 /// The most missed times counted one by one.
 const COUNTED: usize = 1000;
 
-/// Starts the clock, unless `MOONSHIP_TASKS_CLOCK` is `off`; a number
-/// there is the seconds it settles for, as a test wants it shorter.
+/// Starts the clock where `rule` lets it; `MOONSHIP_TASKS_SETTLE` is the
+/// seconds it settles for, as a test wants it shorter.
 pub fn start() {
-    let settle = match std::env::var("MOONSHIP_TASKS_CLOCK").as_deref() {
-        Ok("off") => return,
-        Ok(seconds) => seconds.parse().ok().filter(|s| *s <= 300).map_or(SETTLE, Duration::from_secs),
-        Err(_) => SETTLE,
-    };
+    let own = |name: &str, standard: Option<std::path::PathBuf>| std::env::var_os(name).is_some_and(|set| standard.is_none_or(|s| std::path::Path::new(&set) != s));
+    let runtime = own("MOONSHIP_RUNTIME_DIR", Some(crate::runtime::default_dir()));
+    let restore = own("MOONSHIP_RESTORE", crate::restore::standard());
+    match rule(std::env::var("MOONSHIP_TASKS_CLOCK").ok().as_deref(), runtime, restore) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(why) => return eprintln!("moonship core: {why}"),
+    }
+    let settle = std::env::var("MOONSHIP_TASKS_SETTLE").ok().and_then(|s| s.parse().ok()).filter(|s| *s <= 300).map_or(SETTLE, Duration::from_secs);
     let _ = std::thread::Builder::new().name("tasks-clock".into()).spawn(move || {
         let mut clock = Clock::new(settle);
         loop {
@@ -41,6 +45,22 @@ pub fn start() {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
+}
+
+/// Whether a Core runs the clock: only the person's own, whose runtime
+/// folder and restore file are where they are when nothing says otherwise,
+/// or one that `MOONSHIP_TASKS_CLOCK=on` asks to; `off` always wins. A test
+/// or a lab that wants a clock says `on` with a restore file of its own: a
+/// Core of a folder of its own beside the person's tasks would run them
+/// with nobody to see, so `on` is refused there. `runtime` and `restore`
+/// say whether each is the Core's own rather than the person's.
+fn rule(clock: Option<&str>, runtime: bool, restore: bool) -> Result<bool, &'static str> {
+    match clock {
+        Some("off") => Ok(false),
+        Some("on") if runtime && !restore => Err("MOONSHIP_TASKS_CLOCK=on is refused: this Core has a runtime folder of its own and the person's restore file, so it would run their scheduled tasks. Give it a MOONSHIP_RESTORE of its own."),
+        Some("on") => Ok(true),
+        _ => Ok(!runtime && !restore),
+    }
 }
 
 struct Clock {
@@ -270,6 +290,23 @@ mod tests {
 
     fn starts(acts: &[Act]) -> Vec<(i64, &'static str)> {
         acts.iter().filter_map(|a| if let Act::Start { slot, how } = a { Some((*slot, *how)) } else { None }).collect()
+    }
+
+    #[test]
+    fn only_the_persons_own_core_runs_the_clock_unless_one_of_its_own_says_on() {
+        // The person's own Core, as it starts every day.
+        assert_eq!(rule(None, false, false), Ok(true));
+        // A test's or a lab's, that says nothing: no clock.
+        assert_eq!(rule(None, true, true), Ok(false));
+        assert_eq!(rule(None, true, false), Ok(false));
+        assert_eq!(rule(Some("2"), true, true), Ok(false));
+        // One that says `on` with a restore file of its own.
+        assert_eq!(rule(Some("on"), true, true), Ok(true));
+        // One that says `on` beside the person's restore file: refused.
+        assert!(rule(Some("on"), true, false).is_err());
+        // Off wins, everywhere.
+        assert_eq!(rule(Some("off"), false, false), Ok(false));
+        assert_eq!(rule(Some("off"), true, true), Ok(false));
     }
 
     #[test]

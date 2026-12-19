@@ -60,13 +60,14 @@ impl Runtime {
     }
 }
 
+/// Where the directory is when nothing says otherwise.
 #[cfg(target_os = "macos")]
-fn default_dir() -> PathBuf {
+pub(crate) fn default_dir() -> PathBuf {
     std::env::temp_dir().join("moonship")
 }
 
 #[cfg(target_os = "linux")]
-fn default_dir() -> PathBuf {
+pub(crate) fn default_dir() -> PathBuf {
     let uid = crate::sys::uid();
     let run = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
