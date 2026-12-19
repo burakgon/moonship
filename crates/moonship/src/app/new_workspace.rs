@@ -27,7 +27,7 @@ use super::{
 use crate::{
     agents::Agent,
     chat::js::J,
-    models::{Choice, effort_label},
+    models::{Choice, effort_label_of},
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
     usage::Problem,
 };
@@ -659,12 +659,12 @@ impl NewWorkspace {
         if self.profiles.is_some() {
             let model = &self.choice.model;
             let model = self.connection.models(&self.agent).and_then(|models| models.iter().find(|m| m.id == *model).map(|m| m.label.clone())).unwrap_or_else(|| model.clone());
-            let says = [model, if self.choice.effort.is_empty() { String::new() } else { effort_label(&self.choice.effort) }];
+            let says = [model, if self.choice.effort.is_empty() { String::new() } else { effort_label_of(&self.agent, &self.choice.effort) }];
             return Some(says.into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")).filter(|said| !said.is_empty());
         }
         let chosen = self.connection.chosen(&self.agent);
         let model = self.connection.models(&self.agent)?.iter().find(|m| m.id == chosen.model)?.label.clone();
-        Some(if chosen.effort.is_empty() { model } else { format!("{model} · {}", effort_label(&chosen.effort)) })
+        Some(if chosen.effort.is_empty() { model } else { format!("{model} · {}", effort_label_of(&self.agent, &chosen.effort)) })
     }
 
     fn takes_task(&self) -> bool {

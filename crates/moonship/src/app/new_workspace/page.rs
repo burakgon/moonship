@@ -125,7 +125,7 @@ impl NewWorkspace {
         let chosen = self.chosen();
         let models = self.connection.models(&self.agent).filter(|_| self.models);
         let model = models.and_then(|models| models.iter().find(|m| !chosen.model.is_empty() && m.id == chosen.model).map(|m| m.label.clone()));
-        let effort = model.as_ref().filter(|_| !chosen.effort.is_empty()).map(|_| effort_label(&chosen.effort));
+        let effort = model.as_ref().filter(|_| !chosen.effort.is_empty()).map(|_| effort_label_of(&self.agent, &chosen.effort));
         let mut options = vec![J::obj().with("id", "model").with("shown", model.unwrap_or_else(|| title(&self.agent).to_owned()))];
         options.extend(effort.map(|effort| J::obj().with("id", "effort").with("shown", effort)));
         J::obj().with("options", J::Arr(options))
