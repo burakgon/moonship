@@ -90,7 +90,7 @@ impl Changes {
                         let (dy, dx) = if scroll.precise { (scroll.dy, scroll.dx) } else { (scroll.dy * LINE * 3., scroll.dx * LINE * 3.) };
                         self.top -= dy;
                         self.left -= dx;
-                        self.hovering = None;
+                        (self.hovering, self.pinned) = (None, None);
                     }
                     _ => return Outcome::Stay,
                 }
@@ -276,6 +276,7 @@ impl Changes {
     /// the page.
     fn move_by(&mut self, view: View, key: &Key, page: f64) -> Option<Action> {
         let whole = (page - LINE).max(LINE);
+        self.pinned = None;
         match key.code {
             0x7b | 0x7c => self.next_file(view, key.code == 0x7b),
             0x7e | 0x7d => self.move_line(key.code == 0x7e, key.modifiers & modifiers::SHIFT != 0, page),
@@ -505,6 +506,8 @@ impl Changes {
         }
         let outcome = action.map_or(Outcome::Stay, |action| self.activate(view, action));
         self.release();
+        let g = self.geometry(g.area, g.scale);
+        self.fit(&g);
         view.request_frame();
         outcome
     }

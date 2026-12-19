@@ -554,7 +554,8 @@ impl Changes {
             c.p.text(Rect { x: end(text) - width, width, ..text }, &status, Style::Message, Align::Start, chrome.tertiary);
         }
         let caret = if typed || typing { self.find.field.paint_in(Style::Quiet, &mut c.p, c.theme, room, typing, "") } else { None };
-        c.say(format_args!("change search"), field, &format!("{} | {status}", visible(&self.find.field.value)));
+        let query = if self.find.open { visible(&self.find.field.value) } else { String::new() };
+        c.say(format_args!("change search"), field, &format!("{query} | {status}"));
         c.hit(Action::Find, field);
         if self.find.open {
             let x = Rect { x: end(field) - c.px(22.), width: c.px(18.), y: field.y + (field.height - c.px(18.)) / 2, height: c.px(18.) };
@@ -907,8 +908,10 @@ impl Changes {
         let seen = Rect { y: band.y.max(g.code.y), height: (bottom(band).min(bottom(g.code)) - band.y.max(g.code.y)).max(0), ..band };
         if first {
             let words = if line.kind == Kind::Hunk { line.heading() } else { &line.text };
-            let file = if at > 0 { format!(" in {at}") } else { String::new() };
-            c.say(format_args!("change-line {}{file}", row.line), seen, &format!("{sign}{words}{}", if chosen { " | chosen" } else { "" }));
+            // The first file's lines by their number alone, the others' as
+            // "file:line".
+            let file = if at > 0 { format!("{at}:") } else { String::new() };
+            c.say(format_args!("change-line {file}{}", row.line), seen, &format!("{sign}{words}{}", if chosen { " | chosen" } else { "" }));
         }
         c.hit(Action::Line(spot), seen);
         // On a change's head: "Stage this change".

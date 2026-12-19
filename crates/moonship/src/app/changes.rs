@@ -354,6 +354,8 @@ pub struct Changes {
     goal: Option<(String, Option<usize>)>,
     /// A file, and a line of it, to bring in sight once laid out.
     reveal: Option<(usize, Option<usize>)>,
+    /// The file gone to last, in front until the page is scrolled.
+    pinned: Option<usize>,
     /// The file at the top, and how far into it, to keep there once the
     /// page is laid out again.
     keep: Option<(String, f64)>,
@@ -417,6 +419,7 @@ impl Changes {
             left: 0.,
             goal: None,
             reveal: None,
+            pinned: None,
             keep: None,
             room: None,
             hovering: None,
@@ -517,7 +520,7 @@ impl Changes {
         (self.list, self.seen) = (None, self.source.clone());
         self.sections.clear();
         self.clear_choice();
-        (self.goal, self.reveal, self.keep) = (None, None, None);
+        (self.goal, self.reveal, self.keep, self.pinned) = (None, None, None, None);
         (self.top, self.left, self.list_top, self.stale) = (0., 0., 0., 0);
         self.trouble.clear();
         self.dirty = true;
@@ -558,7 +561,7 @@ impl Changes {
         let at = match self.find.current() {
             Some(hit) => Some(hit.file),
             None if self.selected.is_some() || self.writing().is_some() => Some(self.at),
-            None => self.front(),
+            None => self.pinned.or_else(|| self.front()),
         };
         self.sections.get(at?).map(|section| &section.file)
     }
@@ -696,6 +699,11 @@ impl Changes {
             self.renew(view);
         }
         self.release();
+        // What came is laid out with it, not first by the next frame.
+        if let Some((area, scale)) = self.room {
+            let g = self.geometry(area, scale);
+            self.fit(&g);
+        }
         view.request_frame();
     }
 
@@ -891,7 +899,7 @@ impl Changes {
         let Some((path, line)) = self.goal.clone() else { return };
         if self.sections.get(at).is_some_and(|section| section.file.path == path) {
             self.goal = None;
-            self.reveal = Some((at, line));
+            (self.reveal, self.pinned) = (Some((at, line)), Some(at));
         }
     }
 
@@ -931,7 +939,7 @@ impl Changes {
             Some(at) if self.sections[at].diff().is_some() || !matches!(self.sections[at].load, Load::Waiting) => {
                 self.sections[at].open = true;
                 self.dirty = true;
-                self.reveal = Some((at, line));
+                (self.reveal, self.pinned) = (Some((at, line)), Some(at));
                 view.request_frame();
             }
             Some(at) => {

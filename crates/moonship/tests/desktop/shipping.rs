@@ -668,13 +668,10 @@ fn an_offline_computer_keeps_its_last_answer_and_takes_no_step() {
 fn diff(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     let line = |line: &str| {
-        let (rest, words) = match line.strip_prefix("change-line ") {
-            // "change-line 2 in 1 x y w h words": a line of a file after the first.
-            Some(rest) if rest.split(' ').nth(1) == Some("in") => (rest, 7),
-            Some(rest) => (rest, 5),
-            None => (line.strip_prefix("change head ")?, 5),
-        };
-        Some(rest.splitn(words + 1, ' ').last()?.to_owned())
+        // "change-line 2 x y w h words", "change-line 1:2 …" of the second
+        // file, "change head 0 x y w h words".
+        let rest = line.strip_prefix("change-line ").or(line.strip_prefix("change head "))?;
+        Some(rest.splitn(6, ' ').last()?.to_owned())
     };
     scene.lines().filter_map(line).collect()
 }

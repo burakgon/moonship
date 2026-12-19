@@ -1037,9 +1037,15 @@ fn split_review_keeps_the_original_line_and_note_after_resizing_back_to_unified(
     assert!(bottom>top);
     app.click("change more");
     app.choose("Split");
-    let [lx,ly,lw,_]=rect_of(&app.scene(),"change-line 4 ");
-    let [rx,ry,_,_]=rect_of(&app.scene(),"change-line 5 ");
-    assert!(lx+lw<=rx && ly==ry,"{}",app.scene());
+    let beside = |s: &str| {
+        let ([lx,ly,lw,_],[rx,ry,_,_])=(rect_of(s,"change-line 4 "),rect_of(s,"change-line 5 "));
+        lx+lw<=rx && ly==ry
+    };
+    for _ in 0..100 {
+        if beside(&app.scene()) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(beside(&app.scene()),"{}",app.scene());
     app.click("change-line 5");
     assert!(app.ask("copy").contains("let selected"));
     app.click("change comment");
