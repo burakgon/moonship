@@ -1237,6 +1237,17 @@ impl Talk {
         }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
+        // A person's new message lifts the pause a stop began (0.29), as in
+        // T3 Code and Orca: what waited goes first, in its order, then it.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside {
+            self.held = None;
+            if self.running.is_none() && waiting && !self.holds(driver) {
+                item.set("state", "waiting");
+                self.put(item);
+                self.next(driver);
+                return Ok(J::obj().with("id", id));
+            }
+        }
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
@@ -1989,6 +2000,39 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert!(t.state().get("held").is_none());
+    }
+
+    #[test]
+    fn a_stop_pauses_what_waits_which_moves_goes_now_and_goes_on_with_the_next_message() {
+        let mut t = talk("paused");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        for (key, text) in [("b", "second"), ("c", "third")] {
+            t.request(&person(), &request(&format!(r#"{{"key":"{key}","do":"send","text":"{text}","when":"after"}}"#)), &mut d);
+        }
+        let queue: Vec<String> = t.state().arr("queue").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+        assert_eq!(queue.len(), 2);
+        // The third goes before the second.
+        t.request(&person(), &request(&format!(r#"{{"key":"d","do":"move","id":"{}","place":0}}"#, queue[1])), &mut d);
+        let moved: Vec<String> = t.state().arr("queue").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+        assert_eq!(moved, [queue[1].clone(), queue[0].clone()]);
+        // Stopped: what waits waits for Resume, and says why.
+        t.request(&person(), &request(r#"{"key":"e","do":"stop"}"#), &mut d);
+        t.apply(Event::Ended("stopped"), &mut d);
+        assert_eq!(t.state().str("held"), Some(PAUSED));
+        assert_eq!(d.sent, ["first"]);
+        // One sent now goes past the pause, which stays for the rest.
+        t.request(&person(), &request(&format!(r#"{{"key":"f","do":"now","id":"{}"}}"#, moved[0])), &mut d);
+        assert_eq!(d.sent, ["first", "third"]);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(t.state().str("held"), Some(PAUSED));
+        // A new message lifts it: what waited goes first, then it.
+        t.request(&person(), &request(r#"{"key":"g","do":"send","text":"fourth"}"#), &mut d);
+        assert!(t.state().get("held").is_none());
+        assert_eq!(d.sent, ["first", "third", "second"]);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first", "third", "second", "fourth"]);
     }
 
     #[test]

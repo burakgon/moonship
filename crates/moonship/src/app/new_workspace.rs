@@ -911,7 +911,7 @@ impl NewWorkspace {
             self.ask_named(key);
         }
         let chosen = self.composer.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
-        self.composer.menu = Some(Menu { files: true, at, query, items, chosen });
+        self.composer.menu = Some(Menu { files: true, at, query, items, chosen, hints: Vec::new() });
     }
 
     fn ask_named(&mut self, key: Naming) {

@@ -265,7 +265,7 @@ impl Drop for Pictures {
 }
 
 /// A picture's pixels as they are seen, where they lie another `way`.
-fn upright(width: usize, height: usize, pixels: Vec<u8>, way: u32) -> (usize, usize, Vec<u8>) {
+pub(super) fn upright(width: usize, height: usize, pixels: Vec<u8>, way: u32) -> (usize, usize, Vec<u8>) {
     if !(2..=8).contains(&way) || pixels.len() != width * height * 4 {
         return (width, height, pixels);
     }

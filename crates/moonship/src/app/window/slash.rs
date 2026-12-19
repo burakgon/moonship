@@ -24,8 +24,9 @@ impl Viewer {
     /// A command typed in a chat that the window does. Another part
     /// registers its own in `talk/slash.rs` and does it here, by its name.
     pub(super) fn slash(&mut self, view: View, terminal: u32, name: &str, words: &str) {
-        let _ = (view, words);
+        let _ = words;
         match name {
+            "/resume" => self.handle(view, Event::Command(Command::ResumeConversation as isize)),
             // The takeback part does these. No chat offers them before its
             // program says it can.
             "/fork" | "/btw" | "/side" => self.talks.warn(&self.connection, terminal, "This chat can't do that yet."),
@@ -38,10 +39,12 @@ impl Viewer {
     pub(super) fn pick_menu(&mut self, view: View, terminal: u32, lines: Vec<(String, bool, String)>, under: Rect) {
         let mut menu = Menu::new();
         for (title, holds, key) in lines {
-            if title.is_empty() {
-                menu.rule();
-            } else {
-                menu.choose(title, holds, Offer::Pick(terminal, key));
+            match key.as_str() {
+                // What the Edit menu has, as it has it.
+                "@copy" => menu.copy(),
+                "@add-to-chat" => menu.command("Add to Chat", Offer::Command(Command::AddToChat), "l", super::menu::SHIFTED),
+                _ if title.is_empty() => menu.rule(),
+                _ => menu.choose(title, holds, Offer::Pick(terminal, key)),
             }
         }
         self.offer_at(view, menu, Some(under));

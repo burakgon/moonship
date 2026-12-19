@@ -1513,7 +1513,7 @@ impl Driver for Claude {
         )
     }
 
-    fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
+    fn control(&mut self, what: &str, request: &J) -> Result<(), String> {
         match what {
             "compact" => {
                 if self.working {
@@ -1526,7 +1526,9 @@ impl Driver for Claude {
                 let uuid = uuid_of(&crate::chat::journal_id());
                 let turn = format!("t-{uuid}");
                 self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", js::now_ms())));
-                let content = J::Arr(vec![J::obj().with("type", "text").with("text", "/compact")]);
+                // What it is to keep, where it was said (0.29).
+                let words = request.str("words").map(str::trim).filter(|w| !w.is_empty()).map_or_else(|| "/compact".to_owned(), |w| format!("/compact {w}"));
+                let content = J::Arr(vec![J::obj().with("type", "text").with("text", words)]);
                 self.running = false;
                 self.result = false;
                 self.own = false;

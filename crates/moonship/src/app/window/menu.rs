@@ -144,6 +144,12 @@ impl Menu {
             self.items.push(MenuItem::Separator);
         }
     }
+
+    /// Copy, as the Edit menu has it: what is selected where the keys are
+    /// (0.29).
+    pub(super) fn copy(&mut self) {
+        self.items.push(MenuItem::Action("Copy", c"copy:", "c", COMMAND));
+    }
 }
 
 const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };

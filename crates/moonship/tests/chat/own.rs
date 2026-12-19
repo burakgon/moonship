@@ -141,6 +141,28 @@ fn what_was_chosen_before_the_first_message_is_codexs_from_the_start_of_the_conv
 }
 
 #[test]
+fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with_the_next_turn() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &[]);
+    let options = state(&mut client, &first, r#""id":"mode""#);
+    for (id, name) in [("ask", "Ask First"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")] {
+        assert!(options.contains(&format!(r#""id":"{id}","name":"{name}","#)) && options.contains(&format!(r#""access":"{id}""#)), "{options}");
+    }
+    assert!(options.contains(r#""id":"plan","name":"Plan First""#) && options.contains(r#""plan":true"#), "{options}");
+    let chose = client.ask_lines(r#"{"do":"option","id":"mode","value":"full"}"#);
+    state(&mut client, &chose, r#""value":"full","shown":"Full Access""#);
+    send(&mut client, "go on");
+    turn(&mut client, "done");
+    logs(&ms, "approvalPolicy=never approvalsReviewer=user");
+    let started = log(&ms).lines().find(|line| line.starts_with("turn/start ")).map(str::to_owned).unwrap_or_default();
+    assert!(started.contains("approvalsReviewer=user") && started.contains(r#"sandboxPolicy={"type":"dangerFullAccess"}"#), "{}", log(&ms));
+    // Planning leaves it as it was and comes back to it.
+    let planned = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
+    assert!(planned.last().unwrap().contains(r#""ok":true"#), "{planned:?}");
+}
+
+#[test]
 fn codex_asks_about_a_repository_nobody_trusted_and_reads_its_own_record_as_strictly_as_it_does() {
     let ms = agents();
     stand_in(&ms);

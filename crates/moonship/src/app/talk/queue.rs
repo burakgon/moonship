@@ -25,9 +25,13 @@ const MORE: f64 = 24.;
 const QUOTE: f64 = 44.;
 const QUOTE_WIDEST: f64 = 340.;
 
-/// How high the cards are, `most` of `queued` shown, in points.
-pub fn height(queued: usize, most: usize) -> f64 {
-    queued.min(most) as f64 * (CARD + GAP) + if queued > most { MORE } else { 0. }
+/// So many cards show unless all are asked for.
+pub const FEW: usize = 3;
+
+/// How high the cards are, `most` of `queued` shown, in points: and the
+/// line under them that shows the rest, or fewer again.
+pub fn height(queued: usize, most: usize, open: bool) -> f64 {
+    queued.min(most) as f64 * (CARD + GAP) + if queued > most || open && queued > FEW { MORE } else { 0. }
 }
 
 /// Whether the line over the cards is there: while they are held, or
@@ -67,8 +71,8 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
     let most = shown.queue_most;
     let showing = cards.len().min(most);
     let held = shown.held.is_some();
-    let header = header(shown.queued.len(), held, q);
-    let total = height(cards.len(), most) + if header { HEADER } else { 0. };
+    let header = composer.queue_header.get() && header(shown.queued.len(), held, q);
+    let total = height(cards.len(), most, composer.queue_open) + if header { HEADER } else { 0. };
     let top = bottom - px(total);
     let mut hits = vec![];
     let mut y = top;
@@ -86,6 +90,7 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
         };
         if held {
             button(p, "Resume", Press::Go, true);
+            button(p, "Clear All", Press::ClearAll, false);
         }
         if shown.queued.len() >= 2 && q.working && q.now && q.moves {
             button(p, "Send All Now", Press::SendAll, !held);
@@ -153,6 +158,12 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
         // What goes with it besides words.
         let (files, pictures) = card.files;
         let mut marks = vec![];
+        // Quotes say where they are from, not their words: those come
+        // after them.
+        let (said, quotes) = unquoted(card.words);
+        if quotes > 0 {
+            marks.push((Icon::Reply, quotes));
+        }
         if pictures > 0 {
             marks.push((Icon::Picture, pictures));
         }
@@ -160,9 +171,14 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
             marks.push((Icon::File, files - pictures));
         }
         let marks_w: i32 = marks.iter().map(|(_, n)| px(14. + 3. + text::wide(Style::Note, &n.to_string()) + 8.)).sum();
-        let first = card.words.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-        let more = card.words.trim().lines().count() > 1;
-        let shown_words = if first.is_empty() { "Files alone".to_owned() } else if more { format!("{first} …") } else { first.to_owned() };
+        let first = said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        let more = said.trim().lines().count() > 1;
+        let shown_words = match () {
+            () if !first.is_empty() && more => format!("{first} …"),
+            () if !first.is_empty() => first.to_owned(),
+            () if quotes > 0 => "A quote alone".to_owned(),
+            () => "Files alone".to_owned(),
+        };
         let words_w = (right - x - px(8.) - marks_w).max(px(20.));
         let wide = px(text::wide(Style::Quiet, &shown_words)).min(words_w);
         p.text(Rect { x, width: wide + 1, ..r }, &shown_words, Style::Quiet, Align::Start, if first.is_empty() { c.secondary } else { c.label });
@@ -181,13 +197,35 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
         let line_y = cards_top + at as i32 * row - px(GAP / 2. + 1.);
         p.fill(Rect { x: column.x + px(8.), y: line_y, width: column.width - px(16.), height: px(2.) }, 1., tint(t.accent(), 0xff));
     }
-    if cards.len() > most {
-        let more = match (most, cards.len() - most) {
+    // The rest, a press away; or fewer again.
+    let open = composer.queue_open && cards.len() > FEW;
+    if cards.len() > most || open {
+        let more = match (most, cards.len().saturating_sub(most)) {
+            (_, 0) => String::new(),
             (0, 1) => "A message waits".to_owned(),
             (0, n) => format!("{n} messages wait"),
+            (_, 1) => "1 more waits".to_owned(),
             (_, n) => format!("{n} more wait"),
         };
-        p.text(Rect { x: column.x + px(12.), y, width: column.width, height: px(MORE - 4.) }, &more, Style::Message, Align::Start, c.tertiary);
+        let line = Rect { x: column.x + px(12.), y, width: column.width - px(24.), height: px(MORE - 4.) };
+        let mut x = line.x;
+        if !more.is_empty() {
+            let w = px(text::wide(Style::Message, &more));
+            p.text(Rect { width: w + 2, ..line }, &more, Style::Message, Align::Start, c.tertiary);
+            x += w + px(10.);
+        }
+        // Where the room is short, all of them cannot show: none to press.
+        let words = if composer.queue_open { "Show Fewer" } else { "Show All" };
+        if composer.queue_open || most >= FEW {
+            let w = px(text::wide(Style::Section, words));
+            let b = Rect { x: x - px(6.), y: line.y, width: w + px(12.), height: line.height };
+            let lit = hover == Some(&Press::MoreQueued);
+            if lit {
+                p.fill(b, 6., tint(c.label, 0x10));
+            }
+            p.text(Rect { x, width: w + 2, ..line }, words, Style::Section, Align::Start, if lit { c.label } else { c.secondary });
+            hits.push((Press::MoreQueued, b));
+        }
     }
     Laid { hits, top, cards_top, row }
 }
@@ -205,7 +243,7 @@ pub fn landing(y: f64, cards_top: i32, row: i32, count: usize) -> usize {
 /// need, at most 340.
 fn quote_width(quote: &Quote) -> f64 {
     let lines = super::chips::pasted_lines(quote.lines());
-    (14. + Style::Entry.wide(&quote.from).max(Style::Note.wide(quote.first()) + 8. + Style::Note.wide(&lines)) + 30.).clamp(120., QUOTE_WIDEST)
+    (14. + Style::Entry.wide(&quote.from).max(Style::Note.wide(&quote.first()) + 8. + Style::Note.wide(&lines)) + 30.).clamp(120., QUOTE_WIDEST)
 }
 
 /// Which quotes share each row in `room` points.
@@ -258,7 +296,7 @@ pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[Quote], x: i32, 
             let lines = super::chips::pasted_lines(quote.lines());
             let lw = px(text::wide(Style::Note, &lines));
             let line = Rect { y: words.y + px(18.), height: px(14.), ..words };
-            p.text(Rect { width: line.width - lw - px(8.), ..line }, quote.first(), if quote.code.is_some() { Style::Mono } else { Style::Note }, Align::Start, c.tertiary);
+            p.text(Rect { width: line.width - lw - px(8.), ..line }, &quote.first(), if quote.code.is_some() { Style::Mono } else { Style::Note }, Align::Start, c.tertiary);
             p.text(Rect { x: line.x + line.width - lw, width: lw + 2, ..line }, &lines, Style::Note, Align::Start, c.tertiary);
             let x_box = crate::app::attached::unfile(r, scale);
             p.fill(x_box, 8.5, tint(c.label, 0xff));
@@ -270,6 +308,27 @@ pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[Quote], x: i32, 
         top += px(QUOTE + 8.);
     }
     (hits, (top - y - px(8.)).max(0))
+}
+
+/// A message's words without the quotes it begins with, as the field sends
+/// them (a block of lines each begun with ">"), and how many quotes there
+/// were.
+pub fn unquoted(words: &str) -> (String, usize) {
+    let (mut quotes, mut quoting, mut rest) = (0, false, Vec::new());
+    let mut lines = words.lines().peekable();
+    while let Some(line) = lines.peek() {
+        if line.starts_with('>') {
+            quotes += usize::from(!quoting);
+            quoting = true;
+        } else if line.trim().is_empty() {
+            quoting = false;
+        } else {
+            break;
+        }
+        lines.next();
+    }
+    rest.extend(lines);
+    (rest.join("\n"), quotes)
 }
 
 #[cfg(test)]

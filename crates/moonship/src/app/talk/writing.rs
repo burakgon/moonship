@@ -20,7 +20,7 @@ const FEED_LEAST: f64 = 120.;
 const FEED_LEAST_ASKED: f64 = 60.;
 const CARD_LEAST: f64 = 116.;
 /// Queued rows shown, when there is room.
-const QUEUE_MOST: usize = 3;
+const QUEUE_MOST: usize = super::queue::FEW;
 /// A draft is told to the chat's program once nothing was typed for so
 /// long.
 pub const SAY_DRAFT: Duration = Duration::from_millis(700);
@@ -76,7 +76,10 @@ impl Talk {
         let queue = self.queued().len();
         // The line over the queue: why it is held, or what all of it can do.
         let held = self.conv.state.get("held").is_some() && queue > 0;
-        let header = if super::queue::header(queue, held, &self.composer.queue) { super::queue::HEADER } else { 0. };
+        // From the chat as it is now, as the paint that follows reads it.
+        let shown = QueueShown { moves: self.can("move"), now: self.can("steer"), working: self.working(), ..QueueShown::default() };
+        let header = std::cell::Cell::new(if super::queue::header(queue, held, &shown) { super::queue::HEADER } else { 0. });
+        self.composer.queue_header.set(true);
         self.card_width.set(width);
         self.code_room.set(None);
         self.plan_hidden.set(false);
@@ -87,24 +90,32 @@ impl Talk {
             let cards = self.cards_height(width, scale);
             if question {
                 // A question takes the composer's place.
-                cards - cut - 8. + header
+                cards - cut - 8. + header.get()
             } else {
-                self.composer.height(width, queue, rows, scale) + header + cards - cut
+                self.composer.height(width, queue, rows, scale) + header.get() + cards - cut
             }
         };
         self.card_full.set(card);
         // A panel over the field takes what it needs of what the feed can
         // spare, after the field itself.
         let panel = self.panel.as_ref().filter(|_| !question).map_or(0., |o| {
-            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header).max(0.);
+            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header.get()).max(0.);
             o.panel.height(width, (spare - PANEL_GAP).max(0.)).min(spare).max(0.) + PANEL_GAP
         });
         let total = |rows: usize, cut: f64| total(rows, cut) + panel;
-        let mut rows = QUEUE_MOST;
+        let mut rows = if self.composer.queue_open { queue.max(QUEUE_MOST) } else { QUEUE_MOST };
         let mut most = (room - FEED_LEAST).max(0.);
         let mut height = total(rows, 0.);
         while height > most && !question && rows > 0 && queue > 0 && card > 0. {
             rows = rows.min(queue) - 1;
+            height = total(rows, 0.);
+        }
+        // Every card folded and still too high: the line that offers to send
+        // them all goes too ("N more wait" stays); one that says they are
+        // held, with Resume, does not.
+        if height > most && rows == 0 && !held && header.get() > 0. && !question {
+            header.set(0.);
+            self.composer.queue_header.set(false);
             height = total(rows, 0.);
         }
         self.queue_most.set(rows);
@@ -320,8 +331,11 @@ impl Talk {
                 Press::SendNow(id) => format!("send-now-{id}"),
                 Press::Edit(id) => format!("edit-{id}"),
                 Press::SendAll => "send-all".to_owned(),
+                Press::ClearAll => "clear-all".to_owned(),
+                Press::MoreQueued => "more-queued".to_owned(),
                 Press::Unfile(n) => format!("unfile-{n}"),
                 Press::Filed(n) => format!("file-{n}"),
+                Press::MarkUp(n) => format!("mark-up-{n}"),
                 Press::Unquote(n) => format!("unquote-{n}"),
                 Press::Quoted(n) => format!("quote-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
@@ -333,7 +347,7 @@ impl Talk {
                 Press::Field => continue,
             };
             let said = match press {
-                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| format!("{} | {}", i.0, i.1)),
+                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| if i.1.is_empty() { i.0.clone() } else { format!("{} | {}", i.0, i.1) }),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
                     let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
@@ -506,7 +520,7 @@ impl Talk {
         }
     }
 
-    fn attach_file(&mut self, file: File) {
+    pub(super) fn attach_file(&mut self, file: File) {
         if let Err(why) = crate::app::attached::admit(&self.composer.files, &file) {
             self.composer.warning = Some(why);
             return;
@@ -591,6 +605,9 @@ impl Talk {
             return;
         }
         let text = self.composer.message();
+        // An agent's own command never goes into a turn that runs: it is a
+        // turn of its own and waits for it, as both peers have it.
+        let after = after || self.working() && self.agents_command(&text);
         let files = J::Arr(self.file_refs());
         let draft = self.composer.draft();
         let key = match self.composer.editing.clone() {
@@ -624,7 +641,12 @@ impl Talk {
         self.say_draft(true);
         match slash.run {
             Run::Program(what) => {
-                self.ask(J::obj().with("do", what));
+                // Words after it go with it: what a compaction keeps.
+                let mut request = J::obj().with("do", what);
+                if !rest.is_empty() {
+                    request.set("words", rest);
+                }
+                self.ask(request);
             }
             Run::Plan => {
                 let Some(access) = super::access::Access::of(&self.conv.state) else { return };
@@ -667,6 +689,8 @@ impl Talk {
     /// project, as far as this computer remembers it.
     fn said(&self) -> Vec<String> {
         let mut said: Vec<String> = self.conv.items.iter().rev().filter(|i| i.kind == "user" && i.str("state") != "waiting").map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()).collect();
+        // The same said twice in a row comes back once.
+        said.dedup();
         if let Some((computer, project)) = &self.composer.project {
             for text in project_said(computer, project).into_iter().rev() {
                 if !said.contains(&text) {
@@ -743,6 +767,22 @@ impl Talk {
         self.composer.keep();
     }
 
+    /// Whether `text` is one of the agent's own commands: a word it lists
+    /// after "/".
+    fn agents_command(&self, text: &str) -> bool {
+        let word = text.split_whitespace().next().unwrap_or_default();
+        word.starts_with('/') && self.composer.commands.as_ref().is_some_and(|list| list.iter().any(|(name, _, _)| name == word))
+    }
+
+    /// The first waiting message goes now (⌘⇧Return, as in both peers).
+    fn send_first_now(&mut self) {
+        let Some((id, _)) = self.queued().first().cloned() else { return };
+        if self.can("move") {
+            self.ask(J::obj().with("do", "now").with("id", id));
+            self.follow_end();
+        }
+    }
+
     /// A key for the composer; whether it took it.
     pub fn key(&mut self, view: View, key: &Key, scale: f64) -> bool {
         if self.card_key(key, scale) {
@@ -790,6 +830,10 @@ impl Talk {
                         } else {
                             self.follow_menu();
                         }
+                    } else if primary && !key.repeat && (shift || self.composer.empty()) && self.working() && self.composer.editing.is_none() {
+                        // ⌘⇧Return, and ⌘Return with nothing written: the
+                        // first waiting message goes now, as in both peers.
+                        self.send_first_now();
                     } else if !key.repeat {
                         // Return as the settings say while it works; ⌘Return
                         // the other way.
@@ -797,6 +841,10 @@ impl Talk {
                         self.send(if primary { adds } else { !adds });
                     }
                     self.composer.keep();
+                    return true;
+                }
+                RETURN | ENTER if shift && primary && !key.repeat && self.working() && self.composer.editing.is_none() => {
+                    self.send_first_now();
                     return true;
                 }
                 ESCAPE => {
@@ -817,6 +865,7 @@ impl Talk {
                     self.composer.keep();
                     return true;
                 }
+                TAB if shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.next_access() => return true,
                 // The one being changed goes up or down the queue.
                 UP | DOWN if option && !primary && !shift && self.composer.editing.as_ref().is_some_and(|e| e.id.is_none()) => {
                     let count = self.queued().len();
@@ -826,6 +875,15 @@ impl Talk {
                     self.composer.keep();
                     return true;
                 }
+                // ⌥↑ in an empty field: the last waiting message comes up to
+                // be changed. With words there, it moves the caret as ever.
+                UP if option && !primary && !shift && self.composer.editing.is_none() && self.composer.menu.is_none() && self.composer.empty() => {
+                    if let Some((id, _)) = self.queued().last().cloned() {
+                        self.edit_queued(&id);
+                        self.composer.keep();
+                        return true;
+                    }
+                }
                 UP | DOWN if !primary && !shift && !option => {
                     let older = key.code == UP;
                     if let Some(menu) = &mut self.composer.menu {
@@ -833,8 +891,11 @@ impl Talk {
                         menu.chosen = if older { (menu.chosen + n - 1) % n } else { (menu.chosen + 1) % n };
                         return true;
                     }
+                    // In what was brought back, the caret goes to its first
+                    // or last line before the arrow brings another.
                     let one_line = !self.composer.text().contains('\n');
-                    if (one_line || self.composer.recall.is_some()) && self.composer.editing.is_none() && self.recall(older) {
+                    let edge = if older { self.composer.editor.at_first_line(field, scale) } else { self.composer.editor.at_last_line(field, scale) };
+                    if (one_line || self.composer.recall.is_some() && edge) && self.composer.editing.is_none() && self.recall(older) {
                         return true;
                     }
                 }
@@ -843,6 +904,14 @@ impl Talk {
             // ⌘S puts the draft aside in the project's list.
             if primary && !shift && !option && key.base.eq_ignore_ascii_case("s") {
                 self.park();
+                return true;
+            }
+            // ⌘⇧V pastes words as they are, a long paste too, as both peers
+            // have it.
+            if primary && shift && !option && key.base.eq_ignore_ascii_case("v") {
+                if let Some(text) = view.pasteboard_text() {
+                    self.insert(&text);
+                }
                 return true;
             }
         }
@@ -1071,8 +1140,15 @@ impl Talk {
     /// Puts what stands in the field aside in the project's list, and
     /// empties it.
     pub fn park(&mut self) {
-        // With nothing written, ⌘S shows what was put aside.
+        // With nothing written, ⌘S takes up the only one put aside, else
+        // shows them, as T3 Code's stash does.
         if self.composer.empty() {
+            if self.panel.is_none()
+                && let Some((computer, project)) = &self.composer.project
+                && Parked::of(computer, project).drafts.len() == 1
+            {
+                return self.take_parked(0);
+            }
             return self.show_parked();
         }
         let Some((computer, project)) = self.composer.project.clone() else {
@@ -1254,6 +1330,15 @@ impl Talk {
                 self.ask(J::obj().with("do", "now").with("id", id));
                 self.follow_end();
             }
+            Press::ClearAll => {
+                for (id, _) in self.queued() {
+                    self.ask(J::obj().with("do", "drop").with("id", id));
+                }
+            }
+            Press::MoreQueued => {
+                self.composer.queue_open = !self.composer.queue_open;
+                self.composer.keep();
+            }
             Press::SendAll => {
                 for (id, _) in self.queued() {
                     self.ask(J::obj().with("do", "now").with("id", id));
@@ -1266,6 +1351,7 @@ impl Talk {
                     self.composer.keep();
                 }
             }
+            Press::MarkUp(n) => self.mark_up_file(n),
             Press::Filed(n) => {
                 let Some(file) = self.composer.files.get(n) else { return };
                 let mut lines = vec![];
@@ -1387,5 +1473,36 @@ impl Talk {
     /// A choice of a menu the window showed for an option.
     pub fn choose(&mut self, option: &str, value: &str) {
         self.ask(J::obj().with("do", "option").with("id", option).with("value", value));
+        // Codex is told what it may do with each turn it starts: one that
+        // runs keeps what it had.
+        if option == "mode" && self.working() && self.conv.hello.str("agent") == Some("codex") {
+            self.composer.warning = Some("Codex takes this with your next message; what it does now keeps what it had.".to_owned());
+        }
+    }
+
+    /// The next of what the agent may do, as Shift-Tab goes round them in
+    /// Claude Code's own field: Ask First, Accept Edits, Plan First, Auto,
+    /// and back, those the agent has. Full Access is chosen in the menu
+    /// only, never by a key pressed once too often. Whether it went on.
+    pub fn next_access(&mut self) -> bool {
+        let Some(access) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked) else { return false };
+        let mut round: Vec<String> = Vec::new();
+        for kind in ["ask", "edits", "plan", "auto"] {
+            let id = if kind == "plan" { access.plan.as_ref().map(|p| p.0.clone()) } else { access.choices.iter().find(|c| c.1 == kind).map(|c| c.0.clone()) };
+            round.extend(id);
+        }
+        if round.len() < 2 {
+            return false;
+        }
+        let now = match &access.plan {
+            Some((id, true, _)) => Some(id.clone()),
+            _ => access.choices.iter().find(|c| Some(c.1) == access.current).map(|c| c.0.clone()),
+        };
+        let next = match now.and_then(|now| round.iter().position(|id| *id == now)) {
+            Some(n) => round[(n + 1) % round.len()].clone(),
+            None => round[0].clone(),
+        };
+        self.choose(&access.option, &next);
+        true
     }
 }

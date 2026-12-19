@@ -14,6 +14,7 @@ mod forms;
 pub(crate) mod pictures;
 mod line;
 mod looking;
+mod marking;
 pub mod markdown;
 mod model;
 mod drafts;
@@ -294,6 +295,11 @@ impl Talks {
             talk.files = files;
         }
         let frame = Self::frame(talk, &shown, scale);
+        if talk.marking.is_some() && talk.mark_input(view, &frame, event) {
+            let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
+            self.wants.append(&mut talk.wants);
+            return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
+        }
         if talk.looks() && talk.look_input(view, &frame, event) {
             let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
             self.wants.append(&mut talk.wants);
@@ -337,6 +343,7 @@ impl Talks {
                             (_, Some(Hit::Act(feed::Act::Copy(_)))) => Some("Copy".to_owned()),
                             (_, Some(Hit::Act(feed::Act::Reply(_)))) => Some("Reply".to_owned()),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
+                            (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
                             _ => None,
                         }.as_deref());
@@ -347,6 +354,17 @@ impl Talks {
                     if talk.over != over {
                         talk.over = over;
                         view.request_frame();
+                    }
+                    return Some(None);
+                }
+                // A right click on what is selected: Copy, and Add to Chat,
+                // which quotes it in this chat's field (0.29).
+                let right = m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0;
+                if m.kind == MouseKind::Down && right && !in_dock {
+                    if talk.selection.is_some() {
+                        let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
+                        let at = crate::app::sidebar::Rect { x: m.x as i32, y: m.y as i32, width: 1, height: 1 };
+                        talk.wants.push(Want::Pick(talk.terminal, lines, at));
                     }
                     return Some(None);
                 }
