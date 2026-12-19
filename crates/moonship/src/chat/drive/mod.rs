@@ -101,6 +101,40 @@ mod tests {
         assert_eq!(short("cdk deploy && ls"), None);
         assert_eq!(short("python3 -m unittest"), None);
     }
+
+    /// One rule for every agent (0.29): a picture of at most 5 MB whole, a
+    /// larger one by its path with words that say so, every picture by its
+    /// path to an agent that takes none, and a file that cannot be read
+    /// refused.
+    #[test]
+    fn a_picture_goes_whole_up_to_five_mb_and_by_its_path_past_that_with_words() {
+        use super::J;
+        let dir = std::env::temp_dir().join(format!("ms-given-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, kind: &str, size: u64| {
+            let path = dir.join(name);
+            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+            J::obj().with("name", name).with("type", kind).with("path", path.display().to_string())
+        };
+        let (shot, orbit, notes) = (file("shot.png", "image/png", 5 << 20), file("orbit.png", "image/png", (12 << 20) + 1), file("notes.txt", "text/plain", 9 << 20));
+        let at = dir.display().to_string();
+        let (pictures, words) = super::given(&[shot.clone(), orbit.clone(), notes.clone()], true);
+        assert_eq!(pictures.iter().map(|(kind, bytes)| (kind.as_str(), bytes.len())).collect::<Vec<_>>(), [("image/png", 5 << 20)]);
+        assert_eq!(words, format!("\n\n[Attached file: {at}/orbit.png]\norbit.png, 12 MB, is given by its path.\n\n[Attached file: {at}/notes.txt]"));
+        // An agent that takes no pictures is given each by its path; only
+        // one past 5 MB is said to be so.
+        let (pictures, words) = super::given(&[shot.clone(), orbit.clone()], false);
+        assert!(pictures.is_empty());
+        assert_eq!(words, format!("\n\n[Attached file: {at}/shot.png]\n\n[Attached file: {at}/orbit.png]\norbit.png, 12 MB, is given by its path."));
+        assert_eq!(super::by_its_path(&file("wide.png", "image/png", (5 << 20) + 300_000)).as_deref(), Some("wide.png, 5.3 MB, is given by its path."));
+        // Read here, or refused before anything goes.
+        assert_eq!(super::readable(&[shot.clone(), notes]), Ok(()));
+        let gone = J::obj().with("name", "gone.png").with("type", "image/png").with("path", format!("{at}/gone.png"));
+        assert_eq!(super::readable(&[shot, gone]), Err("gone.png cannot be read where the agent runs: it is no longer there.".to_owned()));
+        assert!(super::readable(&[J::obj().with("name", "folder").with("path", at.as_str())]).is_err_and(|why| why.ends_with("it is not a file.")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The value of member `name` in a line that does not read as JSON, found
@@ -369,24 +403,91 @@ pub trait Driver {
     }
 }
 
-/// A picture a message names, read only where its kind says it is one and
-/// it is a file of at most `most` bytes: kind and size are looked at
-/// before a byte is read, and no more than that is read. Every driver reads
-/// a picture through it: Claude Code's of at most 5 MB, as Claude takes
-/// one, the others' of at most `FILE_MAX`, as an upload is. None where it
-/// is no picture, no file here or larger: it then goes by its path.
-pub fn picture_bytes(path: &str, kind: &str, most: u64) -> Option<Vec<u8>> {
+/// The most of a picture an agent is given whole (0.29): the least that
+/// every provider behind the agents takes, so that no turn dies on a
+/// provider's limit nor holds a picture's base64 past it in one line.
+pub const PICTURE_MOST: u64 = 5 << 20;
+
+/// Whether a message's file is a picture an agent is given whole: one of
+/// at most `PICTURE_MOST`, as its file is now.
+pub fn whole(file: &J) -> bool {
+    let path = file.str("path").unwrap_or_default();
+    file.str("type").is_some_and(|kind| kind.starts_with("image/")) && std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= PICTURE_MOST)
+}
+
+/// A picture given whole, read: its kind and its bytes. Kind and size are
+/// looked at before a byte is read, and no more than `PICTURE_MOST` is.
+pub fn picture(file: &J) -> Option<(String, Vec<u8>)> {
     use std::io::Read;
-    if !kind.starts_with("image/") {
-        return None;
-    }
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > most {
+    if !whole(file) {
         return None;
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= most).then_some(bytes)
+    std::fs::File::open(file.str("path")?).ok()?.take(PICTURE_MOST + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= PICTURE_MOST).then(|| (file.str("type").unwrap_or_default().to_owned(), bytes))
+}
+
+/// What a message's words say of a picture larger than an agent is given
+/// whole, for the agent and, in the conversation, for the person: "orbit.png,
+/// 12 MB, is given by its path."
+pub fn by_its_path(file: &J) -> Option<String> {
+    let path = file.str("path")?;
+    if !file.str("type").is_some_and(|kind| kind.starts_with("image/")) {
+        return None;
+    }
+    let size = std::fs::metadata(path).map(|meta| meta.len()).ok().or_else(|| file.num("bytes").map(|n| n as u64))?;
+    if size <= PICTURE_MOST {
+        return None;
+    }
+    let name = file.str("name").filter(|name| !name.is_empty()).map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
+    let mb = size as f64 / f64::from(1u32 << 20);
+    let size = if mb < 10. { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") };
+    Some(format!("{name}, {size}, is given by its path."))
+}
+
+/// What follows a message's words for a file given by its path: the path,
+/// and of a picture larger than `PICTURE_MOST` that it is so.
+pub fn path_words(file: &J) -> String {
+    let mut words = format!("\n\n[Attached file: {}]", file.str("path").unwrap_or_default());
+    if let Some(said) = by_its_path(file) {
+        words += &format!("\n{said}");
+    }
+    words
+}
+
+/// A message's files as an agent is given them, one rule for every agent
+/// (0.29): a picture of at most `PICTURE_MOST` whole where the agent takes
+/// pictures (`pictures`), every other file by its path after the message's
+/// words (`path_words`). The pictures given whole, by their kind and bytes;
+/// and the words that follow the message's.
+pub fn given(files: &[J], pictures: bool) -> (Vec<(String, Vec<u8>)>, String) {
+    let (mut given, mut words) = (Vec::new(), String::new());
+    for file in files {
+        match picture(file).filter(|_| pictures) {
+            Some(picture) => given.push(picture),
+            None => words += &path_words(file),
+        }
+    }
+    (given, words)
+}
+
+/// Whether every file of a message can be read here, where its agent runs:
+/// why not, in words, for the message to be refused before it is sent.
+pub fn readable(files: &[J]) -> Result<(), String> {
+    for file in files {
+        let Some(path) = file.str("path") else { continue };
+        let name = file.str("name").filter(|name| !name.is_empty()).unwrap_or(path);
+        let opened = std::fs::File::open(path).and_then(|f| f.metadata());
+        let why = match opened {
+            Ok(meta) if meta.is_file() => continue,
+            Ok(_) => "it is not a file",
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "it is no longer there",
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => "it may not be read",
+            Err(_) => "it cannot be opened",
+        };
+        return Err(format!("{name} cannot be read where the agent runs: {why}."));
+    }
+    Ok(())
 }
 
 /// A mode of the agent's as a choice of the field's one permission control

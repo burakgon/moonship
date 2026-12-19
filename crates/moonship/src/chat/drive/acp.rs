@@ -962,16 +962,9 @@ impl Driver for Acp {
         }
         // Each picture is looked at before the agent is started for it; one
         // it cannot see goes by its path, unread.
-        let mut prompt = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match super::picture_bytes(path, if self.images { kind } else { "" }, crate::chat::talk::FILE_MAX) {
-                Some(bytes) => prompt.push(J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))),
-                None => text += &format!("\n\n[Attached file: {path}]"),
-            }
-        }
+        let (pictures, words) = super::given(message.files, self.images);
+        let mut prompt: Vec<J> = pictures.into_iter().map(|(kind, bytes)| J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))).collect();
+        let text = format!("{}{words}", message.text);
         self.start()?;
         prompt.push(J::obj().with("type", "text").with("text", text));
         self.prompts += 1;

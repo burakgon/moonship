@@ -1452,18 +1452,12 @@ impl Driver for Claude {
         self.start()?;
         let uuid = uuid_of(message.key);
         let mut content: Vec<J> = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match super::picture_bytes(path, kind, 5 << 20) {
-                Some(bytes) => {
-                    let data = crate::resume::encoded(&bytes);
-                    content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
-                }
-                None => text += &format!("\n\n[Attached file: {path}]"),
-            }
+        let (pictures, words) = super::given(message.files, true);
+        for (kind, bytes) in pictures {
+            let data = crate::resume::encoded(&bytes);
+            content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
         }
+        let text = format!("{}{words}", message.text);
         // What lines run with ! printed meanwhile, as Claude Code gives it.
         let text = self.with_ran(text);
         // Claude reads only the last text block: images first, then all the

@@ -823,8 +823,23 @@ impl Talk {
         let text = item.str("text").unwrap_or_default().to_owned();
         let text = self.carried(&key, &text);
         let files = item.arr("files").to_vec();
+        // A file gone or closed to it since it waited: the message does not
+        // go, and says why.
+        if let Err(why) = super::drive::readable(&files) {
+            item.set("state", "failed");
+            item.set("why", why);
+            self.put(item);
+            return;
+        }
         let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
-        match driver.send(&message) {
+        let sent = driver.send(&message);
+        // A picture larger than an agent is given whole goes by its path:
+        // the person reads so where the agent does (`drive::given`).
+        let said: Vec<String> = files.iter().filter_map(super::drive::by_its_path).collect();
+        if sent.is_ok() && !said.is_empty() {
+            self.put(J::obj().with("id", format!("bypath-{id}")).with("kind", "note").with("tone", "plain").with("text", said.join(" ")));
+        }
+        match sent {
             Ok(true) => {
                 let turn = self.new_id();
                 let began = js::now_ms();
@@ -1551,6 +1566,8 @@ impl Talk {
                     file.set("w", u64::from(facts.width));
                     file.set("h", u64::from(facts.height));
                 }
+                // One its agent could not read is refused before it is sent.
+                super::drive::readable(std::slice::from_ref(&file))?;
                 files.push(file);
                 continue;
             }
@@ -1945,6 +1962,35 @@ mod tests {
         assert_eq!(first, later);
         assert_eq!(d.sent, ["hello"]);
         assert!(first.contains(r#""ok":true"#), "{first}");
+    }
+
+    /// A picture past what an agent is given whole goes by its path, and
+    /// the conversation says so; a file its agent cannot read is refused
+    /// before the message is sent.
+    #[test]
+    fn a_large_picture_is_said_to_go_by_its_path_and_a_file_that_cannot_be_read_is_refused() {
+        let mut t = talk("bypath");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        let orbit = t.1.join("orbit.png");
+        std::fs::File::create(&orbit).unwrap().set_len(12 << 20).unwrap();
+        let send = |path: &std::path::Path, key: &str| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            request(&J::obj().with("key", key).with("do", "send").with("text", "Look").with("files", J::Arr(vec![J::obj().with("path", path.display().to_string()).with("name", name).with("type", "image/png")])).text())
+        };
+        let answer = t.request(&person(), &send(&orbit, "k1"), &mut d);
+        assert!(answer.contains(r#""ok":true"#), "{answer}");
+        let id = J::parse(answer.trim()).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_default();
+        let note = t.item(&format!("bypath-{id}"));
+        assert_eq!(note.as_ref().and_then(|n| n.str("text")), Some("orbit.png, 12 MB, is given by its path."), "{note:?}");
+        // Closed to the agent: refused, and nothing more is sent.
+        let closed = t.1.join("closed.png");
+        std::fs::write(&closed, b"png").unwrap();
+        std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&closed).is_err() {
+            let answer = t.request(&person(), &send(&closed, "k2"), &mut d);
+            assert!(answer.contains("closed.png cannot be read where the agent runs: it may not be read."), "{answer}");
+            assert_eq!(d.sent.len(), 1);
+        }
     }
 
     #[test]

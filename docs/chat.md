@@ -97,8 +97,8 @@ levels are its options, its context and what the conversation used (`usage`) its
 Pi's `abort`, and what waited in its queue comes back to the chat's. What an extension asks (select, confirm, input,
 editor) is a card; a confirmation allowed "for the rest of this chat" is not asked again. `can` has "shell": a line
 the person typed after a `!` (`{"do":"shell"}`, below) runs as a command as in Pi's own prompt, in a turn of its own,
-`!!` without its output going to the model; a message is words, one that begins with `!` too. A picture is read only
-where it is a file of at most 50 MB; any other goes by its path. Signed out (no provider it can
+`!!` without its output going to the model; a message is words, one that begins with `!` too. A picture goes whole
+as for every agent (`send`, below), and by its path where Pi's model takes none. Signed out (no provider it can
 use, or Pi's own words for a key or a sign-in that failed), the message is not sent and `"signin":true` shows the
 Terminal. `moonship chat --agent pi --resume ID` goes on with a conversation Pi keeps; `form terminal` puts `pi
 --session ID` in the Terminal once Pi rests. Pi typed into a shell tells its conversation itself (OSC 7577, `pi --session
@@ -360,10 +360,16 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      else last. A person's client may name a file already
                                                                      on this computer in `files` as {"path","name","type"}
                                                                      (0.29), a file of at most 50 MB as an upload is; a
-                                                                     program in a Terminal sends upload ids only. A driver
-                                                                     looks at a picture's kind and size before it reads it:
-                                                                     Claude Code's of at most 5 MB, the others' of at most
-                                                                     50 MB; any other file goes by its path
+                                                                     program in a Terminal sends upload ids only. One
+                                                                     that cannot be read where the agent runs is refused,
+                                                                     before the send and again before it goes from the
+                                                                     queue (0.29). Every agent is given a picture of at
+                                                                     most 5 MB whole, kind and size looked at before it is
+                                                                     read; a larger one goes by its path with words that
+                                                                     say so ("orbit.png, 12 MB, is given by its path."),
+                                                                     also in a note of the conversation; an agent that
+                                                                     takes no pictures gets each by its path, as any other
+                                                                     file
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did

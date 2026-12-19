@@ -1007,17 +1007,12 @@ impl Driver for Pi {
     fn send(&mut self, message: &Message) -> Result<bool, String> {
         // A message is words, one that begins with `!` too: a command runs
         // only through `shell` (`asks`).
-        // Each picture is looked at before Pi is started for it.
-        let mut text = message.text.to_owned();
-        let mut images = Vec::new();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match super::picture_bytes(path, kind, crate::chat::talk::FILE_MAX) {
-                Some(bytes) => images.push(J::obj().with("type", "image").with("data", crate::resume::encoded(&bytes)).with("mimeType", kind)),
-                None => text += &format!("\n\n[Attached file: {path}]"),
-            }
-        }
+        // Each picture is looked at before Pi is started for it; a model
+        // that takes none gets every one by its path.
+        let sees = self.model_now().is_none_or(|m| m.arr("input").iter().any(|i| i.as_str() == Some("image")));
+        let (pictures, words) = super::given(message.files, sees);
+        let images: Vec<J> = pictures.into_iter().map(|(kind, bytes)| J::obj().with("type", "image").with("data", crate::resume::encoded(&bytes)).with("mimeType", kind)).collect();
+        let text = format!("{}{words}", message.text);
         self.start()?;
         let mut command = J::obj().with("type", "prompt").with("message", text.as_str());
         if !images.is_empty() {
