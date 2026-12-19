@@ -420,23 +420,33 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     see(&mut app, "file-line 2 ");
+    // Beside the Terminals, in front while the agent starts, and wide
+    // enough for its Send.
+    app.ask("resize 2000 900");
+    app.click("file-split right");
+    see(&mut app, "\nfile-split merge ");
     file_note(&mut app, 2, "Why second?");
     app.click("file sendnotes");
     assert_eq!(app.menu(), ["New Codex"]);
     app.choose("New Codex");
-    // While it starts, the file is in front again.
-    see(&mut app, "\npane 2 ");
-    app.click("file-tab notes.txt");
-    see(&mut app, "file-line 2 ");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while sent_card(&mut app).is_none() && app.scene().contains("\nfile-note 2-2 ") {
-        assert!(std::time::Instant::now() < deadline, "{}\n{}", host.ok(&["layout"]), app.scene());
+    let waits = |app: &mut App, done: &dyn Fn(&str) -> bool| loop {
+        let scene = app.scene();
+        if done(&scene) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{}\n{}", host.ok(&["layout"]), scene);
         std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    };
+    // Its chat is made beside the file, and its server comes three seconds
+    // later.
+    waits(&mut app, &|scene| scene.contains("\ntalk-composer 2 "));
+    assert!(app.scene().contains("\nfile-split merge "), "{}", app.scene());
+    let asked = || std::fs::read_to_string(host.0.join("codex.log")).is_ok_and(|log| log.lines().any(|line| !line.starts_with("argv") && !line.starts_with("cwd")));
+    waits(&mut app, &|scene| scene.contains("\nnotes-sent ") || asked());
+    std::thread::sleep(std::time::Duration::from_secs(1));
     // Off their cards only with the words in the chat's field, for the
     // person to read and send.
-    app.click("tab 2");
-    see(&mut app, "\ntalk-composer ");
     let scene = app.scene();
     let field = scene.lines().find(|l| l.starts_with("talk-composer ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).unwrap_or_default();
     assert!(field.contains("Why second?") && field.contains("notes.txt#2"), "{field:?}\n{scene}");
