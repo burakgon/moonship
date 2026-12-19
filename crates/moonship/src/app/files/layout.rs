@@ -453,7 +453,7 @@ impl Files {
                     preview.draw(&mut c, b, editor.field.selection().map(|_| editor.line_span()));
                 }
             } else if paint {
-                let focused = !self.terminal_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
+                let focused = !self.terminal_focus && !self.tree_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
                 let caret = editor.draw(&mut c, b, focused);
                 if focused {
                     cursor = caret

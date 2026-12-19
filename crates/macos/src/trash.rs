@@ -46,13 +46,21 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
 pub fn trashed(item: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Some(folder) = item.parent() else { return false };
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let uid = std::fs::metadata(&home).map(|m| m.uid()).unwrap_or(u32::MAX);
     let named = item.file_name().is_some_and(|n| n != "." && n != "..");
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { getuid() };
+    // A home's ".Trash", or a volume's ".Trashes/<uid>", of this user: where
+    // Finder's trash puts what it is given, whatever HOME says.
+    let mine = std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && m.uid() == uid);
     named
-        && (folder == home.join(".Trash")
+        && mine
+        && (folder.file_name().is_some_and(|n| n == ".Trash")
             || folder.file_name().is_some_and(|n| n.to_str() == Some(&uid.to_string()))
                 && folder.parent().and_then(Path::file_name).is_some_and(|n| n == ".Trashes"))
+}
+
+unsafe extern "C" {
+    fn getuid() -> u32;
 }
 
 /// An item taken out of the Trash: Finder keeps nothing to forget.

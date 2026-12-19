@@ -11,7 +11,7 @@ use std::path::Path;
 
 mod manage;
 mod protocol;
-pub use manage::{Act, Blame, Info, Kind, Lazy, PIECE, Piece, copy_name, wide};
+pub use manage::{Act, Blame, Info, Kind, Lazy, Piece, wide};
 pub use protocol::{Call, REQUEST_LIMIT, run, serve};
 #[cfg(test)]
 mod tests;

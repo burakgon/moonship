@@ -15,8 +15,39 @@
 use super::*;
 use crate::wire::{Reader, Writer};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+/// The trash of the computer, or, where `MOONSHIP_TRASH` names a folder,
+/// that folder: a lab's, so that what a lab puts in the trash never goes
+/// to the trash of whoever runs it.
 #[cfg(not(test))]
-use desktop::trash;
+mod trash {
+    use std::path::{Path, PathBuf};
+    fn stand_in() -> Option<PathBuf> {
+        std::env::var_os("MOONSHIP_TRASH").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())
+    }
+    pub fn trash(path: &Path) -> Result<PathBuf, String> {
+        let Some(place) = stand_in() else { return desktop::trash::trash(path) };
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
+        for n in 1..1000 {
+            let to = place.join(if n == 1 { name.to_owned() } else { format!("{name} {n}") });
+            if std::fs::symlink_metadata(&to).is_err() {
+                std::fs::rename(path, &to).map_err(|e| e.to_string())?;
+                return Ok(to);
+            }
+        }
+        Err("full".into())
+    }
+    pub fn trashed(item: &Path) -> bool {
+        match stand_in() {
+            Some(place) => item.parent() == Some(place.as_path()),
+            None => desktop::trash::trashed(item),
+        }
+    }
+    pub fn forget(item: &Path) {
+        if stand_in().is_none() {
+            desktop::trash::forget(item);
+        }
+    }
+}
 
 /// The tests' own trash, in their folder: a test never puts anything into
 /// the trash of the person who runs it.

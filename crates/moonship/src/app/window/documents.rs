@@ -414,6 +414,16 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Files of a folder were renamed or moved: their tabs go with them.
+    pub(super) fn files_moved(&mut self, view: View, route: &Connection, folder: &str, from: &str, to: &str) {
+        for file in self.files.iter_mut().map(|f| &mut **f).chain(self.editors.parked.iter_mut().map(|f| &mut **f)) {
+            if file.connection.same(route) && file.folder == folder {
+                file.moved(view, from, to);
+            }
+        }
+        view.request_frame();
+    }
+
     fn file_attached(&self, f: &Files) -> bool {
         self.connection.same(&f.connection)
             && !f.connection.retired()

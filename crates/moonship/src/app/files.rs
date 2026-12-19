@@ -104,6 +104,8 @@ pub struct Files {
     pub split: Option<u16>,
     pub tab_close:Option<super::sidebar::Rect>,
     pub terminal_focus:bool,
+    /// The tree beside it has the keys.
+    pub tree_focus: bool,
     pub connection: Connection,
     pub folder: String,
     pub id: u32,
@@ -114,6 +116,8 @@ pub struct Files {
     pending: Option<Pending>,
     issue: Option<Issue>,
     check_before_save: bool,
+    /// The next look at the disk says nothing when it finds the same.
+    quiet_check: bool,
     notice: Option<(&'static str, Instant)>,
     opening: Option<Box<Opening>>,
     editor: Option<Editor>,
@@ -160,6 +164,7 @@ impl Files {
             split: None,
             tab_close:None,
             terminal_focus:false,
+            tree_focus: false,
             connection,
             folder,
             id,
@@ -170,6 +175,7 @@ impl Files {
             pending: None,
             issue: None,
             check_before_save: false,
+            quiet_check: false,
             notice: None,
             opening: None,
             editor: None,
@@ -282,9 +288,32 @@ impl Files {
         let Some(o) = &self.opening else { return };
         if let Some(i) = self.catalog.as_ref().and_then(|c| c.paths.binary_search(&o.path).ok()) {
             self.request(view, Job::Read(i, o.line));
+        } else if self.catalog.as_ref().is_some_and(|c| c.whole) && files::wide(&o.path) {
+            // Of a computer of 0.29, any file of the project opens: one Git
+            // ignores, one in a folder listed when opened.
+            self.request(view, Job::Read(usize::MAX, o.line));
         } else {
             self.say("This file is no longer in the project.")
         }
+    }
+
+    /// Its file was renamed or moved, or a folder it is in: it goes on at
+    /// the new path, its text and its edits as they were.
+    pub fn moved(&mut self, view: View, from: &str, to: &str) {
+        let Some(path) = self.path() else { return };
+        let new = if path == from {
+            to.to_owned()
+        } else if let Some(rest) = path.strip_prefix(&format!("{from}/")) {
+            format!("{to}/{rest}")
+        } else {
+            return;
+        };
+        for editor in self.editor.iter_mut().chain(self.outside.iter_mut()) {
+            editor.doc.path = new.clone();
+        }
+        self.pending = None;
+        self.quiet_check = true;
+        self.request(view, Job::Check);
     }
     fn request(&mut self, view: View, job: Job) {
         if self.pending.is_some() {
@@ -300,21 +329,35 @@ impl Files {
         }
         let mut call = self.call.clone();
         if let Some(c) = &self.catalog {
+            // A 0.29 computer is asked by path, as it opens any file of
+            // the project.
+            let wide = c.whole;
             match job {
                 Job::Catalog => {}
                 Job::Read(i, _) => {
-                    let Some(path) = c.paths.get(i) else { return };
-                    call = call.open(c.project, path)
+                    let path = match c.paths.get(i) {
+                        Some(path) => path.clone(),
+                        None if wide => match &self.opening {
+                            Some(o) => o.path.clone(),
+                            None => return,
+                        },
+                        None => return,
+                    };
+                    call = if wide { call.act(c.project, files::Act::Open { path }) } else { call.open(c.project, &path) };
                 }
                 Job::Save(_) | Job::Check => {
                     let Some(e) = &self.editor else { return };
-                    call = call.open(c.project, &e.doc.path);
-                    if matches!(job, Job::Save(_)) {
-                        if !e.dirty() || !e.doc.editable || self.outside.is_some() {
-                            return;
-                        }
-                        call = call.save(e.doc.revision, e.field.value.clone());
+                    let saving = matches!(job, Job::Save(_));
+                    if saving && (!e.dirty() || !e.doc.editable || self.outside.is_some()) {
+                        return;
                     }
+                    let path = e.doc.path.clone();
+                    call = match (wide, saving) {
+                        (true, true) => call.act(c.project, files::Act::Save { path, revision: e.doc.revision, text: e.field.value.clone() }),
+                        (true, false) => call.act(c.project, files::Act::Open { path }),
+                        (false, true) => call.open(c.project, &path).save(e.doc.revision, e.field.value.clone()),
+                        (false, false) => call.open(c.project, &path),
+                    };
                 }
             }
         } else if job != Job::Catalog {
@@ -466,7 +509,9 @@ impl Files {
                 if e.field.value == d.text || e.doc.text == d.text {
                     e.doc = d;
                     let said = if e.dirty() { "Your changes are still here." } else { "Up to date" };
-                    self.say(said);
+                    if !std::mem::take(&mut self.quiet_check) {
+                        self.say(said);
+                    }
                 } else if !e.dirty() {
                     let line = e.line(e.field.cursor);
                     self.preview=None;
