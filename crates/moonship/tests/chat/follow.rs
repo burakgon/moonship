@@ -1570,3 +1570,34 @@ fn a_message_waiting_in_a_follower_of_before_is_not_lost_as_a_newer_client_comes
     old.kill().unwrap();
     old.wait().unwrap();
 }
+
+/// A question the Terminal still asks when the Core is handed over, as an
+/// update does, is the same card after it: never closed as answered there
+/// and asked again (0.31).
+#[test]
+fn a_question_open_across_a_handoff_stays_one_card() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    // The Terminal told of its work a few times before it asks.
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "status idle", "told", 2);
+    say(&ms, &id, "status working", "told", 3);
+    say(&ms, &id, "status blocked kind=permission", "told", 4);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let open = |l: &str| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#);
+    let card = match first.iter().find(|l| open(l)) {
+        Some(card) => card.clone(),
+        None => client.until(open).pop().unwrap(),
+    };
+    let ask = card.split(r#"{"id":""#).find(|item| item.starts_with("ask-")).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+    ms.ok(&["handoff"]);
+    // A turn of the follower's after the new Core told it of the Terminal.
+    std::thread::sleep(Duration::from_secs(3));
+    let (_, again) = Client::reach(&ms, &id);
+    let asks: Vec<&String> = again.iter().filter(|l| l.contains(r#""kind":"ask""#)).collect();
+    let all = again.join("\n");
+    let items: Vec<&str> = all.split(r#"{"id":""#).filter(|item| item.starts_with("ask-")).collect();
+    assert!(items.iter().all(|item| !item.contains(r#""state":"answered""#)), "the question was closed as answered there: {items:?}");
+    assert!(all.contains(&format!(r#""asks":["{ask}"]"#)), "another card: {all}");
+    assert!(asks.iter().all(|l| l.contains(&format!(r#""id":"{ask}""#))), "{asks:?}");
+}

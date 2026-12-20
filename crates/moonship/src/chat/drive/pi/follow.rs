@@ -118,6 +118,7 @@ impl Follow {
     /// Status asks or no longer does.
     fn heard(&mut self, told: Told) {
         let asks = told.status == "blocked" && told.kind != "auth";
+        let anew = crate::chat::drive::follow::counted_anew(&self.told, &told, self.asking);
         if !asks {
             self.asked_there();
             self.asking = None;
@@ -145,6 +146,9 @@ impl Follow {
         if self.said.running() && !works {
             self.said.finish();
             self.tell();
+        }
+        if anew {
+            self.asking = Some(self.told.reports);
         }
         if asks && self.asking != Some(self.told.reports) {
             self.asked_there();
