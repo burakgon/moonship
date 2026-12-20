@@ -1107,6 +1107,12 @@ impl Viewer {
         self.tend_tree(view);
         self.tell_files_notes();
         self.tell_changes_notes();
+        // Changes to notes that wait for a lock go at a later turn: the
+        // window comes back for them while nothing else wakes it.
+        if crate::app::line_notes::waiting_to_save() {
+            crate::app::line_notes::save_waiting();
+            view.waker().wake_after(std::time::Duration::from_millis(300));
+        }
         self.explorer.finding = self.project_find.as_ref().is_some_and(|find| find.open);
         let keys = self.explorer.focused;
         let key = self.key && self.changes.is_none();

@@ -187,7 +187,8 @@ impl Viewer {
         let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
         let (unresolved, waiting, resolved) = place.as_ref().map_or((0, 0, 0), |place| crate::app::line_notes::with(place, counts));
         let agent = self.notes_target(id).map(|(_, name)| name);
-        let shown = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent };
+        let saving = place.as_deref().is_some_and(crate::app::line_notes::saving);
+        let shown = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent, saving };
         if let Some(f) = self.files.as_deref_mut() {
             f.set_notes_head(shown);
         }
@@ -202,7 +203,8 @@ impl Viewer {
         let (unresolved, waiting, resolved) = place.as_ref().map_or((0, 0, 0), |place| crate::app::line_notes::with(place, counts));
         let agent = self.notes_target(id).map(|(_, name)| name);
         if let Some(changes) = self.changes.as_mut() {
-            changes.notes_head = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent };
+            let saving = place.as_deref().is_some_and(crate::app::line_notes::saving);
+            changes.notes_head = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent, saving };
             // What changed in the store elsewhere (sent, resolved in the
             // list, written on a file) shows here at once.
             changes.keep_notes();

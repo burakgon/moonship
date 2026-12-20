@@ -20,6 +20,8 @@ pub struct Shown {
     /// The agent Send gives them to: the one of the workspace looked at
     /// last; none where no agent runs there.
     pub agent: Option<String>,
+    /// Changes wait for the store's lock for some seconds (0.31).
+    pub saving: bool,
 }
 
 /// A press on one of them.
@@ -39,6 +41,8 @@ pub enum Part {
     List,
     Send,
     More,
+    /// "Notes are being saved…": words, no press.
+    Saving,
 }
 
 /// "Notes (3)", or "Notes" where all are resolved.
@@ -61,7 +65,7 @@ pub fn send_words(shown: &Shown, short: bool) -> String {
 /// all where there are no notes, or no room.
 pub fn lay_out(shown: &Shown, end: i32, mid: i32, room: i32, scale: f64) -> (Vec<(Part, Rect, String)>, i32) {
     let px = |n: f64| (n * scale).round() as i32;
-    if shown.unresolved + shown.resolved == 0 {
+    if shown.unresolved + shown.resolved == 0 && !shown.saving {
         return (Vec::new(), end);
     }
     let high = px(24.);
@@ -87,9 +91,21 @@ pub fn lay_out(shown: &Shown, end: i32, mid: i32, room: i32, scale: f64) -> (Vec
         parts.push((Part::More, Rect { x: r.x + wide - more, width: more, ..r }, String::new()));
         x = r.x - gap;
     }
-    let r = Rect { x: x - list_wide, y: mid - high / 2, width: list_wide, height: high };
-    parts.push((Part::List, r, list));
-    (parts, r.x)
+    let mut start = x;
+    if shown.unresolved + shown.resolved > 0 {
+        let r = Rect { x: x - list_wide, y: mid - high / 2, width: list_wide, height: high };
+        parts.push((Part::List, r, list));
+        start = r.x;
+    }
+    if shown.saving {
+        let wide = (crate::app::glyphs::Style::Note.wide(super::SAVING) * scale).ceil() as i32;
+        if start - gap - wide >= end - room {
+            let r = Rect { x: start - gap - wide, y: mid - high / 2, width: wide, height: high };
+            parts.push((Part::Saving, r, super::SAVING.to_owned()));
+            start = r.x;
+        }
+    }
+    (parts, start)
 }
 
 /// Draws them as `lay_out` placed them.
@@ -104,6 +120,9 @@ pub fn draw(p: &mut Paint<'_, '_>, parts: &[(Part, Rect, String)], hover: Option
     if let Some((_, r, words)) = parts.iter().find(|(part, ..)| *part == Part::List) {
         look::select(p, *r, words, State::hover(hover == Some(Part::List)), theme);
     }
+    if let Some((_, r, words)) = parts.iter().find(|(part, ..)| *part == Part::Saving) {
+        p.text(*r, words, crate::app::glyphs::Style::Note, crate::app::renderer::Align::End, theme.chrome.tertiary);
+    }
 }
 
 /// The lines of the seam's description: `notes-head list RECT Notes (3)`.
@@ -114,6 +133,7 @@ pub fn describe(parts: &[(Part, Rect, String)], out: &mut String) {
             Part::List => "list",
             Part::Send => "send",
             Part::More => "more",
+            Part::Saving => "saving",
         };
         let _ = writeln!(out, "notes-head {name} {r} {words}");
     }
@@ -124,7 +144,7 @@ pub fn press(part: Part, r: Rect) -> Press {
     match part {
         Part::List => Press::List(r),
         Part::Send => Press::Send,
-        Part::More => Press::More(r),
+        Part::More | Part::Saving => Press::More(r),
     }
 }
 

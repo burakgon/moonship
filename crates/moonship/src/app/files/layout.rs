@@ -371,11 +371,13 @@ impl Files {
             };
             head::draw(&mut c.p, &parts, hover, c.theme);
             for (part, r, _) in &parts {
-                c.hit(match part {
+                let action = match part {
                     head::Part::List => NotesList,
                     head::Part::Send => NotesSend,
                     head::Part::More => NotesMore,
-                }, *r);
+                    head::Part::Saving => continue,
+                };
+                c.hit(action, *r);
             }
             if !parts.is_empty() {
                 end = start - p(10.);

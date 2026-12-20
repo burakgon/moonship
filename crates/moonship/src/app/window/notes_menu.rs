@@ -138,7 +138,7 @@ impl Viewer {
     /// What a head says of the notes at `place`.
     fn notes_shown(&self, place: &std::path::Path) -> line_notes::head::Shown {
         let (unresolved, waiting, resolved) = line_notes::with(place, |book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved()));
-        line_notes::head::Shown { unresolved, waiting, resolved, agent: None }
+        line_notes::head::Shown { unresolved, waiting, resolved, agent: None, saving: false }
     }
 
     /// Goes to a note: a file's opened at its lines, a resolved one shown
