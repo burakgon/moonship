@@ -243,3 +243,48 @@ fn a_file_staged_in_part_tells_each_halfs_own_lines() {
         assert_eq!(file.halves, Some(((1, 1), (1, 1))));
     });
 }
+
+#[test]
+fn each_half_of_a_file_staged_in_part_is_its_own_diff_and_a_rename_is_no_new_file() {
+    isolated(|repo, root| {
+        quiet(repo);
+        let six = "1\n2\n3\n4\n5\n6\n";
+        repo.save("long", six);
+        let twenty: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        repo.save("moved", &twenty);
+        repo.save("gone", "x\ny\n");
+        repo.save("picture", b"a\0b\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        // Renamed as it was, then a line added unstaged.
+        repo.git(&["mv", "long", "longer"]);
+        repo.save("longer", format!("{six}7\n"));
+        // Renamed and changed in the staged half, changed again unstaged.
+        repo.git(&["mv", "moved", "moved-on"]);
+        repo.save("moved-on", twenty.replace("line 3\n", "three\n"));
+        repo.git(&["add", "moved-on"]);
+        repo.save("moved-on", twenty.replace("line 3\n", "three\n").replace("line 16\n", "sixteen\n"));
+        // Added, then changed unstaged.
+        repo.save("new", "a\nb\n");
+        repo.git(&["add", "new"]);
+        repo.save("new", "a\nB\nc\n");
+        // Deleted staged, put back unstaged.
+        repo.git(&["rm", "-q", "--cached", "gone"]);
+        // A binary file staged in part.
+        repo.save("picture", b"a\0c\n");
+        repo.git(&["add", "picture"]);
+        repo.save("picture", b"a\0d\n");
+        let head = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let changes = crate::review::changes(root, &head).unwrap();
+        let of = |path: &str| changes.files.iter().find(|change| change.file.path == path).unwrap_or_else(|| panic!("{path}: {:?}", changes.files));
+        assert_eq!((of("longer").lines, of("longer").halves), (Some((1, 0)), Some(((0, 0), (1, 0)))));
+        assert_eq!((of("moved-on").lines, of("moved-on").halves), (Some((2, 2)), Some(((1, 1), (1, 1)))));
+        assert_eq!((of("new").lines, of("new").halves), (Some((3, 0)), Some(((2, 0), (2, 1)))));
+        // No unstaged half Git counts, no counts of its halves: the row's own.
+        assert_eq!(of("gone").halves, None);
+        assert_eq!((of("picture").lines, of("picture").halves), (None, None));
+        // Each half is its own diff (the index against the last commit, the
+        // folder against the index): where a line changed in both they are
+        // no parts of the row's count, as `new` shows.
+    });
+}
