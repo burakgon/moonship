@@ -1,5 +1,106 @@
 # Moonship release notes
 
+## 0.31.0 · 2026-12-20
+
+- In the window: Pull requests, Issues and Scheduled tasks open in its middle, and a pull request is a tab beside the chat.
+- In review: every file of a diff on one page, pictures before and after, conflicts settled block by block, and notes on lines handed to the agent.
+- In Changes: Staged and Changes, a file, a change or a line staged on its own, and a way on from every dead end.
+- In pull requests: the list with what needs you, the form, a review sent from Moonship and a comment on a line.
+- In projects: one page for each in Settings, a new workspace from an issue, a pull request or any commit, Pin and Archive, and temp projects for a quick Terminal.
+- At the bottom: the plan of the session in front, when each limit renews, a card with extra usage, credits and banked resets, and Keep awake as you want it.
+- In a chat: a picture an agent made stands under its answer, and a path in it opens.
+- On the phones: five named tabs, Changes and a pull request, a task made and changed there, and a third column on a wide screen.
+- On Linux: Moonship’s own strip is the window’s top, and menus are the right size on a scaled screen.
+
+### Pages in the middle of the window
+
+- Pull Requests…, Issues and Scheduled Tasks, from their rows under the list or the Go menu (⌥⌘P, ⌥⌘E, ⌥⌘K), open in the window’s middle, not as a card over it. The list stays, the row stands lit, and Esc, the row again or any workspace brings back what stood there before.
+- A pull request opens as a tab of its workspace, “#128 Title”, with Conversation, Commits, Checks and Files. It comes back after a restart, and Move to Right Split in its tab’s menu, or ⌘D, puts it beside the chat. Settings opened over a page takes its place, and the card under a chat’s name closes when another thing comes to the front.
+- A scheduled task has a row of its own under its project with its last run, and the Scheduled tasks row says “1 failed” in red where one did.
+- A tab’s right-click menu moves it: Move to Right Split, Move to Bottom Split, and in a split Move Back to Tabs. What stood on that side goes back to its own tab, nothing is started and nothing is closed. A file and a pull request move to the right only, and a review takes the whole width. The split button left the strip; Split Right and Split Down stay in the menus, with their keys.
+
+### Reviewing a change
+
+- A diff shows every file on one page, with Expand all, Collapse all, Filter files and Hide File List, and its tab says what it is: Uncommitted, This Branch, Commit 9f3c1a2 or Compare with …. Its … menu has Word Wrap, Hide Whitespace, Whole File, Copy Patch, Copy Path, Find in All Files, Next Change and Previous Change. A picture shows before and after.
+- A conflict is settled in place, block by block: Take ours, Take theirs, Take both, Mark resolved, each folded after with Undo, then Continue merge. Ask Claude Code to resolve the rest hands over what is left, Keep the file keeps it whole, and a file Moonship cannot merge by blocks says so with Take whole file from ….
+- A note on lines opens in the gap under them, “⌘⏎ adds it”, and stands as a card with Edit, Delete and Resolve; a resolved note folds. Notes (3) in the head counts them, and Send 3 to Claude Code hands them over, with Copy Notes as Text, New Chat with and New Terminal with in its menu. A pull request’s diff keeps its notes.
+- Find in Files (⇧⌘F) finds in the right panel, with Match case, Whole word and Regular expression, and replaces with Replace all. A pattern that is not one says “Not a valid regular expression”, and the search stops after 2,000 results and says how to narrow it.
+
+### Changes
+
+- The panel has Staged and Changes. A file is staged with its box, a change from the diff with Stage this change, and a line on its own, and a commit takes what is staged, as Git does; with nothing staged it says “Stage at least one file, or Stage all.” The message field says “Message. Left empty, Claude Code writes it.”
+- A commit’s menu has Copy Hash, Copy Message, Open on GitHub, Show Changes, Revert…, Cherry-pick onto…, Check Out This Commit… and Ask Claude Code to explain it. The steps menu adds Stash changes…, Show stashes and Commit, push and open pull request….
+- Every dead end has its way on. A folder outside Git says “This folder is not a Git repository yet.” with Make it a Git repository; a repository only here says “This repository is only on this computer.” with Publish to GitHub…; on the default branch, Make a branch first and Commit on new branch. A hook that stopped a commit says “A hook stopped the commit”, with Show output and Ask Claude Code to fix it, and hooks are asked about with Allow for this project or Allow and commit.
+- Settings ▸ Git sets what new branch names start with, and whether new pull requests start as drafts.
+
+### Pull requests
+
+- The page of them lists the open pull requests of every project, with Needs you, Review requested and the others, Load more, and Start a workspace on this branch for one that has no workspace. A project with no GitHub remote, or one gh cannot read, says so, with Sign in to GitHub….
+- The form writes title and description with Write both with Claude Code, chooses reviewers, labels and the issue it closes, says “Stacked on #12: it merges after it.” where it does, and ends with Push and open pull request.
+- A review is sent from the page with Submit review or Request changes, and your own pull request says “You can’t approve your own pull request.” A comment on a line of its Files goes with Add to review or Comment now; files are ticked as viewed, “2 of 9 viewed”, and one pushed since says “Changed since you viewed it”. Labels and reviewers are added in the head, and your own comments can be edited and deleted.
+- Tell the agent says what it tells: Failures only, As in Settings, or everything, passed checks, approvals and the merge queue too, and the watcher now also says when checks passed, it was approved, or it was closed without being merged.
+
+### Projects
+
+- Settings ▸ Projects is one page for each project, opened by the gear on its row: New work, Setup, Variables, Actions, Git hooks, Cleanup, Name and mark, and Archive or remove. Each value says where it comes from, “From all projects” or “Set for orbit”, with Reset; Settings ▸ New Work is now part of it. Its … menu holds Show in Finder, Publish to GitHub…, Clean Up Workspaces…, Remove from Moonship…, Pin to the Top of the List and Archive. The project’s right-click menu in the Sidebar says the same things in the same words, each once.
+- A pinned project stands first in the list, and an archived one leaves it, with “2 archived · Show” at its foot. Remove from Moonship… asks first, and says it does not delete the folder or its workspaces.
+- New workspace takes # for an issue or a pull request, which stands as a chip over the field, and its branch is named after it. Options holds the name, the branch name, Start from, a branch, a remote one, an open pull request or a recent commit, where it goes and its setup, with Make this the default for orbit. The field’s + is Attach, and Send is Start.
+- A failed clone gives its reason first, “No repository at that address.”, “This account cannot read it: sign in with GitHub.” or “The network did not answer.”, with Edit address, Try again and Sign in with GitHub…. Settings ▸ Computers and Phones lists the phones that may open Terminals and files here, each with Revoke.
+- A temp project is a quick Terminal in a folder as it is: File ▸ New Temp Project (⇧⌘N, Ctrl+Alt+N on Linux), New Temp Project Here in Files, or the computer’s + with ⌘ held, which says “New temp project in …” while the key is down. It stands at the end of the list marked Temp, with tabs, splits, chats, Files and Changes, and asks nothing. Keep as Project saves it with its tabs, or Keep as Workspace in a project whose folder holds it; Close Temp Project ends it, and nothing of it is saved and its folder is never changed. It is gone after the computer restarts, never when the window closes or Moonship updates.
+
+### Scheduled tasks
+
+- The page starts from Nightly review, Triage new issues or Weekly dependency report, or your own, and a new one starts off until you switch it on. Search tasks, with On, Off and Failed.
+- Each run says what it came to: “Done · 4 min”, “Failed · …”, “Stopped · …”, “Skipped by check”, “Missed while asleep”, “Switched itself off”, “Waiting for you”, with how many files it changed and the first line of the agent’s answer; a failed run opens to the whole answer, with Open and Run again.
+- The form asks When, What to say and Where and who, with permission, Runs only if, a time limit, Missed while asleep, the model and the branch under More options. Issues has Sort, Load more and a milestone, an issue can be edited and assigned, and a failed action has a bar of its own with Ask Claude Code to fix and Run again.
+
+### The bar at the bottom
+
+- The bar shows the plan of the session in front, with a ring for each limit and when it renews, “6d 1h”; with no agent in front, what new work starts with. Where the plan in front is used up, the bar names an account that can go on, “Personal can work”, and leads to Continue with Another Agent…. A banked reset in its last day adds a red ↻ and its time.
+- Its card names the computer and its accounts, Left or Used, and under each account “runs out in 1h 44m” where the pace says so, Extra usage, Credits, and Resets with how many are banked. A reading that failed stays, dimmed, “Last reading · retrying in 10m”.
+- Two notifications are new: “Claude Code can work again” when a limit renews, and a banked reset about to end, “Use it or it is gone.” Settings ▸ Notifications has Agents, Plans and Pull Requests and Tasks, each kind with In App, Banner, Sound and Dock (Count on Linux).
+- The cup is always in the bar. A press opens Keep This Mac Awake: While Agents Work, Always or Never, and Let the screen sleep. Always holds while an agent works or a window or a phone is open on that computer, and lets go a minute after the last of them.
+
+### In a chat
+
+- A picture an agent made or named stands under its answer, and under the step that made it. A link or a path in an answer opens: a picture large in the chat, a file of the workspace in Files, a folder in Finder, and a file that is gone says “orbit.png is no longer there.”
+
+### On your phone
+
+- The iPhone, iPad and Android apps have five tabs, Agents, Inbox, Tasks, Issues and More, and More has Places, the computers with their Moonship’s version, what each account has left, and Settings.
+- A chat has its buttons by name, Changes, Terminal, Copy, Fork and Attach, the plan card with Go on now and Continue with…, and waiting messages with Send now, Edit and Remove. Changes stages, commits, amends, rebases and switches branch, and a pull request has its Conversation, Files, Checks and Commits, with a review, a comment on a line and Merge.
+- A task is made and changed on the phone. A wide screen, an iPad or a folding phone open, has a third column with Changes, the pull request and the agent’s panels. What you write for an agent’s question is kept, and the Inbox has the two new kinds of notification.
+
+### On Linux
+
+- Moonship’s own strip is the top of the window: the system’s title bar is gone, and the main menu (F10), Minimize, Maximize and Close stand in the strip, in the order the desktop uses. A drag there moves the window and a double press maximizes it.
+- Menus and dialogs no longer look oversized on a scaled screen: their text is the size of the rest of the window. Let the screen sleep is obeyed.
+
+### Repairs
+
+- Updating Moonship no longer ends the chat of an agent typed into a Terminal while that chat holds an open question or a message waiting its turn: it goes on as it is until it is quiet, and only then gives way to the new version. Until now the first window after an update ended it at once, so a message that waited was never sent and an open question was shown afresh.
+- What you write and choose in an agent’s question is kept when the window closes, and stands in the card when it opens again; if the question went meanwhile, your words go into the field. While words of yours stand unsent in a chat’s field, Return on a question with choices no longer picks one for you: it sends your words to wait their turn, and the card says so. Digits, arrows and a press choose as before, and a card takes no key and no press before it has been drawn, so none lands on a question you have not seen.
+- Closing a Terminal ends every program it started, also those that left its first group, such as a job in the background; what left its session on purpose stays.
+- In Changes, a file staged in part says the lines of each half, and the warning about a repository’s own Git settings is a card with Allow and Details…, gone once the setting is.
+- A folder’s first commit leaves out files that look like keys, .env, a .pem, an SSH key, credentials and the like, and names them; Publish to GitHub… says first which of its commits hold such files.
+- A program inside a Terminal can no longer approve, merge, close or delete on a pull request, or publish a repository, drop a stash, discard changes or replace a pushed branch through Moonship, in your name: those are yours, from the App or a shell outside Moonship. A comment it sends still goes, and says that a program sent it and that you did not type it.
+- An answer from a usage service that is too large or cannot be read can no longer hold Moonship’s background program; it reads “Couldn’t check”, or the last reading. A computer still on 0.30.2 shows its notifications in the bell again, and Read All works there.
+- A note on lines is no longer lost when two views or two copies of Moonship write notes at once, and a search pattern that takes too long says “This pattern takes too long” instead of freezing the window.
+- In the conflict view and the diff, a press acts only on what was drawn under it. Settings opened over either draws whole, and the view comes back as it was, with what you typed in a block.
+- A diff no longer stays in front under another workspace’s name when the workspace in front changes without a press in the list, as after a notification: there Stage file, Discard and Send notes would have acted in the workspace in front. With a pull request’s tab in front, a press on another tab and the next-tab key bring that tab forward.
+- Start a workspace on this branch, on the page of pull requests, finds the branch again. Another stash made at the same moment is never dropped in its place.
+
+### Not in this release
+
+- A claude typed into a shell does not yet become a whole chat, with going back, Fork and the model and access chips: that comes with the next release. Nor does the card of the computer’s processor, memory and disk, with Servers in it.
+- The phones get no notification while their app is closed, and have no note on a line of a diff, no Find in Files, no talking and no pictures an agent made.
+- Moonship refuses a program inside a Terminal what only a person may do, but such a program can still run git or gh itself with your sign-in, and one that sets out to leave its Terminal, started anew on its own, is not told apart yet. Allowing a repository’s Git hooks trusts whatever can write to it.
+- A chat that was busy when Moonship updated goes on with the version before until it is quiet, and takes the new one when it is next shown; while the old one serves, an open question can stand twice in the chat and words written in its own row stand in the field. Nothing is lost.
+- Close your temp projects before going back to 0.30: it saves their folders as projects. Going back to 0.30.2 and changing a project’s settings there loses what is pinned, archived and hidden.
+- Notes on lines move to a new store once, and an older version no longer sees them. The first time a limit renews after the update, its notification comes with a banner and a sound.
+- No per-project setting of what an agent may do, and a project’s actions are still edited in their own sheet. A picture has no menu of its own, and a file outside the workspace opens in the system’s editor or Finder. A pull request is one tab per workspace, and comments go on one line, not several. Under X11 on a scaled screen Moonship’s own type is still smaller than its menus.
+- A variable’s value is still plain text in the profiles file. Whisper on Linux runs on the processor alone and needs AVX2, and only Whisper models download.
+
 ## 0.30.2 · 2026-12-20
 
 ### Put right
