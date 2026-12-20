@@ -69,6 +69,7 @@ mod forward;
 mod phones;
 mod temp;
 mod page_split;
+mod project_flags;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -3731,6 +3732,7 @@ impl Viewer {
             }
         }
         self.title_splits(view);
+        self.tend_project_flags();
         // PNGs are read aside, the window woken as each is read.
         if !self.renderer.reads_aside() {
             let waker = view.waker();

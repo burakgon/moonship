@@ -23,8 +23,6 @@ pub(super) enum Offer {
     Tab(Tab),
     /// A workspace that goes on from this one's branch.
     From(String),
-    /// The card for its project, with the field of the project's setup.
-    Setup(String),
     Pin(Vec<u32>, bool),
     Reveal(String),
     Connect(String, bool),
@@ -133,7 +131,10 @@ pub(super) enum Offer {
     Message(u32, String, String),
     /// Settings › New Work for the project at that root (0.30): what its
     /// new work starts with and where it goes.
-    NewWorkFor(String),
+    /// A project pinned or archived, on its computer (0.31).
+    ProjectFlag(String, String, &'static str, bool),
+    /// The project's page at its Remove.
+    ProjectRemove(String),
     /// What a menu of the browser's profiles, elements or a project's
     /// pages chose.
     Browser(super::browser_more::Do),
@@ -884,24 +885,23 @@ impl Viewer {
                 if bar.projects.ready {
                     menu.add("New Workspace from Here…", Offer::From(workspace.clone()));
                 }
-                // What a new workspace of the project runs first.
-                if bar.projects.ready && bar.projects.setups && ws.git {
-                    menu.add("Setup Command…", Offer::Setup(workspace.clone()));
-                }
                 self.project_browser_item(&mut menu, &computer, &ws.root);
-                // What its new work starts with and where it goes: set in
-                // Settings, for this project, on a computer that keeps them.
-                if bar.projects.last_start.as_ref().is_some_and(|last| last.carries) && ws.main() && bar.projects.ready {
-                    menu.add("Project Settings…", Offer::NewWorkFor(ws.root.clone()));
-                }
-                menu.rule();
                 // A project's own folder goes by the project's name.
                 if bar.projects.ready && bar.projects.tasks && !ws.main() {
                     menu.add("Rename…", Offer::RenameWorkspace(workspace.clone()));
                 }
+                menu.rule();
+                // The project's own row has what its page's "…" has, in the
+                // same words and order (0.31): pinned first and archived out
+                // of the list, where its computer keeps them; a workspace's
+                // row pins its Terminals.
                 let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
                 let pinned: Vec<_> = open.iter().copied().filter(|&id| bar.pinned(id)).collect();
-                if !pinned.is_empty() {
+                if ws.main() && bar.projects.ready && bar.projects.shelves {
+                    let (pinned, archived) = (bar.projects.pinned(&ws.root), bar.projects.archived(&ws.root));
+                    menu.add(if pinned { "Unpin" } else { "Pin to the Top of the List" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "pinned", !pinned));
+                    menu.add(if archived { "Unarchive" } else { "Archive" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "archived", !archived));
+                } else if !pinned.is_empty() {
                     menu.add("Unpin", Offer::Pin(pinned, false));
                 } else if let Some(&first) = open.first() {
                     menu.add("Pin to Top", Offer::Pin(vec![first], true));
@@ -914,17 +914,22 @@ impl Viewer {
                     self.editor_items(&mut menu, Self::folder_target(&ws.folder));
                 }
                 self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
-                // Its project's own page, and what of it can go.
+                // Its project's own page, and what of it can go: the page
+                // has its setup too.
                 if bar.projects.ready {
                     menu.rule();
                     menu.add("Project Settings…", Offer::ProjectPage(workspace.clone()));
                     if ws.git {
                         menu.add("Clean Up Workspaces…", Offer::CleanUp(workspace.clone()));
                     }
-                }
-                if bar.projects.ready {
                     menu.rule();
-                    menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
+                    // The project goes as its page says it; a workspace is
+                    // deleted, or one that shares a folder leaves the list.
+                    if ws.main() {
+                        menu.add("Remove from Moonship…", Offer::ProjectRemove(workspace.clone()));
+                    } else {
+                        menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
+                    }
                 }
             }
             Action::Add { computer, project } => menu.add("New Workspace…", Offer::List(Action::Add { computer, project })),
@@ -1004,7 +1009,7 @@ impl Viewer {
         // what a command of the menu bar opens does.
         let opens = matches!(
             &offer,
-            Offer::Shell(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Setup(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
+            Offer::Shell(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
                 | Offer::PageTab(_) | Offer::PageBeside(_)
         );
         if opens {
@@ -1028,8 +1033,11 @@ impl Viewer {
             }
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
             Offer::From(workspace) => self.new_workspace(view, &workspace),
-            Offer::Setup(workspace) => self.setup_command(view, &workspace),
-            Offer::NewWorkFor(root) => self.open_projects(view, crate::app::projects_page::Pick::Project(root), None),
+            Offer::ProjectFlag(computer, root, key, on) => self.project_flag(view, &computer, &root, key, on),
+            Offer::ProjectRemove(workspace) => {
+                self.open_project_of(view, &workspace);
+                self.project_more(view, "remove");
+            }
             Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
