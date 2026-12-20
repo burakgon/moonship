@@ -173,6 +173,16 @@ pub(super) fn elsewhere(folder: &str) -> String {
     }
 }
 
+/// The second look, inside the step: a program in one of the Terminals is
+/// refused here too, in the Core's words (0.31). A Core of before 0.29
+/// cannot tell: refused.
+pub(super) fn person(core: &mut UnixStream, cannot: &str) -> Result<(), String> {
+    match crate::tasks::caller(core, false)? {
+        crate::tasks::Caller::Person => Ok(()),
+        crate::tasks::Caller::Program(_) => Err(crate::who::Who::Program(None).refusal(cannot)),
+    }
+}
+
 fn way(action: &str) -> ship::Way {
     if action == "pull" { ship::Way::Pull } else { ship::Way::Update }
 }
@@ -231,6 +241,7 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             ))
         }
         ("discard", [given] | [given, "--", _, ..]) => {
+            person(core, crate::who::GIT_PERSON)?;
             let p = ship::discard_preview(folder)?;
             confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
             let name = super::super::exchange(core, false, &["ship-name", id]).unwrap_or_default();
@@ -277,6 +288,7 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             Ok(message(String::new()))
         }
         ("discard-hunk", [path, header, seen]) => {
+            person(core, crate::who::GIT_PERSON)?;
             let kept = ship::staging::discard_hunk(folder, path, header, seen)?;
             Ok(format!(r#"{{"version":1,"message":"","undo":"{kept}"}}"#))
         }
@@ -307,9 +319,15 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             Ok(format!(r#"{{"version":1,"stashes":[{}]}}"#, list.join(",")))
         }
         ("stash-apply", [hash]) => Ok(message(ship::steps::stash_apply(folder, hash)?)),
-        ("stash-drop", [hash]) => Ok(message(ship::steps::stash_drop(folder, hash)?)),
+        ("stash-drop", [hash]) => {
+            person(core, crate::who::GIT_PERSON)?;
+            Ok(message(ship::steps::stash_drop(folder, hash)?))
+        }
         ("init", []) => Ok(message(ship::steps::init(folder)?)),
-        ("publish", [name, how @ ("private" | "public")]) => Ok(message(ship::steps::publish(folder, name, *how == "private")?)),
+        ("publish", [name, how @ ("private" | "public")]) => {
+            person(core, crate::who::PUBLISH_PERSON)?;
+            Ok(message(ship::steps::publish(folder, name, *how == "private")?))
+        }
         ("restore", [stash]) => {
             let (count, lost) = ship::restore(folder, stash)?;
             let words = if count == 1 { "Brought back 1 file.".into() } else { format!("Brought back {count} files.") };

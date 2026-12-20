@@ -51,7 +51,7 @@ impl Core {
             // themselves, its settings and variables in every Terminal of
             // it, and files go to another computer: only a person's, by the
             // table beside `who`, which refused a program before this.
-            ["setup-access" | "upload-access" | "settings-access" | "actions-access" | "pull-access"] => Ok(Reply::Text { text: String::new() }),
+            ["setup-access" | "upload-access" | "settings-access" | "actions-access" | "pull-access" | "publish-access" | "git-access"] => Ok(Reply::Text { text: String::new() }),
             // Since 0.29 what a repository's own Git programs may run is
             // changed in the window alone: the App on this computer, or
             // another computer's App through this one's Bridge.
