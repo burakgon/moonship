@@ -3508,3 +3508,62 @@ fn words_in_the_own_row_of_a_question_gone_while_the_window_was_closed_are_in_th
     see(&mut app, "The question went before it was answered: what you wrote for it is in the field.");
     assert!(!app.scene().contains("\ntalk-ask "), "{}", app.scene());
 }
+
+/// Words a person typed key by key stand in the field when a question's
+/// card comes: a Return never chooses for them while those words stand
+/// unsent, neither inside the first moment the card is there nor after.
+#[test]
+fn a_return_never_chooses_on_a_question_while_words_of_the_field_stand_unsent() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":7000,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"F2 colour?","questions":[{"id":"q1","title":"F2 colour?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]},{"id":"q2","title":"F2 shade?","own":true,"choices":[{"id":"dark","name":"Dark"},{"id":"light","name":"Light"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let key = |app: &mut App, c: &str| press(app, 0x00, 0, [c, c, c]);
+    for c in ["a", "b", "c"] {
+        key(&mut app, c);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !app.scene().contains("\ntalk-ask i3 ") {
+        assert!(std::time::Instant::now() < deadline, "no card");
+        key(&mut app, "x");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    let mut said = vec![];
+    // Inside the first moment.
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    said.push(format!("a Return at once: answered {:?}, the card {:?}", answer_of(&host, &id, "i3").is_some(), app.scene().lines().find(|l| l.starts_with("talk-ask ")).unwrap_or_default().split(" choose ").nth(1).unwrap_or_default().to_owned()));
+    std::thread::sleep(std::time::Duration::from_millis(3000));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let field = written(&app.scene()).unwrap_or_default();
+    let sent = host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""kind":"user""#) && l.contains("abcx"));
+    said.push(format!("a Return 3 s later: answered {:?}, the card {:?}, the field {field:?}, sent as a message {sent}", answer_of(&host, &id, "i3").is_some(), app.scene().lines().find(|l| l.starts_with("talk-ask ")).unwrap_or_default().split(" choose ").nth(1).unwrap_or_default().to_owned()));
+    let answered = answer_of(&host, &id, "i3");
+    let moved = app.scene().lines().find(|l| l.starts_with("talk-ask ")).is_some_and(|l| !l.contains(" question 1 at 0 chosen  "));
+    assert!(answered.is_none() && !moved, "{}", said.join("\n"));
+    // The words went as a message that waits its turn, and the card says so.
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    let line = read.lines().find(|l| l.contains(r#""kind":"user""#) && l.contains("abcx")).unwrap_or_else(|| panic!("not sent: {}", said.join("\n")));
+    assert!(line.contains(r#""state":"waiting""#), "{line}");
+    assert!(app.scene().contains("Your message waits its turn: it goes once this question is answered."), "{}", app.scene());
+    assert_eq!(written(&app.scene()).as_deref(), Some(""));
+    // Words of the card's own row stay there; the next Return answers with
+    // them alone, and goes to the next question.
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "teal", std::time::Duration::from_millis(40));
+    see(&mut app, " written teal\n");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "choose F2 colour? question 2 ");
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    let answer = answer_of(&host, &id, "i3").unwrap();
+    assert!(answer.contains(r#""q1":["teal"]"#) && answer.contains(r#""q2":["dark"]"#) && !answer.contains("abcx"), "{answer}");
+}
