@@ -394,7 +394,14 @@ fn a_commit_takes_what_is_staged_and_the_next_step_is_there_at_once() {
     for (row, staged) in [("ship-file 0", 1), ("ship-file 2", 2)] {
         ship.app.right_click(row);
         ship.app.choose("Stage");
-        until(|| ship.panel().iter().any(|line| line.starts_with(&format!("group STAGED {staged} "))));
+        // The new group and the next action must arrive together.
+        until(|| {
+            let panel = ship.panel();
+            let ready = panel.iter().any(|line| line.starts_with(&format!("group STAGED {staged} ")));
+            assert!(!ready || !panel.iter().any(|line| line.starts_with("busy Staging")), "{panel:?}");
+            ready
+        });
+        assert_eq!(ship.git(&["diff", "--cached", "--name-only"]), if staged == 1 { "README.md" } else { "README.md\nsrc/draw.rs" });
     }
     until(|| ship.panel().iter().any(|line| line == "next Commit 2 files"));
     let panel = ship.panel();
@@ -715,6 +722,8 @@ fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
         std::fs::write(folder.join("README.md"), "two\nstaged\non disk\n").unwrap();
         std::fs::write(folder.join("notes.txt"), "new\n").unwrap();
     });
+    // Leave room for the search field even with both navigation buttons.
+    ship.app.ask("resize 1736 1133");
     ship.see("\nship-file 1 ");
     ship.app.click("ship-file 0");
     see(&mut ship.app, " +on disk\n");
@@ -738,9 +747,10 @@ fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
     ship.git(&["commit", "-qm", "Both"]);
     ship.stir();
     see(&mut ship.app, " Nothing is changed and not committed. Changes show here as soon as a file is edited.\n");
-    ship.see("\nship-commit 0 ");
+    // The panel can still list Start at row zero when the diff refreshes.
+    until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Both |")));
     ship.app.click("ship-commit 0");
-    see(&mut ship.app, " README.md +4 −1\n");
+    until(|| diff(&mut ship.app).iter().any(|line| line == "M README.md +4 −1"));
     // The arrows go from file to file.
     ship.app.ask("key down 7c 0 - - -");
     see(&mut ship.app, " +new\n");
@@ -797,6 +807,8 @@ fn find_goes_through_every_file_that_changed_also_past_one_without_lines() {
         std::fs::write(folder.join("README.md"), "Active here\nand ACTIVE there\n").unwrap();
         std::fs::write(folder.join("src/draw.rs"), "one\ntwo\nactive()\n").unwrap();
     });
+    // Leave room for the search field even with both navigation buttons.
+    ship.app.ask("resize 1736 1133");
     ship.see("\nship-file 2 ");
     ship.app.click("ship-file 0");
     see(&mut ship.app, " This file has no lines to show.\n");

@@ -699,7 +699,15 @@ impl Work {
             }
         });
         match running {
-            Ok(_) => self.job = Some(Job { what, answer }),
+            Ok(_) => {
+                // Stage returns its own view of the index. A read already in
+                // flight can show the new group while Stage is still busy,
+                // or put the old group back after the answer.
+                if matches!(what, Some(Doing::Stage)) {
+                    self.readings[Look::Here as usize] = None;
+                }
+                self.job = Some(Job { what, answer });
+            }
             Err(_) => self.fail("This computer has no room for another task right now.".into()),
         }
     }
@@ -1928,7 +1936,8 @@ impl Shipping {
     /// What the file menu stages: its paths, and whether they are staged
     /// whole already, so that it offers to take them out.
     pub fn staging_of(&self, path: &str) -> Option<(Vec<String>, bool)> {
-        let state = self.work()?.state.as_ref().filter(|state| state.paused.is_none())?;
+        let work = self.work().filter(|work| !work.offline() && work.doing().is_none())?;
+        let state = work.state.as_ref().filter(|state| state.paused.is_none())?;
         let row = state.files.iter().find(|row| row.paths().any(|of| of == path))?;
         Some((row.paths().map(str::to_owned).collect(), row.staged && !row.unstaged))
     }
@@ -2248,12 +2257,13 @@ impl Shipping {
                     work.run(view, Some(Doing::Restore), move |connection, id| onward::restore(connection, id, &stash));
                 }
             }
-            Action::Own | Action::Single(_) => {
+            Action::Single(at) => {
+                // The row can be from recent history before the branch list arrives.
+                return work.commits_shown().get(at).map_or(Outcome::Stay, |commit| Outcome::Show(Shown::Commit(commit.key), commit.subject.clone()));
+            }
+            Action::Own => {
                 let Some(own) = &state.commits else { return Outcome::Stay };
-                return match action {
-                    Action::Single(at) => own.list.get(at).map_or(Outcome::Stay, |commit| Outcome::Show(Shown::Commit(commit.key), commit.subject.clone())),
-                    _ => Outcome::Show(Shown::Branch(own.key), state.since(own)),
-                };
+                return Outcome::Show(Shown::Branch(own.key), state.since(own));
             }
         }
         Outcome::Stay

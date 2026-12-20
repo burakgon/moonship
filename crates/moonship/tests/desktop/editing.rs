@@ -781,6 +781,8 @@ fn cuts(app: &mut App, place: &str) {
 fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_task() {
     let host = Client::new();
     let mut app = start(&host);
+    // The review needs room for the search field beside both navigation buttons.
+    app.ask("resize 1736 1133");
     cuts(&mut app, "a file");
     for (place, command, shows) in [
         ("the file's Find", 8, "file find"),
