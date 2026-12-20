@@ -1733,6 +1733,14 @@ impl Viewer {
 
     fn review_outcome(&mut self, view: View, outcome: Outcome) {
         let Some(changes) = &self.changes else { return };
+        // What acts in a workspace acts only from that workspace's page,
+        // with that workspace in front: never on another's files.
+        let front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
+        let acts = matches!(outcome, Outcome::Stage(_) | Outcome::Discard(_) | Outcome::Ask(..) | Outcome::Merge(_) | Outcome::Show(..));
+        if acts && !self.review_in_front(changes, front.as_deref()) {
+            view.request_frame();
+            return;
+        }
         let id = self.bar.as_ref().and_then(Bar::focus).unwrap_or(changes.home.terminal);
         match outcome {
             Outcome::Stay => {

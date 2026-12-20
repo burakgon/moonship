@@ -170,6 +170,19 @@ impl Viewer {
         }
         self.forget_pull_tabs();
         let workspace_in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
+        // A diff page is its workspace's: another workspace in front, it
+        // waits in its own workspace's tabs and comes back with it. No
+        // page shows one workspace's files under another's.
+        if self.changes.as_ref().is_some_and(|changes| !self.review_in_front(changes, workspace_in_front.as_deref())) {
+            if let Some(mut review) = self.changes.take() {
+                review.shelve();
+                if self.editors.behind.is_some_and(|behind| behind.key == review.tab) {
+                    self.editors.set_behind(None);
+                }
+                self.editors.reviews.push_back(review);
+            }
+            view.request_frame();
+        }
         let pulls = self.pull_documents(workspace_in_front.as_deref());
         let Some(bar) = &mut self.bar else { return };
         self.editors
@@ -238,6 +251,12 @@ impl Viewer {
                 file.terminal_focus = false;
             }
         }
+    }
+
+    /// Whether a diff page is of the workspace in front, on the computer in
+    /// front.
+    pub(super) fn review_in_front(&self, review: &Changes, workspace: Option<&str>) -> bool {
+        review.connection.same(&self.connection) && Some(review.home.workspace.as_str()) == workspace
     }
 
     fn park_review(&mut self) {

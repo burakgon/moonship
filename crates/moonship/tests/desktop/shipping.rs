@@ -1126,3 +1126,36 @@ fn command_d_puts_the_pull_request_in_front_beside_the_terminal_and_makes_no_ter
     ship.app.ask("new-pane-below");
     assert_eq!(ship.host.ok(&["layout"]), layout);
 }
+
+/// A repository beside Orbit with one file changed, and a shell in it:
+/// another workspace.
+fn atlas(host: &Client) -> String {
+    let folder = repository(host, "Atlas");
+    std::fs::write(folder.join("src/pane.rs"), "atlas\n").unwrap();
+    shell_in(host, &folder)
+}
+
+/// A diff page is its workspace's: with another workspace in front, its
+/// files are never shown under that one's name, and come back with their
+/// own workspace (0.31).
+#[test]
+fn a_diff_stays_with_its_workspace_and_never_shows_under_another() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "orbit\n").unwrap();
+        atlas(host);
+    });
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, " M README.md +1 −1\n");
+    assert!(ship.app.scene().contains("\nreview-tab changes "), "{}", ship.app.scene());
+    // Atlas in front, as a notification or `moonship focus` brings it (by
+    // the Core, not by a press in the list): no diff of Orbit stands there.
+    ship.host.ok(&["focus", "2"]);
+    see(&mut ship.app, " M src/pane.rs +1 −1\n");
+    let scene = ship.app.scene();
+    assert!(!scene.contains(" M README.md +1 −1\n") && !scene.contains("\nreview-tab changes ") && !scene.contains("\nchanges "), "{scene}");
+    // Orbit again: its diff is in its tabs.
+    ship.host.ok(&["focus", "1"]);
+    see(&mut ship.app, "\nreview-tab changes ");
+    ship.app.click("review-tab changes");
+    see(&mut ship.app, " M README.md +1 −1\n");
+}
