@@ -16628,3 +16628,71 @@ fn a_client_that_names_no_kinds_is_told_and_counts_only_the_kinds_before_0_31() 
     ms.ok(&["list", "read", "all", "kinds", "done,asks,failed,checks,tasks,limit,renewed,resets"]);
     assert!(new(&ms).contains(r#""unread":0,"#), "{}", new(&ms));
 }
+
+#[test]
+fn keeper_identity_is_repaired_without_traffic_and_survives_a_second_start() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let path = ms.dir.join("run/keeper.pid");
+    let pid = std::fs::read(&path).unwrap();
+    let core = ms.core_pid();
+    ms.ok(&["keeper"]);
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(std::fs::read(&path).unwrap(), pid);
+    for damage in [None, Some("bad")] {
+        if let Some(bytes) = damage {
+            std::fs::write(&path, bytes).unwrap();
+        } else {
+            std::fs::remove_file(&path).unwrap();
+        }
+        for _ in 0..100 {
+            if std::fs::read(&path).ok().as_ref() == Some(&pid) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(std::fs::read(&path).ok(), Some(pid.clone()));
+    }
+    assert_eq!(ms.core_pid(), core);
+    ms.ok(&["read", &id]);
+}
+
+#[test]
+fn keeper_identity_can_return_after_the_window_reconnect_budget() {
+    let ms = Moonship::new();
+    let first = ms.open(&["cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &first).is_some());
+    let path = ms.dir.join("run/keeper.pid");
+    let pid = std::fs::read(&path).unwrap();
+    // Prevent even the live Keeper from repairing the file during reconnect.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    ms.crash_core();
+    std::thread::sleep(Duration::from_secs(3));
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, pid).unwrap();
+    let next = ms.open(&["cat"]);
+    app.describe_until(|d| d.find("tab", &next).is_some());
+}
+
+#[test]
+fn keeper_identity_in_a_replaced_runtime_is_left_alone_even_on_shutdown() {
+    let ms = Moonship::new();
+    ms.open(&["cat"]);
+    let run = ms.dir.join("run");
+    let path = run.join("keeper.pid");
+    let pid = std::fs::read_to_string(&path).unwrap();
+    std::fs::rename(run.join("core.lock"), run.join("previous.lock")).unwrap();
+    std::fs::write(run.join("core.lock"), []).unwrap();
+    std::fs::write(&path, "replacement").unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
+    ms.ok(&["shutdown"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while still_running(pid.trim()) {
+        assert!(Instant::now() < deadline, "old Keeper still running");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
+}

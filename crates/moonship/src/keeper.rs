@@ -246,7 +246,6 @@ impl Keeper {
         sys::keep_boot(|| None);
         let listener = UnixListener::bind(runtime.socket())?;
         listener.set_nonblocking(true)?;
-        std::fs::write(runtime.keeper_pid_file(), std::process::id().to_string())?;
         let exe = std::env::current_exe()?;
         let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
         let mut keeper = Keeper {
@@ -267,14 +266,66 @@ impl Keeper {
             hung_up: Vec::new(),
             buffer: vec![0; OUTPUT_BUFFER].into_boxed_slice(),
         };
+        keeper.publish_identity()?;
         keeper.start_core();
         Ok(Some(keeper))
     }
 
+    // A runtime directory can be moved or recreated while we still have
+    // its old descriptors. A lock on the old inode gives no authority over
+    // the new directory. flock on our own open description survives exec.
+    fn check_lock(&self) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let held = self.lock.metadata()?;
+        let named = self.runtime.lock().symlink_metadata()?;
+        if !named.is_file() || (held.dev(), held.ino()) != (named.dev(), named.ino()) || !sys::try_lock(&self.lock)? {
+            return Err(io::Error::other("Keeper no longer owns this runtime"));
+        }
+        Ok(())
+    }
+
+    fn publish_identity(&self) -> io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        self.check_lock()?;
+        let path = self.runtime.keeper_pid_file();
+        let pid = std::process::id().to_string();
+        if path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == pid.len() as u64)
+            && std::fs::read(&path).is_ok_and(|bytes| bytes == pid.as_bytes())
+        {
+            return Ok(());
+        }
+        // Readers must never see a truncated pid. Never follow an existing
+        // link when writing either the temporary file or the final name.
+        let mut nonce = [0; 8];
+        sys::random(&mut nonce)?;
+        let tmp = self.runtime.dir.join(format!(".keeper-{:x}.tmp", u64::from_ne_bytes(nonce)));
+        let mut file = File::options().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let result = file.write_all(pid.as_bytes())
+            .and_then(|()| self.check_lock())
+            .and_then(|()| std::fs::rename(&tmp, path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(tmp);
+        }
+        result
+    }
+
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
+        let mut verify = Instant::now();
+        let mut warned = false;
         while !self.stopping {
-            let n = self.kq.wait(&mut events, None)?;
+            if Instant::now() >= verify {
+                match self.publish_identity() {
+                    Err(e) if !warned => {
+                        eprintln!("moonship keeper: cannot publish keeper.pid: {e}");
+                        warned = true;
+                    }
+                    Ok(()) => warned = false,
+                    _ => {}
+                }
+                verify = Instant::now() + Duration::from_secs(1);
+            }
+            let n = self.kq.wait(&mut events, Some(verify.saturating_duration_since(Instant::now())))?;
             // A lone writer can fill the buffer. With other work
             // pending, share it between two writers. For larger batches
             // aim for at most two buffers in all, down to a read each.
@@ -641,6 +692,9 @@ impl Keeper {
     /// process, so that every program stays its child and every exit is
     /// still collected. Returns only if that did not happen, with the reason.
     fn hand_over(&mut self) -> String {
+        if let Err(e) = self.check_lock() {
+            return e.to_string();
+        }
         let state = self.state();
         let mut inherited = vec![self.lock.as_raw_fd(), self.listener.as_raw_fd()];
         inherited.extend(self.core.as_ref().map(|c| c.stream.as_raw_fd()));
@@ -1010,8 +1064,15 @@ impl Keeper {
             self.kill_left();
             std::thread::sleep(Duration::from_millis(10));
         }
-        let _ = std::fs::remove_file(self.runtime.socket());
-        let _ = std::fs::remove_file(self.runtime.keeper_pid_file());
+        if self.check_lock().is_ok() {
+            let _ = std::fs::remove_file(self.runtime.socket());
+            let path = self.runtime.keeper_pid_file();
+            if path.symlink_metadata().is_ok_and(|m| m.is_file())
+                && std::fs::read(&path).is_ok_and(|bytes| bytes == std::process::id().to_string().as_bytes())
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 }
 

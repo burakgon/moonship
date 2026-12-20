@@ -34,6 +34,7 @@ type Reading = (Option<Told>, bool, bool);
 struct Inner {
     host: Option<bridge::Destination>,
     keeper: OnceLock<bridge::Keeper>,
+    warned_identity: AtomicBool,
     single: bool,
     ready: AtomicBool,
     interruptions: AtomicU64,
@@ -109,6 +110,10 @@ impl Connection {
         self.host().is_some()
     }
     pub fn stream(&self, start: bool) -> io::Result<UnixStream> {
+        self.try_stream(start, || {})
+    }
+
+    fn try_stream(&self, start: bool, unverified: impl FnOnce()) -> io::Result<UnixStream> {
         if self.0.retired.load(Ordering::Acquire) {
             return Err(io::Error::other("computer removed"));
         }
@@ -116,7 +121,17 @@ impl Connection {
             return remote.stream();
         }
         let stream = cli::local_connection(start)?.ok_or_else(|| io::Error::other("no Core is running"))?;
-        let keeper = bridge::Keeper::current()?;
+        let keeper = match bridge::Keeper::current() {
+            Ok(keeper) => keeper,
+            Err(e) => {
+                unverified();
+                if !self.0.warned_identity.swap(true, Ordering::AcqRel) {
+                    eprintln!("moonship window: cannot verify keeper.pid: {e}");
+                }
+                return Err(e);
+            }
+        };
+        self.0.warned_identity.store(false, Ordering::Release);
         if *self.0.keeper.get_or_init(|| keeper) != keeper {
             self.retire();
             return Err(io::Error::other("local Keeper changed"));
@@ -125,15 +140,23 @@ impl Connection {
     }
     pub fn outdated(&self) -> bool {
         self.0.retired.load(Ordering::Acquire)
-            || self.0.keeper.get().is_some_and(|k| k.check().is_err())
+            || self.0.keeper.get().is_some_and(|k| bridge::Keeper::current().is_ok_and(|now| now != *k))
             || self.host().is_some_and(|host| host.state() == "restarted")
     }
     pub fn reconnect(&self, wanted: impl Fn() -> bool) -> Option<UnixStream> {
         let mut delay = Duration::from_millis(50);
         let mut attempts = 0;
         while wanted() && !self.0.retired.load(Ordering::Acquire) {
-            if let Ok(stream) = self.stream(false) {
+            let mut unverified = false;
+            if let Ok(stream) = self.try_stream(false, || unverified = true) {
                 return Some(stream);
+            }
+            // A connected socket with an unreadable identity is not a new
+            // generation. Send nothing and keep the original pin for retry.
+            if unverified {
+                attempts = 0;
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
             }
             attempts += 1;
             if !self.remote() && attempts >= 40 {
