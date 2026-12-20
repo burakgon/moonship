@@ -22,6 +22,9 @@ pub(crate) struct Changed {
     pub unstaged: bool,
     /// How many lines were added and removed, where the file has lines.
     pub lines: Option<(usize, usize)>,
+    /// Of a file staged in part, since 0.31: the lines of what is staged
+    /// and of what is not, each apart.
+    pub halves: Option<((usize, usize), (usize, usize))>,
 }
 
 #[derive(Debug, Default)]
@@ -76,6 +79,24 @@ pub(crate) fn changes(root: &str, head: &str) -> Result<Changes> {
             }
         }
     }
+    // A file staged in part: each half's own lines, read only where one is.
+    if files.values().any(|change| change.staged && change.unstaged && change.file.status != '?') {
+        let numstat = |cached: bool| -> Result<HashMap<String, (usize, usize)>> {
+            let mut args = vec!["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all"];
+            if cached {
+                args.push("--cached");
+            }
+            args.push("--");
+            let diff = git(Path::new(root), &args, None, FAILED)?;
+            Ok(numbers(str::from_utf8(&diff).map_err(|_| UNSUPPORTED)?)?.into_iter().filter_map(|(path, lines)| Some((path.to_owned(), lines?))).collect())
+        };
+        let (index, folder) = (numstat(true)?, numstat(false)?);
+        for change in files.values_mut().filter(|change| change.staged && change.unstaged) {
+            if let (Some(staged), Some(unstaged)) = (index.get(&change.file.path), folder.get(&change.file.path)) {
+                change.halves = Some((*staged, *unstaged));
+            }
+        }
+    }
     Ok(Changes { files: files.into_values().collect(), added, removed, complete })
 }
 
@@ -117,6 +138,7 @@ fn entries(root: &str) -> Result<(String, BTreeMap<String, Changed>)> {
             staged: !row.conflict() && !matches!(row.index, b' ' | b'?'),
             unstaged,
             lines: Some((0, 0)),
+            halves: None,
             file: File { path: row.path.clone(), from: row.from.filter(|_| status == 'R'), staged: false, status },
         };
         // A file taken out of the index and still on disk comes twice.

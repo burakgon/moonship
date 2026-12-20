@@ -1178,7 +1178,8 @@ fn grouped(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, 
         }
         end -= d.px(4.);
     }
-    let (end, counts) = if over { (end, String::new()) } else { d.lines(row, Style::Count, file.lines) };
+    // Its own half's lines: what is staged, or what is not.
+    let (end, counts) = if over { (end, String::new()) } else { d.lines(row, Style::Count, file.lines_in(staged)) };
     let path = visible(&file.path);
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
     let room = end - d.px(5.) - x;

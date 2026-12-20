@@ -229,9 +229,20 @@ pub struct Row {
     pub staged: bool,
     pub unstaged: bool,
     pub lines: Option<(usize, usize)>,
+    /// Of a file staged in part (0.31): the lines of what is staged, and of
+    /// what is not. An older computer tells none.
+    pub halves: Option<((usize, usize), (usize, usize))>,
 }
 
 impl Row {
+    /// The lines a row of a group says: its own half's, where it is told.
+    pub fn lines_in(&self, staged: bool) -> Option<(usize, usize)> {
+        match self.halves {
+            Some((index, folder)) => Some(if staged { index } else { folder }),
+            None => self.lines,
+        }
+    }
+
     /// Both names of a renamed file: a commit needs the one that goes too.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         [self.from.as_str(), self.path.as_str()].into_iter().filter(|path| !path.is_empty())
@@ -470,6 +481,13 @@ impl State {
                 staged: flag(body, value, "staged")?,
                 unstaged: flag(body, value, "unstaged")?,
                 lines: pair(value),
+                halves: {
+                    let half = |key: &str| {
+                        let list = array(value, key)?;
+                        Some((number(body, list.first()?)? as usize, number(body, list.get(1)?)? as usize))
+                    };
+                    half("stagedLines").zip(half("unstagedLines"))
+                },
             })
         };
         let commit = |value: &Value| Commit::read(body, value);
@@ -505,7 +523,7 @@ impl State {
         // still listed: its row says how it was settled, with a way back.
         for settled in paused.iter().flat_map(|paused| &paused.settled) {
             if !files.iter().any(|row| row.path == settled.path) {
-                files.push(Row { path: settled.path.clone(), from: String::new(), status: '=', staged: true, unstaged: false, lines: Some((0, 0)) });
+                files.push(Row { path: settled.path.clone(), from: String::new(), status: '=', staged: true, unstaged: false, lines: Some((0, 0)), halves: None });
             }
         }
         Some(Self {
@@ -584,6 +602,7 @@ impl State {
                 staged,
                 unstaged: !staged,
                 lines: None,
+                halves: None,
             });
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));

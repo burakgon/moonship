@@ -502,6 +502,17 @@ impl Work {
 
     fn fail(&mut self, reason: String) {
         self.notice = None;
+        // A step its repository's own programs stopped: the banner over the
+        // changes says it, with Allow and Details…, as the repository is read
+        // anew now. Nothing of it stays as a red line (0.31): the long words
+        // are for where nobody can allow, the command line and the phones.
+        if programs_refusal(&reason) {
+            if let Some(form) = &mut self.form {
+                form.problem = None;
+            }
+            self.clock.again(Look::Here);
+            return;
+        }
         match (&mut self.form, &self.here) {
             (Some(form), _) => form.problem = Some(reason),
             (None, Some(here)) => self.trouble = Some((reason, here.place())),
@@ -855,6 +866,12 @@ fn details(work: &Work, programs: &state::Programs) -> Asking {
         key: String::new(),
     }
 }
+/// Whether a computer refused a step for the repository's own programs that
+/// were not allowed: the words `UNALLOWED` and `unallowed` begin with.
+fn programs_refusal(reason: &str) -> bool {
+    ["This repository’s own Git settings run programs", "This repository’s own Git hooks run programs", "This repository’s own Git settings and hooks run programs"].iter().any(|start| reason.starts_with(start))
+}
+
 /// What an older computer's answer to a step of 0.31 is shown as.
 const OLDER_STEP: &str = "Update Moonship on that computer to do this here.";
 
