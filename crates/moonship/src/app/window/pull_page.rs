@@ -159,6 +159,8 @@ impl Viewer {
                     Some(Command::CloseTerminal) => self.close_pull_page(view),
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    // ⌘D and ⇧⌘D are the tab's moves: the page stays (0.31).
+                    Some(Command::NewPaneRight | Command::NewPaneBelow) => return false,
                     Some(_) => {
                         self.close_pull_page(view);
                         return false;
