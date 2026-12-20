@@ -1732,6 +1732,9 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
     let chose = |key: &str| log().lines().filter(|l| *l == format!("chose {key}")).count();
     host.ok(&["write", &id, "ask three\r"]);
     see(&mut app, " 0 0 0 0 1 of 3");
+    // The scene says the question from the chat's state at once; its rows
+    // are where the next frame draws them: pressed once they are drawn.
+    see(&mut app, "\ntalk-card option-2 ");
     // The second press meets the card, the next one, or neither.
     let (x, y) = app.center_of("talk-card option-2");
     for _ in 0..2 {
