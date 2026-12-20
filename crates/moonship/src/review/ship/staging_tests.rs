@@ -223,3 +223,23 @@ fn chosen_lines_of_a_hunk_make_the_patch_each_way() {
     assert!(staging::chosen(patch, "@@ -1,3 +1,3 @@", &[0], false).is_err());
     assert!(staging::chosen(patch, "@@ -9,3 +9,3 @@", &[1], false).is_err());
 }
+
+#[test]
+fn a_file_staged_in_part_tells_each_halfs_own_lines() {
+    isolated(|repo, root| {
+        quiet(repo);
+        let base: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        repo.save("draw.rs", &base);
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        // Two changes, the first staged.
+        repo.save("draw.rs", base.replace("line 2\n", "two\n"));
+        repo.git(&["add", "draw.rs"]);
+        repo.save("draw.rs", base.replace("line 2\n", "two\n").replace("line 28\n", "twenty-eight\n"));
+        let head = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let changes = crate::review::changes(root, &head).unwrap();
+        let file = changes.files.iter().find(|change| change.file.path == "draw.rs").unwrap();
+        assert_eq!(file.lines, Some((2, 2)));
+        assert_eq!(file.halves, Some(((1, 1), (1, 1))));
+    });
+}

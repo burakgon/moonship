@@ -239,8 +239,11 @@ fn rows(changes: &Changes) -> String {
     let row = |change: &review::Changed| {
         let number = |n: Option<usize>| n.map_or_else(|| "null".into(), |n| n.to_string());
         let status = if change.file.status == '?' { 'A' } else { change.file.status };
+        // Since 0.31, at its end and only of a file staged in part: each
+        // half's lines, `[added, removed]` of what is staged and of what is not.
+        let halves = change.halves.map_or_else(String::new, |((a, r), (b, s))| format!(r#","stagedLines":[{a},{r}],"unstagedLines":[{b},{s}]"#));
         format!(
-            r#"{{"path":{},"from":{},"status":"{status}","staged":{},"unstaged":{},"added":{},"removed":{}}}"#,
+            r#"{{"path":{},"from":{},"status":"{status}","staged":{},"unstaged":{},"added":{},"removed":{}{halves}}}"#,
             quoted(&change.file.path), quoted(change.file.from.as_deref().unwrap_or("")), change.staged, change.unstaged,
             number(change.lines.map(|(added, _)| added)), number(change.lines.map(|(_, removed)| removed)),
         )

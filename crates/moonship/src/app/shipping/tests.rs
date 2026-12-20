@@ -596,3 +596,23 @@ fn a_repositorys_own_programs_are_one_line_over_the_changes_and_details_says_eac
     assert!(scene.words.contains("ship next") && scene.place(Action::Allow).is_none(), "{}", scene.words);
     assert!(scene.place(Action::Disallow).is_some() && scene.words.contains("Allowed for this repository."), "{}", scene.words);
 }
+
+#[test]
+fn a_step_the_repositorys_own_programs_stopped_leaves_no_red_line_that_outlives_them() {
+    let files = files_of(&[file("a", 'M', true, false)]);
+    let mut work = work(state(&[("next", "\"commit\""), ("changes", &files), ("programs", &programs_of(true))]), None);
+    work.fail("This repository’s own Git hooks run programs: core.hookspath. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow, in the Changes panel.".into());
+    assert!(work.trouble.is_none() && work.form.as_ref().is_none_or(|form| form.problem.is_none()));
+    // The setting is gone: nothing of it is said.
+    let answer = |state| Ok(Answer { state, older: false });
+    work.take(Look::Here, answer(state(&[("next", "\"commit\""), ("changes", &files)])));
+    let (scene, _) = shown(work, 304, &DARK);
+    assert!(!scene.words.contains("run programs") && !scene.words.contains("ship banner"), "{}", scene.words);
+}
+
+#[test]
+fn a_row_of_a_file_staged_in_part_says_its_own_halfs_lines() {
+    let part = r#"{"path":"draw.rs","from":"","status":"M","staged":true,"unstaged":true,"added":2,"removed":2,"stagedLines":[1,1],"unstagedLines":[1,0]}"#;
+    let row = state(&[("changes", &format!("[{part}]"))]).files.remove(0);
+    assert_eq!((row.lines_in(true), row.lines_in(false), row.lines), (Some((1, 1)), Some((1, 0)), Some((2, 2))));
+}
