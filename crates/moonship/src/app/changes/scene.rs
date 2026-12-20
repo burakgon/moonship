@@ -440,9 +440,12 @@ impl Changes {
                     Part::List => "list",
                     Part::Send => "send",
                     Part::More => "more",
+                    Part::Saving => "saving",
                 };
                 c.say(format_args!("notes-head {name}"), *r, words);
-                c.hit(Action::NotesHead(*part), *r);
+                if *part != Part::Saving {
+                    c.hit(Action::NotesHead(*part), *r);
+                }
             }
             if !parts.is_empty() {
                 right = start;
