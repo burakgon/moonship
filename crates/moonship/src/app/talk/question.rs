@@ -80,6 +80,9 @@ impl Asking {
     }
 }
 
+/// What a question's card says of the words of the field it sent to wait.
+const WAITS_HERE: &str = "Your message waits its turn: it goes once this question is answered.";
+
 /// A question laid out for a column `width` points wide: its title, and
 /// each choice's name and what it says of itself, in lines.
 pub struct Laid {
@@ -297,6 +300,22 @@ impl Talk {
     /// is written: in the row for one's own words, or in the composer.
     pub(super) fn question_key(&mut self, key: &Key, scale: f64) -> bool {
         let (back, place) = (self.held_back(), self.own_place);
+        // Words that stood in the field when the card came are a message of
+        // their own: Return sends them to wait their turn, and chooses
+        // nothing while they stand (0.31). What the card's own row holds
+        // stays there; the guard's first moment holds keys as ever.
+        let plain = matches!(key.code, RETURN | ENTER) && !key.composing && key.modifiers & modifiers::SHIFT == 0;
+        if plain && !back && self.asking.as_ref().is_some_and(|a| a.before) && !self.composer.empty() {
+            if !key.repeat {
+                self.send(true);
+                if self.composer.empty()
+                    && let Some(a) = &mut self.asking
+                {
+                    a.said = Some(WAITS_HERE.to_owned());
+                }
+            }
+            return true;
+        }
         let Some(q) = self.question() else { return false };
         let Some(a) = &mut self.asking else { return false };
         let (choices, many) = (q.arr("choices").len(), q.flag("many"));

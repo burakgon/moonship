@@ -85,6 +85,9 @@ pub struct Composer {
     pub asked_commands: bool,
     /// Where the draft is kept, and the draft as last kept.
     disk: Option<DraftFiles>,
+    /// What was chosen and written for the agent's questions, as last kept
+    /// beside the draft (0.31).
+    pub asks_kept: String,
     kept: String,
     /// When the field last changed here, in milliseconds since 1970; and
     /// the draft as the chat's program last had it, whoever wrote it.
@@ -318,6 +321,7 @@ impl Composer {
             commands: None,
             asked_commands: false,
             disk,
+            asks_kept: String::new(),
             kept: String::new(),
             at: 0.,
             synced: None,
@@ -411,6 +415,12 @@ impl Composer {
             draft.set("files", J::Arr(there));
         }
         draft
+    }
+
+    /// Where what was chosen and written for the agent's questions is kept
+    /// beside the draft, for the window that opens next (0.31).
+    pub fn asks_path(&self) -> Option<PathBuf> {
+        self.disk.as_ref().map(|d| d.whole.with_extension("asks.json"))
     }
 
     /// Puts a draft in the field in place of what stands there. Its files

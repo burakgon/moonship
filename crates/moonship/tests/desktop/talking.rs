@@ -1799,7 +1799,8 @@ fn one_question(host: &Client) -> (App, String) {
 
 /// One's own words have a field in the row after the choices. Nothing that
 /// was not chosen or written goes as an answer, which would stop the agent;
-/// and what was written for it before the question came is there after.
+/// and what was written before the question came is never its answer: the
+/// first Return sends it as a message that waits its turn (0.31).
 #[test]
 fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     let host = Client::new();
@@ -1819,10 +1820,15 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     let scene = app.scene();
     assert!(scene.contains("at 0 chosen  guarded true") && scene.lines().any(|l| l.starts_with("talk-composer ") && l.contains(" For latern") && l.ends_with("n1")), "{scene}");
     see(&mut app, "at 0 chosen  guarded false");
-    // Up to the row after the choices: Return begins to write there, and
-    // sends nothing that is empty. Nor does the button.
+    // Up to the row after the choices. The first Return sends what stood in
+    // the field to wait its turn, and chooses nothing.
     let row = |app: &mut App| rect_of(&app.scene(), "talk-own ");
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "Your message waits its turn: it goes once this question is answered.");
+    assert!(app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.ends_with(' ')) && app.scene().contains(" at 2 chosen  "), "{}", app.scene());
+    // Return then begins to write in the row, and sends nothing that is
+    // empty. Nor does the button.
     for _ in 0..2 {
         press(&mut app, 0x24, 0, ["\r"; 3]);
     }
@@ -1860,8 +1866,9 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     app.click("talk-card answer");
     until(|| log().contains("answers Tea or coffee? = .!Water, as cold"));
     assert!(!log().contains("esc"), "{}", log());
-    // What was written before the question is there again.
-    until(|| app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.contains(" For latern") && l.ends_with("n1")));
+    // What was written before the question went as a message of its own.
+    until(|| host.ok(&["chat", "read", &id]).contains("For latern"));
+    assert!(!log().contains("answers Tea or coffee? = For later"), "{}", log());
 }
 
 /// With one question alone, Stop stops the agent; what was written for the
@@ -3014,7 +3021,8 @@ fn where_words(host: &Client, app: &mut App, words: &str) -> String {
     if scene.lines().any(|l| l.starts_with("talk-composer ") && l.contains(words)) {
         found.push("field".to_owned());
     }
-    let kept = std::fs::read_dir(host.0.join("state/drafts")).map(|d| d.filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<Vec<_>>().concat()).unwrap_or_default();
+    // The field's draft, not what a question's card keeps beside it (0.31).
+    let kept = std::fs::read_dir(host.0.join("state/drafts")).map(|d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().ends_with(".asks.json")).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<Vec<_>>().concat()).unwrap_or_default();
     if kept.contains(words) {
         found.push("kept for the field".to_owned());
     }
@@ -3438,4 +3446,152 @@ fn a_chats_tab_moves_beside_the_terminal_in_front_with_its_words_unsent() {
     app.choose("Move to Right Split");
     until(|| host.ok(&["layout"]).contains(&format!("split row({shell}:1,{chat}:1)")));
     until(|| app.scene().lines().any(|line| line.starts_with(&format!("talk-composer {chat} ")) && line.ends_with(" Not sent yet")));
+}
+
+/// Words written in a question's own row, key by key, while the window is
+/// closed and opened again on the same Core: they stand in the row of the
+/// same question, never nowhere.
+#[test]
+fn words_in_a_question_s_own_row_stand_there_when_the_window_opens_again() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}]}
+"#;
+    play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "kept across a restart", std::time::Duration::from_millis(40));
+    see(&mut app, " written kept across a restart\n");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    // Quit as a person quits.
+    {
+        use std::io::Write;
+        writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the App never quit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    drop(app);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-ask i3 ");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let scene = app.scene();
+    let row = scene.lines().find(|l| l.starts_with("talk-own ")).unwrap_or_default().to_owned();
+    let field = written(&scene).unwrap_or_default();
+    let kept = std::fs::read_dir(host.0.join("state/drafts")).map(|d| d.filter_map(Result::ok).map(|e| format!("{}: {}", e.file_name().to_string_lossy(), std::fs::read_to_string(e.path()).unwrap_or_default())).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+    assert!(row.ends_with(" kept across a restart"), "the row: {row:?}; the field: {field:?}; kept: {kept}");
+    assert!(!field.contains("kept across a restart"), "in the row and the field at once: {field:?}");
+}
+
+/// Words written in a question's own row, and the window closed; the
+/// question is gone when it opens again: the words are in the field, which
+/// says so, once.
+#[test]
+fn words_in_the_own_row_of_a_question_gone_while_the_window_was_closed_are_in_the_field() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}],"state":"open"}]}
+{"after":9000,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}],"state":"gone"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Never mind."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "kept across a restart", std::time::Duration::from_millis(40));
+    see(&mut app, " written kept across a restart\n");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    {
+        use std::io::Write;
+        writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the App never quit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    drop(app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !host.ok(&["chat", "read", &id]).contains("Never mind.") {
+        assert!(std::time::Instant::now() < deadline, "the question never went");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut app = open(&host);
+    see(&mut app, "Never mind.");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while written(&app.scene()).as_deref() != Some("kept across a restart") {
+        assert!(std::time::Instant::now() < deadline, "not in the field: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    see(&mut app, "The question went before it was answered: what you wrote for it is in the field.");
+    assert!(!app.scene().contains("\ntalk-ask "), "{}", app.scene());
+}
+
+/// Words a person typed key by key stand in the field when a question's
+/// card comes: a Return never chooses for them while those words stand
+/// unsent, neither inside the first moment the card is there nor after.
+#[test]
+fn a_return_never_chooses_on_a_question_while_words_of_the_field_stand_unsent() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":7000,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"F2 colour?","questions":[{"id":"q1","title":"F2 colour?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]},{"id":"q2","title":"F2 shade?","own":true,"choices":[{"id":"dark","name":"Dark"},{"id":"light","name":"Light"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let key = |app: &mut App, c: &str| press(app, 0x00, 0, [c, c, c]);
+    for c in ["a", "b", "c"] {
+        key(&mut app, c);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !app.scene().contains("\ntalk-ask i3 ") {
+        assert!(std::time::Instant::now() < deadline, "no card");
+        key(&mut app, "x");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    let mut said = vec![];
+    // Inside the first moment.
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    said.push(format!("a Return at once: answered {:?}, the card {:?}", answer_of(&host, &id, "i3").is_some(), app.scene().lines().find(|l| l.starts_with("talk-ask ")).unwrap_or_default().split(" choose ").nth(1).unwrap_or_default().to_owned()));
+    std::thread::sleep(std::time::Duration::from_millis(3000));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let field = written(&app.scene()).unwrap_or_default();
+    let sent = host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""kind":"user""#) && l.contains("abcx"));
+    said.push(format!("a Return 3 s later: answered {:?}, the card {:?}, the field {field:?}, sent as a message {sent}", answer_of(&host, &id, "i3").is_some(), app.scene().lines().find(|l| l.starts_with("talk-ask ")).unwrap_or_default().split(" choose ").nth(1).unwrap_or_default().to_owned()));
+    let answered = answer_of(&host, &id, "i3");
+    let moved = app.scene().lines().find(|l| l.starts_with("talk-ask ")).is_some_and(|l| !l.contains(" question 1 at 0 chosen  "));
+    assert!(answered.is_none() && !moved, "{}", said.join("\n"));
+    // The words went as a message that waits its turn, and the card says so.
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    let line = read.lines().find(|l| l.contains(r#""kind":"user""#) && l.contains("abcx")).unwrap_or_else(|| panic!("not sent: {}", said.join("\n")));
+    assert!(line.contains(r#""state":"waiting""#), "{line}");
+    assert!(app.scene().contains("Your message waits its turn: it goes once this question is answered."), "{}", app.scene());
+    assert_eq!(written(&app.scene()).as_deref(), Some(""));
+    // Words of the card's own row stay there; the next Return answers with
+    // them alone, and goes to the next question.
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "teal", std::time::Duration::from_millis(40));
+    see(&mut app, " written teal\n");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "choose F2 colour? question 2 ");
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    let answer = answer_of(&host, &id, "i3").unwrap();
+    assert!(answer.contains(r#""q1":["teal"]"#) && answer.contains(r#""q2":["dark"]"#) && !answer.contains("abcx"), "{answer}");
 }
