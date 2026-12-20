@@ -202,7 +202,10 @@ impl Viewer {
             }
             Pressed::Menu(steps, rect) => self.steps_menu(view, steps, rect),
             Pressed::About(path, gone) => self.change_menu(view, path, gone),
-            Pressed::Resolve(path, under) => self.resolve_menu(view, path, under),
+            // Resolve opens the conflict view of the workspace in front, at
+            // that file, whatever tab stands there (0.31); the whole-file
+            // choices are in the row's menu.
+            Pressed::Resolve(path) => self.open_change(view, Shown::File(path), ""),
             Pressed::Update => {
                 let name = self.connection.name().to_owned();
                 self.open_computers(view, Some(&name));

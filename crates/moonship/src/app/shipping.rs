@@ -966,7 +966,7 @@ pub enum Outcome {
     /// On a file, and whether that is gone.
     About(String, bool),
     /// The ways to settle a file in conflict, under the button of its row.
-    Resolve(String, Rect),
+    Resolve(String),
     /// The Moonship on its computer, to this window's.
     Update,
     /// The page of the workspace's pull request: its number and address.
@@ -1717,12 +1717,6 @@ impl Shipping {
         offers
     }
 
-    /// The ways to settle a file in conflict, as its row offers them.
-    pub fn takes(&self, path: &str) -> Vec<(String, &'static str)> {
-        let Some(state) = self.work().filter(|work| !work.offline() && work.doing().is_none()).and_then(|work| work.state.as_ref()) else { return Vec::new() };
-        state.paused.as_ref().filter(|paused| paused.conflicts.iter().any(|file| file == path)).map(|paused| scene::takes(state, paused, path)).unwrap_or_default()
-    }
-
     /// Settles one file of a conflict at once: Undo puts it back as it was,
     /// hand edits too. Only markers that would be committed are asked about.
     pub fn settle(&mut self, view: View, path: String, how: &'static str) -> Outcome {
@@ -1779,7 +1773,8 @@ impl Shipping {
     /// changes part gives the Core's step; until it is joined, the panel
     /// says so.
     pub fn stage(&mut self, view: View, staging: super::changes::Staging) -> Outcome {
-        let Some(work) = self.work_mut() else { return Outcome::Stay };
+        // Only into the workspace the diff was of, and that is in front.
+        let Some(work) = self.work_mut().filter(|work| work.id == staging.workspace) else { return Outcome::Stay };
         let path = staging.path;
         match staging.patch {
             // The whole file, as the panel stages it.
@@ -2192,8 +2187,8 @@ impl Shipping {
                 return self.settle(view, path, "undo");
             }
             Action::Resolve(at) => {
-                let (Some(row), Some(rect)) = (state.files.get(at), scene.place(Action::Resolve(at))) else { return Outcome::Stay };
-                return Outcome::Resolve(row.path.clone(), rect);
+                let Some(row) = state.files.get(at) else { return Outcome::Stay };
+                return Outcome::Resolve(row.path.clone());
             }
             Action::Hand => {
                 if let Some(paused) = &state.paused {

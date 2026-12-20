@@ -458,16 +458,6 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
-    /// The ways to settle a file in conflict, under the one button its row
-    /// had room for.
-    pub(super) fn resolve_menu(&mut self, view: View, path: String, under: Rect) {
-        let mut menu = Menu::new();
-        for (title, how) in self.shipping.takes(&path) {
-            menu.add(title, Offer::Settle(path.clone(), how));
-        }
-        self.offer_at(view, menu, Some(under));
-    }
-
     /// What else there is to do with the diff in front, its notes apart.
     pub(super) fn review_menu(&mut self, view: View, under: Rect) {
         let Some(changes) = &self.changes else { return };

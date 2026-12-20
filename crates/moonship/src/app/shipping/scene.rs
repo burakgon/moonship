@@ -1517,7 +1517,7 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
         Action::Single(at) => visible(&state.commits.as_ref()?.list.get(at)?.subject),
         Action::Next if state.next == Some(Step::Pull) => format!("from {}/{}", state.remote, state.target),
         Action::Take(at, how) => taking(state, state.paused.as_ref()?, &state.files.get(at)?.path, how),
-        Action::Resolve(_) => "Choose which side’s file to keep".into(),
+        Action::Resolve(_) => "Resolve its conflicts block by block".into(),
         Action::Unsettle(_) => "Put the file back in conflict, as it was before".into(),
         Action::Hand => "The agent of this workspace gets it as a message: you send it".into(),
         Action::Undo => "Bring the discarded files back from Git’s stash".into(),
