@@ -157,3 +157,67 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     let sent = writes(&host);
     assert!(sent.contains(&format!(r#""expectedHeadOid":"{head}""#)) && sent.contains(r#""mergeMethod":"SQUASH""#), "{sent}");
 }
+
+/// Which tab of the strip is in front: its line's first words.
+fn front(scene: &str) -> String {
+    scene.lines().filter(|line| line.starts_with("tab ") || line.starts_with("pull-tab ")).find(|line| line.contains(" front ")).map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+}
+
+/// The pull request's tab gives the front to a press on another tab, to
+/// the next and previous tab keys, and to a menu command; pressed again it
+/// comes back as it was, with a reply written and not sent (0.31).
+#[test]
+fn the_pull_requests_tab_gives_the_front_away_and_comes_back_as_it_was() {
+    let host = Client::new();
+    install_in(&host, "gh", GH);
+    at_github(&host);
+    let folder = host.0.join("Orbit");
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, " View #128\n");
+    app.click("ship pull");
+    see(&mut app, "\npr check-0 ");
+    app.click("pr tab-conversation");
+    see(&mut app, "\npr reply-0 ");
+    app.click("pr reply-0");
+    app.ask("paste Half a thought");
+    see(&mut app, " focus text Half a thought\n");
+    let pull = front(&app.scene());
+    assert!(pull.starts_with("pull-tab "), "{}", app.scene());
+    let back = |app: &mut App, how: &str| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        while front(&app.scene()) == pull {
+            assert!(std::time::Instant::now() < end, "{how}: the pull request's tab kept the front: {}", app.scene());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(app.scene().lines().any(|line| line.starts_with(&format!("{pull} "))), "{how}: its tab left the strip: {}", app.scene());
+        app.click(&pull);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        while front(&app.scene()) != pull || !app.scene().contains(" text Half a thought\n") {
+            assert!(std::time::Instant::now() < end, "{how}: it did not come back as it was: {}", app.scene());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    // A press on the Terminal's tab.
+    app.click("tab 1");
+    back(&mut app, "a press on the Terminal's tab");
+    // The next tab and the one before. (⌘1 goes to the Sidebar's first
+    // row, which brings back what was in front there.)
+    for (how, number) in [("the next tab", 3), ("the tab before", 4)] {
+        app.ask(&format!("command {number}"));
+        back(&mut app, how);
+    }
+    // Find and the sidebar's key leave the page in front, as it was; a new
+    // Terminal puts it behind its tab with its words kept.
+    for number in [8, 26, 26] {
+        app.ask(&format!("command {number}"));
+        let scene = app.scene();
+        assert!(front(&scene) == pull && scene.contains(" text Half a thought\n"), "{number}: {scene}");
+    }
+    app.ask("command 2");
+    back(&mut app, "a new Terminal");
+}

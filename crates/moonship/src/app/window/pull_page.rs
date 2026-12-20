@@ -3,6 +3,7 @@
 use super::handing::Words;
 use super::menu::{Menu, Offer};
 use super::*;
+use crate::app::menus::Reach;
 use crate::app::pull_page::{Outcome as Pulled, PullPage};
 
 impl Viewer {
@@ -159,6 +160,22 @@ impl Viewer {
                     Some(Command::CloseTerminal) => self.close_pull_page(view),
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    // The next tab and the one before go from this one: it
+                    // stays in its place in the strip (0.31).
+                    Some(Command::NextTerminal | Command::PreviousTerminal) => {
+                        self.pull_focus = true;
+                        return false;
+                    }
+                    Some(Command::Quit) => return false,
+                    // What is for the document in front (Find, scrolling)
+                    // has nothing here: the page stays, with what is written
+                    // in it, and nothing goes to the Terminal behind it.
+                    Some(command) if command.reach() == Reach::Document => {}
+                    // What changes the window (the sidebar, a split's size)
+                    // leaves the page where it is.
+                    Some(command) if matches!(command.reach(), Reach::Window | Reach::Behind) => return false,
+                    // What goes to a Terminal or opens in front puts the page
+                    // behind its tab, with what is written in it.
                     Some(_) => {
                         self.close_pull_page(view);
                         return false;
