@@ -3418,3 +3418,92 @@ fn a_picture_an_agent_made_is_shown_and_its_links_open_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let _ = id;
 }
+
+/// Words written in a question's own row, key by key, while the window is
+/// closed and opened again on the same Core: they stand in the row of the
+/// same question, never nowhere.
+#[test]
+fn words_in_a_question_s_own_row_stand_there_when_the_window_opens_again() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}]}
+"#;
+    play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "kept across a restart", std::time::Duration::from_millis(40));
+    see(&mut app, " written kept across a restart\n");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    // Quit as a person quits.
+    {
+        use std::io::Write;
+        writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the App never quit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    drop(app);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-ask i3 ");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let scene = app.scene();
+    let row = scene.lines().find(|l| l.starts_with("talk-own ")).unwrap_or_default().to_owned();
+    let field = written(&scene).unwrap_or_default();
+    let kept = std::fs::read_dir(host.0.join("state/drafts")).map(|d| d.filter_map(Result::ok).map(|e| format!("{}: {}", e.file_name().to_string_lossy(), std::fs::read_to_string(e.path()).unwrap_or_default())).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+    assert!(row.ends_with(" kept across a restart"), "the row: {row:?}; the field: {field:?}; kept: {kept}");
+    assert!(!field.contains("kept across a restart"), "in the row and the field at once: {field:?}");
+}
+
+/// Words written in a question's own row, and the window closed; the
+/// question is gone when it opens again: the words are in the field, which
+/// says so, once.
+#[test]
+fn words_in_the_own_row_of_a_question_gone_while_the_window_was_closed_are_in_the_field() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}],"state":"open"}]}
+{"after":9000,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}],"state":"gone"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Never mind."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    type_keys(&mut app, "kept across a restart", std::time::Duration::from_millis(40));
+    see(&mut app, " written kept across a restart\n");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    {
+        use std::io::Write;
+        writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the App never quit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    drop(app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !host.ok(&["chat", "read", &id]).contains("Never mind.") {
+        assert!(std::time::Instant::now() < deadline, "the question never went");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut app = open(&host);
+    see(&mut app, "Never mind.");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while written(&app.scene()).as_deref() != Some("kept across a restart") {
+        assert!(std::time::Instant::now() < deadline, "not in the field: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    see(&mut app, "The question went before it was answered: what you wrote for it is in the field.");
+    assert!(!app.scene().contains("\ntalk-ask "), "{}", app.scene());
+}

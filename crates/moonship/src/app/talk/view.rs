@@ -191,6 +191,9 @@ pub struct Talk {
     pub(super) shown_ask: Option<super::model::Item>,
     pub(super) lingering: Option<(super::model::Item, Instant)>,
     pub(super) left: Vec<super::answers::Left>,
+    /// Since when the chat is ready with questions kept on the disk not
+    /// asked again (0.31).
+    pub(super) kept_since: Option<Instant>,
     pub(super) spin: u8,
     /// A form asked for while it worked, to ask for once it stopped.
     pub(super) form_after_stop: Option<&'static str>,
@@ -327,6 +330,13 @@ impl Talk {
     /// `name` is what its unsent words are kept by; `followed` whether the
     /// conversation goes on in the Terminal's own program.
     pub fn new(view: View, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
+        let mut talk = Self::made(view, route, terminal, name, followed);
+        // What an earlier window kept of its questions (0.31).
+        talk.read_kept_asks();
+        talk
+    }
+
+    fn made(view: View, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
         Talk {
             terminal,
             followed,
@@ -352,6 +362,7 @@ impl Talk {
             shown_ask: None,
             lingering: None,
             left: Vec::new(),
+            kept_since: None,
             spin: 0,
             form_after_stop: None,
             card_cap: std::cell::Cell::new(None),

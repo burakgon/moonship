@@ -350,6 +350,13 @@ impl Talks {
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
             }
+            // What was chosen and written for its questions is kept beside
+            // its draft; questions an earlier window kept that were not
+            // asked again leave their words in the field (0.31).
+            if talk.settle_kept_asks() && talk.conv.ready {
+                view.waker().wake_after(Duration::from_millis(500));
+            }
+            talk.keep_asks();
             // A question in sight a moment after it was told goes once its
             // moment is over, and leaves what was written for it (0.30.2).
             if talk.lingering.is_some() {

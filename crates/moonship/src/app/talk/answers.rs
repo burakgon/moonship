@@ -32,6 +32,47 @@ pub struct Left {
     print: String,
     asking: Asking,
     moved: Option<(String, String)>,
+    /// Read from the disk as the window opened: it goes into the field
+    /// should its question not be asked again soon.
+    kept: bool,
+}
+
+/// How long after a chat is ready a question kept on the disk waits to be
+/// asked again before its words go into the field.
+const KEPT_WAITS: Duration = Duration::from_secs(3);
+
+/// The words and choices of one question, as kept on the disk.
+fn kept_of(print: &str, a: &Asking) -> Option<J> {
+    let written = a.own.iter().any(|own| !own.blank()) || a.chosen.iter().any(|c| !c.is_empty());
+    (!a.told && !print.is_empty() && written).then(|| {
+        J::obj()
+            .with("print", print)
+            .with("question", a.question)
+            .with("at", a.at)
+            .with("chosen", J::Arr(a.chosen.iter().map(|c| J::Arr(c.iter().map(|id| J::from(id.as_str())).collect())).collect()))
+            .with("own", J::Arr(a.own.iter().map(|own| J::obj().with("on", own.on).with("text", own.words.field.value.as_str())).collect()))
+    })
+}
+
+/// A question kept on the disk, taken up again.
+fn asking_of(kept: &J) -> Option<(String, Asking)> {
+    let print = kept.str("print")?.to_owned();
+    let own: Vec<super::question::Own> = kept
+        .arr("own")
+        .iter()
+        .map(|own| super::question::Own { on: own.flag("on"), words: crate::app::multiline::Editor::answer(own.str("text").unwrap_or_default().to_owned()) })
+        .collect();
+    let chosen: Vec<Vec<String>> = kept.arr("chosen").iter().map(|c| match c { J::Arr(ids) => ids.iter().filter_map(J::as_str).map(str::to_owned).collect(), _ => Vec::new() }).collect();
+    let questions = own.len().max(chosen.len());
+    if questions == 0 || questions > 64 {
+        return None;
+    }
+    let mut chosen = chosen;
+    chosen.resize(questions, Vec::new());
+    let mut own = own;
+    own.resize_with(questions, super::question::Own::default);
+    let question = (kept.num("question").unwrap_or(0.) as usize).min(questions - 1);
+    Some((print.clone(), Asking { question, at: kept.num("at").unwrap_or(0.) as usize, chosen, own, print, ..Asking::default() }))
 }
 
 /// What makes a question card the same one: what it asks and offers, not
@@ -102,7 +143,7 @@ impl Talk {
             if self.left.len() >= LEFT_MOST {
                 self.left.remove(0);
             }
-            self.left.push(Left { print: over.print.clone(), asking: over, moved });
+            self.left.push(Left { print: over.print.clone(), asking: over, moved, kept: false });
         }
         None
     }
@@ -160,6 +201,73 @@ impl Talk {
             let _ = self.carry_or_leave(over, None);
         }
         std::mem::take(&mut self.left)
+    }
+
+    /// Keeps what was chosen and written for its questions beside the
+    /// draft, where it changed: a window that opens next takes it up.
+    pub(super) fn keep_asks(&mut self) {
+        let Some(path) = self.composer.asks_path() else { return };
+        let mut all: Vec<J> = self.asking.as_ref().and_then(|a| kept_of(&a.print, a)).into_iter().collect();
+        // One whose words went into the field is kept there alone.
+        all.extend(self.left.iter().filter(|left| left.moved.is_none()).filter_map(|left| kept_of(&left.print, &left.asking)));
+        let text = if all.is_empty() { String::new() } else { J::obj().with("asks", J::Arr(all)).text() };
+        if text == self.composer.asks_kept {
+            return;
+        }
+        let written = if text.is_empty() {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            let partial = path.with_extension("partial-asks");
+            let folder = path.parent().map(|folder| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder));
+            folder.unwrap_or(Ok(())).and_then(|()| std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).and_then(|()| std::fs::rename(&partial, &path)))
+        };
+        if written.is_ok() {
+            self.composer.asks_kept = text;
+        }
+    }
+
+    /// Takes up what an earlier window kept of its questions.
+    pub(super) fn read_kept_asks(&mut self) {
+        let Some(path) = self.composer.asks_path() else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        if text.len() > 4 << 20 {
+            return;
+        }
+        let Some(kept) = J::parse(&text) else { return };
+        for (print, asking) in kept.arr("asks").iter().filter_map(asking_of).take(LEFT_MOST) {
+            self.left.push(Left { print, asking, moved: None, kept: true });
+        }
+        self.composer.asks_kept = text;
+        self.kept_since = None;
+    }
+
+    /// Questions kept on the disk that were not asked again once the chat
+    /// was ready for a moment: their words go into the field, as the field
+    /// says. Whether any is still waiting.
+    pub(super) fn settle_kept_asks(&mut self) -> bool {
+        if !self.left.iter().any(|left| left.kept) {
+            return false;
+        }
+        if !self.conv.ready {
+            return true;
+        }
+        let since = *self.kept_since.get_or_insert_with(Instant::now);
+        if since.elapsed() < KEPT_WAITS {
+            return true;
+        }
+        let gone: Vec<Left> = {
+            let (gone, stay) = std::mem::take(&mut self.left).into_iter().partition(|left| left.kept);
+            self.left = stay;
+            gone
+        };
+        for left in gone {
+            let _ = self.keep_own(&left.asking);
+        }
+        false
     }
 
     /// Takes up the questions a chat of the same Terminal left.
