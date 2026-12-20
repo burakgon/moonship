@@ -113,7 +113,11 @@ fn run_in(mut core: UnixStream, action: &str, id: &str, rest: &[&str], folder: &
                 if *given != seen || super::saved_folder(&mut core, id)? != folder {
                     return Err(CHANGED.into());
                 }
-                // A push takes another's place only when that is asked for.
+                // A push takes another's place only when that is asked for,
+                // and only by a person (0.31).
+                if !how.is_empty() {
+                    onward::person(&mut core, crate::who::GIT_PERSON)?;
+                }
                 return Ok(message(if how.is_empty() { ship::push(p)? } else { ship::replace(p)? }));
             }
             Ok(format!(

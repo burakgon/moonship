@@ -284,8 +284,9 @@ fn typed(args: &[&str]) -> Result<(), String> {
     let absolute;
     let args = match args {
         // A folder named from here, as `add` takes it.
+        // A workspace's publish names its id, not a folder (0.31).
         [word @ ("setup" | "actions" | "settings" | "value" | "about" | "cleanup" | "publish" | "locate" | "remove" | "relocate"), folder, rest @ ..]
-            if !remote && !folder.starts_with('/') && *folder != "all" =>
+            if !remote && !folder.starts_with('/') && *folder != "all" && !matches!(args, ["publish", _, _, "private" | "public"]) =>
         {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
@@ -347,7 +348,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -359,6 +360,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         && matches!(crate::who::need(&crate::wire::Request::Projects(Call(args.iter().map(|a| (*a).to_owned()).collect()))), crate::who::Need::Person(_))
     {
         granted_here(&stream, remote, "pull-access")?;
+    }
+    // The same for what of the Changes panel leaves this computer in the
+    // person's name or cannot be taken back (0.31).
+    if matches!(args.first(), Some(&("publish" | "push" | "stash-drop" | "discard" | "discard-hunk")))
+        && let crate::who::Need::Person(cannot) = crate::who::need(&crate::wire::Request::Projects(Call(args.iter().map(|a| (*a).to_owned()).collect())))
+    {
+        granted_here(&stream, remote, if cannot == crate::who::PUBLISH_PERSON { "publish-access" } else { "git-access" })?;
     }
     // Only the window allows what a repository's own Git settings and hooks
     // run, and stops it. Here the Core knows the App by its process. Another
@@ -387,7 +395,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if args.first() == Some(&"pull-shown") {
         granted_here(&stream, remote, "setup-access")?;
     }
-    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr" | "pr-choices") || pulls::ours(command) || shipping_verb(command)) {
+    // A project folder's publish (`publish FOLDER VISIBILITY [NAME]`) is the
+    // projects page's; a workspace's (`publish ID [NAME VISIBILITY]`) is
+    // the Changes panel's.
+    let folders = matches!(args, ["publish", _, "private" | "public"] | ["publish", _, "private" | "public", _]);
+    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr" | "pr-choices") || pulls::ours(command) || shipping_verb(command) && !folders) {
         if !remote {
             return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
         }

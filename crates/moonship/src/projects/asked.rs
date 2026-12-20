@@ -78,7 +78,8 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         return None;
     }
     let remote = route == Route::Remote;
-    let changes = matches!(args, ["settings", _, _, ..] | ["value", ..] | ["relocate", ..] | ["remove", ..]);
+    // A repository made on GitHub in the person's name is theirs too (0.31).
+    let changes = matches!(args, ["settings", _, _, ..] | ["value", ..] | ["relocate", ..] | ["remove", ..] | ["publish", _, _, ..]);
     if changes && let Err(refused) = person(stream, remote) {
         return Some(Err(refused));
     }

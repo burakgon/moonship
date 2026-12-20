@@ -1081,3 +1081,54 @@ fn a_repositorys_own_programs_are_listed_and_only_the_window_allows_them() {
     assert!(status.contains(r#""allowed":false"#), "{status}");
     assert!(!mark.exists());
 }
+
+/// Runs `script` in a Terminal of `host`, gone to the background with
+/// MOONSHIP_TERMINAL taken away, as the who tests do: what it wrote.
+fn in_a_terminal_ran(host: &Host, folder: &std::path::Path, script: &str) -> String {
+    let (path, out) = (host.0.join("asks.sh"), host.0.join("asked-out"));
+    std::fs::write(&path, format!("{script}\necho end\n")).unwrap();
+    let line = format!("( env -u MOONSHIP_TERMINAL sh '{}' > '{}' 2>&1 & ); exec cat", path.display(), out.display());
+    // In the project's own folder, as an agent at work in it is.
+    let opened = host.command(&["open", "--", "/bin/sh", "-c", &line]).current_dir(folder).output().unwrap();
+    assert!(opened.status.success(), "{opened:?}");
+    until(|| std::fs::read_to_string(&out).is_ok_and(|text| text.ends_with("end\n")));
+    std::fs::read_to_string(&out).unwrap()
+}
+
+/// Making a repository on GitHub in the person's name, private or public,
+/// and dropping a stash, are a person's: a program in a Terminal is refused
+/// in the Core's words and `gh` is never started; the person publishes.
+#[test]
+fn a_program_in_a_terminal_cannot_publish_or_drop_and_the_person_can() {
+    let host = Host::new();
+    let folder = host.repo();
+    let id: String = field(&host.ok(&["projects", "add", folder.to_str().unwrap()]), "id").into();
+    host.install("bin/gh", "#!/bin/sh\necho \"$@\" >> \"$HOME/gh-called\"\necho https://127.0.0.1:9/me/$3\n");
+    std::fs::write(folder.join("README.md"), "kept\n").unwrap();
+    let said = |args: &[&str]| String::from_utf8(std::process::Command::new("/usr/bin/git").current_dir(&folder).args(args).output().unwrap().stdout).unwrap().trim().to_owned();
+    git(&folder, &["stash", "push", "-q", "-u", "-m", "Mine"]);
+    let stash = said(&["rev-parse", "stash@{0}"]);
+    let ms = format!(
+        "HOME='{home}' TMPDIR='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' PATH='{home}/bin:/usr/bin:/bin' '{bin}' projects",
+        home = host.0.display(),
+        bin = env!("CARGO_BIN_EXE_moonship"),
+    );
+    // A workspace's publish, either way; the project folder's; a drop.
+    let asks = [("public", format!("publish {id} copy public")), ("private", format!("publish {id} copy private")), ("folder", "publish . private copy".to_owned()), ("drop", format!("stash-drop {id} {stash}"))];
+    let script: Vec<String> = asks.iter().map(|(name, act)| format!("echo '== {name}'; {ms} {act} 2>&1; echo \"exit $?\"")).collect();
+    let ran = in_a_terminal_ran(&host, &folder, &script.join("\n"));
+    let answer = |asked: &str| ran.split(&format!("== {asked}\n")).nth(1).and_then(|rest| rest.split("\n== ").next()).unwrap_or_default().trim_end().trim_end_matches("end").trim_end().to_owned();
+    for (name, _) in &asks {
+        let told = answer(name);
+        assert!(told.contains("Moonship cannot tell a person from a program inside a Terminal") && told.ends_with("exit 1"), "{name}: {ran}");
+    }
+    assert!(answer("public").contains("make a repository on GitHub in your name"), "{ran}");
+    assert!(!host.0.join("gh-called").exists(), "gh was started for a program");
+    assert_eq!(said(&["rev-parse", "stash@{0}"]), stash);
+    // The person, outside every Terminal: GitHub is asked, private.
+    let made = host.ok(&["projects", "publish", &id, "copy", "private"]);
+    assert!(made.contains("on GitHub"), "{made}");
+    assert_eq!(std::fs::read_to_string(host.0.join("gh-called")).unwrap().trim(), "repo create copy --private");
+    host.ok(&["projects", "stash-drop", &id, &stash]);
+    assert!(said(&["stash", "list"]).is_empty());
+}

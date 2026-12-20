@@ -351,6 +351,20 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["pull-watch"], 3, Need::Person("change what an agent is told of a pull request")),
     line(Request::PROJECTS_TAG, &["pull-shown"], 3, Need::Person("say which comments the person has read")),
     line(Request::PROJECTS_TAG, &["pr"], 6, Need::Person("open a pull request in your name")),
+    // changes. What leaves this computer in the person's name or cannot be
+    // taken back is a person's: a repository made on GitHub, private or
+    // public; a push that replaces a remote branch; a stash dropped; files
+    // and a hunk thrown away. The rest a program can do with git itself
+    // (0.31). Reading, and a publish's preview, are anyone's.
+    // Both kinds: a project's folder's (`publish FOLDER VISIBILITY [NAME]`)
+    // and a workspace's (`publish ID NAME VISIBILITY`).
+    line(Request::PROJECTS_TAG, &["publish"], 3, Need::Person(PUBLISH_PERSON)),
+    line(Request::PROJECTS_TAG, &["publish-access"], 1, Need::Person(PUBLISH_PERSON)),
+    Line { tag: Request::PROJECTS_TAG, words: &["push"], least: 4, only: Some(push_replaces), need: Need::Person(GIT_PERSON) },
+    line(Request::PROJECTS_TAG, &["stash-drop"], 3, Need::Person(GIT_PERSON)),
+    line(Request::PROJECTS_TAG, &["discard"], 3, Need::Person(GIT_PERSON)),
+    line(Request::PROJECTS_TAG, &["discard-hunk"], 5, Need::Person(GIT_PERSON)),
+    line(Request::PROJECTS_TAG, &["git-access"], 1, Need::Person(GIT_PERSON)),
     // helpers. The person's own answer, and a Helper or a tab they start.
     line(CONSULT, &["human-reply"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
@@ -402,6 +416,16 @@ fn tasks_changed(words: &[&str]) -> bool {
 /// a program's.
 fn issues_public(words: &[&str]) -> bool {
     matches!(words.get(1), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "drop-draft" | "assignee" | "milestone" | "edit"))) && !words.contains(&crate::tasks::BY_PROGRAM)
+}
+
+/// What the refusal of a publish says it was, and of a step of the Changes
+/// panel that cannot be taken back.
+pub const PUBLISH_PERSON: &str = "make a repository on GitHub in your name";
+pub const GIT_PERSON: &str = "throw away or replace work in your name";
+
+/// A push that takes the remote branch's place.
+fn push_replaces(words: &[&str]) -> bool {
+    words.get(3) == Some(&"replace")
 }
 
 /// What the refusal of a pull request's act says it was.
