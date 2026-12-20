@@ -91,6 +91,7 @@ data class Greeting(val installation: String, val keeper: String) {
     fun encoded(): ByteArray = MAGIC + installation.fromBase64() + keeper.fromBase64()
 
     companion object {
+        private val LOST = "MOONKP01".encodeToByteArray()
         private val MAGIC = "MOONBR01".encodeToByteArray()
         /** Words an account's shell may print at its start (a line in ~/.bashrc) that are let go before the Bridge's
          * first bytes; more than this is no greeting. */
@@ -119,10 +120,13 @@ data class Greeting(val installation: String, val keeper: String) {
         /** How many of the first [size] bytes come before the Bridge's own first ones, or what may become them. */
         private fun words(bytes: ByteArray, size: Int): Int = (0 until size).firstOrNull { at ->
             val rest = size - at
-            (0 until minOf(rest, MAGIC.size)).all { bytes[at + it] == MAGIC[it] }
+            (0 until minOf(rest, MAGIC.size)).all { bytes[at + it] == MAGIC[it] } ||
+                (0 until minOf(rest, LOST.size)).all { bytes[at + it] == LOST[it] }
         } ?: size
 
         fun parse(bytes: ByteArray): Greeting {
+            if (bytes.size == 36 && bytes.copyOfRange(0, 8).contentEquals(LOST))
+                throw LinkException(Failure.Offline, if (bytes[8].toInt() == 1) "keeper-mac" else "keeper")
             verify(bytes.size == 36 && bytes.copyOfRange(0, 8).contentEquals(MAGIC), Failure.Incompatible)
             return Greeting(bytes.copyOfRange(8, 24).base64(), bytes.copyOfRange(24, 36).base64())
         }

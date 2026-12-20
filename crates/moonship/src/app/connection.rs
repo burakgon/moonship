@@ -34,7 +34,7 @@ type Reading = (Option<Told>, bool, bool);
 struct Inner {
     host: Option<bridge::Destination>,
     keeper: OnceLock<bridge::Keeper>,
-    warned_identity: AtomicBool,
+    identity_lost: Mutex<Option<Instant>>,
     single: bool,
     ready: AtomicBool,
     interruptions: AtomicU64,
@@ -125,19 +125,42 @@ impl Connection {
             Ok(keeper) => keeper,
             Err(e) => {
                 unverified();
-                if !self.0.warned_identity.swap(true, Ordering::AcqRel) {
+                let mut lost = self.0.identity_lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if lost.is_none() {
+                    *lost = Some(Instant::now());
                     eprintln!("moonship window: cannot verify keeper.pid: {e}");
                 }
                 return Err(e);
             }
         };
-        self.0.warned_identity.store(false, Ordering::Release);
+        self.0.identity_lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         if *self.0.keeper.get_or_init(|| keeper) != keeper {
             self.retire();
             return Err(io::Error::other("local Keeper changed"));
         }
         Ok(stream)
     }
+    // Keep temporary verification failures out of persistent operation
+    // errors. The window displays one live explanation for this route.
+    pub fn unreachable(&self) -> String {
+        if self.identity_notice().is_some() { String::new() } else { "Cannot reach this computer.".into() }
+    }
+
+    pub fn identity_notice(&self) -> Option<String> {
+        let mut lost = self.0.identity_lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let since = (*lost)?;
+        if bridge::Keeper::current().is_ok_and(|k| self.0.keeper.get().is_none_or(|pin| *pin == k)) {
+            *lost = None;
+            return None;
+        }
+        let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+        let mut text = format!("Moonship lost touch with its background program on {here}. Reconnecting…");
+        if since.elapsed() > Duration::from_secs(10) {
+            text.push_str(" If this stays, quit Moonship and open it again: your Terminals keep running.");
+        }
+        Some(text)
+    }
+
     pub fn outdated(&self) -> bool {
         self.0.retired.load(Ordering::Acquire)
             || self.0.keeper.get().is_some_and(|k| bridge::Keeper::current().is_ok_and(|now| now != *k))
@@ -518,7 +541,7 @@ impl Connection {
     /// the words of `moonship profiles`: its answer, as JSON, or why not.
     /// Blocks until it answers.
     pub fn profiles(&self, words: &[String]) -> Result<String, String> {
-        let mut stream = self.stream(false).map_err(|_| "Cannot reach this computer.".to_owned())?;
+        let mut stream = self.stream(false).map_err(|_| self.unreachable())?;
         let lost = |_| "This computer did not answer.".to_owned();
         stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(lost)?;
         wire::send(&mut stream, &Request::Profiles { words: words.to_vec() }.encode()).map_err(lost)?;

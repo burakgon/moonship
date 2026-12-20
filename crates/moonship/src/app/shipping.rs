@@ -890,7 +890,7 @@ fn ask(connection: &Connection, id: &str, look: Look) -> Result<State, String> {
 }
 
 fn ask_older(connection: &Connection, terminal: u32, folder: &str) -> Result<State, String> {
-    let stream = connection.stream(false).map_err(|_| "Cannot reach this computer.")?;
+    let stream = connection.stream(false).map_err(|_| connection.unreachable())?;
     match review::run(stream, connection.remote(), review::Call::list(terminal, folder)) {
         Ok(review::Answer::Files(list)) => Ok(State::older(&list)),
         Err(review::NOT_REPO) => Ok(State::without_git()),

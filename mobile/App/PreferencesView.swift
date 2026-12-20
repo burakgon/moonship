@@ -312,8 +312,18 @@ struct WhyNotConnected: View {
                 LabeledContent("Account") { Text(verbatim: host.profile.accountLabel) }
             }
             Section("What answered") {
-                Text(verbatim: host.detail ?? String(localized: "Nothing answered: the computer was not reached."))
-                    .textSelection(.enabled)
+                if let loss = host.keeperLoss {
+                    TimelineView(.periodic(from: loss.since, by: 1)) { tick in
+                        let here = loss.mac ? "this Mac" : "this computer"
+                        let hint = tick.date.timeIntervalSince(loss.since) > 10
+                            ? " If this stays, quit Moonship and open it again: your Terminals keep running." : ""
+                        Text(verbatim: "Moonship lost touch with its background program on \(here). Reconnecting…\(hint)")
+                            .textSelection(.enabled)
+                    }
+                } else {
+                    Text(verbatim: host.detail ?? String(localized: "Nothing answered: the computer was not reached."))
+                        .textSelection(.enabled)
+                }
             }
             Section("Look on the computer") {
                 Text("Moonship is open there, and the computer is awake.")

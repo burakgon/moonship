@@ -1583,3 +1583,12 @@ private let unfolded = WindowSize(
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(400), standby: true, active: true) == nil)
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(45), active: true) == .milliseconds(500))
 }
+
+@Test func keeperFailureIsNeverAcceptedAsAGreeting() throws {
+    var framer = Framer()
+    _ = try framer.feed(Data("welcome MOONK".utf8))
+    #expect(throws: KeeperUnavailable.self) {
+        _ = try framer.feed(Data("P01".utf8) + Data([1]) + Data(repeating: 0, count: 27))
+    }
+    #expect(framer.hello == nil)
+}

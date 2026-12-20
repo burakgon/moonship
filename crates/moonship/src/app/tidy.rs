@@ -36,7 +36,7 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
     {
         return ask(connection, &words[..at]);
     }
-    let mut stream = connection.stream(false).map_err(|_| "Cannot reach this computer.".to_owned())?;
+    let mut stream = connection.stream(false).map_err(|_| connection.unreachable())?;
     let lost = |_| "This computer did not answer.".to_owned();
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;
     wire::send(&mut stream, &Request::List(words.to_vec()).encode()).map_err(lost)?;

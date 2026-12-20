@@ -315,6 +315,16 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
     Page(t(R.string.diagnostics), fleet::back, host.profile.name) {
         Group {
             Detail(host.status(), subtitle = host.link?.label ?: host.profile.mode.label, icon = G.Activity, tone = host.indicator())
+            host.keeperLoss?.let { (since, mac) ->
+                var late by remember(since) { mutableStateOf(false) }
+                LaunchedEffect(since) {
+                    kotlinx.coroutines.delay((since + 10001L - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                    late = true
+                }
+                val here = if (mac) "this Mac" else "this computer"
+                val hint = if (late) " If this stays, quit Moonship and open it again: your Terminals keep running." else ""
+                Text("Moonship lost touch with its background program on $here. Reconnecting…$hint")
+            }
             val route = host.link?.host
             if (route != null) {
                 Rule()

@@ -85,7 +85,14 @@ pub fn serve() -> io::Result<()> {
     if !matches!(cli::ask(&crate::wire::Request::Layout)?, crate::wire::Reply::Sidebar(_)) {
         return Err(io::Error::other("remote Core did not become ready"));
     }
-    let keeper = Keeper::current()?;
+    let keeper = Keeper::current().inspect_err(|_| {
+        // Distinct from a greeting, even for older readers. No session
+        // or terminal number can be accepted on this failed connection.
+        let mut failure = [0; HELLO];
+        failure[..8].copy_from_slice(b"MOONKP01");
+        failure[8] = u8::from(cfg!(target_os = "macos"));
+        let _ = io::stdout().write_all(&failure);
+    })?;
     let reader = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let mut writer = File::from(io::stdout().as_fd().try_clone_to_owned()?);
     let mut hello = Vec::with_capacity(HELLO);

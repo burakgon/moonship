@@ -100,6 +100,10 @@ struct TerminalRelay: Sendable {
         // client data is copied into the process. The viewer checks again.
         if let proof {
             let greeting = try await Self.io { try Self.greeting(output) }
+            if greeting.starts(with: "MOONKP01".utf8) {
+                try await stream.send(Data([1]) + stream.terminalOutput(greeting))
+                return
+            }
             guard greeting == proof else {
                 let code: UInt8 = greeting.prefix(24) == proof.prefix(24) ? 2 : 3
                 try await stream.reply(Data([code]))
@@ -153,7 +157,7 @@ struct TerminalRelay: Sendable {
             guard !bytes.isEmpty else { throw LinkFailure.disconnected }
             answer.append(bytes)
         }
-        guard answer.count == 36, answer.starts(with: "MOONBR01".utf8) else { throw LinkFailure.invalid }
+        guard answer.count == 36, answer.starts(with: "MOONBR01".utf8) || answer.starts(with: "MOONKP01".utf8) else { throw LinkFailure.invalid }
         return answer
     }
 

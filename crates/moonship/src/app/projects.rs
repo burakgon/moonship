@@ -374,7 +374,7 @@ pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
     if computer.stale() || computer.retired() {
         return Err("Reconnect to this computer.".into());
     }
-    let stream = computer.stream(false).map_err(|_| "Cannot reach this computer.")?;
+    let stream = computer.stream(false).map_err(|_| computer.unreachable())?;
     crate::projects::run(stream, computer.remote(), args)
 }
 

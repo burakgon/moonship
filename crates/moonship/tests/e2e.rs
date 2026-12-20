@@ -16670,10 +16670,19 @@ fn keeper_identity_can_return_after_the_window_reconnect_budget() {
     std::fs::create_dir(&path).unwrap();
     ms.crash_core();
     std::thread::sleep(Duration::from_secs(3));
+    let early = app.ask("describe");
+    assert!(early.contains("Moonship lost touch with its background program on this"));
+    assert!(!early.contains("If this stays"));
+    let failed = ms.run(&["bridge", "serve"]);
+    assert!(!failed.status.success());
+    assert!(failed.stdout.starts_with(b"MOONKP01"));
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(app.ask("describe").contains("If this stays"));
     std::fs::remove_dir(&path).unwrap();
     std::fs::write(&path, pid).unwrap();
     let next = ms.open(&["cat"]);
     app.describe_until(|d| d.find("tab", &next).is_some());
+    assert!(!app.ask("describe").contains("Moonship lost touch"));
 }
 
 #[test]

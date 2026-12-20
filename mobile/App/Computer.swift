@@ -80,6 +80,7 @@ final class Computer: Identifiable {
     }
     var inBackground: Bool { background }
     var notice: String?
+    var keeperLoss: (since: Date, mac: Bool)?
     var detail: String?
     var latency: Double?
     var connectedAt: Date?
@@ -791,6 +792,11 @@ final class Computer: Identifiable {
                     !background && directDestination != nil && ssh?.active == true
                     && (prepared.map { $0.session === ssh } ?? (nextDirect != nil || interrupted))
                 teardown(keepingMosh: profile.usesMosh, keepingTools: keepTools)
+                if let loss = error as? KeeperUnavailable {
+                    keeperLoss = (keeperLoss?.since ?? Date(), loss.mac)
+                } else {
+                    keeperLoss = nil
+                }
                 detail = error.localizedDescription
                 // Only transient path failures may keep a preview alive.
                 defer {
@@ -1130,6 +1136,7 @@ final class Computer: Identifiable {
     private func established() {
         resumeTools()
         state = .online
+        keeperLoss = nil
         detail = nil
         connectedAt = .now
         liveSince = .now
@@ -1449,6 +1456,7 @@ final class Computer: Identifiable {
         teardown(keepingMosh: !permanent && profile.usesMosh && state == .suspended)
         if permanent {
             requestDirect = false
+            keeperLoss = nil
             detail = nil
             directRetry = DirectRetry()
             closeForwards()

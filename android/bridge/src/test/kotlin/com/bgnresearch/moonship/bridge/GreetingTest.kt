@@ -7,6 +7,13 @@ import org.junit.Test
 /** An account whose shell prints something at its start (a line in ~/.bashrc) still gets its Bridge over SSH: what
  * comes before the Bridge's first bytes is let go, as the desktop does (`bridge/worker.rs`, `greeting`). */
 class GreetingTest {
+    @Test fun keeperFailureIsRetryableAndNeverAGreeting() {
+        val bytes = "hello MOONKP01".encodeToByteArray() + byteArrayOf(1) + ByteArray(27)
+        val error = assertThrows(LinkException::class.java) { Greeting.read(Pieces(bytes, 10, 4)) }
+        assertEquals(Failure.Offline, error.failure)
+        assertEquals("keeper-mac", error.detail)
+    }
+
     private val greeting = Greeting(ByteArray(16) { 7 }.base64(), ByteArray(12) { 3 }.base64())
 
     /** Hands out [bytes] in the given pieces, then ends; [taken] says how much was read. */

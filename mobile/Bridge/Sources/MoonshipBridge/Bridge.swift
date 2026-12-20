@@ -4,11 +4,19 @@ import Foundation
 /// SSH verifies the host key, Direct pins the QUIC certificate.
 /// The additional pins identify an installation and
 /// an incarnation of its Keeper, which scopes every Terminal number.
+public struct KeeperUnavailable: LocalizedError, Sendable {
+    public let mac: Bool
+    public var errorDescription: String? { BridgeFailure.disconnected.localizedDescription }
+}
+
 public struct Greeting: Equatable, Sendable {
     public let device: Data
     public let keeper: Data
 
     public init(_ data: Data) throws {
+        if data.count == 36, data.starts(with: "MOONKP01".utf8) {
+            throw KeeperUnavailable(mac: data.dropFirst(8).first == 1)
+        }
         guard data.count == 36, data.starts(with: "MOONBR01".utf8) else { throw BridgeFailure.incompatible }
         device = Data(data.dropFirst(8).prefix(16))
         keeper = Data(data.suffix(12))
@@ -18,7 +26,9 @@ public struct Greeting: Equatable, Sendable {
     /// still become it: an account's shell can say something first.
     static func before(_ bytes: Data) -> Int {
         let all = [UInt8](bytes)
-        return all.indices.first { zip(all[$0...], "MOONBR01".utf8).allSatisfy(==) } ?? all.count
+        return all.indices.first { start in
+            ["MOONBR01", "MOONKP01"].contains { zip(all[start...], $0.utf8).allSatisfy(==) }
+        } ?? all.count
     }
 
     public func validate(device expected: Data?, keeper previous: Data?) throws {

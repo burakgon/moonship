@@ -73,6 +73,8 @@ internal class Computer(
         private set
     var phase by mutableStateOf(Phase.Idle)
         private set
+    var keeperLoss by mutableStateOf<Pair<Long, Boolean>?>(null)
+        private set
     var failure by mutableStateOf<Failure?>(null)
         private set
     var link by mutableStateOf<Connected?>(null)
@@ -340,7 +342,12 @@ internal class Computer(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (token == connectionId) failed(error.failure())
+                if (token == connectionId) {
+                    val code = (error as? LinkException)?.detail
+                    keeperLoss = if (code == "keeper" || code == "keeper-mac")
+                        (keeperLoss?.first ?: now()) to (code == "keeper-mac") else null
+                    failed(error.failure())
+                }
             }
         }
     }
@@ -652,6 +659,7 @@ internal class Computer(
     }
 
     private fun established() {
+        keeperLoss = null
         phase = Phase.Online
         browser.resume()
         connectedBefore = true
@@ -1264,6 +1272,7 @@ internal class Computer(
         projects.clear()
         ships.clear()
         recent.clear()
+        keeperLoss = null
         connectedBefore = false
         automaticAttempt = false
         directRetry = DirectRetry()

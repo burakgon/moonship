@@ -774,6 +774,9 @@ impl Viewer {
     }
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {
+        if let Some(text) = self.connection.identity_notice() {
+            rows.push_str(&format!("keeper unverified {text}\n"));
+        }
         if !self.opening() {
             return;
         }
@@ -784,6 +787,22 @@ impl Viewer {
             None => "connecting",
         };
         rows.push_str(&format!("opening {state} {} {}\n", self.opening_area(), self.opening_says().0));
+    }
+
+    pub(in super::super) fn draw_identity_notice(&self, marks: &mut Vec<Mark<'_>>, text: &str) {
+        let scale = self.glyphs.scale;
+        let px = |n: f64| (scale * n).round() as i32;
+        let main = self.main_workspace();
+        let width = (main.width - px(24.)).min(px(610.)).max(0);
+        let lines = crate::app::tasks_page::lines_of(text, Style::Tab, width - px(24.), 8, scale);
+        let height = px(16.) + px(18.) * lines.len() as i32;
+        let area = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
+        card::small(area, 10., scale, &self.theme, marks);
+        let mut p = Paint { marks, scale };
+        for (i, line) in lines.iter().enumerate() {
+            let at = Rect { x: area.x + px(12.), y: area.y + px(8.) + i as i32 * px(18.), width: width - px(24.), height: px(18.) };
+            p.text(at, line, Style::Tab, Align::Start, self.theme.chrome.label);
+        }
     }
 
     pub(in super::super) fn draw_opening(&self, marks: &mut Vec<Mark<'_>>) {

@@ -511,6 +511,7 @@ fn open(
         moves: Vec::new(),
         told_defaults: Vec::new(),
         alerts: Alerts::default(),
+        showing_identity: false,
         sounded: Vec::new(),
         player: Player::default(),
         notifications,
@@ -1154,6 +1155,7 @@ struct Viewer {
     /// line each, for the control channel's `defaults`.
     told_defaults: Vec<String>,
     alerts: Alerts,
+    showing_identity: bool,
     /// The Alerts sounded, and when, in control mode, which sounds none.
     sounded: Vec<(Alert, SystemTime)>,
     player: Player,
@@ -1369,6 +1371,9 @@ struct Stats {
 
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
+        if matches!(event, Event::Wake) && (self.showing_identity || self.connection.identity_notice().is_some()) {
+            view.request_frame();
+        }
         let looked_at = self.panes.get(self.focused).map(|pane| pane.id);
         // Hit-test the screen the pointer actually entered. A resize can
         // be answered before the rest of this event has been handled.
@@ -3912,6 +3917,12 @@ impl Viewer {
         self.draw_welcome(&mut over);
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
+        self.showing_identity = false;
+        if let Some(text) = self.connection.identity_notice() {
+            self.draw_identity_notice(&mut over, &text);
+            self.showing_identity = true;
+            view.waker().wake_after(Duration::from_millis(500));
+        }
         self.draw_fall(&mut over);
         self.draw_sent_notes(&mut over);
         self.draw_link(&mut over);
