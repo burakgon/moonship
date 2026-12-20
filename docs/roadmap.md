@@ -15,13 +15,15 @@ order can change. Tell us in an
 - Moonship on Windows.
 - Pull requests and issues beyond GitHub, such as GitLab.
 - Browser profiles on Linux.
-- The phones with what 0.30 gave the window: the agent’s panels by name, the
-  page of pull requests, Settings in one place, and talking from the phone,
-  heard by one of your computers.
+- An agent typed into a shell as a whole chat: going back, Fork, and the
+  model and access chips.
+- A card of the computer’s processor, memory and disk, what uses them and
+  how to clean up, with Servers in it.
+- On the phones: notifications while the app is closed, notes on lines,
+  Find in Files, talking, and the pictures an agent made.
 - Hearing with a model on a graphics card on Linux, and the speech engines
   beside Whisper, such as Parakeet.
 - Folding in the editor.
-- Diffs of pictures.
 
 ## Later
 
@@ -73,19 +75,25 @@ order can change. Tell us in an
 - A computer with a Moonship before 0.30 works as before: where it is asked
   for something newer, such as its pull requests or hearing with its models,
   the window says to update Moonship there.
-- The phone apps read 0.29’s words: the names this release gave the window
-  are not on the phones yet, and a phone cannot send what its microphone
-  hears to a computer to be heard.
+- A phone cannot send what its microphone hears to a computer to be heard,
+  and gets no notification while its app is closed.
 - On Linux a Whisper model hears on the processor alone, which needs AVX2. A
   Linux computer with an Arm processor, or a Moonship that Install and
   Connect put on a computer, cannot hear with a model yet.
 - Only Whisper models can be downloaded to hear with.
 - Your own agent profiles cannot tidy what you said yet; a service’s model
   can. Speech is not translated, and no word can be given another spelling.
-- The page of pull requests lists open ones alone, with no saved views, sort
-  or labels.
+- The page of pull requests has no saved views or labels, a pull request is
+  one tab per workspace, and a comment goes on one line, not several.
+- Close your temp projects before going back to 0.30: it saves their folders
+  as projects. Going back to 0.30.2 and changing a project’s settings there
+  loses what is pinned, archived and hidden.
+- Notes on lines moved to a new store in 0.31, and an older version no longer
+  sees them.
+- A program inside a Terminal can still run git or gh itself with your
+  sign-in, and one that leaves its Terminal on purpose is not told apart yet.
 - A profile is signed in through a Terminal, not on the Agents page itself,
-  and a locked value is kept in the Keychain or a private file alone.
+  and a variable’s value is plain text in the profiles file.
 - What an agent may do unasked, and a plan’s fallback, cannot yet be set for
   one project.
 - On Linux the menus show no headings, such as the one over View’s panels.

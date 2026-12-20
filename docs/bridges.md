@@ -151,6 +151,18 @@ the phone can reach, or the local network and Tailscale together; the line under
 it says what each takes, such as being on the same network. For another port, a DNS name or a jump host, choose **Add a
 computer** [on the phone](../mobile/README.md#connect-a-computer).
 
+On the phone, the iPhone, iPad and Android apps have five tabs: **Agents**,
+**Inbox**, **Tasks**, **Issues** and **More**, where the computers stand with
+their Moonship's version, beside what each account has left. A chat has its
+buttons by name, its plan card and its waiting messages; Changes stages and
+commits; a pull request has its Conversation, Files, Checks and Commits with a
+review and Merge; and a task is made and changed there. A wide screen, an iPad
+or a folding phone open, has a third column with Changes, the pull request and
+the agent's panels. The phones get no notification while their app is closed,
+and have no notes on lines, Find in Files, talking or pictures an agent made
+yet. Settings › Computers and Phones lists each phone that may open terminals
+and files here, until the date it shows; **Revoke** takes that back at once.
+
 ## One terminal, two windows
 
 A terminal has one size, that of the window you work in. Click, type or scroll

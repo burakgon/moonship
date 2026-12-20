@@ -48,6 +48,8 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | See the agent's panels | The line above the field: **Status**, **Context**, **MCP**, **Instructions**, **Allowed commands** and **Review…**, those the agent has |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
+| See a picture the agent made, or open a path it named | The picture stands under its answer. Press a path: a picture opens large, a file of the workspace in Files, a folder in Finder |
+| Put a tab beside another | **Move to Right Split** or **Move to Bottom Split** in the tab's menu, and **Move Back to Tabs** |
 
 Messages held back say why above them, with **Resume**, which sends them now, and **Clear All**: after you stopped the agent, until you write again; after a turn that failed, or one its plan stopped, until a later turn of the agent’s ends well, which a line you ran with `!` is not; after Moonship restarted, until you press **Resume** or none waits any more. A message you did not write names who sent it, a scheduled task, a program in a Terminal, a program outside Moonship or Moonship at a plan’s reset: “Terminal 2: …” while it waits, and “Terminal 2 sent this.” over it once it goes. What the pull request watcher tells the agent stands as Moonship’s, under “Moonship · Pull requests”, folded to its first lines with **Show All**. A message that cannot go yet, to an agent stopped in its terminal or behind another program there, waits with its reason under it, **Don't Send** and **Show Terminal**. One that could not be sent says why, over **Not sent.** and **Send Again**, with its words kept. Stop Codex in the middle of an answer and the chat keeps what it showed, with “Codex kept none of this answer, and will not know these words.” under it; where Codex begins its answer again after a message you sent into its turn, the words it left go, and the turn says so. **Changes** shows what a turn, or a line you ran with `!`, changed as soon as it ends.
 
@@ -111,7 +113,7 @@ home = ~/.config/moonship/homes/claude-work
 | Start another profile while its plan is used up, or none | `moonship profiles set claude@work fallback claude@personal`, `… fallback` |
 | Leave it out of every picker, or offer it again | `moonship profiles set claude@spare hidden yes`, `… hidden no` |
 | Mark it with a colour wherever it is named, or with none | `moonship profiles set claude@work colour blue`, `… colour` |
-| Have a project start its new work with one profile, in one place, as Settings › New Work does | `moonship profiles always ~/Orbit profile claude@work place branch` |
+| Have a project start its new work with one profile, in one place, as its page in Settings › Projects does | `moonship profiles always ~/Orbit profile claude@work place branch` |
 | Let it follow All Projects again | `moonship profiles always ~/Orbit profile none place none` |
 | See what each project sets of its own | `moonship profiles always`, with `--json` for programs |
 | Have a chat its plan stopped go on once the plan starts anew, or not: Claude Code and Codex | `moonship chat go-on 7`, `… go-on 7 off` |
@@ -133,15 +135,19 @@ The Agents page shows under each profile the version of its agent. One that is b
 
 ### What is left, all the time
 
-A quiet bar along the window’s bottom says how things stand on the computer in front, in words, and leads nowhere else: **Usage**, then each plan with what it has left, “Work 62% left”, then “2 agents to update”, “3 servers” and **Kept awake** while the computer is kept awake. Under a quarter left the words turn amber, and a plan used up says “used up until 09:00” in the same colour; rest the pointer on a plan to see when each of its limits resets. A press on a plan opens what every plan of that computer has left: each limit with its bar, a mark where an even pace would stand, when it resets, and **Sign In…** for an account that is signed out. A press on **Usage**, or on the agents to update, opens Agents in Settings. A piece with nothing to say is not there, and a narrow window gathers the plans with most left into one, `+2`.
+A quiet bar along the window’s bottom says how things stand on the computer in front, in words. It shows the plan of the session in front: each of its limits with a ring, what is left and, beside a clock, when it renews, “6d 1h”; with no agent in front, the account new work starts with. Under a tenth left a limit turns amber. A plan used up says which other account can work, “Personal can work”, and leads to **Continue with Another Agent…**; a banked reset in its last day adds a red ↻ with its time. Then “2 agents to update”, “3 servers” and the cup. Rest the pointer on the bar to see every limit; a press opens the card of every account.
+
+The card names the computer in its head, with a menu of your other computers, and **Left** or **Used** for every percent. Under each account’s limits it says “runs out in 1h 44m” where the pace says so, **Extra usage** (“$31.60 left of $50.00”), **Credits** and **Resets**, how many resets are banked and when the next ends. An account that is signed out has **Sign In…**; one that tells no limits, or runs on its own key, says so. A reading that failed stays, dimmed, “Last reading · retrying in 10m”. **Agents…** there, or a press on the agents to update, opens Agents in Settings.
+
+Two notifications come of it: “Personal can work again” when a limit renews, and a banked reset about to end, “Use it or it is gone.” **Settings › Notifications** has them under **Plans**, beside **Agents** and **Pull Requests and Tasks**, each kind with **In App**, **Banner**, **Sound** and **Dock** (**Count** on Linux); **A limit renewed** rings for **Only One That Ran Out**, **Every Weekly Limit** or **Every Limit**, and **A banked reset is about to end** **On Its Last Day** or also three days before. The first renewal after an update comes with a banner and a sound.
 
 The bar asks only while the window is in front, and nothing that the picker and the Agents page do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away: **Settings** and the computer in front stand at the foot of the list either way.
 
 ### Awake while they work
 
-While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. The display still turns off, and closing the lid still sends the computer to sleep. An agent that waits for your answer lets it sleep: the question is there when it wakes.
+While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. An agent that waits for your answer lets it sleep: the question is there when it wakes. Closing the lid still sends the computer to sleep.
 
-**Keep awake while agents work** in Settings, **Kept awake** in the bar, or `awake = off` turns it off. Each computer follows its own setting.
+The cup is always in the bar, lit with **Kept awake** while it holds, struck through on Never. A press opens **Keep This Mac Awake** (Keep This Computer Awake on Linux, or the other computer’s name): **While Agents Work**, **Always**, which also holds while a window or a phone is open on that computer, or **Never**, and **Let the screen sleep**, off to keep the screen on too. Settings › General has the same, and the settings file `awake = agents`, `always` or `off`, and `awake-screen = sleep` or `on`. Each computer follows its own setting; one with an older Moonship asks to be updated to choose it here.
 
 ## Talk instead of typing
 

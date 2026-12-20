@@ -82,9 +82,9 @@ each with **Resume**. **All conversations** (⌘Y) lists them all.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one this project starts new work with: its own,
-  else that of All Projects, else the first agent, as **Settings › New Work**
-  sets them, never the one used last. **New Work Defaults…** on a project’s
-  page leads there. The chip in the field opens the agent picker: each account of each
+  else that of All Projects, else the first agent, as **New work** on the
+  project’s page in **Settings › Projects** sets them, never the one used
+  last. The chip in the field opens the agent picker: each account of each
   agent with what its plan has left, the models of the one chosen and
   the levels of effort of its model. Choose **Terminal only** for a shell.
   Then the field is the name. Where the agent can also be a chat,
@@ -122,6 +122,36 @@ To choose others, list them in `.worktreeinclude` at the root of the project,
 in the form of `.gitignore`: then exactly those come along, and an empty file
 takes none. Moonship copies only files that Git ignores in both folders, skips
 links and never replaces a file.
+
+## The project's page
+
+The gear on a project's row, **Project Settings**, opens its page in
+**Settings › Projects**, one page for each project. A row at its head leads to
+its sections: **New work**, Setup, Variables, Actions, **Git hooks**,
+**Cleanup**, **Name and mark** and **Archive or remove**. Each value says
+where it comes from, “From all projects” or “Set for orbit”, with **Reset**
+for a project's own: what new work starts with, where it goes, how its branch
+is named and what it starts from. Setup has **The agent waits for it**, a
+variable can be ticked **Hidden**, and **Import .env…** takes a file. Its
+**…** menu holds **Show in Finder**, **Publish to GitHub…**, **Clean Up
+Workspaces…**, **Remove from Moonship…**, which asks first and deletes no
+folder, **Pin to the Top of the List** and **Archive**. A pinned project
+stands first in the list; an archived one leaves it, and the list's foot says
+“2 archived · Show”.
+
+**#** in the field of **New workspace** offers the project's issues and open
+pull requests; the one chosen stands as a chip over the field, and its branch
+is named after it, `ms/issue-41-…`. **Options**, under the field, holds the
+name, the branch name, **Start from**, a branch, a remote branch, an open pull
+request or a recent commit, or a hash typed in, where it goes and its setup,
+with **Make this the default for orbit**. There **+** is **Attach**, and Send
+is **Start**. A computer with an older Moonship says to update it to start
+from a commit.
+
+A clone that failed gives its reason first, such as “No repository at that
+address.” or “The network did not answer.”, with **Edit address**, **Try
+again** and **Sign in with GitHub…**, and what Git said folded under
+**Details**.
 
 ## Set it up first
 
