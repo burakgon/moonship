@@ -316,7 +316,7 @@ impl Talk {
                     if self.composer.empty() {
                         self.composer.set(&words);
                         self.composer.keep();
-                    } else if !self.composer.text().contains(words.trim()) {
+                    } else if !super::answers::holds(self.composer.text(), &words) {
                         let _ = self.words_to_field(&words);
                     }
                 }
