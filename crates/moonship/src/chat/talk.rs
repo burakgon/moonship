@@ -1520,7 +1520,7 @@ impl Talk {
         let n = self.n;
         let head = J::obj()
             .with("hello", 1u64)
-            .with("version", env!("CARGO_PKG_VERSION"))
+            .with("version", told_version())
             .with("chat", self.chat.as_str())
             .with("epoch", self.epoch.as_str())
             .with("agent", self.head.str("agent").unwrap_or_default())
@@ -2304,6 +2304,16 @@ fn tail(text: &str, max: usize) -> (&str, usize) {
 
 pub fn valid_key(key: &str) -> bool {
     (1..=96).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// The version a chat tells its clients: a lab's debug build may say
+/// another, to stand for a program of another Moonship.
+fn told_version() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(version) = std::env::var("MOONSHIP_CHAT_VERSION") {
+        return version;
+    }
+    env!("CARGO_PKG_VERSION").to_owned()
 }
 
 #[cfg(test)]

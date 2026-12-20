@@ -819,10 +819,13 @@ fn follow(terminal: &str) -> Result<(), String> {
 
 /// Whether the program at `path` that follows a conversation is gone: it
 /// ends as a client comes once its Terminal shows another, and an older
-/// version gives way to this one. That would serve for as long as a client
-/// stays, and an update would bring nothing to a conversation that is open.
-/// A newer one is left alone, so that two versions on a computer never take
-/// turns; a chat's own program takes up the update by itself.
+/// version gives way to this one once it is quiet (`quiet`): what it holds
+/// alone, a message waiting its turn or a card open, would go with it
+/// (0.31.1). That would serve for as long as a client stays, and an update
+/// would bring nothing to a conversation that is open: a window asks again
+/// once it is quiet. A newer one is left alone, so that two versions on a
+/// computer never take turns; a chat's own program takes up the update by
+/// itself.
 fn gave_way(path: &std::path::Path) -> bool {
     let older = || {
         let mut stream = UnixStream::connect(path).ok()?;
@@ -830,9 +833,18 @@ fn gave_way(path: &std::path::Path) -> bool {
         stream.write_all(b"{\"hello\":1,\"app\":\"update\",\"last\":0}\n").ok()?;
         let mut lines = BufReader::new(stream.try_clone().ok()?).lines().map_while(Result::ok).filter_map(|line| J::parse(&line));
         let version = crate::update::Version::parse(lines.next()?.str("version")?)?;
-        let follows = version < crate::update::Version::current()
-            && lines.take_while(|line| line.get("ready").is_none()).any(|line| line.get("state").is_some_and(|state| state.flag("follows")));
-        follows.then_some(stream)
+        if version >= crate::update::Version::current() {
+            return None;
+        }
+        let (mut state, mut items) = (None, Vec::new());
+        for line in lines.take_while(|line| line.get("ready").is_none()) {
+            items.extend(line.arr("set").iter().cloned());
+            if let Some(told) = line.get("state") {
+                state = Some(told.clone());
+            }
+        }
+        let state = state?;
+        (state.flag("follows") && quiet(&state, &items)).then_some(stream)
     };
     let Some(mut stream) = older() else { return !path.exists() };
     let _ = stream.write_all(b"{\"do\":\"yield\"}\n");
@@ -841,6 +853,21 @@ fn gave_way(path: &std::path::Path) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     !path.exists()
+}
+
+/// Whether a chat holds nothing of its own beside its agent's record, as its
+/// last `state` and its `items` tell: no turn runs, no card is open, no
+/// message waits its turn or is on its way. A follower's record comes back
+/// whole from the agent's own; these would not (0.31.1).
+pub fn quiet<'a>(state: &J, items: impl IntoIterator<Item = &'a J>) -> bool {
+    let held = |name: &str| !state.arr(name).is_empty();
+    let busy = items.into_iter().any(|item| match item.str("kind") {
+        Some("user") => matches!(item.str("state"), Some("waiting" | "sending")),
+        Some("ask") => item.str("state") == Some("open"),
+        Some("turn") => item.get("end").is_none(),
+        _ => false,
+    });
+    !busy && !held("asks") && !held("queue") && !matches!(state.str("phase"), Some("working" | "asking"))
 }
 
 /// Tells whoever came to `listener`, at `path`, for a chat `why` there is
