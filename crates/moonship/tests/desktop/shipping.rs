@@ -1150,10 +1150,10 @@ fn settings_over_a_diff_or_the_conflict_view_draws_whole_and_gives_them_back() {
     ship.app.click("merge side 0 0 ours");
     ship.app.ask("commit  and more");
     see(&mut ship.app, " topic and more\n");
-    // By the Settings button of the list, which is no command: the page
-    // is not set aside by it.
-    for _ in 0..2 {
-        ship.app.click("button settings");
+    // Settings opened at a section, as a project's menu and the seam open
+    // it: no command, so the page is not set aside first.
+    for section in ["projects", "general"] {
+        ship.app.ask(&format!("settings {section}"));
         see(&mut ship.app, "\nsetting card ");
         let scene = ship.app.scene();
         assert!(!scene.contains("\nmerge ") && !scene.contains("\nchanges ") && !scene.contains("\nchange-"), "{scene}");
@@ -1167,7 +1167,7 @@ fn settings_over_a_diff_or_the_conflict_view_draws_whole_and_gives_them_back() {
     ship.app.ask(ESCAPE);
     ship.app.ask("review-changes");
     see(&mut ship.app, "\nchanges ");
-    ship.app.click("button settings");
+    ship.app.ask("settings projects");
     see(&mut ship.app, "\nsetting card ");
     assert!(!ship.app.scene().contains("\nchanges "), "{}", ship.app.scene());
     ship.app.ask(ESCAPE);
