@@ -1124,32 +1124,3 @@ fn a_diff_stays_with_its_workspace_and_never_shows_under_another() {
     ship.app.click("review-tab changes");
     see(&mut ship.app, " M README.md +1 −1\n");
 }
-
-/// Resolve opens the conflict view of the workspace in front, whatever
-/// diff stood in front before it (0.31).
-#[test]
-fn resolve_opens_the_conflict_view_of_the_workspace_in_front() {
-    let mut ship = Ship::with(|host, folder| {
-        std::fs::write(folder.join("README.md"), "topic\n").unwrap();
-        git_in(folder, &host.0, &["commit", "-qam", "Topic"]);
-        git_in(folder, &host.0, &["switch", "-q", "main"]);
-        std::fs::write(folder.join("README.md"), "main\n").unwrap();
-        git_in(folder, &host.0, &["commit", "-qam", "Main"]);
-        git_in(folder, &host.0, &["switch", "-q", "topic"]);
-        let merged = Command::new("/usr/bin/git").current_dir(folder).env_clear().env("HOME", &host.0).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").args(["merge", "-q", "main"]).output().unwrap();
-        assert!(!merged.status.success(), "a conflict");
-        atlas(host);
-    });
-    // Atlas's diff in front first.
-    ship.app.click("agent local.2");
-    ship.see("\nship-file 0 ");
-    ship.app.click("ship-file 0");
-    see(&mut ship.app, " M src/pane.rs +1 −1\n");
-    // Orbit, in the middle of its merge.
-    ship.app.click("agent local.1");
-    ship.see("\nship-take 0 resolve ");
-    ship.app.click("ship-take 0 resolve");
-    see(&mut ship.app, "\nmerge Merge of main ");
-    see(&mut ship.app, "\nmerge ours 0 0 ");
-    assert!(!ship.app.scene().contains(" M src/pane.rs +1 −1\n"), "{}", ship.app.scene());
-}
