@@ -1159,3 +1159,50 @@ fn a_diff_stays_with_its_workspace_and_never_shows_under_another() {
     ship.app.click("review-tab changes");
     see(&mut ship.app, " M README.md +1 −1\n");
 }
+
+/// Settings takes the window's middle whole while a diff page or the
+/// conflict view stands: nothing of the page is in sight or takes a key
+/// under it, and it is there again as it was once Settings goes (0.31).
+#[test]
+fn settings_over_a_diff_or_the_conflict_view_draws_whole_and_gives_them_back() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "topic\n").unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Topic"]);
+        git_in(folder, &host.0, &["switch", "-q", "main"]);
+        std::fs::write(folder.join("README.md"), "main\n").unwrap();
+        std::fs::write(folder.join("src/draw.rs"), "one\nmain\n").unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Main"]);
+        git_in(folder, &host.0, &["switch", "-q", "topic"]);
+        let merged = Command::new("/usr/bin/git").current_dir(folder).env_clear().env("HOME", &host.0).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").args(["merge", "-q", "main"]).output().unwrap();
+        assert!(!merged.status.success(), "a conflict");
+    });
+    // The conflict view, with lines typed in a block.
+    ship.see("\nship-file 0 ");
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, "\nmerge ours 0 0 ");
+    ship.app.click("merge side 0 0 ours");
+    ship.app.ask("commit  and more");
+    see(&mut ship.app, " topic and more\n");
+    // Settings opened at a section, as a project's menu and the seam open
+    // it: no command, so the page is not set aside first.
+    for section in ["projects", "general"] {
+        ship.app.ask(&format!("settings {section}"));
+        see(&mut ship.app, "\nsetting card ");
+        let scene = ship.app.scene();
+        assert!(!scene.contains("\nmerge ") && !scene.contains("\nchanges ") && !scene.contains("\nchange-"), "{scene}");
+        // A key under Settings is not the page's.
+        ship.app.ask("commit typed into settings");
+        ship.app.ask(ESCAPE);
+        see(&mut ship.app, " topic and more\n");
+        assert!(!ship.app.scene().contains("typed into settings"), "{}", ship.app.scene());
+    }
+    // The diff page of a file the merge brought, the same.
+    ship.app.ask(ESCAPE);
+    ship.app.ask("review-changes");
+    see(&mut ship.app, "\nchanges ");
+    ship.app.ask("settings projects");
+    see(&mut ship.app, "\nsetting card ");
+    assert!(!ship.app.scene().contains("\nchanges "), "{}", ship.app.scene());
+    ship.app.ask(ESCAPE);
+    see(&mut ship.app, "\nchanges ");
+}

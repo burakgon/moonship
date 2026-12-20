@@ -1688,6 +1688,9 @@ impl Viewer {
 
     fn changes_input(&mut self, view: View, event: &Event) -> bool {
         if self.for_window(event) { return false; }
+        // Under Settings or a page of the middle it takes nothing: it waits
+        // as it is, what was typed in it too.
+        if (self.screen.is_some() || self.middle_open()) && !matches!(event, Event::Wake) { return false; }
         self.settle_reviews();
         let area = self.review_area();
         let Some(changes) = &mut self.changes else { return false };
@@ -3624,8 +3627,10 @@ impl Viewer {
         rows.push_str(&self.describe_usage());
         rows.push_str(&self.describe_awake());
         rows.push_str(&self.describe_tidy());
-        if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
-        if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
+        // What waits under Settings or a page of the middle is not in sight.
+        let middle = self.screen.is_some() || self.middle_open();
+        if let Some(f) = self.files.as_ref().filter(|_| !middle) { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
+        if let Some(changes) = self.changes.as_ref().filter(|_| !middle) { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
         self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
@@ -3886,12 +3891,16 @@ impl Viewer {
         if let Some(card) = &self.hooking {
             card.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
-        if let Some(changes) = &mut self.changes {
+        // Settings and the pages of the middle take the place of what is
+        // there: a diff page or a file waits under them, as it is, and is
+        // drawn again once they have gone (0.31, one surface at a time).
+        let middle = self.screen.is_some() || self.middle_open();
+        if let Some(changes) = self.changes.as_mut().filter(|_| !middle) {
             changes.draw(view, page, self.glyphs.scale, &self.theme, reads, &mut over);
         }
         let file_area = self.file_area();
         let open_in = self.editor_for(false).map(|(_, name, more)| (name, more));
-        if let Some(f) = &mut self.files && self.renaming.is_none() {
+        if let Some(f) = self.files.as_mut().filter(|_| !middle) && self.renaming.is_none() {
             f.open_in = open_in;
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
