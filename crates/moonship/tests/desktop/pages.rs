@@ -164,8 +164,8 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     until(|| pages(&mut app)[0].2.starts_with("beside 1"));
     // Its tab's menu now takes it back.
     app.right_click(&format!("header {key}"));
-    assert_eq!(app.menu(), ["Reload", "Reload Without Cache", "Mute Page", "Copy Address", "Open in Default Browser", "Move to Its Own Tab", "Close"]);
-    app.choose("Move to Its Own Tab");
+    assert_eq!(app.menu(), ["Reload", "Reload Without Cache", "Mute Page", "Copy Address", "Open in Default Browser", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
+    app.choose("Move Back to Tabs");
     until(|| pages(&mut app)[0].2.starts_with("tab"));
     assert_eq!(tabs(&mut app).0, ["1".to_owned(), key.clone(), "2".into()]);
 }

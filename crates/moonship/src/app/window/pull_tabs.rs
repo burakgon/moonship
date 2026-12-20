@@ -108,9 +108,8 @@ impl Viewer {
 
     /// ⌘D on the tab: beside the chat, or back.
     pub(super) fn split_pull_tab(&mut self, key: u64) {
-        let docked = self.bar.as_ref().and_then(Bar::file_dock).is_some();
         if let Some(tab) = self.pull_tabs.iter_mut().find(|tab| tab.tab == key) {
-            tab.split = if docked { None } else { Some(5000) };
+            tab.split = if tab.split.is_some() { None } else { Some(5000) };
             self.pull_focus = true;
         }
         self.keep_pull_tabs();

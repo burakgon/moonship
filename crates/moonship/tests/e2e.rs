@@ -6351,7 +6351,7 @@ fn the_pointer_shows_what_it_is_over() {
     assert_eq!(over(described.center("divider", &across)), "resize-across");
     assert_eq!(over(described.center("divider", &down)), "resize-down");
     assert_eq!(over(described.center("workspace", &row)), "link");
-    assert_eq!(over(described.center("button", "split")), "link");
+    assert_eq!(over(described.center("button", "new-tab")), "link");
     assert_eq!(over(described.center("pane", &c)), "arrow", "over a program that takes the mouse");
     // Dragged, a divider keeps its pointer, off it too.
     let [x, y, w, h] = described.find("divider", &across).unwrap();
@@ -8580,8 +8580,11 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     assert_eq!(moves(&mut app), "ok 1");
     // In the strip right of its tabs; twice, as a double click on a title
     // bar.
-    let (plus, split) = (described.find("button", "new-tab").unwrap(), described.find("button", "split").unwrap());
-    let free = ((plus[0] + plus[2] + split[0]) / 2, middle(plus));
+    // Up to the first button after "+" (0.31: the strip's split button is
+    // gone).
+    let plus = described.find("button", "new-tab").unwrap();
+    let next = described.0.iter().filter(|(kind, _, rect)| kind == "button" && rect[0] > plus[0] && rect[1] == plus[1]).map(|(_, _, rect)| rect[0]).min().unwrap();
+    let free = ((plus[0] + plus[2] + next) / 2, middle(plus));
     for kind in ["down", "up"] {
         assert_eq!(app.ask(&format!("mouse {kind} 0 {} {} 2", free.0, free.1)), "ok");
     }
@@ -8591,7 +8594,7 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     let described = app.describe_until(|d| d.find("pane", &b).is_some());
     app.click_at(described.center("workspace", "local.orbit"));
     app.click_at(described.center("pane", &b));
-    app.click_at(described.center("button", "split"));
+    assert_eq!(app.ask("new-pane-right"), "ok");
     let described = app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "header").count() == 2);
     // So is the line over a Pane of a Split, which takes the Pane out.
     app.click_at(described.center("header", &b));

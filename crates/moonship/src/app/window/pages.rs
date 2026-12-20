@@ -286,7 +286,8 @@ impl Viewer {
         menu.add("Copy Address", Offer::Page(page, "copy"));
         menu.add("Open in Default Browser", Offer::Page(page, "external"));
         menu.rule();
-        self.place_items(&mut menu, key);
+        // Into a split beside what is in front, or back (0.31).
+        self.move_items(&mut menu, key);
         menu.rule();
         menu.command("Close", Offer::Close(key), "w", COMMAND);
         menu

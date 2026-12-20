@@ -506,6 +506,10 @@ impl Popup {
                     }
                     let key = if row.key.is_empty() { String::new() } else { format!(" | {}", row.key) };
                     out.push_str(&format!("menu-row {at} {r}{flags} {}{key}\n", row.title));
+                    // What a row says under its name: why it is off (0.31).
+                    if !row.line.is_empty() {
+                        out.push_str(&format!("menu-line {at} {}\n", row.line));
+                    }
                     if let Some((words, _)) = &row.aside {
                         out.push_str(&format!("menu-aside {at} {} {words}\n", aside_at(*r, words, scale_)));
                     }

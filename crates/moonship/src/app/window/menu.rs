@@ -39,13 +39,19 @@ pub(super) enum Offer {
     /// Its folder and branch go with it, or it only leaves the list.
     Delete(String),
     Beside(u32, u32),
+    /// A tab moved into a split beside what is in front, or back among the
+    /// tabs (0.31).
+    MoveTab(u32, crate::app::sidebar::To),
+    /// A file's or a pull request's tab beside the Terminal, or back.
+    MoveDocument(u64, bool),
+    /// An item shown that cannot be chosen now: it does nothing.
+    Off,
     /// A Pane, a Helper or a browser page gets a tab of its own.
     Detach(u32),
     Close(u32),
     /// All the Panes of a tab.
     CloseTab(Vec<u32>),
     /// A file goes beside the Terminal, or back to its tab.
-    Dock(u64, bool),
     CloseDocument(u64),
     Copy(String),
     /// An Agent to give words to: a Terminal's, or a new one.
@@ -683,10 +689,6 @@ impl Viewer {
                 menu.command("Close", Offer::Close(id), "w", COMMAND);
             }
             _ => match self.bar.as_ref().and_then(|bar| bar.button_at(x, y)) {
-                Some(Button::Split) => match self.bar.as_ref().and_then(Bar::focus) {
-                    Some(id) => self.beside_items(&mut menu, id),
-                    None => return false,
-                },
                 Some(Button::Run) => return self.actions_menu(view),
                 Some(Button::OpenIn) => return self.open_in_menu(view),
                 Some(Button::Folded) => return self.folded_menu(view),
@@ -720,6 +722,29 @@ impl Viewer {
         menu.command("Split Down", Offer::Beside(id, 3), "d", SHIFTED);
     }
 
+    /// Move to Right Split, Move to Bottom Split, Move Back to Tabs: what
+    /// can be done says why where it cannot be (0.31).
+    pub(super) fn move_items(&self, menu: &mut Menu, id: u32) {
+        use crate::app::sidebar::To;
+        let Some(bar) = &self.bar else { return };
+        let moves = bar.tab_moves(id);
+        for (title, to, can) in [("Move to Right Split", To::Right, moves.right), ("Move to Bottom Split", To::Bottom, moves.bottom)] {
+            match can {
+                // The side it stands on is not offered.
+                Err(why) if why == crate::app::sidebar::THERE => {}
+                Err(why) => {
+                    menu.add(title, Offer::Off);
+                    menu.off();
+                    menu.line(why);
+                }
+                Ok(()) => menu.add(title, Offer::MoveTab(id, to)),
+            }
+        }
+        if moves.back {
+            menu.add("Move Back to Tabs", Offer::MoveTab(id, To::Tabs));
+        }
+    }
+
     fn tab_menu(&self, id: u32, whole: bool) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
@@ -742,11 +767,12 @@ impl Viewer {
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
-        } else if !whole && bar.split_of(id).len() > 1 {
-            menu.add("Move to Its Own Tab", Offer::Detach(id));
         }
         menu.rule();
-        self.beside_items(&mut menu, id);
+        // The tab moves into a split, or back (0.31): nothing is split off
+        // it any more.
+        let _ = whole;
+        self.move_items(&mut menu, id);
         menu.rule();
         // ⌘W closes one Pane.
         let panes: Vec<_> = bar.split_of(id).iter().copied().filter(|&id| bar.browsers.page(id).is_none()).collect();
@@ -762,18 +788,15 @@ impl Viewer {
     /// the review's.
     fn document_menu(&self, key: u64) -> Menu {
         let mut menu = Menu::new();
-        let Some(bar) = &self.bar else { return menu };
+        if self.bar.is_none() {
+            return menu;
+        }
         let front = self.files.as_deref().filter(|file| file.tab == key);
         if let Some(file) = front.or_else(|| self.editors.file(key)) {
             if let Some((path, _)) = file.places() {
                 menu.caption(path.rsplit('/').next().unwrap_or(&path));
             }
-            let beside = front.is_some() && bar.file_dock().is_some();
-            if beside {
-                menu.add("Move to Its Own Tab", Offer::Dock(key, false));
-            } else if bar.can_dock_file() {
-                menu.add("Move Beside Terminal", Offer::Dock(key, true));
-            }
+            self.document_moves(&mut menu, key);
             if let Some((path, full)) = file.places() {
                 menu.rule();
                 menu.add("Copy Relative Path", Offer::Copy(path));
@@ -786,9 +809,45 @@ impl Viewer {
                 }
             }
             menu.rule();
+        } else {
+            // A pull request's tab, or a review's.
+            self.document_moves(&mut menu, key);
+            menu.rule();
         }
         menu.command("Close", Offer::CloseDocument(key), "w", COMMAND);
         menu
+    }
+
+    /// A file's or a pull request's tab stands beside the Terminal at its
+    /// right, as the window has always shown one; below it is no place for
+    /// one, and a review takes the whole width (0.31).
+    fn document_moves(&self, menu: &mut Menu, key: u64) {
+        let Some(bar) = &self.bar else { return };
+        let Some(document) = bar.open_documents().iter().find(|document| document.key == key) else { return };
+        if document.review {
+            for title in ["Move to Right Split", "Move to Bottom Split"] {
+                menu.add(title, Offer::Off);
+                menu.off();
+                menu.line("A review takes the whole width of the window");
+            }
+            return;
+        }
+        let docked = document.active && bar.file_dock().is_some();
+        if !docked {
+            if bar.can_dock_file() {
+                menu.add("Move to Right Split", Offer::MoveDocument(key, true));
+            } else {
+                menu.add("Move to Right Split", Offer::Off);
+                menu.off();
+                menu.line("It stands beside a Terminal, and there is none in sight or no room");
+            }
+        }
+        menu.add("Move to Bottom Split", Offer::Off);
+        menu.off();
+        menu.line(if document.pull { "A pull request stands at the Terminal's right only" } else { "A file stands at the Terminal's right only" });
+        if docked {
+            menu.add("Move Back to Tabs", Offer::MoveDocument(key, false));
+        }
     }
 
     fn list_menu(&self, action: Action) -> Menu {
@@ -1055,13 +1114,6 @@ impl Viewer {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();
                 self.ask_to_close(&ids);
             }
-            Offer::Dock(key, beside) => {
-                self.show_document(view, key);
-                if let Some(file) = self.files.as_mut().filter(|file| file.tab == key) {
-                    file.split = beside.then_some(5000);
-                    file.terminal_focus = false;
-                }
-            }
             Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
             Offer::Copy(text) => self.copy_and_say(view, &text),
             Offer::Link(id, uri) => self.open_link(view, id, &uri),
@@ -1075,6 +1127,18 @@ impl Viewer {
             Offer::CloseTemp(id) => self.close_temp(view, &id),
             Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),
+            Offer::MoveTab(id, to) if self.bar.as_ref().is_some_and(|bar| bar.has_terminal(id)) => {
+                let Some(bar) = &mut self.bar else { return };
+                let (requests, shown) = bar.move_tab(id, to);
+                for request in requests {
+                    let _ = self.requests.send((request, None));
+                }
+                if let Some(id) = shown {
+                    self.look_at(view, id);
+                }
+                view.request_frame();
+            }
+            Offer::MoveDocument(key, beside) => self.move_document(view, key, beside),
             Offer::Detach(id) if there(&id) => {
                 let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
             }

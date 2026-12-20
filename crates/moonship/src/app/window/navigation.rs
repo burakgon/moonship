@@ -228,7 +228,7 @@ impl Viewer {
                     self.forget_pointer(view);
                     match held {
                         Held::List(action) => self.list_action(view, action),
-                        Held::Button(button) => self.use_button(view, button, (m.x, m.y)),
+                        Held::Button(button) => self.use_button(view, button),
                     }
                 } else if let Some(id) = named {
                     self.rename_workspace(view, id);
@@ -239,14 +239,12 @@ impl Viewer {
         }
     }
 
-    fn use_button(&mut self, view: View, button: Button, at: (f64, f64)) {
+    fn use_button(&mut self, view: View, button: Button) {
         let command = match button {
             Button::Sidebar => Command::ToggleSidebar,
             Button::Panel => Command::ToggleInspector,
             Button::NewWorkspace => Command::NewWorkspace,
             Button::OpenFolder => Command::OpenFolder,
-            Button::Split if self.split_document(view, at) => return,
-            Button::Split => Command::NewPaneRight,
             Button::Section(panel) => return self.show_panel(view, panel),
             Button::Form(chat) if self.starting.writing() => return self.new_work_form(view, chat),
             Button::Form(chat) => {

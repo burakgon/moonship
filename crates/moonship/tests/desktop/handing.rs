@@ -240,7 +240,7 @@ fn a_file_beside_the_terminal_stays_beside_the_agent_it_gave_its_lines_to() {
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     see(&mut app, "file-line 1 ");
-    app.click("button split");
+    app.dock_file(true);
     see(&mut app, "file-divider right ");
     // The button to ask shows where lines are chosen.
     let [x, y, _, h] = rect_of(&app.scene(), "file-line 1 ");
@@ -444,8 +444,8 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     // Beside the Terminals, in front while the agent starts, and wide
     // enough for its Send.
     app.ask("resize 2000 900");
-    app.click("file-split right");
-    see(&mut app, "\nfile-split merge ");
+    app.dock_file(true);
+    see(&mut app, "\nfile-divider right ");
     file_note(&mut app, 2, "Why second?");
     // No agent runs here: Send offers where the notes may go.
     see(&mut app, " Send 1 note to…\n");
@@ -464,7 +464,7 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     // Its chat is made beside the file, and its server comes three seconds
     // later.
     waits(&mut app, &|scene| scene.contains("\ntalk-composer 2 "));
-    assert!(app.scene().contains("\nfile-split merge "), "{}", app.scene());
+    assert!(app.scene().contains("\nfile-divider right "), "{}", app.scene());
     let asked = || std::fs::read_to_string(host.0.join("codex.log")).is_ok_and(|log| log.lines().any(|line| !line.starts_with("argv") && !line.starts_with("cwd")));
     waits(&mut app, &|scene| scene.contains("\nnotes-sent ") || asked());
     // Said as it is: in the field, not sent.

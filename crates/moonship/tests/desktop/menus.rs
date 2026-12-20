@@ -59,7 +59,7 @@ fn a_tab_is_closed_from_its_menu_or_its_cross_with_a_file_in_front() {
 fn what_a_panes_menu_does_is_done_to_that_pane_and_not_to_the_file_beside_it() {
     let host = Client::new();
     let mut app = with_a_draft(&host);
-    app.click("button split");
+    app.dock_file(true);
     see(&mut app, "file-divider right ");
     app.ask("select-all"); // The file has the keys.
     host.ok(&["write", "1", "in the terminal"]);
@@ -142,12 +142,14 @@ fn a_cross_has_the_menu_of_what_it_closes() {
     app.ask("resize 1280 800");
     see(&mut app, &format!("button {alone}.close "));
     let tab = app.menu_of(&format!("tab {alone}"));
-    assert_eq!(tab, ["Rename…", "Split Right", "Split Down", "Close"]);
+    // A tab moves into a split beside what is in front (0.31).
+    assert_eq!(tab, ["Rename…", "Move to Right Split", "Move to Bottom Split", "Close"]);
     assert_eq!(app.menu_of(&format!("button {alone}.close")), tab);
     host.ok(&["focus", "1"]);
     see(&mut app, &format!("button {right}.close "));
     let pane = app.menu_of(&format!("header {right}"));
-    assert_eq!(pane, ["Rename…", "Move to Its Own Tab", "Split Right", "Split Down", "Close"]);
+    // In a split, at its right: the other side, and back among the tabs.
+    assert_eq!(pane, ["Rename…", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
     assert_eq!(app.menu_of(&format!("button {right}.close")), pane);
     // Looking at a menu closes nothing.
     assert!(host.ok(&["layout"]).contains(&format!("split row(1:1,{right}:1)\ntab {alone}")), "{}", host.ok(&["layout"]));
@@ -159,7 +161,7 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     let mut app = with_a_draft(&host);
     let file = host.0.join("Orbit/notes.txt").canonicalize().unwrap();
     let items = app.menu_of("file-tab notes.txt");
-    assert_eq!(items, ["Move Beside Terminal", "Copy Relative Path", "Copy Path", FOLDER_WINDOW, "Close"]);
+    assert_eq!(items, ["Move to Right Split", "Move to Bottom Split", "Copy Relative Path", "Copy Path", FOLDER_WINDOW, "Close"]);
     assert_eq!(app.menu_of("file-tab-close notes.txt"), items);
     app.choose("Copy Relative Path");
     assert_eq!(app.ask("pasteboard").trim(), "ok notes.txt");
@@ -173,10 +175,10 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     app.click("tab 1");
     see(&mut app, "\npane 1 ");
     app.menu_of("file-tab notes.txt");
-    app.choose("Move Beside Terminal");
+    app.choose("Move to Right Split");
     see(&mut app, "file-divider right ");
-    assert_eq!(app.menu_of("file-tab notes.txt")[0], "Move to Its Own Tab");
-    app.choose("Move to Its Own Tab");
+    assert_eq!(app.menu_of("file-tab notes.txt")[..2], ["Move to Bottom Split", "Move Back to Tabs"]);
+    app.choose("Move Back to Tabs");
     assert!(!app.scene().contains("file-divider right ") && app.scene().contains("files-lines "), "{}", app.scene());
     // A draft is asked about before its tab goes.
     app.menu_of("file-tab notes.txt");
@@ -186,7 +188,8 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     keeps_the_draft(&host, &mut app);
     app.ask("review-changes");
     see(&mut app, "\nchanges ");
-    assert_eq!(app.menu_of("review-tab changes"), ["Close"]);
+    // A review takes the whole width: it moves nowhere, and says so.
+    assert_eq!(app.menu_of("review-tab changes"), ["Move to Right Split", "Move to Bottom Split", "Close"]);
     app.choose("Close");
     assert!(!app.scene().contains("review-tab changes "), "{}", app.scene());
     see(&mut app, "files-lines ");
@@ -225,4 +228,60 @@ fn close_on_the_tab_of_a_split_closes_all_its_panes_and_asks_once() {
     see(&mut app, "close card ");
     send_key(&mut app, 0x24, 0);
     until(|| host.ok(&["layout"]).starts_with(&format!("tab {alone}\n")));
+}
+
+/// What `layout` says of the tabs: its lines of tabs and splits.
+fn tabs_of(host: &Client) -> Vec<String> {
+    host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ") || line.starts_with("split ")).map(str::to_owned).collect()
+}
+
+#[test]
+fn a_tab_moved_into_a_split_and_back_keeps_its_program_running_and_nothing_is_started() {
+    let host = Client::new();
+    github_fixture(&host);
+    let second = another(&host, "Second");
+    host.ok(&["write", &second, "cat\r"]);
+    host.ok(&["write", &second, "before\r"]);
+    until(|| host.ok(&["read", &second]).matches("before").count() >= 2);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, &format!("button {second}.close "));
+    let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    let before = tabs(&host);
+    // Beside the one in front, at its right: the same Terminal, its
+    // program still running there.
+    app.menu_of(&format!("tab {second}"));
+    app.choose("Move to Right Split");
+    until(|| host.ok(&["layout"]).contains(&format!("split row(1:1,{second}:1)")));
+    host.ok(&["write", &second, "after\r"]);
+    until(|| host.ok(&["read", &second]).matches("after").count() >= 2);
+    assert!(host.ok(&["read", &second]).contains("before"), "its screen stayed");
+    // In the split: the other side, and back among the tabs.
+    let menu = app.menu_of(&format!("header {second}"));
+    assert_eq!(menu, ["Rename…", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
+    app.choose("Move to Bottom Split");
+    until(|| host.ok(&["layout"]).contains(&format!("split column(1:1,{second}:1)")));
+    app.menu_of(&format!("header {second}"));
+    app.choose("Move Back to Tabs");
+    until(|| !host.ok(&["layout"]).contains("split "));
+    host.ok(&["write", &second, "again\r"]);
+    until(|| host.ok(&["read", &second]).matches("again").count() >= 2);
+    // Nothing was started, nothing ended.
+    assert_eq!(tabs(&host), before, "{:?}", tabs_of(&host));
+}
+
+#[test]
+fn a_tab_alone_in_its_workspace_has_nothing_to_move_beside() {
+    let host = Client::new();
+    github_fixture(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntab 1 ");
+    assert_eq!(app.menu_of("tab 1"), ["Rename…", "Move to Right Split", "Move to Bottom Split", "Close"]);
+    // Shown dim with why: choosing one does nothing.
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" off Move to Right Split")), "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("menu-line ") && line.ends_with(" There is no other tab to show beside it")), "{scene}");
+    app.choose("Move to Right Split");
+    assert!(!host.ok(&["layout"]).contains("split "));
 }
