@@ -244,7 +244,10 @@ fn lines_fit(start: usize, end: usize, count: usize) -> Option<()> {
 struct Change {
     draft: bool,
     id: u64,
-    existed: bool,
+    // The revision before the first pending change, including its lines
+    // and words. An id alone survives edits in other windows.
+    base: Option<[u8; 32]>,
+    typed: bool,
     note: Option<Note>,
 }
 
@@ -561,12 +564,24 @@ pub fn flush_waiting() {
     }
 }
 
+// The journal is separate from the shared notes file. Keep the latter's
+// encoding unchanged and leave journals of unknown formats untouched.
+const JOURNAL: u8 = 1;
+
+fn revision(note: &Note) -> [u8; 32] {
+    let mut w = Writer::default();
+    note.write(&mut w);
+    crate::sys::sha256(&w.finish())
+}
+
 impl Book {
     fn journal(&self, place: &Path) -> std::io::Result<()> {
         let mut w = Writer::default();
-        w.tag(VERSION);
+        w.tag(JOURNAL);
         for change in &self.pending {
-            w.u32(change.draft.into()).u64(change.id).u32(change.existed.into()).u32(change.note.is_some().into());
+            w.u32(change.draft.into()).u64(change.id).u32(change.base.is_some().into());
+            if let Some(base) = change.base { w.bytes(&base); }
+            w.u32(change.typed.into()).u32(change.note.is_some().into());
             if let Some(note) = &change.note { note.write(&mut w); }
         }
         kept::put(&place.with_extension("pending").join(format!("{:016x}", fresh())), &w.finish())
@@ -575,14 +590,16 @@ impl Book {
     fn recover(&mut self, place: &Path) {
         fn changes(bytes: &[u8]) -> Option<Vec<Change>> {
             let mut r = Reader(bytes);
-            if r.u32()? as usize != r.0.len() || r.u8()? != VERSION { return None; }
+            if r.u32()? as usize != r.0.len() || r.u8()? != JOURNAL { return None; }
             let mut out = Vec::new();
             while !r.0.is_empty() {
-                let (draft, id, existed) = (flag(&mut r)?, r.u64()?, flag(&mut r)?);
+                let (draft, id) = (flag(&mut r)?, r.u64()?);
+                let base = if flag(&mut r)? { Some(r.bytes()?.try_into().ok()?) } else { None };
+                let typed = flag(&mut r)?;
                 let note = if flag(&mut r)? {
                     Some(Note::read(&mut r, VERSION).filter(|n| n.id == id)?)
                 } else { None };
-                out.push(Change { draft, id, existed, note });
+                out.push(Change { draft, id, base, typed, note });
             }
             Some(out)
         }
@@ -617,30 +634,36 @@ impl Book {
                 }
             }
             for (draft, id, note) in changes {
-                let existed = self.pending.iter().find(|c| c.draft == draft && c.id == id)
-                    .map_or_else(|| before.iter().any(|n| n.id == id), |c| c.existed);
+                let old = before.iter().find(|n| n.id == id);
+                let pending = self.pending.iter().find(|c| c.draft == draft && c.id == id);
+                let base = pending.map_or_else(|| old.map(revision), |c| c.base);
+                let typed = pending.is_some_and(|c| c.typed)
+                    || note.as_ref().is_some_and(|n| old.is_none_or(|o| o.body != n.body));
                 self.pending.retain(|c| c.draft != draft || c.id != id);
-                self.pending.push(Change { draft, id, existed, note });
+                self.pending.push(Change { draft, id, base, typed, note });
             }
         }
     }
 
     /// This process's waiting changes made again on what was just read.
     fn replay(&mut self) {
-        for Change { draft, id, existed, note } in self.pending.clone() {
+        for Change { draft, id, base, typed, note } in self.pending.clone() {
             let list = if draft { &mut self.drafts } else { &mut self.notes };
-            match (list.iter().position(|old| old.id == id), note) {
-                (Some(at), Some(note)) => list[at] = note,
-                // Another writer deleted the original. Preserve the words
-                // as a draft without putting the note back in the send list.
-                (None, Some(mut note)) if existed && !draft => {
-                    if !self.drafts.contains(&note) {
-                        if self.drafts.iter().any(|d| d.id == id) {
-                            note.id = fresh();
-                        }
-                        self.drafts.push(note);
-                    }
+            let index = list.iter().position(|old| old.id == id);
+            if index.map(|at| revision(&list[at])) != base {
+                // A different revision won the lock. Never mark it sent,
+                // resolve or remove it. Keep competing words off the send list.
+                if typed && let Some(mut note) = note
+                    && !index.is_some_and(|at| list[at].body == note.body && list[at].at == note.at)
+                    && !self.drafts.iter().any(|n| n.body == note.body && n.at == note.at)
+                {
+                    note.id = fresh();
+                    self.drafts.push(note);
                 }
+                continue;
+            }
+            match (index, note) {
+                (Some(at), Some(note)) => list[at] = note,
                 (None, Some(note)) => list.push(note),
                 (Some(at), None) => {
                     list.remove(at);
@@ -1107,6 +1130,95 @@ mod tests {
         BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
         let _ = std::fs::remove_dir_all(&folder);
         let _ = std::fs::remove_file(&lock);
+    }
+
+    #[test]
+    fn journalled_sent_status_must_not_replace_a_later_edit() {
+        const CHILD: &str = "MOONSHIP_TEST_SENT_STORE";
+        if let Some(name) = std::env::var_os(CHILD) {
+            let place = PathBuf::from(name);
+            let sent = InMessage::waiting(place.clone()).unwrap();
+            assert_eq!(sent.notes[0].body, "first version");
+            assert_eq!(given(&sent), 1);
+            flush_waiting();
+            assert!(waiting_to_save());
+            assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 1);
+            return;
+        }
+
+        // One process has the project open before the journal exists.
+        let folder = own("pending-sent");
+        let place = folder.join("store");
+        let id = with(&place, |book| {
+            book.notes.push(file_note(1, "first version"));
+            book.touch();
+            book.notes[0].id
+        });
+        // The lock covers every project. A second process marks the original
+        // sent and quits while the lock is busy, leaving a journal.
+        let lock = hold(&folder.join("unrelated-project"));
+        assert!(matches!(lock, Held::Had(_)));
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app::line_notes::tests::journalled_sent_status_must_not_replace_a_later_edit"])
+            .env(CHILD, &place).status().unwrap();
+        assert!(status.success());
+        drop(lock);
+
+        // After the second process is gone, the first edits and saves the note.
+        // Same fields as Files::save_note. Verify the durable bytes before restart.
+        with(&place, |book| {
+            assert!(book.held);
+            let n = book.notes.iter_mut().find(|n| n.id == id).unwrap();
+            n.body = "later edit still unsent".into();
+            n.sent = 0;
+            book.touch();
+        });
+        let before = load(&place);
+        assert_eq!((before.notes[0].body.as_str(), before.notes[0].sent), ("later edit still unsent", 0));
+        assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 1);
+        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        // Reopen for reading. No new edit was requested.
+        with(&place, |_| ());
+        let after = load(&place);
+        assert!(after.drafts.is_empty());
+        assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
+        assert_eq!((after.notes[0].body.as_str(), after.notes[0].sent), ("later edit still unsent", 0));
+        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        let _ = std::fs::remove_file(folder.with_extension("lock"));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn pending_changes_belong_to_the_revision_that_was_read() {
+        let original = file_note(1, "original");
+        let changed = Note { body: "later".into(), ..original.clone() };
+        let moved = Note { at: file_note(3, "original").at, ..original.clone() };
+        let sent = Note { sent: 7, ..original.clone() };
+        for pending in [vec![sent.clone()], vec![Note { resolved: true, ..original.clone() }], vec![]] {
+            let mut book = Book { notes: pending, ..Book::default() };
+            book.note_changes(std::slice::from_ref(&original), &[]);
+            for later in [&changed, &moved] {
+                book.notes = vec![later.clone()];
+                book.replay();
+                assert_eq!(book.notes, std::slice::from_ref(later));
+                assert!(book.drafts.is_empty());
+            }
+            book.notes = vec![original.clone()];
+            let expected = book.pending[0].note.clone();
+            book.replay();
+            assert_eq!(book.notes, expected.into_iter().collect::<Vec<_>>());
+        }
+        let mut book = Book { notes: vec![Note { body: "my edit".into(), ..original.clone() }], ..Book::default() };
+        book.note_changes(&[original], &[]);
+        let edited = book.notes.clone();
+        book.notes[0].sent = 8;
+        book.note_changes(&edited, &[]);
+        book.notes = vec![changed.clone()];
+        book.replay();
+        book.replay();
+        assert_eq!(book.notes, [changed]);
+        assert_eq!(book.drafts.len(), 1);
+        assert_eq!(book.drafts[0].body, "my edit");
     }
 
     #[test]
