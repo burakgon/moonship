@@ -1114,12 +1114,12 @@ fn a_diff_stays_with_its_workspace_and_never_shows_under_another() {
     see(&mut ship.app, " M README.md +1 −1\n");
     assert!(ship.app.scene().contains("\nreview-tab changes "), "{}", ship.app.scene());
     // Atlas in front: no diff of Orbit stands there.
-    ship.app.click("agent local.2");
+    ship.app.click("workspace local.Atlas");
     see(&mut ship.app, " M src/pane.rs +1 −1\n");
     let scene = ship.app.scene();
     assert!(!scene.contains(" M README.md +1 −1\n") && !scene.contains("\nreview-tab changes ") && !scene.contains("\nchanges "), "{scene}");
     // Orbit again: its diff is in its tabs.
-    ship.app.click("agent local.1");
+    ship.app.click("workspace local.Orbit");
     see(&mut ship.app, "\nreview-tab changes ");
     ship.app.click("review-tab changes");
     see(&mut ship.app, " M README.md +1 −1\n");
