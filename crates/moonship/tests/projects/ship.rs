@@ -554,8 +554,10 @@ fn each_changed_file_comes_once_with_its_own_lines_against_the_last_commit() {
     let all = host.ok(&["projects", "ship", &id]);
     let rows = [
         r#"{"path":"docs/\"new\" file","from":"","status":"A","staged":false,"unstaged":true,"added":2,"removed":0}"#,
-        r#"{"path":"longer","from":"long","status":"R","staged":true,"unstaged":true,"added":1,"removed":0}"#,
-        r#"{"path":"main.rs","from":"","status":"M","staged":true,"unstaged":true,"added":2,"removed":0}"#,
+        // Staged in part: each half's own lines too, at the row's end (0.31);
+        // the staged rename moved six lines and changed none of them.
+        r#"{"path":"longer","from":"long","status":"R","staged":true,"unstaged":true,"added":1,"removed":0,"stagedLines":[0,0],"unstagedLines":[1,0]}"#,
+        r#"{"path":"main.rs","from":"","status":"M","staged":true,"unstaged":true,"added":2,"removed":0,"stagedLines":[1,1],"unstagedLines":[3,1]}"#,
         r#"{"path":"old","from":"","status":"D","staged":false,"unstaged":true,"added":0,"removed":1}"#,
         r#"{"path":"picture","from":"","status":"A","staged":false,"unstaged":true,"added":null,"removed":null}"#,
     ].join(",");

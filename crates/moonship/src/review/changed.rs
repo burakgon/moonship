@@ -82,7 +82,9 @@ pub(crate) fn changes(root: &str, head: &str) -> Result<Changes> {
     // A file staged in part: each half's own lines, read only where one is.
     if files.values().any(|change| change.staged && change.unstaged && change.file.status != '?') {
         let numstat = |cached: bool| -> Result<HashMap<String, (usize, usize)>> {
-            let mut args = vec!["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all"];
+            // Renames found as the file's own count finds them: a renamed
+            // file's staged half is its change, never its whole text.
+            let mut args = vec!["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=all"];
             if cached {
                 args.push("--cached");
             }
