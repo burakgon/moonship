@@ -525,6 +525,13 @@ impl Talk {
             }
             "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" => {
                 if let Some(error) = error {
+                    // Over a question's card, which hides the field, the card
+                    // says it, and how it is answered still (0.31).
+                    if self.question_shown()
+                        && let Some(a) = self.asking.as_mut()
+                    {
+                        a.said = Some(format!("Your message was not sent: {}. A number, a press or ⇧Return answers this question.", error.trim_end_matches('.')));
+                    }
                     self.composer.warning = Some(error);
                     // What did not go is where it was written, with what
                     // stands there since after it.

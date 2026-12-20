@@ -92,6 +92,13 @@ pub fn print(ask: &J) -> Option<String> {
     Some(J::obj().with("title", ask.str("title").unwrap_or_default()).with("questions", J::Arr(questions)).text())
 }
 
+/// Whether the field holds `words` already: as one of its paragraphs,
+/// whole, never as a part of other words ("no" is not in "I don't know").
+pub(super) fn holds(field: &str, words: &str) -> bool {
+    let words = words.trim();
+    !words.is_empty() && field.split("\n\n").any(|paragraph| paragraph.trim() == words)
+}
+
 impl Talk {
     /// The question that stays in sight a moment after the agent no longer
     /// told it.
@@ -189,7 +196,7 @@ impl Talk {
         let words = words.trim();
         // Never twice: words the field holds already (put there before a
         // window ended) are not added again.
-        if words.is_empty() || self.composer.text().contains(words) {
+        if words.is_empty() || holds(self.composer.text(), words) {
             return None;
         }
         let before = self.composer.text().to_owned();
@@ -281,5 +288,22 @@ impl Talk {
     /// Takes up the questions a chat of the same Terminal left.
     pub(super) fn take_left(&mut self, left: Vec<Left>) {
         self.left = left;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds;
+
+    /// Words are in the field only as a paragraph of their own: a short
+    /// answer inside other words is not, and is never dropped for it.
+    #[test]
+    fn the_field_holds_words_only_as_a_whole_paragraph() {
+        assert!(!holds("I don't know", "no"));
+        assert!(!holds("look", "ok"));
+        assert!(holds("I don't know\n\nno", "no"));
+        assert!(holds("  no  ", " no"));
+        assert!(holds("first thought\n\nWater, cold\nwith lemon", "Water, cold\nwith lemon"));
+        assert!(!holds("", ""));
     }
 }
