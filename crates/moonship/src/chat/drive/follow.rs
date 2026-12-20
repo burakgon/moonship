@@ -180,6 +180,7 @@ impl Follow {
     fn heard(&mut self, told: Told) {
         // Blocked but for a sign-in: it asks the person something.
         let asks = told.status == "blocked" && told.kind != "auth";
+        let anew = counted_anew(&self.told, &told, self.asking);
         // A card answered there ends before what came after it is read; one
         // that Stop's Esc refused goes with its turn.
         if !asks {
@@ -208,6 +209,9 @@ impl Follow {
             self.stopped = None;
         }
         self.grow();
+        if anew {
+            self.asking = Some(self.told.reports);
+        }
         if asks && self.asking != Some(self.told.reports) {
             self.asked_there();
             self.asking = Some(self.told.reports);
@@ -1017,6 +1021,13 @@ fn shows(draft: &str, words: &str, alone: bool) -> bool {
     let first = words.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
     let begins: String = squash(first).chars().take(40).collect();
     draft.contains("[Pasted text #") || (!begins.is_empty() && squash(bare).starts_with(&begins))
+}
+
+/// Whether `now` is what `was` told of a Terminal that still asks the same,
+/// counted anew by another Core, as after an update: its reports went back
+/// while the card for `asking` is open. That card stays (0.31).
+pub(crate) fn counted_anew(was: &Told, now: &Told, asking: Option<u64>) -> bool {
+    asking.is_some_and(|at| now.reports < at) && now.status == "blocked" && was.status == now.status && was.kind == now.kind && was.message == now.message && was.session == now.session
 }
 
 #[cfg(test)]

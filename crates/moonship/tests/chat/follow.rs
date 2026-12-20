@@ -1503,3 +1503,101 @@ fn a_follower_with_a_message_waiting_and_nobody_there_costs_no_processor_also_on
     let why = r#""state":"failed","why":"Moonship could not reach the Terminal for a minute.""#;
     assert!(kept.iter().any(|k| k.contains("waits with nobody there") && k.contains(why)), "{kept:?}");
 }
+
+/// A follower an older Moonship started gives way to this one's as a client
+/// comes, only while it holds nothing of its own: with a card open it stays,
+/// and the card with it (0.31.1).
+#[test]
+fn a_follower_of_before_gives_way_to_a_client_only_while_it_holds_nothing() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let mut old = ms.command(&["chat", "follow", &id]).env("MOONSHIP_CHAT_VERSION", "0.0.1").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let sock = ms.dir.join(format!("run/chat/{id}.sock"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::os::unix::net::UnixStream::connect(&sock).is_err() {
+        assert!(Instant::now() < deadline, "the follower of before did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    std::thread::sleep(Duration::from_millis(1500));
+    // A client of this version comes while the Terminal asks: the one of
+    // before stays, with its card.
+    let (_, first) = Client::reach(&ms, &id);
+    assert!(first[0].contains(r#""version":"0.0.1""#), "{}", first[0]);
+    assert!(first.iter().any(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)), "{first:?}");
+    assert!(old.try_wait().unwrap().is_none(), "the follower of before went with a card open");
+    // Answered there, it holds nothing: the next client has this version's.
+    say(&ms, &id, "status idle", "told", 2);
+    std::thread::sleep(Duration::from_millis(1500));
+    let (_, again) = Client::reach(&ms, &id);
+    assert!(again[0].contains(&format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"))), "{}", again[0]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while old.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the follower of before stayed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A message waiting its turn in a follower an older Moonship started is
+/// not lost as a client of this version comes: the one of before stays,
+/// and the message waits in it still (0.31.1).
+#[test]
+fn a_message_waiting_in_a_follower_of_before_is_not_lost_as_a_newer_client_comes() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let mut old = ms.command(&["chat", "follow", &id]).env("MOONSHIP_CHAT_VERSION", "0.0.1").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let sock = ms.dir.join(format!("run/chat/{id}.sock"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::os::unix::net::UnixStream::connect(&sock).is_err() {
+        assert!(Instant::now() < deadline, "the follower of before did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // It waits while the Terminal asks, as in a follower of any version.
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    std::thread::sleep(Duration::from_millis(1500));
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
+    let sent = client.ask_lines(r#"{"do":"send","text":"waiting its turn"}"#);
+    assert!(sent.iter().any(|l| l.contains(r#""ok":true"#)), "{sent:?}");
+    // Held until the question is answered: "sending", as a follower says it.
+    let held = |l: &str| l.contains("waiting its turn") && (l.contains(r#""state":"waiting""#) || l.contains(r#""state":"sending""#));
+    if !sent.iter().any(|l| held(l)) {
+        client.until(held);
+    }
+    let (_, first) = Client::reach(&ms, &id);
+    assert!(first[0].contains(r#""version":"0.0.1""#), "{}", first[0]);
+    assert!(first.iter().any(|l| held(l)), "{first:?}");
+    assert!(old.try_wait().unwrap().is_none(), "the follower of before went with a message waiting");
+    old.kill().unwrap();
+    old.wait().unwrap();
+}
+
+/// A question the Terminal still asks when the Core is handed over, as an
+/// update does, is the same card after it: never closed as answered there
+/// and asked again (0.31).
+#[test]
+fn a_question_open_across_a_handoff_stays_one_card() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    // The Terminal told of its work a few times before it asks.
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "status idle", "told", 2);
+    say(&ms, &id, "status working", "told", 3);
+    say(&ms, &id, "status blocked kind=permission", "told", 4);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let open = |l: &str| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#);
+    let card = match first.iter().find(|l| open(l)) {
+        Some(card) => card.clone(),
+        None => client.until(open).pop().unwrap(),
+    };
+    let ask = card.split(r#"{"id":""#).find(|item| item.starts_with("ask-")).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+    ms.ok(&["handoff"]);
+    // A turn of the follower's after the new Core told it of the Terminal.
+    std::thread::sleep(Duration::from_secs(3));
+    let (_, again) = Client::reach(&ms, &id);
+    let asks: Vec<&String> = again.iter().filter(|l| l.contains(r#""kind":"ask""#)).collect();
+    let all = again.join("\n");
+    let items: Vec<&str> = all.split(r#"{"id":""#).filter(|item| item.starts_with("ask-")).collect();
+    assert!(items.iter().all(|item| !item.contains(r#""state":"answered""#)), "the question was closed as answered there: {items:?}");
+    assert!(all.contains(&format!(r#""asks":["{ask}"]"#)), "another card: {all}");
+    assert!(asks.iter().all(|l| l.contains(&format!(r#""id":"{ask}""#))), "{asks:?}");
+}

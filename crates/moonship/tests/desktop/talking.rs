@@ -3595,3 +3595,45 @@ fn a_return_never_chooses_on_a_question_while_words_of_the_field_stand_unsent() 
     let answer = answer_of(&host, &id, "i3").unwrap();
     assert!(answer.contains(r#""q1":["teal"]"#) && answer.contains(r#""q2":["dark"]"#) && !answer.contains("abcx"), "{answer}");
 }
+
+/// The version the chat at `sock` tells, and its first part, as a client
+/// of its own reads it.
+fn told_version(sock: &std::path::Path) -> Option<String> {
+    use std::io::{BufRead, Write};
+    let mut stream = std::os::unix::net::UnixStream::connect(sock).ok()?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok()?;
+    stream.write_all(b"{\"hello\":1,\"app\":\"t\",\"last\":0}\n").ok()?;
+    let mut head = String::new();
+    std::io::BufReader::new(stream).read_line(&mut head).ok()?;
+    let at = head.find(r#""version":""#)? + 11;
+    head.get(at..).and_then(|rest| rest.split('"').next()).map(str::to_owned)
+}
+
+/// A follower an older Moonship started that holds a card open as a window
+/// of this one connects keeps it, and the card stays in the window: it is
+/// asked to give way only while it holds nothing (0.31.1).
+#[test]
+fn a_followed_chat_of_before_with_a_card_open_keeps_it_as_a_window_of_this_version_connects() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "agy", include_str!("../chat/agy.pl"));
+    say("agy", "Stand-in Antigravity in a terminal");
+    say("begun in a terminal", "You said: begun in a terminal");
+    let sock = host.0.join(format!("r/chat/{id}.sock"));
+    let mut old = host.command(&["chat", "follow", &id]).env("MOONSHIP_CHAT_VERSION", "0.0.1").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    until(|| told_version(&sock).as_deref() == Some("0.0.1"));
+    host.ok(&["write", &id, "question\r"]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "You said: begun in a terminal");
+    see(&mut app, "\ntalk-ask ");
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert!(old.try_wait().unwrap().is_none(), "the follower went with a card open");
+    assert!(app.scene().contains("\ntalk-ask "), "the card went");
+    // Answered in the Terminal, the window goes on with it.
+    host.ok(&["write", &id, "2\r"]);
+    until(|| host.ok(&["read", &id]).contains("Answers: "));
+    say("after the answer", "You said: after the answer");
+    see(&mut app, "after the answer");
+    old.kill().unwrap();
+    old.wait().unwrap();
+}
