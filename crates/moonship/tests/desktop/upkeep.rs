@@ -200,12 +200,10 @@ fn a_project_only_leaves_the_list() {
     let mut app = start(&host, "local.Orbit");
     assert!(!app.menu_of("workspace local.Orbit").contains(&"Delete…".to_owned()));
     app.ask(ESCAPE);
-    // As its page says it (0.31): Remove from Moonship…, asked there.
-    app.menu_of("workspace local.Orbit");
-    app.choose("Remove from Moonship…");
-    see(&mut app, "Remove Orbit from Moonship?");
-    see(&mut app, "\nbutton projects-remove-now ");
-    app.click("button projects-remove-now");
+    // In the words of its page (0.31).
+    ask(&mut app, "local.Orbit", "Remove from Moonship…");
+    see(&mut app, "The folder and everything in it stay where they are.");
+    app.ask(RETURN);
     until(|| app.row("local.Orbit").is_none());
     assert!(app.row("local.Atlas").unwrap().front);
     assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "Kept\n");

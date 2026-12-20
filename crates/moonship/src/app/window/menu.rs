@@ -133,8 +133,6 @@ pub(super) enum Offer {
     /// new work starts with and where it goes.
     /// A project pinned or archived, on its computer (0.31).
     ProjectFlag(String, String, &'static str, bool),
-    /// The project's page at its Remove.
-    ProjectRemove(String),
     /// What a menu of the browser's profiles, elements or a project's
     /// pages chose.
     Browser(super::browser_more::Do),
@@ -925,11 +923,12 @@ impl Viewer {
                     menu.rule();
                     // The project goes as its page says it; a workspace is
                     // deleted, or one that shares a folder leaves the list.
-                    if ws.main() {
-                        menu.add("Remove from Moonship…", Offer::ProjectRemove(workspace.clone()));
-                    } else {
-                        menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
-                    }
+                    let remove = match (ws.deletable, ws.main()) {
+                        (true, _) => "Delete…",
+                        (false, true) => "Remove from Moonship…",
+                        (false, false) => "Remove from List…",
+                    };
+                    menu.add(remove, Offer::Delete(workspace.clone()));
                 }
             }
             Action::Add { computer, project } => menu.add("New Workspace…", Offer::List(Action::Add { computer, project })),
@@ -1034,10 +1033,6 @@ impl Viewer {
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
             Offer::From(workspace) => self.new_workspace(view, &workspace),
             Offer::ProjectFlag(computer, root, key, on) => self.project_flag(view, &computer, &root, key, on),
-            Offer::ProjectRemove(workspace) => {
-                self.open_project_of(view, &workspace);
-                self.project_more(view, "remove");
-            }
             Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
