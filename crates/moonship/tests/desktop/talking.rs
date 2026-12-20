@@ -3014,7 +3014,8 @@ fn where_words(host: &Client, app: &mut App, words: &str) -> String {
     if scene.lines().any(|l| l.starts_with("talk-composer ") && l.contains(words)) {
         found.push("field".to_owned());
     }
-    let kept = std::fs::read_dir(host.0.join("state/drafts")).map(|d| d.filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<Vec<_>>().concat()).unwrap_or_default();
+    // The field's draft, not what a question's card keeps beside it (0.31).
+    let kept = std::fs::read_dir(host.0.join("state/drafts")).map(|d| d.filter_map(Result::ok).filter(|e| !e.file_name().to_string_lossy().ends_with(".asks.json")).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<Vec<_>>().concat()).unwrap_or_default();
     if kept.contains(words) {
         found.push("kept for the field".to_owned());
     }
