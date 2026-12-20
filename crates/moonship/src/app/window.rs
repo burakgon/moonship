@@ -68,6 +68,7 @@ mod sent_notes;
 mod forward;
 mod phones;
 mod temp;
+mod page_split;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -558,6 +559,7 @@ fn open(
         browser_more: Default::default(),
         offers: Default::default(),
         titled: String::new(),
+        split_titled: false,
         // Never remembered for a test, which must leave the user's
         // defaults alone.
         secure: !control && native::remembered(SECURE_KEYBOARD),
@@ -1239,6 +1241,9 @@ struct Viewer {
     offers: menu::Offers,
     /// What the window was last called: after the Terminal with keys.
     titled: String,
+    /// The Panes menu calls Split Right and Split Down the tab's moves
+    /// while a page is in front (0.31).
+    split_titled: bool,
     /// Whether Secure Keyboard Entry was asked for, and whether the keys
     /// are held for the App now: only while its window has them.
     secure: bool,
@@ -2083,6 +2088,9 @@ impl Viewer {
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
                         Command::ShowWaitingAgent => self.show_waiting(view),
+                        // With a page in front: that tab's move (0.31).
+                        Command::NewPaneRight if self.split_page_in_front(view, true) => {}
+                        Command::NewPaneBelow if self.split_page_in_front(view, false) => {}
                         Command::NewPaneRight => self.open_from_selection(view, projects::Shortcut::Split(1)),
                         Command::NewPaneBelow => self.open_from_selection(view, projects::Shortcut::Split(3)),
                         Command::NextTerminal => self.step_terminal(view, 1),
@@ -3722,6 +3730,7 @@ impl Viewer {
                 self.titled = title.into_owned();
             }
         }
+        self.title_splits(view);
         // PNGs are read aside, the window woken as each is read.
         if !self.renderer.reads_aside() {
             let waker = view.waker();

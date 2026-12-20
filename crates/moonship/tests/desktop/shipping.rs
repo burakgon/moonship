@@ -1092,3 +1092,37 @@ fn a_replace_takes_no_commit_that_came_while_it_was_asked_about() {
     ship.see("changed while you were asked");
     assert_eq!(git_in(&server, &ship.host.0, &["rev-parse", "topic"]), theirs);
 }
+
+#[test]
+fn command_d_puts_the_pull_request_in_front_beside_the_terminal_and_makes_no_terminal() {
+    let mut ship = Ship::at_github("");
+    ship.see(" Open pull request…\n");
+    github_says(&ship.host, &ship.folder, "OPEN FAILURE");
+    ship.app.click("ship more");
+    ship.app.choose("Refresh");
+    ship.see(" View #128\n");
+    ship.app.click("ship pull");
+    see(&mut ship.app, "\npull-tab ");
+    let layout = ship.host.ok(&["layout"]);
+    // Its tab's menu: to the right of the Terminal, never below it.
+    let menu = ship.app.menu_of("pull-tab pull1");
+    assert_eq!(menu, ["Move to Right Split", "Move to Bottom Split", "Close"]);
+    let scene = ship.app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" off Move to Bottom Split")), "{scene}");
+    ship.app.choose("Move to Right Split");
+    see(&mut ship.app, "\nfile-divider right ");
+    assert!(ship.app.scene().contains("\npr page "), "the pull request is what stands beside");
+    assert_eq!(ship.host.ok(&["layout"]), layout);
+    assert_eq!(ship.app.menu_of("pull-tab pull1"), ["Move to Bottom Split", "Move Back to Tabs", "Close"]);
+    ship.app.choose("Move Back to Tabs");
+    until(|| !ship.app.scene().contains("\nfile-divider right "));
+    assert!(ship.app.scene().contains("\npr page "), "{}", ship.app.scene());
+    // ⌘D, as the Panes menu's Split Right sends it: the pull request goes
+    // beside the session's Terminal, and no Terminal is split off.
+    ship.app.ask("new-pane-right");
+    see(&mut ship.app, "\nfile-divider right ");
+    assert_eq!(ship.host.ok(&["layout"]), layout);
+    // ⇧⌘D cannot put it below: nothing happens.
+    ship.app.ask("new-pane-below");
+    assert_eq!(ship.host.ok(&["layout"]), layout);
+}
