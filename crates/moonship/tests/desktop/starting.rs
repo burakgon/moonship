@@ -974,9 +974,14 @@ fn the_page_says_the_setup_and_a_workspace_runs_it_first_once_its_project_says_s
 fn a_projects_setup_command_from_its_menu_leads_to_its_page_in_settings() {
     let host = Client::new();
     let mut app = orbit(&host);
+    // Since 0.31 the row's menu has no Setup Command…: its page has the
+    // setup. The page's Options lead there too.
     let menu = app.menu_of("workspace local.Orbit");
-    assert!(menu.iter().any(|item| item == "Setup Command…"), "{menu:?}");
-    app.choose("Setup Command…");
+    assert!(!menu.iter().any(|item| item == "Setup Command…"), "{menu:?}");
+    app.ask(ESCAPE);
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace page ");
+    options(&mut app);
     see(&mut app, "\nnew-setup page ");
     assert!(app.scene().contains(" Nothing runs first ·\n"), "{}", app.scene());
     app.click("button new-setup-edit");

@@ -1062,6 +1062,8 @@ impl ProjectsPage {
                             section.about.remove(&root);
                         }
                         self.removing = false;
+                        // The list leaves it at once, as it is read again.
+                        self.relist = true;
                         if in_front && self.root() == Some(root.as_str()) {
                             self.chosen = Pick::All;
                             self.note = Some((format!("{name} is no longer in Moonship. Its folder and workspaces are where they were."), Ink::Done));

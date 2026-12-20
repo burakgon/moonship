@@ -652,7 +652,7 @@ pub fn icon_for(title: &str) -> Option<Icon> {
         "Fold Project" | "Show Project" | "Open Folder…" | "Keep as Project" => Icon::Folder,
         "Show in Finder" | "Show in File Manager" => Icon::Folder,
         "Delete…" | "Remove…" | "Clear Scrollback" => Icon::Trash,
-        "Remove from List…" | "Dismiss" | "Close" | "Close Temp Project" => Icon::Close,
+        "Remove from List…" | "Remove from Moonship…" | "Dismiss" | "Close" | "Close Temp Project" => Icon::Close,
         "Copy" | "Copy Path" | "Copy Relative Path" | "Copy Last Answer" => Icon::Copy,
         "Split Right" => Icon::PaneRight,
         "Split Down" => Icon::PaneDown,

@@ -200,7 +200,8 @@ fn a_project_only_leaves_the_list() {
     let mut app = start(&host, "local.Orbit");
     assert!(!app.menu_of("workspace local.Orbit").contains(&"Delete…".to_owned()));
     app.ask(ESCAPE);
-    ask(&mut app, "local.Orbit", "Remove from List…");
+    // In the words of its page (0.31).
+    ask(&mut app, "local.Orbit", "Remove from Moonship…");
     see(&mut app, "The folder and everything in it stay where they are.");
     app.ask(RETURN);
     until(|| app.row("local.Orbit").is_none());
