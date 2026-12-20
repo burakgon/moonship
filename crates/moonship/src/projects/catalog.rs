@@ -402,8 +402,6 @@ impl Snapshot {
                     }).collect();
                     whole += &format!(r#","tempProjects":true,"temps":[{}]"#, rows.join(","));
                 }
-                // Its projects can be pinned and archived (0.31).
-                whole += r#","projectShelves":true"#;
             }
         }
         whole.push('}');

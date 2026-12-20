@@ -897,7 +897,7 @@ impl Viewer {
                 // row pins its Terminals.
                 let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
                 let pinned: Vec<_> = open.iter().copied().filter(|&id| bar.pinned(id)).collect();
-                if ws.main() && bar.projects.ready && bar.projects.shelves {
+                if ws.main() && bar.projects.ready {
                     let (pinned, archived) = (bar.projects.pinned(&ws.root), bar.projects.archived(&ws.root));
                     menu.add(if pinned { "Unpin" } else { "Pin to the Top of the List" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "pinned", !pinned));
                     menu.add(if archived { "Unarchive" } else { "Archive" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "archived", !archived));

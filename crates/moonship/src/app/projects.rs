@@ -120,7 +120,6 @@ struct Directory {
     last_start: Option<super::new_tab::LastStart>,
     actions: Option<HashMap<String, super::actions::Actions>>,
     pulls: bool,
-    shelves: bool,
     marks: HashMap<String, Mark>,
     missing: HashSet<String>,
     pinned: HashSet<String>,
@@ -326,8 +325,6 @@ fn decode(body: &str) -> Option<Directory> {
         workspaces,
         // The computer opens temp projects.
         temps: says("tempProjects"),
-        // Since 0.31: its projects are pinned and archived by its settings.
-        shelves: says("projectShelves"),
         named_workspaces: says("sharedWorkspaces"),
         tasks: says("workspaceTasks"),
         // Before 0.17 a computer did not tell which of them take a task.
@@ -462,8 +459,6 @@ pub struct Projects {
     pub pulls: bool,
     /// The computer opens temp projects, and lists them.
     pub temps: bool,
-    /// The computer keeps its projects pinned and archived (0.31).
-    pub shelves: bool,
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
     own: HashMap<u32, Own>,
@@ -790,7 +785,6 @@ impl Projects {
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
                         self.pulls = rows.pulls;
-                        self.shelves = rows.shelves;
                         self.temps = rows.temps;
                         self.told_starts(rows.last_start);
                         self.actions = rows.actions;

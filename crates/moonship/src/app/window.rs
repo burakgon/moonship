@@ -1932,6 +1932,7 @@ impl Viewer {
                     self.agent_picker_listed(view);
                 }
                 self.tend_starts(view);
+                self.tend_project_flags(view);
                 self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
@@ -3732,7 +3733,7 @@ impl Viewer {
             }
         }
         self.title_splits(view);
-        self.tend_project_flags();
+        self.tend_project_flags(view);
         // PNGs are read aside, the window woken as each is read.
         if !self.renderer.reads_aside() {
             let waker = view.waker();
