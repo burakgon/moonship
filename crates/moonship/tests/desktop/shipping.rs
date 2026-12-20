@@ -1110,17 +1110,13 @@ fn command_d_puts_the_pull_request_in_front_beside_the_terminal_and_makes_no_ter
     let scene = ship.app.scene();
     assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" off Move to Bottom Split")), "{scene}");
     ship.app.choose("Move to Right Split");
-    see(&mut ship.app, "
-file-divider right ");
-    assert!(ship.app.scene().contains("
-pr page "), "the pull request is what stands beside");
+    see(&mut ship.app, "\nfile-divider right ");
+    assert!(ship.app.scene().contains("\npr page "), "the pull request is what stands beside");
     assert_eq!(ship.host.ok(&["layout"]), layout);
     assert_eq!(ship.app.menu_of("pull-tab pull1"), ["Move to Bottom Split", "Move Back to Tabs", "Close"]);
     ship.app.choose("Move Back to Tabs");
-    until(|| !ship.app.scene().contains("
-file-divider right "));
-    assert!(ship.app.scene().contains("
-pr page "), "{}", ship.app.scene());
+    until(|| !ship.app.scene().contains("\nfile-divider right "));
+    assert!(ship.app.scene().contains("\npr page "), "{}", ship.app.scene());
     // ⌘D, as the Panes menu's Split Right sends it: the pull request goes
     // beside the session's Terminal, and no Terminal is split off.
     ship.app.ask("new-pane-right");

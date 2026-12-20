@@ -3418,3 +3418,24 @@ fn a_picture_an_agent_made_is_shown_and_its_links_open_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let _ = id;
 }
+
+/// A chat's tab moves into a split as a Terminal's does: the chat, not
+/// another tab, with what was written in its field still there.
+#[test]
+fn a_chats_tab_moves_beside_the_terminal_in_front_with_its_words_unsent() {
+    let host = Client::new();
+    let chat = play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    app.ask("commit Not sent yet");
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("talk-composer {chat} ")) && line.ends_with(" Not sent yet")));
+    let shell = terminal_in(&host, "Orbit", "Shell");
+    until(|| app.scene().contains(&format!("\ntab {shell} ")));
+    host.ok(&["focus", &shell]);
+    until(|| app.scene().contains(&format!("\npane {shell} ")));
+    let menu = app.menu_of(&format!("tab {chat}"));
+    assert!(menu.iter().any(|item| item == "Move to Right Split") && menu.iter().any(|item| item == "Move to Bottom Split"), "{menu:?}");
+    app.choose("Move to Right Split");
+    until(|| host.ok(&["layout"]).contains(&format!("split row({shell}:1,{chat}:1)")));
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("talk-composer {chat} ")) && line.ends_with(" Not sent yet")));
+}
