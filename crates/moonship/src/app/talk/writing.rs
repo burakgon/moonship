@@ -326,6 +326,10 @@ impl Talk {
             let (hits, top) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
             head(p, heading, top);
             self.card_hits = hits;
+            // The card on the screen now is the one followed.
+            if let Some(a) = self.asking.as_mut() {
+                a.drawn = true;
+            }
             return self.own_caret;
         }
         let (dock, hits, caret) = self.composer.paint_parked(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
@@ -361,6 +365,12 @@ impl Talk {
             self.dock_hits.splice(0..0, rows);
         }
         self.card_hits = cards;
+        // The card on the screen now is the one followed.
+        if self.open_ask().is_some()
+            && let Some(a) = self.asking.as_mut()
+        {
+            a.drawn = true;
+        }
         caret
     }
 

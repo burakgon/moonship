@@ -186,7 +186,7 @@ impl Talk {
         // It went and comes again: as a new card does, it holds keys typed
         // as it comes.
         let (since, guarded, next) = self.coming();
-        Some(Asking { ask: id.to_owned(), guarded, next, said: None, told: false, since: Some(since), before: !self.composer.empty(), ..left.asking })
+        Some(Asking { ask: id.to_owned(), guarded, next, said: None, told: false, since: Some(since), before: !self.composer.empty(), drawn: false, ..left.asking })
     }
 
     /// Words of one's own for a question that went, not told: in the

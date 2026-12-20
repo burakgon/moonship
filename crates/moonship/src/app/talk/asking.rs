@@ -85,6 +85,9 @@ pub struct Asking {
     pub seen_end: bool,
     /// What makes the question the same one, whatever its id (0.30.2).
     pub print: String,
+    /// Whether it was drawn: until then a press or a key meant for what
+    /// was on the screen before is not its (0.31).
+    pub drawn: bool,
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -261,6 +264,9 @@ impl Talk {
         if self.asking.as_ref().map(|a| &a.ask) == now.as_ref().map(|(id, ..)| id) {
             return;
         }
+        // The rows on the screen are another card's until this one is
+        // drawn: a press there is for nothing.
+        self.card_hits.clear();
         if let Some(over) = self.asking.take() {
             let carried = self.carry_or_leave(over, now.as_ref().map(|(id, _, print)| (id.as_str(), print.as_deref())));
             if carried.is_some() {
@@ -327,7 +333,7 @@ impl Talk {
     /// Whether the card's keys are held back now: what is typed on as it
     /// comes is not for it.
     pub(super) fn held_back(&self) -> bool {
-        self.guard_ends().is_some()
+        self.guard_ends().is_some() || self.asking.as_ref().is_some_and(|a| !a.drawn)
     }
 
     /// When the guard ends, for the window to draw again then.
