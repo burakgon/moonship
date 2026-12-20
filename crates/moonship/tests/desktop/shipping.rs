@@ -1150,11 +1150,13 @@ fn settings_over_a_diff_or_the_conflict_view_draws_whole_and_gives_them_back() {
     ship.app.click("merge side 0 0 ours");
     ship.app.ask("commit  and more");
     see(&mut ship.app, " topic and more\n");
-    for (open, page) in [("settings", "\nmerge "), ("settings", "\nmerge ")] {
-        ship.app.ask(open);
+    // By the Settings button of the list, which is no command: the page
+    // is not set aside by it.
+    for _ in 0..2 {
+        ship.app.click("button settings");
         see(&mut ship.app, "\nsetting card ");
         let scene = ship.app.scene();
-        assert!(!scene.contains(page) && !scene.contains("\nchanges ") && !scene.contains("\nchange-"), "{scene}");
+        assert!(!scene.contains("\nmerge ") && !scene.contains("\nchanges ") && !scene.contains("\nchange-"), "{scene}");
         // A key under Settings is not the page's.
         ship.app.ask("commit typed into settings");
         ship.app.ask(ESCAPE);
@@ -1165,7 +1167,7 @@ fn settings_over_a_diff_or_the_conflict_view_draws_whole_and_gives_them_back() {
     ship.app.ask(ESCAPE);
     ship.app.ask("review-changes");
     see(&mut ship.app, "\nchanges ");
-    ship.app.ask("settings");
+    ship.app.click("button settings");
     see(&mut ship.app, "\nsetting card ");
     assert!(!ship.app.scene().contains("\nchanges "), "{}", ship.app.scene());
     ship.app.ask(ESCAPE);
