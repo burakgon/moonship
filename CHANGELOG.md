@@ -1,5 +1,13 @@
 # Moonship release notes
 
+## 0.31.1 · 2026-12-20
+
+### Put right
+
+- If Moonship loses touch with the background program that keeps your Terminals running, the window tells you and tries again. The program can restore its missing identity file while your Terminals and chats stay open.
+- If you quit while another window is saving notes, Moonship keeps the waiting changes for the next time you open the project. A note you edit after sending stays unsent. If two edits conflict, you can find the other wording in a draft on those lines.
+- When you switch workspaces, Commit waits until you can see the workspace you’re committing in.
+
 ## 0.31.0 · 2026-12-20
 
 - In the window: Pull requests, Issues and Scheduled tasks open in its middle, and a pull request is a tab beside the chat.
