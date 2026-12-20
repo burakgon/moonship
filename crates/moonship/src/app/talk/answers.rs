@@ -154,6 +154,12 @@ impl Talk {
     pub(super) fn taken_up(&mut self, id: &str, print: &str) -> Option<Asking> {
         let at = self.left.iter().position(|left| left.print == print)?;
         let mut left = self.left.remove(at);
+        // One an earlier window kept may have been answered in its Terminal
+        // meanwhile: its choice is shown, not chosen, so that what answers
+        // it is chosen on what is seen now. Its words stay in its row.
+        if left.kept {
+            left.asking.chosen.iter_mut().for_each(Vec::clear);
+        }
         if let Some((before, after)) = &left.moved {
             if self.composer.text() == after && self.composer.editing.is_none() {
                 self.composer.set(before);
@@ -181,7 +187,9 @@ impl Talk {
     /// the field held and holds now, for them to be taken back out.
     pub(super) fn words_to_field(&mut self, words: &str) -> Option<(String, String)> {
         let words = words.trim();
-        if words.is_empty() {
+        // Never twice: words the field holds already (put there before a
+        // window ended) are not added again.
+        if words.is_empty() || self.composer.text().contains(words) {
             return None;
         }
         let before = self.composer.text().to_owned();

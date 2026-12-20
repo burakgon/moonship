@@ -1799,7 +1799,8 @@ fn one_question(host: &Client) -> (App, String) {
 
 /// One's own words have a field in the row after the choices. Nothing that
 /// was not chosen or written goes as an answer, which would stop the agent;
-/// and what was written for it before the question came is there after.
+/// and what was written before the question came is never its answer: the
+/// first Return sends it as a message that waits its turn (0.31).
 #[test]
 fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     let host = Client::new();
@@ -1819,10 +1820,15 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     let scene = app.scene();
     assert!(scene.contains("at 0 chosen  guarded true") && scene.lines().any(|l| l.starts_with("talk-composer ") && l.contains(" For latern") && l.ends_with("n1")), "{scene}");
     see(&mut app, "at 0 chosen  guarded false");
-    // Up to the row after the choices: Return begins to write there, and
-    // sends nothing that is empty. Nor does the button.
+    // Up to the row after the choices. The first Return sends what stood in
+    // the field to wait its turn, and chooses nothing.
     let row = |app: &mut App| rect_of(&app.scene(), "talk-own ");
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "Your message waits its turn: it goes once this question is answered.");
+    assert!(app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.ends_with(' ')) && app.scene().contains(" at 2 chosen  "), "{}", app.scene());
+    // Return then begins to write in the row, and sends nothing that is
+    // empty. Nor does the button.
     for _ in 0..2 {
         press(&mut app, 0x24, 0, ["\r"; 3]);
     }
@@ -1860,8 +1866,9 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     app.click("talk-card answer");
     until(|| log().contains("answers Tea or coffee? = .!Water, as cold"));
     assert!(!log().contains("esc"), "{}", log());
-    // What was written before the question is there again.
-    until(|| app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.contains(" For latern") && l.ends_with("n1")));
+    // What was written before the question went as a message of its own.
+    until(|| host.ok(&["chat", "read", &id]).contains("For latern"));
+    assert!(!log().contains("answers Tea or coffee? = For later"), "{}", log());
 }
 
 /// With one question alone, Stop stops the agent; what was written for the
