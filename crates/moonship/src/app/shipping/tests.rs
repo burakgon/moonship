@@ -616,3 +616,17 @@ fn a_row_of_a_file_staged_in_part_says_its_own_halfs_lines() {
     let row = state(&[("changes", &format!("[{part}]"))]).files.remove(0);
     assert_eq!((row.lines_in(true), row.lines_in(false), row.lines), (Some((1, 1)), Some((1, 0)), Some((2, 2))));
 }
+
+#[test]
+fn commit_waits_for_a_frame_of_the_new_workspace() {
+    let mut shipping = Shipping { works: vec![work(state(&[]), None)], front: true, ..Shipping::default() };
+    let look = Seeing { area: Rect { x: 0, y: 0, width: 600, height: 900 }, scale: 2., step: 3, now: 400,
+        front: None, older: None, writer: None, conflicts: None, agent: None };
+    shipping.draw(&look, &LIGHT, &mut Vec::new());
+    assert!(shipping.shown_front());
+    shipping.works[0].id = "another".into();
+    let _ = shipping.describe(&look, &LIGHT);
+    assert!(!shipping.shown_front());
+    shipping.draw(&look, &LIGHT, &mut Vec::new());
+    assert!(shipping.shown_front());
+}

@@ -2829,6 +2829,7 @@ impl Viewer {
         // A window onto one Terminal closes with it; the App shows another.
         if gone && !self.control && self.bar.is_none() {
             super::talk::let_go_pending();
+            super::line_notes::flush_waiting();
             self.app.terminate();
         }
     }
@@ -3556,6 +3557,9 @@ impl Viewer {
             bar.lit.set(self.agent_picker_lit());
         }
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
+        if self.bar.as_ref().is_some_and(|bar| bar.projects.ready) {
+            rows.push_str("projects-ready\n");
+        }
         self.describe_opening(&mut rows);
         self.describe_sent_notes(&mut rows);
         self.describe_link(&mut rows);
@@ -4082,6 +4086,7 @@ impl Viewer {
         // Drafts let go in a list still open go now: an App that quits, also
         // for an update, closes its lists (0.29).
         super::talk::let_go_pending();
+        super::line_notes::flush_waiting();
         if let Some(updater) = &self.updater {
             updater.install_ready();
         }

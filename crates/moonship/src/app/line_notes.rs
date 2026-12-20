@@ -240,6 +240,14 @@ fn lines_fit(start: usize, end: usize, count: usize) -> Option<()> {
     (count > 0 && count <= LINES && end.checked_sub(start)? + 1 == count).then_some(())
 }
 
+#[derive(Clone, Debug)]
+struct Change {
+    draft: bool,
+    id: u64,
+    existed: bool,
+    note: Option<Note>,
+}
+
 /// The notes of one project's folder.
 #[derive(Debug, Default)]
 pub struct Book {
@@ -264,7 +272,9 @@ pub struct Book {
     /// This process's changes that wait for the store's lock, by the id
     /// of the note or draft (none: taken away), and since when they wait:
     /// made again on what the store holds once the lock is had (0.31).
-    pending: Vec<(bool, u64, Option<Note>)>,
+    pending: Vec<Change>,
+    recovered: Vec<PathBuf>,
+    checked: bool,
     pending_since: Option<std::time::Instant>,
     /// Whether the lock is held for this change.
     pub held: bool,
@@ -484,22 +494,31 @@ pub fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
     book.held = !matches!(held, Held::Busy);
     // What another process wrote since, with this one's waiting changes
     // made again on it.
-    if book.stamp != stamp_of(place) {
+    if book.unreadable || book.stamp != stamp_of(place) {
         let now = load(place);
         (book.notes, book.drafts, book.newer, book.unreadable, book.stamp) = (now.notes, now.drafts, now.newer, now.unreadable, now.stamp);
-        book.replay();
+        if !book.newer && !book.unreadable {
+            book.replay();
+        }
         book.edition += 1;
+    }
+    if !book.checked && matches!(held, Held::Had(_)) && !book.newer && !book.unreadable {
+        book.checked = true;
+        book.recover(place);
     }
     let (notes, drafts) = (book.notes.clone(), book.drafts.clone());
     let out = f(book);
     book.note_changes(&notes, &drafts);
     if !book.pending.is_empty() || book.changed {
         if book.newer || book.unreadable {
-            // Never written over: nothing waits to be.
-            (book.pending, book.pending_since, book.changed) = (Vec::new(), None, false);
+            // Keep the edits apart until a compatible file can be read.
+            book.pending_since = None;
         } else if book.held {
             if save(place, book) {
                 (book.pending, book.pending_since) = (Vec::new(), None);
+                for file in book.recovered.drain(..) {
+                    let _ = std::fs::remove_file(file);
+                }
             }
         } else {
             book.pending_since.get_or_insert_with(std::time::Instant::now);
@@ -528,7 +547,60 @@ pub fn save_waiting() {
     }
 }
 
+/// Give a short-lived writer time to leave. If the store is still
+/// unavailable, keep a private journal for its next successful open.
+pub fn flush_waiting() {
+    for _ in 0..4 {
+        if !waiting_to_save() { return; }
+        save_waiting();
+    }
+    for (place, book) in BOOKS.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+        if !book.pending.is_empty() && let Err(error) = book.journal(place) {
+            eprintln!("Moonship could not keep pending notes: {error}");
+        }
+    }
+}
+
 impl Book {
+    fn journal(&self, place: &Path) -> std::io::Result<()> {
+        let mut w = Writer::default();
+        w.tag(VERSION);
+        for change in &self.pending {
+            w.u32(change.draft.into()).u64(change.id).u32(change.existed.into()).u32(change.note.is_some().into());
+            if let Some(note) = &change.note { note.write(&mut w); }
+        }
+        kept::put(&place.with_extension("pending").join(format!("{:016x}", fresh())), &w.finish())
+    }
+
+    fn recover(&mut self, place: &Path) {
+        fn changes(bytes: &[u8]) -> Option<Vec<Change>> {
+            let mut r = Reader(bytes);
+            if r.u32()? as usize != r.0.len() || r.u8()? != VERSION { return None; }
+            let mut out = Vec::new();
+            while !r.0.is_empty() {
+                let (draft, id, existed) = (flag(&mut r)?, r.u64()?, flag(&mut r)?);
+                let note = if flag(&mut r)? {
+                    Some(Note::read(&mut r, VERSION).filter(|n| n.id == id)?)
+                } else { None };
+                out.push(Change { draft, id, existed, note });
+            }
+            Some(out)
+        }
+        let dir = place.with_extension("pending");
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let local = std::mem::take(&mut self.pending);
+        let mut files: Vec<_> = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && e.path().extension().is_none()).collect();
+        files.sort_by_key(|e| stamp_of(&e.path()).map(|(_, time)| time));
+        for file in files {
+            if let Ok(Some(bytes)) = kept::read(&file.path()) && let Some(changes) = changes(&bytes) {
+                self.pending.extend(changes);
+                self.recovered.push(file.path());
+            }
+        }
+        self.pending.extend(local);
+        self.replay();
+    }
+
     /// What `f` changed of the notes and drafts, by their ids, kept to be
     /// made again on the store as it is when the lock is had.
     fn note_changes(&mut self, notes: &[Note], drafts: &[Note]) {
@@ -544,19 +616,31 @@ impl Book {
                     changes.push((draft, old.id, None));
                 }
             }
-            for change in changes {
-                self.pending.retain(|(d, id, _)| !(*d == change.0 && *id == change.1));
-                self.pending.push(change);
+            for (draft, id, note) in changes {
+                let existed = self.pending.iter().find(|c| c.draft == draft && c.id == id)
+                    .map_or_else(|| before.iter().any(|n| n.id == id), |c| c.existed);
+                self.pending.retain(|c| c.draft != draft || c.id != id);
+                self.pending.push(Change { draft, id, existed, note });
             }
         }
     }
 
     /// This process's waiting changes made again on what was just read.
     fn replay(&mut self) {
-        for (draft, id, note) in self.pending.clone() {
+        for Change { draft, id, existed, note } in self.pending.clone() {
             let list = if draft { &mut self.drafts } else { &mut self.notes };
             match (list.iter().position(|old| old.id == id), note) {
                 (Some(at), Some(note)) => list[at] = note,
+                // Another writer deleted the original. Preserve the words
+                // as a draft without putting the note back in the send list.
+                (None, Some(mut note)) if existed && !draft => {
+                    if !self.drafts.contains(&note) {
+                        if self.drafts.iter().any(|d| d.id == id) {
+                            note.id = fresh();
+                        }
+                        self.drafts.push(note);
+                    }
+                }
                 (None, Some(note)) => list.push(note),
                 (Some(at), None) => {
                     list.remove(at);
@@ -1010,15 +1094,72 @@ mod tests {
         assert!(!place.exists());
         assert!(waiting_to_save());
         assert_eq!(waiting(&place).iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Typed while it was held"]);
-        // Let go: the next turn writes it.
-        drop(other.stdin.take());
-        let _ = other.wait();
-        with(&place, |_| ());
+        // Let go during the quit retries, without another window event.
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(45));
+            drop(other.stdin.take());
+            let _ = other.wait();
+        });
+        flush_waiting();
+        release.join().unwrap();
         let Kept::Notes { notes, .. } = decode(&std::fs::read(&place).unwrap()) else { panic!("not written") };
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Typed while it was held"]);
         BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
         let _ = std::fs::remove_dir_all(&folder);
         let _ = std::fs::remove_file(&lock);
+    }
+
+    #[test]
+    fn care_recover_both_edits_of_a_deleted_note() {
+        let folder = own("two-edits");
+        let place = folder.join("store");
+        let original = file_note(1, "before");
+        for body in ["first edit", "second edit"] {
+            let mut book = Book { notes: vec![original.clone()], ..Book::default() };
+            book.notes[0].body = body.into();
+            book.note_changes(std::slice::from_ref(&original), &[]);
+            book.journal(&place).unwrap();
+        }
+        with(&place, |_| ());
+        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!() };
+        assert!(notes.is_empty());
+        for text in ["first edit", "second edit"] { assert!(drafts.iter().any(|d| d.body == text)); }
+        assert_ne!(drafts[0].id, drafts[1].id);
+        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_waiting_edit_survives_quit_and_incompatible_stores_without_undoing_a_deletion() {
+        let folder = own("waiting-edit");
+        let place = folder.join("store");
+        let original = file_note(1, "before");
+        let mut book = Book { notes: vec![original.clone()], ..Book::default() };
+        book.notes[0].body = "edited".into();
+        book.note_changes(&[original], &[]);
+        let before = book.notes.clone();
+        book.notes[0].body = "last edit".into();
+        book.notes.push(file_note(3, "new note"));
+        book.note_changes(&before, &[]);
+        BOOKS.lock().unwrap().push((place.clone(), book));
+        for bytes in [vec![0], vec![1, 0, 0, 0, VERSION + 1]] {
+            kept::put(&place, &bytes).unwrap();
+            with(&place, |b| {
+                assert!(b.newer || b.unreadable);
+                assert_eq!(b.pending.len(), 2);
+            });
+            assert_eq!(std::fs::read(&place).unwrap(), bytes);
+        }
+        flush_waiting();
+        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        kept::put(&place, &[]).unwrap();
+        with(&place, |_| ());
+        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!() };
+        assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["new note"]);
+        assert_eq!(drafts.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["last edit"]);
+        assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
+        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

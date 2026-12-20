@@ -1104,6 +1104,8 @@ pub enum Pill {
 pub struct Shipping {
     /// The one in front comes first, if there is one.
     works: Vec<Work>,
+    // Key events can arrive after a focus move but before the new frame.
+    drawn: std::cell::RefCell<Option<(Connection, String)>>,
     front: bool,
     /// Whether keys go to the message.
     keys: bool,
@@ -1121,6 +1123,11 @@ pub struct Shipping {
 }
 
 impl Shipping {
+    fn shown_front(&self) -> bool {
+        self.work().is_some_and(|work| self.drawn.borrow().as_ref()
+            .is_some_and(|(connection, id)| connection.same(&work.connection) && *id == work.id))
+    }
+
     fn work(&self) -> Option<&Work> {
         self.works.first().filter(|_| self.front)
     }
@@ -1157,6 +1164,7 @@ impl Shipping {
         self.works.retain(|work| !work.connection.retired());
         self.alarm = self.alarm.filter(|at| *at > now);
         let Some(front) = front else {
+            self.drawn.take();
             if std::mem::take(&mut self.front) && let Some(work) = self.works.first_mut() {
                 work.clock.leave();
                 changed = true;
@@ -1165,6 +1173,7 @@ impl Shipping {
         };
         let here = self.work().is_some_and(|work| work.is(&front));
         if !here {
+            self.drawn.take();
             if let Some(work) = self.work_mut() {
                 work.clock.leave();
                 // A question not asked yet is of a workspace left: it would
@@ -1501,6 +1510,10 @@ impl Shipping {
 
     /// Takes a step: the window does the rest of it.
     pub fn take(&mut self, view: View, step: Step) -> Outcome {
+        if matches!(step, Step::Commit | Step::CommitPush | Step::CommitPushOpen) && !self.shown_front() {
+            view.request_frame();
+            return Outcome::Stay;
+        }
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         (work.trouble, work.refused, work.notice) = (None, None, None);
         if step != Step::Discard {
@@ -1971,7 +1984,7 @@ impl Shipping {
                 });
             }
         }
-        if let Some(work) = self.work_mut()
+        if self.shown_front() && let Some(work) = self.work_mut()
             && std::mem::take(&mut work.commit_go)
         {
             let (push, open) = (work.commit_push, work.open_after);
@@ -2062,6 +2075,10 @@ impl Shipping {
     /// agent first, and the commit goes once it is; on the default branch
     /// with the tick on, a branch is made first.
     fn commit(&mut self, view: View, push_too: bool, open_after: bool) -> Outcome {
+        if !self.shown_front() {
+            view.request_frame();
+            return Outcome::Stay;
+        }
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let amending = work.form.as_ref().is_some_and(|form| form.amend);
         let branch = work.state.as_ref().filter(|state| !amending && state.on_default_branch() && work.branch_first()).map(|state| work.new_branch(state));
@@ -2456,6 +2473,7 @@ impl Shipping {
     pub fn draw(&self, look: &Seeing, theme: &Theme, marks: &mut Vec<super::renderer::Mark<'_>>) -> Option<Rect> {
         let scene = self.scene(look, theme);
         marks.extend(scene.marks);
+        self.drawn.replace(self.work().map(|work| (work.connection.clone(), work.id.clone())));
         scene.caret
     }
 

@@ -425,7 +425,7 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     github_fixture(&host);
     host.ok(&["focus", "1"]);
     let mut app = window(&host, "1280 800");
-    until(|| rows(&mut app) == ["Atlas", "Orbit"]);
+    until(|| rows(&mut app) == ["Atlas", "Orbit"] && app.scene().lines().any(|line| line == "projects-ready"));
     let items = app.menu_of("workspace local.Orbit");
     let mut seen = std::collections::HashSet::new();
     for item in &items {
