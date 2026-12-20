@@ -2394,7 +2394,12 @@ impl Viewer {
                             view.request_frame();
                         }
                         MouseKind::Up if mouse.clicks == 2 => self.start_rename(view, Named::Tab(id)),
-                        MouseKind::Up => self.look_at(view, id),
+                        MouseKind::Up => {
+                            // A pull request in front goes behind its tab,
+                            // with what was written in it (0.31).
+                            self.park_pull();
+                            self.look_at(view, id);
+                        }
                         _ => {}
                     },
                     Some(Pressed::Chrome) => {
