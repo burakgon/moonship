@@ -14872,9 +14872,10 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     let oldest = include_str!("../../../CHANGELOG.md").lines()
         .filter_map(|line| line.strip_prefix("## ")?.split_whitespace().next())
         .take(6).last().unwrap();
-    // The end is the oldest one's, whose title may be some pages up.
+    // The end is the oldest one's, whose title may be many pages up: one release's
+    // notes can run to thousands of words.
     let mut end = app.describe();
-    for _ in 0..6 {
+    for _ in 0..60 {
         if end.find("release", oldest).is_some() {
             break;
         }
