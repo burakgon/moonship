@@ -528,6 +528,52 @@ impl Viewer {
         self.tend_settings_pages(view);
     }
 
+    /// Add a Computer… alone, over what is in front, where no Settings is
+    /// under it: one step back leaves it, and what was there stays.
+    pub(super) fn add_computer_alone(&mut self, view: View) {
+        let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
+        let mut card = Computers::open(None, draft);
+        card.add();
+        self.computers = Some(card);
+        self.pressed = None;
+        view.request_frame();
+    }
+
+    /// The card's form, or a phone's code, opened from Settings' list
+    /// stands over Settings; back on the list, Settings is there as it was.
+    fn computers_over_settings(&mut self, view: View, was_listing: bool) {
+        let Some(card) = self.computers.as_ref().filter(|card| card.inside.is_some()) else { return };
+        match (was_listing, card.listing()) {
+            (true, false) => self.open_over_settings(setting_card::Over::Computer),
+            (false, true) if self.over_settings == Some(setting_card::Over::Computer) => self.back_to_settings(view, setting_card::Over::Computer),
+            _ => {}
+        }
+    }
+
+    /// Add a Computer…, chosen in the page's "…": the form over Settings.
+    pub(super) fn add_computer(&mut self, view: View) {
+        let listing = self.computers.as_ref().is_some_and(Computers::listing);
+        if let Some(card) = &mut self.computers {
+            card.add();
+        }
+        self.computers_over_settings(view, listing);
+        view.request_frame();
+    }
+
+    /// The "…" of the page's head: the buttons it had no room for.
+    fn computers_folded(&mut self, view: View, under: Rect, add: bool, phone: bool) {
+        let mut menu = super::menu::Menu::new();
+        if add {
+            menu.add("Add a Computer…", super::menu::Offer::AddComputer);
+        }
+        if phone {
+            menu.add("Connect a Phone…", super::menu::Offer::Command(Command::PairPhone));
+        }
+        self.offer_at(view, menu, Some(under));
+        // The "…" is at the head's end, as on every page's head.
+        self.menu_to_end(under);
+    }
+
     /// Leaves the computers for one of them: Settings goes where the card
     /// is its section, and the card with it.
     fn leave_computers(&mut self, view: View) {
@@ -549,6 +595,7 @@ impl Viewer {
         if let Some(card) = self.computers.as_mut().filter(|card| card.inside.is_some()) {
             if !card.listing() {
                 card.show_list();
+                self.computers_over_settings(view, false);
                 view.request_frame();
                 return;
             }
@@ -610,16 +657,11 @@ impl Viewer {
             _ => return false,
         }
         let machines = self.fleet.machines(&self.connection);
-        let listing = card.inside.is_some() && card.listing();
+        let listing = card.listing();
         let outcome = card.input(view, event, &machines, self.size, self.glyphs.scale);
-        // Add a Computer… and a phone's code are a card of their own, as
-        // they were: Settings goes, the card stays in front.
-        if listing && self.computers.as_ref().is_some_and(|card| !card.listing()) {
-            if let Some(card) = &mut self.computers {
-                card.inside = None;
-            }
-            self.close_settings(view, false);
-        }
+        // Add a Computer… and a phone's code stand over Settings, and give
+        // it back as it was.
+        self.computers_over_settings(view, listing);
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
             reply_text(&view.pasteboard_text().unwrap_or_default());
         }
@@ -633,6 +675,7 @@ impl Viewer {
             computers::Outcome::Set { name, route, then } => self.fleet.run(view, name, Doing::Set(route, then)),
             computers::Outcome::Phone => self.pair_phone(view),
             computers::Outcome::Revoke(phone) => self.ask_to_revoke(view, phone),
+            computers::Outcome::Folded { under, add, phone } => self.computers_folded(view, under, add, phone),
         }
         true
     }
@@ -651,9 +694,11 @@ impl Viewer {
             self.computers = Some(Computers::open(None, self.computer_draft.take()));
             self.pressed = None;
         }
+        let listing = self.computers.as_ref().is_some_and(Computers::listing);
         if let Some(card) = &mut self.computers {
             card.phone(view, !alone);
         }
+        self.computers_over_settings(view, listing);
     }
 
     /// Does what was chosen for a computer, on its row or in its menu.
@@ -666,9 +711,11 @@ impl Viewer {
                 self.go_to_computer(view, name, Then::Show);
             }
             Choice::Edit => {
+                let listing = self.computers.as_ref().is_some_and(Computers::listing);
                 if let Some(card) = &mut self.computers {
                     card.edit(machine);
                 }
+                self.computers_over_settings(view, listing);
             }
             Choice::Connect => self.fleet.run(view, name, Doing::Connect),
             Choice::Install => self.fleet.run(view, name, Doing::Install),
@@ -707,6 +754,8 @@ impl Viewer {
                 if let Some(card) = self.computers.as_mut().filter(|card| card.waits_for(&name)) {
                     card.listed();
                 }
+                // Saved over Settings: Settings, as it was.
+                self.computers_over_settings(view, false);
             }
             (Doing::Add(..) | Doing::Set(..), Err(trouble)) => {
                 if let Some(form) = self.computers.as_mut().and_then(|card| card.form_for(&name)) {

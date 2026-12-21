@@ -42,6 +42,11 @@ pub(super) enum Matter {
     ForgetKey(&'static str),
     /// A paired phone whose access is to be taken back.
     RevokePhone(crate::phones::Paired),
+    /// A project to leave Moonship, by the Projects page's tab of its
+    /// computer and its folder.
+    RemoveProject { tab: usize, root: String },
+    /// Every key the settings file sets goes.
+    ResetKeys,
 }
 
 pub(super) struct Asked {
@@ -284,6 +289,8 @@ impl Viewer {
             Matter::Browser(asked) => self.browser_go_on(view, asked),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
             Matter::RevokePhone(phone) => self.phone_revoked(view, phone),
+            Matter::RemoveProject { tab, root } => self.remove_project_now(view, tab, &root),
+            Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
         }
     }
 }

@@ -55,6 +55,10 @@ impl Viewer {
             return false;
         }
         if let Some(screen) = &self.screen {
+            // The computer form over Settings has the keys before it.
+            if self.over_settings() == Some(setting_card::Over::Computer) {
+                return self.computers.as_ref().is_some_and(|card| card.typing());
+            }
             return screen.typing();
         }
         if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.issues_page.is_some() || self.pulls_page.is_some() {

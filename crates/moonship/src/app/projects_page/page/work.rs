@@ -1,71 +1,66 @@
-//! A project's page as 0.31 draws it: a jump row under its head, then New
-//! work, Setup (with what is copied into new workspaces), Variables,
-//! Actions, Git hooks, Cleanup and Remove, each value of New work marked as
-//! the project's own, with Reset, or all projects'.
+//! A project's page: its seven tabs under its head (New Work, Setup with
+//! what is copied into new workspaces, Variables, Actions, Git Hooks,
+//! Cleanup, Name and Mark), each value of New Work marked as the project's
+//! own, with Reset, or all projects'.
 use super::super::{About, All, Asked, Control, Ink, Listed, ProjectsPage, Section, Told, size, words};
 use super::{Act, CONTROL, FIELD, Form, Layout, Look, Outcome, Part, Spot, wide};
-use crate::app::{glyphs::Style, sidebar::Rect, text_field::visible};
+use crate::app::{glyphs::Style, page, sidebar::Rect, text_field::visible};
 use desktop::window::Waker;
 
-/// The jump row's sections: the word on it, and the caption it goes to.
-const JUMPS: [(&str, &str); 6] = [("new-work", "New work"), ("setup", "Setup"), ("variables", "Variables"), ("actions", "Actions"), ("git-hooks", "Git hooks"), ("cleanup", "Cleanup")];
+/// The tabs of a project's page: the word the seam and its menu use, and
+/// the words on it.
+pub(super) const TABS: [(&str, &str); 7] = [("new-work", "New Work"), ("setup", "Setup"), ("variables", "Variables"), ("actions", "Actions"), ("git-hooks", "Git Hooks"), ("cleanup", "Cleanup"), ("name-and-mark", "Name and Mark")];
 
 impl ProjectsPage {
-    /// The row under a project's head that goes to each of its sections,
-    /// with how many variables and actions it has.
-    pub(super) fn jump_row(&self, form: &mut Form, section: &Section, root: &str) {
+    /// The tabs under a project's head, with how many variables and
+    /// actions it has.
+    pub(super) fn part_tabs(&self, section: &Section, root: &str) -> Vec<page::Tab<'static>> {
         let variables = section.told.get(root).map_or(0, |told| told.variables.len());
         let actions = match section.actions.get(root) {
             Some(Ok(told)) => told.actions.list.iter().filter(|action| !action.setup()).count(),
             _ => 0,
         };
-        let mut x = form.x;
-        let y = form.y;
-        let ground = Rect { x, y, width: form.w, height: form.px(CONTROL + 4.) };
-        form.push(Part::Ground, ground);
-        x += form.px(2.);
-        for (key, title) in JUMPS {
-            let words = match key {
-                "variables" if variables > 0 => format!("{title} {variables}"),
-                "actions" if actions > 0 => format!("{title} {actions}"),
-                _ => title.to_owned(),
-            };
-            let width = wide(Style::Quiet, &words, form.scale) + form.px(22.);
-            if x + width > ground.x + ground.width - form.px(2.) {
-                break;
-            }
-            form.push(Part::Segment(Spot::Jump(key), words, false), Rect { x, y: y + form.px(2.), width, height: form.px(CONTROL) });
-            x += width;
+        let count = |n: usize| (n > 0).then(|| u32::try_from(n).unwrap_or(u32::MAX));
+        TABS.iter()
+            .map(|&(key, words)| page::Tab {
+                words,
+                count: match key {
+                    "variables" => count(variables),
+                    "actions" => count(actions),
+                    _ => None,
+                },
+                bad: false,
+            })
+            .collect()
+    }
+
+    /// The tabs with no room in their row, for its "…": their words and
+    /// the word that shows each.
+    pub(super) fn folded_tabs(&self, layout: &Layout) -> Vec<(String, &'static str)> {
+        let Some(row) = &layout.parts_row else { return Vec::new() };
+        row.tabs_folded.iter().filter_map(|&at| TABS.get(at)).map(|&(key, words)| (words.to_owned(), key)).collect()
+    }
+
+    /// Shows the tab `key` names, from its top.
+    pub(super) fn show_tab(&mut self, at: usize) {
+        if at < TABS.len() {
+            self.showing = at;
+            self.detail_top = 0.;
+            self.hover = None;
         }
-        form.y += form.px(CONTROL + 4. + 6.);
     }
 
-    /// Scrolls the page so that the section `key` names stands at its top.
-    pub(super) fn jump(&mut self, key: &str, layout: &Layout) {
-        let Some((_, title)) = JUMPS.iter().find(|(word, _)| *word == key) else { return };
-        self.jump_to(title, layout);
-    }
-
-    fn jump_to(&mut self, title: &str, layout: &Layout) {
-        let Some(r) = layout.parts.iter().find(|(part, _)| matches!(part, Part::Caption(words) if words == title)).map(|(_, r)| *r) else { return };
-        let scale = layout.scale.max(0.5);
-        let by = f64::from(r.y - layout.detail_view.y) / scale - 12.;
-        let room = f64::from((layout.detail_full - layout.detail_view.height).max(0)) / scale;
-        self.detail_top = (self.detail_top + by).clamp(0., room);
-        self.hover = None;
-    }
-
-    /// A caption, and what its section is about at its right.
-    fn caption_aside(form: &mut Form, title: &str, aside: &str) {
-        form.caption(title);
-        let caption = form.parts.iter().rev().find(|(part, _)| matches!(part, Part::Caption(_))).map(|(_, r)| *r);
-        if let Some(r) = caption {
-            let room = form.w - wide(Style::Headline, title, form.scale) - form.px(16.);
-            if room > form.px(120.) {
-                let words = fit_words(aside, Style::Note, room, form.scale);
-                form.push(Part::Aside(words), Rect { x: r.x + r.width - room, width: room, ..r });
-            }
+    /// Shows the tab `key` names ("setup", …), from its top.
+    pub fn show_named(&mut self, key: &str) {
+        if let Some(at) = TABS.iter().position(|(word, _)| *word == key) {
+            self.show_tab(at);
         }
+    }
+
+    /// What a tab is about, over what it holds.
+    fn about_line(form: &mut Form, words: &str) {
+        form.words(words, Ink::Secondary, Style::Message, 2);
+        form.y += form.px(4.);
     }
 
     /// "From all projects", or "Set for orbit" with Reset, at the right of
@@ -83,83 +78,64 @@ impl ProjectsPage {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn work_parts(&self, form: &mut Form, section: &Section, root: &str, listed: &Listed, told: &Told, all: &All, about: &About) {
         let name = listed.name.as_str();
-        // New work: who starts it, where it goes, what its branch is.
-        Self::caption_aside(form, "New work", &format!("Where a new workspace of {} goes, and who starts in it.", visible(name)));
-        if section.starts.is_some() {
-            self.default_rows(form, Some((root, name)), listed.git);
-        }
-        let line = format!("New workspaces’ folders go in here. Empty follows all projects: {}.", all.workspaces_place());
-        let r = form.row("Folder", FIELD - 120., CONTROL, self.says(&super::super::key_of(Control::Workspaces), line));
-        self.field(form, Control::Workspaces, all.workspaces_place(), r);
-        if listed.git {
-            let pattern = self.fields.get(&Control::Branch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
-            let user = if about.user.is_empty() { &all.user } else { &about.user };
-            let r = form.row("Branch name", 220., CONTROL, self.says(&super::super::key_of(Control::Branch), super::branch_line(&pattern, user)));
-            self.field(form, Control::Branch, all.branch_pattern(), r);
-            let shift = if self.state_of(&super::super::key_of(Control::Branch)).is_some() { form.px(84.) } else { 0 };
-            Self::mark(form, Rect { width: r.width + shift, ..r }, told.branch.is_some(), name, Spot::Act(Act::ResetBranch));
-            let default = if about.default.is_empty() { "its default branch".to_owned() } else { about.default.clone() };
-            let start = if told.start.is_empty() { format!("{default} (its default)") } else { told.start.clone() };
-            let r = form.row("Starts from", 220., CONTROL, self.says("start", "The branch new work begins from, as it is on its remote where it has one.".into()));
-            form.push(Part::Select(Spot::Start, start), r);
-            let shift = if let Some(state) = self.state_of("start") {
-                form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: crate::app::card::saved_wide(form.scale), height: r.height });
-                form.px(84.)
-            } else {
-                0
-            };
-            Self::mark(form, Rect { width: r.width + shift, ..r }, !told.start.is_empty(), name, Spot::Act(Act::ResetStart));
-        }
-        // Setup: the command, and what comes along.
-        Self::caption_aside(form, "Setup", "What a new workspace needs before the agent starts.");
-        self.setup_rows(form, section, root);
-        form.words("Copied into new workspaces", Ink::Label, Style::Quiet, 1);
-        form.y -= form.px(4.);
-        form.words("Folders Git ignores are not in a new workspace. Copy them, or link to this one: point at Copy and Link to read what each does.", Ink::Secondary, Style::Note, 2);
-        self.along_parts(form, told, about);
-        // Variables.
-        Self::caption_aside(form, "Variables", &format!("Given to every Terminal, agent and action of {}.", visible(name)));
-        self.env_parts(form);
-        // Actions.
-        self.action_parts(form, section, root, name);
-        // Git hooks.
-        self.hook_parts(form, section, root);
-        // Cleanup.
-        Self::caption_aside(form, "Cleanup", "When a workspace is proposed to go, and what can go now.");
-        self.rule_rows(form, all, Some(told));
-        self.cleanup_box(form, section, Some(root), name);
-        // Its name, colour and mark.
-        self.name_parts(form, root, listed, told);
-        // Archived, it leaves the lists; or removed from Moonship (0.31).
-        form.caption("Archive or remove");
-        if let Some(archived) = told.archived {
-            let y = form.y;
-            let words = if archived { format!("Unarchive {}", visible(name)) } else { format!("Archive {}", visible(name)) };
-            form.button(Spot::Act(Act::Archive), &words, Look::Plain, form.x, y);
-            form.y += form.px(CONTROL + 8.);
-            let line = if archived { "Archived: it is out of the list and the Sidebar. Its folder and workspaces stayed." } else { "It leaves the list and the Sidebar. Its folder and workspaces stay; Show brings it back." };
-            form.words(line, Ink::Secondary, Style::Note, 2);
-            form.y += form.px(6.);
-        }
-        if self.removing {
-            form.words(&format!("Remove {} from Moonship?", visible(name)), Ink::Label, Style::Quiet, 1);
-            form.words("Moonship forgets this project, its rows in the list and its settings here.", Ink::Secondary, Style::Message, 2);
-            let y = form.y;
-            let cancel = form.button(Spot::Act(Act::Cancel), "Cancel", Look::Plain, form.x, y);
-            let remove = form.button(Spot::Act(Act::RemoveNow), "Remove", Look::Danger, cancel.x + cancel.width + form.px(8.), y);
-            if self.on_way.contains("remove") {
-                form.push(Part::Spinner, Rect { x: remove.x + remove.width + form.px(8.), width: form.px(16.), ..remove });
+        match self.showing {
+            // New Work: who starts it, where it goes, what its branch is.
+            0 => {
+                if section.starts.is_some() {
+                    self.default_rows(form, Some((root, name)), listed.git);
+                }
+                // Each row says what it does in its tip; the branch's name
+                // is said once, under them.
+                let r = form.tight("Folder", FIELD - 80., self.refusal(&super::super::key_of(Control::Workspaces)));
+                self.field(form, Control::Workspaces, all.workspaces_place(), r);
+                if listed.git {
+                    let pattern = self.fields.get(&Control::Branch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
+                    let user = if about.user.is_empty() { &all.user } else { &about.user };
+                    let r = form.tight("Branch name", 200., self.refusal(&super::super::key_of(Control::Branch)));
+                    self.field(form, Control::Branch, all.branch_pattern(), r);
+                    let shift = if self.state_of(&super::super::key_of(Control::Branch)).is_some() { form.px(84.) } else { 0 };
+                    Self::mark(form, Rect { width: r.width + shift, ..r }, told.branch.is_some(), name, Spot::Act(Act::ResetBranch));
+                    let default = if about.default.is_empty() { "its default branch".to_owned() } else { about.default.clone() };
+                    let start = if told.start.is_empty() { format!("{default} (its default)") } else { told.start.clone() };
+                    let r = form.tight("Starts from", f64::from(crate::app::look::select_wide(&start, form.scale)) / form.scale, self.refusal("start"));
+                    form.push(Part::Select(Spot::Start, start), r);
+                    let shift = if let Some(state) = self.state_of("start") {
+                        form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: crate::app::card::saved_wide(form.scale), height: r.height });
+                        form.px(84.)
+                    } else {
+                        0
+                    };
+                    Self::mark(form, Rect { width: r.width + shift, ..r }, !told.start.is_empty(), name, Spot::Act(Act::ResetStart));
+                    let (x, w) = form.column();
+                    form.y += form.px(2.);
+                    for line in super::lines_of(&super::branch_line(&pattern, user), Style::Note, w, 3, form.scale) {
+                        form.push(Part::Words(line, Ink::Secondary, Style::Note), Rect { x, y: form.y, width: w, height: form.px(17.) });
+                        form.y += form.px(17.);
+                    }
+                }
             }
-        } else {
-            let y = form.y;
-            form.button(Spot::Act(Act::Remove), "Remove from Moonship…", Look::Plain, form.x, y);
-        }
-        form.y += form.px(CONTROL + 8.);
-        form.words("It does not delete the folder or its workspaces.", Ink::Secondary, Style::Note, 1);
-        if let Some((key, why)) = &self.refused
-            && key == "remove"
-        {
-            form.words(why, Ink::Blocked, Style::Message, 3);
+            // Setup: the command, and what comes along.
+            1 => {
+                Self::about_line(form, "What a new workspace needs before the agent starts.");
+                self.setup_rows(form, section, root);
+                form.words("Copied into new workspaces", Ink::Label, Style::Quiet, 1);
+                form.y -= form.px(4.);
+                form.words("Folders Git ignores are not in a new workspace. Copy them, or link to this one: point at Copy and Link to read what each does.", Ink::Secondary, Style::Note, 2);
+                self.along_parts(form, told, about);
+            }
+            2 => {
+                Self::about_line(form, &format!("Given to every Terminal, agent and action of {}.", visible(name)));
+                self.env_parts(form);
+            }
+            3 => self.action_parts(form, section, root, name),
+            4 => self.hook_parts(form, section, root),
+            5 => {
+                Self::about_line(form, "When a workspace is proposed to go, and what can go now.");
+                self.rule_rows(form, all, Some(told));
+                self.cleanup_box(form, section, Some(root), name);
+            }
+            // Its name, colour and mark.
+            _ => self.name_parts(form, root, listed, told),
         }
     }
 
@@ -226,7 +202,7 @@ impl ProjectsPage {
     fn action_parts(&self, form: &mut Form, section: &Section, root: &str, name: &str) {
         let told = section.actions.get(root);
         let shared = matches!(told, Some(Ok(told)) if told.actions.list.iter().any(|a| a.shared()));
-        Self::caption_aside(form, "Actions", if shared { "Saved in the repository · shared" } else { "Kept on this computer" });
+        Self::about_line(form, if shared { "Saved in the repository · shared" } else { "Kept on this computer" });
         let told = match told {
             None => {
                 form.words("Reading its actions…", Ink::Tertiary, Style::Message, 1);
@@ -346,7 +322,6 @@ impl ProjectsPage {
     /// Git hooks in plain words: whether this repository's own programs
     /// run, which, and the way back to asking.
     fn hook_parts(&self, form: &mut Form, section: &Section, root: &str) {
-        form.caption("Git hooks");
         let allowed = section.programs.get(root);
         match allowed {
             None => form.words("Reading what this repository runs…", Ink::Tertiary, Style::Message, 1),
@@ -408,13 +383,16 @@ impl ProjectsPage {
         form.y = y + form.px(CONTROL + 16. + 12.);
     }
 
-    /// The "…" of a project's head: each choice and what it does.
+    /// The "…" of a project's head: each choice and what it does, a rule
+    /// where the word is empty. Where it is first, what it is, what is
+    /// done to it, and Remove last.
     pub fn more_menu(&self) -> Vec<(String, &'static str)> {
         let Some(root) = self.root() else { return Vec::new() };
         let Some(section) = self.section() else { return Vec::new() };
         let mut out = Vec::new();
         if section.here && !section.connection.remote() {
             out.push((if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }.to_owned(), "reveal"));
+            out.push((String::new(), ""));
         }
         let about = section.about.get(root).and_then(|about| about.as_ref().ok());
         let git = section.listed(root).is_some_and(|listed| listed.git);
@@ -424,35 +402,39 @@ impl ProjectsPage {
         // Where its computer keeps them (0.31).
         if let Some(told) = section.told.get(root) {
             if let Some(pinned) = told.pinned {
-                out.push((if pinned { "Unpin" } else { "Pin to the Top of the List" }.to_owned(), "pin"));
+                out.push((if pinned { "Unpin" } else { "Pin to Top" }.to_owned(), "pin"));
             }
             if let Some(archived) = told.archived {
                 out.push((if archived { "Unarchive" } else { "Archive" }.to_owned(), "archive"));
             }
         }
         out.push(("Clean Up Workspaces…".to_owned(), "clean-up"));
+        out.push((String::new(), ""));
         out.push(("Remove from Moonship…".to_owned(), "remove"));
         out
     }
 
-    /// A choice of the "…" menu; what it opened is brought into view.
-    pub fn more_chosen(&mut self, word: &str, waker: &Waker, size: (usize, usize), scale: f64) -> Outcome {
+    /// A choice of the "…" menu, of the head's "…" or of the tabs' "…".
+    /// Remove from Moonship… is asked in a question over the page.
+    pub fn more_chosen(&mut self, word: &str, waker: &Waker) -> Outcome {
+        if word == "add" {
+            self.choose(super::super::Pick::Add, waker);
+            return Outcome::Stay;
+        }
+        if let Some(at) = TABS.iter().position(|(key, _)| *key == word) {
+            self.show_tab(at);
+            return Outcome::Stay;
+        }
         let Some(root) = self.root().map(str::to_owned) else { return Outcome::Stay };
-        let outcome = match word {
-            "reveal" => return Outcome::Reveal(root),
+        match word {
+            "reveal" => Outcome::Reveal(root),
             "publish" => self.act(Act::Publish, waker),
             "clean-up" => self.act(Act::CleanUp, waker),
             "remove" => self.act(Act::Remove, waker),
             "pin" => self.act(Act::Pin, waker),
             "archive" => self.act(Act::Archive, waker),
             _ => Outcome::Stay,
-        };
-        // Remove's question stands in its section: brought into view.
-        if word == "remove" {
-            let layout = self.lay_out(size, scale);
-            self.jump_to("Remove", &layout);
         }
-        outcome
     }
 }
 
@@ -465,7 +447,7 @@ pub(super) fn cleanup_of(section: &Section, of: Option<&str>) -> (usize, u64, bo
 }
 
 /// Words cut with "…" where they do not fit `room`.
-fn fit_words(words: &str, style: Style, room: i32, scale: f64) -> String {
+pub(super) fn fit_words(words: &str, style: Style, room: i32, scale: f64) -> String {
     if wide(style, words, scale) <= room {
         return words.to_owned();
     }

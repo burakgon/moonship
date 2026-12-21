@@ -34,6 +34,5 @@ fn perform(action: i32) -> bool {
     })
 }
 
-pub fn show() -> bool { perform(1) }
 pub fn pair() -> bool { perform(2) }
 pub fn shutdown() { perform(3); }

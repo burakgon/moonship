@@ -328,12 +328,6 @@ impl Viewer {
     /// Draws the card, and tells an input method where its caret is.
     pub(super) fn draw_settings(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let Some(card) = &self.screen else { return };
-        if let Some(page) = card.keys.as_ref().filter(|page| !page.embedded) {
-            if let Some(at) = self.draw_shortcuts(page, marks) {
-                view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
-            }
-            return;
-        }
         let now = Now { settings: &self.settings, chosen: self.remembered };
         if let Some(at) = card.draw(&now, self.size, self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
@@ -356,13 +350,7 @@ impl Viewer {
     /// What is pressed in a page's place, and every key, go to the page
     /// Settings shows: whether it took the event.
     fn page_input(&mut self, view: View, event: &Event) -> bool {
-        let Some((section, place)) = self.settings_page() else {
-            // Over the window (the menu's Keyboard Shortcuts of before).
-            if self.screen.as_ref().is_some_and(|card| card.keys.is_some()) {
-                return self.shortcuts_input(view, event);
-            }
-            return false;
-        };
+        let Some((section, place)) = self.settings_page() else { return false };
         // Settings' own: the list, the search, the crumb's words and Esc.
         let area = crate::app::sidebar::Rect { x: place.from, width: place.to - place.from, height: place.head, ..place.area };
         let below = crate::app::sidebar::Rect { y: place.area.y + place.head, height: place.area.height - place.head, ..place.area };
@@ -457,7 +445,12 @@ impl Viewer {
                     card.inside = place;
                 }
             }
-            (Some(true), false) => self.computers = None,
+            // What was written for a new computer is there again next time.
+            (Some(true), false) => {
+                if let Some(card) = self.computers.take() {
+                    self.computer_draft = card.into_draft();
+                }
+            }
             _ => {}
         }
         self.tend_phones(view);
@@ -483,6 +476,10 @@ impl Viewer {
                 }
                 (Some(true), false) => card.keys = None,
                 _ => {}
+            }
+            // Its head stands in Settings' head row, as its place moves.
+            if let Some(page) = card.keys.as_mut().filter(|page| page.embedded) {
+                page.head = place.map(|place| place.head_rect(self.glyphs.scale));
             }
         }
     }

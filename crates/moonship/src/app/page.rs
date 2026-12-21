@@ -32,8 +32,8 @@ pub const NOTICE: f64 = 34.;
 /// Between two controls.
 pub const GAP: f64 = 8.;
 /// Inside a head or a row, at its left and at its right.
-const LEFT: f64 = 18.;
-const RIGHT: f64 = 14.;
+pub const LEFT: f64 = 18.;
+pub const RIGHT: f64 = 14.;
 /// A control in a row of tools and a notice's button are a little lower
 /// than the head's.
 const LOW: f64 = 26.;

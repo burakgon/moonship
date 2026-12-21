@@ -1,10 +1,13 @@
-//! The Agents page as it is drawn, said and pressed: a sheet over the
-//! dimmed window, its head with a tab for each computer, the accounts of
-//! the chosen one on the left and what the chosen account is on the right.
+//! The Agents page as it is drawn, said and pressed: a section of
+//! Settings, when its versions were read, Check Again, New Profile, "…" and
+//! Update N Agents in its head, a tab for each computer under it, the
+//! profiles of the chosen one on the left and what the chosen profile is on
+//! the right, Duplicate… and Remove… in its head.
 use super::super::{
     card::{self, Paint, tint},
     marks,
     glyphs::Style,
+    page,
     icons::Icon,
     new_tab::{self, Profile, Told, Tone},
     renderer::{Align, Mark},
@@ -226,8 +229,6 @@ enum Part {
     Select(Control, String),
     /// A variable of a computer that changes none, by its name.
     Variable(String),
-    /// The small caption over a column of the rows of variables.
-    Column(String),
     /// Of the row of a variable, by its place: its eye, pressed or not; its
     /// ×; what its × asks.
     Eye(usize, bool),
@@ -279,15 +280,12 @@ impl Part {
 pub struct Layout {
     pub sheet: Rect,
     head: Rect,
-    title: Rect,
+    /// Its part of Settings' head, and what each of its plain buttons is.
+    page_head: page::HeadLaid,
+    head_spots: Vec<Spot>,
     /// The tabs' ground, and each tab.
     tabs_box: Option<Rect>,
     tabs: Vec<(usize, Rect)>,
-    refresh: Rect,
-    /// What "Checked" says, where there is room for it.
-    checked: Option<String>,
-    update_all: Option<(Rect, String)>,
-    esc: Option<Rect>,
     body: Rect,
     /// The list's column, the part of it its rows scroll in, and how tall
     /// they all are.
@@ -297,8 +295,6 @@ pub struct Layout {
     /// The row of the profile the form makes, under its agent's last.
     making: Option<Rect>,
     rows_full: i32,
-    add: Option<Rect>,
-    more: Option<Rect>,
     /// The detail's column, the part of it that scrolls, its parts there,
     /// and its foot.
     detail: Rect,
@@ -306,6 +302,9 @@ pub struct Layout {
     parts: Vec<(Part, Rect)>,
     detail_full: i32,
     foot: Vec<(Part, Rect)>,
+    /// A profile's head, at the detail's top: it stays as what is under
+    /// it scrolls, as the foot does.
+    top: Vec<(Part, Rect)>,
     /// For a computer of before profiles: its sentence, in the body.
     earlier: Option<Rect>,
     /// Only tiles in the list.
@@ -313,14 +312,15 @@ pub struct Layout {
     scale: f64,
 }
 
+/// The detail's parts, how tall they are, and a profile's head: how many
+/// of the first parts it is and how tall.
+type Detail = (Vec<(Part, Rect)>, i32, Option<(usize, i32)>);
+
 impl Layout {
     /// What can be pressed, in the order Tab goes through the detail's.
     fn spots(&self, page: &Agents) -> Vec<(Spot, Rect)> {
-        let mut spots: Vec<(Spot, Rect)> = self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)).collect();
-        spots.push((Spot::Refresh, self.refresh));
-        if let Some((r, _)) = &self.update_all {
-            spots.push((Spot::UpdateAll, *r));
-        }
+        let mut spots: Vec<(Spot, Rect)> = self.page_head.spots.parts.iter().filter_map(|&(part, r)| self.head_spot(part).map(|spot| (spot, r))).collect();
+        spots.extend(self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)));
         for (pick, r) in &self.rows {
             if let Pick::Profile(id) = pick
                 && let Some(sign_in) = self.row_sign_in(page, id, *r)
@@ -329,13 +329,7 @@ impl Layout {
             }
             spots.push((Spot::Row(pick.clone()), *r));
         }
-        if let Some(r) = self.add {
-            spots.push((Spot::Add, r));
-        }
-        if let Some(r) = self.more {
-            spots.push((Spot::More, r));
-        }
-        for (part, r) in self.parts.iter().chain(&self.foot) {
+        for (part, r) in self.top.iter().chain(&self.parts).chain(&self.foot) {
             if let Some(spot) = part.spot() {
                 spots.push((spot, *r));
             }
@@ -361,6 +355,22 @@ impl Layout {
 
     fn rect(&self, page: &Agents, spot: &Spot) -> Option<Rect> {
         self.spots(page).into_iter().find(|(s, _)| s == spot).map(|(_, r)| r)
+    }
+
+    /// What a part of the head is: Check Again, New Profile, "…" or Update
+    /// N Agents.
+    fn head_spot(&self, part: page::Part) -> Option<Spot> {
+        match part {
+            page::Part::Plain(at) => self.head_spots.get(at).cloned(),
+            page::Part::Main => Some(Spot::UpdateAll),
+            page::Part::More => Some(Spot::More),
+            _ => None,
+        }
+    }
+
+    /// The head's part a spot is, to be lit.
+    fn head_part(&self, spot: &Spot) -> Option<page::Part> {
+        self.page_head.spots.parts.iter().map(|&(part, _)| part).find(|&part| self.head_spot(part).as_ref() == Some(spot))
     }
 
     /// Where a row's Sign in… stands, where its account is signed out.
@@ -463,6 +473,56 @@ fn folder_example(agent: Agent) -> &'static str {
 /// said of it in its ink, and what can be done.
 type Shown = (String, Option<(String, Ink)>, Option<(Spot, String)>);
 
+/// What the page puts in Settings' head: when its versions were read, Check
+/// Again, New Profile, "…" with its profiles file, and Update N Agents,
+/// blue but while the form's Add Profile is.
+struct HeadWords {
+    checked: Option<String>,
+    add: bool,
+    more: bool,
+    update: Option<String>,
+    update_main: bool,
+}
+
+impl HeadWords {
+    fn of(page: &Agents) -> HeadWords {
+        let section = page.section();
+        let updatable = section.map(Section::updatable).unwrap_or_default();
+        HeadWords {
+            checked: section.and_then(Section::checked).map(|read| super::checked_words(read, limits::now())),
+            // The form open is the new profile.
+            add: page.adding.is_none() && section.is_some_and(|section| section.profiles.is_some() && section.no_agent().is_none() && !section.installed().is_empty()),
+            more: section.is_some_and(|section| !section.file.is_empty()),
+            update: (!updatable.is_empty()).then(|| super::update_all_words(updatable.len())),
+            update_main: page.update_look() == Look::Primary,
+        }
+    }
+
+    /// Its plain buttons, and what each is.
+    fn buttons(&self) -> (Vec<page::Button<'_>>, Vec<Spot>) {
+        let mut buttons = vec![page::Button::words("Check Again")];
+        let mut spots = vec![Spot::Refresh];
+        if self.add {
+            buttons.push(page::Button { icon: Some(Icon::Plus), ..page::Button::words("New Profile") });
+            spots.push(Spot::Add);
+        }
+        if let (Some(words), false) = (&self.update, self.update_main) {
+            buttons.push(page::Button::words(words));
+            spots.push(Spot::UpdateAll);
+        }
+        (buttons, spots)
+    }
+
+    fn bits(&self) -> Vec<page::Bit<'_>> {
+        self.checked.iter().map(|words| page::Bit { words, ..page::Bit::default() }).collect()
+    }
+
+    fn head<'a>(&'a self, buttons: &'a [page::Button<'a>], bits: &'a [page::Bit<'a>]) -> page::Head<'a> {
+        let main = self.update.as_deref().filter(|_| self.update_main).map(page::Main::new);
+        page::Head { state: bits, plain: buttons, main, more: self.more, ..page::Head::default() }
+    }
+}
+
 fn version_parts(section: &Section, profile: &Profile) -> Shown {
     let end = section.end(profile);
     let id = || profile.id.clone();
@@ -500,9 +560,9 @@ fn method_words(method: &str) -> &'static str {
 
 impl Agents {
     /// Update N agents is the one filled button in sight, but while the
-    /// form, whose own main button is, stands open.
+    /// form or the pasted variables, whose own main button is, stand open.
     fn update_look(&self) -> Look {
-        if self.adding.is_some() { Look::Plain } else { Look::Primary }
+        if self.adding.is_some() || self.env_paste.is_some() { Look::Plain } else { Look::Primary }
     }
 
     /// The reading of an account of the chosen computer.
@@ -590,53 +650,23 @@ impl Agents {
         }
         // In Settings, its place there.
         let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
-        let (width, inside) = (sheet.width, self.inside.is_some());
-        // In Settings the crumb's row is its head.
+        let width = sheet.width;
+        // In Settings the crumb's row is its head: when the versions were
+        // read, Check Again, New Profile, "…", and Update N Agents.
         let mut head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
-        let section = self.section();
         let count = self.sections.len();
-        // The head, from its end back: esc, Update N agents, Checked.
-        let mid = |high: f64| head.y + (head.height - px(high)) / 2;
-        let mut end = self.inside.map_or(sheet.x + sheet.width - px(18.), |place| place.to - px(12.));
-        let esc_w = crate::app::look::caps_wide(&["Esc"], crate::app::look::Cap::Small, scale);
-        let esc = (!inside && sheet.width >= px(420.)).then(|| {
-            let r = Rect { x: end - esc_w, y: mid(18.), width: esc_w, height: px(18.) };
-            end = r.x - px(12.);
-            r
-        });
-        let updatable = section.map(Section::updatable).unwrap_or_default();
-        let update_all = (!updatable.is_empty()).then(|| {
-            let words = super::update_all_words(updatable.len());
-            let r = Rect { x: end - wide(Style::Tab, &words, scale) - px(22.), y: mid(CONTROL), width: wide(Style::Tab, &words, scale) + px(22.), height: px(CONTROL) };
-            end = r.x - px(12.);
-            (r, words)
-        });
-        let words = section.and_then(Section::checked).map(|read| super::checked_words(read, limits::now()));
-        // Settings' crumb names it there.
-        let title_w = if inside { 0 } else { wide(Style::Dialog, "Agents", scale) };
-        let title = Rect { x: sheet.x + px(20.), y: head.y + px(12.), width: title_w, height: px(HEAD - 24.) };
-        let tabs_x = match self.inside {
-            Some(place) => place.from + px(18.),
-            None => title.x + title_w + px(18.),
-        };
-        let tab_words: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
-        let tabs_need: i32 = if count > 1 { tab_words.iter().sum::<i32>() + px(4.) } else { 0 };
-        let quiet = |words: &Option<String>| px(14. + 22.) + words.as_ref().map_or(0, |words| px(7.) + wide(Style::Entry, words, scale));
-        let mut checked = words.clone();
-        if end - quiet(&checked) - px(12.) < tabs_x + tabs_need {
-            checked = None;
-        }
-        let refresh_w = quiet(&checked);
-        let refresh = Rect { x: end - refresh_w, y: mid(CONTROL), width: refresh_w, height: px(CONTROL) };
-        let tabs_room = refresh.x - px(12.) - tabs_x;
+        let words = HeadWords::of(self);
+        let (buttons, head_spots) = words.buttons();
+        let bits = words.bits();
+        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &words.head(&buttons, &bits), scale);
+        // Its computers, on a line of their own under the head.
         let (mut tabs_box, mut tabs) = (None, Vec::new());
         if count > 1 {
-            // Squeezed, then on a line of their own under the head's.
-            let (line_x, line_y, room) = if tabs_room >= px(44.) * count as i32 + px(4.) { (tabs_x, mid(28.), tabs_room) } else {
-                head.height += px(36.);
-                (sheet.x + px(20.), head.y + self.inside.map_or(px(HEAD), |place| place.head) - px(4.), sheet.width - px(40.))
-            };
-            let share = if tabs_need <= room { None } else { Some((room - px(4.)) / count as i32) };
+            let tab_words: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
+            let need: i32 = tab_words.iter().sum::<i32>() + px(4.);
+            let (line_x, line_y, room) = (sheet.x + px(20.), head.y + head.height + px(4.), sheet.width - px(40.));
+            head.height += px(36.);
+            let share = if need <= room { None } else { Some((room - px(4.)) / count as i32) };
             let mut tx = line_x + px(2.);
             for (at, natural) in tab_words.iter().enumerate() {
                 let width = share.map_or(*natural, |share| share.min(*natural));
@@ -645,32 +675,29 @@ impl Agents {
             }
             tabs_box = Some(Rect { x: line_x, y: line_y, width: tx + px(2.) - line_x, height: px(28.) });
         }
+        let section = self.section();
         let body = Rect { x: sheet.x, y: head.y + head.height + px(1.), width: sheet.width, height: (sheet.y + sheet.height - head.y - head.height - px(1.)).max(0) };
         let tiles = width < px(LEAST);
         let list_w = if tiles { px(LIST_TILES) } else { (width - px(480.)).clamp(px(LIST_LEAST), px(LIST)) };
         let mut layout = Layout {
             sheet,
             head,
-            title,
+            page_head,
+            head_spots,
             tabs_box,
             tabs,
-            refresh,
-            checked,
-            update_all,
-            esc,
             body,
             list: Rect { width: list_w, ..body },
             rows_view: Rect::default(),
             rows: Vec::new(),
             making: None,
             rows_full: 0,
-            add: None,
-            more: None,
             detail: Rect { x: body.x + list_w + px(1.), width: body.width - list_w - px(1.), ..body },
             detail_view: Rect::default(),
             parts: Vec::new(),
             detail_full: 0,
             foot: Vec::new(),
+            top: Vec::new(),
             earlier: None,
             tiles,
             scale,
@@ -682,20 +709,10 @@ impl Agents {
             layout.detail = body;
             return layout;
         }
-        // The list: its rows from the top, Add an account and ⋯ at its foot.
+        // The list: its rows from the top; New Profile and "…" are in the
+        // head.
         let list = layout.list;
-        let foot_y = list.y + list.height - px(8.) - px(32.);
-        if section.no_agent().is_none() && !section.installed().is_empty() {
-            let more = !section.file.is_empty() && !tiles;
-            let add_w = if tiles { list.width - px(16.) } else { list.width - px(16.) - if more { px(34.) } else { 0 } };
-            layout.add = Some(Rect { x: list.x + px(8.), y: foot_y, width: add_w, height: px(32.) });
-            if more {
-                layout.more = Some(Rect { x: list.x + list.width - px(8.) - px(30.), y: foot_y + px(1.), width: px(30.), height: px(30.) });
-            }
-        } else if !section.file.is_empty() && !tiles {
-            layout.more = Some(Rect { x: list.x + list.width - px(8.) - px(30.), y: foot_y + px(1.), width: px(30.), height: px(30.) });
-        }
-        layout.rows_view = Rect { x: list.x, y: list.y + px(8.), width: list.width, height: (foot_y - px(4.) - list.y - px(8.)).max(0) };
+        layout.rows_view = Rect { x: list.x, y: list.y + px(8.), width: list.width, height: (list.height - px(16.)).max(0) };
         let mut ry = layout.rows_view.y - (self.list_top * scale).round() as i32;
         let rows = self.rows();
         // The profile the form makes stands under its agent's last.
@@ -727,7 +744,16 @@ impl Agents {
         layout.foot = foot;
         layout.detail_view = Rect { x: detail.x, y: detail.y + px(1.), width: detail.width, height: (bottom - detail.y - px(1.)).max(0) };
         let top = inner.y - (self.detail_top * scale).round() as i32;
-        let (parts, full) = self.detail_parts(section, Rect { y: top, ..inner }, scale);
+        let (mut parts, mut full, head) = self.detail_parts(section, Rect { y: top, ..inner }, scale);
+        // A profile's head stays where it is, its jobs in reach as the
+        // foot's were: what is under it scrolls in a view under it.
+        if let Some((n, high)) = head {
+            let by = inner.y - top;
+            layout.top = parts.drain(..n.min(parts.len())).map(|(part, r)| (part, Rect { y: r.y + by, ..r })).collect();
+            let under = inner.y + high;
+            layout.detail_view = Rect { y: under, height: (bottom - under).max(0), ..layout.detail_view };
+            full -= high;
+        }
         layout.parts = parts;
         layout.detail_full = full;
         layout
@@ -751,9 +777,7 @@ impl Agents {
         let name_w = px(130.).max(value_w * 34 / 100).max(widest.min(value_w * 45 / 100)).min(value_w / 2);
         let field_w = (value_w - name_w - gap - if editable { gap + cross_w } else { 0 }).max(0);
         let value_left = value_x + name_w + gap;
-        parts.push((Part::Column("Name".to_owned()), Rect { x: value_x + px(10.), y: *y, width: name_w, height: px(14.) }));
-        parts.push((Part::Column("Value".to_owned()), Rect { x: value_left + px(10.), y: *y, width: field_w, height: px(14.) }));
-        *y += px(14. + 4.);
+        // Its fields say NAME and value: no caption over them.
         parts.push((Part::Label("Variables".to_owned()), Rect { x, y: *y - px(4.), width: label_w, height: px(CONTROL + 8.) }));
         let locks = editable && self.can_lock();
         // The row to type the next in stands where it is typed in, or where
@@ -958,24 +982,8 @@ impl Agents {
             parts.push((Part::Button(Spot::AddSave, main.to_owned(), Look::Primary), main_at));
             return parts;
         }
-        let Some(profile) = self.chosen_profile().filter(|_| self.adding.is_none() && self.removing.is_none()) else { return Vec::new() };
-        let own = !profile.id.contains('@');
-        if own && !section.setup {
-            return Vec::new();
-        }
-        let mut parts = vec![(Part::Rule, Rect { height: px(1.).max(1), ..r })];
-        let line = Rect { y: r.y + px(10.), height: px(CONTROL), ..r };
-        if section.setup {
-            let words = "Duplicate…";
-            let w = wide(Style::Entry, words, scale) + px(22.);
-            parts.push((Part::Button(Spot::Duplicate(profile.id.clone()), words.to_owned(), Look::Quiet), Rect { x: line.x - px(11.), width: w, ..line }));
-        }
-        if !own {
-            let words = "Remove this profile";
-            let w = wide(Style::Entry, words, scale) + px(22.);
-            parts.push((Part::Button(Spot::Remove(profile.id.clone()), words.to_owned(), Look::Quiet), Rect { x: line.x + line.width - w, width: w, ..line }));
-        }
-        parts
+        // A profile's Duplicate… and Remove… are in its head.
+        Vec::new()
     }
 
     /// The detail of a computer with no agent: the window's one empty
@@ -1032,8 +1040,10 @@ impl Agents {
         (parts, high + shift)
     }
 
-    /// The parts of the detail from the top of `r`, and how tall they are.
-    fn detail_parts(&self, section: &Section, r: Rect, scale: f64) -> (Vec<(Part, Rect)>, i32) {
+    /// The parts of the detail from the top of `r`, how tall they are, and
+    /// for a profile how many of the first are its head and how tall that
+    /// is.
+    fn detail_parts(&self, section: &Section, r: Rect, scale: f64) -> Detail {
         let px = |n: f64| (n * scale).round() as i32;
         let mut parts: Vec<(Part, Rect)> = Vec::new();
         let mut y = r.y;
@@ -1181,7 +1191,7 @@ impl Agents {
             }
             // What only a computer of 0.27 or later takes.
             if !setup {
-                return (parts, y - r.y);
+                return (parts, y - r.y, None);
             }
             // Its program: empty for the one installed, whose path is its
             // placeholder.
@@ -1233,10 +1243,11 @@ impl Agents {
             if let Some(why) = said(Control::Variable) {
                 note(&mut parts, &mut y, &why, Some(why.clone()));
             }
-            return (parts, y - r.y);
+            return (parts, y - r.y, None);
         }
         if let Some(none) = section.no_agent() {
-            return self.no_agent_parts(section, r, &none, scale);
+            let (parts, full) = self.no_agent_parts(section, r, &none, scale);
+            return (parts, full, None);
         }
         let profile = match &self.chosen {
             Some(Pick::Missing(agent)) => {
@@ -1245,58 +1256,73 @@ impl Agents {
                 top(&mut parts, &mut y, Some(*agent), true, agent.title().to_owned(), String::new(), state.x);
                 y += px(10.);
                 line(&mut parts, &mut y, r.x, format!("{} is not installed on {}.", agent.title(), section.place()), Ink::Secondary);
-                return (parts, y - r.y);
+                return (parts, y - r.y, None);
             }
             Some(Pick::Profile(id)) => section.profile(id).cloned(),
             None => None,
         };
-        let Some(profile) = profile else { return (parts, 0) };
+        let Some(profile) = profile else { return (parts, 0, None) };
         let own = !profile.id.contains('@');
-        // The top: its tile and name, and at the end its version.
+        // The top: its tile, its name, under the name its version and
+        // what is said of it; at the right Update or Copy where it is
+        // behind, then Duplicate… and Remove….
         let (version, state, act) = if self.removing.is_some() { (String::new(), None, None) } else { version_parts(section, &profile) };
         let act = act.map(|(spot, words)| {
             let words = if matches!(spot, Spot::Copy(_)) && self.was_copied(&spot) { COPIED.to_owned() } else { words };
             (spot, words)
         });
-        let act_w = act.as_ref().map_or(0, |(_, words)| button_w(words) + px(10.));
-        let mut state_w = state.as_ref().map_or(0, |(words, _)| wide(Style::Entry, words, scale) + px(10.));
-        let mut version_w = if version.is_empty() { 0 } else { wide(Style::Entry, &version, scale) };
-        // Where even a line of their own has no room for both, the version
-        // as the list says it, `2.1.352 → 2.1.360`.
-        let (mut version, mut state) = (version, state);
-        if act_w + state_w + version_w > r.width - px(TILE + 12.) && matches!(section.end(&profile), End::Behind { .. }) {
-            version = section.end(&profile).words();
-            version_w = wide(Style::Entry, &version, scale);
-            state = None;
-            state_w = 0;
-        }
-        // Beside the name where the name keeps 90 points; else on a line of
-        // their own under it, whole.
-        let after = r.x + px(TILE + 12.);
-        let wrap = after + px(90.) + act_w + state_w + version_w > r.x + r.width;
-        let (line_y, line_h) = if wrap { (y + px(TILE + 6.), px(CONTROL)) } else { (y, px(TILE)) };
-        let mut right = r.x + r.width;
-        if let Some((spot, words)) = act {
-            let w = (act_w - px(10.)).min((right - after).max(0));
-            parts.push((Part::Button(spot, words, Look::Plain), Rect { x: right - w, y: line_y + (line_h - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
-            right -= w + px(10.);
-        }
-        let least = if wrap { r.x } else { after };
-        if let Some((words, ink)) = state {
-            let w = state_w - px(10.);
-            if right - w >= least {
-                parts.push((Part::State(words, ink), Rect { x: right - w, y: line_y, width: w, height: line_h }));
-                right -= w + px(10.);
+        let mut jobs: Vec<(Spot, String)> = act.into_iter().collect();
+        if self.removing.is_none() {
+            if section.setup {
+                jobs.push((Spot::Duplicate(profile.id.clone()), "Duplicate…".to_owned()));
+            }
+            if !own {
+                jobs.push((Spot::Remove(profile.id.clone()), "Remove…".to_owned()));
             }
         }
-        if !version.is_empty() && right - version_w >= least {
-            parts.push((Part::Version(version), Rect { x: right - version_w, y: line_y, width: version_w, height: line_h }));
-            right -= version_w;
+        // Beside the name where the name keeps 90 points; else on a line
+        // of their own under the top.
+        let after = r.x + px(TILE + 12.);
+        let jobs_w: i32 = jobs.iter().map(|(_, words)| button_w(words) + px(10.)).sum();
+        let wrap = !jobs.is_empty() && after + px(90.) + jobs_w > r.x + r.width;
+        let jobs_y = if wrap { y + px(TILE + 8.) } else { y - px(3.) };
+        let mut right = r.x + r.width;
+        for (spot, words) in jobs.into_iter().rev() {
+            let w = button_w(&words).min((right - r.x).max(0));
+            parts.push((Part::Button(spot, words, Look::Plain), Rect { x: right - w, y: jobs_y, width: w, height: px(CONTROL) }));
+            right -= w + px(10.);
         }
-        top(&mut parts, &mut y, Some(profile.agent), false, profile.agent.title().to_owned(), profile.name.clone(), if wrap { r.x + r.width } else { right });
+        let name_end = if wrap { r.x + r.width } else { right + px(10.) - px(12.) };
+        parts.push((Part::Tile(Some(profile.agent), false), Rect { x: r.x, y, width: px(TILE), height: px(TILE) }));
+        parts.push((Part::Name(profile.agent.title().to_owned(), profile.name.clone()), Rect { x: after, y: y - px(3.), width: (name_end - after).max(0), height: px(24.) }));
+        // Where the line has no room for both, the version as the list
+        // says it, `2.1.352 → 2.1.360`.
+        let room = (name_end - after).max(0);
+        let (mut version, mut state) = (version, state);
+        let both = wide(Style::Entry, &version, scale) + state.as_ref().map_or(0, |(words, _)| px(10.) + wide(Style::Entry, words, scale));
+        if both > room && matches!(section.end(&profile), End::Behind { .. }) {
+            version = section.end(&profile).words();
+            state = None;
+        }
+        let mut x = after;
+        let under = |x: i32, w: i32| Rect { x, y: y + px(21.), width: w.min((after + room - x).max(0)), height: px(18.) };
+        if !version.is_empty() {
+            let w = wide(Style::Entry, &version, scale);
+            parts.push((Part::Version(version), under(x, w)));
+            x += w + px(10.);
+        }
+        if let Some((words, ink)) = state
+            && x + wide(Style::Entry, &words, scale) <= after + room
+        {
+            let w = wide(Style::Entry, &words, scale);
+            parts.push((Part::State(words, ink), under(x, w)));
+        }
+        y += px(TILE + 8.);
         if wrap {
-            y += px(CONTROL + 6.);
+            y += px(CONTROL + 8.);
         }
+        // Its head ends here: it stays as what follows scrolls.
+        let head = Some((parts.len(), y - r.y));
         if let Some(id) = &self.removing {
             y += px(14.);
             parts.push((Part::Words(format!("Remove {}?", profile.title), Ink::Label, Style::Heading), Rect { x: r.x, y, width: r.width, height: px(22.) }));
@@ -1309,7 +1335,7 @@ impl Agents {
             parts.push((Part::Button(Spot::RemoveYes, "Remove".to_owned(), Look::Danger), yes));
             y += px(CONTROL);
             let _ = id;
-            return (parts, y - r.y);
+            return (parts, y - r.y, head);
         }
         // What its plan has left, or why that is not shown.
         let told = section.connection.reading(&profile.id);
@@ -1405,9 +1431,9 @@ impl Agents {
             _ if !own => (format!("Shares {usual}'s sign-in"), "Shared"),
             _ => (format!("As {title} signs in by itself"), "By itself"),
         };
-        // The sentence, and under it the folder of its own sign-in; at the
-        // right, one under the other and as wide, Sign in again… and the
-        // way to its own sign-in or back to the usual one.
+        // The sentence; under it, side by side, Sign In Again… and the way
+        // to its own sign-in or back to the usual one; then who is signed
+        // in and the folder of its own sign-in.
         let row = set(&mut parts, &mut y, "Sign-in");
         // Where its limits already ask it to sign in, that is the one way.
         let offered = parts.iter().any(|(part, _)| matches!(part, Part::Button(Spot::SignIn(_), ..)));
@@ -1432,14 +1458,7 @@ impl Agents {
             }).unwrap_or_default(),
             None => home,
         };
-        let column = again.map_or(0, button_w).max(second.as_ref().map_or(0, |(_, words)| button_w(words))).min((r.width - label_w - px(12.)).max(0));
-        let right = r.x + r.width - column;
-        let button_at = |row: Rect| Rect { x: right, y: row.y + (row.height - px(CONTROL)) / 2, width: column, height: px(CONTROL) };
-        let mut end = r.x + r.width;
-        if let Some(again) = again {
-            parts.push((Part::Button(Spot::SignIn(profile.id.clone()), again.to_owned(), Look::Plain), button_at(row)));
-            end = right - px(12.);
-        }
+        let end = r.x + r.width;
         // Where the sentence has no room, without who, who then standing
         // under it; else its first words.
         let room = (end - row.x).max(0);
@@ -1450,15 +1469,21 @@ impl Agents {
             _ => (short.to_owned(), false),
         };
         parts.push((Part::Words(words, Ink::Label, Style::Quiet), Rect { width: room, ..row }));
-        if second.is_some() || moved_by.is_some() || !home.is_empty() {
+        if again.is_some() || second.is_some() {
             let row = set(&mut parts, &mut y, "");
-            let end = match second {
-                Some((spot, button)) => {
-                    parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
-                    right - px(12.)
-                }
-                None => r.x + r.width,
-            };
+            let mut x = row.x;
+            let buttons = again.map(|again| (Spot::SignIn(profile.id.clone()), again.to_owned())).into_iter().chain(second);
+            for (spot, words) in buttons {
+                let w = button_w(&words).min((row.x + row.width - x).max(0));
+                parts.push((Part::Button(spot, words, Look::Plain), Rect { x, y: row.y + (row.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
+                x += w + px(10.);
+            }
+        }
+        // Who is signed in, where the sentence has not said it already.
+        let shown_who = who.clone().filter(|_| !separate || !who_said);
+        if shown_who.is_some() || moved_by.is_some() || !home.is_empty() {
+            let row = set(&mut parts, &mut y, "");
+            let end = r.x + r.width;
             // Quietly, who is signed in, as the agent's program told it
             // with its reading, what moves it there, then the folder.
             let mut x = row.x;
@@ -1470,7 +1495,7 @@ impl Agents {
             };
             // Where the sentence has not said it already, and where it does
             // not take the folder's name's room.
-            if let Some(who) = who.clone().filter(|_| !separate || !who_said)
+            if let Some(who) = shown_who
                 && end - x - least > px(40.)
             {
                 let words = if home.is_empty() && moved_by.is_none() { who } else { format!("{who} ·") };
@@ -1617,7 +1642,7 @@ impl Agents {
                 line(&mut parts, &mut y, r.x, problem.clone(), Ink::Blocked);
             }
         }
-        (parts, y - r.y)
+        (parts, y - r.y, head)
     }
 
     /// What carries a profile on, after what it starts with: its colour, whether
@@ -1776,8 +1801,14 @@ impl Agents {
     fn controls(&self, layout: &Layout) -> Vec<Spot> {
         // A variable's eye and × are pressed, not gone through: Tab goes
         // from a name to its value and to the next row's name.
-        let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_) | Spot::Lock(_))).collect();
+        let mut controls: Vec<Spot> = layout.top.iter().chain(&layout.parts).chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_) | Spot::Lock(_))).collect();
         controls.dedup();
+        // A profile's Duplicate… and Remove… stand in its head but come
+        // last, Remove… the very last: Tab from the list reaches its name
+        // first, and Shift-Tab from the name goes round to Remove….
+        let (mut jobs, mut controls): (Vec<Spot>, Vec<Spot>) = controls.into_iter().partition(|spot| matches!(spot, Spot::Duplicate(_) | Spot::Remove(_)));
+        jobs.sort_by_key(|spot| matches!(spot, Spot::Remove(_)));
+        controls.extend(jobs);
         controls
     }
 
@@ -1955,6 +1986,47 @@ impl Agents {
         Outcome::Stay
     }
 
+    /// What has no room in the head, for its "…": the words of each and
+    /// the word `head_chosen` takes.
+    pub fn folded_head(&self, size: (usize, usize), scale: f64) -> Vec<(String, &'static str)> {
+        let layout = self.lay_out(size, scale);
+        let words = HeadWords::of(self);
+        let (buttons, _) = words.buttons();
+        layout
+            .page_head
+            .folded
+            .iter()
+            .filter_map(|&part| match layout.head_spot(part)? {
+                Spot::Refresh => Some(("Check Again".to_owned(), "refresh")),
+                Spot::Add => Some(("New Profile…".to_owned(), "add")),
+                Spot::UpdateAll => Some((buttons.last().map(|button| button.words.to_owned()).unwrap_or_default(), "update-all")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the head's "…" holds of the profiles file: whether there is one.
+    pub fn has_file(&self) -> bool {
+        self.section().is_some_and(|section| !section.file.is_empty())
+    }
+
+    /// A choice of the head's "…" that its row had no room for.
+    pub fn head_chosen(&mut self, word: &str, waker: &Waker) -> Outcome {
+        match word {
+            "refresh" => return Outcome::Refresh,
+            "add" => {
+                self.begin_add();
+                self.detail_top = 0.;
+            }
+            "update-all" => {
+                let ids = self.section().map(Section::updatable).unwrap_or_default();
+                self.press_update(Spot::UpdateAll, ids, waker);
+            }
+            _ => {}
+        }
+        Outcome::Stay
+    }
+
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         let outcome = self.take(view, event, size, scale);
         // What a key or a press put the focus on, or opened, is scrolled
@@ -1970,7 +2042,7 @@ impl Agents {
     fn show_focus(&mut self, size: (usize, usize), scale: f64) {
         let Some(spot) = self.focus.clone() else { return };
         let layout = self.lay_out(size, scale);
-        if layout.foot.iter().any(|(part, _)| part.spot().as_ref() == Some(&spot)) {
+        if layout.foot.iter().chain(&layout.top).any(|(part, _)| part.spot().as_ref() == Some(&spot)) {
             return;
         }
         let Some(at) = layout.parts.iter().position(|(part, _)| part.spot().as_ref() == Some(&spot)) else { return };
@@ -2295,9 +2367,15 @@ impl Agents {
         let clock = (limits::now(), new_tab::offset());
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot) || self.waits(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
-        // The head.
-        if self.inside.is_none() {
-            p.text(layout.title, "Agents", Style::Dialog, Align::Start, c.label);
+        // Its part of the head.
+        {
+            let words = HeadWords::of(self);
+            let (buttons, _) = words.buttons();
+            let bits = words.bits();
+            let of = |spot: &Option<Spot>| spot.as_ref().and_then(|spot| layout.head_part(spot));
+            let pressed = [Spot::UpdateAll].into_iter().find(|spot| self.waits(spot)).and_then(|spot| layout.head_part(&spot));
+            let lit = page::Lit { hover: of(&self.hover), pressed, keys: of(&self.focus) };
+            page::head(&mut p, &layout.page_head, &words.head(&buttons, &bits), lit, theme, &mut |_, _, _| {});
         }
         // The computers as the window's segments.
         if let Some(r) = layout.tabs_box {
@@ -2307,27 +2385,6 @@ impl Agents {
             let chosen = layout.tabs.iter().position(|&(at, _)| at == self.tab);
             let hover = layout.tabs.iter().position(|&(at, _)| lit(&Spot::Tab(at)));
             the::segmented(&mut p, r, &each, &words, chosen, hover, Face_::REST, theme);
-        }
-        {
-            let r = layout.refresh;
-            if lit(&Spot::Refresh) || focused(&Spot::Refresh) {
-                p.fill(r, the_scale::CONTROL, theme.over());
-            }
-            if focused(&Spot::Refresh) {
-                the::ring(&mut p, r, the_scale::CONTROL, theme);
-            }
-            let ink = if lit(&Spot::Refresh) { c.label } else { c.secondary };
-            p.sized(Rect { x: r.x + p.px(11.), width: p.px(14.), ..r }, Icon::Refresh, 14., ink);
-            if let Some(words) = &layout.checked {
-                p.text(Rect { x: r.x + p.px(32.), width: r.width - p.px(43.), ..r }, words, Style::Entry, Align::Start, ink);
-            }
-        }
-        if let Some((r, words)) = &layout.update_all {
-            draw_button(&mut p, *r, words, self.update_look(), lit(&Spot::UpdateAll), focused(&Spot::UpdateAll), theme);
-        }
-        // The one key cap, as every card has it.
-        if let Some(r) = layout.esc {
-            crate::app::look::caps(&mut p, r.x + r.width, r.y + r.height / 2, &["Esc"], theme);
         }
         let hair = p.px(1.).max(1);
         p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., theme.edge());
@@ -2457,28 +2514,15 @@ impl Agents {
             p.text(second, &said, Style::Message, Align::Start, c.tertiary);
         }
         p.marks.push(Mark::Clip(None));
-        if let Some(r) = layout.add {
-            if lit(&Spot::Add) || focused(&Spot::Add) {
-                p.fill(r, the_scale::HIGHLIGHT, theme.over());
-            }
-            let ink = if lit(&Spot::Add) { c.label } else { c.secondary };
-            p.sized(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, Icon::Plus, 16., ink);
-            if !layout.tiles {
-                p.text(Rect { x: r.x + p.px(36.), width: r.width - p.px(44.), ..r }, "New profile", Style::Quiet, Align::Start, ink);
-            }
-        }
-        if let Some(r) = layout.more {
-            if lit(&Spot::More) {
-                p.fill(r, the_scale::CONTROL, theme.over());
-            }
-            p.icon(r, Icon::More, if lit(&Spot::More) { c.label } else { c.tertiary });
-        }
         // The detail.
         let view = layout.detail_view;
         p.marks.push(Mark::Clip(Some(view)));
         let told = self.chosen_id().and_then(|id| self.reading(id));
-        for (part, r) in layout.parts.iter().chain(&layout.foot) {
-            if layout.foot.iter().any(|(_, at)| at == r) && !matches!(p.marks.last(), Some(Mark::Clip(None))) {
+        // The foot and a profile's head stay where they are, out of the
+        // view's clip.
+        let fixed = |r: &Rect| layout.foot.iter().chain(&layout.top).any(|(_, at)| at == r);
+        for (part, r) in layout.parts.iter().chain(&layout.foot).chain(&layout.top) {
+            if fixed(r) && !matches!(p.marks.last(), Some(Mark::Clip(None))) {
                 p.marks.push(Mark::Clip(None));
             }
             match part {
@@ -2555,8 +2599,7 @@ impl Agents {
                     }
                     // A field clips its words to itself: one the detail
                     // scrolled partly out of its view shows none.
-                    let foot = layout.foot.iter().any(|(_, at)| at == r);
-                    let whole = foot || r.y >= view.y && r.y + r.height <= view.y + view.height;
+                    let whole = fixed(r) || r.y >= view.y && r.y + r.height <= view.y + view.height;
                     let field = self.field_of(*control).filter(|_| whole);
                     if let Some(field) = field
                         && let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint)
@@ -2565,7 +2608,7 @@ impl Agents {
                     }
                     // A field ends its own clip: what follows it in the
                     // detail stays in the detail's view.
-                    if !layout.foot.iter().any(|(_, at)| at == r) {
+                    if !fixed(r) {
                         p.marks.push(Mark::Clip(Some(view)));
                     }
                     if self.on_its_way(*control).is_some() || (*control == Control::Add && self.adding_sent()) || self.typed_for(*control) {
@@ -2586,7 +2629,6 @@ impl Agents {
                     }
                 }
                 // A list's caption, as written.
-                Part::Column(words) => p.text(*r, words, Style::Caption, Align::Start, c.tertiary),
                 Part::Eye(at, open) => {
                     let spot = Spot::Eye(*at);
                     if (lit(&spot) || focused(&spot)) && !self.held(&spot) {
@@ -2723,11 +2765,15 @@ impl Agents {
         for &(at, r) in &layout.tabs {
             let _ = writeln!(out, "agents-tab {} {r}{} | {}", self.sections[at].computer, if at == self.tab { " chosen" } else { "" }, self.sections[at].title);
         }
-        let _ = writeln!(out, "button agents-refresh {}{}", layout.refresh, focused(&Spot::Refresh));
-        if let Some(words) = section.checked().map(|read| super::checked_words(read, limits::now())) {
-            let _ = writeln!(out, "agents-checked {}{} | {words}", computer, if layout.checked.is_some() { "" } else { " hidden" });
+        // Its part of the head.
+        if let Some(r) = layout.rect(self, &Spot::Refresh) {
+            let _ = writeln!(out, "button agents-refresh {r}{}", focused(&Spot::Refresh));
         }
-        if let Some((r, words)) = &layout.update_all {
+        if let Some(words) = section.checked().map(|read| super::checked_words(read, limits::now())) {
+            let _ = writeln!(out, "agents-checked {}{} | {words}", computer, if layout.page_head.spots.rect(page::Part::Bit(0)).is_some() { "" } else { " hidden" });
+        }
+        if let Some(r) = layout.rect(self, &Spot::UpdateAll) {
+            let words = HeadWords::of(self).update.unwrap_or_default();
             let look = if self.update_look() == Look::Primary { "" } else { " plain" };
             let _ = writeln!(out, "button agents-update-all {computer} {r}{}{}{look} | {words}", if self.waits(&Spot::UpdateAll) { " pressed" } else { "" }, focused(&Spot::UpdateAll));
         }
@@ -2771,10 +2817,10 @@ impl Agents {
                 }
             }
         }
-        if let Some(r) = layout.add {
+        if let Some(r) = layout.rect(self, &Spot::Add) {
             let _ = writeln!(out, "button agents-add {computer} {r}");
         }
-        if let Some(r) = layout.more {
+        if let Some(r) = layout.rect(self, &Spot::More) {
             let _ = writeln!(out, "button agents-more {computer} {r}");
         }
         for problem in &section.problems {
@@ -2799,11 +2845,11 @@ impl Agents {
         }
         // The version and what is said of it as they are laid out: none
         // that has no room.
-        let version = layout.parts.iter().find_map(|(part, r)| match part {
+        let version = layout.top.iter().chain(&layout.parts).find_map(|(part, r)| match part {
             Part::Version(words) => Some((words.as_str(), *r)),
             _ => None,
         });
-        let state = layout.parts.iter().find_map(|(part, r)| match part {
+        let state = layout.top.iter().chain(&layout.parts).find_map(|(part, r)| match part {
             Part::State(words, _) => Some((words.as_str(), *r)),
             _ => None,
         });
@@ -2817,7 +2863,7 @@ impl Agents {
         }
         let told = self.chosen_id().and_then(|id| self.reading(id));
         let clock = (limits::now(), new_tab::offset());
-        for (part, r) in layout.parts.iter().chain(&layout.foot) {
+        for (part, r) in layout.top.iter().chain(&layout.parts).chain(&layout.foot) {
             match part {
                 Part::Caption(words) => _ = writeln!(out, "agents-caption {name} | {words}"),
                 Part::Window(at) => {
@@ -2834,7 +2880,7 @@ impl Agents {
                     };
                     let _ = writeln!(out, "agents-{kind} {name} | {words}");
                 }
-                Part::Label(_) | Part::Rule | Part::Column(_) | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
+                Part::Label(_) | Part::Rule | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
                 // A variable of a computer that changes none, by its name; its
                 // value, dotted.
                 Part::Variable(variable) if variable.is_empty() => {}
@@ -2981,12 +3027,13 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, t
     }
 }
 
-/// A button: plain on the tile's ground, the accent's, quiet, or red.
+/// A button: plain on the tile's ground, the main action's blue, quiet,
+/// or red.
 pub(crate) fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
     use crate::app::look::{self as the, Kind, State};
     let kind = match look {
         Look::Plain => Kind::Plain,
-        Look::Primary => Kind::Primary,
+        Look::Primary => Kind::Main,
         Look::Danger => Kind::Danger,
         Look::Quiet => Kind::Quiet,
     };
@@ -3025,40 +3072,48 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_a_sheet_of_900_by_660_whose_list_narrows_first_and_nothing_overlaps_in_any_window() {
+    fn the_page_in_settings_keeps_its_list_292_wide_its_jobs_in_the_heads_and_nothing_overlaps_in_any_window() {
         let mut page = lab();
         for chosen in ["claude@work", "codex", "pi", "agy"] {
             page.choose(Pick::Profile(chosen.into()));
             for scale in [1., 2.] {
                 for (width, height) in [(1360., 850.), (1280., 800.), (900., 700.), (700., 600.), (480., 600.), (320., 480.)] {
                     let size = ((width * scale) as usize, (height * scale) as usize);
+                    // In Settings, as it is laid out there, and alone.
+                    for inside in [Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Profiles, size, scale)), None] {
+                    page.inside = inside;
                     let layout = page.lay_out(size, scale);
-                    let said = format!("{chosen} {width}×{height}@{scale}");
+                    let said = format!("{chosen} {width}×{height}@{scale} {}", if inside.is_some() { "in Settings" } else { "alone" });
                     let points = |r: Rect| (f64::from(r.width) / scale).round();
-                    if width >= 1000. {
-                        assert_eq!((points(layout.sheet), (f64::from(layout.sheet.height) / scale).round(), points(layout.list)), (900., 660., 292.), "{said}");
-                    }
-                    if width == 700. {
-                        assert_eq!((points(layout.sheet), points(layout.list)), (652., 220.), "{said}");
+                    if width >= 1000. && inside.is_some() {
+                        assert_eq!(points(layout.list), 292., "{said}");
+                        // Check Again and New Profile in the head's row.
+                        let head = layout.head;
+                        for spot in [Spot::Refresh, Spot::Add] {
+                            let r = layout.rect(&page, &spot).unwrap_or_else(|| panic!("{said}: no {spot:?}"));
+                            assert!(r.y >= head.y && r.y + r.height <= head.y + head.height, "{said}: {spot:?} {r:?}");
+                        }
                     }
                     assert!(layout.sheet.x >= 0 && layout.sheet.x + layout.sheet.width <= size.0 as i32 && layout.sheet.y + layout.sheet.height <= size.1 as i32, "{said}");
                     // The head's parts, and the detail's, lie apart, within
                     // the sheet.
-                    let mut head: Vec<Rect> = vec![layout.title, layout.refresh];
-                    head.extend(layout.update_all.iter().map(|(r, _)| *r).chain(layout.esc).chain(layout.tabs.iter().map(|(_, r)| *r)));
+                    let mut head: Vec<Rect> = layout.page_head.spots.parts.iter().map(|(_, r)| *r).collect();
+                    head.extend(layout.tabs.iter().map(|(_, r)| *r));
                     for (n, part) in head.iter().enumerate() {
                         assert!(part.x >= layout.sheet.x && part.x + part.width <= layout.sheet.x + layout.sheet.width, "{said}: {part:?}");
                         assert!(head[n + 1..].iter().all(|other| apart(part, other)), "{said}: {part:?} {head:?}");
                     }
-                    // What scrolls is seen in its view alone, over the foot.
+                    // What scrolls is seen in its view alone, under a
+                    // profile's head and over the foot.
                     let view = layout.detail_view;
                     let seen = |r: &Rect| r.y >= view.y && r.y + r.height <= view.y + view.height;
-                    let parts: Vec<(&Part, Rect)> = layout.parts.iter().filter(|(_, r)| seen(r)).chain(&layout.foot).filter(|(part, r)| r.width > 0 && !matches!(part, Part::Rule)).map(|(part, r)| (part, *r)).collect();
+                    let parts: Vec<(&Part, Rect)> = layout.top.iter().chain(layout.parts.iter().filter(|(_, r)| seen(r))).chain(&layout.foot).filter(|(part, r)| r.width > 0 && !matches!(part, Part::Rule)).map(|(part, r)| (part, *r)).collect();
                     for (n, (part, r)) in parts.iter().enumerate() {
                         assert!(r.x >= layout.detail.x && r.x + r.width <= layout.detail.x + layout.detail.width, "{said}: {part:?} {r:?}");
                         for (other, o) in &parts[n + 1..] {
                             assert!(apart(r, o), "{said}: {part:?} {r:?} over {other:?} {o:?}");
                         }
+                    }
                     }
                 }
             }
@@ -3094,10 +3149,11 @@ mod tests {
         let after = described.split("\nagents-says local.claude@work | Signs in separately · w@x.io\n").nth(1).unwrap_or_default();
         let folder = after.lines().find(|line| line.starts_with("agents-says local.claude@work | ")).unwrap_or_default();
         assert!(folder.ends_with("/claude-work"), "{described}");
-        // Where it has none, who stands before the folder under it.
+        // Where it has none, in a narrower window, who stands before the
+        // folder under the buttons.
         connection.keep_account("claude@work", "work@example.com");
         connection.keep_account("claude", "someone@example.com");
-        let described = page.describe((2720, 1700), 2.);
+        let described = page.describe((1300, 1700), 2.);
         let after = described.split("\nagents-says local.claude@work | Signs in separately\n").nth(1).unwrap_or_default();
         let said: Vec<&str> = after.lines().filter(|line| line.starts_with("agents-says local.claude@work | ")).take(2).collect();
         assert!(said.len() == 2 && said[0].ends_with(" | work@example.com ·") && said[1].ends_with("/claude-work"), "{described}");

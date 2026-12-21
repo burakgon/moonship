@@ -775,7 +775,7 @@ fn in_strip(app: &mut App, name: &str) -> bool {
 }
 
 #[test]
-fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_other() {
+fn the_sign_in_reads_its_sentence_over_two_buttons_side_by_side_and_its_folder_under_them() {
     let host = Client::new();
     let now = clock();
     lab(&host.0, now);
@@ -784,20 +784,19 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     open_page(&mut app);
     see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
-    // In the words of the form; who is signed in there, as Claude Code
-    // tells it with the reading, under it where the sentence has no room
-    // for it beside the buttons, before the folder.
-    see(&mut app, "\nagents-says local.claude@work | Signs in separately\n");
-    see(&mut app, "\nagents-says local.claude@work | work@example.com ·\n");
+    // In the words of the form, with who is signed in there, as Claude
+    // Code tells it with the reading, where the row has room for it.
+    see(&mut app, "\nagents-says local.claude@work | Signs in separately · work@example.com\n");
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
     let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
     assert!(line(&mut app, "button agents-sign-in local.claude@work ").ends_with(" | Sign In Again…"), "{}", app.scene());
     assert!(line(&mut app, "button agents-shared-login local.claude@work ").ends_with(" | Share Personal's sign-in"), "{}", app.scene());
-    assert!(again[0] == back[0] && again[2] == back[2] && back[1] >= again[1] + again[3], "{again:?} {back:?}");
-    // The folder under the sentence, to the left of the buttons.
+    // Side by side under the sentence, Sign In Again… first.
+    assert!(again[1] == back[1] && again[0] + again[2] < back[0], "{again:?} {back:?}");
+    // The folder under them.
     let says: Vec<String> = lines(&mut app, "agents-says local.claude@work ");
-    let sentence = says.iter().position(|said| said.ends_with(" | Signs in separately")).unwrap();
-    assert!(says[sentence + 1].ends_with(" | work@example.com ·") && says[sentence + 2].ends_with("/claude-work"), "{says:?}");
+    let sentence = says.iter().position(|said| said.ends_with(" | Signs in separately · work@example.com")).unwrap();
+    assert!(says[sentence + 1].ends_with("/claude-work"), "{says:?}");
     // In the detail alone: not in the list, the bar or its popover.
     let elsewhere: Vec<String> = app.scene().lines().filter(|line| line.contains("@example.com") && !line.starts_with("agents-says local.claude@work ")).map(str::to_owned).collect();
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
@@ -823,9 +822,12 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     holds(&mut app, "agents-says local.claude@work ", "/claude-work");
+    // The sentence still has room for who is signed in, and the buttons
+    // stay side by side under it.
+    holds(&mut app, "agents-says local.claude@work ", " | Signs in separately · work@example.com");
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
     let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
-    assert!(again[0] == back[0] && again[2] == back[2], "{again:?} {back:?}");
+    assert!(again[1] == back[1] && again[0] + again[2] < back[0], "{again:?} {back:?}");
 }
 
 #[test]
@@ -1182,11 +1184,12 @@ fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_compute
     to_variables(&mut app);
     app.click("agents-field env-name +");
     holds(&mut app, "agents-field env-name + ", " focused");
-    // In the detail's view, above the foot.
+    // In the detail's view, above the page's end: a profile has no foot,
+    // its Duplicate… and Remove… stand in its head.
     let number = |line: &str, at: usize| line.split(' ').nth(at).and_then(|n| n.parse::<i32>().ok()).unwrap();
     let field = line(&mut app, "agents-field env-name + ");
-    let foot = line(&mut app, "button agents-duplicate local.claude@work ");
-    assert!(number(&field, 4) + number(&field, 6) + 16 <= number(&foot, 4), "{field} {foot}");
+    let page = place(&line(&mut app, "agents page "));
+    assert!(number(&field, 4) + number(&field, 6) + 16 <= page[1] + page[3], "{field} {page:?}");
     app.ask("commit HTTPS_PROXY");
     send_key(&mut app, TAB, 0);
     holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " focused");
@@ -1217,11 +1220,11 @@ fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_compute
     assert!(profiles_file(&host.0).contains("\nenvironment = USED=20\n"), "{}", profiles_file(&host.0));
     app.click("button agents-unset local.claude@work +TERM");
     until(|| !app.scene().contains("+TERM"));
-    // The foot: Duplicate… at the left, Remove this profile at the right.
+    // The profile's head: Duplicate… then Remove…, on the name's line.
     let (duplicate, remove) = (line(&mut app, "button agents-duplicate local.claude@work "), line(&mut app, "button agents-remove local.claude@work "));
-    assert!(duplicate.ends_with(" | Duplicate…") && remove.ends_with(" | Remove this profile"), "{}", app.scene());
-    let x = |line: &str| line.split(' ').nth(3).unwrap().parse::<i32>().unwrap();
-    assert!(x(&duplicate) < x(&remove), "{duplicate} {remove}");
+    assert!(duplicate.ends_with(" | Duplicate…") && remove.ends_with(" | Remove…"), "{}", app.scene());
+    let at = |line: &str, n: usize| line.split(' ').nth(n).unwrap().parse::<i32>().unwrap();
+    assert!(at(&duplicate, 3) < at(&remove, 3) && at(&duplicate, 4) == at(&remove, 4), "{duplicate} {remove}");
 }
 
 #[test]
@@ -1242,7 +1245,7 @@ fn a_computer_of_before_shows_a_profiles_program_and_the_names_of_its_variables_
     see(&mut app, "\nagents-detail studio.claude@work ");
     // Its name, its value dotted, as since 0.28 the rows show one.
     holds(&mut app, "agents-variable studio.claude@work HTTPS_PROXY ", " dotted | HTTPS_PROXY");
-    holds(&mut app, "button agents-remove studio.claude@work ", " | Remove this profile");
+    holds(&mut app, "button agents-remove studio.claude@work ", " | Remove…");
     let scene = app.scene();
     for offered in ["button agents-change-program", "agents-field env-", "button agents-eye", "button agents-unset", "button agents-duplicate"] {
         assert!(!scene.contains(offered), "{offered}: {scene}");
@@ -1549,10 +1552,16 @@ fn to_variables(app: &mut App) {
 
 /// Turns the wheel over the detail by `lines`, down where less than none.
 fn wheel_detail(app: &mut App, lines: i32) {
-    // Over the detail or the form, just above its foot.
-    let foot = if app.scene().contains("\nbutton agents-form-cancel ") { "button agents-form-cancel " } else { "button agents-duplicate " };
-    let at = place(&line(app, foot));
-    app.ask(&format!("wheel {} {} {lines}", at[0] + 200, at[1] - 100));
+    // Over the form, just above its foot; over a profile, which has no
+    // foot, just above the page's end at its right.
+    let (x, y) = if app.scene().contains("\nbutton agents-form-cancel ") {
+        let at = place(&line(app, "button agents-form-cancel "));
+        (at[0] + 200, at[1] - 100)
+    } else {
+        let page = place(&line(app, "agents page "));
+        (page[0] + page[2] - 300, page[1] + page[3] - 100)
+    };
+    app.ask(&format!("wheel {x} {y} {lines}"));
     settled(app);
 }
 

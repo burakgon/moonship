@@ -4,7 +4,9 @@
 use super::*;
 use crate::app::picker;
 use crate::app::shortcuts::{self, Change};
+use crate::app::question::{Question, Tone, Words};
 use crate::app::shortcuts_page::{Asked, ShortcutsPage};
+use super::menu::{Menu, Offer};
 
 /// The tallest the page's card grows, in points: its rows scroll in it.
 const TALLEST: f64 = 680.;
@@ -133,13 +135,53 @@ impl Viewer {
                 let on = !self.settings.ghostty_keys;
                 self.write_keys(view, None, |path| settings::write_setting(path, "ghostty-keys", if on { "on" } else { "off" }));
             }
-            Asked::Change(change) => {
-                let (gone, added) = shortcuts::change(&self.settings.keybinds, &shortcuts::ghostty_now(), &change);
-                let taken = |value: &str| gone.as_ref().is_none_or(|gone| gone.iter().any(|line| line == value));
-                self.write_keys(view, Some(change.clone()), |path| settings::rewrite_lines(path, "keybind", taken, &added));
+            Asked::Change(change) => self.change_keys(view, change),
+            Asked::Menu(under, items) => {
+                // Reset All Keys… is there while nothing is set, not to be
+                // chosen.
+                let any = *map != shortcuts::Keymap::default() || self.settings.ghostty_keys;
+                // The head's "…" is at its end; the tabs' is after them.
+                let head = items.iter().any(|(_, word)| *word == "reset-all");
+                let mut menu = Menu::new();
+                for (words, word) in items {
+                    menu.add(words, Offer::Keys(word));
+                    if word == "reset-all" && !any {
+                        menu.off();
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
+                if head {
+                    self.menu_to_end(under);
+                }
             }
         }
         true
+    }
+
+    /// Writes a change of keys to the settings file.
+    pub(super) fn change_keys(&mut self, view: View, change: Change) {
+        let (gone, added) = shortcuts::change(&self.settings.keybinds, &shortcuts::ghostty_now(), &change);
+        let taken = |value: &str| gone.as_ref().is_none_or(|gone| gone.iter().any(|line| line == value));
+        self.write_keys(view, Some(change.clone()), |path| settings::rewrite_lines(path, "keybind", taken, &added));
+    }
+
+    /// A choice of the page's "…", or of its tabs that had no room.
+    pub(super) fn keys_more(&mut self, view: View, word: &'static str) {
+        match word {
+            "file" => self.open_settings_file(view),
+            // Asked first, over Settings, which stays as it was.
+            "reset-all" => {
+                let lines = vec![(Tone::Lost, "The keys the settings file sets go: each command has Moonship’s own again.".to_owned())];
+                let question = Question::new(Words { card: "reset-keys", cancel: "cancel", accept: "reset" }, "Reset every key?".to_owned(), lines, "Reset All Keys");
+                self.ask(view, super::confirm::Matter::ResetKeys, question);
+            }
+            word => {
+                if let Some(page) = self.screen.as_mut().and_then(|card| card.keys.as_mut()) {
+                    page.show_filter(word);
+                }
+            }
+        }
+        view.request_frame();
     }
 
     /// Writes what a change of the page makes of the settings file, and

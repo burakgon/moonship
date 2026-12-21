@@ -1,6 +1,7 @@
-//! The Browser page: a sheet over the dimmed window with the profiles of
-//! the browser on the left, what the chosen one is on the right, and the
-//! import of cookies from the person's own browsers in its place while
+//! The Browser page, a section of Settings: New Profile in the head, the
+//! profiles of the browser in a list on the left, the chosen one on the
+//! right under a head of its own with Clear Data… and Delete Profile…, and
+//! the import of cookies from the person's own browsers in its place while
 //! that is under way. Drawn, said and pressed here; the window keeps the
 //! profiles, runs what reads other browsers and tells the browser.
 use super::{
@@ -8,6 +9,7 @@ use super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
+    page,
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
@@ -23,19 +25,23 @@ use std::time::Instant;
 const WIDE: f64 = 840.;
 const HIGH: f64 = 660.;
 const HEAD: f64 = 56.;
-const LIST: f64 = 250.;
+const LIST: f64 = 292.;
 const ROW: f64 = 46.;
 const SITE: f64 = 34.;
-const LABEL: f64 = 132.;
+const LABEL: f64 = 152.;
+/// A profile's tile in the list, and in the head of its detail.
+const TILE: f64 = 34.;
+const ITEM_TILE: f64 = 44.;
 const CONTROL: f64 = 28.;
 const FOOT: f64 = 56.;
 
 /// What can be pressed, or hold the keys, on the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
-    Close,
     Row(String),
     Add,
+    /// The head's "…", where New Profile has no room.
+    HeadMore,
     Name,
     Colour(usize),
     NewPages,
@@ -62,9 +68,9 @@ pub enum Spot {
 impl Spot {
     fn word(&self) -> String {
         match self {
-            Spot::Close => "close".into(),
             Spot::Row(id) => format!("row-{id}"),
             Spot::Add => "add".into(),
+            Spot::HeadMore => "page-more".into(),
             Spot::Name => "name".into(),
             Spot::Colour(at) => format!("colour-{}", COLOURS[*at % COLOURS.len()].0.to_lowercase()),
             Spot::NewPages => "new-pages".into(),
@@ -160,6 +166,8 @@ pub enum Outcome {
     Privacy,
     /// A private page, the sheet closed.
     NewPrivate,
+    /// The menu of what the head had no room for, under its "…".
+    HeadMore(Rect),
 }
 
 /// What the page shows beside the profiles: the projects of this computer
@@ -199,12 +207,18 @@ pub struct BrowserPage {
     /// How far a profile's detail is scrolled, where the sheet is too low
     /// for all of it.
     detail_top: i32,
+    /// What the pointer's tip says now.
+    tip: Option<String>,
 }
 
 /// Where everything is.
 struct Layout {
     sheet: Rect,
+    /// The page's part of Settings' head, and an import's title in it.
+    page_head: page::HeadLaid,
     title: Rect,
+    /// The chosen profile's tile, in the head of its detail.
+    item_tile: Option<Rect>,
     list: Rect,
     body: Rect,
     spots: Vec<(Spot, Rect)>,
@@ -219,6 +233,9 @@ struct Layout {
     /// What is seen of a profile's detail, and how far it scrolls.
     detail: Rect,
     detail_most: i32,
+    /// The words of a profile's head, which stays where it is as what is
+    /// under it scrolls.
+    head_words: std::ops::Range<usize>,
 }
 
 impl Layout {
@@ -227,7 +244,9 @@ impl Layout {
             let clipped = match spot {
                 Spot::Row(_) => self.rows.contains(x, y),
                 Spot::Site(_) => self.sites.contains(x, y),
-                Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::Clear | Spot::Delete | Spot::NewPrivate => self.detail.contains(x, y),
+                // A profile's head stays: its Clear Data… and Delete
+                // Profile… are pressed wherever the rest has scrolled.
+                Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::NewPrivate => self.detail.contains(x, y),
                 _ => true,
             };
             clipped && r.contains(x, y)
@@ -246,7 +265,7 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
 impl BrowserPage {
     pub fn new(profiles: &Profiles, chosen: Option<&str>) -> Self {
         let chosen = chosen.filter(|id| profiles.known(id)).unwrap_or(DEFAULT).to_owned();
-        let mut page = BrowserPage { inside: None, chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0 };
+        let mut page = BrowserPage { inside: None, chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0, tip: None };
         page.choose(profiles, &chosen);
         page
     }
@@ -313,42 +332,40 @@ impl BrowserPage {
         if cfg!(target_os = "macos") && x < px(84.) {
             y = y.max(px(44.)).min((h - height).max(0));
         }
-        // In Settings, its place there: the crumb's row its head, with
-        // Settings' Esc, and of an import its title after the crumb.
+        // In Settings, its place there: Settings' head names the section,
+        // and the page's own head stands in its row up to the ×: New
+        // Profile, and of an import its title after the section's name.
         let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
         let mut spots = Vec::new();
-        let mut words = Vec::new();
+        let words = Vec::new();
         let head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
-        let title = match self.inside {
-            Some(place) => Rect { x: place.from + px(18.), y: head.y, width: (place.to - place.from - px(30.)).max(0), height: head.height },
-            None => {
-                // Its close, as Settings has it: Esc in a cap.
-                let esc = super::look::close_wide(scale);
-                let close = Rect { x: sheet.x + sheet.width - px(14.) - esc, y: head.y + (head.height - px(24.)) / 2, width: esc, height: px(24.) };
-                spots.push((Spot::Close, close));
-                Rect { x: sheet.x + px(24.), y: head.y, width: close.x - sheet.x - px(36.), height: head.height }
+        let at_most = facts.profiles.list.len() >= MOST;
+        let tip = at_most_words();
+        let buttons = head_buttons(at_most, &tip);
+        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(&buttons), scale);
+        for (part, r) in &page_head.spots.parts {
+            match part {
+                page::Part::Plain(0) if !at_most => spots.push((Spot::Add, *r)),
+                page::Part::More => spots.push((Spot::HeadMore, *r)),
+                _ => {}
             }
-        };
+        }
+        let from = self.inside.map_or(sheet.x + px(6.), |place| place.from) + px(18.);
+        let end = page_head.spots.parts.iter().map(|(_, r)| r.x).min().unwrap_or(head.x + head.width) - px(12.);
+        let title = Rect { x: from, y: head.y, width: (end - from).max(0), height: head.height };
         let body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: sheet.height - head.height };
         // A narrow sheet gives the list less room, never none.
         let list_w = if sheet.width < px(640.) { px(190.) } else { px(LIST) };
         let list = Rect { width: list_w, ..body };
-        let foot = px(48.);
-        let rows = Rect { x: list.x + px(10.), y: list.y + px(10.), width: list.width - px(20.), height: (list.height - px(20.) - foot).max(0) };
+        let rows = Rect { x: list.x + px(8.), y: list.y + px(8.), width: list.width - px(16.), height: (list.height - px(16.)).max(0) };
         let ids = facts.profiles.ids();
         for (at, id) in ids.iter().enumerate() {
-            let r = Rect { y: rows.y + at as i32 * px(ROW + 2.) - self.list_top, height: px(ROW), ..rows };
+            let r = Rect { y: rows.y + at as i32 * px(ROW) - self.list_top, height: px(ROW), ..rows };
             spots.push((Spot::Row(id.clone()), r));
         }
-        let add = Rect { x: list.x + px(12.), y: list.y + list.height - foot + px(8.), width: list.width - px(24.), height: px(32.) };
-        if facts.profiles.list.len() < MOST {
-            spots.push((Spot::Add, add));
-        } else {
-            words.push((add, format!("At most {MOST} profiles"), 1));
-        }
-        let most = ((ids.len() as i32) * px(ROW + 2.) - rows.height).max(0);
-        let detail = Rect { x: list.x + list.width + px(28.), y: body.y + px(22.), width: (body.x + body.width - list.x - list.width - px(56.)).max(0), height: body.height - px(22.) };
-        let mut layout = Layout { sheet, title, list, body, spots, words, field: None, rows, sites: Rect::default(), most, scale, detail: Rect { x: detail.x - px(6.), y: body.y + 1, width: sheet.x + sheet.width - detail.x, height: body.height - 2 }, detail_most: 0 };
+        let most = ((ids.len() as i32) * px(ROW) - rows.height).max(0);
+        let detail = Rect { x: list.x + list.width + px(24.), y: body.y + px(18.), width: (body.x + body.width - list.x - list.width - px(48.)).max(0), height: body.height - px(18.) };
+        let mut layout = Layout { sheet, page_head, title, item_tile: None, list, body, spots, words, field: None, rows, sites: Rect::default(), most, scale, detail: Rect { x: detail.x - px(6.), y: body.y + 1, width: sheet.x + sheet.width - detail.x, height: body.height - 2 }, detail_most: 0, head_words: 0..0 };
         match &self.import {
             Some(import) => self.lay_out_import(import, facts, detail, scale, &mut layout),
             None => self.lay_out_profile(facts, detail, scale, &mut layout),
@@ -361,13 +378,48 @@ impl BrowserPage {
         let profiles = facts.profiles;
         let id = self.chosen.as_str();
         let own = profiles.find(id).is_some();
-        let mut y = detail.y + px(56.) - self.detail_top;
         let x = detail.x;
+        let button = |text: &str| wide(Style::Tab, text, scale) + px(24.);
+        // Its head: the tile, the name and under it what it is; at the
+        // right Clear Data… and, of a profile of the person's own, Delete
+        // Profile…. On a line of their own under it where the name would
+        // keep less than 90 points. It stays where it is, its jobs in
+        // reach, as what is under it scrolls.
+        let top = detail.y;
+        let tile = Rect { x, y: top, width: px(ITEM_TILE), height: px(ITEM_TILE) };
+        layout.item_tile = Some(tile);
+        let mut jobs = Vec::new();
+        if id != PRIVATE {
+            jobs.push((Spot::Clear, button("Clear Data…")));
+            if own {
+                jobs.push((Spot::Delete, button("Delete Profile…")));
+            }
+        }
+        let after = tile.x + tile.width + px(14.);
+        let jobs_w: i32 = jobs.iter().map(|(_, w)| w + px(10.)).sum();
+        let wrap = !jobs.is_empty() && after + px(90.) + jobs_w > detail.x + detail.width;
+        let jobs_y = if wrap { top + px(ITEM_TILE + 10.) } else { top };
+        let mut right = detail.x + detail.width;
+        for (spot, w) in jobs.into_iter().rev() {
+            let w = w.min((right - detail.x).max(0));
+            layout.spots.push((spot, Rect { x: right - w, y: jobs_y, width: w, height: px(CONTROL) }));
+            right -= w + px(10.);
+        }
+        let name_end = if wrap { detail.x + detail.width } else { right + px(10.) - px(12.) };
+        let name = if self.focus == Some(Spot::Name) { visible(self.name.value.trim()) } else { profiles.name(id) };
+        let first = layout.words.len();
+        layout.words.push((Rect { x: after, y: top + px(1.), width: (name_end - after).max(0), height: px(24.) }, name, 4));
+        layout.words.push((Rect { x: after, y: top + px(26.), width: (name_end - after).max(0), height: px(18.) }, item_line(facts, id), 1));
+        layout.head_words = first..layout.words.len();
+        let high = px(ITEM_TILE + 18.) + if wrap { px(CONTROL + 10.) } else { 0 };
+        let under = top + high - px(10.);
+        layout.detail = Rect { y: under, height: (layout.detail.y + layout.detail.height - under).max(0), ..layout.detail };
+        let mut y = top + high - self.detail_top;
         let control_x = x + px(LABEL).min(detail.width / 3);
         let room = (detail.x + detail.width - control_x).max(0);
         // A note under a control, wrapped to its room, never cut short.
         let note = |layout: &mut Layout, y: &mut i32, text: String, tone: u8, after: f64| {
-            for line in wrap(&text, room, scale) {
+            for line in wrap_in(Style::Message, &text, room, scale) {
                 layout.words.push((Rect { x: control_x, y: *y, width: room, height: px(18.) }, line, tone));
                 *y += px(19.);
             }
@@ -380,33 +432,36 @@ impl BrowserPage {
             *y += px(28.);
         };
         let label = |layout: &mut Layout, y: i32, text: &str| layout.words.push((Rect { x, y, width: control_x - x - px(8.), height: px(CONTROL) }, text.into(), 0));
-        let button = |text: &str| wide(Style::Tab, text, scale) + px(24.);
+        // A row's sentence is its control's tip; what is said under a row
+        // is what the person needs to see: why a name was not kept, and of
+        // the built-in profiles what they are.
         caption(layout, &mut y, "Profile");
         label(layout, y, "Name");
         if own {
             let field = Rect { x: control_x, y, width: px(260.).min(room), height: px(CONTROL) };
             layout.spots.push((Spot::Name, field));
             layout.field = Some((Spot::Name, field));
-            y += px(CONTROL + 4.);
-            match &self.refused {
-                Some(why) => note(layout, &mut y, why.clone(), 2, 7.),
-                None => note(layout, &mut y, format!("At most {LONGEST} characters. Leaving the field keeps it."), 1, 7.),
+            y += px(CONTROL + 8.);
+            if let Some(why) = &self.refused {
+                y -= px(4.);
+                note(layout, &mut y, why.clone(), 2, 8.);
             }
             label(layout, y, "Colour");
-            // Eight of them in a row, closer where the room is narrow.
-            let side = px(22.);
+            // Eight of them in a row, closer and smaller where the room
+            // is narrow.
+            let side = px(22.).min((room - px(3.) - 7 * px(3.)) / 8).max(px(12.));
             let gap = ((room - 8 * side) / 7).clamp(px(3.), px(8.));
             for at in 0..COLOURS.len() {
                 layout.spots.push((Spot::Colour(at), Rect { x: control_x + px(3.) + at as i32 * (side + gap), y: y + (px(CONTROL) - side) / 2, width: side, height: side }));
             }
-            y += px(CONTROL + 4.);
-            note(layout, &mut y, "Marks its pages' tabs, beside their globe.".into(), 1, 11.);
+            y += px(CONTROL + 8.);
         } else {
             layout.words.push((Rect { x: control_x, y, width: room, height: px(CONTROL) }, profiles.name(id), 0));
             y += px(CONTROL + 4.);
             let said = if id == PRIVATE { "Built in. Its pages keep nothing: their cookies, storage and cache go as the last of them closes." } else { "Built in. Pages opened before there were profiles are in it." };
-            note(layout, &mut y, said.into(), 1, 11.);
+            note(layout, &mut y, said.into(), 1, 8.);
             if id == PRIVATE {
+                y += px(12.);
                 caption(layout, &mut y, "Pages");
                 label(layout, y, "Open");
                 layout.spots.push((Spot::NewPrivate, Rect { x: control_x, y, width: button("New Private Page"), height: px(CONTROL) }));
@@ -420,16 +475,16 @@ impl BrowserPage {
                     1 => format!("{lead}1 private page is open now."),
                     n => format!("{lead}{n} private pages are open now; they share their sign-ins until the last closes."),
                 };
-                note(layout, &mut y, said, 1, 11.);
+                note(layout, &mut y, said, 1, 8.);
             }
         }
         if id != PRIVATE {
+            y += px(12.);
             caption(layout, &mut y, "Pages");
             label(layout, y, "New pages");
             layout.spots.push((Spot::NewPages, Rect { x: control_x, y: y + px(4.), width: px(34.), height: px(20.) }));
             layout.words.push((Rect { x: control_x + px(44.), y, width: room - px(44.), height: px(CONTROL) }, "Open new pages in this profile".into(), 0));
-            y += px(CONTROL + 4.);
-            note(layout, &mut y, "Unless their project names another profile.".into(), 1, 11.);
+            y += px(CONTROL + 8.);
             label(layout, y, "Projects");
             let names = facts.project_names(id);
             let says = if names.is_empty() { "None".to_owned() } else { names.join(", ") };
@@ -437,40 +492,49 @@ impl BrowserPage {
             let r = Rect { x: control_x, y, width: choose, height: px(CONTROL) };
             layout.spots.push((Spot::Projects, r));
             layout.words.push((Rect { x: r.x + r.width + px(12.), y, width: (room - choose - px(12.)).max(0), height: px(CONTROL) }, says, 0));
-            y += px(CONTROL + 4.);
-            note(layout, &mut y, "Their pages open in it, an agent's too.".into(), 1, 11.);
+            y += px(CONTROL + 8.);
             if facts.imports {
+                y += px(12.);
                 caption(layout, &mut y, "Cookies");
                 label(layout, y, "Sign-ins");
                 layout.spots.push((Spot::Import, Rect { x: control_x, y, width: button("Import Cookies…"), height: px(CONTROL) }));
-                y += px(CONTROL + 4.);
-                note(layout, &mut y, "From Chrome, Safari or Firefox, for the sites you choose.".into(), 1, 11.);
+                y += px(CONTROL + 8.);
             }
-            caption(layout, &mut y, "Data");
-            let clear = Rect { x: control_x, y, width: button("Clear Data…"), height: px(CONTROL) };
-            label(layout, y, "Cookies, cache");
-            layout.spots.push((Spot::Clear, clear));
-            if own {
-                layout.spots.push((Spot::Delete, Rect { x: clear.x + clear.width + px(10.), y, width: button("Delete Profile…"), height: px(CONTROL) }));
-            }
-            y += px(CONTROL + 4.);
-            let open = facts.pages(id);
-            let said = match open {
-                0 => "No page is open in it now.".to_owned(),
-                1 => "1 page is open in it now.".to_owned(),
-                n => format!("{n} pages are open in it now."),
-            };
-            note(layout, &mut y, said, 1, 0.);
         }
-        // The foot line, where the profile leaves room for it; else what
-        // is below scrolls into the room.
-        let foot = layout.body.y + layout.body.height - px(FOOT) + px(18.);
+        // What every profile is, under the last of its rows; what is below
+        // the sheet scrolls into it.
+        y += px(8.);
+        note(layout, &mut y, "Kept on this Mac. Pages of two profiles share no cookie, storage or cache.".into(), 1, 0.);
         let bottom = layout.body.y + layout.body.height;
-        if y + self.detail_top + px(12.) <= foot {
-            layout.words.push((Rect { x: detail.x, y: foot, width: detail.width, height: px(18.) }, "Kept on this Mac. Pages of two profiles share no cookie, storage or cache.".into(), 1));
-        } else {
-            layout.detail_most = (y + self.detail_top + px(20.) - bottom).max(0);
-        }
+        layout.detail_most = (y + self.detail_top + px(20.) - bottom).max(0);
+    }
+
+    /// What a control says under the pointer: the sentence of its row.
+    fn tip(&self, spot: &Spot) -> Option<String> {
+        Some(match spot {
+            Spot::Name => format!("At most {LONGEST} characters. Leaving the field keeps it."),
+            Spot::Colour(_) => "Marks its pages' tabs, beside their globe.".into(),
+            Spot::NewPages => "Unless their project names another profile.".into(),
+            Spot::Projects => "Their pages open in it, an agent's too.".into(),
+            Spot::Import => "From Chrome, Safari or Firefox, for the sites you choose.".into(),
+            _ => return None,
+        })
+    }
+
+    /// The head's parts lit as the pointer, the press and the keys are.
+    fn lit(&self) -> page::Lit {
+        let of = |spot: &Option<Spot>| match spot {
+            Some(Spot::Add) => Some(page::Part::Plain(0)),
+            Some(Spot::HeadMore) => Some(page::Part::More),
+            _ => None,
+        };
+        page::Lit { hover: of(&self.hover), pressed: of(&self.held), keys: of(&self.focus) }
+    }
+
+    /// New Profile, chosen in the head's "…".
+    pub fn new_profile(&mut self, profiles: &mut Profiles, facts: &Facts, size: (usize, usize), scale: f64) -> Outcome {
+        let layout = self.lay_out(facts, size, scale);
+        self.press(Spot::Add, profiles, &layout)
     }
 
     fn lay_out_import(&self, import: &Import, facts: &Facts, detail: Rect, scale: f64, layout: &mut Layout) {
@@ -612,7 +676,7 @@ impl BrowserPage {
 
     /// The spots keys go to with Tab, in order.
     fn order(layout: &Layout) -> Vec<Spot> {
-        layout.spots.iter().map(|(spot, _)| spot.clone()).filter(|spot| !matches!(spot, Spot::Row(_) | Spot::Site(_) | Spot::Close)).collect()
+        layout.spots.iter().map(|(spot, _)| spot.clone()).filter(|spot| !matches!(spot, Spot::Row(_) | Spot::Site(_))).collect()
     }
 
     pub fn input(&mut self, view: View, event: &Event, profiles: &mut Profiles, facts: &Facts, size: (usize, usize), scale: f64) -> Outcome {
@@ -666,6 +730,13 @@ impl BrowserPage {
                             Some(_) => Pointer::Link,
                             None => Pointer::Arrow,
                         });
+                        // A control's sentence, and the head's tips: why
+                        // New Profile is off.
+                        let tip = page::tip_at(&layout.page_head.spots, mouse.x as i32, mouse.y as i32).or_else(|| spot.as_ref().and_then(|spot| self.tip(spot)));
+                        if tip != self.tip {
+                            view.tool_tip(tip.as_deref());
+                            self.tip = tip;
+                        }
                         self.hover = spot;
                         Outcome::Stay
                     }
@@ -800,7 +871,7 @@ impl BrowserPage {
                     };
                     self.focus = order.get(next).cloned();
                     // A control of the detail the keys go to comes into sight.
-                    let of_detail = matches!(self.focus, Some(Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::Clear | Spot::Delete | Spot::NewPrivate));
+                    let of_detail = matches!(self.focus, Some(Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::NewPrivate));
                     if let Some(r) = self.focus.as_ref().and_then(|focus| layout.rect(focus))
                         && self.import.is_none()
                         && of_detail
@@ -842,7 +913,7 @@ impl BrowserPage {
 
     fn press(&mut self, spot: Spot, profiles: &mut Profiles, layout: &Layout) -> Outcome {
         match spot {
-            Spot::Close => Outcome::Close,
+            Spot::HeadMore => layout.rect(&Spot::HeadMore).map_or(Outcome::Stay, Outcome::HeadMore),
             Spot::Row(id) => {
                 let changed = self.keep_name(profiles);
                 if self.import.as_ref().is_some_and(|import| matches!(import.step, Step::Importing { .. })) {
@@ -861,7 +932,7 @@ impl BrowserPage {
                         self.choose(profiles, &id);
                         self.name.select_all();
                         self.focus = Some(Spot::Name);
-                        let pitch = ((ROW + 2.) * layout.scale).round() as i32;
+                        let pitch = (ROW * layout.scale).round() as i32;
                         self.list_top = self.list_top.max(profiles.ids().len() as i32 * pitch - layout.rows.height).max(0);
                         Outcome::Changed
                     }
@@ -992,13 +1063,14 @@ impl BrowserPage {
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         let profiles = facts.profiles;
-        let title = match &self.import {
-            Some(import) => format!("Import Cookies into {}", profiles.name(&import.profile)),
-            None if self.inside.is_some() => String::new(),
-            None => "Browser Profiles".into(),
-        };
-        let style = if self.inside.is_some() { Style::Quiet } else { Style::Dialog };
-        p.text(layout.title, &title, style, Align::Start, if self.inside.is_some() { c.secondary } else { c.label });
+        // Its head: New Profile, off at the most there can be; while
+        // cookies are imported, into which profile.
+        let tip = at_most_words();
+        let buttons = head_buttons(profiles.list.len() >= MOST, &tip);
+        page::head(&mut p, &layout.page_head, &page_head(&buttons), self.lit(), theme, &mut |_, _, _| {});
+        if let Some(import) = &self.import {
+            p.text(layout.title, &format!("Import Cookies into {}", profiles.name(&import.profile)), Style::Quiet, Align::Start, c.secondary);
+        }
         let hair = p.px(1.).max(1);
         p.fill(Rect { x: layout.sheet.x, y: layout.body.y, width: layout.sheet.width, height: hair }, 0., theme.edge());
         p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., theme.edge());
@@ -1012,7 +1084,7 @@ impl BrowserPage {
             if chosen || lit(spot) {
                 p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
-            let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(30.)) / 2, width: p.px(30.), height: p.px(30.) };
+            let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
             draw_tile(&mut p, tile, profiles, id, theme);
             let x = tile.x + tile.width + p.px(11.);
             let text = Rect { x, width: (r.x + r.width - p.px(8.) - x).max(0), ..*r };
@@ -1032,13 +1104,6 @@ impl BrowserPage {
             p.text(Rect { y: r.y + p.px(24.), height: p.px(16.), ..text }, &under, Style::Message, Align::Start, c.tertiary);
         }
         p.marks.push(Mark::Clip(None));
-        if let Some(r) = layout.rect(&Spot::Add) {
-            if lit(&Spot::Add) || focused(&Spot::Add) {
-                p.fill(r, scale::HIGHLIGHT, theme.over());
-            }
-            p.sized(Rect { x: r.x + p.px(4.), width: p.px(16.), ..r }, Icon::Plus, 14., c.secondary);
-            p.text(Rect { x: r.x + p.px(28.), width: r.width - p.px(28.), ..r }, "New Profile", Style::Entry, Align::Start, c.label);
-        }
         // A profile's detail that scrolls is drawn inside what is seen of it.
         let clip_detail = self.import.is_none() && layout.detail_most > 0;
         let clip = |p: &mut Paint<'_, '_>, on: bool| {
@@ -1046,26 +1111,22 @@ impl BrowserPage {
                 p.marks.push(Mark::Clip(on.then_some(layout.detail)));
             }
         };
-        // The head of the right side.
-        if self.import.is_none() {
-            clip(&mut p, true);
-            let detail_x = layout.list.x + layout.list.width + p.px(28.);
-            let head = Rect { x: detail_x, y: layout.body.y + p.px(22.) - self.detail_top, width: layout.sheet.x + layout.sheet.width - detail_x - p.px(28.), height: p.px(40.) };
-            let tile = Rect { width: p.px(40.), ..head };
+        // The tile of the detail's head, which stays as the rest scrolls;
+        // its name and line are words.
+        if self.import.is_none()
+            && let Some(tile) = layout.item_tile
+        {
             draw_tile(&mut p, tile, profiles, &self.chosen, theme);
-            let name = profiles.name(&self.chosen);
-            let x = tile.x + tile.width + p.px(14.);
-            p.text(Rect { x, width: head.width - p.px(54.), ..head }, &name, Style::Headline, Align::Start, c.label);
-            clip(&mut p, false);
         }
-        for (r, text, tone) in &layout.words {
+        for (at, (r, text, tone)) in layout.words.iter().enumerate() {
             let (style, ink) = match tone {
                 1 => (Style::Message, c.tertiary),
                 2 => (Style::Message, theme.status_label("error")),
                 3 => (Style::Headline, c.label),
+                4 => (Style::Dialog, c.label),
                 _ => (Style::Entry, c.label),
             };
-            let of_detail = r.x >= layout.detail.x;
+            let of_detail = r.x >= layout.detail.x && !layout.head_words.contains(&at);
             clip(&mut p, of_detail);
             p.text(*r, text, style, Align::Start, ink);
             clip(&mut p, false);
@@ -1073,13 +1134,12 @@ impl BrowserPage {
         // The controls; the sites' rows inside their list alone.
         for (spot, r) in &layout.spots {
             let r = *r;
-            let of_detail = matches!(spot, Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::Clear | Spot::Delete | Spot::NewPrivate);
+            let of_detail = matches!(spot, Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::NewPrivate);
             clip(&mut p, of_detail);
             // A field scrolled out of sight shows no caret.
             let seen = !clip_detail || !of_detail || (r.y >= layout.detail.y && r.y + r.height <= layout.detail.y + layout.detail.height);
             match spot {
-                Spot::Row(_) | Spot::Add => {}
-                Spot::Close => super::look::close(&mut p, r, lit(spot), theme),
+                Spot::Row(_) | Spot::Add | Spot::HeadMore => {}
                 Spot::Name | Spot::Search => {
                     super::look::field(&mut p, r, super::look::State::REST.focused(focused(spot)), theme);
                     let (field, placeholder) = match spot {
@@ -1089,9 +1149,10 @@ impl BrowserPage {
                             None => continue,
                         },
                     };
-                    if let Some(at) = field.paint_in(Style::Entry, &mut p, theme, text_rect(r, scale), focused(spot), placeholder)
-                        && seen
-                    {
+                    // A field clips its words to itself: one the detail has
+                    // scrolled partly out of sight shows none, as they
+                    // would stand over the profile's head.
+                    if seen && let Some(at) = field.paint_in(Style::Entry, &mut p, theme, text_rect(r, scale), focused(spot), placeholder) {
                         caret = Some(at);
                     }
                     if *spot == Spot::Name
@@ -1215,6 +1276,11 @@ impl BrowserPage {
             let focus = if self.focus.as_ref() == Some(spot) { " focus" } else { "" };
             let _ = writeln!(out, "browser-button {} {r}{focus}", spot.word());
         }
+        if facts.profiles.list.len() >= MOST
+            && let Some((_, r)) = layout.page_head.spots.parts.iter().find(|(part, _)| *part == page::Part::Plain(0))
+        {
+            let _ = writeln!(out, "browser-button add {r} off | {}", at_most_words());
+        }
         if let Some((spot, _)) = &layout.field {
             let field = match spot {
                 Spot::Name => &self.name,
@@ -1240,8 +1306,47 @@ impl BrowserPage {
 impl Layout {
     /// How far the list of profiles scrolls.
     fn most_rows(&self, facts: &Facts, scale: f64) -> i32 {
-        ((facts.profiles.ids().len() as f64 * (ROW + 2.) * scale).round() as i32 - self.rows.height).max(0)
+        ((facts.profiles.ids().len() as f64 * ROW * scale).round() as i32 - self.rows.height).max(0)
     }
+}
+
+/// Why New Profile is off.
+fn at_most_words() -> String {
+    format!("At most {MOST} profiles")
+}
+
+/// The head's one button: New Profile, off at the most there can be.
+fn head_buttons(off: bool, tip: &str) -> [page::Button<'_>; 1] {
+    [page::Button { icon: Some(Icon::Plus), off, tip: if off { tip } else { "" }, ..page::Button::words("New Profile") }]
+}
+
+/// The page's part of Settings' head: no name of its own, Settings has it.
+fn page_head<'a>(buttons: &'a [page::Button<'a>]) -> page::Head<'a> {
+    page::Head { plain: buttons, ..page::Head::default() }
+}
+
+/// What a profile is, under its name in the head of its detail: as the
+/// list says it, with where new pages open and its projects.
+fn item_line(facts: &Facts, id: &str) -> String {
+    let profiles = facts.profiles;
+    let mut line = if profiles.find(id).is_some() {
+        "Its own cookies".to_owned()
+    } else if id == PRIVATE {
+        "Keeps nothing".to_owned()
+    } else {
+        "Built in".to_owned()
+    };
+    if id != PRIVATE && profiles.new_pages == id {
+        line.push_str(" · New pages open here");
+    }
+    match facts.project_names(id).len() {
+        0 => {}
+        1 => line.push_str(" · 1 project"),
+        n => {
+            let _ = write!(line, " · {n} projects");
+        }
+    }
+    line
 }
 
 /// Where a field's text goes in it.
@@ -1285,10 +1390,10 @@ enum Look {
 
 fn draw_button(p: &mut Paint<'_, '_>, r: Rect, text: &str, look: Look, over: bool, focused: bool, theme: &Theme) {
     use super::look::{Kind, State};
-    // The window's buttons: the one the page is for in the label's ink,
+    // The window's buttons: the one a step of the page is for in blue,
     // what destroys in red.
     let (kind, off) = match look {
-        Look::Accent => (Kind::Primary, false),
+        Look::Accent => (Kind::Main, false),
         Look::Off => (Kind::Plain, true),
         Look::Danger => (Kind::Danger, false),
         Look::Plain => (Kind::Plain, false),
@@ -1313,5 +1418,81 @@ fn draw_tile(p: &mut Paint<'_, '_>, tile: Rect, profiles: &Profiles, id: &str, t
             let icon = if id == PRIVATE { Icon::Private } else { Icon::Browser };
             p.sized(tile, icon, if tile.width > p.px(34.) { 20. } else { 16. }, c.secondary);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::settings_screen::{Place, Section};
+
+    fn apart(one: &Rect, other: &Rect) -> bool {
+        one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y
+    }
+
+    #[test]
+    fn in_settings_new_profile_is_in_the_head_a_profiles_jobs_in_its_own_and_nothing_overlaps() {
+        let mut profiles = Profiles::read("");
+        let work = profiles.add("Work").unwrap();
+        let projects = [("/p/orbit".to_owned(), "orbit".to_owned())];
+        let facts = Facts { profiles: &profiles, computer: "local", projects: &projects, pages: &[], imports: true };
+        for chosen in [work.as_str(), DEFAULT, PRIVATE] {
+            let mut page = BrowserPage::new(&profiles, Some(chosen));
+            for scale in [1., 2.] {
+                for (width, height) in [(1360., 850.), (1100., 760.), (700., 600.), (480., 600.)] {
+                    let size = ((width * scale) as usize, (height * scale) as usize);
+                    let place = Place::of(Section::Browser, size, scale);
+                    page.inside = Some(place);
+                    let layout = page.lay_out(&facts, size, scale);
+                    let said = format!("{chosen} {width}×{height}@{scale}");
+                    if width >= 1000. {
+                        assert_eq!((f64::from(layout.list.width) / scale).round(), LIST, "{said}");
+                    }
+                    // New Profile in the head's row; no button at the
+                    // list's foot.
+                    let add = layout.rect(&Spot::Add).or_else(|| layout.rect(&Spot::HeadMore)).unwrap_or_else(|| panic!("{said}: no New Profile"));
+                    assert!(add.y >= place.area.y && add.y + add.height <= place.area.y + place.head, "{said}: {add:?}");
+                    // Clear Data… and Delete Profile… in the head of the
+                    // detail, by its tile.
+                    let tile = layout.item_tile.unwrap();
+                    let jobs: Vec<Spot> = layout.spots.iter().map(|(spot, _)| spot.clone()).filter(|spot| matches!(spot, Spot::Clear | Spot::Delete)).collect();
+                    let expected = match chosen {
+                        PRIVATE => vec![],
+                        DEFAULT => vec![Spot::Clear],
+                        _ => vec![Spot::Delete, Spot::Clear],
+                    };
+                    assert_eq!(jobs, expected, "{said}");
+                    for spot in &jobs {
+                        let r = layout.rect(spot).unwrap();
+                        assert!(r.y < tile.y + tile.height + (40. * scale) as i32, "{said}: {spot:?} {r:?}");
+                    }
+                    // Nothing to press lies over another, and all of it is
+                    // within the sheet.
+                    let spots: Vec<(Spot, Rect)> = layout.spots.iter().filter(|(spot, _)| !matches!(spot, Spot::Row(_))).cloned().collect();
+                    for (n, (spot, r)) in spots.iter().enumerate() {
+                        assert!(r.x >= layout.sheet.x && r.x + r.width <= layout.sheet.x + layout.sheet.width, "{said}: {spot:?} {r:?}");
+                        for (other, o) in &spots[n + 1..] {
+                            assert!(apart(r, o), "{said}: {spot:?} {r:?} over {other:?} {o:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_says_what_it_is_under_its_name_and_its_rows_sentences_are_tips() {
+        let mut profiles = Profiles::read("");
+        let work = profiles.add("Work").unwrap();
+        let projects = [("/p/orbit".to_owned(), "orbit".to_owned())];
+        let facts = Facts { profiles: &profiles, computer: "local", projects: &projects, pages: &[], imports: true };
+        assert_eq!(item_line(&facts, &work), "Its own cookies");
+        assert_eq!(item_line(&facts, DEFAULT), "Built in · New pages open here");
+        assert_eq!(item_line(&facts, PRIVATE), "Keeps nothing");
+        let page = BrowserPage::new(&profiles, Some(&work));
+        assert_eq!(page.tip(&Spot::NewPages).as_deref(), Some("Unless their project names another profile."));
+        let said = page.describe(&facts, (2720, 1700), 2.);
+        assert!(!said.contains("Unless their project names another profile."), "{said}");
+        assert!(said.contains(" Kept on this Mac. Pages of two profiles share no cookie,"), "{said}");
     }
 }

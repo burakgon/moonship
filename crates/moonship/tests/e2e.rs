@@ -6702,7 +6702,7 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     assert!(has("File", "item New Workspace…\tcommand:\tn\t100000\t"), "{:#?}", menu("File"));
     assert!(has("File", "item New Tab\tcommand:\tt\t100000\t") && has("File", "item Close Tab\tcommand:\tw\t100000\t"), "{:#?}", menu("File"));
     assert!(has("Go", "item Search…\tcommand:\tp\t100000\t") && has("Go", "item Next Waiting Agent\tcommand:\tj\t100000\t"), "{:#?}", menu("Go"));
-    assert!(has("Go", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("Go"));
+    assert!(has("Go", "item Connect a Phone…\tcommand:\t"), "{:#?}", menu("Go"));
     assert!(has("View", "item Changes\tcommand:\tg\t180000\t"), "{:#?}", menu("View"));
     // As every Mac app's: the App's menu offers the Services, ...
     assert!(menus.contains("submenu Services\tservices"), "{menus}");

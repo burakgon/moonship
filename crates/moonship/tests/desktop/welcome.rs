@@ -86,6 +86,32 @@ fn children(app: &App) -> Vec<String> {
     String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect()
 }
 
+#[test]
+fn add_a_computer_on_the_first_start_page_opens_the_form_over_it_and_esc_leaves_the_page_as_it_was() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains("\npane 1 "));
+    app.ask("command 360");
+    see(&mut app, "\nwelcome-page ");
+    app.click("welcome-step devices");
+    see(&mut app, "\nwelcome-button add-computer ");
+    let page = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("welcome-")).map(str::to_owned).collect::<Vec<_>>();
+    let before = page(&mut app);
+    app.click("welcome-button add-computer");
+    // The form alone, over the page: no Settings under it.
+    see(&mut app, "\ncomputers-field address ");
+    assert!(line(&mut app, "computers card").ends_with(" add"), "{}", app.scene());
+    assert!(!app.scene().contains("\nsetting card "), "{}", app.scene());
+    // Esc closes it, and the page is as it was.
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\ncomputers card "));
+    assert!(!app.scene().contains("\nsetting card "), "{}", app.scene());
+    see(&mut app, "\nwelcome-page ");
+    assert_eq!(page(&mut app), before);
+}
+
 // Never on a Mac: there the press may bring the system's question about
 // the local network, which no test may raise.
 #[cfg(all(debug_assertions, target_os = "linux"))]

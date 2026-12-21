@@ -314,6 +314,107 @@ fn keys_on_the_card_reach_no_terminal_and_escape_unwinds_without_saving() {
     says(&mut app, "computers-field address", "text xdev@demo.local:2222");
 }
 
+/// The list's rows as they stand: where each is and what it says.
+fn rows_of(scene: &str) -> Vec<String> {
+    scene.lines().filter(|line| line.starts_with("computers-row ")).map(str::to_owned).collect()
+}
+
+/// The form is gone, and Settings stands as it stood: Computers and
+/// Phones, scrolled as far, its rows where they were.
+#[track_caller]
+fn given_back(app: &mut App, rows: &[String]) {
+    says(app, "computers card", " list");
+    let scene = app.scene();
+    assert!(scene.contains("\nsetting card ") && scene.contains("\nsetting-page computers-and-phones "), "{scene}");
+    assert_eq!(rows_of(&scene), rows, "{scene}");
+}
+
+#[test]
+fn the_form_opened_from_settings_stands_over_it_and_esc_command_w_and_cancel_give_it_back_as_it_was() {
+    let (here, there) = (Client::new(), Client::new());
+    stand_in(&here, &there);
+    for n in 1..=12 {
+        here.ok(&["bridge", "add", &format!("box-{n:02}"), &format!("dev@refused-{n:02}")]);
+    }
+    let id = here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.scene().contains("\npane "));
+    app.ask("computers");
+    says(&mut app, "computers-row box-01", "box-01");
+    // The list scrolled down a little.
+    let before = rows_of(&app.scene());
+    let card = place(&app.scene(), "computers card");
+    app.ask(&format!("wheel {} {} -3", card[0] + card[2] / 2, card[1] + card[3] * 2 / 3));
+    until(|| rows_of(&app.scene()) != before);
+    let rows = rows_of(&app.scene());
+    // Add a Computer…, in the page's head: the form over Settings, which
+    // stays under it. Esc gives Settings back.
+    app.click("computers-add");
+    says(&mut app, "computers card", " add");
+    assert!(app.scene().contains("\nsetting card "), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    given_back(&mut app, &rows);
+    // A row's Edit…: ⌘W, the same.
+    app.click("computers-more box-09");
+    app.choose("Edit…");
+    says(&mut app, "computers card", " edit");
+    assert!(app.scene().contains("\nsetting card "), "{}", app.scene());
+    app.ask("command 7");
+    given_back(&mut app, &rows);
+    // Cancel, the same.
+    app.click("computers-add");
+    says(&mut app, "computers card", " add");
+    app.click("computers-cancel");
+    given_back(&mut app, &rows);
+    // A press outside the form closes it alone: the list of sections under
+    // it keeps Computers and Phones.
+    app.click("computers-add");
+    says(&mut app, "computers card", " add");
+    let general = place(&app.scene(), "setting section-general");
+    let (x, y) = (general[0] + 8, general[1] + general[3] / 2);
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    app.ask(&format!("mouse up 0 {x} {y}"));
+    given_back(&mut app, &rows);
+    // Esc again closes Settings. Nothing reached the Terminal, nothing was
+    // dialed.
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nsetting card "));
+    assert!(!app.scene().contains("computers card "), "{}", app.scene());
+    assert!(here.ok(&["read", id.trim()]).trim().is_empty(), "keys reached the Terminal behind");
+    assert_eq!(dialed(&here), "");
+}
+
+#[test]
+fn connect_and_save_in_the_form_over_settings_do_what_they_did() {
+    let (here, there) = (Client::new(), Client::new());
+    stand_in(&here, &there);
+    here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.scene().contains("\npane "));
+    app.ask("computers");
+    // Save: a row's Edit…, another address; Settings is there again.
+    app.click("computers-more build");
+    app.choose("Edit…");
+    says(&mut app, "computers card", " edit");
+    app.ask("command 21");
+    app.ask("paste b@2001:db8::9 --port 2222");
+    app.click("computers-main");
+    says(&mut app, "computers card", " list");
+    assert!(app.scene().contains("\nsetting-page computers-and-phones "), "{}", app.scene());
+    assert!(saved(&here).contains("build\tb@2001:db8::9 --port 2222\t"), "{}", saved(&here));
+    // Connect: a new one connects and is shown, and Settings goes with
+    // the form.
+    app.click("computers-add");
+    says(&mut app, "computers card", " add");
+    app.ask("commit dev@studio.local");
+    app.click("computers-main");
+    until(|| app.scene().contains("active-computer studio "));
+    let scene = app.scene();
+    assert!(!scene.contains("computers card ") && !scene.contains("\nsetting card "), "{scene}");
+    assert!(saved(&here).contains("studio\tdev@studio.local\tonline"), "{}", saved(&here));
+}
+
 #[test]
 fn the_buttons_and_the_field_in_use_stay_in_sight_of_a_small_window() {
     let (here, there) = (Client::new(), Client::new());
@@ -327,16 +428,20 @@ fn the_buttons_and_the_field_in_use_stay_in_sight_of_a_small_window() {
     until(|| app.scene().contains("\npane "));
     app.ask("resize 320 240");
     app.ask("computers");
-    see(&mut app, "computers-add ");
+    see(&mut app, "computers-phone ");
     let scene = app.scene();
     let card = place(&scene, "computers card");
     let inside = |r: [i32; 4]| r[2] > 0 && r[3] > 0 && r[0] >= card[0] && r[1] >= card[1] && r[0] + r[2] <= card[0] + card[2] && r[1] + r[3] <= card[1] + card[3];
     let apart = |a: [i32; 4], b: [i32; 4]| a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
-    let (add, phone) = (place(&scene, "computers-add"), place(&scene, "computers-phone"));
-    assert!(inside(add) && inside(phone) && apart(add, phone), "{scene}");
+    // The page's head keeps Connect a Phone…; Add a Computer…, with no
+    // room of its own, is in its "…".
+    let (more, phone) = (place(&scene, "computers-page-more"), place(&scene, "computers-phone"));
+    assert!(inside(more) && inside(phone) && apart(more, phone) && !scene.contains("\ncomputers-add "), "{scene}");
     let row = place(&scene, "computers-button a-computer-with-a-rather-long-name");
     assert!(inside(row) && apart(row, place(&scene, "computers-more a-computer-with-a-rather-long-name")), "{scene}");
-    app.click("computers-add");
+    app.click("computers-page-more");
+    until(|| app.menu() == ["Add a Computer…"]);
+    app.choose("Add a Computer…");
     app.ask("commit dev@nowhere.example");
     app.click("computers-main");
     says(&mut app, "computers-hint", "wrong");

@@ -469,12 +469,8 @@ impl Viewer {
                     }
                 }
             }
-            Outcome::AddComputer => {
-                self.open_computers(view, None);
-                if let Some(card) = &mut self.computers {
-                    card.add();
-                }
-            }
+            // The form alone, over the page, which keeps its place.
+            Outcome::AddComputer => self.add_computer_alone(view),
             Outcome::ConnectPhone => self.pair_phone(view),
         }
     }

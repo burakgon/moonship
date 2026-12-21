@@ -168,11 +168,19 @@ impl Viewer {
             Outcome::Refresh => card.ask(&view.waker(), true),
             Outcome::More(under) => {
                 let mut menu = Menu::new();
-                menu.add("Open Profiles File", Offer::AgentChange(card.tab, String::new(), Change::File));
-                // What the menu's Install Moonship's Skill and Hook… does:
-                // a part of setting up agents, so here too.
-                menu.add("Install Moonship’s Skill and Hook…", Offer::Command(Command::SetUpAgents));
+                // What the head had no room for, first.
+                for (words, word) in card.folded_head(self.size, self.glyphs.scale) {
+                    menu.add(words, Offer::AgentsHead(word));
+                }
+                if card.has_file() {
+                    menu.rule();
+                    menu.add("Open Profiles File", Offer::AgentChange(card.tab, String::new(), Change::File));
+                    // What the menu's Install Moonship's Skill and Hook…
+                    // does: a part of setting up agents, so here too.
+                    menu.add("Install Moonship’s Skill and Hook…", Offer::Command(Command::SetUpAgents));
+                }
                 self.offer_at(view, menu, Some(under));
+                self.menu_to_end(under);
             }
             Outcome::Models(under) | Outcome::Efforts(under) => {
                 let effort = matches!(outcome_kind, Some(true));
@@ -334,6 +342,15 @@ impl Viewer {
     }
 
     /// What a menu of the page chose.
+    /// What the Agents page's head had no room for, chosen in its "…".
+    pub(super) fn agents_head(&mut self, view: View, word: &'static str) {
+        let Some(card) = &mut self.agents_card else { return };
+        if matches!(card.head_chosen(word, &view.waker()), Outcome::Refresh) {
+            card.ask(&view.waker(), true);
+        }
+        view.request_frame();
+    }
+
     pub(super) fn agent_change(&mut self, view: View, section: usize, id: String, change: Change) {
         let Some(card) = &mut self.agents_card else { return };
         if change == Change::File {

@@ -280,6 +280,30 @@ pub struct Place {
     pub to: i32,
 }
 
+impl Place {
+    /// Where Settings shows the page `section` in a window of `size`, as
+    /// a page's tests lay it out.
+    #[cfg(test)]
+    pub fn of(section: Section, size: (usize, usize), scale: f64) -> Place {
+        let settings = Settings::default();
+        let now = Now { settings: &settings, chosen: SettingsScreen::remembered(&settings, (crate::app::theme::LIGHT, crate::app::theme::OLED)) };
+        let mut card = SettingsScreen::new();
+        card.section = section;
+        card.page(&now, size, scale).map(|(_, place)| place).expect("a page section")
+    }
+
+    /// Where a page lays its own head, with no name of its own: in the
+    /// crumb's row, its state ten points after the section's name and its
+    /// last control a gap before ×; in a narrow window, across the band of
+    /// its own under the crumb.
+    pub fn head_rect(&self, scale: f64) -> Rect {
+        let px = |n: f64| (n * scale).round() as i32;
+        let x = self.from - px(page::LEFT - 10.);
+        let end = self.to + px(page::RIGHT - page::GAP);
+        Rect { x, y: self.area.y, width: (end - x).max(0), height: self.head }
+    }
+}
+
 /// A section of the page, in the list at the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -456,8 +480,8 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Projects, "Actions", "each project, under Actions", "dev test lint build run command key edit"),
     (Row::Projects, "Git hooks", "each project, under Git Hooks", "hooks husky pre-commit hookspath allowed programs"),
     (Row::Projects, "Cleanup", "Defaults for all projects, and each project, under Cleanup; Clean up workspaces in the list", "untouched merged delete old workspaces room space"),
-    (Row::Projects, "Remove from Moonship", "each project's “…”", "forget project delete remove"),
-    (Row::Projects, "Add project", "the list's foot: a folder, a clone, or a new project", "clone github repository new folder address"),
+    (Row::Projects, "Remove from Moonship", "each project's “…”, asked first", "forget project delete remove"),
+    (Row::Projects, "Add project", "in the head of the page: a folder, a clone, or a new project", "clone github repository new folder address"),
     (Row::Projects, "Projects go to", "Defaults for all projects, under Adding projects", "clone folder developer location ghq owner host"),
     (Row::Profiles, "Sign-in", "each profile, under Profile: Sign In…, again or separately", "sign in login log in account auth keychain"),
     (Row::Profiles, "Program", "each profile, under Profile", "program path binary executable claude codex"),
@@ -467,22 +491,22 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Profiles, "Colour", "each profile, under Where it is named", "colour color mark tab picker"),
     (Row::Profiles, "In pickers", "each profile, under Where it is named", "picker hide hidden offer show"),
     (Row::Profiles, "When its plan is used up", "each profile: the profile that starts in its place", "plan used up limit quota fallback instead"),
-    (Row::Profiles, "New profile", "the list of each computer's profiles", "add new profile account second"),
+    (Row::Profiles, "New profile", "in the head of the page", "add new profile account second"),
     (Row::Browser, "New pages", "each profile, under Pages: Open new pages in this profile", "default open new pages tab profile"),
     (Row::Browser, "Projects", "each profile, under Pages: the projects whose pages open in it", "project pages agent open in"),
     (Row::Browser, "New Private Page", "the private profile, under Pages", "private incognito page window"),
     (Row::Browser, "Import Cookies…", "each profile, under Cookies: from Chrome, Safari or Firefox", "cookies import sign-ins login chrome safari firefox arc brave edge"),
-    (Row::Browser, "Clear Data…", "each profile, under Data", "clear data cookies cache storage forget"),
-    (Row::Browser, "Delete Profile…", "each profile, under Data", "delete remove profile"),
-    (Row::Shortcuts, "Find a command or keys", "the field at the top: a command by its name, or Record Keys for who has them", "find search command record keys who has"),
-    (Row::Shortcuts, "Changed", "the filters at the top: the keys the settings file changed", "changed custom own keybind"),
-    (Row::Shortcuts, "Without Keys", "the filters at the top: the commands that have none", "without keys unbound none no keys"),
-    (Row::Shortcuts, "Open Settings File", "beside the filters", "settings file keybind text edit"),
-    (Row::Shortcuts, "Reset All Keys", "the foot of the page", "reset all keys defaults restore"),
+    (Row::Browser, "Clear Data…", "the head of each profile", "clear data cookies cache storage forget"),
+    (Row::Browser, "Delete Profile…", "the head of each profile", "delete remove profile"),
+    (Row::Shortcuts, "Find a command or keys", "the field in the head of the page: a command by its name, or Record Keys for who has them", "find search command record keys who has"),
+    (Row::Shortcuts, "Changed", "the tabs at the top: the keys the settings file changed", "changed custom own keybind"),
+    (Row::Shortcuts, "Without Keys", "the tabs at the top: the commands that have none", "without keys unbound none no keys"),
+    (Row::Shortcuts, "Open Settings File", "the page's “…”", "settings file keybind text edit"),
+    (Row::Shortcuts, "Reset All Keys", "the page's “…”, asked first", "reset all keys defaults restore"),
     (Row::Shortcuts, "Take Over", "a command whose new keys another has", "conflict taken take over duplicate keys"),
     (Row::Computers, "Phones", "under the computers: each paired phone, with Revoke", "phone iphone ipad paired revoke access direct"),
-    (Row::Computers, "Connect a Phone…", "at the foot of the list", "pair phone qr code direct"),
-    (Row::Computers, "Add a Computer…", "at the foot of the list", "ssh remote computer host server"),
+    (Row::Computers, "Connect a Phone…", "in the head of the page", "pair phone qr code direct"),
+    (Row::Computers, "Add a Computer…", "in the head of the page", "ssh remote computer host server"),
 ];
 
 /// Every row this computer has, in the order of the page.

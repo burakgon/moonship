@@ -115,3 +115,99 @@ fn find_in_project_and_welcome_do_on_a_key_what_their_rows_on_the_shortcuts_page
     key(&mut app, 0x35, 0, "\u{1b}");
     until(|| !app.scene().contains("\nwelcome-page "));
 }
+
+/// The four numbers of a rectangle that follow the first `skip` words of a
+/// line of the scene.
+fn rect_of(line: &str, skip: usize) -> [i32; 4] {
+    let words: Vec<&str> = line.split(' ').collect();
+    [0, 1, 2, 3].map(|i| words.get(skip + i).and_then(|word| word.parse().ok()).unwrap_or_else(|| panic!("no rectangle in {line:?}")))
+}
+
+#[test]
+fn the_shortcuts_head_holds_the_find_field_and_its_menu_asks_before_every_key_is_reset() {
+    let host = Client::new();
+    let mut app = window(&host);
+    app.ask("command 230");
+    see(&mut app, "\nkeys page ");
+    // The find field and "…" stand in Settings' head, over the page; the
+    // filters are tabs under it, All chosen.
+    let page = rect_of(&line(&mut app, "keys page "), 2);
+    for part in ["keys find ", "keys more "] {
+        let r = rect_of(&line(&mut app, part), 2);
+        assert!(r[1] + r[3] <= page[1], "{part}{r:?} over {page:?}: {}", app.scene());
+    }
+    assert!(line(&mut app, "keys-filter all ").ends_with(" on"), "{}", app.scene());
+    app.click("keys-filter keyless");
+    until(|| line(&mut app, "keys-filter keyless ").ends_with(" on"));
+    app.click("keys-filter all");
+    until(|| line(&mut app, "keys-filter all ").ends_with(" on"));
+    // Ghostty's keys on one line at the foot.
+    assert!(line(&mut app, "keys ghostty ").contains(" off | "), "{}", app.scene());
+    app.click("keys ghostty");
+    until(|| line(&mut app, "keys ghostty ").contains(" on | "));
+    // "…": the settings file, and Reset All Keys…, which asks first over
+    // Settings; Esc and Cancel leave the page as it was.
+    for answer in ["esc", "cancel"] {
+        app.click("keys more");
+        until(|| !app.menu().is_empty());
+        assert_eq!(app.menu(), ["Open Settings File", "Reset All Keys…"]);
+        app.choose("Reset All Keys…");
+        see(&mut app, "\nreset-keys ");
+        assert!(app.scene().contains("Reset every key?"), "{}", app.scene());
+        assert!(app.scene().contains("\nsetting-page keyboard-shortcuts "), "{}", app.scene());
+        match answer {
+            "esc" => key(&mut app, 0x35, 0, "\u{1b}"),
+            _ => app.click("reset-keys cancel"),
+        }
+        until(|| !app.scene().contains("\nreset-keys "));
+        see(&mut app, "\nkeys page ");
+        assert!(line(&mut app, "keys ghostty ").contains(" on | "), "{}", app.scene());
+    }
+    // Answered, the keys the settings file sets go, and the page stays.
+    let file = host.0.join("config/settings");
+    let had = std::fs::read_to_string(&file).unwrap_or_default();
+    std::fs::write(&file, format!("{had}keybind = super+shift+k=new_split:right\n")).unwrap();
+    until(|| line(&mut app, "keys-filter changed ").ends_with(" 1"));
+    app.click("keys more");
+    until(|| !app.menu().is_empty());
+    app.choose("Reset All Keys…");
+    see(&mut app, "\nreset-keys ");
+    app.click("reset-keys reset");
+    until(|| !app.scene().contains("\nreset-keys "));
+    until(|| !std::fs::read_to_string(&file).unwrap_or_default().contains("keybind"));
+    until(|| line(&mut app, "keys-filter changed ").ends_with(" 0"));
+    assert!(app.scene().contains("\nsetting-page keyboard-shortcuts "), "{}", app.scene());
+}
+
+#[test]
+fn tabs_with_no_room_go_into_the_rows_more_and_one_chosen_there_stands_in_the_row() {
+    let host = Client::new();
+    let mut app = window(&host);
+    app.ask("command 230");
+    see(&mut app, "\nkeys page ");
+    // Narrower and narrower, until the tabs from the last go into the
+    // row's "…"; the chosen one stays in the row.
+    let folded = (0..10).map(|i| 400 - 20 * i).any(|width| {
+        app.ask(&format!("resize {width} 700"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(600);
+        loop {
+            if app.scene().contains("\nkeys more-tabs ") {
+                return true;
+            }
+            if std::time::Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    });
+    assert!(folded, "{}", app.scene());
+    assert!(line(&mut app, "keys-filter all ").ends_with(" on"), "{}", app.scene());
+    assert!(!app.scene().contains("\nkeys-filter keyless "), "{}", app.scene());
+    app.click("keys more-tabs");
+    until(|| !app.menu().is_empty());
+    let menu = app.menu();
+    assert!(menu.iter().any(|item| item == "Without Keys"), "{menu:?}");
+    app.choose("Without Keys");
+    until(|| line(&mut app, "keys-filter keyless ").ends_with(" on"));
+    assert!(app.scene().contains("\nsetting-page keyboard-shortcuts "), "{}", app.scene());
+}

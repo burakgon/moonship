@@ -724,7 +724,6 @@ pub static PLACES: [Place; 36] = [
             row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of rows up, or down").act("page"),
             row(&[RET], "Record new keys for the command").when("on a command").act("record"),
             row(&[RET], "Show the place's keys, or fold them away").when("on a place").act("fold"),
-            row(&[ESC], "Say no more of Reset Every Key").when("after Reset All Keys").act("unsure"),
             row(&[ESC], "Empty what is found, then the filter, then go back").act("back"),
             row(&[RET], "Give the command the keys another has").when("while recording, on keys taken").act("give"),
             row(&[ESC], "Leave the keys with the one that has them").when("while recording, on keys taken").act("keep"),

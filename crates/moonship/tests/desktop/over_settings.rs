@@ -25,23 +25,20 @@ fn orbit(host: &Client) -> App {
     app
 }
 
-/// Settings › Projects, on Orbit's actions: where the page stands then,
-/// scrolled down to them.
+/// Settings › Projects, on Orbit's Actions tab: where Add Action stands
+/// then.
 #[track_caller]
 fn at_orbits_actions(app: &mut App) -> [i32; 4] {
     app.ask("settings projects");
     see(app, "\nprojects-row Orbit ");
     app.click("projects-row Orbit");
-    see(app, "\nprojects-choice jump-actions ");
-    // Once the actions are read, where Add Action stands before the jump.
-    see(app, "\nbutton projects-add-action ");
-    let before = app.scene().lines().find(|line| line.starts_with("button projects-add-action ")).map(str::to_owned).unwrap();
-    app.click("projects-choice jump-actions");
+    // Its tabs under its head; New Work shows first, Actions once chosen.
+    see(app, "\nprojects-part actions ");
+    assert!(app.scene().lines().any(|line| line.starts_with("projects-part new-work ") && line.contains(" chosen")), "{}", app.scene());
+    app.click("projects-part actions");
     until(|| app.scene().lines().any(|line| line.starts_with("button projects-add-action ") && !line.contains(" hidden")));
-    let add = rect_of(&app.scene(), "button projects-add-action ");
-    // The page scrolled: Add Action was out of sight, or lower.
-    assert!(before.contains(" hidden") || rect_of(&before, "button projects-add-action ")[1] > add[1], "{before}\n{}", app.scene());
-    add
+    assert!(app.scene().lines().any(|line| line.starts_with("projects-part actions ") && line.contains(" chosen")), "{}", app.scene());
+    rect_of(&app.scene(), "button projects-add-action ")
 }
 
 /// The sheet is gone, and Settings stands as it stood: the same section,
@@ -150,4 +147,43 @@ fn the_actions_sheet_opened_from_the_window_closes_as_before() {
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nactions-page sheet "));
     assert!(!app.scene().contains("\nsetting card "), "{}", app.scene());
+}
+
+/// Remove from Moonship…, in a project's "…", is asked in a question over
+/// Settings: Esc and Cancel give Settings back as it was. Remove asks the
+/// computer, which refuses while the project's Terminal is open: said on
+/// the page, under its tabs.
+#[test]
+fn a_projects_remove_is_asked_over_settings_which_stays_as_it_was() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let add = at_orbits_actions(&mut app);
+    let ask = |app: &mut App| {
+        app.click("button projects-more");
+        until(|| app.menu().contains(&"Remove from Moonship…".to_owned()));
+        let menu = app.menu();
+        assert!(menu.contains(&"Pin to Top".to_owned()) && menu.contains(&"Archive".to_owned()) && menu.last().map(String::as_str) == Some("Remove from Moonship…"), "{menu:?}");
+        app.choose("Remove from Moonship…");
+        see(app, "\nremove-project card ");
+        let scene = app.scene();
+        assert!(scene.contains("Remove “Orbit” from Moonship?") && scene.contains("It does not delete the folder or its workspaces."), "{scene}");
+        // Asked over Settings, which stays under it.
+        assert!(scene.contains("\nsetting-page projects "), "{scene}");
+    };
+    ask(&mut app);
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nremove-project card "));
+    let scene = app.scene();
+    assert!(scene.contains("\nsetting-page projects ") && scene.lines().any(|line| line.starts_with("projects-row Orbit ") && line.contains(" chosen")), "{scene}");
+    assert_eq!(rect_of(&scene, "button projects-add-action "), add, "{scene}");
+    ask(&mut app);
+    app.click("remove-project cancel");
+    until(|| !app.scene().contains("\nremove-project card "));
+    assert_eq!(rect_of(&app.scene(), "button projects-add-action "), add);
+    ask(&mut app);
+    app.click("remove-project remove");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.contains(" warning | Close the project’s Terminal first")));
+    let scene = app.scene();
+    assert!(scene.contains("\nsetting-page projects ") && scene.lines().any(|line| line.starts_with("projects-row Orbit ") && line.contains(" chosen")), "{scene}");
+    assert!(host.0.join("Orbit").is_dir());
 }

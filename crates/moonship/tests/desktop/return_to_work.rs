@@ -181,7 +181,7 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             "command 44", // Rename Terminal
             "command 52", // Set Up Agents
             #[cfg(target_os = "macos")]
-            "command 66", // Connect Phone
+            "command 66", // Connect a Phone…
             "button new-workspace",
             "button search",
             "button computers",

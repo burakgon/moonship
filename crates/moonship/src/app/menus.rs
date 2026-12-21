@@ -101,7 +101,7 @@ pub enum Command {
     MarkupBrowser = 61,
     Computers = 62,
     DevelopmentServers = 63,
-    // 65 was Moonship Direct…: Connect Phone… opens the same window, with
+    // 65 was Moonship Direct…: Connect a Phone… opens the same window, with
     // all it sets. Never used again.
     PairPhone = 66,
     Review = 67,
@@ -702,7 +702,7 @@ pub const APP: [Menu; 7] = [
             Do("New Issue…", Command::NewIssue as isize, "", 0),
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
-            Do("Connect Phone…", Command::PairPhone as isize, "", 0),
+            Do("Connect a Phone…", Command::PairPhone as isize, "", 0),
             Separator,
             Do("Notifications", Command::Notifications as isize, "i", COMMAND | SHIFT),
             Do("Archived Workspaces…", Command::ArchivedWorkspaces as isize, "", 0),

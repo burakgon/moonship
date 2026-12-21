@@ -56,11 +56,11 @@ impl Viewer {
 impl Viewer {
     /// A choice of the "…" of a project's page.
     pub(super) fn project_more(&mut self, view: View, word: &'static str) {
-        let (size, scale) = (self.size, self.glyphs.scale);
         let Some(page) = &mut self.projects_page else { return };
-        let outcome = page.more_chosen(word, &view.waker(), size, scale);
-        if let crate::app::projects_page::Outcome::Reveal(folder) = outcome {
-            self.reveal(&folder);
+        match page.more_chosen(word, &view.waker()) {
+            crate::app::projects_page::Outcome::Reveal(folder) => self.reveal(&folder),
+            crate::app::projects_page::Outcome::Remove(tab, root) => self.ask_to_remove_project(view, tab, root),
+            _ => {}
         }
         view.request_frame();
     }

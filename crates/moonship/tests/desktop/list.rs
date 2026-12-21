@@ -52,7 +52,7 @@ fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app) == ["Atlas", "Orbit"] && app.row("local.Orbit").is_some_and(|row| row.aside == "main"));
     let items = app.menu_of("workspace local.Orbit");
-    for item in ["New Tab", "New Workspace from Here…", "Pin to the Top of the List", FOLDER_WINDOW] {
+    for item in ["New Tab", "New Workspace from Here…", "Pin to Top", FOLDER_WINDOW] {
         assert!(items.contains(&item.to_owned()), "no {item} in {items:?}");
     }
     // Without going there first.
@@ -64,9 +64,9 @@ fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     app.choose(FOLDER_WINDOW);
     assert_eq!(app.ask("opened").trim(), format!("ok {}", host.0.join("Orbit").canonicalize().unwrap().display()));
     app.menu_of("workspace local.Orbit");
-    app.choose("Pin to the Top of the List");
+    app.choose("Pin to Top");
     until(|| rows(&mut app) == ["Orbit", "Atlas"]);
-    assert!(!app.menu_of("workspace local.Orbit").contains(&"Pin to the Top of the List".to_owned()));
+    assert!(!app.menu_of("workspace local.Orbit").contains(&"Pin to Top".to_owned()));
     app.choose("Unpin");
     until(|| rows(&mut app) == ["Atlas", "Orbit"]);
 }
@@ -431,14 +431,14 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     for item in &items {
         assert!(seen.insert(item.clone()), "{item} twice in {items:?}");
     }
-    for item in ["Project Settings…", "Pin to the Top of the List", "Archive", "Remove from Moonship…"] {
+    for item in ["Project Settings…", "Pin to Top", "Archive", "Remove from Moonship…"] {
         assert!(items.contains(&item.to_owned()), "no {item} in {items:?}");
     }
     for gone in ["Setup Command…", "Remove from List…"] {
         assert!(!items.contains(&gone.to_owned()), "{gone} in {items:?}");
     }
     let at = |item: &str| items.iter().position(|it| it == item).unwrap();
-    assert!(at("Pin to the Top of the List") + 1 == at("Archive") && at("Project Settings…") < at("Remove from Moonship…"), "{items:?}");
+    assert!(at("Pin to Top") + 1 == at("Archive") && at("Project Settings…") < at("Remove from Moonship…"), "{items:?}");
     // Archived, it leaves the list; shown again, its menu takes it back.
     app.choose("Archive");
     until(|| !rows(&mut app).contains(&"Orbit".to_owned()));

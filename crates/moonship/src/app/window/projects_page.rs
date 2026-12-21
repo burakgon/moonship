@@ -61,6 +61,48 @@ impl Viewer {
         self.tend_settings_pages(view);
     }
 
+    /// A menu of the Projects page under `under`: its words, and a rule
+    /// where a word is empty.
+    fn project_menu(&mut self, view: View, under: Rect, items: Vec<(String, &'static str)>) {
+        let mut menu = Menu::new();
+        for (title, word) in items {
+            if word.is_empty() {
+                menu.rule();
+            } else {
+                menu.choose(title, false, Offer::ProjectMore(word));
+            }
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// The tab of the project's page `key` names, as a link to it asks.
+    pub(super) fn show_project_tab(&mut self, key: &str) {
+        if let Some(page) = &mut self.projects_page {
+            page.show_named(key);
+        }
+    }
+
+    /// Remove from Moonship…, asked over the page: the folder and its
+    /// workspaces stay.
+    pub(super) fn ask_to_remove_project(&mut self, view: View, tab: usize, root: String) {
+        let name = self.projects_page.as_ref().and_then(|page| page.sections.get(tab)?.listed(&root)).map_or_else(|| root.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&root).to_owned(), |listed| listed.name.clone());
+        let lines = vec![
+            (crate::app::question::Tone::Plain, "Moonship forgets this project, its rows in the list and its settings here.".to_owned()),
+            (crate::app::question::Tone::Plain, "It does not delete the folder or its workspaces.".to_owned()),
+        ];
+        let words = crate::app::question::Words { card: "remove-project card", cancel: "cancel", accept: "remove" };
+        let question = crate::app::question::Question::new(words, format!("Remove “{}” from Moonship?", crate::app::text_field::visible(&name)), lines, "Remove");
+        self.ask(view, super::confirm::Matter::RemoveProject { tab, root }, question);
+    }
+
+    /// The question answered: the project goes, as its page says.
+    pub(super) fn remove_project_now(&mut self, view: View, tab: usize, root: &str) {
+        if let Some(page) = &mut self.projects_page {
+            page.remove_now(tab, root, &view.waker());
+        }
+        view.request_frame();
+    }
+
     /// Opens the page on the project of a workspace of the list.
     pub(super) fn open_project_of(&mut self, view: View, workspace: &str) {
         let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == workspace)).map(|ws| ws.root.clone());
@@ -180,12 +222,19 @@ impl Viewer {
             Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::SignIn => self.github_sign_in(view),
             Outcome::More(under) => {
-                let mut menu = Menu::new();
-                for (title, word) in page.more_menu() {
-                    menu.choose(title, false, Offer::ProjectMore(word));
-                }
-                self.offer_at(view, menu, Some(under));
+                let items = page.more_menu();
+                self.project_menu(view, under, items);
+                self.menu_to_end(under);
             }
+            Outcome::Folded(under, items) => {
+                // The head's "…" is at its end; the tabs' is after them.
+                let at_end = items.iter().any(|(_, word)| *word == "add");
+                self.project_menu(view, under, items);
+                if at_end {
+                    self.menu_to_end(under);
+                }
+            }
+            Outcome::Remove(tab, root) => self.ask_to_remove_project(view, tab, root),
             Outcome::Actions(root, project, workspace, id) => self.edit_actions_of(view, root, project, workspace, id),
             Outcome::ImportEnv => {
                 if let Some(page) = &mut self.projects_page {

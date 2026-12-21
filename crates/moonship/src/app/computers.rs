@@ -10,8 +10,9 @@ use super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
-    multiline, picker,
+    multiline, page, picker,
     renderer::{Align, Mark},
+    settings_screen::Place,
     sidebar::Rect,
     text_field::{TextField, visible},
     theme::Theme,
@@ -164,6 +165,8 @@ pub enum Outcome {
     Phone,
     /// Take a paired phone's access back, once the person said so.
     Revoke(crate::phones::Paired),
+    /// The head's "…", under it: the buttons it had no room for.
+    Folded { under: Rect, add: bool, phone: bool },
 }
 
 /// The phones paired with this computer, as the Phones block shows them.
@@ -203,6 +206,8 @@ enum Spot {
     Network,
     /// Revoke on a paired phone's row, by its key.
     Revoke(String),
+    /// The page head's "…", where its buttons have no room.
+    PageMore,
 }
 
 /// The face to add a computer with, or to change a saved one's address.
@@ -454,7 +459,10 @@ pub struct Computers {
 
 /// Sizes, in points, as the drawing has them.
 const PAD: f64 = 22.;
-const ROW: f64 = 54.;
+const ROW: f64 = 56.;
+/// Settings' column, and a group's caption over its box.
+const COLUMN: f64 = 720.;
+const GROUP: f64 = 17.;
 const FIELD: f64 = 40.;
 const LINE: f64 = 17.;
 /// The caption over a field, with what parts it from the field.
@@ -489,6 +497,11 @@ struct Layout {
     /// The Phones block under the computers: its caption, a row a paired
     /// phone, or what is said where none is listed.
     phones: Option<PhonesLayout>,
+    /// In Settings: the page's head, the groups' captions, and the boxes
+    /// their rows stand in.
+    head: Option<page::HeadLaid>,
+    groups: Vec<(&'static str, Rect)>,
+    boxes: Vec<Rect>,
 }
 
 /// Where the Phones block lies, scrolled with the computers.
@@ -778,73 +791,74 @@ impl Computers {
         }
     }
 
+    /// The words of the page's head, and its buttons.
+    fn head_buttons() -> [page::Button<'static>; 2] {
+        [page::Button::words("Add a Computer…"), page::Button::words("Connect a Phone…")]
+    }
+
+    /// Settings' page of Computers and Phones: in its head Add a Computer…
+    /// and Connect a Phone…; under it, in one column, the computers and the
+    /// phones, each a group of rows in a box of its own.
     fn list_layout(&self, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
         let px = |n: f64| (n * scale).round() as i32;
-        let most = size.1 as i32 - 2 * px(8.);
-        let full = if rows.is_empty() { px(18.) } else { px(ROW) * rows.len() as i32 };
-        // The Phones block's height, as it is laid out below.
-        let block = px(14. + 26.) + match &self.phones {
-            Phones::Paired(phones) if !phones.is_empty() => px(ROW) * phones.len() as i32,
-            Phones::Ssh => px(36.),
-            _ => px(18.),
-        };
-        let fixed = px(54.) + px(12. + 44. + 4. + 14.);
-        let height = (fixed + full + block).min(most);
-        let place = picker::place(size, scale, height);
-        // As high in the window as the drawing has it; in Settings, its
-        // rows under the crumb, with no title of their own.
-        let card = match self.inside {
-            Some(inside) => Rect { x: inside.area.x + px(10.), y: inside.area.y + inside.head - px(42.), width: inside.area.width - px(20.), height: height.min(inside.area.height - inside.head + px(30.)) },
-            None => Rect { y: px(84.).min((size.1 as i32 - height) / 3).max(px(8.)), ..place },
-        };
-        let (x, inner) = (card.x + px(PAD), card.width - 2 * px(PAD));
-        let title = Rect { x, y: card.y + px(18.), width: inner, height: px(24.) };
-        let list = Rect { x: card.x + px(12.), y: card.y + px(54.), width: card.width - 2 * px(12.), height: (height - fixed).max(0) };
-        let top = (self.top * scale).round() as i32;
+        // Always in Settings; were it not, over the whole window.
+        let place = self.inside.unwrap_or_else(|| {
+            let area = Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 };
+            Place { area, head: px(46.), from: px(22.), to: area.width - px(14.) }
+        });
+        let area = place.area;
+        let buttons = Self::head_buttons();
+        let head = page::head_at(place.head_rect(scale), &page::Head { plain: &buttons, ..page::Head::default() }, scale);
         let mut spots = vec![];
-        let mut layout_rows = vec![];
-        let mut lines = vec![];
+        for (part, spot) in [(page::Part::Plain(0), Spot::Add), (page::Part::Plain(1), Spot::Phone), (page::Part::More, Spot::PageMore)] {
+            if let Some(r) = head.spots.rect(part) {
+                spots.push((spot, r));
+            }
+        }
+        // What scrolls: all under the head.
+        let below = area.y + place.head + px(1.);
+        let list = Rect { x: area.x, y: below, width: area.width, height: (area.y + area.height - below).max(0) };
+        let column = (area.width - px(2. * 24.)).min(px(COLUMN)).max(0);
+        let x = area.x + (area.width - column) / 2;
+        let top = (self.top * scale).round() as i32;
+        let (mut groups, mut boxes, mut lines, mut layout_rows) = (vec![], vec![], vec![], vec![]);
+        let mut y = list.y + px(18.) - top;
+        // The computers.
+        groups.push(("Computers", Rect { x: x + px(2.), y, width: column - px(4.), height: px(GROUP) }));
+        y += px(GROUP + 7.);
+        let from = y;
         if rows.is_empty() {
             let says = "Work on another computer as if it were this one. All it takes is SSH.";
-            lines.push((says.to_owned(), Rect { x, y: list.y, width: inner, height: px(18.) }));
+            y += px(12.);
+            for line in wrap(says, Style::Message, f64::from(column - px(28.)) / scale) {
+                lines.push((line, Rect { x: x + px(14.), y, width: column - px(28.), height: px(17.) }));
+                y += px(17.);
+            }
+            y += px(12.);
         }
-        for (at, machine) in rows.iter().enumerate() {
-            let r = Rect { y: list.y + at as i32 * px(ROW) - top, height: px(ROW), ..list };
+        // A row's button stands in the same column on a row with no menu.
+        let end = x + column - px(12.);
+        let more_x = end - px(28.);
+        for machine in rows {
+            let r = Rect { x, y, width: column, height: px(ROW) };
             layout_rows.push(r);
             let pressable = !matches!(machine.link, Link::Busy(_) | Link::Incoming);
             if pressable {
                 spots.push((Spot::Row(machine.name.clone()), r));
-            }
-            // The drawing keeps them ten points off the edge, and a button
-            // in the same column on a row without a menu.
-            let end = card.x + card.width - px(PAD + 10. + 28. + 6.);
-            if pressable {
-                let more = Rect { x: end + px(6.), y: r.y + (r.height - px(28.)) / 2, width: px(28.), height: px(28.) };
-                spots.push((Spot::More(machine.name.clone()), more));
+                spots.push((Spot::More(machine.name.clone()), Rect { x: more_x, y: r.y + (r.height - px(28.)) / 2, width: px(28.), height: px(28.) }));
             }
             if let Some((_, label)) = machine.choice() {
-                let width = wide(Style::Tab, label, scale) + px(24.);
-                let button = Rect { x: end - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) };
-                spots.push((Spot::Button(machine.name.clone()), button));
+                let width = super::look::button_wide(label, false, scale);
+                spots.push((Spot::Button(machine.name.clone()), Rect { x: more_x - px(8.) - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) }));
             }
+            y += px(ROW);
         }
-        // The two buttons share the foot: where they do not fit, they take
-        // less room around their words.
-        let foot = card.y + card.height - px(14. + 4. + 44.);
-        let labels = [(Spot::Add, Style::Heading, "Add a Computer…"), (Spot::Phone, Style::Tab, "Connect a Phone…")];
-        let words: i32 = labels.iter().map(|(_, style, label)| wide(*style, label, scale)).sum();
-        let pad = ((inner - words - px(8.)) / 4).clamp(px(6.), px(14.));
-        let mut left = x;
-        for (spot, style, label) in labels {
-            let width = (wide(style, label, scale) + 2 * pad).min(x + inner - left);
-            spots.push((spot, Rect { x: left, y: foot + px(5.), width, height: px(30.) }));
-            left += width + px(8.);
-        }
-        // The Phones block, under the computers and scrolled with them.
-        let mut block = PhonesLayout::default();
-        let mut y = list.y + full - top + px(14.);
-        block.caption = Rect { x: list.x + px(10.), y, width: list.width - px(20.), height: px(20.) };
-        y += px(26.);
+        boxes.push(Rect { x, y: from, width: column, height: y - from });
+        y += px(18.);
+        // The phones, under them.
+        let mut block = PhonesLayout { caption: Rect { x: x + px(2.), y, width: column - px(4.), height: px(GROUP) }, ..PhonesLayout::default() };
+        y += px(GROUP + 7.);
+        let from = y;
         let said = match &self.phones {
             Phones::Paired(phones) if !phones.is_empty() => None,
             Phones::Paired(_) => Some(format!("No phone is paired. {} pairs one.", "Connect a Phone…")),
@@ -853,24 +867,26 @@ impl Computers {
             Phones::Ssh => Some("A phone signs in here with SSH, as a computer does. To take its access back, remove its key from ~/.ssh/authorized_keys.".to_owned()),
         };
         if let Some(said) = said {
-            for line in wrap(&said, Style::Entry, f64::from(list.width - px(20.)) / scale) {
-                block.lines.push((line, Rect { x: list.x + px(10.), y, width: list.width - px(20.), height: px(18.) }));
-                y += px(18.);
+            y += px(12.);
+            for line in wrap(&said, Style::Message, f64::from(column - px(28.)) / scale) {
+                block.lines.push((line, Rect { x: x + px(14.), y, width: column - px(28.), height: px(17.) }));
+                y += px(17.);
             }
+            y += px(12.);
         }
         if let Phones::Paired(phones) = &self.phones {
             for phone in phones {
-                let r = Rect { x: list.x, y, width: list.width, height: px(ROW) };
-                let label = "Revoke";
-                let width = wide(Style::Tab, label, scale) + px(24.);
-                let end = card.x + card.width - px(PAD + 10.);
+                let r = Rect { x, y, width: column, height: px(ROW) };
+                let width = super::look::button_wide("Revoke", false, scale);
                 spots.push((Spot::Revoke(phone.key()), Rect { x: end - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) }));
                 block.rows.push(r);
                 y += px(ROW);
             }
         }
+        boxes.push(Rect { x, y: from, width: column, height: y - from });
+        y += px(18.);
         let full = y + top - list.y;
-        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale, captions: false, way: None, phones: Some(block) }
+        Layout { card: area, title: None, list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale, captions: false, way: None, phones: Some(block), head: Some(head), groups, boxes }
     }
 
     fn form_layout(&self, form: &Form, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
@@ -937,7 +953,7 @@ impl Computers {
         let main = Rect { x: x + inner - main, y: buttons, width: main, height: px(30.) };
         let back = Rect { x: main.x - px(8.) - width(Style::Tab, "Cancel"), width: width(Style::Tab, "Cancel"), ..main };
         let spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
-        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale, captions: caption > 0, way: None, phones: None }
+        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale, captions: caption > 0, way: None, phones: None, head: None, groups: vec![], boxes: vec![] }
     }
 
     fn phone_layout(&self, phone: &Phone, size: (usize, usize), scale: f64) -> Layout {
@@ -1015,20 +1031,20 @@ impl Computers {
         let main = (wide(Style::Heading, label, scale) + px(28.)).max(px(76.));
         let main = Rect { x: x + inner - main, y: card.y + card.height - px(18. + 44. - 5.), width: main, height: px(30.) };
         spots.push((Spot::Main, main));
-        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale, captions: false, way, phones: None }
+        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale, captions: false, way, phones: None, head: None, groups: vec![], boxes: vec![] }
     }
 
     /// The phone face's title and its one sentence, with the code shown or
     /// not.
     fn phone_words(&self, phone: &Phone, code: bool) -> (&'static str, String) {
         match &phone.card {
-            None => ("Connect a phone", "Reading the addresses of this computer…".into()),
+            None => ("Connect a Phone", "Reading the addresses of this computer…".into()),
             Some(Err(problem)) => {
                 let (title, what) = problem.instructions();
                 (title, what.into())
             }
-            Some(Ok(card)) if code => ("Connect a phone", format!("Scan this with Moonship on your phone to work here over SSH as {}.", card.user)),
-            Some(Ok(_)) => ("Connect a phone", "Make the window larger to show the code to scan.".into()),
+            Some(Ok(card)) if code => ("Connect a Phone", format!("Scan this with Moonship on your phone to work here over SSH as {}.", card.user)),
+            Some(Ok(_)) => ("Connect a Phone", "Make the window larger to show the code to scan.".into()),
         }
     }
 
@@ -1039,8 +1055,9 @@ impl Computers {
                 let named = |name: &str| [Spot::Row(name.into()), Spot::Button(name.into()), Spot::More(name.into())];
                 let mut spots: Vec<_> = rows.iter().flat_map(|m| named(&m.name)).filter(|spot| layout.rect(spot).is_some()).collect();
                 spots.extend(layout.spots.iter().filter(|(spot, _)| matches!(spot, Spot::Revoke(_))).map(|(spot, _)| spot.clone()));
-                spots.extend([Spot::Add, Spot::Phone]);
-                spots
+                // The head's buttons first, as they stand.
+                let head: Vec<Spot> = [Spot::Add, Spot::Phone, Spot::PageMore].into_iter().filter(|spot| layout.rect(spot).is_some()).collect();
+                head.into_iter().chain(spots).collect()
             }
             Face::Form(form) => {
                 let mut spots = vec![Spot::Address];
@@ -1167,7 +1184,7 @@ impl Computers {
                 0x24 | 0x4c if key.repeat => return Outcome::Stay,
                 0x24 | 0x4c if plain => {
                     let spot = match &self.focus {
-                        Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Add | Spot::Phone | Spot::Back | Spot::Network)) => spot.clone(),
+                        Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Add | Spot::Phone | Spot::PageMore | Spot::Back | Spot::Network)) => spot.clone(),
                         _ if matches!(self.face, Face::List) => Spot::Add,
                         _ => Spot::Main,
                     };
@@ -1268,9 +1285,13 @@ impl Computers {
                 if form.editing.is_none() {
                     self.draft = Some(form.clone()).filter(Form::written);
                 }
+                // Opened over Settings it gives Settings' list back; opened
+                // alone, over Welcome, it goes.
+                let alone = self.inside.is_none();
                 self.listed();
                 match waiting {
                     Some(name) => Outcome::Do(name, Choice::Cancel),
+                    None if alone => Outcome::Close,
                     None => Outcome::Stay,
                 }
             }
@@ -1295,6 +1316,10 @@ impl Computers {
                 Outcome::Stay
             }
             Spot::Phone => Outcome::Phone,
+            Spot::PageMore => match layout.rect(spot) {
+                Some(under) => Outcome::Folded { under, add: layout.rect(&Spot::Add).is_none(), phone: layout.rect(&Spot::Phone).is_none() },
+                None => Outcome::Stay,
+            },
             Spot::Network => layout.rect(spot).map_or(Outcome::Stay, Outcome::Networks),
             Spot::Back => self.back(machines),
             Spot::Main => self.main(machines),
@@ -1383,7 +1408,7 @@ impl Computers {
                         }
                     }
                     // A menu opens on the press, as everywhere.
-                    Some(spot @ (Spot::More(_) | Spot::Network)) => {
+                    Some(spot @ (Spot::More(_) | Spot::Network | Spot::PageMore)) => {
                         self.focus = None;
                         return self.press(&spot, layout, rows, machines);
                     }
@@ -1429,36 +1454,40 @@ impl Computers {
         Rect { x: r.x + px(13.), width: (r.width - px(26.)).max(0), ..r }
     }
 
-    /// Draws it over the window, and tells where the caret is.
+    /// Draws it over the window, and tells where the caret is. Its form
+    /// and a phone's code stand over Settings' list, which stays under
+    /// their scrim.
     pub fn draw(&self, machines: &[Machine], size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let rows = self.rows(machines);
-        let layout = self.lay_out(&rows, size, scale);
-        let listed = self.inside.is_some() && matches!(self.face, Face::List);
-        if !listed {
-            picker::behind(size, theme, marks);
-            card::frame(layout.card, scale, theme, marks);
+        if self.inside.is_some() || matches!(self.face, Face::List) {
+            let list = self.list_layout(&rows, size, scale);
+            self.draw_rows(&rows, &list, theme, &mut Paint { marks: &mut *marks, scale });
+            if matches!(self.face, Face::List) {
+                return None;
+            }
         }
+        let layout = self.lay_out(&rows, size, scale);
+        picker::behind(size, theme, marks);
+        card::frame(layout.card, scale, theme, marks);
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
         let title = match &self.face {
-            Face::List => "Computers".to_owned(),
+            Face::List => String::new(),
             Face::Form(Form { editing: Some(name), .. }) => format!("Edit “{name}”"),
             Face::Form(_) => "Add a computer".to_owned(),
             Face::Phone(phone) => self.phone_words(phone, true).0.to_owned(),
         };
-        if let Some(r) = layout.title.filter(|_| !listed) {
+        if let Some(r) = layout.title {
             p.text(r, &title, Style::Dialog, Align::Start, c.label);
-            if matches!(self.face, Face::List) {
-                super::look::caps(&mut p, r.x + r.width, r.y + r.height / 2, &["Esc"], theme);
+        }
+        match &self.face {
+            Face::List => None,
+            Face::Form(form) => self.draw_form(form, machines, &layout, theme, &mut p),
+            Face::Phone(phone) => {
+                self.draw_phone(phone, &layout, theme, &mut p);
+                None
             }
         }
-        let mut caret = None;
-        match &self.face {
-            Face::List => self.draw_rows(&rows, &layout, theme, &mut p),
-            Face::Form(form) => caret = self.draw_form(form, machines, &layout, theme, &mut p),
-            Face::Phone(phone) => self.draw_phone(phone, &layout, theme, &mut p),
-        }
-        caret
     }
 
     /// What a row's button does now.
@@ -1471,38 +1500,75 @@ impl Computers {
         self.hover.as_ref() == Some(spot) || self.held.as_ref() == Some(spot)
     }
 
+    /// The page's head, part by part, as the pointer and the keys light it.
+    fn head_lit(&self) -> page::Lit {
+        let part = |spot: &Spot| match spot {
+            Spot::Add => Some(page::Part::Plain(0)),
+            Spot::Phone => Some(page::Part::Plain(1)),
+            Spot::PageMore => Some(page::Part::More),
+            _ => None,
+        };
+        page::Lit { hover: self.hover.as_ref().and_then(part), pressed: self.held.as_ref().and_then(part), keys: self.focus.as_ref().and_then(part) }
+    }
+
+    /// A row's tile: its icon on the quiet ground of a tile.
+    fn tile(p: &mut Paint<'_, '_>, r: Rect, icon: Icon, theme: &Theme) -> i32 {
+        let c = &theme.chrome;
+        let side = p.px(34.);
+        let tile = Rect { x: r.x + p.px(12.), y: r.y + (r.height - side) / 2, width: side, height: side };
+        p.fill(tile, 9., tint(c.label, 0x14));
+        p.sized(tile, icon, 19., c.secondary);
+        tile.x + tile.width + p.px(12.)
+    }
+
     fn draw_rows(&self, rows: &[Machine], layout: &Layout, theme: &Theme, p: &mut Paint<'_, '_>) {
         let c = &theme.chrome;
         let scale = p.scale;
-        for (said, r) in &layout.lines {
-            p.text(*r, said, Style::Entry, Align::Start, c.secondary);
+        if let Some(head) = &layout.head {
+            let buttons = Self::head_buttons();
+            page::head(p, head, &page::Head { plain: &buttons, ..page::Head::default() }, self.head_lit(), theme, &mut page::quiet);
         }
-        // The ring of a row lies just outside it.
-        let edge = p.px(2.);
         let list = layout.list;
-        p.marks.push(Mark::Clip(Some(Rect { x: list.x - edge, y: list.y - edge, width: list.width + 2 * edge, height: list.height + 2 * edge })));
-        for (machine, &r) in rows.iter().zip(&layout.rows) {
-            if r.y + r.height < layout.list.y || r.y > layout.list.y + layout.list.height {
+        p.marks.push(Mark::Clip(Some(list)));
+        for (name, r) in &layout.groups {
+            p.text(*r, name, Style::Heading, Align::Start, c.label);
+        }
+        if let Some(block) = &layout.phones {
+            p.text(block.caption, "Phones", Style::Heading, Align::Start, c.label);
+        }
+        for r in &layout.boxes {
+            super::look::group(p, *r, theme);
+        }
+        for (said, r) in layout.lines.iter().chain(layout.phones.iter().flat_map(|block| &block.lines)) {
+            p.text(*r, said, Style::Message, Align::Start, c.secondary);
+        }
+        // A rule between two rows of a box.
+        let rule = |p: &mut Paint<'_, '_>, r: Rect, first: bool| {
+            if !first {
+                p.fill(Rect { x: r.x + p.px(1.), y: r.y, width: r.width - p.px(2.), height: p.px(1.).max(1) }, 0., theme.edge());
+            }
+        };
+        for (at, (machine, &r)) in rows.iter().zip(&layout.rows).enumerate() {
+            if r.y + r.height < list.y || r.y > list.y + list.height {
                 continue;
             }
             let name = &machine.name;
             let row = Spot::Row(name.clone());
-            if self.focus.as_ref() == Some(&row) {
-                ring(p, r, 11., theme);
-            }
+            let inner = Rect { x: r.x + p.px(1.), y: r.y + p.px(1.), width: r.width - p.px(2.), height: r.height - p.px(2.) };
             if self.lit(&row) || self.marked.as_ref() == Some(name) || self.focus.as_ref() == Some(&row) {
                 // On a white card the light theme's hover would hardly show.
-                p.fill(r, 11., if theme.is_dark() { c.hover } else { c.focus_on_card() });
+                p.fill(inner, 9., if theme.is_dark() { c.hover } else { c.focus_on_card() });
             }
-            let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(30.)) / 2, width: p.px(30.), height: p.px(30.) };
-            p.fill(tile, 8.5, tint(c.label, 0x14));
-            p.sized(tile, Icon::Monitor, 16., c.secondary);
-            let x = tile.x + tile.width + p.px(11.);
-            let end = layout.rect(&Spot::Button(name.clone())).or(layout.rect(&Spot::More(name.clone()))).map_or(r.x + r.width - p.px(10.), |b| b.x) - p.px(12.);
+            if self.focus.as_ref() == Some(&row) {
+                ring(p, inner, 9., theme);
+            }
+            rule(p, r, at == 0);
+            let x = Self::tile(p, r, Icon::Monitor, theme);
+            let end = layout.rect(&Spot::Button(name.clone())).or(layout.rect(&Spot::More(name.clone()))).map_or(r.x + r.width - p.px(12.), |b| b.x) - p.px(12.);
             let gone = machine.link == Link::Busy("Removed");
             let ink = if gone { c.tertiary } else { c.label };
-            p.text(Rect { x, y: r.y + p.px(10.5), width: end - x, height: p.px(18.) }, &visible(Self::title(machine)), Style::Name, Align::Start, ink);
-            let line = Rect { x, y: r.y + p.px(28.5), width: end - x, height: p.px(15.) };
+            p.text(Rect { x, y: r.y + p.px(10.), width: end - x, height: p.px(17.) }, &visible(Self::title(machine)), Style::Name, Align::Start, ink);
+            let line = Rect { x, y: r.y + p.px(30.), width: end - x, height: p.px(15.) };
             let dot = match machine.link {
                 Link::Online | Link::Incoming => Some(c.status[3]),
                 Link::Connecting | Link::Placing(_) | Link::Reconnecting => Some(c.status[2]),
@@ -1512,12 +1578,12 @@ impl Computers {
             };
             let mut text = line;
             if let Some(ink) = dot {
-                let side = p.px(6.);
-                p.fill(Rect { x, y: line.y + (line.height - side) / 2, width: side, height: side }, 3., tint(ink, 255));
-                text = Rect { x: x + p.px(11.), width: line.width - p.px(11.), ..line };
+                let side = p.px(7.);
+                p.fill(Rect { x, y: line.y + (line.height - side) / 2, width: side, height: side }, 3.5, tint(ink, 255));
+                text = Rect { x: x + p.px(13.), width: line.width - p.px(13.), ..line };
             }
             let ink = if machine.troubled() { theme.status_label("error") } else { c.secondary };
-            p.text(text, &Self::status(machine), Style::Note, Align::Start, ink);
+            p.text(text, &Self::status(machine), Style::Message, Align::Start, ink);
             if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.choice()) {
                 let spot = Spot::Button(name.clone());
                 let state = super::look::State::hover(self.lit(&spot)).focused(self.focus.as_ref() == Some(&spot));
@@ -1535,48 +1601,35 @@ impl Computers {
             }
         }
         if let (Some(block), Phones::Paired(phones)) = (&layout.phones, &self.phones) {
-            for (phone, &r) in phones.iter().zip(&block.rows) {
-                let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(30.)) / 2, width: p.px(30.), height: p.px(30.) };
-                p.fill(tile, 8.5, tint(c.label, 0x14));
-                p.sized(tile, Icon::Phone, 16., c.secondary);
-                let x = tile.x + tile.width + p.px(11.);
+            for (at, (phone, &r)) in phones.iter().zip(&block.rows).enumerate() {
+                rule(p, r, at == 0);
+                let x = Self::tile(p, r, Icon::Phone, theme);
                 let spot = Spot::Revoke(phone.key());
                 let end = layout.rect(&spot).map_or(r.x + r.width, |b| b.x) - p.px(12.);
-                p.text(Rect { x, y: r.y + p.px(10.5), width: end - x, height: p.px(18.) }, &format!("Phone · key {}", phone.key()), Style::Name, Align::Start, c.label);
-                p.text(Rect { x, y: r.y + p.px(28.5), width: end - x, height: p.px(15.) }, &format!("May open terminals and files here until {}", phone.until()), Style::Note, Align::Start, c.secondary);
+                p.text(Rect { x, y: r.y + p.px(10.), width: end - x, height: p.px(17.) }, &format!("Phone · key {}", phone.key()), Style::Name, Align::Start, c.label);
+                p.text(Rect { x, y: r.y + p.px(30.), width: end - x, height: p.px(15.) }, &format!("May open terminals and files here until {}", phone.until()), Style::Message, Align::Start, c.secondary);
                 if let Some(b) = layout.rect(&spot) {
                     let state = super::look::State::hover(self.lit(&spot)).focused(self.focus.as_ref() == Some(&spot));
                     super::look::button(p, b, "Revoke", None, super::look::Kind::Plain, state, theme);
                 }
             }
         }
-        if let Some(block) = &layout.phones {
-            p.text(block.caption, "Phones", Style::Section, Align::Start, c.secondary);
-            for (said, r) in &block.lines {
-                p.text(*r, said, Style::Entry, Align::Start, c.secondary);
-            }
-        }
         p.marks.push(Mark::Clip(None));
-        if layout.full > layout.list.height && layout.list.height > 0 {
-            let track = layout.list;
+        if layout.full > list.height && list.height > 0 {
+            let track = list;
             let height = (track.height * track.height / layout.full).max(p.px(24.));
             let most = f64::from(layout.full - track.height);
             let y = track.y + (f64::from(track.height - height) * (self.top * scale / most).clamp(0., 1.)) as i32;
-            p.fill(Rect { x: track.x + track.width - p.px(2.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
-        }
-        for (spot, label, main) in [(Spot::Add, "Add a Computer…", true), (Spot::Phone, "Connect a Phone…", false)] {
-            if let Some(r) = layout.rect(&spot) {
-                self.button(p, r, &spot, label, main, false, theme);
-            }
+            p.fill(Rect { x: track.x + track.width - p.px(5.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
         }
     }
 
-    /// A button of the card's foot: the main one in the label's color.
+    /// A button of the card's foot: the main one blue, the card's one.
     #[allow(clippy::too_many_arguments)]
     fn button(&self, p: &mut Paint<'_, '_>, r: Rect, spot: &Spot, label: &str, main: bool, off: bool, theme: &Theme) {
         use super::look::{Kind, State};
         let state = State { hover: self.lit(spot) && !off, pressed: false, off, focus: self.focus.as_ref() == Some(spot) };
-        super::look::button(p, r, label, None, if main { Kind::Primary } else { Kind::Plain }, state, theme);
+        super::look::button(p, r, label, None, if main { Kind::Main } else { Kind::Plain }, state, theme);
     }
 
     fn draw_form(&self, form: &Form, machines: &[Machine], layout: &Layout, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
@@ -1697,7 +1750,7 @@ impl Computers {
                         }
                     }
                 }
-                for (spot, word) in [(Spot::Add, "computers-add"), (Spot::Phone, "computers-phone")] {
+                for (spot, word) in [(Spot::Add, "computers-add"), (Spot::Phone, "computers-phone"), (Spot::PageMore, "computers-page-more")] {
                     if let Some(r) = layout.rect(&spot) {
                         let _ = writeln!(out, "{word} {r}{}", focus(&spot));
                     }
@@ -1949,12 +2002,15 @@ mod tests {
                 let mut card = Computers::open(None, None);
                 let layout = card.lay_out(&machines, size, scale);
                 assert!(layout.card.y >= 0 && layout.card.y + layout.card.height <= size.1 as i32, "{w}x{h}");
-                for spot in [Spot::Add, Spot::Phone] {
-                    assert!(inside(layout.card, layout.rect(&spot).unwrap()), "{spot:?} {w}x{h}");
+                // Add a Computer… and Connect a Phone… in the head, over the
+                // list: where it has no room, the first of them behind "…".
+                let phone = layout.rect(&Spot::Phone).unwrap();
+                let add = layout.rect(&Spot::Add).or_else(|| layout.rect(&Spot::PageMore)).unwrap();
+                for r in [add, phone] {
+                    assert!(inside(layout.card, r), "{r:?} {w}x{h}");
+                    assert!(r.y + r.height <= layout.list.y, "{r:?} {:?} {w}x{h}", layout.list);
                 }
-                let (add, phone) = (layout.rect(&Spot::Add).unwrap(), layout.rect(&Spot::Phone).unwrap());
-                assert!(add.x + add.width <= phone.x);
-                assert!(layout.list.y + layout.list.height <= add.y);
+                assert!(add.x + add.width <= phone.x || phone.x + phone.width <= add.x, "{add:?} {phone:?} {w}x{h}");
                 card.add();
                 if let Face::Form(form) = &mut card.face {
                     form.says = Some(Trouble::said("studio.local did not answer. Is it on, and can you reach it with ssh? ".repeat(3)));

@@ -483,7 +483,10 @@ pub struct ProjectsPage {
     /// The folder a project moved to as typed, where its repository may be
     /// another: how it differs, for a person to choose it anyway.
     differs: Option<(String, String)>,
-    removing: bool,
+    /// Which of a project's tabs shows: New Work, Setup, Variables,
+    /// Actions, Git Hooks, Cleanup or Name and Mark. It stays as another
+    /// project is chosen.
+    pub showing: usize,
     /// Archived projects shown in the list, and a change that the lists
     /// are to be read again for (0.31).
     show_archived: bool,
@@ -534,7 +537,7 @@ impl ProjectsPage {
             again: None,
             note: None,
             differs: None,
-            removing: false,
+            showing: 0,
             show_archived: false,
             relist: false,
             publishing: None,
@@ -659,7 +662,6 @@ impl ProjectsPage {
     pub fn choose(&mut self, pick: Pick, waker: &Waker) {
         if self.chosen != pick {
             self.detail_top = 0.;
-            self.removing = false;
             self.publishing = None;
             self.refused = None;
             self.note = None;
@@ -1068,7 +1070,6 @@ impl ProjectsPage {
                             section.told.remove(&root);
                             section.about.remove(&root);
                         }
-                        self.removing = false;
                         // The list leaves it at once, as it is read again.
                         self.relist = true;
                         if in_front && self.root() == Some(root.as_str()) {

@@ -1,12 +1,14 @@
-//! The Projects page as it is laid out, drawn, said and pressed: a sheet
-//! over the dimmed window, its head with a tab for each computer, the
-//! projects of the chosen one on the left and what the chosen one is on the
-//! right, as the Agents page has it.
+//! The Projects page as it is laid out, drawn, said and pressed: a section
+//! of Settings, Add Project and a tab for each computer in its head, the
+//! projects of the chosen computer on the left and what the chosen one is
+//! on the right: a project's head with its "…", its tabs, and the tab
+//! shown.
 use super::super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
     look::{self as the, Kind, State},
+    page,
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
@@ -23,13 +25,18 @@ const HIGH: f64 = 660.;
 const MARGIN: f64 = 24.;
 const LEAST: f64 = 560.;
 const HEAD: f64 = 56.;
-const LIST: f64 = 248.;
+const LIST: f64 = 292.;
 const LIST_LEAST: f64 = 200.;
-const ROW: f64 = 44.;
-const ROW_GAP: f64 = 2.;
-const TILE: f64 = 28.;
+const ROW: f64 = 46.;
+const ROW_GAP: f64 = 0.;
+const TILE: f64 = 34.;
+/// A project's head over its tabs, and the row of its tabs.
+const ITEM_HEAD: f64 = 92.;
+const TABS_HIGH: f64 = 40.;
 const CONTROL: f64 = 28.;
 const LABEL: f64 = 172.;
+/// A project's tabs have shorter labels: its controls stand nearer.
+const LABEL_TAB: f64 = 152.;
 const FIELD: f64 = 340.;
 /// A colour of the tile, as the Sidebar has them.
 const COLORS: [&str; 8] = ["Blue", "Orange", "Purple", "Teal", "Red", "Green", "Pink", "Yellow"];
@@ -39,8 +46,13 @@ const COLORS: [&str; 8] = ["Blue", "Orange", "Purple", "Teal", "Red", "Green", "
 pub enum Spot {
     Tab(usize),
     Row(Pick),
-    /// Add Project at the list's foot.
+    /// Add Project, in the page's head.
     AddRow,
+    /// The head's "…": Add Project where it has no room.
+    PageMore,
+    /// A tab of a project's page, and the "…" of those with no room.
+    Show(usize),
+    MoreTabs,
     Field(Control),
     /// A colour of the tile: none for the Sidebar's own choice.
     Color(Option<usize>),
@@ -66,8 +78,6 @@ pub enum Spot {
     Private(bool),
     PublishAs(bool),
     Act(Act),
-    /// A section of the project's page, from the jump row (0.31).
-    Jump(&'static str),
     /// Whether the setup runs before the agent.
     SetupOn,
     /// A variable's Hidden tick, by its row.
@@ -83,7 +93,6 @@ pub enum Act {
     PublishNow,
     Cancel,
     Remove,
-    RemoveNow,
     UseFound,
     Relocate,
     /// The folder typed, though its repository may be another.
@@ -138,7 +147,6 @@ impl Act {
             Act::PublishNow => "publish-now".into(),
             Act::Cancel => "cancel".into(),
             Act::Remove => "remove".into(),
-            Act::RemoveNow => "remove-now".into(),
             Act::UseFound => "use-found".into(),
             Act::Relocate => "relocate".into(),
             Act::RelocateAnyway => "relocate-anyway".into(),
@@ -185,6 +193,12 @@ impl Spot {
 pub enum Outcome {
     Stay,
     Close,
+    /// Remove from Moonship…: the question, over the page, for the project
+    /// `root` of the computer at `tab`.
+    Remove(usize, String),
+    /// What has no room, in a menu under it: its words and the word of
+    /// each (`more_chosen`).
+    Folded(Rect, Vec<(String, &'static str)>),
     /// The branches new work can start from, in a menu under it.
     Start(Rect),
     /// The menu of what new work starts with or where it goes: under it,
@@ -248,8 +262,6 @@ enum Part {
     Repo(String, bool, String),
     /// A box to tick, with its words beside it (0.31).
     Check(Spot, bool, String),
-    /// What a section is about, at the right of its caption (0.31).
-    Aside(String),
 }
 
 impl Part {
@@ -272,17 +284,21 @@ impl Part {
 pub struct Layout {
     pub sheet: Rect,
     head: Rect,
-    title: Rect,
+    /// Add Project in the head's row, or its "…".
+    page_head: page::HeadLaid,
     tabs_box: Option<Rect>,
     tabs: Vec<(usize, Rect)>,
-    esc: Option<Rect>,
     body: Rect,
     list: Rect,
     rows_view: Rect,
     rows: Vec<(Pick, Rect)>,
     rows_full: i32,
-    add: Rect,
     detail: Rect,
+    /// A project's head, which stands still over its tabs: its tile, name,
+    /// lines and "…".
+    top: Vec<(Part, Rect)>,
+    /// The row of a project's tabs.
+    parts_row: Option<page::RowLaid>,
     detail_view: Rect,
     parts: Vec<(Part, Rect)>,
     detail_full: i32,
@@ -291,20 +307,34 @@ pub struct Layout {
     earlier: Option<Rect>,
     /// How many projects are archived, and the row that shows them.
     archived: Option<(usize, Rect)>,
-    /// Pixels to a point.
-    scale: f64,
 }
 
 impl Layout {
     /// What can be pressed, in the order Tab goes through them.
     fn spots(&self) -> Vec<(Spot, Rect)> {
-        let mut spots: Vec<(Spot, Rect)> = self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)).collect();
+        let mut spots: Vec<(Spot, Rect)> = Vec::new();
+        for &(part, r) in &self.page_head.spots.parts {
+            match part {
+                page::Part::Plain(0) => spots.push((Spot::AddRow, r)),
+                page::Part::More => spots.push((Spot::PageMore, r)),
+                _ => {}
+            }
+        }
+        spots.extend(self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)));
         spots.extend(self.rows.iter().map(|(pick, r)| (Spot::Row(pick.clone()), *r)));
         if let Some((_, r)) = self.archived {
             spots.push((Spot::Archived, r));
         }
-        if self.add.width > 0 {
-            spots.push((Spot::AddRow, self.add));
+        // A project's "…", its tabs, then what the tab shown holds.
+        spots.extend(self.top.iter().filter_map(|(part, r)| part.spot().map(|spot| (spot, *r))));
+        if let Some(row) = &self.parts_row {
+            for &(part, r) in &row.spots.parts {
+                match part {
+                    page::Part::Tab(at) => spots.push((Spot::Show(at), r)),
+                    page::Part::MoreTabs => spots.push((Spot::MoreTabs, r)),
+                    _ => {}
+                }
+            }
         }
         for (part, r) in self.parts.iter().chain(&self.foot) {
             if let Some(spot) = part.spot() {
@@ -375,6 +405,8 @@ struct Form {
     w: i32,
     y: i32,
     scale: f64,
+    /// How wide the labels' column is, in points.
+    label: f64,
 }
 
 impl Form {
@@ -420,9 +452,9 @@ impl Form {
             self.y += self.px(22.);
             (self.x, self.w)
         } else {
-            let r = Rect { x: self.x, y: self.y + (self.px(high) - self.px(18.)) / 2, width: self.px(LABEL) - self.px(12.), height: self.px(18.) };
+            let r = Rect { x: self.x, y: self.y + (self.px(high) - self.px(18.)) / 2, width: self.px(self.label) - self.px(12.), height: self.px(18.) };
             self.push(Part::Label(label.into()), r);
-            (self.x + self.px(LABEL), self.w - self.px(LABEL))
+            (self.x + self.px(self.label), self.w - self.px(self.label))
         };
         let control = Rect { x: cx, y: self.y, width: self.px(width).min(cw), height: self.px(high) };
         self.y += control.height + self.px(5.);
@@ -437,9 +469,20 @@ impl Form {
         control
     }
 
+    /// A row of a project's New Work: its label and its control, which
+    /// says what it does in its tip; under it only why it was refused.
+    fn tight(&mut self, label: &str, width: f64, refused: Option<(String, Ink)>) -> Rect {
+        let none = refused.is_none();
+        let r = self.row(label, width, CONTROL, refused);
+        if none {
+            self.y -= self.px(9.);
+        }
+        r
+    }
+
     /// Where the control column begins, and how wide it is.
     fn column(&self) -> (i32, i32) {
-        if self.stacked() { (self.x, self.w) } else { (self.x + self.px(LABEL), self.w - self.px(LABEL)) }
+        if self.stacked() { (self.x, self.w) } else { (self.x + self.px(self.label), self.w - self.px(self.label)) }
     }
 
     fn button(&mut self, spot: Spot, words: &str, look: Look, x: i32, y: i32) -> Rect {
@@ -455,6 +498,11 @@ fn seam_name(root: &str) -> &str {
 }
 
 impl ProjectsPage {
+    /// Why what `key` names was refused, if it was.
+    fn refusal(&self, key: &str) -> Option<(String, Ink)> {
+        self.refused.as_ref().filter(|(refused, _)| refused == key).map(|(_, why)| (why.clone(), Ink::Blocked))
+    }
+
     /// What is said under a field, a switch or a choice: why it was
     /// refused, else what it does.
     fn says(&self, key: &str, line: String) -> Option<(String, Ink)> {
@@ -490,20 +538,14 @@ impl ProjectsPage {
         let head_high = self.inside.map_or(px(HEAD), |place| place.head);
         let mut head = Rect { height: head_high, ..sheet };
         let mid = |head: Rect, high: f64| head.y + (head_high - px(high)) / 2;
-        let mut end = self.inside.map_or(sheet.x + sheet.width - px(18.), |place| place.to - px(12.));
-        // Its close, as Settings has it: Esc in a cap.
-        let esc_w = crate::app::look::close_wide(scale);
-        let esc = (self.inside.is_none() && sheet.width >= px(420.)).then(|| {
-            let r = Rect { x: end - esc_w + px(4.), y: mid(head, 24.), width: esc_w, height: px(24.) };
-            end = r.x - px(12.);
-            r
-        });
-        let title_w = wide(Style::Dialog, "Projects", scale);
-        let title = Rect { x: sheet.x + px(20.), y: head.y + px(12.), width: title_w, height: px(HEAD - 24.) };
+        // Add Project at the end of the head's row, before Settings' ×.
+        let buttons = head_buttons();
+        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(&buttons), scale);
+        let end = page_head.spots.parts.iter().map(|(_, r)| r.x).min().unwrap_or(head.x + head.width) - px(12.);
         let count = self.sections.len();
         let (mut tabs_box, mut tabs) = (None, Vec::new());
         if count > 1 {
-            let tabs_x = self.inside.map_or(title.x + title_w + px(18.), |place| place.from + px(18.));
+            let tabs_x = self.inside.map_or(sheet.x + px(20.), |place| place.from + px(18.));
             let natural: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
             let need: i32 = natural.iter().sum::<i32>() + px(4.);
             let (line_x, line_y, room) = if end - tabs_x >= need.min(px(44.) * count as i32 + px(4.)) {
@@ -525,35 +567,33 @@ impl ProjectsPage {
         let mut layout = Layout {
             sheet,
             head,
-            title,
+            page_head,
             tabs_box,
             tabs,
-            esc,
             body,
             list: Rect::default(),
             rows_view: Rect::default(),
             rows: Vec::new(),
             rows_full: 0,
-            add: Rect::default(),
             detail: Rect::default(),
+            top: Vec::new(),
+            parts_row: None,
             detail_view: Rect::default(),
             parts: Vec::new(),
             detail_full: 0,
             foot: Vec::new(),
             earlier: None,
             archived: None,
-            scale,
         };
         let Some(section) = self.section() else { return layout };
         if section.earlier {
             layout.earlier = Some(Rect { x: body.x + px(24.), y: body.y + px(24.), width: body.width - px(48.), height: px(40.) });
             return layout;
         }
-        // The list: All Projects, each project, and Add Project at its foot.
+        // The list: All Projects, each project, and what can go.
         let list_w = if body.width >= px(LEAST) { px(LIST).min(body.width * 2 / 5).max(px(LIST_LEAST)) } else { px(LIST_LEAST).min(body.width / 2) };
         let list = Rect { x: body.x, y: body.y, width: list_w, height: body.height };
-        let add = Rect { x: list.x + px(10.), y: list.y + list.height - px(10. + 36.), width: list.width - px(20.), height: px(36.) };
-        let rows_view = Rect { x: list.x + px(10.), y: list.y + px(10.), width: list.width - px(20.), height: (add.y - px(8.) - list.y - px(10.)).max(0) };
+        let rows_view = Rect { x: list.x + px(8.), y: list.y + px(8.), width: list.width - px(16.), height: (list.height - px(16.)).max(0) };
         let mut picks = vec![Pick::All];
         // Pinned first; archived ones only while they are shown, last, and
         // the chosen one always (0.31).
@@ -580,26 +620,42 @@ impl ProjectsPage {
         layout.rows_full = ry + px(self.list_top) - rows_view.y;
         layout.list = list;
         layout.rows_view = rows_view;
-        layout.add = add;
-        // The detail.
+        // The detail: a project's head and its tabs stand still over the
+        // tab shown, which scrolls.
         let detail = Rect { x: list.x + list.width + px(1.), y: body.y, width: body.width - list.width - px(1.), height: body.height };
-        let inner = Rect { x: detail.x + px(28.), y: detail.y, width: (detail.width - px(56.)).max(0), height: detail.height };
+        let inner = Rect { x: detail.x + px(24.), y: detail.y, width: (detail.width - px(48.)).max(0), height: detail.height };
         let mut foot = Vec::new();
         let mut view = Rect { x: detail.x, y: detail.y, width: detail.width, height: detail.height };
+        let mut form_top = inner.y + px(22.);
+        if let Pick::Project(root) = &self.chosen {
+            let high = px(ITEM_HEAD).min(detail.height);
+            layout.top = self.item_head(section, root, Rect { height: high, ..detail }, scale);
+            let mut below = detail.y + high;
+            if section.told.contains_key(root) {
+                let tabs = self.part_tabs(section, root);
+                let row = page::Row { tabs: &tabs, chosen: Some(self.showing), ..page::Row::default() };
+                let r = Rect { x: detail.x + px(6.), y: below, width: (detail.width - px(6.)).max(0), height: px(TABS_HIGH) };
+                layout.parts_row = Some(page::row_at(r, &row, scale));
+                below += r.height;
+            }
+            view = Rect { y: below, height: (detail.y + detail.height - below).max(0), ..detail };
+            form_top = below + px(14.);
+        }
         if matches!(self.chosen, Pick::Cleanup(_)) {
             foot = self.cleanup_foot(section, Rect { x: inner.x, y: detail.y + detail.height - px(60.), width: inner.width, height: px(60.) }, scale);
             if !foot.is_empty() {
                 view.height -= px(60.);
             }
         }
-        let mut form = Form { parts: Vec::new(), x: inner.x, w: inner.width, y: inner.y + px(22.) - px(self.detail_top), scale };
+        let label = if matches!(self.chosen, Pick::Project(_)) { LABEL_TAB } else { LABEL };
+        let mut form = Form { parts: Vec::new(), x: inner.x, w: inner.width, y: form_top - px(self.detail_top), scale, label };
         match &self.chosen {
             Pick::All => self.all_parts(section, &mut form),
             Pick::Project(root) => self.project_parts(section, root, &mut form),
             Pick::Add => self.add_parts(section, &mut form),
             Pick::Cleanup(of) => self.cleanup_parts(section, of.as_deref(), &mut form),
         }
-        layout.detail_full = form.y + px(self.detail_top) - inner.y + px(24.);
+        layout.detail_full = form.y + px(self.detail_top) - view.y + px(24.);
         layout.parts = form.parts;
         layout.foot = foot;
         layout.detail = detail;
@@ -630,7 +686,12 @@ impl ProjectsPage {
             below += form.px(18.);
         }
         form.y = (y + side).max(below) + form.px(14.);
-        // Settings that do not read are changed by nothing: said on every page.
+        self.notes(form);
+    }
+
+    /// Under a head: settings that do not read, which nothing changes,
+    /// said on every page; and what was done last.
+    fn notes(&self, form: &mut Form) {
         if let Some(trouble) = self.section().and_then(|section| section.all.as_ref()).map(|all| all.trouble.as_str()).filter(|trouble| !trouble.is_empty()) {
             form.words(trouble, Ink::Blocked, Style::Message, 4);
         }
@@ -653,7 +714,11 @@ impl ProjectsPage {
                 continue;
             }
             let (words, own) = work.default_of(of.map(|(root, _)| root), key);
-            let r = form.row(label, 260., CONTROL, Some((line.into(), Ink::Secondary)));
+            // A project's says what it does in its tip, as wide as it is.
+            let r = match of {
+                Some(_) => form.tight(label, f64::from(the::select_wide(&words, form.scale)) / form.scale, None),
+                None => form.row(label, 260., CONTROL, Some((line.into(), Ink::Secondary))),
+            };
             form.push(Part::Select(Spot::Default(key), words), r);
             let Some((_, name)) = of else { continue };
             let mark = if own { format!("Set for {}", visible(name)) } else { "From all projects".to_owned() };
@@ -760,41 +825,18 @@ impl ProjectsPage {
         let about = section.about.get(root);
         let told = section.told.get(root).cloned();
         let all = section.all.clone().unwrap_or_default();
-        let shown = match about {
-            Some(Ok(about)) if !about.shown.is_empty() => about.shown.clone(),
-            _ => section.shown(root),
-        };
         let known = matches!(about, Some(Ok(about)) if !about.missing);
-        let remote = match about {
-            Some(Ok(about)) => about.remote.clone(),
-            _ => String::new(),
-        };
-        let gh = matches!(about, Some(Ok(about)) if about.gh);
-        let _ = gh;
-        // The head as drawn: its default branch, how many workspaces, which
-        // computer; the folder and its remote under it; "…" at its end.
-        let default = match about {
-            Some(Ok(about)) if !about.default.is_empty() => format!("Default branch {} · ", about.default),
-            _ => String::new(),
-        };
-        let count = match listed.workspaces {
-            0 => String::new(),
-            1 => "1 workspace · ".to_owned(),
-            n => format!("{n} workspaces · "),
-        };
-        let line = format!("{default}{count}on {}", section.title);
-        self.head(form, Part::Tile(Some(listed.hue), listed.letters.clone()), &listed.name, &line, Some((Spot::Act(Act::More), "⋯", Look::Plain)));
-        let place = if remote.is_empty() { shown.clone() } else { format!("{shown}  ·  {}", remote_shown(&remote)) };
-        let r = Rect { x: form.x, y: form.y - form.px(8.), width: form.w, height: form.px(16.) };
-        form.push(Part::Words(fit_path(&place, Style::Note, form.w, form.scale), Ink::Tertiary, Style::Note), r);
-        form.y += form.px(14.);
-        if known && !listed.missing {
-            self.jump_row(form, section, root);
+        // Its head stands over the tabs (`item_head`); what was said of it
+        // comes first under them.
+        self.notes(form);
+        if let Some((key, why)) = &self.refused
+            && key == "remove"
+        {
+            form.words(why, Ink::Blocked, Style::Message, 3);
         }
         match about {
-            None => {
-                form.words("Reading the project…", Ink::Tertiary, Style::Message, 1);
-            }
+            // Its head says it is being read (`item_head`).
+            None => {}
             Some(Err(why)) => form.words(why, Ink::Blocked, Style::Message, 3),
             Some(Ok(about)) if about.missing => self.missing_parts(form, section, root, about),
             Some(Ok(_)) => {}
@@ -826,14 +868,55 @@ impl ProjectsPage {
             Some(Ok(about)) => about.clone(),
             _ => About::default(),
         };
-        // The sections of 0.31's page, in the jump row's order: New work,
-        // Setup, Variables, Actions, Git hooks, Cleanup, then Remove.
+        // The tab shown.
         self.work_parts(form, section, root, &listed, &told, &all, &about);
     }
 
-    /// Its name, colour and mark: after Cleanup, before Remove (0.31).
+    /// A project's head: its tile, its name, its default branch, its
+    /// workspaces and computer under it, its folder and remote under that,
+    /// and at its right "…", with what is done to the project.
+    fn item_head(&self, section: &Section, root: &str, r: Rect, scale: f64) -> Vec<(Part, Rect)> {
+        let px = |n: f64| (n * scale).round() as i32;
+        let listed = section.listed(root).cloned().unwrap_or_else(|| Listed { root: root.into(), name: seam_name(root).into(), ..Listed::default() });
+        let about = section.about.get(root).and_then(|about| about.as_ref().ok());
+        let shown = about.filter(|about| !about.shown.is_empty()).map_or_else(|| section.shown(root), |about| about.shown.clone());
+        let remote = about.map(|about| about.remote.clone()).unwrap_or_default();
+        // Until the project is read, that it is being read stands where
+        // its default branch will: in the head, so the tab under it stays
+        // where it is once it has been.
+        let default = match section.about.get(root) {
+            None => "Reading the project… · ".to_owned(),
+            Some(_) => about.filter(|about| !about.default.is_empty()).map(|about| format!("Default branch {} · ", about.default)).unwrap_or_default(),
+        };
+        let count = match listed.workspaces {
+            0 => String::new(),
+            1 => "1 workspace · ".to_owned(),
+            n => format!("{n} workspaces · "),
+        };
+        let mut parts = Vec::new();
+        let tile = Rect { x: r.x + px(24.), y: r.y + px(26.), width: px(44.), height: px(44.) };
+        parts.push((Part::Tile(Some(listed.hue), listed.letters.clone()), tile));
+        let dots = Rect { x: r.x + r.width - px(24. + CONTROL), y: tile.y - px(6.), width: px(CONTROL), height: px(CONTROL) };
+        parts.push((Part::Button(Spot::Act(Act::More), "⋯".into(), Look::Quiet), dots));
+        let mut end = dots.x - px(12.);
+        // Remove from Moonship…, answered: on its way.
+        if self.on_way.contains("remove") {
+            let at = Rect { x: dots.x - px(24.), width: px(16.), ..dots };
+            parts.push((Part::Spinner, at));
+            end = at.x - px(8.);
+        }
+        let x = tile.x + tile.width + px(14.);
+        let room = (end - x).max(0);
+        parts.push((Part::Title(listed.name.clone()), Rect { x, y: tile.y - px(7.), width: room, height: px(24.) }));
+        let line = format!("{default}{count}on {}", section.title);
+        parts.push((Part::Words(work::fit_words(&line, Style::Message, room, scale), Ink::Secondary, Style::Message), Rect { x, y: tile.y + px(18.), width: room, height: px(18.) }));
+        let place = if remote.is_empty() { shown } else { format!("{shown} · {}", remote_shown(&remote)) };
+        parts.push((Part::Words(fit_path(&place, Style::Message, room, scale), Ink::Tertiary, Style::Message), Rect { x, y: tile.y + px(36.), width: room, height: px(17.) }));
+        parts
+    }
+
+    /// Its name, colour and mark.
     fn name_parts(&self, form: &mut Form, root: &str, listed: &Listed, told: &Told) {
-        form.caption("Name and mark");
         let folder_name = seam_name(root).to_owned();
         let r = form.row("Name", FIELD, CONTROL, self.says(&super::key_of(Control::Name), format!("What the list and Search call it. Empty goes by its folder’s name, {folder_name}.")));
         self.field(form, Control::Name, &folder_name, r);
@@ -916,7 +999,7 @@ impl ProjectsPage {
             }
             let y = form.y;
             let (cx, cw) = form.column();
-            let label_w = if form.stacked() { cw - form.px(3. * 60. + 8.) } else { form.px(LABEL) - form.px(12.) };
+            let label_w = if form.stacked() { cw - form.px(3. * 60. + 8.) } else { form.px(form.label) - form.px(12.) };
             let label_x = if form.stacked() { cx } else { form.x };
             form.push(Part::Words(fit_path(path, Style::Mono, label_w, form.scale), Ink::Label, Style::Mono), Rect { x: label_x, y, width: label_w, height: form.px(18.) });
             let said = sized.map_or_else(|| "Not here now".to_owned(), |(bytes, more)| size(bytes, more));
@@ -959,6 +1042,12 @@ impl ProjectsPage {
             Spot::Share(_, "copy") => "Copy: each workspace gets a folder of its own. This disk cannot share blocks, so each copy takes its full size.".into(),
             Spot::Share(_, "link") => "Link: a link to this project’s folder. Nothing is copied, but every workspace changes that one folder, and a build in one is seen in all.".into(),
             Spot::Act(Act::More) => format!("More for {}", self.root().and_then(|root| self.section()?.listed(root)).map_or("this project", |listed| listed.name.as_str())),
+            Spot::Default("agent") => "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts.".into(),
+            Spot::Default("place") => "A folder of its own gets its own branch; the project’s folder is shared. Another can still be chosen as it starts.".into(),
+            Spot::Start => "The branch new work begins from, as it is on its remote where it has one.".into(),
+            Spot::Field(Control::Workspaces) => format!("New workspaces’ folders go in here. Empty follows all projects: {}.", self.section().and_then(|section| section.all.as_ref()).map_or("~/Moonship Workspaces", |all| all.workspaces_place())),
+            Spot::PageMore => "More".into(),
+            Spot::MoreTabs => "More Tabs".into(),
             _ => return None,
         })
     }
@@ -1460,6 +1549,9 @@ impl ProjectsPage {
             Spot::Tab(at) => self.go_to_tab(at, waker),
             Spot::Row(pick) => self.choose(pick, waker),
             Spot::AddRow => self.choose(Pick::Add, waker),
+            Spot::PageMore => return Outcome::Folded(layout.rect(&Spot::PageMore).unwrap_or_default(), vec![("Add Project".into(), "add")]),
+            Spot::Show(at) => self.show_tab(at),
+            Spot::MoreTabs => return Outcome::Folded(layout.rect(&Spot::MoreTabs).unwrap_or_default(), self.folded_tabs(layout)),
             Spot::Archived => self.show_archived = !self.show_archived,
             Spot::Field(control) => self.focus = Some(Spot::Field(control)),
             Spot::Color(hue) => {
@@ -1512,7 +1604,6 @@ impl ProjectsPage {
             Spot::PublishAs(private) => self.publishing = Some(private),
             Spot::Act(Act::More) => return Outcome::More(layout.rect(&Spot::Act(Act::More)).unwrap_or_default()),
             Spot::Act(act) => return self.act(act, waker),
-            Spot::Jump(name) => self.jump(name, layout),
             Spot::SetupOn => self.setup_on(waker),
             Spot::Hide(at) => self.hide(at, waker),
         }
@@ -1522,10 +1613,7 @@ impl ProjectsPage {
     fn act(&mut self, act: Act, waker: &Waker) -> Outcome {
         let root = self.root().map(str::to_owned);
         match act {
-            Act::Publish => {
-                self.publishing = Some(true);
-                self.removing = false;
-            }
+            Act::Publish => self.publishing = Some(true),
             Act::PublishNow => {
                 if let (Some(root), Some(private)) = (root, self.publishing) {
                     self.on_way.insert("publish".into());
@@ -1536,12 +1624,14 @@ impl ProjectsPage {
             }
             Act::Cancel => {
                 self.publishing = None;
-                self.removing = false;
                 self.refused = None;
             }
+            // Asked over the page; `remove_now` once it is answered.
             Act::Remove => {
-                self.removing = true;
                 self.publishing = None;
+                if let Some(root) = root {
+                    return Outcome::Remove(self.tab, root);
+                }
             }
             Act::Pin | Act::Archive => {
                 let told = root.as_ref().and_then(|root| self.section()?.told.get(root));
@@ -1551,13 +1641,6 @@ impl ProjectsPage {
                 };
                 if let (Some(root), Some(on)) = (root, on) {
                     self.change(Some(root), key, vec![if on { "off" } else { "on" }.into()], key.into(), waker);
-                }
-            }
-            Act::RemoveNow => {
-                if let Some(root) = root {
-                    self.on_way.insert("remove".into());
-                    self.refused = None;
-                    self.ask(self.tab, super::Asked::Remove(root.clone()), super::words(&["remove", &root]), waker);
                 }
             }
             Act::UseFound => {
@@ -1660,6 +1743,22 @@ impl ProjectsPage {
         Outcome::Stay
     }
 
+    /// Remove from Moonship…, answered: the project `root` of the computer
+    /// at `at` leaves Moonship's lists and settings; its folder and its
+    /// workspaces stay.
+    pub fn remove_now(&mut self, at: usize, root: &str, waker: &Waker) {
+        self.on_way.insert("remove".into());
+        self.refused = None;
+        self.ask(at, super::Asked::Remove(root.to_owned()), super::words(&["remove", root]), waker);
+    }
+
+    /// How the head's and the tabs' parts are lit: by the pointer, or by
+    /// the keys.
+    fn lit_of(&self, pairs: &[(Spot, page::Part)]) -> page::Lit {
+        let of = |spot: &Option<Spot>| spot.as_ref().and_then(|spot| pairs.iter().find(|(s, _)| s == spot).map(|&(_, part)| part));
+        page::Lit { hover: of(&self.hover), pressed: None, keys: of(&self.focus) }
+    }
+
     fn relocate(&mut self, root: String, to: String, anyway: bool, waker: &Waker) {
         self.on_way.insert("relocate".into());
         self.refused = None;
@@ -1715,10 +1814,7 @@ impl ProjectsPage {
                             self.restore(control);
                             self.focus = None;
                         }
-                        None if self.removing || self.publishing.is_some() => {
-                            self.removing = false;
-                            self.publishing = None;
-                        }
+                        None if self.publishing.is_some() => self.publishing = None,
                         None if self.env_removing.is_some() => self.env_removing = None,
                         None => return Outcome::Close,
                     },
@@ -1908,9 +2004,9 @@ impl ProjectsPage {
         let mut caret = Rect::default();
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
-        if self.inside.is_none() {
-            p.text(layout.title, "Projects", Style::Dialog, Align::Start, c.label);
-        }
+        // Add Project, or its "…", in the head's row.
+        let buttons = head_buttons();
+        page::head(&mut p, &layout.page_head, &page_head(&buttons), self.lit_of(&[(Spot::AddRow, page::Part::Plain(0)), (Spot::PageMore, page::Part::More)]), theme, &mut |_, _, _| {});
         // Its computers: the window's segmented control.
         if let Some(r) = layout.tabs_box {
             let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();
@@ -1919,9 +2015,6 @@ impl ProjectsPage {
             let chosen = layout.tabs.iter().position(|&(at, _)| at == self.tab);
             let hover = layout.tabs.iter().position(|&(at, _)| lit(&Spot::Tab(at)));
             the::segmented(&mut p, r, &each, &words, chosen, hover, State::REST, theme);
-        }
-        if let Some(r) = layout.esc {
-            the::close(&mut p, r, false, theme);
         }
         let hair = p.px(1.).max(1);
         p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., theme.edge());
@@ -1942,14 +2035,14 @@ impl ProjectsPage {
             if chosen || lit(&spot) {
                 p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
-            let tile = Rect { x: r.x + p.px(8.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
-            let x = tile.x + tile.width + p.px(10.);
+            let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
+            let x = tile.x + tile.width + p.px(11.);
             let text = Rect { x, width: (r.x + r.width - p.px(10.) - x).max(0), ..*r };
             match pick {
                 Pick::Project(root) => {
                     let Some(listed) = section.listed(root) else { continue };
                     draw_tile(&mut p, tile, Some(listed.hue), &listed.letters, theme);
-                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &visible(&listed.name), Style::Quiet, Align::Start, c.label);
+                    p.text(Rect { y: r.y + p.px(6.), height: p.px(18.), ..text }, &visible(&listed.name), Style::Quiet, Align::Start, c.label);
                     let (line, ink) = if listed.missing {
                         ("Its folder is missing".to_owned(), theme.status_label("blocked"))
                     } else if listed.archived {
@@ -1961,16 +2054,16 @@ impl ProjectsPage {
                     } else {
                         (fit_path(&section.shown(root), Style::Message, text.width, scale), c.tertiary)
                     };
-                    p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, ink);
+                    p.text(Rect { y: r.y + p.px(24.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, ink);
                 }
                 Pick::Cleanup(_) => {
                     draw_tile(&mut p, tile, None, "", theme);
                     p.sized(tile, Icon::Trash, 14., c.secondary);
                     let (count, bytes, more) = work::cleanup_of(section, None);
                     let count_w = if count > 0 { wide(Style::Quiet, &count.to_string(), scale) + p.px(4.) } else { 0 };
-                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), width: text.width - count_w, ..text }, "Clean up workspaces", Style::Quiet, Align::Start, c.label);
+                    p.text(Rect { y: r.y + p.px(6.), height: p.px(18.), width: text.width - count_w, ..text }, "Clean up workspaces", Style::Quiet, Align::Start, c.label);
                     if count > 0 {
-                        p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &count.to_string(), Style::Quiet, Align::End, c.secondary);
+                        p.text(Rect { y: r.y + p.px(6.), height: p.px(18.), ..text }, &count.to_string(), Style::Quiet, Align::End, c.secondary);
                     }
                     let line = match &section.can_go {
                         None => "Looking for what can go…".to_owned(),
@@ -1978,13 +2071,13 @@ impl ProjectsPage {
                         Some(Ok(_)) if count == 0 => "Nothing can go now".to_owned(),
                         Some(Ok(_)) => format!("{count} can go · {}", super::size(bytes, more)),
                     };
-                    p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
+                    p.text(Rect { y: r.y + p.px(24.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
                 }
                 _ => {
                     draw_tile(&mut p, tile, None, "", theme);
-                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, "Defaults for all projects", Style::Quiet, Align::Start, c.label);
+                    p.text(Rect { y: r.y + p.px(6.), height: p.px(18.), ..text }, "Defaults for all projects", Style::Quiet, Align::Start, c.label);
                     let line = "What every project follows".to_owned();
-                    p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
+                    p.text(Rect { y: r.y + p.px(24.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
                 }
             }
         }
@@ -1997,15 +2090,20 @@ impl ProjectsPage {
             p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, &archived_words(count, self.show_archived), Style::Message, Align::Start, if lit { c.label } else { c.secondary });
         }
         p.marks.push(Mark::Clip(None));
-        {
-            let r = layout.add;
-            let on = self.chosen == Pick::Add;
-            if on || lit(&Spot::AddRow) || focused(&Spot::AddRow) {
-                p.fill(r, scale::HIGHLIGHT, theme.over());
-            }
-            let ink = if lit(&Spot::AddRow) || on { c.label } else { c.secondary };
-            p.sized(Rect { x: r.x + p.px(14.), width: p.px(16.), ..r }, Icon::Plus, 15., ink);
-            p.text(Rect { x: r.x + p.px(46.), width: r.width - p.px(54.), ..r }, "Add Project", Style::Quiet, Align::Start, ink);
+        // A project's head, a line, and its tabs, which do not scroll.
+        for (part, r) in &layout.top {
+            self.draw_part(&mut p, part, *r, &layout, theme);
+        }
+        if !layout.top.is_empty() {
+            let below = layout.top.iter().map(|(_, r)| r.y + r.height).max().unwrap_or(layout.detail.y);
+            let y = (layout.detail.y + p.px(ITEM_HEAD)).max(below) - hair;
+            p.fill(Rect { x: layout.detail.x, y, width: layout.detail.width, height: hair }, 0., theme.edge());
+        }
+        if let (Some(row), Some(section), Some(root)) = (&layout.parts_row, self.section(), self.root()) {
+            let tabs = self.part_tabs(section, root);
+            let laid = page::Row { tabs: &tabs, chosen: Some(self.showing), ..page::Row::default() };
+            let pairs: Vec<(Spot, page::Part)> = (0..tabs.len()).map(|at| (Spot::Show(at), page::Part::Tab(at))).chain([(Spot::MoreTabs, page::Part::MoreTabs)]).collect();
+            page::row(&mut p, row, &laid, self.lit_of(&pairs), theme, &mut |_, _, _| {});
         }
         // The detail.
         let view = layout.detail_view;
@@ -2040,7 +2138,6 @@ impl ProjectsPage {
             // Settings writes its groups', a column's label in the
             // secondary ink.
             Part::Caption(words) => p.text(r, words, Style::Headline, Align::Start, c.label),
-            Part::Aside(words) => p.text(r, &visible(words), Style::Note, Align::End, c.secondary),
             Part::Check(spot, on, words) => {
                 let side = p.px(scale::CHECK);
                 let square = Rect { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
@@ -2091,6 +2188,12 @@ impl ProjectsPage {
                 }
             }
             Part::Select(spot, words) => the::select(p, r, &visible(words), State::hover(lit(spot)).focused(focused(spot)), theme),
+            // A head's "…": its three dots.
+            Part::Button(spot, words, Look::Quiet) if words == "⋯" => {
+                let state = State::hover(lit(spot)).focused(focused(spot));
+                the::button(p, r, "", None, Kind::Quiet, state, theme);
+                p.sized(r, Icon::More, 16., if state.hover { c.label } else { c.secondary });
+            }
             Part::Button(spot, words, look) => draw_button(p, r, words, *look, lit(spot), focused(spot), theme),
             Part::Eye(at, open) => {
                 let spot = Spot::Eye(*at);
@@ -2239,9 +2342,33 @@ impl ProjectsPage {
         if let Some((count, r)) = layout.archived {
             let _ = writeln!(out, "button projects-archived {r}{} {}", focused(&Spot::Archived), archived_words(count, self.show_archived));
         }
-        let _ = writeln!(out, "button projects-add {}{}", layout.add, focused(&Spot::AddRow));
-        for (part, r) in layout.parts.iter().chain(&layout.foot) {
-            let visible_now = layout.foot.iter().any(|(_, at)| at == r) || (r.y + r.height > layout.detail_view.y && r.y < layout.detail_view.y + layout.detail_view.height);
+        // Add Project in the head, or the head's "…" that holds it.
+        if let Some(r) = layout.rect(&Spot::AddRow) {
+            let _ = writeln!(out, "button projects-add {r}{}", focused(&Spot::AddRow));
+        }
+        if let Some(r) = layout.rect(&Spot::PageMore) {
+            let _ = writeln!(out, "button projects-page-more {r}{} | Add Project", focused(&Spot::PageMore));
+        }
+        // A project's tabs: the word of each, and which shows.
+        if let (Some(row), Some(section), Some(root)) = (&layout.parts_row, self.section(), self.root()) {
+            let tabs = self.part_tabs(section, root);
+            for &(part, r) in &row.spots.parts {
+                match part {
+                    page::Part::Tab(at) => {
+                        let (key, _) = work::TABS[at];
+                        let words = tabs[at].count.map_or_else(|| tabs[at].words.to_owned(), |n| format!("{} {n}", tabs[at].words));
+                        let _ = writeln!(out, "projects-part {key} {r}{}{} | {words}", if at == self.showing { " chosen" } else { "" }, focused(&Spot::Show(at)));
+                    }
+                    page::Part::MoreTabs => {
+                        let folded: Vec<&str> = row.tabs_folded.iter().map(|&at| work::TABS[at].1).collect();
+                        let _ = writeln!(out, "projects-part more {r}{} | {}", focused(&Spot::MoreTabs), folded.join(", "));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (part, r) in layout.top.iter().chain(&layout.parts).chain(&layout.foot) {
+            let visible_now = layout.foot.iter().chain(&layout.top).any(|(_, at)| at == r) || (r.y + r.height > layout.detail_view.y && r.y < layout.detail_view.y + layout.detail_view.height);
             let hidden = if visible_now { "" } else { " hidden" };
             match part {
                 Part::Title(words) => {
@@ -2257,9 +2384,6 @@ impl ProjectsPage {
                 }
                 Part::Caption(words) => {
                     let _ = writeln!(out, "projects-caption {r}{hidden} | {words}");
-                }
-                Part::Aside(words) => {
-                    let _ = writeln!(out, "projects-aside {r}{hidden} | {words}");
                 }
                 Part::Check(spot, on, words) => {
                     let what = match spot {
@@ -2295,7 +2419,6 @@ impl ProjectsPage {
                         Spot::Ignore(kind) => format!("ignore-{kind}"),
                         Spot::Private(private) => format!("visibility-{}", if *private { "private" } else { "public" }),
                         Spot::PublishAs(private) => format!("publish-{}", if *private { "private" } else { "public" }),
-                        Spot::Jump(name) => format!("jump-{name}"),
                         _ => continue,
                     };
                     let _ = writeln!(out, "projects-choice {what} {r}{}{}{hidden} | {words}", if *chosen { " chosen" } else { "" }, focused(spot));
@@ -2403,7 +2526,13 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str,
         Some(hue) => {
             let (ink, under) = theme.hue(hue);
             p.fill(at, radius, under);
-            let style = if at.width > p.px(36.) { Style::Task } else { Style::Chip };
+            let style = if at.width > p.px(36.) {
+                Style::Dialog
+            } else if at.width > p.px(26.) {
+                Style::Heading
+            } else {
+                Style::Chip
+            };
             p.text(at, letters, style, Align::Center, ink);
         }
         None => {
@@ -2421,9 +2550,10 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str,
 /// A button: plain on the tile's ground, the accent's, quiet, or red, as
 /// the Agents page draws its own.
 fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
+    // Each way of the page has one main action in sight: in blue.
     let kind = match look {
         Look::Plain => Kind::Plain,
-        Look::Primary => Kind::Primary,
+        Look::Primary => Kind::Main,
         Look::Danger => Kind::Danger,
         Look::Quiet => Kind::Quiet,
     };
@@ -2469,6 +2599,16 @@ impl Failure {
 }
 
 
+/// Add Project, in the head's row: plain, with its +.
+fn head_buttons() -> [page::Button<'static>; 1] {
+    [page::Button { icon: Some(Icon::Plus), ..page::Button::words("Add Project") }]
+}
+
+/// The page's part of Settings' head: no name of its own, Settings has it.
+fn page_head<'a>(buttons: &'a [page::Button<'a>]) -> page::Head<'a> {
+    page::Head { plain: buttons, ..page::Head::default() }
+}
+
 /// What the line of the archived projects says.
 fn archived_words(count: usize, shown: bool) -> String {
     if shown { format!("{count} archived · Hide") } else { format!("{count} archived · Show") }
@@ -2500,9 +2640,16 @@ mod tests {
 
     #[test]
     fn no_two_things_to_press_on_the_page_overlap_and_all_stay_on_the_sheet_in_any_window() {
-        for pick in [Pick::All, Pick::Project("/code/orbit".into()), Pick::Add, Pick::Cleanup(None)] {
-            let page = page(pick.clone());
+        let picks = [Pick::All, Pick::Add, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0));
+        // A project's page, on each of its tabs.
+        let tabs = (0..work::TABS.len()).map(|at| (Pick::Project("/code/orbit".into()), at));
+        for (pick, showing) in picks.chain(tabs) {
             for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((700, 850), 1.), ((560, 420), 1.)] {
+                // Alone, and in Settings as it is laid out there.
+                for inside in [None, Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Projects, size, scale))] {
+                let mut page = page(pick.clone());
+                page.showing = showing;
+                page.inside = inside;
                 let layout = page.lay_out(size, scale);
                 let spots: Vec<(Spot, Rect)> = layout.spots().into_iter().filter(|(spot, _)| !matches!(spot, Spot::Row(_))).collect();
                 for (at, (one, a)) in spots.iter().enumerate() {
@@ -2512,10 +2659,38 @@ mod tests {
                         if matches!((one, other), (Spot::Field(Control::EnvValue(_)), Spot::Eye(_))) {
                             continue;
                         }
-                        assert!(apart(a, b), "{pick:?} {size:?}: {one:?} {a:?} and {other:?} {b:?}");
+                        assert!(apart(a, b), "{pick:?} {showing} {size:?}: {one:?} {a:?} and {other:?} {b:?}");
                     }
                 }
+                }
             }
+        }
+    }
+
+    #[test]
+    fn a_project_shows_one_tab_at_a_time_under_its_head_and_keeps_remove_in_its_menu() {
+        let place = crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Projects, (1360, 850), 1.);
+        let mut page = page(Pick::Project("/code/orbit".into()));
+        page.inside = Some(place);
+        let layout = page.lay_out((1360, 850), 1.);
+        // Add Project in the head's row; the seven tabs under the project's
+        // head; New Work's rows, and none of another tab's.
+        let add = layout.rect(&Spot::AddRow).expect("Add Project");
+        assert!(add.y >= place.area.y && add.y + add.height <= place.area.y + place.head, "{add:?}");
+        let row = layout.parts_row.as_ref().expect("the tabs");
+        assert_eq!((0..work::TABS.len()).filter(|&at| row.spots.rect(page::Part::Tab(at)).is_some()).count(), 7);
+        let says = |layout: &Layout| layout.parts.iter().filter_map(|(part, _)| if let Part::Label(words) = part { Some(words.clone()) } else { None }).collect::<Vec<_>>();
+        assert_eq!(says(&layout), ["Folder", "Branch name", "Starts from"]);
+        page.show_tab(6);
+        assert_eq!(says(&page.lay_out((1360, 850), 1.)), ["Name", "Colour", "Mark"]);
+        // Its menu: what is done to it, then Remove from Moonship… alone
+        // after a rule; nothing of it is in the page.
+        let menu: Vec<String> = page.more_menu().into_iter().map(|(words, _)| words).collect();
+        assert!(menu.ends_with(&["Clean Up Workspaces…".into(), String::new(), "Remove from Moonship…".into()]), "{menu:?}");
+        for at in 0..work::TABS.len() {
+            page.show_tab(at);
+            let layout = page.lay_out((1360, 850), 1.);
+            assert!(!layout.parts.iter().any(|(part, _)| matches!(part, Part::Button(Spot::Act(Act::Remove | Act::Archive), ..))), "{at}");
         }
     }
 }

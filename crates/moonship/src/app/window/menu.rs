@@ -95,6 +95,8 @@ pub(super) enum Offer {
     /// What is done to a computer of the card, and the network its code is
     /// for.
     Computer(String, Choice),
+    /// Add a Computer…, from the "…" of Computers and Phones.
+    AddComputer,
     Network(usize),
     /// Something the browser does with a page, by its number; a page goes
     /// to a tab of its own, or beside a Terminal, by its row key.
@@ -105,6 +107,11 @@ pub(super) enum Offer {
     Talk(u32, String, String),
     /// What a ⋯ of the Agents card does to a profile of a computer there.
     AgentChange(usize, String, crate::app::agents::Change),
+    /// What the Agents page's head had no room for, from its "…".
+    AgentsHead(&'static str),
+    /// A choice of the Keyboard Shortcuts page's "…", or a filter of its
+    /// tabs that had no room, by its word.
+    Keys(&'static str),
     /// A chat's own: its form, and what its "…" did.
     TalkDo(u32, TalkDo),
     /// The conversation of a Terminal as a chat, or in its Terminal.
@@ -917,7 +924,7 @@ impl Viewer {
                 let pinned: Vec<_> = open.iter().copied().filter(|&id| bar.pinned(id)).collect();
                 if ws.main() && bar.projects.ready {
                     let (pinned, archived) = (bar.projects.pinned(&ws.root), bar.projects.archived(&ws.root));
-                    menu.add(if pinned { "Unpin" } else { "Pin to the Top of the List" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "pinned", !pinned));
+                    menu.add(if pinned { "Unpin" } else { "Pin to Top" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "pinned", !pinned));
                     menu.add(if archived { "Unarchive" } else { "Archive" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "archived", !archived));
                 } else if !pinned.is_empty() {
                     menu.add("Unpin", Offer::Pin(pinned, false));
@@ -1084,6 +1091,8 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::AgentsHead(word) => self.agents_head(view, word),
+            Offer::Keys(word) => self.keys_more(view, word),
             Offer::TaskChoice(which, value) => self.task_choice(view, which, &value),
             Offer::IssueChoice(which, value) => self.issue_choice(view, which, &value),
             Offer::Pull(word) => self.pull_pick(view, &word),
@@ -1124,6 +1133,7 @@ impl Viewer {
             }
             Offer::Manage(name) => self.open_computers(view, Some(&name)),
             Offer::Computer(name, choice) => self.computer_choice(view, name, choice),
+            Offer::AddComputer => self.add_computer(view),
             Offer::Network(at) => {
                 if let Some(card) = &mut self.computers {
                     card.choose_network(at);

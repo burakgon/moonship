@@ -3,14 +3,18 @@
 //! keys pressed in their place; + adds more; keys another command has say
 //! whose they are and are given over on Return. A change is written to the
 //! settings file at once, as lines a person could write, and the menus show
-//! it. The page draws in the rectangle it is given and takes its own input:
-//! what is around it is the window's.
+//! it. In Settings, its find field and "…" (Open Settings File, Reset All
+//! Keys…) stand in Settings' head, its filters are tabs with how many each
+//! shows, and Ghostty's keys are the one line at its foot. The page draws in
+//! the rectangle it is given and takes its own input: what is around it is
+//! the window's.
 use super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
     look::{self as the, Cap, Kind, State},
     menus::Command,
+    page,
     renderer::{Align, Mark},
     search,
     place_keys,
@@ -24,13 +28,14 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 /// Sizes, in points.
-const TOP: f64 = 50.;
 const FIELD: f64 = 32.;
-const CHIPS: f64 = 26.;
+/// The row of the filters' tabs, and the find field's width in the head.
+const TABS: f64 = 40.;
+const FIND: f64 = 330.;
 const HEAD: f64 = 30.;
 const ROW: f64 = 34.;
 const LINE: f64 = 18.;
-const FOOT: f64 = 64.;
+const FOOT: f64 = 52.;
 const CAP: f64 = 22.;
 /// The keys a row shows: more are rare, and said as a number.
 const SHOWN: usize = 3;
@@ -57,13 +62,14 @@ const FILTERS: [(Filter, &str); 3] = [(Filter::All, "All"), (Filter::Changed, "C
 /// A control of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    Close,
     Find,
     /// The switch in the find field that finds commands by keys pressed.
     FindKeys,
     Filter(Filter),
-    /// The settings file, opened.
-    File,
+    /// The head's "…": the settings file, and Reset All Keys….
+    More,
+    /// The filters with no room in the row of tabs, behind its "…".
+    MoreTabs,
     /// The line that says which lines of the file were skipped.
     Problem,
     Row(Command),
@@ -76,7 +82,6 @@ pub enum Part {
     /// The button that gives keys another command has to the one recorded.
     TakeOver,
     Ghostty,
-    ResetAll,
     /// The fold of a place's keys, by its place in `place_keys::PLACES`.
     Fold(usize),
 }
@@ -94,6 +99,9 @@ pub enum Asked {
     Ghostty,
     /// The settings file, in the editor the system has for it.
     File,
+    /// A menu under a "…": the head's, by `more` words, or the filters'
+    /// tabs that had no room, by theirs.
+    Menu(Rect, Vec<(&'static str, &'static str)>),
 }
 
 /// What is said under the row whose keys are being recorded.
@@ -142,20 +150,21 @@ struct Laid {
 
 struct Form {
     card: Rect,
-    title: Rect,
-    close: Rect,
+    /// The page's part of Settings' head: the find field where it has
+    /// room, and "…".
+    head: page::HeadLaid,
     find: Rect,
     find_keys: Rect,
-    chips: Vec<(Filter, Rect)>,
-    /// The filters' segmented control, round them all.
-    chips_box: Rect,
-    file: Option<Rect>,
+    /// The filters, as tabs.
+    tabs: page::RowLaid,
     problem: Option<Rect>,
     view: Rect,
     lines: Vec<Laid>,
     ghostty: Rect,
     ghostty_words: Rect,
-    reset_all: Rect,
+    /// Where Ghostty's line goes: beside the switch's words, or under them.
+    ghostty_line: Rect,
+    ghostty_under: bool,
     scrolled: i32,
     most: i32,
 }
@@ -177,13 +186,14 @@ pub struct ShortcutsPage {
     recording: Option<Recording>,
     /// The command changed last, for Saved beside it, and when.
     saved: Option<(Command, Instant)>,
-    /// Reset All was pressed once: it asks to be pressed again.
-    sure: bool,
     /// Opened from the rows of Settings: Escape goes back there.
     pub from_settings: bool,
     /// Drawn in Settings' place for rows (0.30): Settings has the title and
     /// Esc, the page its find field and rows.
     pub embedded: bool,
+    /// Settings' head row, where the page's own head stands after the
+    /// section's name: none over the window, where it is the page's top.
+    pub head: Option<Rect>,
     /// The lines of keys in the file not understood: their numbers, and why.
     problems: Vec<(usize, String)>,
     /// How many of Ghostty's lines give keys to commands of Moonship's.
@@ -222,9 +232,9 @@ impl ShortcutsPage {
             held: None,
             recording: None,
             saved: None,
-            sure: false,
             from_settings,
             embedded: false,
+            head: None,
             problems: Vec::new(),
             ghostty: None,
             base: Keymap::default(),
@@ -513,19 +523,16 @@ impl ShortcutsPage {
     pub fn height(&self, map: &Keymap, scale: f64) -> i32 {
         let px = |n: f64| (n * scale).round() as i32;
         let rows: i32 = self.lines(map).iter().map(|line| self.line_height(*line, map, scale, None)).sum();
-        self.above(scale) + rows.max(px(ROW) * 2) + px(8.) + px(FOOT)
+        self.above(scale, true) + rows.max(px(ROW) * 2) + px(8.) + px(FOOT)
     }
 
-    /// Where the find field stands under the page's top: under its title,
-    /// or at once where Settings has the title.
-    fn top_of(&self) -> f64 {
-        if self.embedded { 18. } else { TOP }
-    }
-
-    fn above(&self, scale: f64) -> i32 {
+    /// What stands over the rows: over the window the head, the find field
+    /// where the head has no room for it, the tabs, and the line of
+    /// problems.
+    fn above(&self, scale: f64, find_in_head: bool) -> i32 {
         let px = |n: f64| (n * scale).round() as i32;
         let problem = !self.problems.is_empty() || self.refused.is_some();
-        px(self.top_of()) + px(FIELD) + px(8.) + px(CHIPS) + px(10.) + if problem { px(LINE) + px(8.) } else { 0 }
+        (if self.head.is_some() { 0 } else { px(56.) }) + if find_in_head { 0 } else { px(10.) + px(FIELD) } + px(TABS) + px(6.) + if problem { px(LINE) + px(8.) } else { 0 }
     }
 
     /// How tall a line is: with `inner`, the room the rows have, a place's
@@ -554,8 +561,31 @@ impl ShortcutsPage {
         let pad = px(if card.width < px(400.) { 14. } else { 22. });
         let inner = (card.width - 2 * pad).max(0);
         let right = card.x + pad + inner;
-        let above = self.above(scale);
-        let view = Rect { x: card.x, y: card.y + above, width: card.width, height: (card.height - above - px(FOOT)).max(0) };
+        // The head: Settings' row, or over the window the page's top.
+        let head_row = self.head.unwrap_or(Rect { height: px(56.), ..card });
+        let head = page::head_at(head_row, &page_head(), scale);
+        let in_head = head.spots.rect(page::Part::Search);
+        let top = if self.head.is_some() { card.y } else { card.y + head_row.height };
+        // The find field in the head where it has room; else over the tabs.
+        let find = in_head.unwrap_or(Rect { x: card.x + pad, y: top + px(10.), width: inner, height: px(FIELD) });
+        let keys_w = wide(Style::Note, "Record Keys") + px(16.);
+        let find_keys = Rect { x: find.x + find.width - px(4.) - keys_w, y: find.y + px(4.), width: keys_w, height: find.height - px(8.) };
+        // The filters: tabs, with how many each shows, the first where the
+        // rows' words start.
+        let tabs_y = if in_head.is_some() { top } else { find.y + find.height };
+        let from = card.x + pad - px(page::LEFT);
+        let tab_list = tab_list(self.counts(map));
+        let tabs = page::row_at(Rect { x: from, y: tabs_y, width: card.x + card.width - from, height: px(TABS) }, &self.tab_row(&tab_list), scale);
+        let problem = (!self.problems.is_empty() || self.refused.is_some()).then(|| Rect { x: card.x + pad, y: tabs.rect.y + tabs.rect.height + px(8.), width: inner, height: px(LINE) });
+        // The foot: Ghostty's switch, its words and its line beside them
+        // where they have room; else the line under the words.
+        let words_x = card.x + pad + px(scale::SWITCH.0) + px(12.);
+        let title_w = wide(Style::Title, "Use my Ghostty keys");
+        let line_w = [true, false].into_iter().map(|on| wide(Style::Note, &self.ghostty_line(on))).max().unwrap_or(0);
+        let beside = words_x + title_w + px(12.) + line_w <= right;
+        let foot_h = px(FOOT) + if beside { 0 } else { px(16.) };
+        let above = problem.map_or(tabs.rect.y + tabs.rect.height + px(6.), |r| r.y + r.height + px(8.)) - card.y;
+        let view = Rect { x: card.x, y: card.y + above, width: card.width, height: (card.height - above - foot_h).max(0) };
         let mut y = 0;
         let mut laid = Vec::new();
         for line in self.lines(map) {
@@ -595,10 +625,11 @@ impl ShortcutsPage {
                 if chords.len() > SHOWN {
                     end -= wide(Style::Note, &format!("+{}", chords.len() - SHOWN)) + px(8.);
                 }
+                // Add Keys, where the pointer or the keys are on the row.
                 let lit = self.hover.is_some_and(|part| matches!(part, Part::Row(c) | Part::Caps(c, _) | Part::Add(c) | Part::Reset(c) if c == command)) || Some(command) == chosen;
-                if !chords.is_empty() && lit {
-                    let side = px(22.);
-                    let add = Rect { x: end - px(6.) - side, y: r.y + (r.height - side) / 2, width: side, height: side };
+                if lit {
+                    let w = wide(Style::Note, "Add Keys") + px(12.);
+                    let add = Rect { x: end - if chords.is_empty() { 0 } else { px(6.) } - w, y: r.y + (r.height - px(22.)) / 2, width: w, height: px(22.) };
                     laid.add = Some(add);
                     end = add.x;
                 }
@@ -612,33 +643,43 @@ impl ShortcutsPage {
                 laid.take_over = Some(Rect { x: right - w, y: r.y + r.height - px(2.), width: w, height: px(24.) });
             }
         }
-        let title = Rect { x: card.x + pad, y: card.y + px(18.), width: inner - px(48.), height: px(24.) };
-        let close_w = the::close_wide(scale);
-        let close = Rect { x: right + px(4.) - close_w, y: card.y + px(18.), width: close_w, height: px(24.) };
-        let find = Rect { x: card.x + pad, y: card.y + px(self.top_of()), width: inner, height: px(FIELD) };
-        // Embedded, Settings' crumb and Esc are its title and close.
-        let (title, close) = if self.embedded { (Rect::default(), Rect::default()) } else { (title, close) };
-        let keys_w = wide(Style::Note, "Record Keys") + px(16.);
-        let find_keys = Rect { x: find.x + find.width - px(4.) - keys_w, y: find.y + px(4.), width: keys_w, height: find.height - px(8.) };
-        let chips_y = find.y + find.height + px(8.);
-        let counts = self.counts(map);
-        // The filters: the window's segmented control, at the left.
-        let words: Vec<String> = FILTERS.iter().enumerate().map(|(i, (_, name))| format!("{name} {}", counts[i])).collect();
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let (whole, each) = the::segments(&words, 0, chips_y + px(CHIPS) / 2, scale);
-        let shift = find.x - whole.x;
-        let chips_box = Rect { x: find.x, ..whole };
-        let chips: Vec<(Filter, Rect)> = FILTERS.iter().zip(each).map(|((filter, _), r)| (*filter, Rect { x: r.x + shift, ..r })).collect();
-        let x = chips_box.x + chips_box.width;
-        let file_w = the::button_wide("Open Settings File", false, scale);
-        let file = (x + px(12.) + file_w <= right).then(|| Rect { x: right - file_w, y: chips_y + px(CHIPS) / 2 - px(scale::CONTROL_HIGH) / 2, width: file_w, height: px(scale::CONTROL_HIGH) });
-        let problem = (!self.problems.is_empty() || self.refused.is_some()).then(|| Rect { x: card.x + pad, y: chips_y + px(CHIPS) + px(10.), width: inner, height: px(LINE) });
-        let foot = card.y + card.height - px(FOOT);
-        let ghostty = the::switch_at(card.x + pad + px(scale::SWITCH.0), foot + px(26.), scale);
-        let all = the::button_wide(if self.sure { "Reset Every Key?" } else { "Reset All Keys" }, false, scale);
-        let reset_all = Rect { x: right - all, y: foot + (px(FOOT) - px(28.)) / 2, width: all, height: px(28.) };
-        let ghostty_words = Rect { x: ghostty.x + ghostty.width + px(12.), y: foot + px(10.), width: reset_all.x - ghostty.x - ghostty.width - px(24.), height: px(FOOT) - px(20.) };
-        Form { card, title, close, find, find_keys, chips, chips_box, file, problem, view, lines: laid, ghostty, ghostty_words, reset_all, scrolled, most }
+        let foot = view.y + view.height;
+        let ghostty = the::switch_at(card.x + pad + px(scale::SWITCH.0), foot + px(FOOT) / 2, scale);
+        let (ghostty_words, ghostty_line) = if beside {
+            let words = Rect { x: words_x, y: foot + (px(FOOT) - px(20.)) / 2, width: title_w, height: px(20.) };
+            (words, Rect { x: words.x + title_w + px(12.), width: (right - words.x - title_w - px(12.)).max(0), ..words })
+        } else {
+            let words = Rect { x: words_x, y: foot + px(8.), width: (right - words_x).max(0), height: px(20.) };
+            (words, Rect { y: words.y + px(21.), height: px(15.), ..words })
+        };
+        Form { card, head, find, find_keys, tabs, problem, view, lines: laid, ghostty, ghostty_words, ghostty_line, ghostty_under: !beside, scrolled, most }
+    }
+
+    /// The filters' tabs as the shared row has them.
+    fn tab_row<'a>(&self, tabs: &'a [page::Tab<'a>]) -> page::Row<'a> {
+        page::Row { tabs, chosen: FILTERS.iter().position(|(filter, _)| *filter == self.filter), ..page::Row::default() }
+    }
+
+    /// The head's and the tabs' parts lit as the pointer, the press and
+    /// the keys are: the find field has the keys but while keys are
+    /// recorded.
+    fn lit(&self) -> page::Lit {
+        let of = |part: Option<Part>| match part? {
+            Part::More => Some(page::Part::More),
+            Part::MoreTabs => Some(page::Part::MoreTabs),
+            Part::Find | Part::FindKeys => Some(page::Part::Search),
+            Part::Filter(filter) => FILTERS.iter().position(|(f, _)| *f == filter).map(page::Part::Tab),
+            _ => None,
+        };
+        page::Lit { hover: of(self.hover), pressed: of(self.held), keys: self.recording.is_none().then_some(page::Part::Search) }
+    }
+
+    /// A filter chosen in the menu of the tabs that had no room.
+    pub fn show_filter(&mut self, word: &str) {
+        if let Some(filter) = [Filter::All, Filter::Changed, Filter::Keyless].into_iter().find(|filter| filter_word(*filter) == word) {
+            self.filter = filter;
+            self.found_anew();
+        }
     }
 
     /// How wide a command's keys are drawn, at the right of its row.
@@ -680,29 +721,27 @@ impl ShortcutsPage {
 
     /// The control at a pixel.
     fn at(form: &Form, x: f64, y: f64) -> Option<Part> {
-        if form.close.contains(x, y) {
-            return Some(Part::Close);
-        }
         if form.find_keys.contains(x, y) {
             return Some(Part::FindKeys);
         }
         if form.find.contains(x, y) {
             return Some(Part::Find);
         }
-        if let Some((filter, _)) = form.chips.iter().find(|(_, r)| r.contains(x, y)) {
-            return Some(Part::Filter(*filter));
+        if form.head.spots.rect(page::Part::More).is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::More);
         }
-        if form.file.is_some_and(|r| r.contains(x, y)) {
-            return Some(Part::File);
+        for (part, r) in &form.tabs.spots.parts {
+            match part {
+                page::Part::Tab(i) if r.contains(x, y) => return FILTERS.get(*i).map(|(filter, _)| Part::Filter(*filter)),
+                page::Part::MoreTabs if r.contains(x, y) => return Some(Part::MoreTabs),
+                _ => {}
+            }
         }
         if form.problem.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Problem);
         }
         if form.ghostty.contains(x, y) || form.ghostty_words.contains(x, y) {
             return Some(Part::Ghostty);
-        }
-        if form.reset_all.contains(x, y) {
-            return Some(Part::ResetAll);
         }
         if !form.view.contains(x, y) {
             return None;
@@ -755,12 +794,12 @@ impl ShortcutsPage {
         self.at = Some(command);
         self.recording = Some(Recording { command, instead, held: 0, said: None });
         self.finding_keys = false;
-        (self.sure, self.refused) = (false, None);
+        self.refused = None;
     }
 
     /// The list starts again from its top, for what is found now.
     fn found_anew(&mut self) {
-        (self.at, self.top, self.sure, self.fold_at) = (None, 0., false, None);
+        (self.at, self.top, self.fold_at) = (None, 0., None);
         self.shut.clear();
     }
 
@@ -906,7 +945,6 @@ impl ShortcutsPage {
         // What the key means here, as the table of each place's keys says.
         let act = Self::keys().and_then(|place| {
             place.act(key, |act| match act {
-                "unsure" => self.sure,
                 "record" => matches!(stop, Some(Stop::Command(_))),
                 "fold" => matches!(stop, Some(Stop::Fold(_))),
                 "give" | "keep" | "end-finding" | "forget" => false,
@@ -920,10 +958,6 @@ impl ShortcutsPage {
         };
         match act {
             Some(_) if key.repeat && !matches!(act, Some("step" | "page")) => return Asked::Stay,
-            Some("unsure") => {
-                self.sure = false;
-                return Asked::Stay;
-            }
             Some("back") if !self.find.value.is_empty() => {
                 self.find = TextField::default();
                 self.found_anew();
@@ -974,7 +1008,9 @@ impl ShortcutsPage {
                 self.hover = part;
             }
             MouseKind::Down if mouse.button == 0 => {
-                if !form.card.contains(mouse.x, mouse.y) {
+                // Its head, in Settings' row over the card, is the page's
+                // too: the field and "…" there are pressed, not left.
+                if !form.card.contains(mouse.x, mouse.y) && !form.head.rect.contains(mouse.x, mouse.y) {
                     self.recording = None;
                     return Asked::Close;
                 }
@@ -984,6 +1020,19 @@ impl ShortcutsPage {
                     if !own {
                         self.recording = None;
                     }
+                }
+                // A menu opens on the press, as everywhere.
+                match part {
+                    Some(Part::More) => {
+                        let under = form.head.spots.rect(page::Part::More).unwrap_or_default();
+                        return Asked::Menu(under, vec![("Open Settings File", "file"), ("Reset All Keys…", "reset-all")]);
+                    }
+                    Some(Part::MoreTabs) => {
+                        let under = form.tabs.spots.rect(page::Part::MoreTabs).unwrap_or_default();
+                        let folded = form.tabs.tabs_folded.iter().filter_map(|&i| FILTERS.get(i)).map(|(filter, words)| (*words, filter_word(*filter))).collect();
+                        return Asked::Menu(under, folded);
+                    }
+                    _ => {}
                 }
                 if part == Some(Part::Find) {
                     self.finding_keys = false;
@@ -1010,13 +1059,8 @@ impl ShortcutsPage {
 
     /// What a click on a control does.
     fn press(&mut self, part: Part, map: &Keymap) -> Asked {
-        let sure = std::mem::take(&mut self.sure);
         match part {
-            Part::Close => {
-                self.recording = None;
-                if self.from_settings { Asked::Back } else { Asked::Close }
-            }
-            Part::Find => Asked::Stay,
+            Part::Find | Part::More | Part::MoreTabs => Asked::Stay,
             Part::FindKeys => {
                 self.finding_keys = !self.finding_keys;
                 self.found_held = 0;
@@ -1030,7 +1074,7 @@ impl ShortcutsPage {
                 self.found_anew();
                 Asked::Stay
             }
-            Part::File | Part::Problem => Asked::File,
+            Part::Problem => Asked::File,
             Part::Row(command) | Part::Caps(command, _) if self.recording.as_ref().is_some_and(|recording| recording.command == command) => {
                 self.recording = None;
                 Asked::Stay
@@ -1056,17 +1100,8 @@ impl ShortcutsPage {
                 _ => Asked::Stay,
             },
             Part::Ghostty => Asked::Ghostty,
-            Part::ResetAll if sure => {
-                self.recording = None;
-                Asked::Change(Change::ResetAll)
-            }
-            Part::ResetAll => {
-                self.sure = true;
-                Asked::Stay
-            }
             Part::Fold(place) => {
                 self.recording = None;
-                self.sure = sure;
                 self.fold_at = Some(place);
                 self.fold(place);
                 Asked::Stay
@@ -1133,12 +1168,12 @@ impl ShortcutsPage {
         let c = &theme.chrome;
         let form = self.form(map, card, scale);
         let mut p = Paint { marks, scale };
-        if !self.embedded {
-            p.text(form.title, "Keyboard Shortcuts", Style::Dialog, Align::Start, c.label);
-            the::close(&mut p, form.close, self.hover == Some(Part::Close), theme);
+        // The head: the find field, and "…"; the field over the tabs where
+        // the head has no room for it.
+        page::head(&mut p, &form.head, &page_head(), self.lit(), theme, &mut |_, _, _| {});
+        if form.head.spots.rect(page::Part::Search).is_none() {
+            the::search(&mut p, form.find, "", true, "", State::REST.focused(self.recording.is_none()), theme);
         }
-        // The find field, and its switch that finds by keys.
-        the::search(&mut p, form.find, "", true, "", State::REST.focused(self.recording.is_none()), theme);
         let text = Self::text_rect(form.find, form.find_keys, scale);
         let caret = if self.finding_keys || self.found.is_some() {
             let (words, ink) = match &self.found {
@@ -1162,17 +1197,9 @@ impl ShortcutsPage {
             }
             p.text(form.find_keys, "Record Keys", Style::Note, Align::Center, if over { c.label } else { c.secondary });
         }
-        // The filters, each with how many it shows, and the file.
-        let counts = self.counts(map);
-        let words: Vec<String> = FILTERS.iter().enumerate().map(|(i, (_, name))| format!("{name} {}", counts[i])).collect();
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let each: Vec<Rect> = form.chips.iter().map(|(_, r)| *r).collect();
-        let chosen = form.chips.iter().position(|(filter, _)| self.filter == *filter);
-        let hover = form.chips.iter().position(|(filter, _)| self.hover == Some(Part::Filter(*filter)));
-        the::segmented(&mut p, form.chips_box, &each, &words, chosen, hover, State::REST, theme);
-        if let Some(r) = form.file {
-            the::button(&mut p, r, "Open Settings File", None, Kind::Quiet, State::hover(self.hover == Some(Part::File)), theme);
-        }
+        // The filters: tabs, each with how many it shows.
+        let tabs = tab_list(self.counts(map));
+        page::row(&mut p, &form.tabs, &self.tab_row(&tabs), self.lit(), theme, &mut |_, _, _| {});
         if let Some(r) = form.problem {
             p.text(r, &self.problem_line(), Style::Entry, Align::Start, theme.status_label("error"));
         }
@@ -1253,13 +1280,8 @@ impl ShortcutsPage {
                     if over {
                         p.fill(add, scale::CONTROL, theme.over());
                     }
-                    p.sized(add, Icon::Plus, 12., if over { c.label } else { c.secondary });
+                    p.text(add, "Add Keys", Style::Note, Align::Center, if over { c.label } else { c.secondary });
                     end = add.x;
-                }
-                if chords.is_empty() && (mine(self.hover) || Some(row.command) == chosen) {
-                    let w = (Style::Note.wide("Record Keys") * scale).ceil() as i32 + p.px(2.);
-                    p.text(Rect { x: right - w, width: w, ..r }, "Record Keys", Style::Note, Align::End, c.tertiary);
-                    end = right - w;
                 }
             }
             if let Some(reset) = laid.reset {
@@ -1318,21 +1340,20 @@ impl ShortcutsPage {
             let y = track.y + (track.height - height) * form.scrolled / form.most;
             p.fill(Rect { x: form.card.x + form.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
         }
-        // The foot: Ghostty's keys, and Reset All.
-        let foot = Rect { x: form.card.x, y: form.card.y + form.card.height - p.px(FOOT), width: form.card.width, height: p.px(1.).max(1) };
-        p.fill(Rect { x: form.find.x, width: form.find.width, ..foot }, 0., theme.edge());
+        // The foot: Ghostty's keys, on one line where it has room.
+        let hair = p.px(1.).max(1);
+        p.fill(Rect { x: form.card.x, y: form.view.y + form.view.height, width: form.card.width, height: hair }, 0., theme.edge());
         the::switch(&mut p, form.ghostty, ghostty, State::hover(self.hover == Some(Part::Ghostty)), theme);
-        let words = form.ghostty_words;
-        p.text(Rect { y: words.y + p.px(1.), height: p.px(20.), ..words }, "Use my Ghostty keys", Style::Title, Align::Start, c.label);
-        let lines = wrapped(&self.ghostty_line(ghostty), f64::from(words.width) / scale);
-        for (i, line) in lines.iter().take(2).enumerate() {
-            p.text(Rect { y: words.y + p.px(21.) + p.px(15.) * i as i32, height: p.px(15.), ..words }, line, Style::Note, Align::Start, c.secondary);
+        p.text(form.ghostty_words, "Use my Ghostty keys", Style::Title, Align::Start, c.label);
+        let said = self.ghostty_line(ghostty);
+        if form.ghostty_under {
+            let lines = wrapped(&said, f64::from(form.ghostty_line.width) / scale);
+            for (i, line) in lines.iter().take(2).enumerate() {
+                p.text(Rect { y: form.ghostty_line.y + p.px(15.) * i as i32, ..form.ghostty_line }, line, Style::Note, Align::Start, c.secondary);
+            }
+        } else {
+            p.text(form.ghostty_line, &said, Style::Note, Align::Start, c.secondary);
         }
-        let any = map != &Keymap::default() || ghostty;
-        let over = self.hover == Some(Part::ResetAll);
-        let label = if self.sure { "Reset Every Key?" } else { "Reset All Keys" };
-        let kind = if self.sure { Kind::Danger } else { Kind::Plain };
-        the::button(&mut p, form.reset_all, label, None, kind, State::hover(over).off(!any && !self.sure), theme);
         caret.filter(|_| !self.recording())
     }
 
@@ -1392,21 +1413,19 @@ impl ShortcutsPage {
     pub fn describe(&self, map: &Keymap, ghostty: bool, card: Rect, scale: f64) -> String {
         let form = self.form(map, card, scale);
         let mut out = format!("keys page {}{}\n", form.card, if form.most > 0 { " scrolls" } else { "" });
-        let _ = writeln!(out, "keys close {}", form.close);
         let found = self.found.as_ref().map_or_else(|| self.find.value.clone(), Chord::label);
         let _ = writeln!(out, "keys find {} text {found}", form.find);
         let _ = writeln!(out, "keys find-keys {}{}", form.find_keys, if self.finding_keys { " on" } else { "" });
-        let counts = self.counts(map);
-        for (i, (filter, r)) in form.chips.iter().enumerate() {
-            let name = match filter {
-                Filter::All => "all",
-                Filter::Changed => "changed",
-                Filter::Keyless => "keyless",
-            };
-            let _ = writeln!(out, "keys-filter {name} {r} {}{}", counts[i], if self.filter == *filter { " on" } else { "" });
+        if let Some(r) = form.head.spots.rect(page::Part::More) {
+            let _ = writeln!(out, "keys more {r}");
         }
-        if let Some(r) = form.file {
-            let _ = writeln!(out, "keys file {r}");
+        let counts = self.counts(map);
+        for (i, (filter, _)) in FILTERS.iter().enumerate() {
+            let Some(r) = form.tabs.spots.rect(page::Part::Tab(i)) else { continue };
+            let _ = writeln!(out, "keys-filter {} {r} {}{}", filter_word(*filter), counts[i], if self.filter == *filter { " on" } else { "" });
+        }
+        if let Some(r) = form.tabs.spots.rect(page::Part::MoreTabs) {
+            let _ = writeln!(out, "keys more-tabs {r}");
         }
         if let Some(r) = form.problem {
             let _ = writeln!(out, "keys problem {r} {}", self.problem_line());
@@ -1475,9 +1494,27 @@ impl ShortcutsPage {
                 let _ = writeln!(out, "keys-says {} {words}", row.name);
             }
         }
-        let _ = writeln!(out, "keys ghostty {} {}", form.ghostty, if ghostty { "on" } else { "off" });
-        let _ = writeln!(out, "keys reset-all {}{}", form.reset_all, if self.sure { " sure" } else { "" });
+        let _ = writeln!(out, "keys ghostty {} {} | {}", form.ghostty, if ghostty { "on" } else { "off" }, self.ghostty_line(ghostty));
         out
+    }
+}
+
+/// The page's part of Settings' head: its find field, and "…".
+fn page_head() -> page::Head<'static> {
+    page::Head { search: Some(page::Search { hint: "Find a command or keys", typed: true, key: "", wide: FIND, least: 180. }), more: true, ..page::Head::default() }
+}
+
+/// The filters as tabs, each with how many it shows.
+fn tab_list(counts: [usize; 3]) -> [page::Tab<'static>; 3] {
+    [0, 1, 2].map(|i| page::Tab { words: FILTERS[i].1, count: Some(u32::try_from(counts[i]).unwrap_or(u32::MAX)), bad: false })
+}
+
+/// A filter's word, as the scene and the menu of its tabs say it.
+fn filter_word(filter: Filter) -> &'static str {
+    match filter {
+        Filter::All => "all",
+        Filter::Changed => "changed",
+        Filter::Keyless => "keyless",
     }
 }
 

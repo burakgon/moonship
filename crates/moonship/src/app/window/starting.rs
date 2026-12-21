@@ -532,6 +532,7 @@ impl Viewer {
                 if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
                     let computer = Some(route.name().to_owned());
                     self.open_projects(view, crate::app::projects_page::Pick::Project(root), computer);
+                    self.show_project_tab("setup");
                 }
             }
             new_workspace::Outcome::Open(url) => self.open(&url),

@@ -82,6 +82,9 @@ pub(super) enum Do {
     Elements(u32),
     /// The menu of a project's browser profile, by its root.
     ProjectProfiles(String),
+    /// New Profile, from the Browser page's "…" where its head had no
+    /// room for it.
+    NewProfile,
 }
 
 /// The questions before a profile's data goes.
@@ -467,6 +470,12 @@ impl Viewer {
                     let _ = native::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
                 }
             }
+            Outcome::HeadMore(under) => {
+                let mut menu = Menu::new();
+                menu.add("New Profile", Offer::Browser(Do::NewProfile));
+                self.offer_at(view, menu, Some(under));
+                self.menu_to_end(under);
+            }
         }
     }
 
@@ -576,9 +585,29 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// New Profile, chosen in the Browser page's "…".
+    fn new_browser_profile(&mut self, view: View) {
+        let (projects, pages) = self.page_lists();
+        let here = self.here();
+        let imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
+        let mut profiles = std::mem::take(self.browser_profiles());
+        let outcome = {
+            let snapshot = Profiles::read(&profiles.text());
+            let facts = Facts { profiles: &snapshot, computer: &here, projects: &projects, pages: &pages, imports };
+            match &mut self.browser_more.page {
+                Some(page) => page.new_profile(&mut profiles, &facts, self.size, self.glyphs.scale),
+                None => browser_page::Outcome::Stay,
+            }
+        };
+        *self.browser_profiles() = profiles;
+        self.page_outcome(view, outcome);
+        view.request_frame();
+    }
+
     /// Does what a menu of this part chose.
     pub(super) fn browser_offer(&mut self, view: View, what: Do) {
         match what {
+            Do::NewProfile => self.new_browser_profile(view),
             Do::Move(page, profile) => {
                 self.sync_browser_profiles(view);
                 self.move_page(view, page, &profile);
