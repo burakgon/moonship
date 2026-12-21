@@ -38,7 +38,8 @@ final class Flows: XCTestCase {
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
         openShellWorkspace()
-        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 5), app.debugDescription)
+        // The keyboard command lives inside More. Wait for a key on the strip itself.
+        XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5), app.debugDescription)
     }
 
     /// Computers opens from the top of the list.

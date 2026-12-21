@@ -124,7 +124,7 @@ import Testing
         }
         list.plans = [2: PlanStop(case: .goesOn, until: now + 600, limit: "5-hour limit")]
         host.layout.list = list
-        #expect(host.says(2) == "Goes on at \(clock(now + 600))")
+        #expect(host.says(2, words: ChatWords([:])) == "Goes on at \(clock(now + 600))")
         // In the phone's language by the engine's table, as the bell's entry says it.
         let words = ChatWords(["Goes on at %@": "%@ saatinde sürer"])
         #expect(host.says(2, words: words) == "\(clock(now + 600)) saatinde sürer")
@@ -157,7 +157,8 @@ import Testing
         plans[3] = PlanStop(case: .goesOn, until: now + 3630, limit: "5-hour limit")
         alerts.release()
         let words = PlanStopWords.line(plans[3]!, now: now)
-        #expect(told == ["Claude Code reached its 5-hour limit. \(words)."])
+        let title = ChatWords.shared.local("Claude Code reached its 5-hour limit")
+        #expect(told == ["\(title). \(words)."])
         #expect(!told[0].contains("error") && !alerts.holds(3))
         // No Sidebar answer comes: after its wait, an error is an error.
         told = []

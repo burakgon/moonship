@@ -126,8 +126,8 @@ import Testing
         #expect(PlanLeft.of(out, agent: "agy", asking: true, bundle: tr) == .words("Giriş yap"))
         // Pi and OpenCode run on a key of their own; another agent that tells none says nothing.
         let none = PlanReading(json: #"{"read":1,"problem":"unsupported","why":""}"#)
-        #expect(PlanLeft.of(none, agent: "pi", asking: false, bundle: english) == .words("Its own key"))
-        #expect(PlanLeft.of(none, agent: "opencode", asking: false, bundle: tr) == .words("Kendi anahtarı"))
+        #expect(PlanLeft.of(none, agent: "pi", asking: false, bundle: english) == .words("Pays per use (API key)"))
+        #expect(PlanLeft.of(none, agent: "opencode", asking: false, bundle: tr) == .words("Kullandıkça öder (API anahtarı)"))
         #expect(PlanLeft.of(none, agent: "claude", asking: false) == .nothing)
         #expect(PlanLeft.of(PlanReading(json: #"{"read":1,"problem":"failed","why":"x"}"#), agent: "claude", asking: false) == .nothing)
         // Asked for the first time: the track alone; asked again, the last reading stands.

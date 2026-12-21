@@ -214,6 +214,11 @@ struct ChatQueue: View {
         if !queued.isEmpty || feed.editing != nil {
             VStack(spacing: 6) {
                 if let held, !queued.isEmpty { heldLine(held, count: queued.count) }
+                if feed.editing != nil {
+                    Button("Cancel Edit") { feed.putBack() }
+                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                        .accessibilityIdentifier("chat-cancel-edit")
+                }
                 if typing && !unfolded && queued.count > 0 {
                     Button {
                         withAnimation(.snappy) { unfolded = true }

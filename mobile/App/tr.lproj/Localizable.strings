@@ -1880,3 +1880,5 @@
 "Choose a task" = "Bir görev seçin";
 "Choose an issue" = "Bir issue seçin";
 "Choose a row" = "Bir satır seçin";
+/* Carried from build 128: leaving the edit of a waiting message. */
+"Cancel Edit" = "Düzenlemekten Vazgeç";

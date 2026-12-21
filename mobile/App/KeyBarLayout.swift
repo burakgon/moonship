@@ -101,7 +101,9 @@ enum StripKey: Hashable, Identifiable {
         }
     }
     var repeats: Bool {
-        if case .code(let code) = self { return code != 2 && code < 21 }
+        // What is pressed again and again: Backspace, Delete, the arrows and
+        // Page Up/Down. Esc, Tab, Insert, Home and End once, as on a keyboard.
+        if case .code(let code) = self { return code == 4 || (6...12).contains(code) }
         return false
     }
 }
@@ -161,7 +163,10 @@ struct KeyBarLayout: Equatable, Codable {
         // The row as 0.17 came has the arrows that have their own key again.
         // One that somebody arranged stays as it is.
         let before = ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { .code($0) })
-        if copy.left == (before + [.modifier(2), .modifier(1)]).map(\.id) { copy.left = Self.standard.left }
+        if copy.left == (before + [.modifier(2), .modifier(1)]).map(\.id) {
+            // Never a key in both halves: the right half keeps what it holds.
+            copy.left = Self.standard.left.filter { !copy.right.contains($0) }
+        }
         if copy.left == Self.before030.left && copy.right == Self.before030.right {
             copy.left = Self.standard.left
             copy.right = Self.standard.right

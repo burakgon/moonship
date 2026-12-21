@@ -85,6 +85,8 @@ struct KeyBarTests {
             #expect(!key.name.isEmpty)
         }
         #expect(!StripKey.code(2).repeats)
+        #expect(!StripKey.code(1).repeats && !StripKey.code(3).repeats)
+        #expect(StripKey.code(7).repeats && StripKey.code(4).repeats)
     }
     @Test @MainActor func editingAndNavigationSymbolsExistAndKeepTheirNames() {
         for key in StripKey.common + StripKey.navigation {
