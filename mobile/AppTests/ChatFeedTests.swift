@@ -284,14 +284,19 @@ import Testing
     }
 
     @Test func timesReadAsADuration() {
-        #expect(ChatTime.duration(72000) == "1 m 12 s")
+        // In the phone's language: "1 m 12 s" in English, "1 dk 12 sn" in Turkish.
+        let minutes = { (m: Int, s: Int) in String(localized: "\(m) m \(s) s") }
+        let seconds = { (s: Int) in String(localized: "\(s) s") }
+        #expect(ChatTime.duration(72000) == minutes(1, 12))
+        #expect(ChatTime.duration(120_000) == String(localized: "\(2) m"))
+        #expect(ChatTime.duration(3_960_000) == String(localized: "\(1) h \(6) m"))
         // No time under a second.
         #expect(ChatTime.duration(400) == nil)
-        #expect(ChatTime.worked(444_000, end: "stopped") == String(localized: "Stopped after \("7 m 24 s")"))
+        #expect(ChatTime.worked(444_000, end: "stopped") == String(localized: "Stopped after \(minutes(7, 24))"))
         // One a message sent into it cut short says so, as the window's fold.
-        #expect(ChatTime.worked(18_000, end: "stopped", by: "message") == String(localized: "Cut short after \("18 s")"))
+        #expect(ChatTime.worked(18_000, end: "stopped", by: "message") == String(localized: "Cut short after \(seconds(18))"))
         #expect(ChatTime.worked(400, end: "stopped", by: "message") == String(localized: "Cut short"))
-        #expect(ChatTime.worked(18_000, end: "done", by: "message") == String(localized: "Worked for \("18 s")"))
+        #expect(ChatTime.worked(18_000, end: "done", by: "message") == String(localized: "Worked for \(seconds(18))"))
     }
 
     @Test func aCardShowsWhatIsHiddenAsWhatItIs() {

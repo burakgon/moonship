@@ -503,10 +503,12 @@ enum ChatTime {
     static func duration(_ ms: Int) -> String? {
         guard ms >= 1000 else { return nil }
         let seconds = ms / 1000
-        if seconds < 60 { return "\(seconds) s" }
+        if seconds < 60 { return String(localized: "\(seconds) s") }
         let minutes = seconds / 60
-        if minutes < 60 { return seconds % 60 == 0 ? "\(minutes) m" : "\(minutes) m \(seconds % 60) s" }
-        return "\(minutes / 60) h \(minutes % 60) m"
+        if minutes < 60 {
+            return seconds % 60 == 0 ? String(localized: "\(minutes) m") : String(localized: "\(minutes) m \(seconds % 60) s")
+        }
+        return String(localized: "\(minutes / 60) h \(minutes % 60) m")
     }
 
     /// "Worked for 1 m 12 s · 5 steps".
