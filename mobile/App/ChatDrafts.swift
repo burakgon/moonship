@@ -192,81 +192,69 @@ extension ChatValue {
     }
 }
 
-/// The messages that wait, as cards above the field, the next to go first:
-/// each can go now, be changed, move, or be taken out. With the keyboard
-/// up they fold to one line, "3 waiting".
+/// What waits to be sent, at the conversation's end where it will stand once
+/// sent: each message in outline, what it waits for, Send Now, and in its
+/// menu Edit, Move Up, Move Down and Remove. What was written without a
+/// connection waits here too, on this phone, until it goes.
 struct ChatQueue: View {
     let feed: ChatFeed
     let host: Computer
     let terminal: Terminal
-    /// The field has the keyboard: the cards fold.
-    let typing: Bool
     @Environment(\.theme) private var theme
     @State private var all = false
-    @State private var unfolded = false
 
     private var moves: Bool { feed.state?.can.contains("move") == true }
     private var working: Bool { feed.busy }
 
+    /// Whether anything waits: the list gives the queue its row only then.
+    static func shows(_ feed: ChatFeed) -> Bool {
+        !feed.queued.isEmpty || feed.editing != nil || !feed.outbox.isEmpty
+    }
+
     var body: some View {
         let queued = feed.queued
         let held = feed.state?.held
-        if !queued.isEmpty || feed.editing != nil {
-            VStack(spacing: 6) {
-                if let held, !queued.isEmpty { heldLine(held, count: queued.count) }
-                if feed.editing != nil {
-                    Button("Cancel Edit") { feed.putBack() }
-                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                        .accessibilityIdentifier("chat-cancel-edit")
+        VStack(alignment: .trailing, spacing: 14) {
+            if let held, !queued.isEmpty { heldLine(held) }
+            if queued.count >= 2 && moves && working && held == nil {
+                HStack(spacing: 14) {
+                    Text("\(queued.count) waiting").foregroundStyle(.secondary)
+                    Button("Send All Now") {
+                        for item in queued { feed.ask(["do": "now", "id": item.id]) }
+                    }
+                    .fontWeight(.medium).foregroundStyle(Brand.blue)
+                    .accessibilityIdentifier("chat-queue-send-all")
                 }
-                if typing && !unfolded && queued.count > 0 {
-                    Button {
-                        withAnimation(.snappy) { unfolded = true }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "text.append").chatFont(size: 13)
-                            Text(queued.count == 1 ? "1 waiting" : "\(queued.count) waiting")
-                                .chatFont(size: 14, weight: .medium)
-                            Text(verbatim: queued.first.map { Self.words($0) } ?? "").chatFont(size: 14)
-                                .foregroundStyle(Ink.secondary).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.up").chatFont(size: 11, weight: .semibold)
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 14).frame(minHeight: 36).contentShape(.rect)
-                        .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-queue-folded")
-                } else {
-                    if queued.count >= 2 && moves && working && held == nil {
-                        HStack {
-                            Text("\(queued.count) waiting").chatFont(size: 13.5).foregroundStyle(Ink.secondary)
-                            Spacer()
-                            Button("Send All Now") {
-                                for item in queued { feed.ask(["do": "now", "id": item.id]) }
-                            }
-                            .chatFont(size: 13.5, weight: .semibold).accessibilityIdentifier("chat-queue-send-all")
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    let shown = all ? queued : Array(queued.prefix(3))
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
-                        if let editing = feed.editing, editing.id == nil, editing.place == at { beingChanged }
-                        card(item, at: at, of: queued.count)
-                    }
-                    if let editing = feed.editing, editing.id == nil, editing.place >= shown.count { beingChanged }
-                    if queued.count > 3 {
-                        Button(all ? "Show Fewer" : "\(queued.count - 3) more wait · Show All") {
-                            withAnimation(.snappy) { all.toggle() }
-                        }
-                        .chatFont(size: 13.5).foregroundStyle(Ink.secondary)
-                    }
-                }
+                .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
             }
-            .padding(.horizontal, 12).padding(.bottom, 6)
-            .onChange(of: typing) { if !typing { unfolded = false } }
+            let shown = all ? queued : Array(queued.prefix(3))
+            ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
+                if let editing = feed.editing, editing.id == nil, editing.place == at { beingChanged }
+                message(item, at: at, of: queued.count, held: held != nil)
+            }
+            if let editing = feed.editing, editing.id == nil, editing.place >= shown.count { beingChanged }
+            if let editing = feed.editing, editing.id != nil { beingChanged }
+            if queued.count > 3 {
+                Button(all ? "Show Fewer" : "\(queued.count - 3) more wait · Show All") {
+                    withAnimation(.snappy) { all.toggle() }
+                }
+                .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).frame(minHeight: 32)
+            }
+            ForEach(feed.outbox) { entry in
+                VStack(alignment: .trailing, spacing: 4) {
+                    outline(Text(verbatim: entry.text.isEmpty ? String(localized: "A file") : entry.text))
+                    Label(
+                        feed.ready ? "Sending…" : "Waits for the connection",
+                        systemImage: feed.ready ? "arrow.up.circle" : "wifi.slash"
+                    )
+                    .font(.footnote).foregroundStyle(.secondary).frame(minHeight: 32)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 24)
+                .accessibilityElement(children: .combine)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     /// A waiting message's words, its sender before them where the person
@@ -277,43 +265,70 @@ struct ChatQueue: View {
         return words.sender(sender) + ": " + text
     }
 
+    /// Words that wait, in a dashed outline where the message will stand.
+    private func outline(_ words: Text) -> some View {
+        words.chatFont(size: 16).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .overlay {
+                RoundedRectangle(cornerRadius: 18)
+                    .strokeBorder(
+                        Color(rgb: theme.foreground).opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+    }
+
     /// Why what waits does not go by itself, with Resume and Clear All.
-    private func heldLine(_ why: String, count: Int) -> some View {
+    private func heldLine(_ why: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "pause.circle").foregroundStyle(Ink.waitingText)
-            Text(verbatim: ChatWords.local(why)).chatFont(size: 14).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: ChatWords.local(why)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             Button("Clear All") {
                 for item in feed.queued { feed.ask(["do": "drop", "id": item.id]) }
             }
-            .chatFont(size: 14).foregroundStyle(Ink.secondary).accessibilityIdentifier("chat-queue-clear")
+            .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("chat-queue-clear")
             Button("Resume") { feed.ask(["do": "go"]) }
-                .chatFont(size: 14, weight: .semibold).accessibilityIdentifier("chat-queue-resume")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
+                .accessibilityIdentifier("chat-queue-resume")
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Ink.waiting.opacity(0.10), in: .rect(cornerRadius: 12))
+        .buttonStyle(.plain)
+        .padding(.horizontal, Measure.inset).frame(minHeight: Measure.line)
+        .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
     }
 
+    /// The message being changed is in the field: Send puts it back here.
     private var beingChanged: some View {
-        Text("Being changed in the field. Send puts it back here.")
-            .chatFont(size: 13.5).foregroundStyle(Ink.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).frame(minHeight: 36)
-            .background(Ink.working.opacity(0.10), in: .rect(cornerRadius: 12))
+        HStack(spacing: 14) {
+            Text("Being changed in the field. Send puts it back here.").foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Cancel Edit") { feed.putBack() }
+                .fontWeight(.medium).foregroundStyle(Brand.blue)
+                .accessibilityIdentifier("chat-cancel-edit")
+        }
+        .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
+        .padding(.leading, 24)
     }
 
-    /// A message that waits (0.31): what it waits for, its words, and
-    /// Send now, Edit and Remove in words.
-    private func card(_ item: ChatItem, at: Int, of count: Int) -> some View {
+    /// A message that waits: its words in outline; under them what it waits
+    /// for, Send Now, and its menu.
+    private func message(_ item: ChatItem, at: Int, of count: Int, held: Bool) -> some View {
         let files = (item["files"]?.array ?? []).count
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "clock").chatFont(size: 12)
-                Text(feed.state?.held == nil ? "Waits for the turn's end" : "Waits")
-                    .chatFont(size: 13, weight: .medium)
-                Spacer(minLength: 4)
-                if moves && count > 1 {
-                    Menu {
+        return VStack(alignment: .trailing, spacing: 4) {
+            outline(
+                files > 0
+                    ? Text("\(Self.words(item))  \(Image(systemName: "paperclip")) \(files)")
+                    : Text(verbatim: Self.words(item)))
+            HStack(spacing: 14) {
+                Label(held ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(.secondary)
+                if moves {
+                    Button("Send Now") { feed.ask(["do": "now", "id": item.id]) }
+                        .fontWeight(.medium).foregroundStyle(Brand.blue)
+                        .accessibilityIdentifier("chat-queue-now-\(at)")
+                }
+                Menu {
+                    Button("Edit", systemImage: "pencil") { feed.change(item) }
+                        .accessibilityIdentifier("chat-queue-edit-\(at)")
+                    if moves && count > 1 {
                         if at > 0 {
                             Button("Move Up", systemImage: "arrow.up.to.line") {
                                 feed.ask(["do": "move", "id": item.id, "place": at - 1])
@@ -324,35 +339,22 @@ struct ChatQueue: View {
                                 feed.ask(["do": "move", "id": item.id, "place": at + 1])
                             }
                         }
-                    } label: {
-                        Text("Move").chatFont(size: 13).frame(minHeight: 28).contentShape(.rect)
                     }
-                    .accessibilityIdentifier("chat-queue-menu-\(at)")
-                }
-            }
-            .foregroundStyle(Ink.secondary)
-            HStack(spacing: 6) {
-                Text(verbatim: Self.words(item)).chatFont(size: 14.5)
-                    .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-                if files > 0 {
-                    Label("\(files)", systemImage: "paperclip").labelStyle(.titleAndIcon).chatFont(size: 12)
-                        .foregroundStyle(Ink.secondary).fixedSize()
-                }
-            }
-            HStack(spacing: 16) {
-                if moves {
-                    Button("Send now") { feed.ask(["do": "now", "id": item.id]) }
-                        .fontWeight(.semibold).accessibilityIdentifier("chat-queue-now-\(at)")
-                }
-                Button("Edit") { feed.change(item) }.accessibilityIdentifier("chat-queue-edit-\(at)")
-                Button("Remove") { feed.ask(["do": "drop", "id": item.id]) }
+                    Button("Remove", systemImage: "trash", role: .destructive) {
+                        feed.ask(["do": "drop", "id": item.id])
+                    }
                     .accessibilityIdentifier("chat-queue-remove-\(at)")
-                Spacer(minLength: 0)
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 28, height: 32).contentShape(.rect)
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(Text("Waiting Message"))
+                .accessibilityIdentifier("chat-queue-menu-\(at)")
             }
-            .chatFont(size: 14).foregroundStyle(.primary).frame(minHeight: 30)
+            .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 24)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-queue-card-\(at)")
     }

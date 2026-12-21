@@ -60,6 +60,9 @@ struct DirectionKey: View {
     let terminal: Terminal
     let session: UInt64
     let height: CGFloat
+    /// The composer moves its own insertion point. It must never send
+    /// a key to the program underneath a chat.
+    var moveCursor: ((Way) -> Void)? = nil
     let expand: () -> Void
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var still
@@ -82,7 +85,7 @@ struct DirectionKey: View {
     /// A finger has the whole height of the bar: on a short screen the
     /// bar is no taller than a key's touch.
     private var room: CGFloat { fleet.short ? height : max(52, height + 8) }
-    private var available: Bool { terminal.acceptsKeyBar(in: fleet, session: session) }
+    private var available: Bool { moveCursor != nil || terminal.acceptsKeyBar(in: fleet, session: session) }
     /// The finger is followed a little way, as a stick would be.
     private var stick: CGSize {
         guard !still else { return .zero }
@@ -97,10 +100,10 @@ struct DirectionKey: View {
             .accessibilityIdentifier("arrow-pad")
             .accessibilityHint("Tap for separate keys or drag to repeat.")
             .accessibilityAction { expand() }
-            .accessibilityAction(named: "Left") { terminal.key(7) }
-            .accessibilityAction(named: "Right") { terminal.key(8) }
-            .accessibilityAction(named: "Up") { terminal.key(9) }
-            .accessibilityAction(named: "Down") { terminal.key(10) }
+            .accessibilityAction(named: "Left") { step(.left) }
+            .accessibilityAction(named: "Right") { step(.right) }
+            .accessibilityAction(named: "Up") { step(.up) }
+            .accessibilityAction(named: "Down") { step(.down) }
             .accessibilityShowsLargeContentViewer {
                 Label("Arrow keys", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
             }
@@ -188,7 +191,7 @@ struct DirectionKey: View {
         going = Task {
             try? await Task.sleep(for: .milliseconds(max(delay, Self.pause(chosen, pull: pull))))
             while !Task.isCancelled && available && terminal.scrollGeneration == epoch {
-                terminal.key(next.rawValue, action: 1)
+                if let moveCursor { moveCursor(next) } else { terminal.key(next.rawValue, action: 1) }
                 try? await Task.sleep(for: .milliseconds(Self.pause(chosen, pull: pull)))
             }
         }
@@ -203,7 +206,7 @@ struct DirectionKey: View {
     }
 
     private func step(_ way: Way) {
-        terminal.key(way.rawValue)
+        if let moveCursor { moveCursor(way) } else { terminal.key(way.rawValue) }
         if preferences.haptics { UISelectionFeedbackGenerator().selectionChanged() }
     }
 

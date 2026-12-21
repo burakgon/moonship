@@ -78,7 +78,8 @@ struct MainArea: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls {
+            // A chat says it on the plane over its field.
+            if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls, !terminal.showsChatView {
                 ConnectionBar(host: host)
             }
             VStack(spacing: 0) {
@@ -86,7 +87,6 @@ struct MainArea: View {
                     ProjectEditor(terminal: terminal, host: host, draft: document, inTab: true)
                         .id(document.id)
                 } else if let node = host.group, let terminal = host.selectedTerminal {
-                    if terminal.isFinding { FindBar(terminal: terminal).id(terminal.id) }
                     Workspace(node: node, host: host)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if let message = terminal.clipboard {
@@ -112,7 +112,11 @@ struct MainArea: View {
             .overlay(alignment: host.selectedTerminal?.showsChatView == true ? .top : .bottom) { closing }
             if host.activeDocument == nil, host.group != nil, let terminal = host.selectedTerminal {
                 let circle = !column && FormSwitch(host: host, terminal: terminal) != nil
-                if showsKeys(terminal) {
+                if terminal.isFinding {
+                    // Find stands where the keys or the field were.
+                    FindBar(terminal: terminal).id(terminal.id)
+                        .padding(.horizontal, Measure.margin).padding(.vertical, Measure.gap)
+                } else if showsKeys(terminal) {
                     HStack(spacing: 0) {
                         // Where no column holds the switch, it stands left of the keys.
                         if circle { FormCircle(host: host, terminal: terminal).padding(.leading, Measure.margin) }
@@ -246,10 +250,10 @@ struct MainArea: View {
     }
 
     /// The keyboard, from the foot of a Duo cover's column: the terminal's,
-    /// or the chat's field.
+    /// or the field in use, the chat's or Find's.
     private func keyboardKey(_ terminal: Terminal) -> some View {
         Button("Keyboard", systemImage: "keyboard") {
-            if terminal.showsChatView {
+            if terminal.showsChatView || terminal.isFinding {
                 NotificationCenter.default.post(name: .raiseChatField, object: terminal)
             } else {
                 terminal.keyboard.toggle()
@@ -657,7 +661,8 @@ struct PaneView: View {
                     }
                 }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44).background(.bar)
             }
-            if terminal.showsChatView {
+            // While it is searched, a chat shows its terminal, where the matches light up.
+            if terminal.showsChatView && !terminal.isFinding {
                 ChatView(host: host, terminal: terminal, feed: terminal.chatFeed())
                     .id(ObjectIdentifier(terminal))
             } else if terminal.showingChat && terminal.chatID == nil {
@@ -733,36 +738,50 @@ struct PaneView: View {
     }
 }
 
+/// Find in the terminal, at its foot where the keys were: the words and
+/// which match of how many, Previous and Next, and Done. The matches light
+/// up in the terminal; a chat shows its terminal while it is searched.
 struct FindBar: View {
     @Bindable var terminal: Terminal
     @FocusState private var focused: Bool
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Find", text: $terminal.query)
-                .literalInput().focused($focused).onSubmit { terminal.find() }
-            if !terminal.query.isEmpty {
-                Text(verbatim: terminal.match.map { "\($0.index)/\($0.total)" } ?? "0/0")
-                    .monospacedDigit().font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: Measure.gap) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find", text: $terminal.query)
+                    .literalInput().focused($focused).onSubmit { terminal.find() }
+                    .accessibilityIdentifier("find-field")
+                if !terminal.query.isEmpty {
+                    Text(verbatim: terminal.match.map { "\($0.index)/\($0.total)" } ?? "0/0")
+                        .monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
+                }
             }
-            Button {
-                terminal.find()
-            } label: {
-                ToolIcon(name: "chevron.up", label: "Older")
+            .padding(.horizontal, Measure.inset).frame(height: Measure.target)
+            .glassEffect(.regular, in: .capsule)
+            HStack(spacing: 0) {
+                Button {
+                    terminal.find()
+                } label: {
+                    Image(systemName: "chevron.up").frame(width: 40, height: Measure.target).contentShape(.rect)
+                }
+                .accessibilityLabel("Previous")
+                Button {
+                    terminal.find(backwards: false)
+                } label: {
+                    Image(systemName: "chevron.down").frame(width: 40, height: Measure.target).contentShape(.rect)
+                }
+                .accessibilityLabel("Next")
             }
-            Button {
-                terminal.find(backwards: false)
-            } label: {
-                ToolIcon(name: "chevron.down", label: "Newer")
-            }
-            Button {
-                terminal.endFind()
-            } label: {
-                ToolIcon(name: "xmark", label: "Close find")
-            }
+            .buttonStyle(.plain).font(.body.weight(.medium)).padding(.horizontal, 4)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            GlassCircle("Done", systemImage: "xmark") { terminal.endFind() }
+                .accessibilityIdentifier("find-done")
         }
-        .padding(.horizontal, 10)
         .onChange(of: terminal.query) { _, _ in terminal.find(fresh: true) }
         .onAppear { focused = true }
+        // The Keyboard key of a Duo's cover: Find's field takes the keyboard.
+        .onReceive(NotificationCenter.default.publisher(for: .raiseChatField)) { note in
+            if (note.object as? Terminal) === terminal { focused = true }
+        }
     }
 }

@@ -152,6 +152,9 @@ struct AgentTile: View {
     /// claude, codex, agy, pi, opencode; nil for a Terminal alone.
     let agent: String?
     var size: CGFloat = 30
+    /// The mark alone in its ink, without the tile's ground: as the chat's
+    /// field names who answers.
+    var bare = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.theme) private var theme
 
@@ -182,7 +185,10 @@ struct AgentTile: View {
         }
         .foregroundStyle(tint.glyph)
         .frame(width: size, height: size)
-        .background(tint.ground, in: .rect(cornerRadius: size * (size >= 30 ? 9 / 30 : size >= 26 ? 8 / 26 : 7 / 22)))
+        .background(
+            bare ? Color.clear : tint.ground,
+            in: .rect(cornerRadius: size * (size >= 30 ? 9 / 30 : size >= 26 ? 8 / 26 : 7 / 22))
+        )
         .accessibilityHidden(true)
     }
 }

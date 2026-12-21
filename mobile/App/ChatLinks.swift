@@ -98,20 +98,30 @@ struct ChatLinkElsewhere: LocalizedError {
     var errorDescription: String? { String(localized: "This file is not in the project.") }
 }
 
-/// What the links in a chat do: a file opens beside it, a page in the browser.
+/// What the links in a chat do: a file opens beside it; a page asks where
+/// to open, as a terminal's links do, and what became of it shows in
+/// `notice`, over the chat's field.
 struct ChatLinks: ViewModifier {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    @Binding var notice: LinkNotice?
     @State private var opening: Task<Void, Never>?
     @State private var refused: String?
+    @State private var page: WebInvitation?
 
     func body(content: Content) -> some View {
         content
             .environment(
                 \.openURL,
                 OpenURLAction { url in
-                    guard let link = ChatLink(url: url) else { return url.scheme == nil ? .discarded : .systemAction }
+                    guard let link = ChatLink(url: url) else {
+                        if let page = WebInvitation(url, host: host, terminal: terminal) {
+                            self.page = page
+                            return .handled
+                        }
+                        return url.scheme == nil ? .discarded : .systemAction
+                    }
                     opening?.cancel()
                     opening = Task {
                         do {
@@ -123,6 +133,7 @@ struct ChatLinks: ViewModifier {
                     return .handled
                 }
             )
+            .webDestinations($page, notice: $notice)
             .alert("Open file", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused = nil } })) {
                 Button("OK") {}
             } message: {

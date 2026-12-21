@@ -62,6 +62,28 @@ struct ChatAccess: Equatable {
 
     var shown: String { Self.words.first { $0.kind == current }?.name ?? "" }
 
+    /// What it may do unasked in one word, beside the agent's mark at the
+    /// field: "Ask", "Edit", "Auto", "Full Access".
+    static func word(_ kind: String) -> String {
+        switch kind {
+        case "ask": String(localized: "Ask", comment: "A chat's mode in one word")
+        case "edits": String(localized: "Edit", comment: "A chat's mode in one word")
+        case "auto": String(localized: "Auto", comment: "A chat's mode in one word")
+        default: String(localized: "Full Access")
+        }
+    }
+
+    /// The same as the field's menu of modes names it: "Ask", "Accept
+    /// Edits", "Auto", "Full Access".
+    static func menuWord(_ kind: String) -> String {
+        switch kind {
+        case "ask": String(localized: "Ask", comment: "A chat's mode in one word")
+        case "edits": String(localized: "Accept Edits")
+        case "auto": String(localized: "Auto", comment: "A chat's mode in one word")
+        default: String(localized: "Full Access")
+        }
+    }
+
     /// The colour of how much it may do unasked.
     static func ink(_ kind: String?) -> Color {
         switch kind {
@@ -267,7 +289,7 @@ struct ChatSlash: Identifiable, Equatable {
         add("/context", String(localized: "What fills the conversation's room, by kind"), .panel(.context), can.contains("context"))
         add("/mcp", String(localized: "MCP servers, their tools, and turning one off"), .panel(.mcp), can.contains("mcp"))
         add("/todos", String(localized: "The to-do list of this conversation"), .panel(.todos), ["claude", "codex"].contains(agent))
-        add("/cost", String(localized: "What this conversation used, with its status"), .panel(.status), can.contains("status"))
+        add("/cost", String(localized: "What this conversation used, with its status"), .panel(.context), can.contains("status"))
         add("/usage", String(localized: "How much of the plan is left, with its status"), .panel(.status), can.contains("status"))
         add("/clear", String(localized: "Begin a new conversation in this chat"), .clear, can.contains("clear"))
         add("/compact", String(localized: "Compact the conversation to free its room"), .compact, can.contains("compact"))

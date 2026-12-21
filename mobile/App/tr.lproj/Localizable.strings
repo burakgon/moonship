@@ -1219,9 +1219,9 @@
 "Its plan" = "Planı";
 "Don't Go On" = "Devam Etme";
 "Go On Now" = "Şimdi Devam Et";
-"Go On at %@" = "%@ Olunca Devam Et";
+"Go On at %@" = "%@ Sürdür";
 "Continue with %@" = "%@ ile Sürdür";
-"Continue With…" = "Başka Ajanla Sürdür…";
+"Continue With…" = "Şununla Sürdür…";
 
 /* 0.29: chat: the field */
 "What It May Do: %@…" = "İzinler: %@…";
@@ -1876,7 +1876,7 @@
 /* The shared kit (App/Kit): the words its pieces carry themselves. */
 "Rename Tab…" = "Yeniden Adlandır…";
 "Close Tab" = "Sekmeyi Kapat";
-/* The frame (0.32): what a place shows beside its list before a row is chosen. */
+/* The frame: what a place shows beside its list before a row is chosen. */
 "Choose a task" = "Bir görev seçin";
 "Choose an issue" = "Bir issue seçin";
 "Choose a row" = "Bir satır seçin";
@@ -1905,3 +1905,32 @@
 "Open Session" = "Oturum Aç";
 "list.shows.working" = "Çalışanlar";
 "list.away.done" = "Bitenler";
+/* The chat's foot: the plane over the field, the field and who answers, the waiting cards, the queue at the conversation's end, Add, About, and where a link opens. */
+"chat.field" = "Mesaj";
+"File…" = "Dosya…";
+"Photo…" = "Fotoğraf…";
+"Paste from Clipboard" = "Panodan Yapıştır";
+"Mention a File" = "Dosya An";
+"What It May Do…" = "Neler Yapabilir…";
+"ask.skip" = "Geç";
+"Edit %@?" = "%@ düzenlensin mi?";
+"Plan used up" = "Plan doldu";
+"Renews at %@" = "%@ yenilenir";
+"%@ is offline" = "%@ çevrimdışı";
+"Connecting to %@" = "%@ ile bağlantı kuruluyor";
+"Sign-in needed" = "Giriş gerekli";
+"Sign In" = "Giriş Yap";
+"Sent when the turn ends" = "Tur bitince gönderilir";
+"Waiting Message" = "Sıradaki Mesaj";
+"%@  %@ %lld" = "%1$@  %2$@ %3$lld";
+"%@ / %@ tokens" = "%@ / %@ token";
+"about.used" = "Harcanan";
+"Cost" = "Maliyet";
+"Running · %lld" = "Çalışanlar · %lld";
+"To-dos · %lld/%lld" = "Yapılacaklar · %lld/%lld";
+"Show in Chat" = "Sohbette Göster";
+"Compact Conversation" = "Konuşmayı Özetle";
+"Open on This Phone" = "Bu Telefonda Aç";
+"Open on %@" = "%@ Üzerinde Aç";
+"Opened on %@" = "%@ üzerinde açıldı";
+"Copy Link" = "Bağlantıyı Kopyala";

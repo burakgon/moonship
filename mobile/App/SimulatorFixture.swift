@@ -258,6 +258,10 @@
                 case "rename": panel = .rename(host.id, id)
                 case "close": panel = .close(host.id, id)
                 case "copy": panel = .copyMode(host.id, id)
+                case "about":
+                    // A chat's About, pushed over it.
+                    guard let terminal = host.terminals[id], terminal.showsChatView else { return "no chat in front" }
+                    terminal.chatFeed().sheet = .about
                 default: return "no page \(value)"
                 }
             case "sheet":
@@ -283,6 +287,13 @@
                     newTask(on: host)
                 default: return "no sheet \(value)"
                 }
+            case "find":
+                // Find with its words, at the foot of what is in front.
+                guard let terminal = host.selectedTerminal else { return "no Terminal in front" }
+                terminal.isFinding = true
+                terminal.query = value
+                // As typing does: the field is new, so its words were not typed there.
+                terminal.find(fresh: true)
             case "wait": break
             default: return "no step \(word)"
             }

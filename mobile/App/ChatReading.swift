@@ -91,6 +91,8 @@ struct ChatLiveTail: View {
 struct ChatStopStep: View {
     let item: ChatItem
     let feed: ChatFeed
+    /// As a round control, as in About's list of what runs.
+    var round = false
     @State private var asked = false
 
     var body: some View {
@@ -105,12 +107,19 @@ struct ChatStopStep: View {
                 } catch { asked = false }
             }
         } label: {
-            Text("Stop").chatFont(size: 13.5, weight: .semibold)
-                .padding(.horizontal, 12).frame(minHeight: 30)
-                .background(Ink.failed.opacity(0.14), in: .capsule)
-                .foregroundStyle(Ink.failed)
+            if round {
+                Image(systemName: "stop.fill").font(.caption2)
+                    .frame(width: 28, height: 28).background(Plane.field, in: .circle)
+                    .frame(width: 44, height: 44).contentShape(.rect)
+            } else {
+                Text("Stop").chatFont(size: 13.5, weight: .semibold)
+                    .padding(.horizontal, 12).frame(minHeight: 30)
+                    .background(Ink.failed.opacity(0.14), in: .capsule)
+                    .foregroundStyle(Ink.failed)
+            }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text("Stop"))
         .disabled(asked)
         .accessibilityIdentifier("chat-stop-step-" + item.id)
     }
@@ -132,261 +141,316 @@ extension ChatFeed {
     }
 }
 
-/// One line above the field: what goes on by itself ("1 agent · 2 shells")
-/// at its left, the plan's step on now at its right. Each opens its list.
-/// Without either, nothing.
-struct ChatWorkStrip: View {
+/// What the agent has under way, on the plane above the field while it
+/// works: the step of its plan and how far along ("2/3"), then what runs
+/// beside it and for how long. A press opens About at what runs.
+struct ChatStepLine: View {
     let feed: ChatFeed
-    @Environment(\.theme) private var theme
+    let open: () -> Void
 
     private var steps: [ChatValue] { feed.plan?["steps"]?.array ?? [] }
 
-    private var summary: String {
+    /// "1 agent · 2 shells": what goes on by itself.
+    private var running: [String] {
         let agents = feed.running.filter { $0["verb"]?.string == "agent" }.count
         let shells = feed.running.count - agents
         var parts = [String]()
         if agents > 0 { parts.append(agents == 1 ? String(localized: "1 agent") : String(localized: "\(agents) agents")) }
         if shells > 0 { parts.append(shells == 1 ? String(localized: "1 shell") : String(localized: "\(shells) shells")) }
-        return parts.joined(separator: ", ")
+        return parts
+    }
+
+    /// Since when it works: its turn's start, else the oldest of what runs.
+    private var since: Double? {
+        feed.items.last { $0.kind == "turn" && $0["end"] == nil }?["began"]?.number
+            ?? feed.running.compactMap { $0["began"]?.number }.min()
     }
 
     var body: some View {
-        if !feed.running.isEmpty || !steps.isEmpty {
-            // Two lines (0.31): what runs by itself, then the plan's step.
-            VStack(alignment: .leading, spacing: 0) {
-                if !feed.running.isEmpty {
-                    Button {
-                        feed.sheet = .running
-                    } label: {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.mini)
-                            Text(verbatim: summary).chatFont(size: 14).lineLimit(1)
-                            if let oldest = feed.running.compactMap({ $0["began"]?.number }).min() {
-                                TimelineView(.periodic(from: .now, by: 1)) { context in
-                                    let ms = context.date.timeIntervalSince1970 * 1000 - oldest
-                                    if ms >= 0, ms < 24 * 3600 * 1000, let time = ChatTime.duration(Int(ms)) {
-                                        Text(verbatim: time).chatFont(size: 13, digits: true).foregroundStyle(Ink.tertiary)
-                                    }
-                                }
-                            }
-                            if feed.runningAsks {
-                                Text("Asks you").chatFont(size: 13, weight: .semibold).foregroundStyle(Ink.waitingText)
-                            }
-                        }
-                        .frame(minHeight: 40).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-strip-running")
-                }
-                if !steps.isEmpty { plan }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
-            .padding(.horizontal, 12).padding(.bottom, 6)
-        }
-    }
-
-    private var plan: some View {
         let current =
-            steps.firstIndex { $0["state"]?.string == "doing" }
-            ?? steps.firstIndex { $0["state"]?.string != "done" }
-        let all = steps.allSatisfy { $0["state"]?.string == "done" }
-        return Button {
-            feed.sheet = .panel(.todos)
-        } label: {
-            HStack(spacing: 8) {
-                Text(all ? String(localized: "All done") : String(localized: "Step \((current ?? 0) + 1) of \(steps.count)"))
-                    .chatFont(size: 13, digits: true).foregroundStyle(Ink.secondary).fixedSize()
-                if !all, let current, steps.indices.contains(current) {
-                    Text(verbatim: "· " + (steps[current]["text"]?.string ?? "")).chatFont(size: 14).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up").chatFont(size: 11, weight: .semibold).foregroundStyle(Ink.secondary)
+            steps.firstIndex { $0["state"]?.string == "doing" } ?? steps.firstIndex { $0["state"]?.string != "done" }
+        let words = current.flatMap { steps[$0]["text"]?.string } ?? String(localized: "Working")
+        let count = steps.isEmpty ? nil : Text(verbatim: "\((current ?? steps.count - 1) + 1)/\(steps.count)")
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let time = since.flatMap { began -> String? in
+                let ms = context.date.timeIntervalSince1970 * 1000 - began
+                return ms >= 0 && ms < 24 * 3600 * 1000 ? ChatTime.duration(Int(ms)) : nil
             }
-            .frame(minHeight: 34).contentShape(.rect)
+            let detail = (running + [time].compactMap { $0 }).joined(separator: " · ")
+            StepLine(
+                step: Text(verbatim: words), count: count,
+                detail: detail.isEmpty ? nil : Text(verbatim: detail),
+                shortDetail: time.map { Text(verbatim: $0) }, open: open)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("Plan"))
-        .accessibilityIdentifier("chat-strip-plan")
+        .accessibilityIdentifier("chat-step")
     }
 }
 
-/// What goes on by itself, each with its time and Stop where it stops
-/// alone; a press on one opens it in the conversation.
-struct ChatRunningSheet: View {
-    let feed: ChatFeed
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
+/// A part of About, where a command or the step line opens it.
+enum ChatAboutPart: Hashable {
+    case top, context, running, todos, mcp
 
-    var body: some View {
-        NavigationStack {
-            List {
-                if feed.running.isEmpty {
-                    Text("Nothing runs by itself now.").foregroundStyle(Ink.secondary)
-                }
-                ForEach(feed.running) { step in
-                    HStack(spacing: 10) {
-                        Button {
-                            feed.opened.insert(step.id)
-                            dismiss()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: ChatWords.local(step["title"]?.string ?? "")).font(.body.weight(.medium))
-                                Text(verbatim: step["short"]?.string ?? step["what"]?.string ?? "")
-                                    .font(.footnote.monospaced()).foregroundStyle(Ink.secondary).lineLimit(2)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed) }
-                    }
-                }
-                let stoppable = feed.running.filter { $0["stop"]?.bool == true }
-                if stoppable.count >= 2 {
-                    Button("Stop All", role: .destructive) {
-                        for step in stoppable {
-                            Task { try? await feed.session.request(["do": "act", "id": step.id, "action": "stop"]) }
-                        }
-                    }
-                    .accessibilityIdentifier("chat-stop-all")
-                }
-            }
-            .sheetTitle("Running")
+    init?(_ sheet: ChatSheet?) {
+        switch sheet {
+        case .panel(.status)?: self = .top
+        case .panel(.context)?: self = .context
+        case .panel(.todos)?: self = .todos
+        case .panel(.mcp)?: self = .mcp
+        case .running?: self = .running
+        default: return nil
         }
-        .fittedSheet()
-        .sheetGround(theme.raisedSheet)
     }
 }
 
-/// The agent's to-do list for this conversation, the last it wrote: done
-/// ones ticked, the one under way marked.
-struct ChatTodos: View {
-    let feed: ChatFeed
-    @Environment(\.theme) private var theme
-
-    private var steps: [ChatValue] { feed.items.last { $0.kind == "plan" }?["steps"]?.array ?? [] }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if steps.isEmpty {
-                    Text("No to-dos in this conversation yet: they show here once the agent makes a list of what it does.")
-                        .foregroundStyle(Ink.secondary)
-                }
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                    HStack(spacing: 12) {
-                        Group {
-                            switch step["state"]?.string {
-                            case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.done)
-                            case "doing": ProgressView().controlSize(.small)
-                            default: Image(systemName: "circle").foregroundStyle(Ink.tertiary)
-                            }
-                        }
-                        .frame(width: 22)
-                        Text(verbatim: step["text"]?.string ?? "")
-                            .foregroundStyle(step["state"]?.string == "done" ? Ink.secondary : .primary)
-                        Spacer(minLength: 0)
-                        if step["state"]?.string == "doing" {
-                            Text("Under way").font(.footnote).foregroundStyle(Ink.secondary)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .sheetTitle(LocalizedStringKey(title))
+extension ChatSheet {
+    /// About and its parts are one page pushed over the chat, not sheets.
+    var page: Bool {
+        switch self {
+        case .panel, .about, .running: true
+        case .continueWith, .access, .shows: false
         }
-        .fittedSheet()
-        .sheetGround(theme.raisedSheet)
-        .accessibilityIdentifier("chat-todos")
-    }
-
-    private var title: String {
-        let done = steps.filter { $0["state"]?.string == "done" }.count
-        return steps.isEmpty ? String(localized: "To-dos") : String(localized: "To-dos · \(done) of \(steps.count) done")
     }
 }
 
-/// The card about the conversation: what the agent tells of it, as the
-/// window's card under the chat's name.
-struct ChatAbout: View {
+/// What a conversation is, what it has used and what it has under way, on
+/// one page: the agent, its model, mode and folder; how full its context is
+/// and what it used; what runs by itself, each with its stop; its to-dos;
+/// its MCP servers and how much a chat shows. "/status", "/context",
+/// "/cost", "/todos" and "/mcp" open it at their part.
+struct ChatAboutPage: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
-    @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
+    var at: ChatAboutPart?
     @Environment(Fleet.self) private var fleet
+    @State private var servers: Int?
 
     private func shown(_ id: String) -> String? {
         ChatStart.option(feed.state, id).flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
     }
 
+    private var steps: [ChatValue] { feed.items.last { $0.kind == "plan" }?["steps"]?.array ?? [] }
+    private var can: Set<String> { feed.state?.can ?? [] }
+
     var body: some View {
-        NavigationStack {
+        ScrollViewReader { reader in
             List {
-                Section {
-                    row("Agent", value: feed.agentName + (profileTitle.map { " · " + $0 } ?? ""))
-                    if let model = shown("model") {
-                        row("Model", value: [model, shown("effort")].compactMap { $0 }.joined(separator: " · "))
+                Section { facts }.id(ChatAboutPart.top)
+                if feed.state?.context != nil || feed.state?.usage != nil {
+                    Section {
+                        context
+                    } header: {
+                        SectionTitle("Context")
                     }
-                    if let folder = feed.hello?.folder, !folder.isEmpty {
-                        row("Folder", value: (folder as NSString).lastPathComponent, mono: true)
-                    }
-                    if let plan = planWords { row("Plan", value: plan) }
-                }
-                if let context = feed.state?.context {
-                    Section("Context") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(verbatim: ChatFullness.words(used: context.used, of: context.of)).monospacedDigit()
-                            ProgressView(value: min(1, context.used / context.of))
-                                .tint(context.used / context.of >= 0.8 ? Ink.waitingText : Ink.working)
-                        }
-                        .padding(.vertical, 4)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                if let usage = feed.state?.usage {
-                    Section("Tokens used") {
-                        Text(verbatim: ChatCount.used(usage)).monospacedDigit()
-                        if let cost = usage.cost {
-                            row("Cost, as the agent counts it", value: ChatCount.cost(cost))
-                        }
-                    }
+                    .id(ChatAboutPart.context)
                 }
                 if !feed.running.isEmpty {
-                    Section("Running") {
-                        ForEach(feed.running) { step in
+                    Section {
+                        ForEach(feed.running) { step in running(step) }
+                    } header: {
+                        SectionTitle(Text("Running · \(feed.running.count)"))
+                    }
+                    .id(ChatAboutPart.running)
+                }
+                if !steps.isEmpty {
+                    let done = steps.filter { $0["state"]?.string == "done" }.count
+                    Section {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in todo(step) }
+                    } header: {
+                        SectionTitle(Text("To-dos · \(done)/\(steps.count)"))
+                    }
+                    .id(ChatAboutPart.todos)
+                    .accessibilityIdentifier("chat-panel-todos")
+                }
+                Section {
+                    if can.contains("mcp") {
+                        NavigationLink {
+                            ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: .mcp)
+                                .navigationTitle(Text("MCP Servers")).navigationBarTitleDisplayMode(.inline)
+                                .hidesPlaces()
+                        } label: {
                             HStack {
-                                Text(verbatim: step["short"]?.string ?? step["what"]?.string ?? "")
-                                    .font(.callout.monospaced()).lineLimit(2)
-                                Spacer(minLength: 6)
-                                if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed) }
+                                Text("MCP Servers")
+                                Spacer(minLength: 12)
+                                if let servers { Text(verbatim: "\(servers)").foregroundStyle(.secondary) }
                             }
                         }
+                        .accessibilityIdentifier("chat-about-mcp")
                     }
-                }
-                let files = turnsChanged
-                if files > 0 {
-                    Section {
+                    Picker("Show in Chat", selection: Binding(get: { feed.shows }, set: { ChatShows.choose($0) })) {
+                        ForEach(ChatShows.allCases) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("chat-about-shows")
+                    let files = turnsChanged
+                    if files > 0 {
                         Button {
-                            dismiss()
                             fleet.panel = .changes(host.id, terminal.id)
                         } label: {
                             HStack {
                                 Text(files == 1 ? "1 file changed" : "\(files) files changed")
                                 Spacer()
-                                Text("Review Changes").foregroundStyle(Ink.secondary)
+                                Text("Review Changes").foregroundStyle(.secondary)
                             }
                         }
                         .accessibilityIdentifier("chat-about-changes")
                     }
                 }
+                .id(ChatAboutPart.mcp)
             }
-            .sheetTitle(LocalizedStringKey(terminal.facts.displayName))
+            .listStyle(.plain)
+            .task {
+                try? await Task.sleep(for: .milliseconds(250))
+                if let at { withAnimation { reader.scrollTo(at, anchor: .top) } }
+            }
         }
-        .fittedSheet()
-        .sheetGround(theme.raisedSheet)
-        .accessibilityIdentifier("chat-about")
+        .navigationTitle("About")
+        .navigationSubtitle(Text(verbatim: terminal.facts.displayName))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            PageMenu {
+                if can.contains("compact") {
+                    Button("Compact Conversation", systemImage: "arrow.down.right.and.arrow.up.left") {
+                        feed.ask(["do": "compact"])
+                    }
+                }
+                let stoppable = feed.running.filter { $0["stop"]?.bool == true }
+                if !stoppable.isEmpty {
+                    Button("Stop All", systemImage: "stop.fill", role: .destructive) {
+                        for step in stoppable { feed.ask(["do": "act", "id": step.id, "action": "stop"]) }
+                    }
+                    .accessibilityIdentifier("chat-stop-all")
+                }
+            }
+        }
+        .hidesPlaces()
+        .task {
+            guard can.contains("mcp") else { return }
+            let told = try? await feed.session.request(["do": "look", "at": "mcp"])
+            servers = told?["servers"]?.array?.count
+        }
+    }
+
+    /// The agent, its model, mode and folder. The agent's own status opens
+    /// from its row: version, account, the conversation's id.
+    @ViewBuilder private var facts: some View {
+        let agent = feed.agentName + (profileTitle.map { " · " + $0 } ?? "")
+        if can.contains("status") {
+            NavigationLink {
+                ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: .status)
+                    .navigationTitle(Text(verbatim: feed.agentName)).navigationBarTitleDisplayMode(.inline)
+                    .hidesPlaces()
+            } label: {
+                fact("Agent", agent)
+            }
+            .accessibilityIdentifier("chat-panel-status")
+        } else {
+            fact("Agent", agent)
+        }
+        if let model = shown("model") {
+            fact("Model", [model, shown("effort")].compactMap { $0 }.joined(separator: " · "))
+        }
+        if let mode = modeWords { fact("Mode", mode) }
+        if let folder = feed.hello?.folder, !folder.isEmpty {
+            fact("Folder", ChatAboutPage.folder(folder))
+        }
+    }
+
+    /// The mode as the field's menu names it.
+    private var modeWords: String? {
+        if let access = ChatAccess(feed.state) {
+            if access.plan?.on == true { return String(localized: "Plan", comment: "A chat's mode in one word") }
+            return access.current.map(ChatAccess.menuWord)
+        }
+        return shown("mode")
+    }
+
+    /// A folder under the home folder, as "~/Developer/orbit".
+    static func folder(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        if parts.count >= 2, parts[0] == "Users" || parts[0] == "home" {
+            return (["~"] + parts.dropFirst(2).map(String.init)).joined(separator: "/")
+        }
+        return path
+    }
+
+    /// How full its context is, what it used, and what that cost. Its
+    /// parts open from the first row.
+    @ViewBuilder private var context: some View {
+        if let context = feed.state?.context, context.of > 0 {
+            let fullness = VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("\(ChatCount.tokens(context.used)) / \(ChatCount.tokens(context.of)) tokens")
+                        .monospacedDigit()
+                    Spacer(minLength: 12)
+                    Text(min(1, context.used / context.of), format: .percent.precision(.fractionLength(0)))
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+                ProgressView(value: min(1, context.used / context.of)).tint(.primary)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            if can.contains("context") {
+                NavigationLink {
+                    ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: .context)
+                        .navigationTitle(Text("Context")).navigationBarTitleDisplayMode(.inline)
+                        .hidesPlaces()
+                } label: {
+                    fullness
+                }
+                .accessibilityIdentifier("chat-panel-context")
+            } else {
+                fullness
+            }
+        }
+        if let usage = feed.state?.usage {
+            fact(Text(String(localized: "about.used", defaultValue: "Used")), ChatCount.used(usage))
+            if let cost = usage.cost { fact("Cost", ChatCount.cost(cost)) }
+        }
+    }
+
+    /// Something that runs by itself: what, what kind and for how long, and
+    /// its stop.
+    private func running(_ step: ChatItem) -> some View {
+        let command = step["verb"]?.string != "agent"
+        let what = command ? (step["short"]?.string ?? step["what"]?.string ?? "") : (step["what"]?.string ?? "")
+        return HStack(spacing: 10) {
+            ProgressView().controlSize(.small).frame(width: 20)
+            Button {
+                feed.opened.insert(step.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: what.isEmpty ? ChatWords.local(step["title"]?.string ?? "") : what)
+                        .font(command ? .subheadline.monospaced() : .body).lineLimit(1)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let kind = command ? String(localized: "Command") : ChatWords.local(step["title"]?.string ?? "")
+                        let time = step["began"]?.number.flatMap { began in
+                            ChatTime.duration(Int(context.date.timeIntervalSince1970 * 1000 - began))
+                        }
+                        Text(verbatim: ([kind] + [time].compactMap { $0 }).joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed, round: true) }
+        }
+    }
+
+    private func todo(_ step: ChatValue) -> some View {
+        let state = step["state"]?.string
+        return HStack(spacing: 10) {
+            Group {
+                switch state {
+                case "done": StatusGlyph(state: .done, size: 18)
+                case "doing": StatusGlyph(state: .working, size: 18)
+                default: Image(systemName: "circle").foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: 20)
+            Text(verbatim: step["text"]?.string ?? "").foregroundStyle(state == "done" ? Color.secondary : Color.primary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var profileTitle: String? {
@@ -394,26 +458,20 @@ struct ChatAbout: View {
         return host.agentProfiles?.first { $0.id == id }?.name.nilIfEmpty
     }
 
-    private var planWords: String? {
-        guard let steps = feed.items.last(where: { $0.kind == "plan" })?["steps"]?.array, !steps.isEmpty else {
-            return nil
-        }
-        let done = steps.filter { $0["state"]?.string == "done" }.count
-        if done == steps.count { return String(localized: "All \(steps.count) done") }
-        let now = steps.first { $0["state"]?.string == "doing" } ?? steps.first { $0["state"]?.string != "done" }
-        return String(localized: "\(done) of \(steps.count) done") + (now?["text"]?.string.map { " · " + $0 } ?? "")
-    }
-
     /// Files the turns of this conversation changed, as their cards count them.
     private var turnsChanged: Int {
         feed.items.filter { $0.kind == "turn" }.compactMap { $0["files"]?.int }.max() ?? 0
     }
 
-    private func row(_ title: LocalizedStringKey, value: String, mono: Bool = false) -> some View {
+    private func fact(_ name: LocalizedStringKey, _ value: String) -> some View {
+        fact(Text(name), value)
+    }
+
+    private func fact(_ name: Text, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).foregroundStyle(Ink.secondary)
+            name
             Spacer(minLength: 12)
-            Text(verbatim: value).font(mono ? .callout.monospaced() : .body).multilineTextAlignment(.trailing)
+            Text(verbatim: value).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
         }
         .accessibilityElement(children: .combine)

@@ -88,35 +88,73 @@ struct WebInvitation: Identifiable {
     }
 }
 
+/// What became of a link sent to the computer: "Opened on Studio", or why
+/// it may not have opened. It stands for a moment and goes.
+struct LinkNotice: Equatable, Identifiable {
+    let id = UUID()
+    let text: String
+}
+
 extension View {
-    func webDestinations(_ invitation: Binding<WebInvitation?>) -> some View {
-        modifier(LinkPresentation(invitation: invitation))
+    /// Where a tapped link opens: the system's dialog, titled with the
+    /// address, offers this phone, the computer it came from, and a copy.
+    /// What became of an open on the computer shows in `notice` where the
+    /// caller shows it, else on a line at the view's foot.
+    func webDestinations(_ invitation: Binding<WebInvitation?>, notice: Binding<LinkNotice?>? = nil) -> some View {
+        modifier(LinkPresentation(invitation: invitation, told: notice))
     }
 }
 
 private struct LinkPresentation: ViewModifier {
     @Binding var invitation: WebInvitation?
-    @State private var here: WebInvitation?
+    var told: Binding<LinkNotice?>?
+    @State private var own: LinkNotice?
+    @State private var opening: Task<Void, Never>?
     @Environment(Fleet.self) private var fleet
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
-        content.sheet(item: $invitation, onDismiss: openHere) { item in
-            LinkPicker(item: item) {
-                here = item
-                invitation = nil
+        content
+            .confirmationDialog(
+                Text(verbatim: invitation.map { Self.shown($0.address.url) } ?? ""),
+                isPresented: Binding(get: { invitation != nil }, set: { if !$0 { invitation = nil } }),
+                titleVisibility: .visible, presenting: invitation
+            ) { item in
+                Button("Open on This Phone") { openHere(item) }
+                    .accessibilityIdentifier("link-here")
+                if item.available {
+                    Button("Open on \(item.host.profile.name)") { openThere(item) }
+                        .accessibilityIdentifier("link-computer")
+                }
+                Button("Copy Link") { UIPasteboard.general.string = item.address.url.absoluteString }
+                    .accessibilityIdentifier("link-copy")
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier("link-cancel")
             }
-        }.onChange(of: phase) { _, next in
-            if next == .background {
-                here = nil
-                invitation = nil
+            .overlay(alignment: .bottom) {
+                if told == nil, let own {
+                    NoticeLine(Text(verbatim: own.text), undo: nil)
+                        .padding(Measure.margin)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
-        }
+            .animation(.snappy, value: own)
+            .onChange(of: phase) { _, next in
+                if next == .background { invitation = nil }
+            }
+            .onDisappear { opening?.cancel() }
     }
 
-    private func openHere() {
-        guard let item = here else { return }
-        here = nil
+    /// The address as people read it: without "https://".
+    static func shown(_ url: URL) -> String {
+        let whole = url.absoluteString
+        for scheme in ["https://", "http://"] where whole.lowercased().hasPrefix(scheme) {
+            return String(whole.dropFirst(scheme.count))
+        }
+        return whole
+    }
+
+    private func openHere(_ item: WebInvitation) {
         let host = item.host
         guard !fleet.locked, phase == .active, fleet.computers.contains(where: { $0 === host }), item.valid else {
             return
@@ -125,126 +163,31 @@ private struct LinkPresentation: ViewModifier {
         host.browser.open(item.address.url)
         fleet.panel = .browser(host.id)
     }
-}
 
-private struct LinkPicker: View {
-    let item: WebInvitation
-    let openHere: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var size
-    @State private var state: SendState = .idle
-    @State private var copied = false
-    @Environment(\.verticalSizeClass) private var heightClass
-
-    private var scrollActions: Bool { size.isAccessibilitySize || heightClass == .compact }
-
-    private enum SendState { case idle, sending, opened, denied, unknown }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    HStack {
-                        Label(item.address.url.host() ?? "", systemImage: "globe")
-                            .font(.headline).lineLimit(2).truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        Button {
-                            UIPasteboard.general.string = item.address.url.absoluteString
-                            copied = true
-                        } label: {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        }.accessibilityLabel(copied ? "Copied" : "Copy link")
-                            .buttonStyle(IconAction()).accessibilityIdentifier("link-copy")
-                    }
-                    Text(verbatim: item.address.url.absoluteString)
-                        .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("link-address")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14).background(theme.sheet, in: .rect(cornerRadius: 15))
-                }.padding(.horizontal, 18).padding(.bottom, 12)
-                if scrollActions { actions }
+    /// Sends it to the computer once, never again on its own: an open whose
+    /// answer was lost may still have happened.
+    private func openThere(_ item: WebInvitation) {
+        opening?.cancel()
+        opening = Task {
+            let words: String
+            do {
+                try await item.openOnComputer()
+                words = String(localized: "Opened on \(item.host.profile.name)")
+            } catch {
+                words =
+                    (error as? LinkFailure) == .rejected
+                    ? String(localized: "To open links on the Mac, enable web links in Moonship Direct.")
+                    : String(localized: "Opening was not confirmed. Check the computer before trying again.")
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !scrollActions { actions }
-            }
-            .background(theme.backdrop)
-            .navigationTitle("Open link").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
-                        .accessibilityIdentifier("link-cancel")
-                }
-            }
-        }
-        .presentationDetents(scrollActions || size > .xLarge ? [.large] : [.height(388), .large])
-        .presentationDragIndicator(.visible)
-        .task(id: state) {
-            if state == .sending {
-                do {
-                    try await item.openOnComputer()
-                    if !Task.isCancelled { state = .opened }
-                } catch {
-                    if !Task.isCancelled { state = (error as? LinkFailure) == .rejected ? .denied : .unknown }
-                }
-            } else if state == .opened {
-                try? await Task.sleep(for: .milliseconds(620))
-                if !Task.isCancelled { dismiss() }
-            }
+            guard !Task.isCancelled else { return }
+            let notice = LinkNotice(text: words)
+            tell(notice)
+            try? await Task.sleep(for: NoticeLine.shown)
+            if !Task.isCancelled, (told?.wrappedValue ?? own) == notice { tell(nil) }
         }
     }
 
-    private var actions: some View {
-        VStack(spacing: 8) {
-            if state == .denied {
-                Text("To open links on the Mac, enable web links in Moonship Direct.")
-                    .font(.footnote).foregroundStyle(StatusInk.waiting.color)
-            } else if state == .unknown {
-                Text("Opening was not confirmed. Check the computer before trying again.")
-                    .font(.footnote).foregroundStyle(StatusInk.waiting.color)
-            } else if !item.available && state != .opened {
-                Text("The computer is unavailable. Connect again to open links there.")
-                    .font(.footnote).foregroundStyle(theme.muted)
-            }
-            Button(action: openHere) {
-                destination("Open on this device", "safari", subtitle: "Moonship")
-            }
-            .accessibilityIdentifier("link-here")
-            .disabled(!item.valid || state == .sending || state == .opened)
-            Button {
-                state = .sending
-            } label: {
-                if state == .sending {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 60)
-                } else if state == .opened {
-                    destination("Opened on computer", "checkmark.circle.fill", subtitle: item.host.profile.name)
-                } else {
-                    destination("Open on computer", "desktopcomputer", subtitle: item.host.profile.name)
-                }
-            }
-            .disabled(!item.available || state != .idle)
-            .accessibilityIdentifier("link-computer")
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
-        .background(theme.backdrop)
-    }
-
-    private func destination(_ label: LocalizedStringKey, _ glyph: String, subtitle: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: glyph).font(.title3.weight(.medium)).foregroundStyle(theme.tint).frame(width: 28)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: subtitle).lineLimit(1).truncationMode(.middle).font(.footnote).foregroundStyle(
-                    theme.muted)
-            }
-            Spacer()
-            Image(systemName: "arrow.up.right").foregroundStyle(theme.muted).accessibilityHidden(true)
-        }.padding(.horizontal, 15).padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-            .background(theme.sheet, in: .rect(cornerRadius: 18)).contentShape(.rect)
+    private func tell(_ notice: LinkNotice?) {
+        if let told { told.wrappedValue = notice } else { own = notice }
     }
 }

@@ -118,21 +118,28 @@ enum ChatFirstMessage {
     }
 }
 
-/// The field at the foot of a chat: over the keyboard, a draft that stays
-/// with the tab, "+" for pictures and files, "@" for a file of the
-/// workspace, "/" for the agent's commands, and model and mode in a sheet.
-struct ChatComposer: View {
+/// What the chat's own view puts on the plane above the field, by its claim:
+/// the connection first, then a card, last the step the agent is on. The
+/// field's own suggestions and its two ways to send stand between them.
+enum ChatPlaneLayer: Equatable { case net, card, step }
+
+/// The field at the foot of a chat, in one glass shape: "+" for files and
+/// the two shortcuts, the words (one line that grows to five), who answers
+/// and how, and send, or Stop while the agent works. Over it the one plane,
+/// for the highest of what claims it: the connection, the "/" and "@"
+/// suggestions, a card, the two ways to send what is typed while the agent
+/// works, the step it is on; nothing while it is idle.
+struct ChatComposer<Over: View>: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
-    @Environment(\.verticalSizeClass) private var sizeClass
+    var focused: FocusState<Bool>.Binding
+    /// The chat's own layer of the plane, which `plane` draws.
+    let layer: ChatPlaneLayer?
+    let plane: Over
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
-    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
-    /// One row, "+", the field, the model as its mark and ring, send: a
-    /// phone on its side and a short screen, where every line counts. The
-    /// field grows with the words; the mode is under "+".
-    private var oneRow: Bool { sizeClass == .compact }
+    @ScaledMetric(relativeTo: .subheadline) private var suggestionRow: CGFloat = 40
     /// The draft lives with the feed: a card sends it along.
     private var text: String {
         get { feed.draft }
@@ -140,8 +147,7 @@ struct ChatComposer: View {
     }
     @State private var attached: [Attachment] = []
     @State private var sending = false
-    @State private var options = false
-    /// The model and effort, from the chip: the third form of the picker.
+    /// The model and effort, from "/model": the third form of the picker.
     @State private var startsWith = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var picking = false
@@ -150,72 +156,35 @@ struct ChatComposer: View {
     @State private var commands: [(name: String, about: String, hint: String)] = []
     @State private var paths: [String]?
     /// Full Access, asked once before it is given.
-    /// The width the field's card has: under 340 the agent's mark never
-    /// stands in the row.
-    @State private var width: CGFloat = 400
-    var focused: FocusState<Bool>.Binding
+    @State private var askingFull: ChatAccess.Choice?
+    /// Where the words are written: the arrow pad moves it.
+    @State private var selection: TextSelection?
+    /// The four arrow keys, opened from the pad.
+    @State private var arrows = false
+
+    init(
+        host: Computer, terminal: Terminal, feed: ChatFeed, focused: FocusState<Bool>.Binding,
+        layer: ChatPlaneLayer?, @ViewBuilder plane: () -> Over
+    ) {
+        self.host = host
+        self.terminal = terminal
+        self.feed = feed
+        self.focused = focused
+        self.layer = layer
+        self.plane = plane()
+    }
 
     private var chat: String { terminal.conversation ?? "" }
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
-
-    private var placeholder: String {
-        // Words take the place of a no where the card has one; else, as with
-        // the trust question, what is written waits its turn.
-        if let ask = feed.state?.asks.first {
-            let card = feed.items.first { $0.id == ask }
-            return Self.refusable(card)
-                ? String(localized: "Or tell it what to do instead") : String(localized: "Ask for the next step")
-        }
-        if working { return String(localized: "Say something to add") }
-        if feed.items.contains(where: { $0.kind == "turn" }) { return String(localized: "Ask for the next step") }
-        return String(localized: "What should \(feed.hello?.name ?? "the agent") do?")
-    }
-
-    /// "Opus 5.5 High · Ask before edits": what the agent names, nothing more.
-    private var optionsLabel: String {
-        let options = feed.state?["options"]?.array ?? []
-        func shown(_ id: String) -> String? {
-            options.first { $0["id"]?.string == id }.flatMap { $0["shown"]?.string ?? $0["value"]?.string }
-                .map(ChatWords.local)
-        }
-        return [[shown("model"), shown("effort")].compactMap { $0 }.joined(separator: " "), shown("mode")]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ")
-    }
-
-    /// What the chat names of an option of its own: "Opus 5.5", "High".
-    private func shown(_ id: String) -> String? { said(id).map(ChatWords.local) }
-
-    /// The same, in the engine's own words.
-    private func said(_ id: String) -> String? {
-        ChatStart.option(feed.state, id).flatMap { $0["shown"]?.string ?? $0["value"]?.string }
-    }
-
-    /// The mode in these words, which open every option of the chat;
-    /// VoiceOver says the mode whole.
-    private func modeButton(_ words: String, mode: String) -> some View {
-        Button {
-            options = true
-        } label: {
-            Text(verbatim: words).chatFont(size: 14.5).foregroundStyle(Ink.secondary).lineLimit(1).fixedSize()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: ChatWords.local(mode)))
-        .accessibilityIdentifier("chat-options")
-    }
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty }
 
     /// The agent of the chat, as its marks go by: claude, codex, agy.
     private var agent: String {
         host.facts[terminal.id].flatMap(AgentName.maker)?.program ?? ChatStart.agent(feed.hello?.agent ?? "")
     }
 
-    /// The account the chat runs in; its plan is the ring's.
+    /// The account the chat runs in, for the model's sheet.
     private var account: String { ChatStart.account(host.layout.profiles[terminal.id], agent: agent) }
-
-    /// The agent's mark folds into "+" while words are being written, so the
-    /// words have the row; in a narrow pane it never stands there.
-    private var markInRow: Bool {
-        width >= 340 && !(focused.wrappedValue && !text.isEmpty)
-    }
 
     private var access: ChatAccess? { ChatAccess(feed.state) }
 
@@ -227,86 +196,65 @@ struct ChatComposer: View {
         return (first, String(word.dropFirst()).lowercased())
     }
 
-    var body: some View {
-        VStack(spacing: 6) {
-            suggestions
-            if !feed.outbox.isEmpty {
-                ForEach(feed.outbox) { entry in
-                    HStack {
-                        Text(verbatim: entry.text).chatFont(size: 14.5).lineLimit(2)
-                        Spacer(minLength: 6)
-                        Text(feed.ready ? "Sending…" : "Waits for the connection").chatFont(size: 13)
-                            .foregroundStyle(Ink.secondary)
-                    }
-                    .padding(.horizontal, 14).frame(minHeight: 40)
-                    .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
-                }
-                .padding(.horizontal, 12)
+    /// One row of the suggestions: a command, or a file of the workspace.
+    private struct Suggestion: Hashable {
+        let name: String
+        let about: String
+        /// A command of the computer alone: shown dimmed, and does nothing here.
+        let away: Bool
+    }
+
+    private var suggestions: [Suggestion] {
+        guard let asking else { return [] }
+        if asking.mark == "/" {
+            return ChatSlash.filter(ChatSlash.all(feed, agents: commands), asking.query).prefix(60).map {
+                Suggestion(name: $0.name, about: $0.about, away: $0.run == .computerOnly)
             }
-            if feed.fieldNote == QuestionBook.moved {
-                // Words of a question that went, put in the field (0.31).
-                Text("The question went before it was answered: what you wrote for it is in the field.")
-                    .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("chat-field-note")
-            }
-            if let words = feed.problemWithSend {
-                Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(
-                    .horizontal, 18
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                if !attached.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(attached) { file in
-                                HStack(spacing: 6) {
-                                    Image(systemName: "doc").chatFont(size: 12)
-                                    Text(verbatim: file.name).chatFont(size: 13).lineLimit(1)
-                                    Button("Remove", systemImage: "xmark") { attached.removeAll { $0.id == file.id } }
-                                        .labelStyle(.iconOnly).chatFont(size: 11)
-                                }
-                                .padding(.horizontal, 10).frame(height: 30)
-                                .background(Color(rgb: theme.foreground).opacity(0.08), in: .capsule)
-                            }
-                        }
-                    }
-                }
-                // "Opus 5.5 · High · Ask Before Edits" over an empty field
-                // (0.31): a press opens the pickers; gone while words are written.
-                if !oneRow, text.isEmpty, attached.isEmpty { startsLine }
-                if oneRow {
-                    HStack(alignment: .bottom, spacing: 10) {
-                        plus
-                        field(lines: 1...5).padding(.bottom, 7)
-                        if markInRow, let model = shown("model") { modelChip(model, mark: true) }
-                        action
-                    }
-                    .foregroundStyle(.primary)
-                } else {
-                    field(lines: 1...8)
-                    row
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, oneRow ? 8 : 14)
-            .padding(.bottom, oneRow ? 8 : 10)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .animation(.snappy(duration: 0.2), value: markInRow)
-            .background {
-                // In light a white card with a hairline and a soft shadow, as on
-                // the desktop; on a dark ground a tint of its text.
-                if theme.isDark {
-                    RoundedRectangle(cornerRadius: 26).fill(Color(rgb: theme.foreground).opacity(0.06))
-                } else {
-                    RoundedRectangle(cornerRadius: 26).fill(Color(rgb: theme.background))
-                        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(Ink.rule) }
-                        .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
-                }
-            }
-            .padding(.horizontal, 10).padding(.bottom, 8)
         }
-        .frame(maxWidth: measure)
+        return (paths ?? []).filter { asking.query.isEmpty || $0.lowercased().contains(asking.query) }.prefix(40)
+            .map { Suggestion(name: $0, about: "", away: false) }
+    }
+
+    /// What the plane shows now, the highest claim first.
+    private enum Shown: Equatable { case chat(ChatPlaneLayer), suggestions, pair }
+
+    private var shown: Shown? {
+        if layer == .net { return .chat(.net) }
+        if !suggestions.isEmpty { return .suggestions }
+        if layer == .card { return .chat(.card) }
+        if working && !empty { return .pair }
+        if layer == .step { return .chat(.step) }
+        return nil
+    }
+
+    /// The field's last control stops the turn: while nothing is typed, and
+    /// while the two ways to send stand over the field.
+    private var stops: Bool {
+        working && (feed.state?.can.contains("stop") ?? true) && (empty || shown == .pair)
+    }
+
+    var body: some View {
+        VStack(spacing: Measure.gap) {
+            switch shown {
+            case .chat: plane
+            case .suggestions: suggestionList
+            case .pair:
+                // While the agent works (0.31): Send Now goes into its turn,
+                // Queue waits for the turn's end.
+                AnswerPair(
+                    plain: Text("Send Now"), main: Text("Queue"), mainEnabled: !sending,
+                    plainID: "chat-send-now", mainID: "chat-send",
+                    onPlain: { send(after: false) }, onMain: { send(after: true) }
+                )
+                .disabled(sending)
+            case nil: EmptyView()
+            }
+            notes
+            if !fleet.sideBar && focused.wrappedValue && arrows { cursorKeys }
+            fieldRow.modifier(FormBeside(host: host, terminal: terminal, field: focused))
+        }
+        .animation(.snappy(duration: 0.25), value: shown)
+        .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
         .onAppear {
             text = UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? ""
             #if DEBUG
@@ -320,9 +268,16 @@ struct ChatComposer: View {
                 }
             #endif
         }
-        .onChange(of: text) { UserDefaults.standard.set(text, forKey: "chat-draft-" + chat) }
-
-
+        .onChange(of: text) {
+            #if DEBUG
+                // A picture's words are not the chat's own draft: they would stay for the next one.
+                if UserDefaults.standard.string(forKey: "MoonshipTestDraft") != nil { return }
+            #endif
+            UserDefaults.standard.set(text, forKey: "chat-draft-" + chat)
+        }
+        .task(id: asking.map { String($0.mark) }) {
+            if let mark = asking?.mark { await load(mark) }
+        }
         .photosPicker(isPresented: $picking, selection: $photos, maxSelectionCount: 4, matching: .images)
         .onChange(of: photos) {
             let items = photos
@@ -339,261 +294,371 @@ struct ChatComposer: View {
             }
             .ignoresSafeArea()
         }
-        .sheet(isPresented: $options) { ChatOptions(feed: feed, leaving: oneRow ? [] : ["model", "effort"]) }
         .sheet(isPresented: $startsWith) {
             ChatStartsWith(host: host, feed: feed, agent: agent, account: account)
         }
-        // The ring of the chat's account: asked once while it is seen, where none was read.
-        .task(id: account) {
-            guard host.agentProfiles != nil, !account.isEmpty, host.plans[account] == nil else { return }
-            await host.readPlan(account)
+        .alert(
+            Text("Give \(feed.agentName) Full Access?"),
+            isPresented: Binding(get: { askingFull != nil }, set: { if !$0 { askingFull = nil } }),
+            presenting: askingFull
+        ) { choice in
+            Button("Give Full Access", role: .destructive) {
+                feed.fullAccessAsked = true
+                feed.ask(["do": "option", "id": "mode", "value": choice.id])
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { choice in
+            Text(verbatim: ChatAccessSheet.warning(choice))
         }
     }
 
-    private func field(lines: ClosedRange<Int>) -> some View {
+    /// A question's words that went, put back in the field, and what did not go.
+    @ViewBuilder private var notes: some View {
+        if feed.fieldNote == QuestionBook.moved {
+            // Words of a question that went, put in the field (0.31).
+            Text("The question went before it was answered: what you wrote for it is in the field.")
+                .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat-field-note")
+        }
+        if let words = feed.problemWithSend {
+            Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// "+", the words, who answers, send or stop: one shape, the files to
+    /// go with the words over its row.
+    private var fieldRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !attached.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(attached) { file in
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc").font(.caption)
+                                Text(verbatim: file.name).font(.footnote).lineLimit(1)
+                                Button("Remove", systemImage: "xmark") { attached.removeAll { $0.id == file.id } }
+                                    .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
+                            }
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(Plane.field, in: .capsule)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                }
+                .padding(.top, 8)
+            }
+            HStack(alignment: .bottom, spacing: 2) {
+                plus
+                field
+                // While the words are written on a narrow screen, the arrow
+                // pad moves where they are written.
+                if !fleet.sideBar && focused.wrappedValue && !arrows { direction }
+                who
+                action
+            }
+        }
+        .padding(.horizontal, 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+    }
+
+    private var field: some View {
         // Typed by hand: the conversation's draft follows a moment after.
         TextField(
-            placeholder,
+            String(localized: "chat.field", defaultValue: "Message"),
             text: Binding(
                 get: { feed.draft },
                 set: {
                     guard $0 != feed.draft else { return }
                     feed.draft = $0
                     feed.typed()
-                }), axis: .vertical
+                }), selection: $selection, axis: .vertical
         )
-        .chatFont(size: 16).lineLimit(lines).focused(focused)
+        .chatFont(size: 16).lineLimit(1...5).focused(focused)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("chat-field")
     }
 
+    private var direction: some View {
+        DirectionKey(terminal: terminal, session: 0, height: 44, moveCursor: moveCursor) { arrows = true }
+            .frame(height: Measure.target)
+    }
+
+    private var cursorKeys: some View {
+        HStack(spacing: 4) {
+            ForEach(DirectionKey.Way.allCases, id: \.self) { way in
+                Button { moveCursor(way) } label: {
+                    Image(systemName: "arrow." + way.name).frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Ink.chip, in: .rect(cornerRadius: 10))
+                }
+                .buttonRepeatBehavior(.enabled)
+            }
+            Button("Close", systemImage: "xmark") { arrows = false }
+                .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func moveCursor(_ way: DirectionKey.Way) {
+        guard focused.wrappedValue else { return }
+        let words = text
+        var point = words.endIndex
+        if case .selection(let range) = selection?.indices {
+            point = way == .left || way == .up ? range.lowerBound : range.upperBound
+            guard point >= words.startIndex && point <= words.endIndex else {
+                selection = TextSelection(insertionPoint: words.endIndex)
+                return
+            }
+            if !range.isEmpty && !way.vertical {
+                selection = TextSelection(insertionPoint: point)
+                return
+            }
+        }
+        switch way {
+        case .left: if point > words.startIndex { point = words.index(before: point) }
+        case .right: if point < words.endIndex { point = words.index(after: point) }
+        case .up, .down:
+            let above = words[..<point].lastIndex(where: \.isNewline)
+            let start = above.map { words.index(after: $0) } ?? words.startIndex
+            let column = words.distance(from: start, to: point)
+            if way == .up {
+                let end = above ?? words.startIndex
+                let previous = words[..<end].lastIndex(where: \.isNewline).map { words.index(after: $0) } ?? words.startIndex
+                point = words.index(previous, offsetBy: column, limitedBy: end) ?? end
+            } else {
+                let next = words[point...].firstIndex(where: \.isNewline).map { words.index(after: $0) } ?? words.endIndex
+                let end = words[next...].firstIndex(where: \.isNewline) ?? words.endIndex
+                point = words.index(next, offsetBy: column, limitedBy: end) ?? end
+            }
+        }
+        selection = TextSelection(insertionPoint: point)
+    }
+
+    /// Ekle: what goes with the words, then the two shortcuts, "/" and "@".
     private var plus: some View {
         Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { picking = true }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button("Camera", systemImage: "camera") { camera = true }
+            Section {
+                Button("File…", systemImage: "doc") { importing = true }
+                Button("Photo…", systemImage: "photo") { picking = true }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("Camera", systemImage: "camera") { camera = true }
+                }
+                Button("Paste from Clipboard", systemImage: "doc.on.clipboard") { pasteImage() }
+                    .disabled(!UIPasteboard.general.hasImages)
             }
-            Button("Paste", systemImage: "doc.on.clipboard") { pasteImage() }
-                .disabled(!UIPasteboard.general.hasImages)
-            Button("File", systemImage: "doc") { importing = true }
-            if oneRow {
-                Divider()
-                // The mark folded away: the model is here.
-                if !markInRow, let model = shown("model") {
-                    Button {
-                        startsWith = true
-                    } label: {
-                        Label(
-                            title: { Text(verbatim: [model, shown("effort")].compactMap { $0 }.joined(separator: " ")) },
-                            icon: { Image(systemName: "cpu") })
-                    }
-                }
-                if let access {
-                    Button {
-                        feed.sheet = .access
-                    } label: {
-                        Label(
-                            String(localized: "What It May Do: \(access.shown + (access.plan?.on == true ? " · Plan First" : ""))…"),
-                            systemImage: "hand.raised")
-                    }
-                    .accessibilityIdentifier("chat-plus-access")
-                }
-                if !optionsLabel.isEmpty {
-                    Button("Model and Mode", systemImage: "slider.horizontal.3") { options = true }
-                }
+            Section {
+                Button("Command", systemImage: "command") { start("/") }
+                Button("Mention a File", systemImage: "at") { start("@") }
             }
         } label: {
-            // The paperclip and "Attach" (0.31), the symbol alone in a row of one line.
-            HStack(spacing: 5) {
-                Image(systemName: "paperclip").chatFont(size: 16)
-                if !oneRow { Text(String(localized: "attach.files", defaultValue: "Attach")).chatFont(size: 14.5) }
-            }
-            .padding(.horizontal, oneRow ? 0 : 4).frame(minWidth: 30, minHeight: 34).contentShape(.rect)
+            Image(systemName: "plus").font(.body.weight(.medium))
+                .frame(width: 40, height: Measure.target).contentShape(.rect)
         }
-        .accessibilityLabel(Text(String(localized: "attach.files", defaultValue: "Attach")))
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Add"))
         .accessibilityIdentifier("chat-attach")
     }
 
-    private var row: some View {
-        HStack(spacing: 10) {
-            plus
-            Spacer(minLength: 4)
-            HStack(spacing: 8) {
-                ChatFullness(feed.state)
-                action
-            }
+    /// A command begins the field; a file is named where the words end.
+    private func start(_ mark: String) {
+        if mark == "/" {
+            text = text.isEmpty ? "/" : "/" + text
+        } else {
+            text += text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "@" : " @"
         }
-        .foregroundStyle(.primary)
+        feed.typed()
+        focused.wrappedValue = true
     }
 
-    /// The model, its effort and what the agent may do, in one thin line:
-    /// the model's part opens its picker, the mode's what it may do.
-    @ViewBuilder private var startsLine: some View {
-        let model = [shown("model"), shown("effort")].compactMap { $0 }.filter { !$0.isEmpty }
-        let mode = access?.shown ?? shown("mode")
-        if !model.isEmpty || !(mode ?? "").isEmpty {
-            HStack(spacing: 6) {
-                Button {
-                    startsWith = true
-                } label: {
-                    HStack(spacing: 6) {
-                        AgentTile(agent: agent, size: 18)
-                        Text(verbatim: model.joined(separator: " · ")).lineLimit(1)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Model"))
-                .accessibilityValue(Text(verbatim: model.joined(separator: ", ")))
-                .accessibilityIdentifier("chat-model")
-                if let mode, !mode.isEmpty {
-                    Text(verbatim: "·").foregroundStyle(Ink.tertiary).accessibilityHidden(true)
-                    Button {
-                        if access != nil { feed.sheet = .access } else { options = true }
-                    } label: {
-                        Text(verbatim: mode + (access?.plan?.on == true ? " · " + String(localized: "Plan First") : ""))
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("What it may do"))
-                    .accessibilityValue(Text(verbatim: mode))
-                    .accessibilityIdentifier("chat-access")
-                }
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Ink.tertiary)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-            }
-            .chatFont(size: 13.5).foregroundStyle(Ink.secondary)
-            .frame(minHeight: 26)
+    /// The mode in one word, beside the agent's mark: "Plan" while it plans
+    /// first, else what it may do unasked; a chat of before, by its own name.
+    private var modeWord: String? {
+        if let access {
+            if access.plan?.on == true { return String(localized: "Plan", comment: "A chat's mode in one word") }
+            return access.current.map(ChatAccess.word)
         }
+        return ChatStart.option(feed.state, "mode").flatMap { $0["shown"]?.string ?? $0["value"]?.string }
+            .flatMap { ChatModeWord.short($0) }
     }
 
-    /// The chip of the model: the agent's tile, the model, the effort in the
-    /// second ink, and the ring of the account the chat runs in.
-    /// `mark`: the agent's tile and the ring alone, in a row of one line.
-    private func modelChip(_ model: String, mark: Bool = false) -> some View {
-        let effort = shown("effort") ?? ""
+    /// Who answers and how: the agent's mark and the mode's word; while the
+    /// words are written, the mark alone. Its menu holds the mode, the model,
+    /// and what the agent may do.
+    private var who: some View {
+        let word = modeWord
+        let shownWord = focused.wrappedValue ? nil : word
+        let model = ChatStart.option(feed.state, "model")
+        let shownModel = model.flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
         let profile = host.agentProfiles?.first { $0.id == account }
-        let left = profile.map { host.planLeft($0) } ?? .nothing
-        return Button {
-            startsWith = true
+        return Menu {
+            whoMenu
         } label: {
-            HStack(spacing: mark ? 5 : 7) {
-                AgentTile(agent: agent, size: 22)
-                if !mark {
-                    Text(verbatim: model).foregroundStyle(.primary)
-                    if !effort.isEmpty { Text(verbatim: effort).foregroundStyle(Ink.secondary) }
+            HStack(spacing: 5) {
+                AgentTile(agent: agent, size: 22, bare: true)
+                if let shownWord {
+                    Text(verbatim: shownWord).font(.footnote.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+                        .fixedSize()
                 }
-                PlanRing(left: left, size: 15)
             }
-            .chatFont(size: 14.5).lineLimit(1).fixedSize()
-            .padding(.leading, mark ? 7 : 8).padding(.trailing, mark ? 9 : 12).frame(minHeight: 36)
-            .background(Color(rgb: theme.foreground).opacity(0.08), in: .capsule)
-            .contentShape(.capsule)
+            .padding(.horizontal, shownWord == nil ? 0 : 10)
+            .frame(minWidth: 34, minHeight: 34)
+            .background(Plane.field, in: .capsule)
+            .padding(.horizontal, 3).frame(height: Measure.target)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel(Text(verbatim: profile?.title ?? AgentName.title(agent)))
-        .accessibilityValue(
-            Text(verbatim: [model, effort, profile.flatMap { PlanWords.row(host.plans[$0.id])?.words } ?? ""]
-                .filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityValue(Text(verbatim: [shownModel, word].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("chat-model")
     }
 
+    @ViewBuilder private var whoMenu: some View {
+        if let access {
+            Picker(selection: modeChoice(access)) {
+                ForEach(access.choices.filter { $0.kind == "ask" || $0.kind == "edits" }) { choice in
+                    Text(verbatim: ChatAccess.menuWord(choice.kind)).tag(choice.id)
+                }
+                if let plan = access.plan { Text("Plan", comment: "A chat's mode in one word").tag(plan.id) }
+                ForEach(access.choices.filter { $0.kind == "auto" || $0.kind == "full" }) { choice in
+                    Text(verbatim: ChatAccess.menuWord(choice.kind)).tag(choice.id)
+                }
+            } label: {
+                Text("Mode")
+            }
+            .disabled(access.locked)
+        } else if let mode = ChatStart.option(feed.state, "mode"), !ChatStart.choices(mode).isEmpty {
+            Picker(selection: optionChoice("mode", mode)) {
+                ForEach(ChatStart.choices(mode)) { Text(verbatim: $0.title).tag($0.id) }
+            } label: {
+                Text("Mode")
+            }
+            .disabled(mode["locked"]?.bool == true)
+        }
+        if let model = ChatStart.option(feed.state, "model"), !ChatStart.choices(model).isEmpty {
+            Picker(selection: optionChoice("model", model)) {
+                ForEach(ChatStart.choices(model)) { Text(verbatim: $0.title).tag($0.id) }
+            } label: {
+                Text("Model")
+            }
+            .pickerStyle(.menu)
+            .disabled(model["locked"]?.bool == true)
+        }
+        if access != nil {
+            Button("What It May Do…", systemImage: "hand.raised") { feed.sheet = .access }
+        }
+    }
+
+    /// The mode chosen in the menu: Plan as one of them, Full Access asked
+    /// once before it is given.
+    private func modeChoice(_ access: ChatAccess) -> Binding<String> {
+        Binding(
+            get: {
+                if let plan = access.plan, plan.on { return plan.id }
+                return access.choices.first { $0.kind == access.current }?.id ?? ""
+            },
+            set: { value in
+                if let plan = access.plan, value == plan.id {
+                    feed.ask(["do": "option", "id": "mode", "value": plan.id])
+                    return
+                }
+                guard let choice = access.choices.first(where: { $0.id == value }) else { return }
+                if choice.kind == "full" && choice.kind != access.current && !feed.fullAccessAsked {
+                    askingFull = choice
+                } else {
+                    feed.ask(["do": "option", "id": "mode", "value": choice.id])
+                }
+            })
+    }
+
+    /// A choice of the chat's own option goes to the chat at once; the menu
+    /// shows it once the chat says so.
+    private func optionChoice(_ id: String, _ option: ChatValue) -> Binding<String> {
+        Binding(
+            get: { option["value"]?.string ?? "" },
+            set: { value in
+                guard option["locked"]?.bool != true else { return }
+                feed.ask(["do": "option", "id": id, "value": value])
+            })
+    }
+
+    /// Send, blue once there is something to send; Stop while the agent
+    /// works and nothing is typed, and while the two ways to send stand over
+    /// the field.
     @ViewBuilder private var action: some View {
-        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty
-        if working && empty && (feed.state?.can.contains("stop") ?? true) {
-            Button("Stop", systemImage: "stop.fill") {
+        if stops {
+            Button {
                 let hard = feed.state?.can.contains("hard") ?? false
                 Task { try? await feed.session.request(hard ? ["do": "stop", "hard": true] : ["do": "stop"]) }
+            } label: {
+                // The theme's own ink: inside the field's glass `.primary` turns vibrant, a grey.
+                ChatRound(
+                    symbol: "stop.fill", ink: Color(rgb: theme.background),
+                    ground: AnyShapeStyle(Color(rgb: theme.foreground)))
             }
-            .labelStyle(.iconOnly).chatFont(size: 14).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
-            .background(Color.primary, in: .circle)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Stop"))
             .accessibilityIdentifier("chat-stop")
-        } else if working && !oneRow {
-            // While the agent works (0.31): "Send now" goes into its turn,
-            // "Queue" waits for the turn's end; no press and hold.
-            HStack(spacing: 6) {
-                Button("Send now") { send(after: false) }
-                    .chatFont(size: 14.5, weight: .medium).foregroundStyle(.primary)
-                    .padding(.horizontal, 10).frame(minHeight: 36)
-                    .disabled(empty || sending)
-                    .accessibilityIdentifier("chat-send-now")
-                Button {
-                    send(after: true)
-                } label: {
-                    Text("Queue").chatFont(size: 14.5, weight: .semibold)
-                        .padding(.horizontal, 14).frame(minHeight: 36)
-                        .foregroundStyle(Color(rgb: theme.background))
-                        .background(empty ? Ink.tertiary : Color.primary, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .disabled(empty || sending)
-                .accessibilityIdentifier("chat-send")
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        } else {
+        } else if shown != .pair {
             Button {
                 send(after: false)
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.up").chatFont(size: 15, weight: .semibold)
-                    if !oneRow { Text("Send").chatFont(size: 14.5, weight: .semibold) }
-                }
-                .padding(.horizontal, oneRow ? 0 : 14).frame(minWidth: 36, minHeight: 36)
-                .foregroundStyle(Color(rgb: theme.background))
-                .background(empty ? Ink.tertiary : Color.primary, in: .capsule)
+                ChatRound(
+                    symbol: "arrow.up", ink: empty ? Color.secondary : Color.white,
+                    ground: empty ? AnyShapeStyle(Plane.field) : AnyShapeStyle(Brand.blue))
             }
             .buttonStyle(.plain)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .disabled(empty || sending)
-            .contextMenu {
-                if working {
-                    Button("Queue", systemImage: "text.append") { send(after: true) }
-                }
-            }
-            .accessibilityLabel("Send")
+            .accessibilityLabel(Text("Send"))
             .accessibilityIdentifier("chat-send")
         }
     }
 
-    @ViewBuilder private var suggestions: some View {
-        if let asking {
-            let slashes = ChatSlash.filter(
-                ChatSlash.all(feed, agents: commands), asking.query)
-            let shown: [(String, String)] =
-                asking.mark == "/"
-                ? slashes.prefix(focused.wrappedValue && oneRow ? 5 : 8).map { ($0.name, $0.about) }
-                : (paths ?? []).filter { asking.query.isEmpty || $0.lowercased().contains(asking.query) }
-                    .prefix(6).map { ($0, "") }
+    /// The commands after "/", the workspace's files after "@": rows of one
+    /// line, four and a half in sight, the rest a scroll away.
+    private var suggestionList: some View {
+        let rows = suggestions
+        let files = asking?.mark == "@"
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(shown, id: \.0) { name, about in
-                    let away = asking.mark == "/" && slashes.first(where: { $0.name == name })?.run == .computerOnly
+                ForEach(rows, id: \.self) { row in
                     Button {
-                        if asking.mark == "/", let slash = slashes.first(where: { $0.name == name }) {
+                        if !files, let slash = ChatSlash.all(feed, agents: commands).first(where: { $0.name == row.name }) {
                             choose(slash)
                         } else {
-                            complete(with: asking.mark == "@" ? "@" + name : name)
+                            complete(with: files ? "@" + row.name : row.name)
                         }
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: name).chatFont(
-                                size: 14.5, design: asking.mark == "@" ? .monospaced : .default)
-                            if !about.isEmpty {
-                                Text(verbatim: about).chatFont(size: 13).foregroundStyle(Ink.secondary).lineLimit(
-                                    1)
+                        HStack(spacing: 10) {
+                            if files {
+                                Image(systemName: "doc.text").font(.footnote).foregroundStyle(.secondary)
+                                Text(verbatim: (row.name as NSString).lastPathComponent).font(.subheadline.monospaced())
+                                    .lineLimit(1).layoutPriority(1)
+                                let folder = (row.name as NSString).deletingLastPathComponent
+                                if !folder.isEmpty {
+                                    Text(verbatim: folder).font(.subheadline).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.head)
+                                }
+                            } else {
+                                Text(verbatim: row.name).font(.subheadline.monospaced()).fixedSize()
+                                Text(verbatim: row.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
+                            Spacer(minLength: 0)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(.rect)
-                        .opacity(away ? 0.45 : 1)
+                        .padding(.horizontal, Measure.inset).frame(height: suggestionRow).contentShape(.rect)
+                        .opacity(row.away ? 0.45 : 1)
                     }
                     .buttonStyle(.plain)
-                    .disabled(away)
+                    .disabled(row.away)
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 6)
-            .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 16))
-            .padding(.horizontal, 12)
-            .task(id: asking.mark) { await load(asking.mark) }
         }
+        .scrollBounceBehavior(.basedOnSize)
+        // Four rows and half of the next: the half says there are more.
+        .frame(height: min(CGFloat(rows.count) * suggestionRow, suggestionRow * 4.5))
+        .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
     }
 
     private func load(_ mark: Character) async {
@@ -649,15 +714,15 @@ struct ChatComposer: View {
         attached.append(Attachment(bytes: data, name: "Pasted.png"))
     }
 
-    /// A card with a choice that says no, and not the trust question: words
-    /// written while it stands take the place of that no.
-    static func refusable(_ card: ChatItem?) -> Bool {
-        guard let card, card["trust"]?.bool != true else { return false }
-        return (card["choices"]?.array ?? []).contains { $0["no"]?.bool == true }
-    }
-
     private var trusting: Bool {
         (feed.state?.asks ?? []).contains { id in feed.items.contains { $0.id == id && $0["trust"]?.bool == true } }
+    }
+
+    /// The agent's question in sight: what is typed is the answer of one's
+    /// own to it.
+    private var question: ChatItem? {
+        feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
+            .first { $0["of"]?.string == "choose" }
     }
 
     private func send(after asked: Bool) {
@@ -675,6 +740,11 @@ struct ChatComposer: View {
         }
         if files.isEmpty, feed.extras.empty, let (slash, _) = ChatSlash.typed(words, feed: feed), slash.run != .words {
             choose(slash)
+            return
+        }
+        // A question stands: the words answer it, as its card's Answer does.
+        if files.isEmpty, feed.extras.empty, !words.isEmpty, let question {
+            NotificationCenter.default.post(name: .answerChatQuestion, object: question.id)
             return
         }
         guard !words.isEmpty || !files.isEmpty || !feed.extras.empty, let chat = terminal.conversation else { return }
@@ -706,49 +776,35 @@ struct ChatComposer: View {
     }
 }
 
-/// Model, effort and mode: what this agent has, as it names them.
-struct ChatOptions: View {
-    let feed: ChatFeed
-    /// Options the composer offers elsewhere: the model and effort, on
-    /// their chip.
-    var leaving: Set<String> = []
-    @Environment(\.dismiss) private var dismiss
+extension ChatComposer where Over == EmptyView {
+    /// A card with a choice that says no, and not the trust question: words
+    /// written while it stands take the place of that no.
+    static func refusable(_ card: ChatItem?) -> Bool {
+        guard let card, card["trust"]?.bool != true else { return false }
+        return (card["choices"]?.array ?? []).contains { $0["no"]?.bool == true }
+    }
+}
+
+/// The round control at the field's end, 34 points in a touch of 40 by 44.
+struct ChatRound: View {
+    let symbol: String
+    let ink: Color
+    let ground: AnyShapeStyle
 
     var body: some View {
-        NavigationStack {
-            List {
-                let options = (feed.state?["options"]?.array ?? []).filter { !leaving.contains($0["id"]?.string ?? "") }
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    Section(ChatWords.local(option["name"]?.string ?? "")) {
-                        ForEach(Array((option["choices"]?.array ?? []).enumerated()), id: \.offset) { _, choice in
-                            Button {
-                                guard let id = option["id"]?.string, let value = choice["id"]?.string else { return }
-                                Task { try? await feed.session.request(["do": "option", "id": id, "value": value]) }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(verbatim: ChatWords.local(choice["name"]?.string ?? ""))
-                                        if let about = choice["about"]?.string {
-                                            Text(verbatim: ChatWords.local(about)).font(.footnote).foregroundStyle(
-                                                Ink.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if choice["id"]?.string == option["value"]?.string {
-                                        Image(systemName: "checkmark").accessibilityLabel("Chosen")
-                                    }
-                                }
-                            }
-                            .disabled(option["locked"]?.bool == true)
-                        }
-                    }
-                }
-            }
-            .tint(.primary)
-            .sheetTitle("Model and mode")
-        }
-        .presentationDetents([.medium, .large])
+        Image(systemName: symbol).font(.subheadline.weight(.bold)).foregroundStyle(ink)
+            .frame(width: 34, height: 34)
+            .background(ground, in: .circle)
+            .frame(width: 40, height: Measure.target)
+            .contentShape(.rect)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
+}
+
+extension Notification.Name {
+    /// The field sent its words while a question stood: they answer it. The
+    /// object is the question's id.
+    static let answerChatQuestion = Notification.Name("answer-chat-question")
 }
 
 /// The camera, for a picture to send.

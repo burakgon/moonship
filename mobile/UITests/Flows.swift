@@ -1430,25 +1430,37 @@ final class Flows: XCTestCase {
         let text = expectation(for: NSPredicate(format: "value CONTAINS '#plan.'"), evaluatedWith: grid)
         wait(for: [text], timeout: 5)
         capture("Wrapped address in terminal", fold: false)
-        let value = app.staticTexts["link-address"].firstMatch
+        // The system's dialog asks where it opens, titled with the address
+        // as it is read, without "http://".
+        let value = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'localhost:'")).firstMatch
+        // "Open on" the computer, by its name.
+        let there = app.buttons.matching(
+            NSPredicate(
+                format: "identifier == 'link-computer' OR (label BEGINSWITH 'Open on ' AND label != %@)",
+                "Open on This Phone")
+        ).firstMatch
         func tap(_ y: CGFloat) throws -> String {
             grid.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: 32, dy: y)).tap()
             XCTAssertTrue(value.waitForExistence(timeout: 3), app.debugDescription)
-            XCTAssertTrue(value.label.hasPrefix("http://localhost:"))
             XCTAssertTrue(value.label.hasSuffix("/?week=w12&team=orange#plan"), value.label)
-            XCTAssertTrue(button("link-computer").isEnabled)
-            XCTAssertTrue(button("link-here").isHittable)
+            XCTAssertTrue(there.waitForExistence(timeout: 3), app.debugDescription)
+            XCTAssertTrue(questionButton("link-here", "Open on This Phone").isHittable)
+            XCTAssertTrue(questionButton("link-copy", "Copy Link").exists)
             XCTAssertFalse(app.webViews.firstMatch.exists)
-            return value.label
+            return "http://" + value.label
         }
         let original = try tap(10)
         capture("Link destination", fold: false)
-        button("link-cancel").tap()
+        cancelQuestion("link-cancel")
         XCTAssertTrue(value.waitForNonExistence(timeout: 3))
         XCTAssertTrue(grid.exists)
         XCTAssertEqual(try tap(22), original)
-        button("link-computer").tap()
+        there.tap()
         XCTAssertTrue(value.waitForNonExistence(timeout: 6), app.debugDescription)
+        // What became of it stands at the foot a moment.
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Opened on '")).firstMatch
+                .waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(grid.exists)
         XCTAssertFalse(app.webViews.firstMatch.exists)
         // Both test transports write only to the disposable fixture.
@@ -1463,7 +1475,7 @@ final class Flows: XCTestCase {
         wait(for: [expectation(for: returned, evaluatedWith: grid)], timeout: 6)
         button("keyboard").tap()
         XCTAssertEqual(try tap(34), original)
-        button("link-here").tap()
+        questionButton("link-here", "Open on This Phone").tap()
         button("Open tunnel").tap()
         XCTAssertTrue(
             app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10),
@@ -4047,9 +4059,9 @@ final class Flows: XCTestCase {
         XCTAssertTrue(place.waitForNonExistence(timeout: 5), app.debugDescription)
         capture("Back in the chat", fold: false)
 
-        // A photo the person sends stands over their words.
-        app.buttons["Add"].firstMatch.tap()
-        button("Photo Library").tap()
+        // A photo the person sends stands over their words: Add, then Photo….
+        button("chat-attach").tap()
+        menuButton("Photo…").tap()
         let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
         photo.tap()
@@ -4092,14 +4104,17 @@ final class Flows: XCTestCase {
         // behind the question; only its buttons answer it.
         let allow = element("ask-allow")
         XCTAssertTrue(allow.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertTrue(said("Do you trust this folder?").exists, app.debugDescription)
+        // Who asks, and where: the folder's last part, as the fixture names it.
+        XCTAssertTrue(said("Claude Code asks whether it may work in ").exists, app.debugDescription)
         XCTAssertEqual(allow.label, "Trust and Go On")
         XCTAssertTrue(button("ask-deny").label == "Don’t Trust")
         capture("Trust", fold: false)
         press(allow)
-        XCTAssertTrue(said("Trusted Projects · " + you).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 10), app.debugDescription)
         // The first words go as the first message; the answer streams in.
         XCTAssertTrue(said("You said: Hello from the phone").waitForExistence(timeout: 30), app.debugDescription)
+        // A folder trusted says nothing in the chat; only one not trusted leaves a line.
+        XCTAssertFalse(said("Trusted ").exists, app.debugDescription)
         let message = element("chat-field")
         XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
         capture("Answered", fold: false)
@@ -4111,6 +4126,10 @@ final class Flows: XCTestCase {
         capture("Asks", fold: false)
         press(allow)
         XCTAssertTrue(said("Finished.").waitForExistence(timeout: 20), app.debugDescription)
+        // The ended turn folds what was allowed: opened, the answer's line says who.
+        let worked = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Worked for")).firstMatch
+        XCTAssertTrue(worked.waitForExistence(timeout: 5), app.debugDescription)
+        worked.tap()
         XCTAssertTrue(said(you).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(allow.exists)
 
@@ -4145,6 +4164,9 @@ final class Flows: XCTestCase {
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: waiting, object: row)], timeout: 10)
                 == .completed, row.debugDescription)
         capture("Waiting row", fold: false)
+        // The list's foot, its search and New, floats over the last rows.
+        let foot = element("new-workspace")
+        if foot.exists && row.frame.maxY > foot.frame.minY { app.swipeUp() }
         row.tap()
         XCTAssertTrue(allow.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(allow.isHittable, app.debugDescription)
@@ -4222,11 +4244,17 @@ final class Flows: XCTestCase {
         app.typeText("3")
         app.typeText("half")
         XCTAssertTrue(shows("3. half"), grid.debugDescription)
+        // The card's first line: who asks and what, and which of how many.
         func asked(_ title: String, _ place: String?) {
-            XCTAssertTrue(
-                app.staticTexts["Claude Code asks: \(title)"].waitForExistence(timeout: 10), app.debugDescription)
-            let shown = app.staticTexts["ask-place"].firstMatch
-            if let place { XCTAssertEqual(shown.label, place) } else { XCTAssertFalse(shown.exists) }
+            let head = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "Claude Code asks: \(title)")
+            ).firstMatch
+            XCTAssertTrue(head.waitForExistence(timeout: 10), app.debugDescription)
+            if let place {
+                XCTAssertTrue(head.label.contains(place), head.label)
+            } else {
+                XCTAssertFalse(head.label.contains(" of "), head.label)
+            }
         }
         button("change-form").tap()
         asked("Which database should the project use?", "1 of 3")
@@ -4246,36 +4274,38 @@ final class Flows: XCTestCase {
         app.typeText("\n")
         XCTAssertTrue(shows("Which checks"), grid.debugDescription)
         button("change-form").tap()
-        // The next one is answered here, with words of one's own.
+        // The next one is answered here, with words of one's own: they are
+        // written in the field, and the field's send answers.
         asked("Which checks should run before a commit?", "2 of 3")
         XCTAssertFalse(said("There is an unsent answer").exists, app.debugDescription)
         button("ask-choice-choice-1").tap()
         button("ask-choice-choice-3").tap()
-        let own = app.descendants(matching: .any)["ask-own"].firstMatch
-        own.tap()
+        let field = element("chat-field")
+        field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        own.typeText("and lint")
+        field.typeText("and lint")
         // A test's own typing sends the keyboard away for a moment.
         Thread.sleep(forTimeInterval: 2)
         capture("Several choices and words", fold: false)
-        // What is being written is in sight, between the title and the buttons.
-        XCTAssertTrue(own.isHittable && own.frame.maxY <= answer.frame.minY, app.debugDescription)
-        XCTAssertTrue(answer.isHittable, app.debugDescription)
-        answer.tap()
+        // While the field is in use the card folds to its first line, above the field.
+        XCTAssertFalse(answer.exists && answer.isHittable, app.debugDescription)
+        button("chat-send").tap()
         asked("Where does it go out?", "3 of 3")
-        // Longer words go on below, in sight; a choice takes their place.
-        own.tap()
-        own.typeText("To those who asked for it first, and to all the others a week later")
+        // Longer words grow the field; a choice takes their place.
+        if !app.keyboards.firstMatch.exists { field.tap() }
+        field.typeText("To those who asked for it first, and to all the others a week later")
         Thread.sleep(forTimeInterval: 2)
         capture("Longer words of one's own", fold: false)
-        XCTAssertTrue(own.isHittable && own.frame.maxY <= answer.frame.minY, app.debugDescription)
         // On an iPad they fit on one line.
-        XCTAssertTrue(own.frame.height > 36 || own.frame.width > 600, app.debugDescription)
+        XCTAssertTrue(field.frame.height > 36 || field.frame.width > 600, app.debugDescription)
+        // The folded card opens again on a press, the keyboard going down.
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Where does it go out?")).firstMatch.tap()
+        XCTAssertTrue(answer.waitForExistence(timeout: 5), app.debugDescription)
         button("ask-choice-choice-1").tap()
+        XCTAssertFalse((field.value as? String ?? "").contains("week later"), app.debugDescription)
         answer.tap()
         // One was answered there: all are shown before they go.
-        XCTAssertTrue(
-            app.staticTexts["Claude Code asks: Send these answers?"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Claude Code asks: Send these answers?").waitForExistence(timeout: 10), app.debugDescription)
         capture("Before the answers go", fold: false)
         app.buttons["Submit Answers"].firstMatch.tap()
         XCTAssertTrue(said("Told: Which database").waitForExistence(timeout: 10), app.debugDescription)
@@ -4289,12 +4319,14 @@ final class Flows: XCTestCase {
         // A plan stands in the conversation; what to change in it goes with the no.
         let message = element("chat-field")
         write("plan burns", in: message)
-        XCTAssertTrue(
-            app.staticTexts["Claude Code asks: Start on this plan?"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Claude Code asks: Start on this plan?").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(said("Landing burns start too late").exists, app.debugDescription)
         capture("A plan to start on", fold: false)
+        // What to change is written in the field; the folded card opens on a
+        // press and its Keep Planning takes the words along.
         message.tap()
         message.typeText("Leave out 2.")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Start on this plan?")).firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep Planning'")).firstMatch.tap()
         XCTAssertTrue(said("Told: to change: Leave out 2.").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["You said, Leave out 2."].exists, app.debugDescription)
@@ -5434,9 +5466,9 @@ final class Flows: XCTestCase {
             == .completed
     }
 
-    /// A chat's chip names the profile it runs in, with what its plan has
-    /// left; its sheet changes the model, and the chat says the new one
-    /// (MS_TEST_PROFILES=2).
+    /// Who answers names the profile a chat runs in; its menu changes the
+    /// model, and the chat says the new one. "/model" opens the model with
+    /// its effort and what the plan has left (MS_TEST_PROFILES=2).
     func testAChatsChipShowsItsProfileAndChangesItsModel() throws {
         try startProfiles(plans: "2")
         newTabSheet()
@@ -5446,15 +5478,18 @@ final class Flows: XCTestCase {
         let chip = element("chat-model")
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(chip.label, "Claude Code · Work")
-        XCTAssertTrue(holds(chip, "Week 81% left"), chip.debugDescription)
         capture("A chat's chip", fold: false)
-        chip.tap()
+        XCTAssertTrue(typeInChat("/model"), app.debugDescription)
+        button("chat-send").tap()
         XCTAssertTrue(element("chat-start-model").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Pro plan"].waitForExistence(timeout: 10), app.debugDescription)
         capture("A chat's starts with", fold: false)
-        choose("chat-start-model", "Haiku 5.5")
-        XCTAssertTrue(holds(element("chat-start-model"), "Haiku 5.5"), app.debugDescription)
         button("chat-start-done").tap()
+        // The menu of who answers: the mode, the model, what it may do.
+        keyboardDown()
+        chip.tap()
+        menuButton("Model").tap()
+        menuButton("Haiku 5.5").tap()
         XCTAssertTrue(holds(chip, "Haiku 5.5"), chip.debugDescription)
     }
 
@@ -5498,9 +5533,10 @@ final class Flows: XCTestCase {
         element("new-tab-profile-claude@work").tap()
         firstMessage()
         let model = element("chat-model")
-        XCTAssertTrue(holds(model, "81"), model.debugDescription)
+        XCTAssertTrue(model.waitForExistence(timeout: 10), app.debugDescription)
         capture(name + ", chat", fold: false)
-        model.tap()
+        XCTAssertTrue(typeInChat("/model"), app.debugDescription)
+        button("chat-send").tap()
         XCTAssertTrue(element("chat-start-model").waitForExistence(timeout: 5), app.debugDescription)
         _ = app.staticTexts[turkish ? "Pro planı" : "Pro plan"].waitForExistence(timeout: 10)
         capture(name + ", chat starts with", fold: false)
@@ -6200,13 +6236,13 @@ final class Flows: XCTestCase {
         }
     }
 
-    /// Writes in the chat's field and queues it, as Send's menu does while
-    /// the agent works.
+    /// Writes in the chat's field and queues it: while the agent works the
+    /// words bring Send Now and Queue over the field.
     private func queue(_ words: String) {
         XCTAssertTrue(typeInChat(words), app.debugDescription)
-        button("chat-send").press(forDuration: 1.2)
-        let queue = app.buttons["Queue"].firstMatch
-        XCTAssertTrue(queue.waitForExistence(timeout: 4), app.debugDescription)
+        let queue = button("chat-send")
+        XCTAssertEqual(queue.label, "Queue", app.debugDescription)
+        XCTAssertTrue(button("chat-send-now").exists, app.debugDescription)
         queue.tap()
     }
 
@@ -6215,7 +6251,7 @@ final class Flows: XCTestCase {
     private func measureChat(_ what: String) {
         let top = element("workspace-tabs").exists ? element("workspace-tabs").frame.maxY : app.windows.firstMatch.frame.minY
         var bottom = element("chat-field").frame.minY - 8
-        for id in ["chat-queue-folded", "chat-queue-card-0", "chat-strip-running", "chat-strip-plan"] {
+        for id in ["chat-step", "ask-allow", "ask-answer"] {
             let over = element(id)
             if over.exists, over.frame.minY > top { bottom = min(bottom, over.frame.minY) }
         }
@@ -6242,22 +6278,20 @@ final class Flows: XCTestCase {
         let field = element("chat-field")
         XCTAssertTrue(said("Now make the cover screen").waitForExistence(timeout: 15), app.debugDescription)
         queue("Check the cover screen too")
-        // With the keyboard up the queue is one line.
-        let folded = element("chat-queue-folded")
-        XCTAssertTrue(folded.waitForExistence(timeout: 10), app.debugDescription)
-        capture("Walk, one waiting, keyboard", fold: false)
-        folded.tap()
+        // It waits at the conversation's end, where it will stand once sent.
         let card = element("chat-queue-card-0")
-        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(card.label.contains("Check the cover screen too") || said("Check the cover screen too").exists)
-        // Changed in the field, it goes back to its place.
-        card.buttons.firstMatch.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Check the cover screen too").exists, app.debugDescription)
+        XCTAssertTrue(said("Sent when the turn ends").exists, app.debugDescription)
+        capture("Walk, one waiting, keyboard", fold: false)
+        // Changed in the field, from its menu, it goes back to its place.
+        button("chat-queue-menu-0").tap()
+        menuButton("Edit").tap()
         XCTAssertTrue(holds(field, "Check the cover screen too", timeout: 5), app.debugDescription)
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         field.typeText(" and the inner one")
         button("chat-send").tap()
         let changed = "Check the cover screen too and the inner one"
-        if folded.waitForExistence(timeout: 5) { folded.tap() }
         XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(said(changed).waitForExistence(timeout: 5), app.debugDescription)
         capture("Walk, changed", fold: false)
@@ -6995,6 +7029,19 @@ final class Flows: XCTestCase {
     }
 
     private func chatPictures() {
+        // About and the panels are pages pushed over the chat: Back, in the
+        // bar or in a Duo cover's side controls, goes back to the chat.
+        func back() {
+            for _ in 0..<3 where !element("chat-field").exists {
+                let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+                if let back { back.tap() } else { putAway() }
+                sleep(1)
+            }
+            // Until the page has gone the field takes no touch.
+            let open = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "hittable == true"), object: element("chat-field"))
+            _ = XCTWaiter().wait(for: [open], timeout: 3)
+        }
         openPlayed("Waiting")
         let field = element("chat-field")
         _ = said("Now make the cover screen").waitForExistence(timeout: 15)
@@ -7002,19 +7049,13 @@ final class Flows: XCTestCase {
         sleep(3)
         capture("Chat at work", fold: false)
         measureChat("keyboard down, at work")
-        let running = app.buttons["chat-strip-running"].firstMatch
-        if running.waitForExistence(timeout: 4) {
-            running.tap()
+        // The step line over the field opens About at what runs by itself.
+        let step = element("chat-step")
+        if step.waitForExistence(timeout: 4) {
+            step.tap()
             sleep(2)
             capture("Running by itself", fold: false)
-            putAway()
-        }
-        let plan = app.buttons["chat-strip-plan"].firstMatch
-        if plan.waitForExistence(timeout: 4) {
-            plan.tap()
-            sleep(2)
-            capture("To-dos", fold: false)
-            putAway()
+            back()
         }
         sessionMenu().tap()
         sleep(1)
@@ -7041,11 +7082,11 @@ final class Flows: XCTestCase {
         } else {
             putAway()
         }
-        if let about = menuItem("chat-menu-about", "About This Conversation") {
+        if let about = menuItem("chat-menu-about", "About") {
             about.tap()
             sleep(2)
             capture("About this conversation", fold: false)
-            putAway()
+            back()
         }
         // Going on with another agent, from the turn that finished.
         if let other = menuItem("chat-menu-continue", "Continue with Another Agent") {
@@ -7065,26 +7106,26 @@ final class Flows: XCTestCase {
                 continue
             }
             button("chat-send").tap()
+            // The MCP servers are a row of About's, one page further.
+            let row = element("chat-about-" + panel)
+            if panel == "mcp" && row.waitForExistence(timeout: 8) { row.tap() }
             if element("chat-panel-" + panel).waitForExistence(timeout: 8) {
                 sleep(2)
                 capture(name, fold: false)
-                putAway()
             }
+            back()
         }
         // One waiting, with the keyboard up: the lines still in sight.
         queue("Check the cover screen too")
-        let folded = element("chat-queue-folded")
-        if folded.waitForExistence(timeout: 10) {
+        // It waits at the conversation's end.
+        toEnd()
+        if element("chat-queue-card-0").waitForExistence(timeout: 10) {
             toEnd()
             sleep(1)
             capture("Chat, keyboard, one waiting", fold: false)
             measureChat("keyboard up, one waiting")
-            folded.tap()
-            sleep(1)
-            capture("Chat, keyboard, the waiting card", fold: false)
-            measureChat("keyboard up, the card unfolded")
         }
-        // Twelve words in the field: the agent's mark folds into "+".
+        // Twelve words in the field: it grows, who answers beside it.
         typeInChat("Measure the chat lines on the cover with the keyboard up today")
         sleep(1)
         capture("The field, twelve words", fold: false)
@@ -7093,16 +7134,13 @@ final class Flows: XCTestCase {
         sleep(1)
         capture("Chat, the waiting card", fold: false)
         measureChat("keyboard down, one waiting")
-        // What it may do: the four and Plan First; Full Access asks once.
-        let plus = app.buttons["Add"].firstMatch
-        let access = app.buttons["chat-access"].firstMatch
-        if access.exists && access.isHittable {
-            access.tap()
-        } else if plus.exists {
-            plus.tap()
+        // What it may do, from who answers: the four and Plan First; Full Access asks once.
+        let who = element("chat-model")
+        if who.exists && who.isHittable {
+            who.tap()
             let may = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'What It May Do'")).firstMatch
             if may.waitForExistence(timeout: 3) {
-                capture("The field's menu", fold: false)
+                capture("Who answers, its menu", fold: false)
                 may.tap()
             }
         }

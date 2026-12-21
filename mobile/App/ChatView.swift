@@ -2,7 +2,8 @@ import MoonshipBridge
 import SwiftUI
 
 /// A Terminal whose program is a chat, drawn by the app: the conversation on
-/// the terminal's own ground, and the composer at its foot. No key bar.
+/// the terminal's own ground, and at its foot the field with one plane over
+/// it. No key bar.
 struct ChatView: View {
     let host: Computer
     let terminal: Terminal
@@ -12,13 +13,10 @@ struct ChatView: View {
     /// The feed's list: where it is, and the way to its end.
     @State private var list = ChatListControl()
     @FocusState private var composing: Bool
-    /// The feed's height and the card's under it: together they fill the
-    /// same room whatever size the card takes, the keyboard up or down.
-    @State private var feedHeight: CGFloat = 600
-    @State private var cardHeight: CGFloat = 0
+    /// What became of a link sent to the computer, over the field a moment.
+    @State private var notice: LinkNotice?
     /// Someone is writing: a card that comes now waits before it takes a press.
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    @State private var above: CGFloat = 0
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     /// The agent's question asked now, a choose card that is open.
@@ -27,14 +25,26 @@ struct ChatView: View {
             .first { $0["of"]?.string == "choose" }
     }
 
+    /// The oldest card open now.
+    private var asked: ChatItem? {
+        feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }.first
+    }
+
+    private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
+
+    /// What claims the plane over the field, the highest first: the
+    /// connection, then a card (a question no longer told stays in sight a
+    /// moment, 0.31), then the step the agent is on. Idle, nothing.
+    private var layer: ChatPlaneLayer? {
+        if !host.online { return .net }
+        if asked != nil || feed.lingering != nil { return .card }
+        if ChatBlocked.block(host: host, terminal: terminal, feed: feed) != nil { return .card }
+        return working ? .step : nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ChatList(host: host, terminal: terminal, feed: feed, control: list) { composing = false }
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.height
-                } action: {
-                    feedHeight = $0
-                }
                 .overlay(alignment: .bottom) {
                     if !list.atEnd {
                         Button {
@@ -56,59 +66,14 @@ struct ChatView: View {
                         ProgressView()
                     }
                 }
-            VStack(spacing: 0) {
-                ChatQueue(feed: feed, host: host, terminal: terminal, typing: composing)
-                // On a short screen with the keyboard up, one line stands over
-                // the field: what waits. What runs comes back with the keyboard.
-                if !(composing && fleet.short && !feed.queued.isEmpty) {
-                    ChatWorkStrip(feed: feed).frame(maxWidth: measure)
-                }
-                ChatBlocked(host: host, terminal: terminal, feed: feed).frame(maxWidth: measure)
-            }
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: {
-                above = $0
-            }
-            // The oldest open card: an approval over the composer, a question in its
-            // place. The feed keeps 120 points while the card has what it needs.
-            let asked = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
-                .first
-            // A question no longer told stays in sight a moment (0.31).
-            let ask = asked ?? feed.lingering
-            if let ask, ask["of"]?.string == "choose" {
-                ChatQuestionCard(
-                    item: ask, feed: feed, room: feedHeight + cardHeight - 120, typing: typing, live: asked != nil
-                )
-                .frame(maxWidth: measure).id(ask.id).modifier(Measured(height: $cardHeight))
-                .layoutPriority(1)
-            } else {
-                if let ask {
-                    ChatApprovalCard(item: ask, feed: feed, room: feedHeight + cardHeight, typing: typing)
-                        .frame(maxWidth: measure).id(ask.id).modifier(Measured(height: $cardHeight))
-                        // The card has the room before the feed: the feed gives way to nothing.
-                        .layoutPriority(1)
-                }
-                // A followed conversation is written to in its Terminal until
-                // the computer says it can take a message here.
-                if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
-                    ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
-                        .modifier(FormBeside(host: host, terminal: terminal))
-                } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
-                    ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
-                        .modifier(FormBeside(host: host, terminal: terminal, field: $composing))
-                } else {
-                    ChatFollowStop(feed: feed)
-                        .modifier(FormBeside(host: host, terminal: terminal))
-                }
-            }
+            foot
         }
         .background(Color(rgb: theme.background))
         .onChange(of: feed.hello?.chat ?? "", initial: true) { _, chat in feed.takeUpQuestions(chat: chat) }
         .onChange(of: askedQuestion, initial: true) { was, now in
             if let now { feed.asking(now) } else if let was { feed.notAsking(was) }
         }
-        .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
+        .modifier(ChatLinks(host: host, terminal: terminal, feed: feed, notice: $notice))
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))
         .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
@@ -134,12 +99,96 @@ struct ChatView: View {
         .onChange(of: terminal.chatID == nil && feed.over && feed.unsent.isEmpty, initial: true) {
             if $1 { host.endTalk(terminal.id) }
         }
-        // A card that comes while nothing is written gets the room the
-        // keyboard took; words being written keep it up.
+        // A card that comes while nothing is written opens whole: the
+        // keyboard goes down. Words being written keep it up, the card folded.
         .onChange(of: feed.state?.asks.first) {
             if feed.state?.asks.first != nil && feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 composing = false
             }
+        }
+    }
+
+    /// The field and the one plane over it; a line for a moment over both
+    /// when a link went to the computer. A followed conversation that takes
+    /// no message here keeps the plane over its own foot.
+    private var foot: some View {
+        VStack(spacing: Measure.gap) {
+            if let notice {
+                NoticeLine(Text(verbatim: notice.text), undo: nil)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
+                plane
+                ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
+                    .modifier(FormBeside(host: host, terminal: terminal))
+            } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
+                ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing, layer: layer) { plane }
+            } else {
+                plane
+                ChatFollowStop(feed: feed)
+                    .modifier(FormBeside(host: host, terminal: terminal))
+            }
+        }
+        .frame(maxWidth: measure)
+        .padding(.horizontal, Measure.margin).padding(.top, 6).padding(.bottom, composing ? Measure.gap : 0)
+        .animation(.snappy(duration: 0.25), value: notice)
+        .animation(.snappy(duration: 0.25), value: layer)
+    }
+
+    /// The chat's claim on the plane: the connection, a card, or the step.
+    @ViewBuilder private var plane: some View {
+        switch layer {
+        case .net?: net
+        case .card?: card
+        case .step?:
+            ChatStepLine(feed: feed) {
+                feed.sheet = !feed.running.isEmpty ? .running : feed.plan != nil ? .panel(.todos) : .about
+            }
+        case nil: EmptyView()
+        }
+    }
+
+    /// The computer can't be reached: the chat reads what it has, and what
+    /// is written waits on this phone.
+    @ViewBuilder private var net: some View {
+        let name = host.profile.name
+        let connect = { fleet.connect(host) }
+        switch host.state {
+        case .dialing:
+            NetLine(.dialing, text: Text("Connecting to \(name)"))
+        case .login:
+            NetLine(
+                .needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: "chat-connect",
+                action: connect)
+        case .verify, .replaced:
+            NetLine(
+                .needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: "chat-connect",
+                action: connect)
+        case .stopped:
+            NetLine(
+                .failed, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "chat-connect",
+                action: connect)
+        default:
+            NetLine(
+                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "chat-connect",
+                action: connect)
+        }
+    }
+
+    /// The card that waits: a question, an approval or a plan, else what
+    /// stops the agent. It folds to its first line while the field is in use.
+    @ViewBuilder private var card: some View {
+        let ask = asked ?? feed.lingering
+        let unfold = { composing = false }
+        if let ask, ask["of"]?.string == "choose" {
+            ChatQuestionCard(
+                item: ask, feed: feed, typing: typing, live: asked != nil, folded: composing, unfold: unfold
+            )
+            .id(ask.id)
+        } else if let ask {
+            ChatApprovalCard(item: ask, feed: feed, typing: typing, folded: composing, unfold: unfold).id(ask.id)
+        } else {
+            ChatBlocked(host: host, terminal: terminal, feed: feed, folded: composing, unfold: unfold)
         }
     }
 
@@ -843,27 +892,11 @@ struct ChatAskLine: View {
     }
 }
 
-/// A card's height, and none once it has gone.
-private struct Measured: ViewModifier {
-    @Binding var height: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: {
-                height = $0
-            }
-            .onDisappear { height = 0 }
-    }
-}
-
 /// The foot of a followed conversation that ended while the person's words
 /// waited: they stay readable as not sent, with Copy, until Show Terminal.
 struct ChatEndedUnsent: View {
     let feed: ChatFeed
     let showTerminal: () -> Void
-    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
     @State private var copied = false
 
     var body: some View {
@@ -889,7 +922,6 @@ struct ChatEndedUnsent: View {
         }
         .padding(14)
         .background(Ink.failed.opacity(0.08), in: .rect(cornerRadius: 14))
-        .frame(maxWidth: measure).padding(.horizontal, 12).padding(.bottom, 10)
         .accessibilityIdentifier("chat-unsent")
     }
 }
@@ -899,7 +931,6 @@ struct ChatEndedUnsent: View {
 struct ChatFollowStop: View {
     let feed: ChatFeed
     @Environment(\.theme) private var theme
-    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
         let working = ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "")
@@ -912,9 +943,9 @@ struct ChatFollowStop: View {
                 .labelStyle(.iconOnly).chatFont(size: 14)
                 .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
                 .background(Color.primary, in: .circle)
+                .frame(width: 44, height: 44).contentShape(.rect)
                 .accessibilityIdentifier("chat-stop")
             }
-            .frame(maxWidth: measure).padding(.horizontal, 26).padding(.bottom, 10)
         }
     }
 }

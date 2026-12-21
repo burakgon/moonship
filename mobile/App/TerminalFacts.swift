@@ -434,10 +434,10 @@ struct FormBeside: ViewModifier {
     @Environment(\.toolbarVerticalEdge) private var barEdge
 
     func body(content: Content) -> some View {
-        HStack(alignment: .bottom, spacing: 0) {
+        HStack(alignment: .bottom, spacing: Measure.gap) {
             if barEdge == nil && FormSwitch(host: host, terminal: terminal) != nil {
-                // Level with the field's card, whose foot is 8 points up.
-                FormCircle(host: host, terminal: terminal).padding(.leading, Measure.margin).padding(.bottom, 12)
+                // Level with the field, in the foot's own margins.
+                FormCircle(host: host, terminal: terminal)
             }
             content
         }

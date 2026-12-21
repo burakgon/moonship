@@ -154,7 +154,8 @@ struct WindowRoot: View {
         return PlaceSplit(visibility: $fleet.visibility, column: column, hinge: listToHinge) {
             list()
         } detail: {
-            if fleet.homeTab == place { detail }
+            // The session's own pages, as a chat's About, push over it.
+            if fleet.homeTab == place { NavigationStack { detail } }
         }
     }
 

@@ -42,27 +42,6 @@ enum ChatPanel: String, Identifiable, CaseIterable {
     }
 }
 
-/// One panel in a sheet as tall as what it holds.
-struct ChatPanelSheet: View {
-    let host: Computer
-    let terminal: Terminal
-    let feed: ChatFeed
-    let panel: ChatPanel
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        switch panel {
-        case .todos: ChatTodos(feed: feed)
-        default:
-            NavigationStack {
-                ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: panel).sheetTitle(panel.title)
-            }
-            .fittedSheet()
-            .sheetGround(theme.raisedSheet)
-        }
-    }
-}
-
 /// What the agent tells when asked to look: read anew each time it opens.
 struct ChatPanelLook: View {
     let host: Computer
@@ -422,22 +401,32 @@ struct ChatMenuItems: View {
     }
 }
 
-/// The chat's own sheets, over the chat.
+/// The chat's own sheets over the chat, and its About page pushed over it.
 struct ChatSheets: ViewModifier {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
 
     func body(content: Content) -> some View {
-        content.sheet(item: Binding(get: { feed.sheet }, set: { feed.sheet = $0 })) { sheet in
-            switch sheet {
-            case .panel(let panel): ChatPanelSheet(host: host, terminal: terminal, feed: feed, panel: panel)
-            case .about: ChatAbout(host: host, terminal: terminal, feed: feed)
-            case .running: ChatRunningSheet(feed: feed)
-            case .continueWith: ChatContinueSheet(host: host, terminal: terminal, feed: feed)
-            case .access: ChatAccessSheet(feed: feed)
-            case .shows: ChatShowsSheet(feed: feed)
+        content
+            .sheet(
+                item: Binding(
+                    get: { feed.sheet?.page == false ? feed.sheet : nil },
+                    set: { if $0 != nil || feed.sheet?.page == false { feed.sheet = $0 } })
+            ) { sheet in
+                switch sheet {
+                case .continueWith: ChatContinueSheet(host: host, terminal: terminal, feed: feed)
+                case .access: ChatAccessSheet(feed: feed)
+                case .shows: ChatShowsSheet(feed: feed)
+                case .panel, .about, .running: EmptyView()
+                }
             }
-        }
+            .navigationDestination(
+                isPresented: Binding(
+                    get: { feed.sheet?.page == true },
+                    set: { if !$0, feed.sheet?.page == true { feed.sheet = nil } })
+            ) {
+                ChatAboutPage(host: host, terminal: terminal, feed: feed, at: ChatAboutPart(feed.sheet))
+            }
     }
 }

@@ -45,6 +45,8 @@ extension EnvironmentValues {
 @MainActor @Observable final class ChatRowStore {
     static let running = "running-"
     static let more = "more"
+    /// What waits to be sent, at the conversation's end.
+    static let queue = "queue"
     var rows: [String: ChatFeed.Row] = [:]
     var live: [ChatFeed.Row] = []
 }
@@ -77,6 +79,8 @@ struct ChatListRow: View {
                 VStack(alignment: .leading, spacing: ChatListLayout.spacing) {
                     ForEach(store.live) { ChatRowView(host: host, terminal: terminal, feed: feed, row: $0) }
                 }
+            } else if id == ChatRowStore.queue {
+                ChatQueue(feed: feed, host: host, terminal: terminal)
             } else if let row = store.rows[id] {
                 ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
             }
@@ -229,7 +233,9 @@ final class ChatListLayout: UICollectionViewLayout {
         guard i < ids.count else { return context }
         let before = height
         let hold = following ? nil : firstInSight()
-        if heights[ids[i]] != nil && !ids[i].hasPrefix(ChatRowStore.running) { unlike += 1 }
+        if heights[ids[i]] != nil && !ids[i].hasPrefix(ChatRowStore.running) && ids[i] != ChatRowStore.queue {
+            unlike += 1
+        }
         heights[ids[i]] = preferred.size.height
         build()
         // A row above the one held took its height: the offset moves with it.
@@ -358,6 +364,9 @@ final class ChatListView: UIView, UICollectionViewDelegate {
             _ = feed.opened
             _ = feed.more
             _ = feed.ready
+            // What waits at the end: a message being changed, or kept on this phone.
+            _ = feed.editing
+            _ = feed.outbox
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.observe()
@@ -384,11 +393,13 @@ final class ChatListView: UIView, UICollectionViewDelegate {
         let next = made ?? make()
         made = next
         // The running turn grows in its own cell meanwhile.
-        if let last = next.ids.last, last.hasPrefix(ChatRowStore.running), shown.last == last { store.live = next.live }
+        if let run = next.ids.last(where: { $0.hasPrefix(ChatRowStore.running) }), shown.contains(run) {
+            store.live = next.live
+        }
         let showing = Set(shown)
         let unknown = next.ids.filter {
             layout.heights[$0] == nil && !showing.contains($0) && !$0.hasPrefix(ChatRowStore.running)
-                && $0 != ChatRowStore.more
+                && $0 != ChatRowStore.more && $0 != ChatRowStore.queue
         }
         if !unknown.isEmpty && !measure(unknown, next.rows) { return }
         made = nil
@@ -427,6 +438,8 @@ final class ChatListView: UIView, UICollectionViewDelegate {
         }
         let live = Array(rows[cut...])
         if let running, !live.isEmpty { ids.append(ChatRowStore.running + running.id) }
+        // What waits to be sent stands where it will once sent.
+        if ChatQueue.shows(feed) { ids.append(ChatRowStore.queue) }
         let boundary = running.flatMap { turn in items.firstIndex { $0.id == turn.id } } ?? items.endIndex
         let settled = Settled(items: items[..<boundary], state: feed.state, opened: feed.opened)
         return Made(ids: ids, rows: byID, live: live, running: running, settled: settled)

@@ -38,7 +38,9 @@ struct StepLine: View {
     private var line: some View {
         HStack(spacing: Measure.gap) {
             ProgressView().controlSize(.small).frame(width: 20)
+            // The step has its room first; what runs beside it shortens.
             step.font(.subheadline.weight(.medium)).lineLimit(size.isAccessibilitySize ? 2 : 1)
+                .layoutPriority(1)
             if let count {
                 count.font(.footnote).foregroundStyle(.secondary).monospacedDigit().fixedSize()
             }
