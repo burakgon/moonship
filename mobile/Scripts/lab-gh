@@ -1,18 +1,23 @@
 #!/usr/bin/perl
-# The lab computer's GitHub CLI for the phones' pictures of 0.29: it prints
-# fixed answers and does nothing else. It reaches no network, starts no
-# program, writes no file; what it reads is the lab's own: the pull request
-# of shop-co/shop's branch topic in $HOME/gh-reply and $HOME/gh-page, which
-# simulator.sh writes with the branch's commits. Three issues of that
-# repository as the Core's own issue tests have them (issues-gh), with no
-# state: a comment, a close or a label is answered and forgotten.
+# The lab computer's GitHub CLI for the phones' pictures: it prints the
+# answers GitHub would, and reaches no network and starts no program. What it
+# reads is the lab's own: the pull request of shop-co/shop's branch topic in
+# $HOME/gh-reply and $HOME/gh-page, which simulator.sh writes with the
+# branch's commits. The issues of that repository are below, their times
+# counted back from when they are asked for; what is done to one, said on one
+# or made is kept in $HOME/gh-acts, so that it shows from then on.
+# $HOME/gh-issues names another state of them, read at each question: many
+# (214 open ones, in pages), none, refused (GitHub does not answer),
+# signed-out (gh has no account), or slow (four seconds to each list).
 use strict;
 use warnings;
+use utf8;
+use JSON::PP;
 
 my $home = $ENV{HOME} // '';
 sub slurp { my $f = shift; open(my $h, '<', $f) or return ''; local $/; my $t = <$h>; return $t // ''; }
 
-exit 0 if @ARGV >= 2 && $ARGV[0] eq 'auth' && $ARGV[1] eq 'status';
+exit(slurp("$home/gh-issues") =~ /^signed-out/ ? 1 : 0) if @ARGV >= 2 && $ARGV[0] eq 'auth' && $ARGV[1] eq 'status';
 if (@ARGV >= 2 && $ARGV[0] eq 'api' && $ARGV[1] eq '--hostname') {
   if (grep { $_ eq '--method' } @ARGV) { print "{}\n"; exit 0; }
   # 0.31's pull-diff: the pull request's changes as GitHub prints them.
@@ -28,47 +33,123 @@ exit 4 unless @ARGV >= 2 && $ARGV[0] eq 'api' && $ARGV[1] eq 'graphql';
 local $/;
 my $in = <STDIN> // '';
 
-sub esc { my $t = shift; $t =~ s/\\/\\\\/g; $t =~ s/"/\\"/g; $t =~ s/\n/\\n/g; $t =~ s/[\x00-\x1f]//g; return $t; }
+my $json = JSON::PP->new->utf8->canonical;
+my $asked = eval { $json->decode($in) } // {};
+my ($query, $var) = ($asked->{query} // '', $asked->{variables} // {});
+sub say_json { print $json->encode($_[0]), "\n"; exit 0; }
+sub at { my @t = gmtime(time - $_[0] * 86400); return sprintf('%04d-%02d-%02dT%02d:%02d:%02dZ', $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0]); }
 
-my %issues = (
-  41 => ['Checkout button does nothing on Safari', 'dana', "On Safari 18 the **Pay** button on the checkout page does nothing.\n\nSteps:\n1. Add a shirt to the cart\n2. Press Pay\n\nThe console says `TypeError: undefined is not a function`.", 'bug', 2, '<p>On Safari</p><img src="https://private-user-images.githubusercontent.com/1/checkout.jpg?jwt=lab" alt="checkout">'],
-  38 => ['Show the delivery date before payment', 'mira', "People ask when their order arrives. Show the date on the cart page.", 'feature', 0, ''],
-  35 => ['Images load slowly on the product list', 'omar', "The product list loads every image at full size. Use the thumbnails.", 'performance', 1, ''],
+my $state = slurp("$home/gh-issues");
+$state =~ s/\s+//g;
+my $me = 'mira';
+my %colors = (bug => 'd73a4a', feature => 'a2eeef', performance => 'fbca04', 'good first issue' => '7057ff', 'waits for a decision' => 'bfd4f2');
+# An issue: its title, who opened it and how many days ago, its labels, its
+# comments, its words. The second has a picture.
+sub entry { my ($n, $title, $by, $days, $labels, $said, $body) = @_; return {n => $n, title => $title, by => $by, days => $days, labels => $labels, said => $said, body => $body, state => 'OPEN', reason => undef, for => []}; }
+my @issues = (
+  entry(41, 'Checkout button does nothing on Safari', 'dana', 3.1, ['bug'], [
+      ['mira', 2.1, 'Happens on iPad too. The console says the form was submitted twice.'],
+      ['dana', 1.1, 'Only with autofill on. Typing the card by hand works.'],
+    ], "Tapping Pay on the last step does nothing in Safari 19. The button dims, then comes back. Chrome and Firefox go on to the receipt.\n\n1. Put anything in the basket\n2. Go to checkout, fill the address\n3. Tap Pay"),
+  entry(38, 'Show the delivery date before payment', 'mira', 6.2, ['feature'], [], "People ask when their order arrives. Show the date on the cart page.\n\n![cart](https://private-user-images.githubusercontent.com/1/cart.jpg)"),
+  entry(35, 'Images load slowly on the product list', 'omar', 8.2, ['performance'], [['mira', 7.1, 'Forty images at full size, on a phone.']], "The product list loads every image at full size. Use the thumbnails."),
+  entry(33, 'Idle panes redraw every frame', 'dev', 15.2, ['bug'], [], "A pane that did not change draws all its rows again on each frame. On a laptop the fan comes on with three idle panes open."),
+  entry(29, 'Keep the scroll place when a row folds', 'mira', 22.2, ['bug'], [map { [('omar', 'dana', 'sam', 'dev')[$_], 20 - $_, 'I see it too.'] } 0 .. 3], "Fold a row above the one being read: the list jumps by the row's height."),
 );
-my @order = (41, 38, 35);
-my %labels = (bug => 'd73a4a', feature => 'a2eeef', performance => 'fbca04', 'good first issue' => '7057ff');
-my $labels = join(',', map { sprintf('{"id":"L_%s","name":"%s","color":"%s"}', $_ =~ s/ /_/gr, $_, $labels{$_}) } sort keys %labels);
+my $done = entry(27, 'Crash when the font is missing', 'sam', 30, ['bug'], [['dev', 28, "It starts with the system's font now."]], "Starting with a font that is not installed ends the program.");
+@$done{'state', 'reason'} = ('CLOSED', 'COMPLETED');
+push @issues, $done;
+if ($state eq 'many') {
+  my @what = ('Prices are rounded twice on an invoice in another currency', 'A shirt can be bought in a size that is gone',
+    'The search field loses its words when the language is changed in the middle of a search, and the list below it goes back to its first page without saying why',
+    'Türkçe karakterli ürün adlarında arama sonuç vermiyor: “ışık”, “çığ” ve “üzüm” bulunamıyor', 'Dark look: the total is hard to read', 'Order_confirmation_emails_from_the_warehouse_are_sent_twice_when_the_queue_restarts');
+  @issues = map { my $k = $_; entry($k, $what[$k % @what], ('dana', 'omar', 'sam', 'mira', 'a-person-with-a-long-name')[$k % 5], 3 + (214 - $k) * 1.7,
+      [$k % 3 ? ('bug') : ('waits for a decision', 'performance', 'feature')], [map { ['sam', 2, 'And here.'] } 1 .. $k % 4], 'It happens every time.') } reverse 1 .. 214;
+}
+@issues = () if $state eq 'none';
 
-sub comments { my $n = shift; my @c; push @c, sprintf('{"author":{"login":"omar"},"createdAt":"2026-12-17T09:%02d:00Z","body":"I see it too, on an iPad.","bodyHTML":"<p>I see it too.</p>"}', $_) for 1 .. $issues{$n}[4]; return @c; }
-sub node {
-  my ($n, $full) = @_;
-  my ($title, $author, $body, $label, $count, $html) = @{$issues{$n}};
-  my $l = sprintf('{"id":"L_%s","name":"%s","color":"%s"}', $label, $label, $labels{$label});
-  my @c = comments($n);
-  my $base = sprintf('"number":%d,"title":"%s","state":"OPEN","url":"https://github.com/shop-co/shop/issues/%d","createdAt":"2026-12-1%dT10:00:00Z","updatedAt":"2026-12-18T10:00:00Z","author":{"login":"%s"},"labels":{"nodes":[%s]},"assignees":{"nodes":[]},"milestone":%s', $n, esc($title), $n, $n % 7, $author, $l, $n == 41 ? '{"title":"December release"}' : 'null');
-  return "{$base,\"comments\":{\"totalCount\":" . scalar(@c) . "}}" unless $full;
-  return sprintf('{"id":"I_%d",%s,"stateReason":null,"body":"%s","bodyHTML":"%s","comments":{"totalCount":%d,"nodes":[%s]}}', $n, $base, esc($body), esc($html), scalar(@c), join(',', @c));
+# What was done since, in its order.
+for my $line (split /\n/, slurp("$home/gh-acts")) {
+  my $act = eval { $json->decode($line) } or next;
+  my ($what, $i) = ($act->{act}, $act->{input});
+  if ($what eq 'createIssue') {
+    my $new = entry($act->{n}, $i->{title}, $me, (time - $act->{at}) / 86400, [map { s/^L_//r =~ s/_/ /gr } @{$i->{labelIds} // []}], [], $i->{body} // '');
+    unshift @issues, $new;
+    next;
+  }
+  my $id = $i->{subjectId} // $i->{issueId} // $i->{assignableId} // $i->{labelableId} // $i->{id} // '';
+  my ($issue) = grep { "I_$_->{n}" eq $id } @issues;
+  next unless $issue;
+  if ($what eq 'addComment') { push @{$issue->{said}}, [$me, (time - $act->{at}) / 86400, $i->{body}]; }
+  elsif ($what eq 'closeIssue') { @$issue{'state', 'reason'} = ('CLOSED', $i->{stateReason}); }
+  elsif ($what eq 'reopenIssue') { @$issue{'state', 'reason'} = ('OPEN', undef); }
+  elsif ($what eq 'addAssigneesToAssignable') { $issue->{for} = [$me]; }
+  elsif ($what eq 'removeAssigneesFromAssignable') { $issue->{for} = []; }
+  elsif ($what eq 'addLabelsToLabelable' || $what eq 'removeLabelsFromLabelable') {
+    my %of = map { (s/^L_//r =~ s/_/ /gr) => 1 } @{$i->{labelIds} // []};
+    $issue->{labels} = [grep { !$of{$_} } @{$issue->{labels}}];
+    push @{$issue->{labels}}, sort keys %of if $what =~ /^add/;
+  } elsif ($what eq 'updateIssue') { for my $k ('title', 'body') { $issue->{$k} = $i->{$k} if defined $i->{$k}; } }
 }
 
-if ($in =~ /search\(type:ISSUE/) {
-  my ($q) = $in =~ /"q":"((?:[^"\\]|\\.)*)"/;
-  $q //= '';
-  my @shown = $q =~ /is:closed/ ? () : @order;
-  @shown = grep { $issues{$_}[1] eq 'mira' } @shown if $q =~ /author:\@me/;
-  @shown = () if $q =~ /assignee:\@me/;
-  if ($q =~ /label:\\"([^\\]+)\\"/) { my $want = $1; @shown = grep { $issues{$_}[3] eq $want } @shown; }
-  printf('{"data":{"viewer":{"login":"mira"},"repository":{"labels":{"nodes":[%s]},"milestones":{"nodes":[{"title":"December release"}]}},"search":{"issueCount":%d,"nodes":[%s]}}}', $labels, scalar(@shown), join(',', map { node($_, 0) } @shown));
-} elsif ($in =~ /issue\(number:\$n\)/) {
-  my ($n) = $in =~ /"n":(\d+)/;
-  if (!defined $n || !exists $issues{$n}) { print '{"data":{"viewer":{"login":"mira","id":"U_mira"},"repository":{"id":"R_shop","issue":null,"labels":{"nodes":[]}}}}'; exit 0; }
-  printf('{"data":{"viewer":{"login":"mira","id":"U_mira"},"repository":{"id":"R_shop","issue":%s,"labels":{"nodes":[%s]}}}}', node($n, 1), $labels);
-} elsif ($in =~ /repository\(owner:\$owner,name:\$name\)\{id\}/) {
-  print '{"data":{"repository":{"id":"R_shop"}}}';
-} elsif ($in =~ /mutation/) {
-  print '{"data":{}}';
-} elsif ($in =~ /timelineItems/) {
+sub labels { return {nodes => [map { {id => 'L_' . ($_ =~ s/ /_/gr), name => $_, color => $colors{$_} // '888888'} } @_]}; }
+sub node {
+  my ($i, $full) = @_;
+  my $node = {
+    id => "I_$i->{n}", number => $i->{n} + 0, title => $i->{title}, state => $i->{state}, url => "https://github.com/shop-co/shop/issues/$i->{n}",
+    createdAt => at($i->{days}), updatedAt => at($i->{days} / 2), author => {login => $i->{by}}, labels => labels(@{$i->{labels}}),
+    assignees => {nodes => [map { {login => $_} } @{$i->{for}}]}, milestone => ($i->{n} == 41 ? {title => 'December release'} : undef),
+    comments => {totalCount => scalar(@{$i->{said}})},
+  };
+  return $node unless $full;
+  my $html = $i->{body} =~ /!\[/ ? '<img src="https://private-user-images.githubusercontent.com/1/cart.jpg?jwt=lab" alt="cart">' : '';
+  $node->{stateReason} = $i->{reason};
+  $node->{body} = $i->{body};
+  $node->{bodyHTML} = $html;
+  $node->{comments}{nodes} = [map { {author => {login => $_->[0]}, createdAt => at($_->[1]), body => $_->[2], bodyHTML => ''} } @{$i->{said}}];
+  return $node;
+}
+
+if ($query =~ /issue/i && $query !~ /pullRequest/) {
+  if ($state eq 'refused') { print STDERR "error connecting to api.github.com\n"; exit 1; }
+}
+if ($query =~ /search\(type:ISSUE/) {
+  sleep 4 if $state eq 'slow';
+  my $q = $var->{q} // '';
+  my @shown = @issues;
+  @shown = grep { $_->{state} eq 'OPEN' } @shown if $q =~ /is:open/;
+  @shown = grep { $_->{state} eq 'CLOSED' } @shown if $q =~ /is:closed/;
+  @shown = grep { $_->{by} eq $me } @shown if $q =~ /author:\@me/;
+  @shown = grep { grep { $_ eq $me } @{$_->{for}} } @shown if $q =~ /assignee:\@me/;
+  if ($q =~ s/label:"([^"]+)"//) { my $want = $1; @shown = grep { grep { $_ eq $want } @{$_->{labels}} } @shown; }
+  my @words = map { lc } grep { !/:/ } split ' ', $q;
+  for my $word (@words) { @shown = grep { index(lc $_->{title}, $word) >= 0 } @shown; }
+  my $from = ($var->{after} // '') =~ /^c(\d+)$/ ? $1 : 0;
+  my $most = $var->{n} // 50;
+  my $count = @shown;
+  @shown = @shown[$from .. ($from + $most < $count ? $from + $most : $count) - 1] if $from < $count;
+  @shown = () if $from >= $count;
+  my $more = $from + $most < $count;
+  say_json({data => {viewer => {login => $me}, repository => {labels => labels(sort keys %colors), milestones => {nodes => [{title => 'December release'}]}},
+      search => {issueCount => $count, pageInfo => {hasNextPage => ($more ? JSON::PP::true : JSON::PP::false), endCursor => ($more ? 'c' . ($from + $most) : undef)}, nodes => [map { node($_, 0) } @shown]}}});
+} elsif ($query =~ /issue\(number:\$n\)/) {
+  my ($found) = grep { $_->{n} == ($var->{n} // 0) } @issues;
+  say_json({data => {viewer => {login => $me, id => "U_$me"}, repository => {id => 'R_shop', issue => ($found ? node($found, 1) : undef), labels => labels(sort keys %colors)}}});
+} elsif ($query =~ /assignableUsers/ && $query !~ /viewerDefaultMergeMethod/) {
+  say_json({data => {repository => {assignableUsers => {nodes => [map { {login => $_, name => ucfirst} } 'dana', 'dev', 'mira', 'omar', 'sam']}}}});
+} elsif ($query =~ /repository\(owner:\$owner,name:\$name\)\{id/) {
+  say_json({data => {repository => {id => 'R_shop', labels => labels(sort keys %colors)}}});
+} elsif ($query =~ /^mutation.*\{(\w+)\(input:\$i\)/s) {
+  my $what = $1;
+  my $n = 142 + grep { /"createIssue"/ } split /\n/, slurp("$home/gh-acts");
+  if ($what =~ /^(?:createIssue|updateIssue|addComment|closeIssue|reopenIssue|addAssignees|removeAssignees|addLabels|removeLabels)/ && open(my $h, '>>', "$home/gh-acts")) {
+    print $h $json->encode({act => $what, at => time, n => $n, input => $var->{i} // {}}), "\n";
+    close $h;
+  }
+  say_json({data => $what eq 'createIssue' ? {createIssue => {issue => {number => $n, url => "https://github.com/shop-co/shop/issues/$n"}}} : {}});
+} elsif ($query =~ /timelineItems/) {
   print slurp("$home/gh-more");
-} elsif ($in =~ /viewerDefaultMergeMethod/) {
+} elsif ($query =~ /viewerDefaultMergeMethod/) {
   print slurp("$home/gh-page");
 } else {
   print slurp("$home/gh-reply");

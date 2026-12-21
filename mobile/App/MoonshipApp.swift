@@ -125,10 +125,8 @@ struct WindowRoot: View {
         }
         .tint(Brand.blue)
         .toolbarVerticalBehavior(.automatic)
-        // Each computer's list as it changes: what waits unread read anew.
-        .task(id: fleet.inboxRevisions) {
-            for host in fleet.computers where host.keepsList && host.online { _ = await host.notices() }
-        }
+        // Each computer's notifications as they change, for the Inbox's badge.
+        .task(id: fleet.inboxRevisions) { await fleet.readInboxes() }
     }
 
     private var inboxBadge: Text? {
@@ -143,11 +141,9 @@ struct WindowRoot: View {
         case .inbox:
             work(in: .inbox) { InboxPage() }
         case .tasks:
-            PagePlace(place: place, empty: "Choose a task", hinge: listToHinge) { ScheduledTasksPage() }
+            TasksPage(hinge: listToHinge)
         case .issues:
-            PagePlace(place: place, empty: "Choose an issue", hinge: listToHinge) {
-                IssuesPage(computer: fleet.current?.id, root: nil).id(fleet.current?.id)
-            }
+            IssuesPage(hinge: listToHinge)
         case .more:
             PagePlace(place: place, empty: "Choose a row", hinge: listToHinge) { MorePage() }
         }
@@ -446,8 +442,6 @@ struct PanelContent: View {
             if let c = host(h) { AddProject(host: c) } else { unavailable }
         case .resume(let h):
             if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
-        case .tasks: ScheduledTasksPage()
-        case .issues(let h, let root): IssuesPage(computer: h, root: root)
         case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }
         case .browser(let h):
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }

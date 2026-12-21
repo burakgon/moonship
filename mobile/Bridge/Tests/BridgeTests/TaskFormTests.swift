@@ -22,6 +22,10 @@ import Testing
         form.every = 2
         form.unit = .hours
         #expect(form.line == "every 2h")
+        // Whole hours are hours, as the computer writes them back.
+        form.every = 120
+        form.unit = .minutes
+        #expect(form.line == "every 2h")
         form.kind = .daily
         #expect(form.line == "daily 09:30")
         form.kind = .weekdays
@@ -82,6 +86,35 @@ import Testing
                 "--conversation", "codex", "s-1", "--limit", "0", "--overlap", "queue", "--check", "make check",
                 "--catch-up",
             ])
+    }
+
+    /// A name goes as the computer keeps it, so that the task it makes is
+    /// known again by it.
+    @Test func aNameGoesAsTheComputerKeepsIt() {
+        var form = TaskForm(today: "2026-12-20", project: "/w/app")
+        form.name = "  " + String(repeating: "ş", count: 120) + "\n"
+        #expect(form.kept == String(repeating: "ş", count: 100) && form.add[2] == form.kept)
+        form.name = " \n "
+        #expect(form.kept.isEmpty)
+    }
+
+    /// A time the computer says alone is read back on its own calendar.
+    @Test func aTimeAloneIsReadBackOnTheComputersCalendar() throws {
+        // 21 December 2026, 22:30 UTC, a Monday; at +03:00 it is Tuesday.
+        let now = 1_797_892_200.0
+        func clock(_ words: String, _ zone: Int = 0) -> Double? { TaskSchedule.clock(words, now: now, zone: zone) }
+        #expect(clock("Yesterday at 09:30") == 1_797_892_200 - 22.5 * 3600 - 86_400 + 9.5 * 3600)
+        #expect(clock("Today at 09:30") == 1_797_892_200 - 22.5 * 3600 + 9.5 * 3600)
+        #expect(clock("Today at 09:30", 3 * 3600) == 1_797_892_200 + 1.5 * 3600 + 6.5 * 3600)
+        #expect(clock("On Monday 28 December at 09:00") == clock("Today at 09:00").map { $0 + 7 * 86_400 })
+        #expect(clock("On 4 January 2027 at 09:30") == 1_799_055_000)
+        for words in ["Tomorrow", "Tomorrow at 9:00", "Tomorrow at 25:00", "Someday at 09:00", "Off", ""] {
+            #expect(clock(words) == nil, "\(words)")
+        }
+        // With how far it is, it is a run to come.
+        #expect(
+            TaskSchedule.moment("Tomorrow at 09:00 (in 10 hours)", now: now, zone: 0)?.at == clock("Tomorrow at 09:00"))
+        #expect(TaskSchedule.moment("Tomorrow at 09:00", now: now, zone: 0) == nil)
     }
 
     @Test func anEditSaysWhatItSawThenOnlyWhatChanged() throws {

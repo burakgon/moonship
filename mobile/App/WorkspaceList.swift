@@ -280,16 +280,22 @@ struct ListMark: View {
     }
 }
 
-/// A Helper's name and what it says, on one line: the name takes the room
-/// it needs, and what it says keeps what a long name leaves of the row, at
-/// most a bit less than half.
+/// Two things on one line, as a name and what is said of it: the first takes
+/// the room it needs, and the second keeps what a long one leaves of the row,
+/// at most a bit less than half. Their words stand on one baseline.
 struct HelperLine: Layout {
     let gap: CGFloat
+
+    private func bases(_ subviews: Subviews) -> [CGFloat] {
+        subviews.map { $0.dimensions(in: .unspecified)[VerticalAlignment.firstTextBaseline] }
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let wide = sizes.map(\.width).reduce(0, +) + gap * CGFloat(max(0, sizes.count - 1))
-        return CGSize(width: min(proposal.width ?? wide, wide), height: sizes.map(\.height).max() ?? 0)
+        let bases = bases(subviews)
+        let under = zip(sizes, bases).map { $0.height - $1 }.max() ?? 0
+        return CGSize(width: min(proposal.width ?? wide, wide), height: (bases.max() ?? 0) + under)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -297,12 +303,14 @@ struct HelperLine: Layout {
         let says = subviews.dropFirst().first.map { $0.sizeThatFits(.unspecified).width + gap } ?? 0
         let room = bounds.width
         let width = min(name.sizeThatFits(.unspecified).width, max(room - says, room * 0.55))
+        let bases = bases(subviews)
+        let base = bounds.minY + (bases.max() ?? 0)
         name.place(
-            at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+            at: CGPoint(x: bounds.minX, y: base - bases[0]), anchor: .topLeading,
             proposal: ProposedViewSize(width: width, height: bounds.height))
         let x = bounds.minX + width + gap
         subviews.dropFirst().first?.place(
-            at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+            at: CGPoint(x: x, y: base - bases[1]), anchor: .topLeading,
             proposal: ProposedViewSize(width: max(0, bounds.maxX - x), height: bounds.height))
     }
 }
@@ -1370,7 +1378,7 @@ struct WorkspaceList: View {
                 }
                 if heading, host.doesWork, item.isGit {
                     Button("Issues", systemImage: "smallcircle.filled.circle") {
-                        fleet.panel = .issues(host.id, item.root)
+                        fleet.openIssues(of: item.root, on: host)
                     }
                 }
             }

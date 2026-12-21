@@ -31,11 +31,6 @@ enum Panel: Identifiable {
     /// The workspace's project files, to open one in a tab.
     case project(UUID, TerminalID)
     case keyBar
-    /// Every connected computer's scheduled tasks (0.29).
-    case tasks
-    /// A project's issues (0.29): of the computer and folder given, else
-    /// of the first project in Git.
-    case issues(UUID?, String?)
 
     /// A sheet, a cover, or one of the system's questions (renaming and
     /// closing a tab), which `TabQuestions` asks.
@@ -104,12 +99,15 @@ final class Fleet {
     /// A scheduled task's form as it is being written (0.30), and each
     /// computer's tasks as last read.
     let taskDraft = TaskDraft()
+    /// What the Tasks place has open.
+    let tasksPlace = TasksPlace()
+    let issuesPlace = IssuesPlace()
     /// The place in front: the selection of the window's tab view (0.32).
     /// Only the agents' list and the inbox show the work beside them.
     var homeTab = HomeTab.agents {
         didSet { if oldValue != homeTab { updateVisibility() } }
     }
-    /// A wide screen's work stands beside the list: a task's form opens in
+    /// A wide screen's work stands beside the list: New Workspace opens in
     /// its third column there, not as a card over everything (0.31).
     var formInColumn = false
     var taskBooks = [UUID: TaskBook]()

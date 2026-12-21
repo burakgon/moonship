@@ -8,79 +8,249 @@ import SwiftUI
 /// is kept on the phone too, for when the system ends the app meanwhile.
 @MainActor @Observable
 final class TaskDraft {
-    /// What is kept of it on the phone.
-    private struct Kept: Codable {
-        let computer: UUID
-        let editing: String?
-        let seen: String
-        let files: Int
-        let start, form: TaskForm
+    /// A form as it was written, and what it was begun from.
+    struct Kept: Codable, Equatable {
+        /// Which form it is while the app runs: an answer finds it by this,
+        /// in front or aside.
+        var id = UUID()
+        var computer: UUID
+        /// The task it edits, what its computer said it was, and how many
+        /// files go with its words; nil for a new task.
+        var editing: String?
+        var seen = ""
+        var files = 0
+        /// The form as it began: the task's own, or a new one's.
+        var start, form: TaskForm
+        /// A new task that was sent, until its computer answers: it may be
+        /// made all the same.
+        var sent: Sent?
+
+        private enum CodingKeys: String, CodingKey { case computer, editing, seen, files, start, form, sent }
+
+        /// Something was written or chosen since it began.
+        var changed: Bool { editing == nil ? form != start : !form.changes(from: start).isEmpty }
+    }
+    /// What a new task was sent as, and the tasks its computer had then.
+    struct Sent: Codable, Equatable {
+        let name, words: String
+        let known: Set<String>
+
+        /// The task it became, where the computer made it.
+        func made(in tasks: [ScheduledTask]) -> ScheduledTask? {
+            tasks.first { !known.contains($0.id) && $0.name == name && $0.words == words }
+        }
     }
     private static let key = "task-draft"
+    /// As many as are kept while others are written.
+    private static let most = 8
 
+    @ObservationIgnored private let store: UserDefaults
     /// Its sheet is open.
     var open = false
-    var computer: UUID?
-    /// The task it edits, what its computer said it was, and how many
-    /// files go with its words; nil for a new task.
-    var editing: String?
-    var seen = ""
-    var files = 0
-    /// The form as it began: the task's own, or a new one's.
-    var start = TaskForm(today: "", project: "")
-    var form = TaskForm(today: "", project: "") { didSet { keep() } }
+    private var now: Kept? { didSet { keep() } }
+    /// Those left when another was begun, the last one first.
+    @ObservationIgnored private var aside = [Kept]()
+    /// It was sent, or let go: what still shows of it is not kept.
+    @ObservationIgnored private var over = false
+    /// Those on their way to their computers, and why others were not made
+    /// or saved.
+    private var going = Set<UUID>()
+    private var refusals = [UUID: String]()
     /// What was written before is back: said once at its top.
-    var back = false
-    var sending = false
-    var refused: String?
+    private(set) var back = false
     /// A repeated message's chat, until the computer's conversations tell
     /// which conversation its Terminal holds.
     var held: (agent: String, terminal: TerminalID)?
 
-    /// Something was written or chosen since it began.
-    var changed: Bool { editing == nil ? form != start : !form.changes(from: start).isEmpty }
+    var form: TaskForm {
+        get { now?.form ?? TaskForm(today: "", project: "") }
+        set { now?.form = newValue }
+    }
+    /// The form as it began.
+    var start: TaskForm { now?.start ?? form }
+    var computer: UUID? { now?.computer }
+    var editing: String? { now?.editing }
+    var files: Int { now?.files ?? 0 }
+    var changed: Bool { !over && now?.changed == true }
+    var sending: Bool { now.map { going.contains($0.id) } ?? false }
+    /// Why it was not made or saved.
+    var refused: String? {
+        get { now.flatMap { refusals[$0.id] } }
+        set { if let now { refusals[now.id] = newValue } }
+    }
 
-    init() {
-        guard let data = UserDefaults.standard.data(forKey: Self.key),
-            let kept = try? JSONDecoder().decode(Kept.self, from: data)
-        else { return }
-        computer = kept.computer
-        editing = kept.editing
-        seen = kept.seen
-        files = kept.files
-        start = kept.start
-        form = kept.form
+    init(store: UserDefaults = .standard) {
+        self.store = store
+        guard let data = store.data(forKey: Self.key) else { return }
+        // One alone is of before several were kept.
+        aside =
+            (try? JSONDecoder().decode([Kept].self, from: data))
+            ?? (try? JSONDecoder().decode(Kept.self, from: data)).map { [$0] } ?? []
     }
 
     /// Kept while something is written in it; gone once it is not.
     private func keep() {
-        guard changed, let computer, let data = try? JSONEncoder().encode(
-            Kept(computer: computer, editing: editing, seen: seen, files: files, start: start, form: form))
-        else { return UserDefaults.standard.removeObject(forKey: Self.key) }
-        UserDefaults.standard.set(data, forKey: Self.key)
+        let all = (changed ? [now].compactMap { $0 } : []) + aside
+        guard !all.isEmpty, let data = try? JSONEncoder().encode(Array(all.prefix(Self.most)))
+        else { return store.removeObject(forKey: Self.key) }
+        store.set(data, forKey: Self.key)
     }
 
-    func begin(on host: UUID, form: TaskForm, editing task: ScheduledTask? = nil) {
-        computer = host
-        editing = task?.id
-        seen = task?.edited ?? ""
-        files = task?.files ?? 0
-        start = form
-        self.form = form
+    /// Begins a form. One with something written in it waits aside.
+    func begin(on computer: UUID, form: TaskForm, editing task: ScheduledTask? = nil) {
+        putAside()
+        show(
+            Kept(
+                computer: computer, editing: task?.id, seen: task?.edited ?? "", files: task?.files ?? 0, start: form,
+                form: form))
+    }
+
+    /// The last form left that is wanted, as it was left, on its way or with
+    /// why it was refused; whether there was one.
+    func resume(_ wanted: (Kept) -> Bool) -> Bool {
+        putAside()
+        guard let at = aside.firstIndex(where: wanted) else { return false }
+        show(aside.remove(at: at))
+        back = !sending
+        return true
+    }
+
+    private func putAside() {
+        if changed, let now { aside.insert(now, at: 0) }
+        over = true
+    }
+
+    private func show(_ kept: Kept) {
+        over = false
         back = false
-        sending = false
-        refused = nil
         held = nil
+        now = kept
+    }
+
+    /// Changes one form, wherever it is kept by now.
+    private func update(_ id: UUID, _ change: (inout Kept) -> Void) {
+        if var kept = now, kept.id == id {
+            change(&kept)
+            now = kept
+        } else if let at = aside.firstIndex(where: { $0.id == id }) {
+            change(&aside[at])
+            keep()
+        }
+    }
+
+    /// On another computer: its projects, profiles and conversations are its
+    /// own; what was written stays.
+    func move(to computer: UUID, project: String, profile: String?) {
+        guard var kept = now else { return }
+        kept.computer = computer
+        kept.sent = nil
+        kept.form.project = project
+        kept.form.branch = ""
+        kept.form.talk = nil
+        kept.form.model = ""
+        kept.form.effort = ""
+        if let profile { kept.form.profile = profile }
+        now = kept
+    }
+
+    /// The project a new form begins in, where the computer told its
+    /// projects only after it was begun.
+    func begin(in project: String) {
+        guard var kept = now, kept.editing == nil, kept.start.project.isEmpty, kept.form.project.isEmpty else { return }
+        kept.start.project = project
+        kept.form.project = project
+        now = kept
     }
 
     /// Cancel, or a task made or saved: what was written goes.
     func end() {
-        open = false
-        editing = nil
-        back = false
         refused = nil
+        open = false
+        over = true
+        back = false
         held = nil
-        form = start
+        keep()
+    }
+
+    /// Sends the form: the id of the task made or saved, nil where it was
+    /// not. What was written stays until its computer has it. Where no
+    /// answer came, its tasks are read again: one that is there now was
+    /// made, and is not made twice.
+    func send(_ book: TaskBook, _ ask: TaskBook.Ask) async -> String? {
+        guard !over, !sending, let first = now else { return nil }
+        going.insert(first.id)
+        refused = nil
+        let (id, why) = first.editing == nil ? await add(first, book, ask) : await edit(first, book, ask)
+        going.remove(first.id)
+        // Another may be written by now: this answer is not its.
+        if id == nil {
+            refusals[first.id] = why
+        } else if now?.id == first.id {
+            end()
+        } else {
+            aside.removeAll { $0.id == first.id }
+            keep()
+        }
+        return id
+    }
+
+    private func add(_ kept: Kept, _ book: TaskBook, _ ask: TaskBook.Ask) async -> (String?, String?) {
+        let silent = String(localized: "The computer did not answer. Try again.")
+        var known = Set(book.tasks.map(\.id))
+        if let sent = kept.sent {
+            guard await book.read(ask) else { return (nil, silent) }
+            known = sent.known
+            if let task = sent.made(in: book.tasks) {
+                // It was made. What was changed here since goes to it.
+                let there = TaskForm(task, today: book.today)
+                if kept.form.changes(from: there).isEmpty { return (task.id, nil) }
+                if case .failure(let why) = await ask(kept.form.edit(task.id, seen: task.edited, from: there)) {
+                    return (nil, TaskWords.refusal(why.words))
+                }
+                await book.read(ask)
+                return (task.id, nil)
+            }
+        } else if book.tasks.isEmpty {
+            // Its tasks are to be known, so that the one made is told apart.
+            guard await book.read(ask) else { return (nil, silent) }
+            known = Set(book.tasks.map(\.id))
+        }
+        let sent = Sent(name: kept.form.kept, words: kept.form.words, known: known)
+        update(kept.id) { $0.sent = sent }
+        switch await ask(kept.form.add) {
+        case .success(let answer):
+            await book.read(ask)
+            return (answer["task"]?["id"]?.string ?? "", nil)
+        case .failure(let why):
+            if !why.unanswered {
+                update(kept.id) { $0.sent = nil }
+                return (nil, TaskWords.refusal(why.words))
+            }
+            guard await book.read(ask), let task = sent.made(in: book.tasks) else { return (nil, silent) }
+            return (task.id, nil)
+        }
+    }
+
+    private func edit(_ kept: Kept, _ book: TaskBook, _ ask: TaskBook.Ask) async -> (String?, String?) {
+        guard let id = kept.editing else { return (nil, nil) }
+        let answer = await ask(kept.form.edit(id, seen: kept.seen, from: kept.start))
+        let here = await book.read(ask)
+        guard case .failure(let why) = answer else { return (id, nil) }
+        guard here, let task = book.task(id) else { return (nil, TaskWords.refusal(why.words)) }
+        let fresh = TaskForm(task, today: book.today)
+        // It says so already: this change arrived, or the same was made there.
+        if kept.form.changes(from: fresh).isEmpty { return (id, nil) }
+        // Changed elsewhere: the task as it is now, with what was written
+        // here kept.
+        if why.words == "Changed elsewhere: the form shows the task as it is now." {
+            update(kept.id) {
+                $0.form = kept.form.rebased(from: kept.start, onto: fresh)
+                $0.start = fresh
+                $0.seen = task.edited
+                $0.files = task.files
+            }
+        }
+        return (nil, TaskWords.refusal(why.words))
     }
 }
 
@@ -89,8 +259,11 @@ extension Fleet {
     /// on `host`, in the first of its projects.
     func newTask(on host: Computer) {
         let draft = taskDraft
-        if draft.editing == nil, draft.changed, fleetHas(draft.computer) {
-            draft.back = true
+        let reached = Set(computers.filter(\.online).map(\.id))
+        let known = Set(computers.map(\.id))
+        if draft.resume({ $0.editing == nil && (reached.contains($0.computer) || !known.contains($0.computer)) }) {
+            // Its computer was removed: what was written goes on here.
+            if draft.computer.map(known.contains) != true { moveTask(to: host) }
         } else {
             draft.begin(on: host.id, form: blankTask(on: host))
         }
@@ -101,9 +274,7 @@ extension Fleet {
     /// in it before and left, where it is the same task.
     func editTask(_ task: ScheduledTask, on host: Computer) {
         let draft = taskDraft
-        if draft.editing == task.id, draft.computer == host.id, draft.changed {
-            draft.back = true
-        } else {
+        if !draft.resume({ $0.editing == task.id && $0.computer == host.id }) {
             draft.begin(on: host.id, form: TaskForm(task, today: taskBook(host).today), editing: task)
         }
         draft.open = true
@@ -111,7 +282,7 @@ extension Fleet {
 
     /// "Repeat This…" of a message the person said in a chat: the form with
     /// its words, its profile, and the conversation its Terminal holds,
-    /// once the computer tells which that is; over Scheduled Tasks.
+    /// once the computer tells which that is; over the Tasks place.
     func repeatAsTask(_ words: String, on host: Computer, terminal: TerminalID, agent: String) {
         var form = blankTask(on: host)
         form.words = words
@@ -126,12 +297,18 @@ extension Fleet {
         draft.form = form
         draft.held = (agent, terminal)
         draft.open = true
-        // Over the Tasks tab, the list in front again.
         panel = nil
+        tasksPlace.column = .sidebar
         homeTab = .tasks
-        compactColumn = .sidebar
-        if visibility == .detailOnly { visibility = .all }
         host.conversations.read(on: host)
+    }
+
+    /// The form goes on, on another computer.
+    func moveTask(to host: Computer) {
+        let kept = (host.agentProfiles ?? []).contains { $0.id == taskDraft.form.profile }
+        taskDraft.move(
+            to: host.id, project: host.projects.groups.first?.primary?.root ?? "",
+            profile: kept ? nil : host.agentProfiles?.first { !$0.hidden && host.canChat($0.agent) }?.id ?? "claude")
     }
 
     /// The book of a computer's tasks, made where there is none yet.
@@ -141,8 +318,6 @@ extension Fleet {
         taskBooks[host.id] = book
         return book
     }
-
-    private func fleetHas(_ id: UUID?) -> Bool { computers.contains { $0.id == id && $0.online } }
 
     /// A new task as the window's form begins it, on the computer's day:
     /// its first project, and the profile of Claude Code where that can be
@@ -157,86 +332,70 @@ extension Fleet {
     }
 }
 
-/// The form of a scheduled task: New Task and Edit, as the window's says
-/// it, in rows that open a choice and the system's pickers of a date and a
-/// time. Its times are the computer's clock's.
+/// The form of a scheduled task, New Task and Edit: what, when, where and
+/// who; then, lower, what a run does when things go otherwise. Its times are
+/// the computer's clock's.
 struct TaskFormSheet: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @State private var picking = false
-    @State private var preview = Told.idle
+    @State private var discarding = false
+    /// Asked once more: the schedule has no run to come.
+    @State private var never = false
+    /// The schedule is read before the form goes.
+    @State private var reading = false
+    @State private var preview: Preview?
     /// What the chosen conversation has now, for the line under it.
-    @State private var talkNow: TaskConversationNow?
-    @State private var askedTalk = false
-    @State private var formWidth: CGFloat = 0
+    /// `of`: the conversation it was asked of.
+    @State private var talk: (of: TaskForm.Talk, now: TaskConversationNow?)?
+    @FocusState private var typing: Field?
 
-    enum Told: Equatable {
-        case idle
-        case reading
-        case ready(TaskSchedule)
-        case refused(String)
+    private enum Field { case name, words }
+
+    /// What a computer says of a schedule, and which of both it was.
+    struct Preview: Equatable {
+        enum Told: Equatable {
+            case ready(TaskSchedule)
+            case refused(String)
+        }
+        let line: String
+        let computer: UUID?
+        let told: Told
     }
 
     private var draft: TaskDraft { fleet.taskDraft }
     private var hosts: [Computer] { fleet.computers.filter { $0.online && $0.profile.mode == .moonship } }
-    private var host: Computer? { hosts.first { $0.id == draft.computer } }
+    private var host: Computer? { fleet.computers.first { $0.id == draft.computer } }
     private var book: TaskBook? { host.flatMap { fleet.taskBooks[$0.id] } }
     private var zone: Int { book?.zone ?? TimeZone.current.secondsFromGMT() }
-    private var profile: AgentProfile? { host?.agentProfiles?.first { $0.id == draft.form.profile } }
-    /// The project chosen, as the computer lists it.
-    private var project: ProjectWorkspace? {
-        host?.projects.groups.compactMap(\.primary).first { $0.root == draft.form.project }
+    /// What was told of the schedule as it stands, by the computer it is for.
+    private var foreseen: Preview? {
+        preview.flatMap { $0.line == draft.form.line && $0.computer == draft.computer ? $0 : nil }
     }
+    private var profile: AgentProfile? { host?.agentProfiles?.first { $0.id == draft.form.profile } }
+    private var projects: [Projects.Group] { host?.projects.groups.filter { $0.primary != nil } ?? [] }
     /// Its folder is no Git repository: each run works in it.
     private var plain: Bool {
-        if let project { return !project.isGit }
-        guard let id = draft.editing, let task = book?.task(id) else { return false }
-        return task.notInGit && task.place == .workspace(folder: draft.form.project, branch: task.branchOfPlace)
+        if let project = projects.compactMap(\.primary).first(where: { $0.root == draft.form.project }) {
+            return !project.isGit
+        }
+        guard let id = draft.editing, let task = book?.task(id), case .workspace(let folder, _) = task.place else {
+            return false
+        }
+        return task.notInGit && folder == draft.form.project
     }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
-                Group {
-                    if formWidth >= 620 {
-                        // Two columns where it is wide (0.31, the inner screen):
-                        // what and where at the left, when and its limits at the right.
-                        HStack(alignment: .top, spacing: 0) {
-                            Form {
-                                top
-                                name
-                                words
-                                computer
-                                place
-                                if !draft.form.inConversation { agent }
-                            }
-                            Form {
-                                when
-                                if !draft.form.inConversation { may }
-                                check
-                                limits
-                                overlap
-                                catchUp
-                            }
-                        }
-                    } else {
-                        Form {
-                            top
-                            name
-                            words
-                            computer
-                            place
-                            if !draft.form.inConversation { agent }
-                            when
-                            if !draft.form.inConversation { may }
-                            check
-                            limits
-                            overlap
-                            catchUp
-                        }
-                    }
+                Form {
+                    top
+                    says
+                    when
+                    place
+                    manners
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { formWidth = $0 }
+                .disabled(draft.sending || reading)
                 .onChange(of: draft.refused) { _, refused in
                     if refused != nil { withAnimation { scroll.scrollTo("refused", anchor: .top) } }
                 }
@@ -245,28 +404,35 @@ struct TaskFormSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { draft.end() }.disabled(draft.sending).accessibilityIdentifier("task-form-cancel")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        save()
-                    } label: {
-                        if draft.sending {
-                            draft.editing == nil ? Text("Making…") : Text("Saving…")
-                        } else {
-                            draft.editing == nil ? Text("Make Task") : Text("Save")
-                        }
+                    Button("Cancel", systemImage: "xmark") {
+                        if draft.changed { discarding = true } else { draft.end() }
                     }
-                    .fontWeight(.semibold)
-                    .disabled(!ready)
-                    .accessibilityIdentifier("task-form-save")
+                    .disabled(draft.sending).accessibilityIdentifier("task-form-cancel")
+                    .askBeside(
+                        draft.editing == nil ? Text("Discard what you wrote?") : Text("Discard your edits?"),
+                        isPresented: $discarding
+                    ) {
+                        Button("Discard", role: .destructive) { draft.end() }.accessibilityIdentifier(
+                            "task-form-discard")
+                    }
                 }
+                ToolbarItem(placement: .confirmationAction) { confirm }
             }
         }
-        .fittedSheet()
         .sheetGround(theme.raisedSheet)
-        // An edit with changes is left by Cancel or Save alone.
-        .interactiveDismissDisabled(draft.sending || draft.editing != nil && draft.changed)
+        // A swipe down leaves what was written as it is; not while it goes.
+        .interactiveDismissDisabled(draft.sending || reading)
+        .tint(.primary)
+        .alert("It does not run again.", isPresented: $never) {
+            Button {
+                send()
+            } label: {
+                draft.editing == nil ? Text("Make Task") : Text("Save")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("No run of it is ahead: it would go only when you press Run Now.")
+        }
         .sheet(isPresented: $picking) {
             if let host {
                 StartPicker(
@@ -276,253 +442,95 @@ struct TaskFormSheet: View {
                     chatsOnly: true)
             }
         }
-        .task(id: PreviewAsk(computer: draft.computer, line: draft.form.line)) { await ask() }
-        .task(id: draft.form.inConversation ? draft.form.talk : nil) { await readTalk() }
-        .task(id: draft.computer) {
-            guard let host else { return }
+        .task(id: PreviewAsk(computer: draft.computer, reached: host?.canInteract == true, line: draft.form.line)) {
+            await foresee()
+        }
+        .task(
+            id: Asked(of: draft.form.inConversation ? draft.form.talk : nil, reached: host?.canInteract == true)
+        ) {
+            await readTalk()
+        }
+        .task(id: Asked(of: draft.computer, reached: host?.canInteract == true)) {
+            guard let host, host.canInteract else { return }
             if fleet.taskBooks[host.id] == nil || book?.now == 0 { await fleet.taskBook(host).read(host) }
             if host.conversations.rows == nil || draft.held != nil { host.conversations.read(on: host) }
         }
         .onChange(of: host?.conversations.reading) { _, _ in hold() }
+        .onChange(of: projects.first?.primary?.root, initial: true) { _, root in if let root { draft.begin(in: root) } }
         .onAppear { hold() }
         .accessibilityIdentifier("task-form")
+    }
+
+    @ViewBuilder private var confirm: some View {
+        if draft.sending || reading {
+            ProgressView().accessibilityLabel(draft.editing == nil ? Text("Making…") : Text("Saving…"))
+        } else {
+            Button(action: save) {
+                Label {
+                    draft.editing == nil ? Text("Make Task") : Text("Save")
+                } icon: {
+                    Image(systemName: "checkmark")
+                }
+            }
+            .tint(Brand.blue)
+            .disabled(host?.canInteract != true || book?.older == true)
+            .accessibilityIdentifier("task-form-save")
+        }
     }
 
     // MARK: Sections
 
     @ViewBuilder private var top: some View {
         let older = book?.older == true
-        if draft.refused != nil || draft.back || older {
+        let away = host.map { !$0.online } ?? false
+        if draft.refused != nil || draft.back || older || away {
             Section {
-                if older {
-                    Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.waitingText)
-                }
                 if let refused = draft.refused {
                     Text(verbatim: refused).foregroundStyle(Ink.failed).id("refused")
                         .accessibilityIdentifier("task-form-refused")
                 }
+                if let host, away {
+                    LabeledContent {
+                        if host.state == .dialing {
+                            ProgressView()
+                        } else {
+                            Button("Connect") { host.connect() }.foregroundStyle(Brand.blue)
+                        }
+                    } label: {
+                        Text("\(fleet.computerName(host)) is offline")
+                    }
+                } else if older {
+                    Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.waitingText)
+                }
                 if draft.back {
-                    Text("What you wrote before is back, as you left it. Cancel lets it go.").foregroundStyle(Ink.secondary)
+                    Text("What you wrote before is back, as you left it. Cancel lets it go.").foregroundStyle(
+                        .secondary)
                 }
             }
             .font(.subheadline)
         }
     }
 
-    private var name: some View {
+    private var says: some View {
         Section {
-            TextField("Nightly review", text: Binding(get: { draft.form.name }, set: { draft.form.name = $0 }))
+            TextField("Name", text: Binding(get: { draft.form.name }, set: { draft.form.name = $0 }))
+                .focused($typing, equals: .name).submitLabel(.next).onSubmit { typing = .words }
                 .accessibilityIdentifier("task-form-name")
-        } header: {
-            Text("Name")
-        } footer: {
-            Text("How the list and its notifications call it.")
-        }
-    }
-
-    private var words: some View {
-        Section {
             TextField(
-                "What to Say", text: Binding(get: { draft.form.words }, set: { draft.form.words = $0 }), axis: .vertical
+                "What to say to the agent", text: Binding(get: { draft.form.words }, set: { draft.form.words = $0 }),
+                axis: .vertical
             )
-            .lineLimit(3...)
+            .focused($typing, equals: .words)
+            .lineLimit(3...8)
             .accessibilityIdentifier("task-form-words")
-        } header: {
-            Text("What to Say")
         } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(
-                    "Sent to the agent each run, as a message in its chat; in a conversation, as one of yours that waits its turn."
-                )
-                // A phone names no file of the computer: those it has stay.
-                if draft.editing != nil, draft.files > 0 {
-                    Text(
-                        verbatim: draft.files == 1
-                            ? String(
-                                localized:
-                                    "This task has 1 file. Files can be changed on the computer only."
-                            )
-                            : String(
-                                localized:
-                                    "This task has \(draft.files) files. Files can be changed on the computer only."
-                            ))
-                }
+            // A phone names no file of the computer: those it has stay.
+            if draft.editing != nil, draft.files > 0 {
+                draft.files == 1
+                    ? Text("This task has 1 file. Files can be changed on the computer only.")
+                    : Text("This task has \(draft.files) files. Files can be changed on the computer only.")
             }
         }
-    }
-
-    @ViewBuilder private var computer: some View {
-        if hosts.count > 1, draft.editing == nil {
-            Section {
-                Picker(
-                    "Computer",
-                    selection: Binding(
-                        get: { draft.computer ?? hosts.first.map(\.id) ?? UUID() },
-                        set: { id in
-                            guard id != draft.computer, let other = hosts.first(where: { $0.id == id }) else { return }
-                            // Its projects, profiles and conversations are its own.
-                            draft.computer = id
-                            draft.form.project = other.projects.groups.first?.primary?.root ?? ""
-                            draft.form.branch = ""
-                            draft.form.talk = nil
-                            draft.form.model = ""
-                            draft.form.effort = ""
-                            if !(other.agentProfiles ?? []).contains(where: { $0.id == draft.form.profile }) {
-                                draft.form.profile =
-                                    other.agentProfiles?.first { !$0.hidden && other.canChat($0.agent) }?.id ?? "claude"
-                            }
-                        })
-                ) {
-                    ForEach(hosts) { other in Text(verbatim: fleet.computerName(other)).tag(other.id) }
-                }
-                .accessibilityIdentifier("task-form-computer")
-            } header: {
-                Text("Computer")
-            } footer: {
-                Text("Its Core runs the task, with every window closed; times are its clock's.")
-            }
-        }
-    }
-
-    private var place: some View {
-        Section {
-            Picker(
-                "Where",
-                selection: Binding(get: { draft.form.inConversation }, set: { draft.form.inConversation = $0 })
-            ) {
-                (plain ? Text("In the Folder Itself, Each Run") : Text("A New Workspace Each Run")).tag(false)
-                Text("One Conversation, a New Message Each Run").tag(true)
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            .accessibilityIdentifier("task-form-where")
-            if draft.form.inConversation {
-                conversation
-            } else {
-                projectRow
-                if plain {
-                    Text("This folder is not in Git: each run works on your only copy.")
-                        .font(.subheadline).foregroundStyle(Ink.waitingText)
-                } else {
-                    TextField(
-                        "Branch, else the usual one",
-                        text: Binding(get: { draft.form.branch }, set: { draft.form.branch = $0 })
-                    )
-                    .literalInput()
-                    .accessibilityIdentifier("task-form-branch")
-                }
-            }
-        } header: {
-            Text("Where")
-        } footer: {
-            Text("A fresh workspace for each run, or one conversation that each run adds a message to.")
-        }
-    }
-
-    @ViewBuilder private var projectRow: some View {
-        let groups = host?.projects.groups.filter { $0.primary != nil } ?? []
-        if groups.isEmpty {
-            LabeledContent("Project") {
-                Text(verbatim: draft.form.project.isEmpty ? String(localized: "Open a folder there first") : folderName)
-            }
-        } else {
-            Picker("Project", selection: Binding(get: { draft.form.project }, set: { draft.form.project = $0 })) {
-                if draft.form.project.isEmpty {
-                    Text("Choose a Project").tag("")
-                } else if !groups.contains(where: { $0.primary?.root == draft.form.project }) {
-                    Text(verbatim: folderName).tag(draft.form.project)
-                }
-                ForEach(groups) { group in
-                    if let root = group.primary?.root, let host {
-                        Text(verbatim: host.projects.projectName(group)).tag(root)
-                    }
-                }
-            }
-            .pickerStyle(.navigationLink)
-            .accessibilityIdentifier("task-form-project")
-        }
-    }
-
-    private var folderName: String { (draft.form.project as NSString).lastPathComponent }
-
-    @ViewBuilder private var conversation: some View {
-        let rows = (host?.conversations.rows ?? []).filter(\.chat).prefix(40)
-        let talks = rows.map { TaskForm.Talk(agent: $0.agent, id: $0.id, title: $0.title) }
-        if talks.isEmpty, draft.form.talk == nil {
-            LabeledContent("Conversation") {
-                if host?.conversations.rows == nil {
-                    Text("Reading…").foregroundStyle(Ink.tertiary)
-                } else {
-                    Text("No conversation there goes on as a chat")
-                }
-            }
-        } else {
-            Picker("Conversation", selection: Binding(get: { draft.form.talk }, set: { draft.form.talk = $0 })) {
-                if let talk = draft.form.talk, !talks.contains(where: { $0.agent == talk.agent && $0.id == talk.id }) {
-                    Text(verbatim: Self.title(talk)).tag(Optional(talk))
-                }
-                if draft.form.talk == nil { Text("Choose a Conversation").tag(TaskForm.Talk?.none) }
-                ForEach(talks, id: \.self) { talk in Text(verbatim: Self.title(talk)).tag(Optional(talk)) }
-            }
-            .pickerStyle(.navigationLink)
-            .accessibilityIdentifier("task-form-conversation")
-        }
-        if draft.form.talk != nil {
-            let runs = TaskWords.runsWith(talkNow, asked: askedTalk)
-            Text(verbatim: runs.words).font(.subheadline).foregroundStyle(runs.ink)
-        }
-    }
-
-    /// "Review · Codex", as the window's menu names a conversation.
-    private static func title(_ talk: TaskForm.Talk) -> String {
-        let title = talk.title.isEmpty ? String(localized: "Untitled") : talk.title
-        return title + " · " + AgentName.title(talk.agent)
-    }
-
-    private var agent: some View {
-        Section {
-            Button {
-                picking = true
-            } label: {
-                HStack {
-                    Text("Agent").foregroundStyle(.primary)
-                    Spacer(minLength: 12)
-                    StartChipLabel(
-                        words: StartChip.words(
-                            profile: profile, agent: draft.form.profile, chosen: chosenModel ?? own,
-                            models: host?.modelLists[profile?.agent ?? ""]),
-                        agent: profile?.agent ?? draft.form.profile,
-                        left: profile.flatMap { profile in host.map { $0.planLeft(profile) } } ?? .nothing)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Ink.tertiary)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(host?.agentProfiles == nil)
-            .accessibilityIdentifier("task-form-agent")
-        } header: {
-            Text("Agent")
-        } footer: {
-            Text("The profile that starts as a chat, with its model and effort.")
-        }
-    }
-
-    private var own: ModelSelection { profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection() }
-
-    /// The model the task names; nil for its profile's own.
-    private var chosenModel: ModelSelection? {
-        draft.form.model.isEmpty ? nil : ModelSelection(id: draft.form.model, effort: draft.form.effort)
-    }
-
-    /// What the picker chose: the profile's own is no model of the task's.
-    private func choose(_ chosen: ModelSelection?) {
-        guard let chosen, chosen != own, !chosen.id.isEmpty else {
-            draft.form.model = ""
-            draft.form.effort = ""
-            return
-        }
-        draft.form.model = chosen.id
-        draft.form.effort = chosen.effort
     }
 
     private var when: some View {
@@ -534,6 +542,7 @@ struct TaskFormSheet: View {
             switch draft.form.kind {
             case .once:
                 DatePicker("Date", selection: dateBinding, displayedComponents: .date)
+                    .accessibilityIdentifier("task-form-date")
                 time
             case .every:
                 HStack(spacing: 10) {
@@ -541,13 +550,14 @@ struct TaskFormSheet: View {
                     Spacer(minLength: 8)
                     TextField("Every", text: everyBinding, prompt: Text(verbatim: "1")).keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing).frame(maxWidth: 80)
+                        .accessibilityIdentifier("task-form-every")
                     Picker("Every", selection: Binding(get: { draft.form.unit }, set: { draft.form.unit = $0 })) {
                         Text("Minutes").tag(TaskForm.Unit.minutes)
                         Text("Hours").tag(TaskForm.Unit.hours)
                     }
                     .pickerStyle(.segmented).fixedSize().labelsHidden()
+                    .accessibilityLabel(Text("Every"))
                 }
-                .accessibilityIdentifier("task-form-every")
             case .daily, .weekdays:
                 time
             case .weekly:
@@ -557,22 +567,21 @@ struct TaskFormSheet: View {
                 Picker("Day of the Month", selection: Binding(get: { draft.form.day }, set: { draft.form.day = $0 })) {
                     ForEach(1...31, id: \.self) { day in Text(verbatim: String(day)).tag(day) }
                 }
+                .accessibilityIdentifier("task-form-day")
                 time
             case .cron:
-                TextField(
-                    "Cron Line", text: Binding(get: { draft.form.cron }, set: { draft.form.cron = $0 }),
-                    prompt: Text(verbatim: "0 9 * * 1-5")
-                )
-                .font(.body.monospaced()).literalInput()
-                .accessibilityIdentifier("task-form-cron")
+                LabeledContent("Cron Line") {
+                    TextField(
+                        "Cron Line", text: Binding(get: { draft.form.cron }, set: { draft.form.cron = $0 }),
+                        prompt: Text(verbatim: "0 9 * * 1-5")
+                    )
+                    .font(.body.monospaced()).multilineTextAlignment(.trailing).literalInput()
+                    .accessibilityIdentifier("task-form-cron")
+                }
             }
-            said
-        } header: {
-            Text("When")
+            next
         } footer: {
-            Text(
-                "On the computer's clock. Times the clock skips in spring come as much later; a time it shows twice in autumn runs once."
-            )
+            if let host, let apart = TaskTime.apart(zone, name: fleet.computerName(host)) { Text(verbatim: apart) }
         }
     }
 
@@ -599,199 +608,292 @@ struct TaskFormSheet: View {
             .accessibilityIdentifier("task-form-time")
     }
 
-    /// The days of the week to choose, Monday first, as the window's.
+    /// The days of the week to choose, Monday first, as the window's: a week
+    /// on one line, or in lines where its letters are too large for that.
     private var days: some View {
         var words = Calendar(identifier: .gregorian)
         words.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
         let short = words.shortStandaloneWeekdaySymbols
         let whole = words.standaloneWeekdaySymbols
-        return ChipFlow(spacing: 6) {
-            ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { day in
-                let on = draft.form.days & (1 << day) != 0
-                Button {
-                    draft.form.days ^= 1 << day
-                } label: {
-                    Text(verbatim: day < short.count ? short[day] : String(day))
-                        .font(.subheadline.weight(on ? .semibold : .regular))
-                        .frame(minWidth: 40, minHeight: 34)
-                        .padding(.horizontal, 4)
-                        .foregroundStyle(on ? Ink.buttonLabel : Color.primary)
-                        .background(on ? Ink.button : Ink.chip, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: day < whole.count ? whole[day] : String(day)))
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        let week = ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { day in
+            let on = draft.form.days & (1 << day) != 0
+            Button {
+                draft.form.days ^= 1 << day
+            } label: {
+                Text(verbatim: day < short.count ? short[day] : String(day))
+                    .font(.subheadline.weight(on ? .semibold : .regular)).fixedSize()
+                    .padding(.horizontal, 4).frame(minWidth: 38, maxWidth: .infinity, minHeight: 34)
+                    .foregroundStyle(on ? Ink.buttonLabel : Color.primary)
+                    .background(on ? Ink.button : Ink.chip, in: .capsule)
+                    .padding(.vertical, 5).contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: day < whole.count ? whole[day] : String(day)))
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("task-form-day-\(day)")
         }
-        .padding(.vertical, 4)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { week }
+            ChipFlow(spacing: 4) { week.fixedSize() }
+        }
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Days"))
     }
 
-    /// The schedule as the computer reads it, and its next three runs; what
-    /// it says where the schedule is wrong, in its words.
-    @ViewBuilder private var said: some View {
-        switch preview {
-        case .idle:
-            EmptyView()
-        case .reading:
-            Text("Reading…").font(.subheadline).foregroundStyle(Ink.tertiary)
-        case .refused(let why):
-            Text(verbatim: TaskWords.refusal(why)).font(.subheadline).foregroundStyle(Ink.failed)
-                .accessibilityIdentifier("task-form-when-refused")
-        case .ready(let schedule):
-            let now = book?.clock ?? Date.now.timeIntervalSince1970
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: TaskWords.when(schedule.words, shape: shape, now: now, zone: zone))
-                    .font(.subheadline.weight(.medium))
-                ForEach(Array(schedule.next.enumerated()), id: \.offset) { item in
-                    let words = TaskTime.run(item.element, now: now, zone: zone)
-                    Text(verbatim: item.offset == 0 ? String(localized: "Next: \(words)") : String(localized: "Then: \(words)"))
-                        .font(.subheadline).foregroundStyle(Ink.secondary)
+    /// When it runs next, as the computer reads the schedule; of a cron
+    /// line the runs after it too, as they show whether it says what was
+    /// meant. Until a change is read, what stood there stays, pale.
+    @ViewBuilder private var next: some View {
+        Group {
+            switch preview?.told {
+            case .refused(let why)?:
+                Text(verbatim: TaskWords.refusal(why)).font(.subheadline).foregroundStyle(Ink.failed)
+                    .accessibilityIdentifier("task-form-when-refused")
+            case .ready(let schedule)? where schedule.next.isEmpty:
+                Text("It does not run again.").foregroundStyle(Ink.waitingText)
+                    .accessibilityIdentifier("task-form-never")
+            case .ready(let schedule)?:
+                let now = book?.clock ?? Date.now.timeIntervalSince1970
+                LabeledContent("Next") {
+                    VStack(alignment: .trailing, spacing: 3) {
+                        ForEach(
+                            Array(schedule.next.prefix(draft.form.kind == .cron ? 3 : 1).enumerated()), id: \.offset
+                        ) {
+                            Text(verbatim: TaskTime.said($0.element, now: now, zone: zone))
+                        }
+                    }
                 }
-                if schedule.next.isEmpty {
-                    Text("It does not run again.").font(.subheadline).foregroundStyle(Ink.waitingText)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("task-form-next")
+            case nil:
+                LabeledContent("Next") {
+                    (host?.canInteract == true ? Text("Reading…") : Text("Offline")).foregroundStyle(.tertiary)
                 }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("task-form-next")
         }
+        .opacity(preview == nil || foreseen != nil ? 1 : 0.4)
     }
 
-    /// The form's schedule in the parts its words are said from.
-    private var shape: ScheduledTask.Shape {
-        let day = draft.form.date.split(separator: "-").compactMap { Int($0) }
-        return ScheduledTask.Shape(
-            kind: draft.form.kind.rawValue,
-            date: day.count == 3 ? DateComponents(year: day[0], month: day[1], day: day[2]) : nil,
-            at: draft.form.at, days: draft.form.kind == .weekly ? draft.form.days : 0)
-    }
-
-    private var may: some View {
+    private var place: some View {
         Section {
-            ForEach(TaskForm.mays, id: \.self) { may in
-                let mode = TaskWords.mode(may)
-                choice(mode.title, mode.about, chosen: draft.form.may == may, ink: may == "full" ? Ink.waitingText : Ink.secondary) {
-                    draft.form.may = may
+            if draft.editing == nil, hosts.count > 1 || host == nil {
+                Picker(
+                    "Computer",
+                    selection: Binding(
+                        get: { draft.computer },
+                        set: { id in
+                            guard id != draft.computer, let other = hosts.first(where: { $0.id == id }) else { return }
+                            fleet.moveTask(to: other)
+                        })
+                ) {
+                    if let host, !host.online { Text(verbatim: fleet.computerName(host)).tag(UUID?.some(host.id)) }
+                    ForEach(hosts) { other in Text(verbatim: fleet.computerName(other)).tag(UUID?.some(other.id)) }
                 }
-                .accessibilityIdentifier("task-form-may-" + may)
+                .accessibilityIdentifier("task-form-computer")
             }
-            // Why its runs cannot start so, as the computer said it of the
-            // task as it is.
-            if let id = draft.editing, let task = book?.task(id), !task.barred.isEmpty,
-                draft.form.may == draft.start.may, draft.form.profile == draft.start.profile
-            {
-                Text(verbatim: ChatWords.sentences(task.barred)).font(.subheadline).foregroundStyle(Ink.waitingText)
+            Picker(
+                "Where",
+                selection: Binding(get: { draft.form.inConversation }, set: { draft.form.inConversation = $0 })
+            ) {
+                (plain ? Text("The Folder Itself") : Text("New Workspace")).tag(false)
+                Text("One Conversation").tag(true)
             }
-            Text(
-                "The agent's own settings and the repository's settings for it still apply: what they allow, it does without asking."
-            )
-            .font(.footnote).foregroundStyle(Ink.secondary)
-        } header: {
-            Text("What the Agent May Do Unattended")
+            .accessibilityIdentifier("task-form-where")
+            if draft.form.inConversation {
+                conversation
+            } else {
+                project
+                if !plain {
+                    LabeledContent("Branch") {
+                        TextField(
+                            "Branch", text: Binding(get: { draft.form.branch }, set: { draft.form.branch = $0 }),
+                            prompt: Text("The usual one")
+                        )
+                        .multilineTextAlignment(.trailing).literalInput()
+                        .accessibilityIdentifier("task-form-branch")
+                    }
+                }
+                agent
+                Picker("Permission", selection: Binding(get: { draft.form.may }, set: { draft.form.may = $0 })) {
+                    ForEach(TaskForm.mays, id: \.self) { may in Text(verbatim: TaskWords.mode(may).title).tag(may) }
+                }
+                .accessibilityIdentifier("task-form-may")
+            }
         } footer: {
-            Text(
-                "Its agent starts in it before it reads a word. Where its agent offers less, it runs with less, never more."
-            )
+            VStack(alignment: .leading, spacing: 6) {
+                if draft.form.inConversation {
+                    if let chosen = draft.form.talk {
+                        let told = talk?.of == chosen ? talk : nil
+                        let runs = TaskWords.runsWith(told?.now, asked: told != nil)
+                        Text(verbatim: runs.words).foregroundStyle(runs.ink)
+                    } else {
+                        Text("Each run adds a message to it.")
+                    }
+                } else {
+                    let full = draft.form.may == "full"
+                    let about = Text(verbatim: TaskWords.mode(draft.form.may).about)
+                    if full { about.foregroundStyle(Ink.waitingText) } else { about }
+                    // Why its runs cannot start so, as the computer said it
+                    // of the task as it is.
+                    if let id = draft.editing, let task = book?.task(id), !task.barred.isEmpty,
+                        draft.form.may == draft.start.may, draft.form.profile == draft.start.profile
+                    {
+                        Text(verbatim: ChatWords.sentences(task.barred)).foregroundStyle(Ink.waitingText)
+                    }
+                    if plain {
+                        Text("This folder is not in Git: each run works on your only copy.").foregroundStyle(
+                            Ink.waitingText)
+                    }
+                }
+            }
         }
     }
 
-    private var check: some View {
-        Section {
-            TextField("None: every run goes", text: Binding(get: { draft.form.check }, set: { draft.form.check = $0 }))
-                .font(.body.monospaced()).literalInput()
-                .accessibilityIdentifier("task-form-check")
-        } header: {
-            Text("Check First")
-        } footer: {
-            Text(
-                "A command run in the project's folder before each scheduled run, for at most a minute. The run goes only where it ends with 0; Run Now skips it."
-            )
+    @ViewBuilder private var project: some View {
+        let chosen = draft.form.project
+        let folder = (chosen as NSString).lastPathComponent
+        if projects.isEmpty {
+            LabeledContent("Project") {
+                chosen.isEmpty ? Text("Open a folder there first") : Text(verbatim: folder)
+            }
+        } else {
+            Picker("Project", selection: Binding(get: { chosen }, set: { draft.form.project = $0 })) {
+                if chosen.isEmpty {
+                    Text("Choose a Project").tag("")
+                } else if !projects.contains(where: { $0.primary?.root == chosen }) {
+                    Text(verbatim: folder).tag(chosen)
+                }
+                ForEach(projects) { group in
+                    if let root = group.primary?.root, let host {
+                        Text(verbatim: host.projects.projectName(group)).tag(root)
+                    }
+                }
+            }
+            .accessibilityIdentifier("task-form-project")
         }
     }
 
-    private var limits: some View {
+    @ViewBuilder private var conversation: some View {
+        let rows = (host?.conversations.rows ?? []).filter(\.chat).prefix(40)
+        let talks = rows.map { TaskForm.Talk(agent: $0.agent, id: $0.id, title: $0.title) }
+        if talks.isEmpty, draft.form.talk == nil {
+            LabeledContent("Conversation") {
+                if host?.conversations.rows == nil {
+                    Text("Reading…").foregroundStyle(.tertiary)
+                } else {
+                    Text("No conversation there goes on as a chat")
+                }
+            }
+        } else {
+            Picker("Conversation", selection: Binding(get: { draft.form.talk }, set: { draft.form.talk = $0 })) {
+                if let talk = draft.form.talk, !talks.contains(where: { $0.agent == talk.agent && $0.id == talk.id }) {
+                    Text(verbatim: Self.title(talk)).tag(Optional(talk))
+                }
+                if draft.form.talk == nil { Text("Choose a Conversation").tag(TaskForm.Talk?.none) }
+                ForEach(talks, id: \.self) { talk in Text(verbatim: Self.title(talk)).tag(Optional(talk)) }
+            }
+            // Titles are long: a list to read them in.
+            .pickerStyle(.navigationLink)
+            .accessibilityIdentifier("task-form-conversation")
+        }
+    }
+
+    /// "Review · Codex", as the window's menu names a conversation.
+    private static func title(_ talk: TaskForm.Talk) -> String {
+        let title = talk.title.isEmpty ? String(localized: "Untitled") : talk.title
+        return title + " · " + AgentName.title(talk.agent)
+    }
+
+    /// The profile that starts as a chat, with its model and effort.
+    private var agent: some View {
+        let words = StartChip.words(
+            profile: profile, agent: draft.form.profile, chosen: chosenModel ?? own,
+            models: host?.modelLists[profile?.agent ?? ""])
+        let title = AgentName.title(profile?.agent ?? draft.form.profile)
+        let value = [title, words.main == title ? "" : words.main, words.dim].filter { !$0.isEmpty }.joined(
+            separator: " · ")
+        return Button {
+            typing = nil
+            picking = true
+        } label: {
+            LabeledContent {
+                HStack(spacing: 5) {
+                    Text(verbatim: value).multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.medium)).accessibilityHidden(
+                        true)
+                }
+                .foregroundStyle(.primary)
+            } label: {
+                Text("Agent")
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(host?.agentProfiles == nil)
+        .accessibilityIdentifier("task-form-agent")
+    }
+
+    private var own: ModelSelection { profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection() }
+
+    /// The model the task names; nil for its profile's own.
+    private var chosenModel: ModelSelection? {
+        draft.form.model.isEmpty ? nil : ModelSelection(id: draft.form.model, effort: draft.form.effort)
+    }
+
+    /// What the picker chose: the profile's own is no model of the task's.
+    private func choose(_ chosen: ModelSelection?) {
+        guard let chosen, chosen != own, !chosen.id.isEmpty else {
+            draft.form.model = ""
+            draft.form.effort = ""
+            return
+        }
+        draft.form.model = chosen.id
+        draft.form.effort = chosen.effort
+    }
+
+    private var manners: some View {
         Section {
             Picker("Time Limit", selection: Binding(get: { draft.form.limit }, set: { draft.form.limit = $0 })) {
-                let offered = TaskForm.limits.contains(draft.form.limit) ? TaskForm.limits : (TaskForm.limits + [draft.form.limit]).sorted()
-                ForEach(offered, id: \.self) { minutes in Text(verbatim: Self.limit(minutes)).tag(minutes) }
+                let offered =
+                    TaskForm.limits.contains(draft.form.limit)
+                    ? TaskForm.limits : (TaskForm.limits + [draft.form.limit]).sorted()
+                ForEach(offered, id: \.self) { minutes in Text(verbatim: TaskWords.limit(minutes)).tag(minutes) }
             }
             .accessibilityIdentifier("task-form-limit")
-        } header: {
-            Text("Time Limit")
-        } footer: {
-            Text("Its turn is stopped once it worked this long; time it waits for your answer does not count.")
-        }
-    }
-
-    /// "No Limit", "30 Minutes", "1 Hour", "8 Hours".
-    static func limit(_ minutes: Int) -> String {
-        if minutes == 0 { return String(localized: "No Limit") }
-        if minutes == 60 { return String(localized: "1 Hour") }
-        if minutes % 60 == 0 { return String(localized: "\(minutes / 60) Hours") }
-        return String(localized: "\(minutes) Minutes")
-    }
-
-    private var overlap: some View {
-        Section {
-            ForEach(TaskForm.overlaps, id: \.self) { way in
-                let words = Self.overlapWords(way)
-                choice(words.title, words.about, chosen: draft.form.overlap == way, ink: Ink.secondary) {
-                    draft.form.overlap = way
-                }
-                .accessibilityIdentifier("task-form-overlap-" + way)
+            Picker(
+                "If the Last Run Still Goes",
+                selection: Binding(get: { draft.form.overlap }, set: { draft.form.overlap = $0 })
+            ) {
+                ForEach(TaskForm.overlaps, id: \.self) { way in Text(verbatim: TaskWords.overlap(way).title).tag(way) }
             }
-        } header: {
-            Text("If the Last Run Still Goes")
-        }
-    }
-
-    static func overlapWords(_ way: String) -> (title: String, about: String) {
-        switch way {
-        case "queue":
-            (String(localized: "Run It After"), String(localized: "One run waits and starts when the last one ends; never more than one."))
-        case "stop":
-            (String(localized: "Stop the Last Run"), String(localized: "The last run's turn is stopped, and the new one starts."))
-        default:
-            (String(localized: "Skip This Run"), String(localized: "The new run is left out, and its history says so."))
-        }
-    }
-
-    private var catchUp: some View {
-        Section {
+            .accessibilityIdentifier("task-form-overlap")
+            LabeledContent("Check First") {
+                TextField(
+                    "Check First", text: Binding(get: { draft.form.check }, set: { draft.form.check = $0 }),
+                    prompt: Text("None")
+                )
+                .font(draft.form.check.isEmpty ? .body : .body.monospaced())
+                .multilineTextAlignment(.trailing).literalInput()
+                .accessibilityIdentifier("task-form-check")
+            }
             Toggle(
                 "Catch Up After Sleep", isOn: Binding(get: { draft.form.catchUp }, set: { draft.form.catchUp = $0 })
             )
             .toggleStyle(GreenSwitch())
             .accessibilityIdentifier("task-form-catch-up")
+        } header: {
+            Text("While It Runs")
         } footer: {
-            Text("A time missed while this computer slept or was off runs once when it wakes.")
+            Text("Check First is a command run in the project’s folder: the run goes only where it succeeds.")
         }
-    }
-
-    /// A choice that says what it does before it is chosen: its title, its
-    /// line, and a check where it is the one chosen.
-    private func choice(_ title: String, _ about: String, chosen: Bool, ink: Color, pick: @escaping () -> Void)
-        -> some View
-    {
-        Button(action: pick) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title).foregroundStyle(.primary)
-                    Text(verbatim: about).font(.footnote).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Ink.working)
-                    .opacity(chosen ? 1 : 0).accessibilityHidden(true)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
     }
 
     // MARK: Values
+
+    /// The computer's calendar on this phone's clock, as the pickers turn
+    /// their days: the phone's own may count other years.
+    private var calendar: Calendar { Calendar(identifier: .gregorian) }
 
     /// The form's times on a day of no clock change: a time of day is what
     /// the computer's clock reads, whatever this phone's zone is.
@@ -799,14 +901,13 @@ struct TaskFormSheet: View {
         Binding(
             get: {
                 let parts = draft.form.at.split(separator: ":").compactMap { Int($0) }
-                let calendar = Calendar.current
                 return calendar.date(
                     from: DateComponents(
                         year: 2026, month: 1, day: 1, hour: parts.first ?? 9, minute: parts.count > 1 ? parts[1] : 0))
                     ?? .now
             },
             set: { date in
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                let parts = calendar.dateComponents([.hour, .minute], from: date)
                 draft.form.at = String(format: "%02d:%02d", parts.hour ?? 9, parts.minute ?? 0)
             })
     }
@@ -816,11 +917,11 @@ struct TaskFormSheet: View {
             get: {
                 let parts = draft.form.date.split(separator: "-").compactMap { Int($0) }
                 guard parts.count == 3 else { return .now }
-                return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+                return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
                     ?? .now
             },
             set: { date in
-                let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+                let parts = calendar.dateComponents([.year, .month, .day], from: date)
                 draft.form.date = TaskForm.day(year: parts.year ?? 2026, month: parts.month ?? 1, day: parts.day ?? 1)
             })
     }
@@ -833,50 +934,55 @@ struct TaskFormSheet: View {
             set: { text in draft.form.every = Int(String(text.filter(\.isASCII).filter(\.isNumber).prefix(5))) ?? 0 })
     }
 
-    /// The form can be sent: a computer that takes it, a place, and words
-    /// that fit.
-    private var ready: Bool {
-        guard let host, host.canInteract, book?.older != true, !draft.sending else { return false }
-        if draft.form.inConversation ? draft.form.talk == nil : draft.form.project.isEmpty { return false }
-        return draft.editing == nil || draft.changed
-    }
-
     // MARK: Asking
 
     private struct PreviewAsk: Equatable {
         let computer: UUID?
+        let reached: Bool
         let line: String
     }
 
     /// The schedule as the computer reads it, asked once the person stops
-    /// changing it for a moment.
-    private func ask() async {
-        guard let host, host.canInteract else {
-            preview = .idle
-            return
-        }
+    /// changing it for a moment, and again while no answer comes.
+    private func foresee() async {
+        guard host?.canInteract == true else { return }
         try? await Task.sleep(for: .milliseconds(350))
-        guard !Task.isCancelled else { return }
-        if case .ready = preview {} else { preview = .reading }
-        let answer = await host.projectAnswer(["tasks", "when", draft.form.line])
-        guard !Task.isCancelled else { return }
-        switch answer {
-        case .success(let value):
-            preview = TaskSchedule(value).map(Told.ready) ?? .refused(String(localized: "Its answer could not be read."))
-        case .failure(let why): preview = .refused(why.words)
+        while !Task.isCancelled {
+            if await read(draft.form.line) != nil { return }
+            try? await Task.sleep(for: .seconds(3))
         }
+    }
+
+    /// Asks what the computer says of a schedule; nil where it did not answer.
+    @discardableResult
+    private func read(_ line: String) async -> Preview? {
+        if draft.form.kind == .weekly, draft.form.days == 0 {
+            preview = Preview(line: line, computer: draft.computer, told: .refused(String(localized: "Choose a day.")))
+            return preview
+        }
+        guard let host else { return nil }
+        let told: Preview.Told
+        switch await host.projectAnswer(["tasks", "when", line]) {
+        case .success(let value):
+            told =
+                TaskSchedule(value).map(Preview.Told.ready)
+                ?? .refused(String(localized: "Its answer could not be read."))
+        case .failure(let why):
+            if why.unanswered { return nil }
+            told = .refused(why.words)
+        }
+        let found = Preview(line: line, computer: host.id, told: told)
+        // One that comes late is of what was changed since.
+        if line == draft.form.line, host.id == draft.computer { preview = found }
+        return found
     }
 
     /// What the conversation chosen has now.
     private func readTalk() async {
-        talkNow = nil
-        askedTalk = false
-        guard let host, let talk = draft.form.talk, draft.form.inConversation else { return }
-        if case .success(let answer) = await host.projectAnswer(["tasks", "conversation", talk.agent, talk.id]) {
-            guard !Task.isCancelled else { return }
-            talkNow = TaskConversationNow(answer)
-        }
-        askedTalk = true
+        guard let host, host.canInteract, draft.form.inConversation, let chosen = draft.form.talk else { return }
+        let answer = await host.projectAnswer(["tasks", "conversation", chosen.agent, chosen.id])
+        guard !Task.isCancelled else { return }
+        talk = (chosen, (try? answer.get()).flatMap(TaskConversationNow.init))
     }
 
     /// A repeated message's conversation, once the computer lists the one
@@ -889,62 +995,57 @@ struct TaskFormSheet: View {
         }
     }
 
+    /// Why the form cannot go as it is, and where the person writes on.
+    private var lack: (words: String, field: Field?)? {
+        let form = draft.form
+        if form.kept.isEmpty { return (ChatWords.sentences("Give the task a name."), .name) }
+        if form.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return (String(localized: "Say what the agent is to do."), .words)
+        }
+        if !form.wordsFit { return (ChatWords.sentences("The words are at most 16 KB."), .words) }
+        if form.inConversation, form.talk == nil { return (String(localized: "Choose a conversation for it."), nil) }
+        if !form.inConversation, form.project.isEmpty { return (String(localized: "Choose a project for it."), nil) }
+        return nil
+    }
+
     private func save() {
-        guard let host, ready else { return }
-        guard draft.form.wordsFit else {
-            draft.refused = ChatWords.sentences("The words are at most 16 KB.")
+        guard host?.canInteract == true, !draft.sending, !reading else { return }
+        // Nothing was changed: there is nothing to save.
+        if draft.editing != nil, !draft.changed { return draft.end() }
+        if let lack {
+            draft.refused = lack.words
+            typing = lack.field
             return
         }
-        let id = draft.editing
-        let args = id.map { draft.form.edit($0, seen: draft.seen, from: draft.start) } ?? draft.form.add
-        draft.sending = true
         draft.refused = nil
-        let book = fleet.taskBook(host)
+        // A schedule with no run to come is asked about once more. One left
+        // as it was in an edit is not.
+        let line = draft.form.line
+        guard draft.editing == nil || line != draft.start.line else { return send() }
+        func go(_ known: Preview?) {
+            if case .ready(let schedule)? = known?.told, schedule.next.isEmpty { never = true } else { send() }
+        }
+        if let foreseen { return go(foreseen) }
+        reading = true
         Task {
-            let answer = await host.projectAnswer(args)
-            draft.sending = false
-            switch answer {
-            case .success:
-                draft.end()
-                await book.read(host)
-            case .failure(let why):
-                // Changed elsewhere: the task as it is now, with what was
-                // written here kept.
-                if why.words == "Changed elsewhere: the form shows the task as it is now.", let id {
-                    await book.read(host)
-                    if let task = book.task(id) {
-                        let fresh = TaskForm(task, today: book.today)
-                        draft.form = draft.form.rebased(from: draft.start, onto: fresh)
-                        draft.start = fresh
-                        draft.seen = task.edited
-                        draft.files = task.files
-                    }
-                }
-                draft.refused = TaskWords.refusal(why.words)
-            }
+            let known = await read(line)
+            reading = false
+            // Whether to let it go is asked by now: that is answered first.
+            if !discarding { go(known) }
         }
     }
-}
 
-extension ScheduledTask {
-    /// The branch its place names; none for a conversation's.
-    var branchOfPlace: String {
-        if case .workspace(_, let branch) = place { return branch }
-        return ""
-    }
-}
-
-extension TaskTime {
-    /// A run as the computer says it, "Tomorrow at 09:00 (in 14 hours)", in
-    /// the phone's language; as it came where its form is not known.
-    static func run(_ words: String, now: Double, zone: Int) -> String {
-        guard let found = TaskSchedule.moment(words, now: now, zone: zone) else { return words }
-        let day = Self.moment(found.at, now: now, zone: zone)
-        guard let unit = found.unit else { return String(localized: "\(day) (\(String(localized: "in a moment")))") }
-        var parts = DateComponents()
-        parts.setValue(found.away, for: unit)
-        let away = RelativeDateTimeFormatter()
-        away.unitsStyle = .full
-        return String(localized: "\(day) (\(away.localizedString(from: parts)))")
+    private func send() {
+        guard let host else { return }
+        let book = fleet.taskBook(host)
+        let place = fleet.tasksPlace
+        let new = draft.editing == nil
+        typing = nil
+        Task {
+            guard let id = await draft.send(book, host.projectAnswer) else { return }
+            // Beside the list, the page of what was made; not under a form
+            // that was opened since.
+            if new, !id.isEmpty, !draft.open { place.chosen = TaskAt(computer: host.id, id: id) }
+        }
     }
 }

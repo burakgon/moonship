@@ -1,0 +1,132 @@
+import MoonshipBridge
+import SwiftUI
+
+// What the places beside Agents have in common: the face of the row that is
+// open beside its list, a computer that is away, and what was just done.
+
+/// The soft face under the row open beside its list, as a sidebar marks the
+/// one chosen; nothing under any other. A row's `listRowBackground`.
+struct RowFace: View {
+    let lit: Bool
+
+    var body: some View {
+        if lit {
+            RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.12)).padding(.horizontal, Measure.gap)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// The `id` of a task that asks a computer something: asked again once a
+/// computer that was away is reached.
+struct Asked<Of: Equatable>: Equatable {
+    let of: Of
+    let reached: Bool
+}
+
+extension Fleet {
+    /// Connects a computer from a place that stays in front. Where it needs
+    /// the person first, that question opens over the place.
+    func reconnect(_ host: Computer) {
+        guard !finished, computers.contains(where: { $0 === host }) else { return }
+        switch host.state {
+        case .idle, .suspended, .stopped: host.connect()
+        case .online, .dialing, .login, .verify, .replaced: break
+        }
+        switch host.state {
+        case .login: panel = .login(host.id)
+        case .verify, .replaced, .stopped: panel = .connections
+        default: break
+        }
+    }
+}
+
+/// A computer a place cannot ask now: its name, and the way to connect it.
+struct AwayLine: View {
+    let host: Computer
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let name = fleet.computerName(host)
+        switch host.state {
+        case .dialing:
+            NetLine(.dialing, text: Text("Connecting to \(name)"))
+        case .login:
+            NetLine(
+                .needsYou, text: Text("\(name) needs a sign-in"), actionTitle: Text("Sign In"),
+                actionID: "away-connect", action: connect)
+        case .verify, .replaced:
+            NetLine(
+                .needsYou, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "away-connect",
+                action: connect)
+        default:
+            NetLine(
+                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "away-connect",
+                action: connect)
+        }
+    }
+
+    private func connect() { fleet.reconnect(host) }
+}
+
+extension View {
+    /// `AwayLine` and other planes as rows of a plain list.
+    func planeRow() -> some View {
+        listRowInsets(EdgeInsets(top: 4, leading: Measure.margin, bottom: 4, trailing: Measure.margin))
+            .listRowSeparator(.hidden).listRowBackground(Color.clear).selectionDisabled()
+    }
+}
+
+/// What was just done, or why it was not, said at a place's foot for a moment.
+struct Said: Equatable, Identifiable {
+    let id = UUID()
+    let words: String
+
+    init(_ words: String) { self.words = words }
+    static func == (a: Said, b: Said) -> Bool { a.id == b.id }
+}
+
+/// The line that says it, gone after `NoticeLine.shown`.
+struct SaidLine: View {
+    @Binding var said: Said?
+
+    var body: some View {
+        if let said {
+            NoticeLine(Text(verbatim: said.words), undo: nil)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("place-said")
+                .padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: said.id) {
+                    AccessibilityNotification.Announcement(said.words).post()
+                    try? await Task.sleep(for: NoticeLine.shown)
+                    if !Task.isCancelled, self.said?.id == said.id { withAnimation(.snappy) { self.said = nil } }
+                }
+        }
+    }
+}
+
+/// A place's foot: what was just done, and where its one computer is not
+/// reached, the way to reach it, as at the foot of the agents' list.
+struct PlaceFoot: View {
+    let lone: Computer?
+    @Binding var said: Said?
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SaidLine(said: $said)
+            if let host = lone, !host.online {
+                MainAction("Connect", busy: host.state == .dialing) { fleet.reconnect(host) }
+                    .accessibilityIdentifier("place-connect")
+            }
+        }
+    }
+
+    /// Under the place's title, while its one computer is not reached.
+    static func subtitle(_ lone: Computer?) -> Text? {
+        guard let lone, !lone.online else { return nil }
+        return lone.state == .dialing ? Text("Connecting") : Text("Offline")
+    }
+}

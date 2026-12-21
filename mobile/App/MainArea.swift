@@ -369,7 +369,7 @@ struct SessionMenu: View, Equatable {
         }
         if let root = item?.root, host.doesWork {
             Section {
-                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, root) }
+                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.openIssues(of: root, on: host) }
                     .accessibilityIdentifier("workspace-issues")
             }
         }

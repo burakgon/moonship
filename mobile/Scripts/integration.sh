@@ -176,6 +176,9 @@ Landing burns start too late when the computer is busy. Two small changes fix th
 | `src/burn.rs` | When a burn starts |
 | `tests/land.rs` | Two landings |
 PLAN
+    # What a phone asks for runs with this folder alone in front: GitHub's
+    # stand-in is here too, or the account's own gh would be found.
+    if [[ -x "$dir/stand-ins/gh" ]]; then ln -s "$dir/stand-ins/gh" "$dir/.local/bin/gh"; fi
     fixture_path="$dir/.local/bin:"
     export PATH="$fixture_path$PATH"
     [[ "$(command -v claude)" == "$dir/.local/bin/claude" ]] || exit 2

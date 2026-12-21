@@ -320,6 +320,8 @@ public struct Issue: Equatable, Sendable, Identifiable {
     /// go with a workspace started from it.
     public let pictureAddresses: [String]
     public let comments: [Comment]
+    /// All its comments, those that did not come with it too.
+    public var said: Int { commentCount + comments.count }
     public var id: Int { number }
     public var open: Bool { state == "open" }
     public var page: URL? { url.hasPrefix("https://") ? URL(string: url) : nil }
@@ -385,22 +387,67 @@ public struct Issue: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The issues a filter found, and what the filters offer.
+/// The issues a filter found, a page of them or several, and what the
+/// filters offer.
 public struct IssueListing: Equatable, Sendable {
     public let repo, viewer: String
-    public let count: Int
-    public let issues: [Issue]
+    public private(set) var count: Int
+    public private(set) var issues: [Issue]
     public let labels: [IssueLabel]
     public let milestones: [String]
+    /// Where the page after these begins, for `--after`; nil at the end, and
+    /// from a computer that gives one page alone.
+    public private(set) var cursor: String?
 
     public init?(_ value: ChatValue) {
         guard value["version"]?.int == 1, let list = value["issues"]?.array else { return nil }
         repo = String((value["repo"]?.string ?? "").prefix(200))
         viewer = String((value["viewer"]?.string ?? "").prefix(100))
-        issues = Array(list.prefix(100).compactMap(Issue.init))
+        let issues = Array(list.prefix(100).compactMap(Issue.init))
+        self.issues = issues
         count = max(issues.count, min(value["count"]?.int ?? 0, 10_000_000))
         labels = IssueLabel.list(value["labels"])
         milestones = Array((value["milestones"]?.strings ?? []).prefix(100).map { String($0.prefix(200)) })
+        let cursor = value["cursor"]?.string ?? ""
+        self.cursor = cursor.isEmpty || cursor.utf8.count > 200 ? nil : cursor
+    }
+
+    /// The page asked for after these. One made meanwhile moves the others
+    /// down, so that some come again: each is listed once.
+    public mutating func add(_ page: IssueListing) {
+        let known = Set(issues.map(\.number))
+        issues += page.issues.filter { !known.contains($0.number) }
+        count = max(issues.count, page.count)
+        cursor = page.cursor == cursor ? nil : page.cursor
+    }
+
+    /// Its first page read anew, over the pages read before: what stood
+    /// after it stays, until the person asks for all of it again.
+    public mutating func keep(after old: IssueListing) {
+        guard cursor != nil, let last = issues.last?.number,
+            let at = old.issues.firstIndex(where: { $0.number == last }), at + 1 < old.issues.count
+        else { return }
+        let known = Set(issues.map(\.number))
+        issues += old.issues[(at + 1)...].filter { !known.contains($0.number) }
+        count = max(issues.count, count)
+        cursor = old.cursor
+    }
+
+    /// An issue read anew, in its row; one that has none goes on top.
+    public mutating func put(_ issue: Issue) {
+        if let at = issues.firstIndex(where: { $0.number == issue.number }) {
+            issues[at] = issue
+        } else {
+            issues.insert(issue, at: 0)
+            count += 1
+        }
+    }
+
+    /// One the filter no longer finds.
+    public mutating func drop(_ number: Int) {
+        guard let at = issues.firstIndex(where: { $0.number == number }) else { return }
+        issues.remove(at: at)
+        count = max(issues.count, count - 1)
     }
 }
 

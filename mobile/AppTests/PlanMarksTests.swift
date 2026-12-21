@@ -70,10 +70,10 @@ import Testing
         func inTurkish(_ shape: ChatValue, _ english: String) throws -> String {
             TaskWords.when(try task(shape, english), now: now, zone: 0, words: engine, bundle: tr)
         }
-        #expect(try inTurkish(weekly(0x22), "Mondays and Fridays at 09:30") == "Pazartesi ve Cuma günleri 09:30")
-        #expect(try inTurkish(once("2026-12-21"), "Once, on Monday 21 December at 09:30") == "Bir kez: 21 Aralık Pazartesi 09:30")
-        #expect(try inTurkish(once("2027-01-04"), "Once, on 4 January 2027 at 09:30") == "Bir kez: 4 Ocak 2027 09:30")
-        #expect(try inTurkish(once("2026-12-03"), "Once, on Thursday at 09:30") == "Bir kez: Perşembe 09:30")
+        #expect(try inTurkish(weekly(0x22), "Mondays and Fridays at 09:30") == "Pazartesi ve Cuma 09:30")
+        #expect(try inTurkish(once("2026-12-21"), "Once, on Monday 21 December at 09:30") == "21 Aralık Pazartesi 09:30, bir kez")
+        #expect(try inTurkish(once("2027-01-04"), "Once, on 4 January 2027 at 09:30") == "4 Ocak 2027 09:30, bir kez")
+        #expect(try inTurkish(once("2026-12-03"), "Once, on Thursday at 09:30") == "Perşembe 09:30, bir kez")
         #expect(
             TaskWords.why(try run("Its agent reached its 5-hour limit, which is no failure: Plan used up until 14:00."), words: engine, bundle: tr)
                 == "Ajanı sınırına ulaştı (5 saatlik sınır); bu bir başarısızlık değil: Plan doldu; 14:00 olunca yenilenir.")

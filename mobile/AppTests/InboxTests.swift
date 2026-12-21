@@ -1,0 +1,352 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// A computer's answer, written as JSON.
+func told(_ json: String) throws -> ChatValue {
+    func value(_ any: Any) -> ChatValue {
+        switch any {
+        case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
+        case let number as NSNumber: .number(number.doubleValue)
+        case let text as String: .string(text)
+        case let list as [Any]: .array(list.map(value))
+        case let object as [String: Any]: .object(object.mapValues(value))
+        default: .null
+        }
+    }
+    return value(try JSONSerialization.jsonObject(with: Data(json.utf8)))
+}
+
+/// A computer as a place asks it: what it was asked, and its answers, each
+/// as it stood when it was asked, however late it is let go.
+@MainActor final class AskedComputer {
+    private(set) var asked = [[String]]()
+    var answers: ([String]) -> Result<ChatValue, Refusal>
+    /// Which answers wait until the test lets them go.
+    var holds: ([String]) -> Bool = { _ in false }
+    private var waiting = [CheckedContinuation<Void, Never>]()
+
+    init(_ answers: @escaping ([String]) -> Result<ChatValue, Refusal>) { self.answers = answers }
+
+    func ask(_ words: [String]) async -> Result<ChatValue, Refusal> {
+        asked.append(words)
+        let answer = answers(words)
+        if holds(words) { await withCheckedContinuation { waiting.append($0) } }
+        return answer
+    }
+
+    /// The asks of one kind, by their first words: "tasks add".
+    func count(_ words: String) -> Int { asked.count { $0.joined(separator: " ").hasPrefix(words) } }
+
+    /// Lets one answer go, the oldest held first unless told which.
+    func letGo(_ at: Int = 0) { waiting.remove(at: at).resume() }
+
+    /// Waits until so many answers are held.
+    func held(_ count: Int) async {
+        while waiting.count < count { await Task.yield() }
+    }
+}
+
+extension Refusal {
+    static let silence = Refusal("The computer did not answer. Try again.", unanswered: true)
+}
+
+@MainActor @Suite struct InboxTests {
+    private func notices(_ list: String, unread: Int = 0, revision: Int = 1) throws -> ListNotices {
+        try JSONDecoder().decode(
+            ListNotices.self,
+            from: Data(#"{"version":1,"unread":\#(unread),"revision":\#(revision),"notifications":[\#(list)]}"#.utf8))
+    }
+
+    /// One notification: its number, kind and title, and what else is said of it.
+    private func notice(
+        _ number: Int, _ kind: String, _ title: String, _ rest: String = "", at: Double = 1000, read: Bool = false
+    )
+        -> String
+    {
+        #"{"number":\#(number),"kind":"\#(kind)","title":"\#(title)","at":\#(at),"read":\#(read)\#(rest.isEmpty ? "" : "," + rest)}"#
+    }
+
+    private func computer(_ list: String, now: UInt64 = 2000) throws -> InboxComputer {
+        InboxComputer(id: UUID(), news: InboxNews(try notices(list).notifications), now: now, words: ChatWords([:]))
+    }
+
+    private func task(_ json: String) throws -> ScheduledTask {
+        try #require(ScheduledTasks(told(#"{"version":1,"tasks":[\#(json)]}"#))?.tasks.first)
+    }
+
+    /// An agent that spoke five times is one row, with its newest word; the
+    /// badge counts the rows not read, so it is never more than what shows.
+    @Test func aTabThatSpokeOftenIsOneRowAndTheBadgeCountsRows() throws {
+        let news = InboxNews(
+            try notices(
+                [
+                    notice(9, "asks", "Claude Code asks you", #""terminal":3"#),
+                    notice(8, "done", "Codex finished", #""terminal":4"#),
+                    notice(7, "done", "Claude Code finished", #""terminal":3"#),
+                    notice(6, "failed", "Claude Code stopped with an error", #""terminal":3"#, read: true),
+                    notice(5, "checks", "Checks failed", #""workspace":"w1","link":"https://github.com/a/b/pull/7""#),
+                    notice(4, "tasks", "Nightly failed", read: true),
+                    notice(3, "tasks", "Nightly did not start"),
+                ].joined(separator: ",")
+            ).notifications)
+        #expect(
+            news.items.map(\.subject) == [.tab(3), .tab(4), .pull("https://github.com/a/b/pull/7"), .task("Nightly")])
+        #expect(news.items.map(\.unread) == [[9, 7], [8], [5], [3]])
+        #expect(news.items[0].newest.number == 9 && news.items.count { !$0.unread.isEmpty } == 4)
+
+        // What a program posted in words of its own stands for itself.
+        let program = InboxNews(
+            try notices(
+                notice(2, "done", "Deploy finished", #""terminal":3,"about":"From Terminal 3""#) + ","
+                    + notice(1, "done", "Claude Code finished", #""terminal":3"#)
+            ).notifications)
+        #expect(program.items.map(\.subject) == [.alone(2), .tab(3)])
+
+        // A task an agent made is told from the agent's Terminal, and is
+        // the task's row, neither the agent's nor one of its own.
+        let made = InboxNews(
+            try notices(
+                notice(
+                    3, "tasks", "Made by Claude Code in Terminal 25",
+                    #""terminal":25,"about":"From Terminal 25","body":"“Dependency audit”, Monthly on the 15th at 08:00. Switch it on in Scheduled Tasks to let it run.""#
+                ) + "," + notice(2, "tasks", "Nightly failed", #""terminal":25,"about":"From Terminal 25""#)
+            ).notifications)
+        #expect(made.items.map(\.subject) == [.task("Dependency audit"), .alone(2)])
+    }
+
+    /// What waits for the person stands first, whether or not a notification
+    /// of it was kept; an answered question and a failure left behind do not.
+    @Test func whoeverWaitsNowStandsFirst() throws {
+        var mac = try computer(
+            [
+                notice(5, "asks", "Claude Code asks you", #""terminal":3"#, at: 1900),
+                notice(4, "failed", "Codex stopped with an error", #""terminal":4"#, at: 1800),
+                notice(3, "done", "Codex finished", #""terminal":5"#, at: 1700, read: true),
+            ].joined(separator: ","))
+        mac.tabs = [3, 4, 5, 6, 7, 8]
+        mac.agents = [
+            // Answered since: it works again.
+            .init(id: 3, mark: "claude", name: "Fix the header", project: "orbit", line: "Editing", state: .working),
+            .init(id: 4, mark: "codex", name: "Crash", project: "atlas", line: "It stopped", ago: 200, state: .failed),
+            .init(id: 5, mark: "codex", name: "Notes", project: "atlas", line: "Done", state: .done),
+            // Waits, and its notification went with the oldest.
+            .init(id: 6, mark: "claude", name: "Login", project: "orbit", line: "Which one?", ago: 50, state: .waiting),
+            // Its plan ran out: one goes on by itself, one does not.
+            .init(
+                id: 7, mark: "claude", name: "Goes on", project: "orbit", line: "Goes on at 14:00", ago: 10,
+                state: .plan),
+            .init(id: 8, mark: "claude", name: "Does not", project: "orbit", line: "Used up", ago: 20, state: .plan),
+        ]
+        mac.plans = [
+            7: PlanStop(case: .goesOn, until: 9000, limit: "5-hour limit"),
+            8: PlanStop(case: .usedUp, until: 9000, limit: "5-hour limit"),
+        ]
+        let (waiting, happened) = InboxRow.arranged(mac.rows())
+        #expect(waiting.map(\.title) == ["Does not", "Login", "Crash"])
+        #expect(waiting.map(\.goes) == [.tab(8), .tab(6), .tab(4)])
+        #expect(happened.map(\.title) == ["Fix the header", "Notes"])
+        // Its question no longer holds: the sign says so, the row stays.
+        #expect(happened[0].past && happened[0].sign == .question && !happened[1].past)
+        #expect(happened[0].unread == [5] && happened[1].unread.isEmpty)
+    }
+
+    /// A touch leads to where it can be answered, and says so where nothing
+    /// is left to open.
+    @Test func aRowLeadsToWhatItIsOf() throws {
+        var mac = try computer(
+            [
+                notice(9, "done", "Codex finished", #""terminal":4,"workspace":"w1""#),
+                notice(8, "done", "Codex finished", #""terminal":5,"workspace":"gone""#),
+                notice(7, "checks", "Checks failed", #""workspace":"w1","link":"https://github.com/a/b/pull/7""#),
+                notice(6, "checks", "Merged", #""workspace":"gone","link":"https://github.com/a/b/pull/8""#),
+                notice(5, "renewed", "Claude Code can work again"),
+                notice(4, "tasks", "Nightly failed"),
+            ].joined(separator: ","))
+        mac.workspaces = ["w1": ("orbit", "Fix the header")]
+        let rows = mac.rows()
+        #expect(
+            rows.map(\.goes) == [
+                .workspace("w1"), .gone, .pull(workspace: "w1", page: URL(string: "https://github.com/a/b/pull/7")),
+                .page(try #require(URL(string: "https://github.com/a/b/pull/8"))), .usage,
+                .task(id: nil, name: "Nightly"),
+            ])
+        #expect(rows[2].title == "#7 Fix the header" && rows[2].place == "orbit")
+        #expect(rows[4].mark == .agent("claude"))
+    }
+
+    /// An agent in a workspace made for one task has the sign it has in the
+    /// agents' list, also once its tab is closed; a task's run, called by
+    /// its task, has none.
+    @Test func anAgentInAWorkspaceOfItsOwnIsSigned() throws {
+        var mac = try computer(
+            [
+                notice(4, "done", "Codex finished", #""terminal":3,"workspace":"w1""#),
+                notice(3, "done", "Codex finished", #""terminal":4,"workspace":"w0""#),
+                notice(2, "done", "Codex finished", #""terminal":5,"workspace":"w1""#),
+                notice(1, "tasks", "Nightly asks you something", #""terminal":6,"workspace":"w1""#),
+            ].joined(separator: ","))
+        mac.tabs = [3, 4, 6]
+        mac.workspaces = ["w0": ("orbit", "orbit"), "w1": ("orbit", "Fix the header")]
+        mac.apart = ["w1"]
+        mac.agents = [
+            .init(id: 3, mark: "codex", name: "Header", project: "orbit", line: "Done", state: .done, apart: true),
+            .init(id: 4, mark: "codex", name: "Notes", project: "orbit", line: "Done", state: .done),
+            .init(
+                id: 6, mark: "claude", name: "Nightly 2026-12-22", project: "orbit", line: "Run it?", state: .waiting,
+                apart: true),
+        ]
+        let rows = Dictionary(uniqueKeysWithValues: mac.rows().map { ($0.title, $0.apart) })
+        #expect(rows == ["Header": true, "Notes": false, "Fix the header": true, "Nightly": false])
+    }
+
+    /// A pull request waits while its checks fail, as the computer last saw
+    /// it; before that was read, its notification's word holds until seen.
+    @Test func aPullRequestWaitsUntilWhatItAsksIsDone() throws {
+        let failed = notice(
+            7, "checks", "Checks failed", #""workspace":"w1","link":"https://github.com/a/b/pull/7""#, at: 1500)
+        var mac = try computer(failed)
+        #expect(mac.rows()[0].waits && !mac.rows()[0].past)
+        func note(_ checks: String, _ state: String = "open", number: Int = 7) throws -> [String: PullNote] {
+            PullNote.list(
+                try told(
+                    #"{"pulls":[{"workspace":"w1","number":\#(number),"state":"\#(state)","checks":"\#(checks)"}]}"#))
+        }
+        // Read before the notification came: it says nothing of it yet.
+        mac.pulls = (try note("passing"), 1400)
+        #expect(mac.rows()[0].waits)
+        mac.pulls = (try note("passing"), 1600)
+        #expect(!mac.rows()[0].waits && mac.rows()[0].past)
+        mac.pulls = (try note("failing"), 1600)
+        #expect(mac.rows()[0].waits)
+        mac.pulls = (try note("failing", "merged"), 1600)
+        #expect(!mac.rows()[0].waits)
+        // The workspace has another pull request by now.
+        mac.pulls = (try note("failing", number: 9), 1600)
+        #expect(!mac.rows()[0].waits)
+    }
+
+    /// A task an agent made waits for the person's switch, and one that
+    /// switched itself off for a look, until that is done.
+    @Test func aTasksNewsWaitsUntilItIsLookedAt() throws {
+        var mac = try computer(
+            notice(
+                3, "tasks", "Made by an agent in Terminal 4",
+                #""body":"“Tidy”, Every day at 09:00. Switch it on in Scheduled Tasks to let it run.""#, at: 1500)
+                + "," + notice(2, "tasks", "Nightly switched itself off", at: 1500))
+        #expect(mac.rows().map(\.title) == ["Tidy", "Nightly"] && mac.rows().allSatisfy(\.waits))
+        func tasks(_ tidy: String, _ nightly: String) throws -> [ScheduledTask] {
+            let place = #""place":{"kind":"new","folder":"/w/orbit"}"#
+            return try [
+                task(#"{"id":"t1","name":"Tidy","by":"Agent in Terminal 4",\#(place),\#(tidy)}"#),
+                task(#"{"id":"t2","name":"Nightly",\#(place),\#(nightly)}"#),
+            ]
+        }
+        let paused = #""on":false,"last":{"run":"r1","end":"paused"}"#
+        mac.tasks = (try tasks(#""on":false"#, paused), 1600)
+        #expect(mac.rows().map(\.goes) == [.task(id: "t1", name: "Tidy"), .task(id: "t2", name: "Nightly")])
+        #expect(mac.rows().allSatisfy(\.waits) && mac.rows().map(\.place) == ["orbit", "orbit"])
+        mac.tasks = (try tasks(#""on":true"#, #""on":true,"last":{"run":"r2","end":"done"}"#), 1600)
+        #expect(!mac.rows()[0].waits && !mac.rows()[1].waits)
+    }
+
+    /// A scheduled task's run is called by its task, not after the day its
+    /// workspace is named for; a conversation a task writes into keeps its
+    /// own name.
+    @Test func aRunIsCalledByItsTask() throws {
+        var mac = try computer(
+            [
+                notice(4, "tasks", "Nightly asks you something", #""terminal":3,"body":"Run it?""#, at: 1900),
+                notice(3, "tasks", "Triage asks you something", #""terminal":5"#, at: 1800),
+                notice(2, "done", "Claude Code finished", #""terminal":4"#, at: 1700),
+                notice(1, "tasks", "Gone failed", #""terminal":6"#, at: 1600),
+            ].joined(separator: ","))
+        mac.tabs = [3, 4, 5, 6]
+        mac.agents = [
+            .init(
+                id: 3, mark: "claude", name: "Nightly 2026-12-22 09:30", project: "orbit", line: "Run it?", ago: 1,
+                state: .waiting),
+            .init(
+                id: 5, mark: "claude", name: "The week's issues", project: "orbit", line: "Which?", ago: 2,
+                state: .waiting),
+            .init(id: 4, mark: "claude", name: "Notes 2026-12-21 09:30", project: "orbit", line: "Done", state: .done),
+        ]
+        let own = #""on":true,"place":{"kind":"new","folder":"/w/orbit"}"#
+        mac.tasks = (
+            [
+                try task(#"{"id":"t1","name":"Nightly",\#(own)}"#),
+                try task(
+                    #"{"id":"t2","name":"Triage","on":true,"place":{"kind":"conversation","agent":"claude","id":"s"}}"#),
+                try task(#"{"id":"t3","name":"Notes",\#(own),"last":{"run":"r1","end":"done","terminal":4}}"#),
+            ], 2000
+        )
+        #expect(mac.rows().map(\.title) == ["Nightly", "The week's issues", "Notes", "Gone"])
+        #expect(mac.rows().map(\.mark) == [.symbol("clock"), .agent("claude"), .symbol("clock"), .symbol("clock")])
+    }
+
+    @Test func aTasksNotificationIsReadInItsParts() throws {
+        func news(_ title: String, _ rest: String = "") throws -> TaskNews? {
+            TaskNews(try notices(notice(1, "tasks", title, rest)).notifications[0])
+        }
+        #expect(try news("Nightly tests failed").map { [$0.name] } == ["Nightly tests"])
+        #expect(try news("Nightly tests failed")?.what == .failed)
+        #expect(try news("A was stopped")?.what == .stopped && news("A switched itself off")?.what == .switchedOff)
+        #expect(try news("A did not start")?.what == .didNotStart && news("A asks you something")?.what == .asks)
+        let made = try news(
+            "Made by a program in Terminal 3",
+            #""body":"“Say “hi””, Weekdays at 09:00. Switch it on in Scheduled Tasks to let it run.""#)
+        #expect(made?.name == "Say “hi”" && made?.what == .made)
+        #expect(try news("Something else") == nil)
+    }
+
+    /// The list as it came last stands, whichever answer comes last.
+    @Test func aLateAnswerDoesNotBringBackAnOldList() throws {
+        let book = InboxBook()
+        let first = book.ask()
+        let second = book.ask()
+        book.take(try notices(notice(2, "done", "New", read: true), revision: 5), asked: second)
+        book.take(try notices(notice(1, "done", "Old"), revision: 4), asked: first)
+        #expect(book.news?.items.map(\.newest.title) == ["New"] && book.revision == 5)
+        // One that does not come leaves what is known, and says so.
+        book.take(nil, asked: book.ask())
+        #expect(book.failed && book.news?.items.count == 1)
+    }
+
+    /// What the person marked stands at once: through a list read before the
+    /// computer had it, and back where it was refused.
+    @Test func whatIsMarkedStandsUntilTheComputerSaysSo() throws {
+        let book = InboxBook()
+        let unread = try notices(notice(1, "done", "One"))
+        let read = try notices(notice(1, "done", "One", read: true))
+        book.take(unread, asked: book.ask())
+        func shows() -> [UInt64] { book.news?.items.flatMap(\.unread) ?? [] }
+        #expect(shows() == [1])
+
+        let press = book.mark([1], read: true)
+        #expect(shows().isEmpty)
+        // A read that was on its way still says unread.
+        let before = book.ask()
+        book.settle(press, taken: true)
+        book.take(unread, asked: before)
+        #expect(shows().isEmpty)
+        // One asked after it was taken is the computer's own word.
+        book.take(read, asked: book.ask())
+        #expect(shows().isEmpty)
+        book.take(unread, asked: book.ask())
+        #expect(shows() == [1])
+
+        let refused = book.mark([1], read: true)
+        book.settle(refused, taken: false)
+        #expect(shows() == [1])
+
+        // The answer to a press that was taken back since changes nothing.
+        let one = book.mark([1], read: true)
+        let two = book.mark([1], read: false)
+        book.settle(one, taken: false)
+        #expect(shows() == [1])
+        book.settle(two, taken: true)
+        #expect(shows() == [1])
+    }
+}

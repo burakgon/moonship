@@ -92,7 +92,7 @@
     <string name="task_how_now">Şimdi Çalıştır</string>
     <string name="task_how_late">Telafi edildi</string>
     <string name="task_how_queued">Öncekinden sonra</string>
-    <string name="task_when_once">Bir kez: %1$s</string>
+    <string name="task_when_once">%1$s, bir kez</string>
     <string name="task_every_minute">Her dakika</string>
     <string name="task_every_hour">Her saat</string>
     <plurals name="task_every_minutes">
@@ -108,8 +108,8 @@
         <item quantity="other">Her %d gün</item>
     </plurals>
     <string name="task_every_day_at">Her gün %1$s</string>
-    <string name="task_weekdays_at">Hafta içi her gün %1$s</string>
-    <string name="task_weekends_at">Hafta sonları %1$s</string>
+    <string name="task_weekdays_at">Hafta içi %1$s</string>
+    <string name="task_weekends_at">Hafta sonu %1$s</string>
     <string name="task_days_at">%1$s günleri %2$s</string>
     <string name="task_and">%1$s ve %2$s</string>
     <string-array name="task_days">
@@ -121,8 +121,8 @@
         <item>Cumartesi</item>
         <item>Pazar</item>
     </string-array>
-    <string name="task_monthly">Her ay, ayın %1$s günü %2$s</string>
-    <string name="task_monthly_last">Her ay, ayın %1$s günü %2$s; o gün olmayan ayda ayın son günü</string>
+    <string name="task_monthly">Her ayın %1$s günü %2$s</string>
+    <string name="task_monthly_last">Her ayın %1$s günü %2$s, o gün yoksa ayın son günü</string>
     <string name="task_cron">Cron satırına göre: %1$s</string>
     <string name="task_today_at">Bugün %1$s</string>
     <string name="task_tomorrow_at">Yarın %1$s</string>

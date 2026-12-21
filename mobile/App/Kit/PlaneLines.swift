@@ -110,7 +110,8 @@ struct NetLine: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: Measure.gap) {
                         sign.frame(width: 20)
-                        text.font(.subheadline.weight(.medium)).lineLimit(4).identified(textID)
+                        text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                            .identified(textID)
                     }
                     button.padding(.leading, 20 + Measure.gap)
                 }
@@ -119,7 +120,9 @@ struct NetLine: View {
             } else {
                 HStack(spacing: Measure.gap) {
                     sign.frame(width: 20)
-                    text.font(.subheadline.weight(.medium)).lineLimit(2).identified(textID)
+                    // What went wrong is told whole, in as many lines as it takes.
+                    text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 6).identified(textID)
                     Spacer(minLength: 6)
                     button
                 }

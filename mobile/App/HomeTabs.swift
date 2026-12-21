@@ -38,20 +38,6 @@ extension EnvironmentValues {
     @Entry var asTab = false
 }
 
-extension Fleet {
-    /// What waits unread, for the Inbox's badge: the bell's own unread where
-    /// it was read with the kinds named (0.31), else the Sidebar's count,
-    /// which leaves the new kinds out.
-    var inboxUnread: Int {
-        computers.filter(\.keepsList).reduce(0) { $0 + Int($1.inboxUnread ?? $1.layout.list?.unread ?? 0) }
-    }
-
-    /// Each computer's list as it changes: its unread read anew.
-    var inboxRevisions: [UInt64] {
-        computers.filter { $0.keepsList && $0.online }.map { $0.layout.list?.revision ?? 0 }
-    }
-}
-
 /// A place (0.32): its list, and what a row opens. Where the window is
 /// regular the two stand side by side, the list about 340 points wide, or up
 /// to the hinge of a book; where it is compact the list pushes what it opens.
@@ -109,47 +95,6 @@ private struct HidesPlaces: ViewModifier {
     @Environment(\.horizontalSizeClass) private var size
     func body(content: Content) -> some View {
         content.toolbarVisibility(inFront && size == .compact ? .hidden : .automatic, for: .tabBar)
-    }
-}
-
-/// Inbox: the bell's list of the computer in front, a menu to choose
-/// another where several keep one.
-struct InboxPage: View {
-    @Environment(Fleet.self) private var fleet
-    @State private var chosen: UUID?
-
-    private var hosts: [Computer] { fleet.computers.filter { $0.online && $0.keepsList } }
-    private var host: Computer? {
-        hosts.first { $0.id == chosen } ?? hosts.first { $0.id == fleet.current?.id } ?? hosts.first
-    }
-
-    var body: some View {
-        Group {
-            if let host {
-                NoticesList(host: host).id(host.id)
-            } else {
-                List {
-                    Text("Connect to a computer to see what finished, asked or failed there.")
-                        .foregroundStyle(Ink.secondary)
-                }
-            }
-        }
-        .navigationTitle("Inbox").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if hosts.count > 1, let host {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("Computer", selection: Binding(get: { host.id }, set: { chosen = $0 })) {
-                            ForEach(hosts) { Text(verbatim: fleet.computerName($0)).tag($0.id) }
-                        }
-                    } label: {
-                        Label { Text(verbatim: fleet.computerName(host)) } icon: { Image(systemName: "chevron.down") }
-                            .labelStyle(.titleAndIcon)
-                    }
-                    .accessibilityIdentifier("inbox-computer")
-                }
-            }
-        }
     }
 }
 

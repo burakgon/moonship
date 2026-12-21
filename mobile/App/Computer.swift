@@ -130,9 +130,8 @@ final class Computer: Identifiable {
     /// Whether this computer's list takes the kinds the phone names (0.31);
     /// nil until asked.
     var listNamesKinds: Bool?
-    /// The unread of the bell's list as read with the kinds named: it counts
-    /// the kinds the Sidebar's count leaves out (0.31).
-    var inboxUnread: UInt32?
+    /// Its notifications as last read, for the Inbox and its badge.
+    let inbox = InboxBook()
     /// Each agent's models as this computer last listed them, by agent.
     var modelLists = [String: [ModelChoice]]()
     /// The agents that listed no models when last asked.

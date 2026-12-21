@@ -1,28 +1,332 @@
 import MoonshipBridge
 import SwiftUI
 
-/// A project's GitHub issues (0.29), asked of the computer the project is
-/// on, which alone talks with GitHub: the list with its filters, an issue's
-/// page with what a person does with it, and an issue opened as a new
-/// workspace whose first words are the issue's.
-struct IssueProject: Hashable, Identifiable {
+// A project's GitHub issues, asked of the computer the project is on, which
+// alone talks with GitHub.
+
+/// A project by its folder, on its computer.
+struct IssueProject: Codable, Hashable {
     let computer: UUID
     let root: String
-    let name: String
-    var id: String { computer.uuidString + "\u{1}" + root }
+}
+
+/// One issue of it.
+struct IssueAt: Hashable {
+    let project: IssueProject
+    let number: Int
+}
+
+/// What of a project's issues is shown.
+struct IssueFilter: Equatable {
+    /// open, closed or all.
+    var state = "open"
+    /// all, mine or assigned.
+    var who = "all"
+    var label: String?
+    var search = ""
+
+    /// It leaves out some of those of its state.
+    var narrow: Bool { who != "all" || label != nil || !search.isEmpty }
+
+    func asks(_ root: String, after cursor: String? = nil) -> [String] {
+        var words = ["issues", "list", root, "--state", state]
+        if who == "mine" { words.append("--mine") }
+        if who == "assigned" { words.append("--assigned") }
+        if let label { words += ["--label", label] }
+        if !search.isEmpty { words += ["--search", String(search.prefix(256))] }
+        if let cursor { words += ["--after", cursor] }
+        return words
+    }
+
+    /// Whether an issue still belongs among them: what GitHub finds lags a
+    /// moment behind what it has.
+    func fits(_ issue: Issue, viewer: String) -> Bool {
+        (state == "all" || issue.open == (state == "open"))
+            && (label == nil || issue.labels.contains { $0.name == label })
+            && (who != "mine" || issue.author == viewer) && (who != "assigned" || issue.assignees.contains(viewer))
+    }
+}
+
+/// What a person does to an issue with one press.
+enum IssueAct: Equatable {
+    case close(planned: Bool)
+    case reopen
+    case assign(Bool)
+    case label(String, Bool)
+
+    func asks(_ root: String, _ number: Int) -> [String] {
+        func words(_ verb: String, _ rest: String...) -> [String] { ["issues", verb, root, String(number)] + rest }
+        return switch self {
+        case .close(let planned): planned ? words("close") : words("close", "not-planned")
+        case .reopen: words("reopen")
+        case .assign(let on): words(on ? "assign" : "unassign")
+        case .label(let name, let on): words("label", name, on ? "on" : "off")
+        }
+    }
+
+    /// Whether the issue stands as it was asked to.
+    func done(_ view: IssueView) -> Bool {
+        switch self {
+        case .close: !view.issue.open
+        case .reopen: view.issue.open
+        case .assign(let on): view.issue.assignees.contains(view.viewer) == on
+        case .label(let name, let on): view.issue.labels.contains { $0.name == name } == on
+        }
+    }
+
+    var doing: String {
+        switch self {
+        case .close: String(localized: "Closing…")
+        case .reopen: String(localized: "Reopening…")
+        case .assign(true): String(localized: "Assigning it to you…")
+        case .assign(false): String(localized: "Taking you off it…")
+        case .label: String(localized: "Changing its labels…")
+        }
+    }
+
+    var did: String {
+        switch self {
+        case .close: String(localized: "Closed.")
+        case .reopen: String(localized: "Reopened.")
+        case .assign(true): String(localized: "Assigned to you.")
+        case .assign(false): String(localized: "No longer assigned to you.")
+        case .label: String(localized: "Labels changed.")
+        }
+    }
+}
+
+/// An issue read whole, its words and its comments as they are drawn.
+struct IssueRead {
+    let view: IssueView
+    let words: [MarkdownBlock]
+    let said: [[MarkdownBlock]]
+
+    init(_ view: IssueView) {
+        self.view = view
+        words = ChatMarkdown.blocks(view.issue.body, open: false)
+        said = view.issue.comments.map { ChatMarkdown.blocks($0.body, open: false) }
+    }
+}
+
+/// The issues of one project, as its computer told them last.
+@MainActor @Observable
+final class IssueBook {
+    typealias Ask = TaskBook.Ask
+
+    let root: String
+    private(set) var listing: IssueListing?
+    /// What the rows are of. Where another filter is chosen by now, they
+    /// are those of before.
+    private(set) var filter = IssueFilter()
+    /// Why the last asking brought nothing.
+    private(set) var refusal: Refusal?
+    /// What programs in Terminals drafted, for the person to send or let go.
+    private(set) var drafts = [IssueDraft]()
+    /// A further page is on its way.
+    private(set) var turning = false
+    private(set) var reads = [Int: IssueRead]()
+    private(set) var refusals = [Int: Refusal]()
+    /// What was pressed and is not done yet, by the issue's number.
+    private(set) var wishes = [Int: [IssueAct]]()
+
+    /// Which asking is the last of each kind: one that answers late is not
+    /// taken over it.
+    @ObservationIgnored private var listed = 0
+    @ObservationIgnored private var drafted = 0
+    @ObservationIgnored private var looked = [Int: Int]()
+    /// One made here, until GitHub finds it.
+    @ObservationIgnored private var made: Issue?
+    @ObservationIgnored private var acting = [Int: Task<Void, Never>]()
+
+    init(root: String) { self.root = root }
+
+    /// Reads the first page anew. Pages read after it stay, unless `whole`.
+    func read(_ filter: IssueFilter, whole: Bool = false, _ ask: Ask) async {
+        listed += 1
+        let stamp = listed
+        let answer = await ask(filter.asks(root))
+        guard stamp == listed, !Task.isCancelled else { return }
+        switch answer.flatMap({ IssueListing($0).map(Result.success) ?? .failure(.unread) }) {
+        case .success(var fresh):
+            if !whole, let listing, filter == self.filter { fresh.keep(after: listing) }
+            for issue in fresh.issues where !filter.fits(issue, viewer: fresh.viewer) { fresh.drop(issue.number) }
+            if let made {
+                if fresh.issues.contains(where: { $0.number == made.number }) {
+                    self.made = nil
+                } else if !filter.narrow, filter.fits(made, viewer: fresh.viewer) {
+                    fresh.put(made)
+                }
+            }
+            listing = fresh
+            refusal = nil
+        case .failure(let why):
+            if filter != self.filter { listing = nil }
+            refusal = why
+        }
+        self.filter = filter
+    }
+
+    /// The page after those that show; why it did not come.
+    func more(_ ask: Ask) async -> Refusal? {
+        guard !turning, let cursor = listing?.cursor else { return nil }
+        let stamp = listed
+        turning = true
+        defer { turning = false }
+        let answer = await ask(filter.asks(root, after: cursor))
+        guard stamp == listed else { return nil }
+        switch answer.flatMap({ IssueListing($0).map(Result.success) ?? .failure(.unread) }) {
+        case .success(let page): listing?.add(page)
+        case .failure(let why): return why
+        }
+        return nil
+    }
+
+    func readDrafts(_ ask: Ask) async {
+        drafted += 1
+        let stamp = drafted
+        guard case .success(let answer) = await ask(["issues", "drafts"]), stamp == drafted else { return }
+        drafts = IssueDraft.list(answer).filter { $0.root == root }
+    }
+
+    /// Reads one issue whole; its row says what it says.
+    @discardableResult
+    func look(_ number: Int, made new: Bool = false, _ ask: Ask) async -> IssueView? {
+        let stamp = (looked[number] ?? 0) + 1
+        looked[number] = stamp
+        let answer = await ask(["issues", "view", root, String(number)])
+        switch answer.flatMap({ IssueView($0).map(Result.success) ?? .failure(.unread) }) {
+        case .success(let view):
+            guard stamp == looked[number] else { return view }
+            reads[number] = IssueRead(view)
+            refusals[number] = nil
+            if new { made = view.issue }
+            guard var listing else { return view }
+            if !filter.fits(view.issue, viewer: view.viewer) {
+                listing.drop(number)
+            } else if listing.issues.contains(where: { $0.number == number }) || new && !filter.narrow {
+                listing.put(view.issue)
+            }
+            self.listing = listing
+            return view
+        case .failure(let why):
+            if stamp == looked[number], !Task.isCancelled { refusals[number] = why }
+            return nil
+        }
+    }
+
+    /// Does it, once what was pressed before it is done: no press is lost.
+    /// Why it was not done; nil once it is.
+    func act(_ act: IssueAct, on number: Int, _ ask: @escaping Ask) async -> Refusal? {
+        wishes[number, default: []].append(act)
+        let before = acting[number]
+        let words = act.asks(root, number)
+        let doing = Task {
+            await before?.value
+            return await ask(words)
+        }
+        acting[number] = Task { _ = await doing.value }
+        let answer = await doing.value
+        let view = await look(number, ask)
+        if let at = wishes[number]?.firstIndex(of: act) { wishes[number]?.remove(at: at) }
+        guard case .failure(let why) = answer else { return nil }
+        // No answer came, and it was done all the same.
+        if why.unanswered, let view, act.done(view) { return nil }
+        return why
+    }
+
+    /// Whether an issue has a label, or will once what was pressed is done.
+    func has(_ label: String, _ issue: Issue) -> Bool {
+        for case .label(label, let on) in (wishes[issue.number] ?? []).reversed() { return on }
+        return issue.labels.contains { $0.name == label }
+    }
+
+    func assigned(_ issue: Issue, to viewer: String) -> Bool {
+        for case .assign(let on) in (wishes[issue.number] ?? []).reversed() { return on }
+        return issue.assignees.contains(viewer)
+    }
+}
+
+extension Refusal {
+    /// It answered, in words this app does not know: what was asked may be done.
+    static var unread: Refusal { Refusal(String(localized: "Its answer could not be read."), unanswered: true) }
+}
+
+/// A workspace that works on an issue, and what the agent there is at,
+/// where it works or wants the person.
+struct IssueWork {
+    let row: Projects.Row
+    var agent = ""
+    var state: StatusGlyph.State?
+
+    /// "Claude Code is working"; nil while no agent is at it.
+    var says: String? {
+        switch state {
+        case .working: String(localized: "\(agent) is working")
+        case .question, .limit: String(localized: "\(agent) waits for you")
+        case .failed: String(localized: "\(agent) stopped with an error")
+        default: nil
+        }
+    }
+}
+
+extension Computer {
+    /// The workspaces that work on issues of the project at `root`, by the
+    /// issue's number: of several, the one whose agent asks most.
+    func issueWork(in root: String) -> [Int: IssueWork] {
+        func weight(_ state: StatusGlyph.State?) -> Int {
+            switch state {
+            case .question, .limit: 3
+            case .failed: 2
+            case .working: 1
+            default: 0
+            }
+        }
+        var found = [Int: IssueWork]()
+        for entry in entries where entry.root == root {
+            guard let item = entry.row.workspace, entry.start == nil,
+                let number = IssueOfWorkspace.number(name: item.name, branch: item.branch)
+            else { continue }
+            var work = IssueWork(row: entry.row)
+            for agent in entry.agents {
+                let state: StatusGlyph.State? =
+                    InboxComputer.waits(agent.state, plan: layout.list?.plans[agent.id], now: clockNow)
+                        || agent.state == .working ? .init(agent.state) : nil
+                guard weight(state) > weight(work.state) else { continue }
+                work.state = state
+                work.agent = agent.maker ?? agent.name
+            }
+            if let now = found[number], weight(now.state) >= weight(work.state) { continue }
+            found[number] = work
+        }
+        return found
+    }
 }
 
 enum IssueWords {
+    /// What the computer says where a project is on no GitHub.
+    static let noRepository = "This project has no GitHub repository among its remotes."
+
     static func refusal(_ words: String) -> String {
         if words == "Unknown Projects command." || words == "Update Moonship on that computer to see its issues here." {
             return String(localized: "Update Moonship on that computer to see its issues here.")
         }
-        return ChatWords.sentences(words)
+        // The command it names keeps its options whole at a line's end.
+        return ChatWords.sentences(words).replacingOccurrences(of: " --", with: " -\u{2060}-\u{2060}")
     }
 
-    static func ago(_ at: Double) -> String {
-        at > 0 ? TaskTime.fromNow(at, now: Date.now.timeIntervalSince1970) : ""
+    /// "3 days"; empty where it is not told. The system sets the Turkish
+    /// "3 gün" closer than "3 hafta": here they stand alike.
+    static func age(_ at: Double, now: Double = Date.now.timeIntervalSince1970) -> String {
+        at > 0 ? ConversationAge.spoken(seconds: seconds(at, now)).replacing("\u{202F}", with: "\u{A0}") : ""
     }
+
+    /// "3 days ago".
+    static func ago(_ at: Double, now: Double = Date.now.timeIntervalSince1970) -> String {
+        guard at > 0 else { return "" }
+        return seconds(at, now) < 60 ? String(localized: "just now") : String(localized: "\(age(at, now: now)) ago")
+    }
+
+    private static func seconds(_ at: Double, _ now: Double) -> Int { Int(max(0, min(now - at, 1e12))) }
 
     static func state(_ issue: Issue) -> String {
         issue.open
@@ -30,550 +334,35 @@ enum IssueWords {
             : issue.reason == "not_planned" ? String(localized: "Closed as not planned") : String(localized: "Closed")
     }
 
-    static func ink(_ issue: Issue) -> Color { issue.open ? Ink.done : Color(rgb: 0xa371f7) }
-
-    /// The workspace that works on issue `number` of the project at `root`.
-    @MainActor static func workspace(_ number: Int, root: String, on host: Computer) -> Projects.Row? {
-        host.projects.rows.first { row in
-            guard let item = row.workspace, item.root == root else { return false }
-            return IssueOfWorkspace.number(name: item.name, branch: item.branch) == number
-        }
-    }
-}
-
-/// A label as GitHub colours it.
-struct IssueLabelPill: View {
-    let label: IssueLabel
-    var body: some View {
-        let hex = UInt32(label.color, radix: 16) ?? 0x888888
-        Text(verbatim: label.name).font(.caption.weight(.medium)).lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Color(rgb: hex).opacity(0.22), in: .capsule)
-            .overlay(Capsule().strokeBorder(Color(rgb: hex).opacity(0.6), lineWidth: 1))
-    }
-}
-
-struct IssuesPage: View {
-    let computer: UUID?
-    let root: String?
-    @Environment(Fleet.self) private var fleet
-    @State private var chosen: IssueProject?
-    @State private var listing: IssueListing?
-    @State private var problem: String?
-    /// Each list asked, so that only the last asked is shown.
-    @State private var asked = 0
-    @State private var state = "open"
-    @State private var who = "all"
-    @State private var label: String?
-    @State private var search = ""
-    @State private var making = false
-    /// What programs in Terminals drafted, for the person to send or let go.
-    @State private var drafts = [IssueDraft]()
-    @State private var draft: IssueDraft?
-
-    /// Every project of a connected computer that is in Git.
-    private var projects: [IssueProject] {
-        fleet.computers.filter { $0.online && $0.profile.mode == .moonship }.flatMap { host in
-            host.projects.groups.compactMap { group -> IssueProject? in
-                guard let primary = group.primary, primary.isGit else { return nil }
-                return IssueProject(computer: host.id, root: primary.root, name: host.projects.projectName(group))
-            }
-        }
+    static func symbol(_ issue: Issue) -> String {
+        issue.open ? "smallcircle.filled.circle" : issue.reason == "not_planned" ? "slash.circle" : "checkmark.circle"
     }
 
-    private var host: Computer? { chosen.flatMap { project in fleet.computers.first { $0.id == project.computer } } }
-    private var several: Bool { Set(projects.map(\.computer)).count > 1 }
-    private var filtered: Bool { !search.isEmpty || label != nil || who != "all" }
-
-    var body: some View {
-        List {
-            if projects.isEmpty {
-                Text("Open a folder of a project on GitHub first: its issues show here.").foregroundStyle(Ink.secondary)
-            } else {
-                Section { filters }
-                Section {
-                    if let problem {
-                        Text(verbatim: problem).foregroundStyle(Ink.failed)
-                        Button("Try Again") { Task { await read() } }
-                    } else if let listing, let host, let chosen {
-                        ForEach(drafts.filter { $0.root == chosen.root }) { draft in
-                            Button {
-                                self.draft = draft
-                            } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Circle().strokeBorder(Ink.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(verbatim: draft.title).lineLimit(2)
-                                        Text(
-                                            verbatim: String(
-                                                localized: "Draft by \(TaskWords.madeBy(draft.by)) · not sent")
-                                        )
-                                        .font(.subheadline).foregroundStyle(Ink.waitingText).lineLimit(1)
-                                    }
-                                }
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        if listing.issues.isEmpty {
-                            Text(filtered ? "No issue fits these filters." : "No issues here.").foregroundStyle(Ink.secondary)
-                        }
-                        ForEach(listing.issues) { issue in
-                            NavigationLink {
-                                IssuePage(host: host, project: chosen, number: issue.number, viewer: listing.viewer)
-                            } label: {
-                                row(issue, on: host, root: chosen.root)
-                            }
-                            .accessibilityIdentifier("issue-\(issue.number)")
-                        }
-                    } else {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Asking GitHub…").foregroundStyle(Ink.secondary)
-                        }
-                    }
-                }
-            }
-        }
-        .searchable(text: $search, prompt: Text("Search issues"))
-        .onSubmit(of: .search) { Task { await read() } }
-        .sheetTitle("Issues")
-        .toolbar {
-            if chosen != nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("New Issue", systemImage: "plus") { making = true }.accessibilityIdentifier("issue-new")
-                }
-            }
-        }
-        .sheet(isPresented: $making) {
-            if let host, let chosen {
-                NavigationStack { NewIssueForm(host: host, project: chosen, draft: nil) { Task { await read() } } }
-            }
-        }
-        .sheet(item: $draft) { draft in
-            if let host, let chosen {
-                NavigationStack { NewIssueForm(host: host, project: chosen, draft: draft) { Task { await read() } } }
-            }
-        }
-        .task {
-            // The first choice reads by its change.
-            if chosen == nil { choose() } else { await read() }
-        }
-        // Projects a computer tells after the page opened.
-        .onChange(of: projects.map(\.id)) { if chosen == nil { choose() } }
-        .onChange(of: chosen) {
-            // Another project's list is never shown under this one's name.
-            listing = nil
-            problem = nil
-            label = nil
-            Task { await read() }
-        }
-        .onChange(of: state) { Task { await read() } }
-        .onChange(of: who) { Task { await read() } }
-        .onChange(of: label) { Task { await read() } }
-        .onChange(of: search) { if search.isEmpty { Task { await read() } } }
-        .refreshable { await read() }
-        .accessibilityIdentifier("issues-page")
+    /// GitHub's own colours of an issue open, done and given up.
+    static func ink(_ issue: Issue) -> Color {
+        issue.open ? Ink.done : issue.reason == "not_planned" ? Ink.secondary : Color(rgb: 0xa371f7)
     }
 
-    /// The project asked for, else the first of its computer, else the first.
-    private func choose() {
-        chosen =
-            projects.first { $0.computer == computer && $0.root == root } ?? projects.first { $0.computer == computer }
-            ?? projects.first
+    static func comments(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 comment") : String(localized: "\(count) comments")
     }
 
-    @ViewBuilder private var filters: some View {
-        if projects.count > 1 {
-            Picker("Project", selection: $chosen) {
-                ForEach(projects) { project in
-                    let computer = fleet.computers.first { $0.id == project.computer }.map(fleet.computerName) ?? ""
-                    Text(verbatim: several ? project.name + " · " + computer : project.name).tag(Optional(project))
-                }
-            }
-        }
-        Picker("Show", selection: $state) {
-            Text(String(localized: "issue.open", defaultValue: "Open")).tag("open")
-            Text("Closed").tag("closed")
-            Text("Open and Closed").tag("all")
-        }
-        Picker("Whose", selection: $who) {
-            Text("Everyone's").tag("all")
-            Text("Opened by Me").tag("mine")
-            Text("Assigned to Me").tag("assigned")
-        }
-        if let labels = listing?.labels, !labels.isEmpty {
-            Picker("Label", selection: $label) {
-                Text("Any Label").tag(String?.none)
-                ForEach(labels) { label in Text(verbatim: label.name).tag(Optional(label.name)) }
-            }
-        }
+    /// The second line of its row: "#41 · dana · 3 days · 2 comments", or
+    /// who is at work on it.
+    static func second(_ issue: Issue, work: IssueWork?, now: Double = Date.now.timeIntervalSince1970) -> String {
+        let facts =
+            work?.says.map { [$0] } ?? [
+                issue.author, age(issue.created, now: now), issue.said > 0 ? comments(issue.said) : "",
+                work == nil ? "" : String(localized: "has a workspace"),
+            ]
+        return (["#\(issue.number)"] + facts).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func row(_ issue: Issue, on host: Computer, root: String) -> some View {
-        let working = IssueWords.workspace(issue.number, root: root, on: host)
-        var second = "#\(issue.number) · \(issue.author)"
-        if issue.created > 0 { second += " · " + IssueWords.ago(issue.created) }
-        if issue.commentCount > 0 {
-            second += " · " + (issue.commentCount == 1 ? String(localized: "1 comment") : String(localized: "\(issue.commentCount) comments"))
-        }
-        if let item = working?.workspace { second = "#\(issue.number) · " + String(localized: "in \(host.projects.workspaceName(item))") }
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Circle().fill(IssueWords.ink(issue)).frame(width: 9, height: 9)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: issue.title).lineLimit(2)
-                Text(verbatim: second).font(.subheadline).foregroundStyle(working == nil ? Ink.secondary : Ink.working)
-                    .lineLimit(1)
-                if !issue.labels.isEmpty {
-                    HStack(spacing: 4) { ForEach(issue.labels.prefix(4)) { IssueLabelPill(label: $0) } }
-                }
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func read() async {
-        guard let chosen, let host else { return }
-        asked += 1
-        let stamp = asked
-        var words = ["issues", "list", chosen.root, "--state", state]
-        if who == "mine" { words.append("--mine") }
-        if who == "assigned" { words.append("--assigned") }
-        if let label { words += ["--label", label] }
-        let search = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !search.isEmpty { words += ["--search", String(search.prefix(256))] }
-        if case .success(let answer) = await host.projectAnswer(["issues", "drafts"]), stamp == asked {
-            drafts = IssueDraft.list(answer)
-        }
-        let answer = await host.projectAnswer(words)
-        guard stamp == asked, chosen == self.chosen else { return }
-        switch answer {
-        case .success(let answer):
-            listing = IssueListing(answer)
-            problem = listing == nil ? String(localized: "Its answer could not be read.") : nil
-        case .failure(let why):
-            listing = nil
-            problem = IssueWords.refusal(why.words)
-        }
-    }
-}
-
-/// One issue: its facts, what a person does with it, its words and what
-/// was said since.
-struct IssuePage: View {
-    let host: Computer
-    let project: IssueProject
-    let number: Int
-    let viewer: String
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.openURL) private var openURL
-    @State private var view: IssueView?
-    @State private var problem: String?
-    @State private var busy: String?
-    @State private var notice: String?
-    @State private var comment = ""
-    /// Start was pressed and the issue's pictures are on their way.
-    @State private var getting = false
-
-    var body: some View {
-        List {
-            if let problem {
-                Section {
-                    Text(verbatim: problem).foregroundStyle(Ink.failed)
-                    Button("Try Again") { Task { await read() } }
-                }
-            }
-            if let view {
-                head(view.issue, labels: view.labels)
-                words(view.issue)
-                said(view.issue)
-            } else if problem == nil {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Reading…").foregroundStyle(Ink.secondary)
-                }
-            }
-        }
-        .navigationTitle(Text(verbatim: "#\(number)"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let url = view?.issue.page {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Open on GitHub", systemImage: "safari") { openURL(url) }
-                }
-            }
-        }
-        .task { await read() }
-        .refreshable { await read() }
-        .accessibilityIdentifier("issue-page")
-    }
-
-    @ViewBuilder private func head(_ issue: Issue, labels: [IssueLabel]) -> some View {
-        let working = IssueWords.workspace(issue.number, root: project.root, on: host)
-        let mine = issue.assignees.contains(view?.viewer ?? viewer)
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: issue.title).font(.headline)
-                Text(verbatim: facts(issue)).font(.subheadline).foregroundStyle(issue.open ? Ink.done : Ink.secondary)
-                if !issue.labels.isEmpty {
-                    HStack(spacing: 4) { ForEach(issue.labels.prefix(6)) { IssueLabelPill(label: $0) } }
-                }
-                let more = [
-                    issue.assignees.isEmpty ? "" : String(localized: "Assigned to \(issue.assignees.joined(separator: ", "))"),
-                    issue.milestone.isEmpty ? "" : String(localized: "Milestone: \(issue.milestone)"),
-                    working.flatMap(\.workspace).map { String(localized: "Worked on in \(host.projects.workspaceName($0))") } ?? "",
-                ].filter { !$0.isEmpty }
-                if !more.isEmpty { Text(verbatim: more.joined(separator: " · ")).font(.subheadline).foregroundStyle(Ink.secondary) }
-            }
-            .padding(.vertical, 4)
-            .accessibilityElement(children: .combine)
-            if let working, let id = host.projects.preferred(in: working) {
-                Button("Open Its Workspace", systemImage: "arrow.right.circle") {
-                    fleet.panel = nil
-                    fleet.select(host, id)
-                }
-                .fontWeight(.semibold)
-                Button(getting ? "Getting Its Pictures…" : "Start Another", systemImage: "plus") { start(issue) }
-                    .disabled(getting)
-            } else {
-                Button(getting ? "Getting Its Pictures…" : "Start a Workspace", systemImage: "plus") { start(issue) }
-                    .fontWeight(.semibold).accessibilityIdentifier("issue-start").disabled(getting)
-            }
-            Menu {
-                if issue.open {
-                    Button("Close as Done", systemImage: "checkmark.circle") { act(["close"], String(localized: "Closing…")) }
-                    Button("Close as Not Planned", systemImage: "slash.circle") {
-                        act(["close", "not-planned"], String(localized: "Closing…"))
-                    }
-                } else {
-                    Button("Reopen", systemImage: "arrow.uturn.backward.circle") { act(["reopen"], String(localized: "Reopening…")) }
-                }
-                Button(mine ? "Unassign Me" : "Assign to Me", systemImage: mine ? "person.badge.minus" : "person.badge.plus") {
-                    act([mine ? "unassign" : "assign"], mine ? String(localized: "Taking you off it…") : String(localized: "Assigning it to you…"))
-                }
-                if !labels.isEmpty {
-                    Menu("Labels…", systemImage: "tag") {
-                        ForEach(labels) { label in
-                            let has = issue.labels.contains { $0.name == label.name }
-                            Button {
-                                act(["label", label.name, has ? "off" : "on"], String(localized: "Changing its labels…"))
-                            } label: {
-                                if has { Label(label.name, systemImage: "checkmark") } else { Text(verbatim: label.name) }
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
-            }
-            .disabled(busy != nil || !host.canInteract)
-            if let busy {
-                Text(verbatim: busy).font(.subheadline).foregroundStyle(Ink.secondary)
-            } else if let notice {
-                Text(verbatim: notice).font(.subheadline).foregroundStyle(Ink.done)
-            }
-        }
-    }
-
-    @ViewBuilder private func words(_ issue: Issue) -> some View {
-        Section {
-            if issue.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("No description.").foregroundStyle(Ink.secondary)
-            } else {
-                ChatMarkdownView(blocks: ChatMarkdown.blocks(issue.body, open: false)).textSelection(.enabled)
-            }
-            if issue.pictures > 0 {
-                Text("Its pictures show on GitHub.").font(.footnote).foregroundStyle(Ink.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder private func said(_ issue: Issue) -> some View {
-        Section {
-            if issue.commentCount > 0 {
-                Text(
-                    verbatim: issue.commentCount == 1
-                        ? String(localized: "1 earlier comment is on GitHub.")
-                        : String(localized: "\(issue.commentCount) earlier comments are on GitHub."))
-                    .font(.footnote).foregroundStyle(Ink.secondary)
-            }
-            ForEach(issue.comments) { said in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: [said.author, IssueWords.ago(said.created)].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
-                    ChatMarkdownView(blocks: ChatMarkdown.blocks(said.body, open: false)).textSelection(.enabled)
-                    if said.pictures > 0 {
-                        Text("Its pictures show on GitHub.").font(.footnote).foregroundStyle(Ink.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            VStack(alignment: .trailing, spacing: 8) {
-                TextField("Write a comment", text: $comment, axis: .vertical).lineLimit(1...8)
-                Button("Comment") {
-                    let body = comment
-                    act(["comment", body], String(localized: "Commenting…")) { comment = "" }
-                }
-                .fontWeight(.semibold)
-                .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy != nil || !host.canInteract)
-                .accessibilityIdentifier("issue-comment")
-            }
-        }
-    }
-
-    private func facts(_ issue: Issue) -> String {
-        let state = IssueWords.state(issue)
-        guard issue.created > 0 else { return "#\(issue.number) · \(state)" }
-        return "#\(issue.number) · " + String(localized: "\(state) · opened \(IssueWords.ago(issue.created)) by \(issue.author)")
-    }
-
-    /// The New Workspace sheet with the issue's words in its field: its
-    /// title names the workspace and its branch, its last line closes it.
-    /// The pictures of its words go with them, fetched first by the phone
-    /// as the window fetches them; one that does not come stays on GitHub.
-    private func start(_ issue: Issue) {
-        guard host.projects.groups.contains(where: { $0.primary?.root == project.root }), !getting else { return }
-        getting = !issue.pictureAddresses.isEmpty
-        Task {
-            let files = await IssuePictures.fetch(issue.pictureAddresses)
-            getting = false
-            guard let item = host.projects.groups.first(where: { $0.primary?.root == project.root })?.primary else { return }
-            let draft = fleet.startDraft
-            draft.computer = host.id
-            draft.source = item
-            draft.row = nil
-            draft.put(issue.firstWords, files: files)
-            draft.problem = nil
-            fleet.panel = .newWorkspace(host.id, item)
-        }
-    }
-
-    private func read() async {
-        switch await host.projectAnswer(["issues", "view", project.root, String(number)]) {
-        case .success(let answer):
-            view = IssueView(answer)
-            problem = view == nil ? String(localized: "Its answer could not be read.") : nil
-        case .failure(let why): problem = IssueWords.refusal(why.words)
-        }
-    }
-
-    private func act(_ words: [String], _ doing: String, then: @escaping () -> Void = {}) {
-        guard busy == nil else { return }
-        busy = doing
-        notice = nil
-        Task {
-            let verb = words[0]
-            let answer = await host.projectAnswer(["issues", verb, project.root, String(number)] + words.dropFirst())
-            busy = nil
-            switch answer {
-            case .success:
-                then()
-                notice =
-                    switch verb {
-                    case "comment": String(localized: "Commented.")
-                    case "close": String(localized: "Closed.")
-                    case "reopen": String(localized: "Reopened.")
-                    case "assign": String(localized: "Assigned to you.")
-                    case "unassign": String(localized: "No longer assigned to you.")
-                    default: String(localized: "Labels changed.")
-                    }
-                await read()
-            case .failure(let why): problem = IssueWords.refusal(why.words)
-            }
-        }
-    }
-}
-
-/// A new issue: a title and its words, sent by the computer; or a
-/// program's draft, read, then sent or discarded.
-private struct NewIssueForm: View {
-    let host: Computer
-    let project: IssueProject
-    let draft: IssueDraft?
-    let made: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var title = ""
-    @State private var words = ""
-    @State private var sending = false
-    @State private var refused: String?
-    @State private var filled = false
-
-    var body: some View {
-        Form {
-            Section {
-                TextField("What is wrong or wanted, in a line.", text: $title).accessibilityIdentifier("issue-title")
-            } header: {
-                Text("Title")
-            }
-            Section {
-                TextField("Steps to see it, and what you expected", text: $words, axis: .vertical).lineLimit(4...14)
-            } header: {
-                Text("Description")
-            } footer: {
-                Text("Markdown, as GitHub reads it: what happens, what should, and how to see it.")
-            }
-            if let draft {
-                Section {
-                    Text(
-                        verbatim: String(
-                            localized:
-                                "Drafted by \(TaskWords.madeBy(draft.by)). Nothing goes to GitHub until you press Make Issue."
-                        )
-                    )
-                    .font(.subheadline).foregroundStyle(Ink.waitingText)
-                    Button("Discard Draft", role: .destructive) {
-                        Task {
-                            switch await host.projectAnswer(["issues", "drop-draft", draft.id]) {
-                            case .success:
-                                made()
-                                dismiss()
-                            case .failure(let why): refused = IssueWords.refusal(why.words)
-                            }
-                        }
-                    }
-                    .disabled(sending)
-                }
-            }
-            if let refused { Text(verbatim: refused).foregroundStyle(Ink.failed) }
-        }
-        .onAppear {
-            guard !filled, let draft else { return }
-            filled = true
-            title = draft.title
-            words = draft.body
-        }
-        .navigationTitle(Text("New Issue in \(project.name)"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(sending ? "Making…" : "Make Issue") { make() }
-                    .disabled(sending || !host.canInteract)
-                    .accessibilityIdentifier("issue-make")
-            }
-        }
-    }
-
-    private func make() {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else {
-            refused = String(localized: "An issue needs a title.")
-            return
-        }
-        sending = true
-        refused = nil
-        Task {
-            defer { sending = false }
-            switch await host.projectAnswer(["issues", "new", project.root, title, words]) {
-            case .success:
-                // A draft sent is let go.
-                if let draft { _ = await host.projectAnswer(["issues", "drop-draft", draft.id]) }
-                made()
-                dismiss()
-            case .failure(let why): refused = IssueWords.refusal(why.words)
-            }
-        }
+    /// Under a draft's title: who wrote it, and that it goes nowhere by itself.
+    static func drafted(by: String) -> String {
+        by.lowercased().hasPrefix("a program") || by.isEmpty
+            ? String(localized: "A program wrote it; it waits for you to send it")
+            : String(localized: "An agent wrote it; it waits for you to send it")
     }
 }
 

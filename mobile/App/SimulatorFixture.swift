@@ -163,11 +163,16 @@
         ///   `nokeyboard` puts it away (`list` and `place` do so too).
         /// - `page:changes|files|project|pull|sessions|compose|send|rename|close|copy`:
         ///   that page of the Terminal in front.
-        /// - `sheet:settings|computers|address|computer|pairing|code|discover|keys|tasks|issues|
-        ///   resume|new-workspace|add-project|browser|screens|new-task`.
+        /// - `sheet:settings|computers|address|computer|pairing|code|discover|keys|
+        ///   resume|new-workspace|add-project|browser|screens`.
         ///   `discover` browses the network around (Bonjour): not for the lab.
         /// - `net:connecting|offline|sign-in`: what the computer in front says
         ///   of its connection, for a picture: the connection itself stands.
+        /// - `task[:NAME]`, `issue[:NUMBER]`: that one's page, NAME part of the
+        ///   task's; none: the first. After `place:` and a `wait`: they are
+        ///   among those their place has read.
+        /// - `sheet:new-task|edit-task|new-issue|comment`: the form of a task or
+        ///   an issue; the task and the issue whose page is open.
         /// - `wait:MS`: a pause between two steps.
         ///
         /// A step that cannot be taken writes why to the app's tmp/MoonshipRoute.txt.
@@ -279,8 +284,6 @@
                 case "code": panel = .pairingCode
                 case "discover": panel = .discover
                 case "keys": panel = .keyBar
-                case "tasks": panel = .tasks
-                case "issues": panel = .issues(host.id, nil)
                 case "resume": panel = .resume(host.id)
                 case "new-workspace": startWorkspace()
                 case "add-project": panel = .addProject(host.id)
@@ -288,10 +291,33 @@
                 case "screens": panel = .live(host.id, nil)
                 case "new-task":
                     homeTab = .tasks
-                    compactColumn = .sidebar
                     newTask(on: host)
+                case "edit-task":
+                    guard let task = taskBook(host).tasks.first(where: { $0.id == tasksPlace.chosen?.id }) else {
+                        return "no task is open"
+                    }
+                    editTask(task, on: host)
+                case "new-issue":
+                    guard let project = issuesPlace.project else { return "no project" }
+                    issuesPlace.writing.begin(in: project)
+                case "comment":
+                    guard let issue = issuesPlace.chosen else { return "no issue is open" }
+                    issuesPlace.writing.openComment(on: issue)
                 default: return "no sheet \(value)"
                 }
+            case "task":
+                let tasks = taskBook(host).tasks
+                guard
+                    let task = tasks.first(where: { value.isEmpty || $0.name.localizedCaseInsensitiveContains(value) })
+                else { return "no task \(value)" }
+                openTask(task.id, on: host)
+            case "issue":
+                guard let project = issuesPlace.project else { return "no project" }
+                let issues = issuesPlace.book(project).listing?.issues ?? []
+                guard let issue = issues.first(where: { value.isEmpty || String($0.number) == value }) else {
+                    return "no issue \(value)"
+                }
+                openIssue(IssueAt(project: project, number: issue.number))
             case "find":
                 // Find with its words, at the foot of what is in front.
                 guard let terminal = host.selectedTerminal else { return "no Terminal in front" }

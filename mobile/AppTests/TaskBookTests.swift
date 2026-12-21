@@ -1,0 +1,372 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+@MainActor @Suite struct TaskBookTests {
+    /// A task as its computer tells it.
+    private func task(_ id: String, _ name: String = "Nightly", _ rest: String = #""on":true"#) -> String {
+        #"{"id":"\#(id)","name":"\#(name)","words":"Run the tests","place":{"kind":"new","folder":"/w/orbit"},"edited":"00ff",\#(rest)}"#
+    }
+    private func list(_ tasks: String..., now: Int = 1_797_000_000) throws -> ChatValue {
+        try told(#"{"version":1,"now":\#(now),"zone":0,"tasks":[\#(tasks.joined(separator: ","))]}"#)
+    }
+    private func store() -> UserDefaults {
+        let name = "task-tests-" + UUID().uuidString
+        return UserDefaults(suiteName: name)!
+    }
+
+    // MARK: The book
+
+    /// A list asked for first and told last is old news.
+    @Test func aLateListDoesNotReplaceANewerOne() async throws {
+        let mac = AskedComputer { _ in .failure(.silence) }
+        let book = TaskBook()
+        let old = try list(task("t1", "Old"))
+        let new = try list(task("t1", "New"))
+        mac.holds = { _ in true }
+        mac.answers = { _ in .success(old) }
+        async let first = book.read(mac.ask)
+        await mac.held(1)
+        mac.answers = { _ in .success(new) }
+        async let second = book.read(mac.ask)
+        await mac.held(2)
+        mac.letGo(1)
+        #expect(await second)
+        mac.letGo()
+        #expect(await first == false && book.task("t1")?.name == "New")
+    }
+
+    /// A list that did not come leaves the one before, and says so.
+    @Test func aListThatDoesNotComeLeavesTheOneBefore() async throws {
+        let tasks = try list(task("t1"))
+        let mac = AskedComputer { _ in .success(tasks) }
+        let book = TaskBook()
+        await book.read(mac.ask)
+        mac.answers = { _ in .failure(.silence) }
+        await book.read(mac.ask)
+        #expect(book.tasks.count == 1 && book.stale)
+        mac.answers = { _ in .success(tasks) }
+        await book.read(mac.ask)
+        #expect(!book.stale)
+        // One of before scheduled tasks says what to do.
+        let older = TaskBook()
+        await older.read { _ in .failure(Refusal("Unknown Projects command.")) }
+        #expect(older.older && older.tasks.isEmpty)
+    }
+
+    /// The switch stands as it was pressed last, however fast; the presses
+    /// between are not sent.
+    @Test func theLastPressOfASwitchIsTheOneThatStands() async throws {
+        var on = true
+        let tasks: (Bool) throws -> ChatValue = { try self.list(self.task("t1", "Nightly", #""on":\#($0)"#)) }
+        let mac = AskedComputer { _ in .failure(.silence) }
+        mac.answers = { words in
+            if words[1] == "pause" { on = false }
+            if words[1] == "resume" { on = true }
+            return (try? tasks(on)).map { .success($0) } ?? .failure(.silence)
+        }
+        let book = TaskBook()
+        await book.read(mac.ask)
+        mac.holds = { $0[1] == "pause" }
+        async let off = book.turn("t1", false, mac.ask)
+        await mac.held(1)
+        // Pressed twice more while the first is on its way.
+        #expect(await book.turn("t1", true, mac.ask) == nil)
+        #expect(await book.turn("t1", false, mac.ask) == nil)
+        #expect(await book.turn("t1", true, mac.ask) == nil)
+        #expect(try book.isOn(#require(book.task("t1"))))
+        mac.letGo()
+        #expect(await off == nil)
+        #expect(mac.count("tasks pause") == 1 && mac.count("tasks resume") == 1)
+        #expect(try book.isOn(#require(book.task("t1"))) && book.wishes.isEmpty)
+    }
+
+    @Test func aRefusedSwitchGoesBackAndALostAnswerIsNoRefusal() async throws {
+        let on = try list(task("t1"))
+        let off = try list(task("t1", "Nightly", #""on":false"#))
+        let mac = AskedComputer { $0[1] == "pause" ? .failure(Refusal("No.")) : .success(on) }
+        let book = TaskBook()
+        await book.read(mac.ask)
+        #expect(await book.turn("t1", false, mac.ask) == Refusal("No."))
+        #expect(try book.isOn(#require(book.task("t1"))))
+        // The computer did it, and its answer was lost on the way.
+        mac.answers = { $0[1] == "pause" ? .failure(.silence) : .success(off) }
+        #expect(await book.turn("t1", false, mac.ask) == nil)
+        #expect(try !book.isOn(#require(book.task("t1"))))
+    }
+
+    /// One task's order does not hold up another's, and is not given twice.
+    @Test func eachTaskIsOnAnOrderOfItsOwn() async throws {
+        let tasks = try list(task("t1"), task("t2"))
+        let mac = AskedComputer { _ in .success(tasks) }
+        let book = TaskBook()
+        await book.read(mac.ask)
+        mac.holds = { $0 == ["tasks", "stop", "t1"] }
+        async let first = book.act("stop", "t1", mac.ask, pauses: [])
+        await mac.held(1)
+        #expect(book.orders == ["t1": "stop"])
+        #expect(await book.act("stop", "t1", mac.ask, pauses: []) == nil)
+        #expect(await book.act("stop", "t2", mac.ask, pauses: []) != nil)
+        mac.letGo()
+        #expect(await first != nil && book.orders.isEmpty)
+        #expect(mac.count("tasks stop t1") == 1 && mac.count("tasks stop t2") == 1)
+    }
+
+    /// Run Now is not over once the computer took it: the run shows a
+    /// moment after.
+    @Test func aRunIsFollowedUntilItShows() async throws {
+        let before = try list(task("t1", "Nightly", #""on":true,"last":{"run":"r1","end":"done"}"#))
+        let after = try list(task("t1", "Nightly", #""on":true,"running":true,"last":{"run":"r2","end":"running"}"#))
+        let runs = try told(#"{"version":1,"runs":[{"run":"r1","end":"done"}]}"#)
+        var reads = 0
+        let mac = AskedComputer { words in
+            switch words[1] {
+            case "list":
+                reads += 1
+                return .success(reads > 2 ? after : before)
+            case "history": return .success(runs)
+            default: return .success(.object([:]))
+            }
+        }
+        let book = TaskBook()
+        await book.read(mac.ask)
+        var taken = 0
+        _ = await book.act("run", "t1", mac.ask, pauses: [.zero, .zero, .zero]) { taken += 1 }
+        #expect(taken == 1 && book.task("t1")?.running == true && book.orders.isEmpty)
+        // It stops asking once the run shows.
+        #expect(mac.count("tasks list") == 3)
+    }
+
+    // MARK: The form
+
+    private func form(_ name: String, _ words: String = "Run the tests") -> TaskForm {
+        var form = TaskForm(today: "2026-12-20", project: "/w/orbit")
+        form.name = name
+        form.words = words
+        return form
+    }
+
+    /// What was written stays: under another form, through the end of the
+    /// app, and is back where it was left.
+    @Test func whatWasWrittenComesBack() throws {
+        let store = store()
+        let mac = UUID()
+        let draft = TaskDraft(store: store)
+        draft.begin(on: mac, form: form(""))
+        #expect(!draft.changed && store.data(forKey: "task-draft") == nil)
+        draft.form.name = "Weekly report"
+        // Another is begun over it.
+        draft.begin(on: mac, form: form(""))
+        #expect(draft.form.name.isEmpty && !draft.back)
+        draft.form.name = "Second"
+
+        let again = TaskDraft(store: store)
+        #expect(again.resume { $0.computer == mac && $0.editing == nil })
+        #expect(again.form.name == "Second" && again.back)
+        again.end()
+        #expect(again.resume { $0.editing == nil } && again.form.name == "Weekly report")
+        again.end()
+        #expect(!again.resume { _ in true } && store.data(forKey: "task-draft") == nil)
+    }
+
+    /// An edit never writes over a new task's words, nor over another task's.
+    @Test func eachTasksEditIsKeptApart() throws {
+        let store = store()
+        let mac = UUID()
+        func read(_ id: String) throws -> ScheduledTask {
+            try #require(ScheduledTasks(list(task(id)))?.tasks.first)
+        }
+        let one = try read("t1")
+        let two = try read("t2")
+        let draft = TaskDraft(store: store)
+        draft.begin(on: mac, form: form(""))
+        draft.form.name = "New one"
+        draft.begin(on: mac, form: TaskForm(one, today: "2026-12-20"), editing: one)
+        draft.form.limit = 60
+        draft.begin(on: mac, form: TaskForm(two, today: "2026-12-20"), editing: two)
+        // Nothing was changed in the last: it is not kept.
+        #expect(draft.resume { $0.editing == "t1" } && draft.form.limit == 60 && draft.editing == "t1")
+        #expect(draft.resume { $0.editing == nil } && draft.form.name == "New one")
+        #expect(!draft.resume { $0.editing == "t2" })
+    }
+
+    /// A press while the form is on its way sends nothing more, and what is
+    /// written stays until the computer has it.
+    @Test func aNewTaskIsMadeOnce() async throws {
+        let empty = try list()
+        let made = try list(task("t9", "Report"))
+        let answer = try told(#"{"version":1,"task":{"id":"t9"}}"#)
+        let mac = AskedComputer { $0[1] == "add" ? .success(answer) : .success(empty) }
+        let store = store()
+        let draft = TaskDraft(store: store)
+        let book = TaskBook()
+        draft.begin(on: UUID(), form: form(""))
+        draft.form.name = "Report"
+        mac.holds = { $0[1] == "add" }
+        async let first = draft.send(book, mac.ask)
+        await mac.held(1)
+        #expect(draft.sending)
+        #expect(await draft.send(book, mac.ask) == nil)
+        #expect(TaskDraft(store: store).resume { _ in true })
+        mac.answers = { _ in .success(made) }
+        mac.letGo()
+        #expect(await first == "t9")
+        #expect(mac.count("tasks add") == 1 && !draft.changed && store.data(forKey: "task-draft") == nil)
+    }
+
+    /// One whose answer was lost was made all the same: a further press, in
+    /// this app or the next, finds it, and what was changed since goes to it.
+    @Test func aTaskWhoseAnswerWasLostIsNotMadeTwice() async throws {
+        let empty = try list(task("t1", "Report"))
+        let made = try list(task("t1", "Report"), task("t9", "Report"))
+        let mac = AskedComputer { $0[1] == "add" ? .failure(.silence) : .success(empty) }
+        let store = store()
+        let draft = TaskDraft(store: store)
+        let book = TaskBook()
+        draft.begin(on: UUID(), form: form("Report", ""))
+        draft.form.words = "Run the tests"
+        // Neither the answer nor the list after it came.
+        await book.read(mac.ask)
+        mac.answers = { _ in .failure(.silence) }
+        #expect(await draft.send(book, mac.ask) == nil)
+        #expect(draft.refused != nil && draft.changed)
+
+        // The app was ended and began again: the task of that name that was
+        // there before is not taken for it.
+        let next = TaskDraft(store: store)
+        let fresh = TaskBook()
+        #expect(next.resume { $0.editing == nil })
+        mac.answers = { _ in .success(made) }
+        #expect(await next.send(fresh, mac.ask) == "t9")
+        #expect(mac.count("tasks add") == 1 && mac.count("tasks edit") == 1)
+        #expect(mac.asked.last { $0[1] == "edit" }?[2] == "t9")
+    }
+
+    /// The answer to one form is not another's, begun meanwhile; the one it
+    /// is of comes back with why it was refused.
+    @Test func aLateAnswerLeavesTheFormBegunMeanwhile() async throws {
+        let empty = try list(task("t1"))
+        let mac = AskedComputer { $0[1] == "add" ? .failure(Refusal("Give the task a name.")) : .success(empty) }
+        let draft = TaskDraft(store: store())
+        let book = TaskBook()
+        await book.read(mac.ask)
+        draft.begin(on: UUID(), form: form(""))
+        draft.form.name = "First"
+        mac.holds = { $0[1] == "add" }
+        async let first = draft.send(book, mac.ask)
+        await mac.held(1)
+        draft.begin(on: UUID(), form: form(""))
+        draft.form.name = "Second"
+        mac.letGo()
+        #expect(await first == nil)
+        #expect(draft.refused == nil && draft.form.name == "Second" && !draft.sending)
+        #expect(draft.resume { $0.form.name == "First" } && draft.refused != nil)
+    }
+
+    /// One that is left while it is on its way is made once: opened again it
+    /// is still on its way, and it is gone once it is made.
+    @Test func aFormLeftOnItsWayIsMadeOnce() async throws {
+        let empty = try list(task("t1"))
+        let answer = try told(#"{"version":1,"task":{"id":"t9"}}"#)
+        let mac = AskedComputer { $0[1] == "add" ? .success(answer) : .success(empty) }
+        let draft = TaskDraft(store: store())
+        let book = TaskBook()
+        await book.read(mac.ask)
+        draft.begin(on: UUID(), form: form(""))
+        draft.form.name = "First"
+        mac.holds = { $0[1] == "add" }
+        async let first = draft.send(book, mac.ask)
+        await mac.held(1)
+        #expect(draft.resume { $0.editing == nil } && draft.form.name == "First" && draft.sending && !draft.back)
+        #expect(await draft.send(book, mac.ask) == nil)
+        draft.begin(on: UUID(), form: form(""))
+        draft.form.name = "Second"
+        mac.letGo()
+        #expect(await first == "t9" && mac.count("tasks add") == 1)
+        #expect(draft.form.name == "Second" && draft.changed && !draft.sending)
+        #expect(!draft.resume { $0.form.name == "First" })
+    }
+
+    /// A task changed elsewhere is shown as it is now, with what was written
+    /// here kept; the next press names what it is now.
+    @Test func anEditOfATaskChangedElsewhereKeepsWhatWasWritten() async throws {
+        let seen = try #require(ScheduledTasks(list(task("t1")))?.tasks.first)
+        let now = try list(
+            #"{"id":"t1","name":"Nightly","words":"Run the linter","place":{"kind":"new","folder":"/w/orbit"},"edited":"aa11","on":true}"#
+        )
+        let mac = AskedComputer {
+            $0[1] == "edit"
+                ? .failure(Refusal("Changed elsewhere: the form shows the task as it is now.")) : .success(now)
+        }
+        let draft = TaskDraft(store: store())
+        let book = TaskBook()
+        draft.begin(on: UUID(), form: TaskForm(seen, today: "2026-12-20"), editing: seen)
+        draft.form.name = "Every night"
+        #expect(await draft.send(book, mac.ask) == nil)
+        #expect(draft.form.words == "Run the linter" && draft.form.name == "Every night" && draft.refused != nil)
+        mac.answers = { $0[1] == "edit" ? .success(.object([:])) : .success(now) }
+        #expect(await draft.send(book, mac.ask) == "t1")
+        #expect(
+            mac.asked.last { $0[1] == "edit" }?.starts(with: ["tasks", "edit", "t1", "--edited", "aa11", "--name"])
+                == true)
+    }
+
+    // MARK: Its words
+
+    /// Times are said without how far away they are, on the computer's
+    /// calendar and in the app's language, as they were told or not.
+    @Test func aTimeIsSaidAsTheComputersClockReadsIt() throws {
+        // 21 December 2026, 22:30 UTC: at +03:00 it is the day after.
+        let now = 1_797_892_200.0
+        let zone = 3 * 3600
+        func at(_ words: String) -> String { TaskTime.said(words, now: now, zone: zone) }
+        #expect(at("Today at 09:00 (in 7 hours)") == String(localized: "Today at \("09:00")"))
+        #expect(at("Tomorrow at 09:00 (in 31 hours)") == String(localized: "Tomorrow at \("09:00")"))
+        #expect(at("Yesterday at 23:30") == String(localized: "Yesterday at \("23:30")"))
+        #expect(!at("On Thursday at 09:00 (in 2 days)").contains("("))
+        // Words of another form stay as they came.
+        #expect(at("When the moon is full") == "When the moon is full")
+    }
+
+    /// Whose clock it is, where it shows another hour than the phone's.
+    @Test func anotherClockIsNamed() throws {
+        #expect(TaskTime.apart(3600, name: "Studio", phone: 3600) == nil)
+        let ahead = try #require(TaskTime.apart(4 * 3600, name: "Studio", phone: 0))
+        let behind = try #require(TaskTime.apart(-5400, name: "Studio", phone: 0))
+        #expect(ahead != behind && ahead.contains("Studio") && ahead.contains("4") && behind.contains("30"))
+    }
+
+    /// The line under a task's name says what is true of it now.
+    @Test func theSecondLineSaysWhatIsTrueNow() throws {
+        func read(_ rest: String) throws -> ScheduledTask {
+            try #require(ScheduledTasks(list(task("t1", "Nightly", rest)))?.tasks.first)
+        }
+        func said(_ rest: String, on: Bool = true) throws -> String {
+            TaskWords.second(try read(rest), on: on, of: "orbit", now: 1_797_000_000, zone: 0)
+        }
+        let when = #""whenWords":"Every day at 09:00""#
+        #expect(try said(#""on":true,"next":1797100000,"# + when).hasSuffix(" · orbit"))
+        #expect(
+            try said(#""on":true,"next":1797100000,"running":true,"# + when) == String(localized: "Running now")
+                + " · orbit")
+        #expect(
+            try said(#""on":true,"running":true,"last":{"run":"r1","end":"asking"},"# + when)
+                == String(localized: "Waiting for you") + " · orbit")
+        // On, and no run is to come: its schedule is over.
+        #expect(try said(#""on":true,"# + when) == String(localized: "No more runs") + " · orbit")
+        // Off, when it would run stands there.
+        #expect(try !said(#""on":false,"# + when, on: false).contains(String(localized: "No more runs")))
+        #expect(TaskWords.added(by: "A program in Terminal 3") != TaskWords.added(by: "Codex in Terminal 3"))
+    }
+
+    /// What a run's conversation may do is said by this phone's word for it,
+    /// as the form and the task's page say it.
+    @Test func aRunsModeIsCalledAsItsTasksIs() throws {
+        let met = #""on":true,"last":{"run":"r1","end":"done","met":"Ask Before Edits, Opus 5.5"}"#
+        let run = try #require(ScheduledTasks(list(task("t1", "Nightly", met)))?.tasks.first?.last)
+        let names = String(localized: "Ask First") + ", Opus 5.5"
+        #expect(TaskWords.under(run) == String(localized: "Ran with \(names)"))
+    }
+}

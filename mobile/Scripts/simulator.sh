@@ -55,6 +55,10 @@ CLIENT
         chmod 700 "$MS_TEST_DIR/.local/bin/$name"
     done
 fi
+# Its tasks are listed as on a person's computer, and Run Now starts one at
+# once: a Core with a folder of its own runs none and says so over the whole
+# list unless it is told to. What would run here is only the stand-ins.
+if [[ "${MS_TEST_TASKS:-}" == 1 ]]; then export MOONSHIP_TASKS_CLOCK=on MOONSHIP_TASKS_SETTLE=1; fi
 cd "$MS_TEST_DIR/Projects"
 git init -q
 if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
@@ -338,6 +342,22 @@ with open(os.path.join(sys.argv[1], "gh-diff"), "w", encoding="utf-8") as out:
 PULL
             # Its Terminal is a row of the list: an agent done in it.
             talk "$shop" claude-code done "Draw less" "Draws only the rows that changed" "" "" >/dev/null
+            # MS_TEST_ISSUES=1: an agent at work on issue #33 in a workspace
+            # made for it, and an issue an agent wrote in a Terminal, which
+            # waits for the person to send it.
+            if [[ "${MS_TEST_ISSUES:-}" == 1 ]]; then
+                fixture projects create "$(listed folder "$shop" id)" "Issue #33: Idle panes redraw every frame" >/dev/null
+                talk "$(listed name "Issue #33: Idle panes redraw every frame" folder)" claude-code working \
+                    "Idle panes redraw every frame" "Reading pane.rs" "" "" >/dev/null
+                drafted=$(cd "$shop" && "$MS_TEST_BIN" open --tab -- /bin/sh -c \
+                    'printf "\033]7501;state=working:app=codex\007"; sleep 1; MOONSHIP_RESTORE=$1 "$0" issues new "Cover list jumps when the keyboard closes" --body "Close the keyboard on the cover: the list jumps by its height."; exec sleep 9' \
+                    "$MS_TEST_BIN" "$MOONSHIP_RESTORE")
+                for _ in {1..80}; do
+                    if grep -rqs "Cover list jumps" "${MOONSHIP_RESTORE%/*}/issue-drafts"; then break; fi
+                    sleep .1
+                done
+                fixture close "$drafted"
+            fi
         fi
     fi
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/waiting.jsonl")

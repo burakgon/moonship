@@ -6688,7 +6688,7 @@ final class Flows: XCTestCase {
 
     /// The pictures of the phones' 0.29 (MS_TEST_SCENE=list,
     /// MS_TEST_CHAT_PLAY=round, MS_TEST_STAND_INS=1): the list with its
-    /// marks, filters and bell; a chat at work, its panels, its queue, what
+    /// marks, its filters and the Inbox; a chat at work, its panels, its queue, what
     /// it may do, going back; a plan that ran out; a project's actions.
     /// MS_TEST_PARTS (list, chat, work, terminal; all by default) names the
     /// parts; those of 2b are tasks (MS_TEST_TASKS=1), issues and pull
@@ -6724,6 +6724,187 @@ final class Flows: XCTestCase {
         if parts.contains("behind") { behindPictures(turkish ? ", Turkish" : "") }
     }
 
+    // MARK: Inbox, Tasks and Issues
+
+    /// The "…" of the page in front: where a list has its page beside it, the
+    /// page's, which is the one nearer the end, or the list's own.
+    private func pageMenu(ofList: Bool = false) -> XCUIElement {
+        let more = app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"]))
+        _ = more.firstMatch.waitForExistence(timeout: 4)
+        let along = more.allElementsBoundByIndex.filter(\.isHittable).sorted { $0.frame.midX < $1.frame.midX }
+        return (ofList ? along.first : along.last) ?? more.firstMatch
+    }
+
+    /// Opens a form with nothing written in it: it keeps its words, also
+    /// those of a run before this one, and they are let go first. An empty
+    /// field reads as its prompt.
+    private func openEmpty(
+        _ field: XCUIElement, prompt: String, cancel: String, discard: String, turkish: Bool = false, _ open: () -> Void
+    ) {
+        open()
+        guard let words = field.value as? String, !words.isEmpty, words != prompt else { return }
+        button(cancel).tap()
+        questionButton(discard, turkish ? "Sil" : "Discard").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), app.debugDescription)
+        open()
+    }
+
+    /// A row of a place's list: its button, by the beginning of its name and
+    /// the words in it.
+    private func placeRow(_ kind: String, _ words: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", kind, words))
+            .firstMatch
+    }
+
+    /// Where the list stands beside its page, the row that is open is marked.
+    private func marked(_ row: XCUIElement) {
+        if row.isHittable { XCTAssertTrue(row.isSelected, "The row that is open is marked.") }
+    }
+
+    /// The Inbox (MS_TEST_SCENE=list, MS_TEST_CHAT_PLAY=round): who waits for
+    /// the person stands before what is over, a touch goes to that very tab,
+    /// and what was seen is no longer counted.
+    func testTheInboxLeadsToWhoWaitsAndCountsWhatWasNotSeen() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_SCENE"] == "list" else {
+            throw XCTSkip("Use MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round.")
+        }
+        try start(list: true)
+        homeTab("inbox")
+        let asks = placeRow("inbox-row-tab-", "Release 0.24 notes"),
+            over = placeRow("inbox-row-tab-", "Review of render.rs")
+        XCTAssertTrue(asks.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(over.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertLessThan(asks.frame.minY, over.frame.minY, "What waits for the person stands first.")
+        asks.tap()
+        let tab = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Release 0.24 notes'")
+        ).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(tab.isSelected, "The tab that asks is the one in front.")
+        marked(asks)
+        homeTab("inbox")
+        XCTAssertTrue(asks.waitForExistence(timeout: 10), "It still waits.")
+        pageMenu(ofList: true).tap()
+        let all = menuButton("Mark All Read")
+        if all.isEnabled { all.tap() } else { putAway() }
+        let badge = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == nil OR value == ''"), object: place("inbox"))
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [badge], timeout: 10), .completed, "\(String(describing: place("inbox").value))")
+    }
+
+    /// Tasks (MS_TEST_SCENE=list, MS_TEST_TASKS=1, MS_TEST_CHAT_PLAY=round): a
+    /// form that is put away keeps its words, Cancel asks before it lets them
+    /// go, the task is made once, and Delete names it.
+    func testATasksFormKeepsItsWordsAndMakesItOnce() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_TASKS"] == "1" else {
+            throw XCTSkip("Use MS_TEST_SCENE=list MS_TEST_TASKS=1 MS_TEST_CHAT_PLAY=round.")
+        }
+        try start(list: true)
+        homeTab("tasks")
+        XCTAssertTrue(placeRow("task-", "Nightly tests").waitForExistence(timeout: 20), app.debugDescription)
+        let name = app.textFields["task-form-name"].firstMatch
+        func write() {
+            button("task-new").tap()
+            XCTAssertTrue(name.waitForExistence(timeout: 10), app.debugDescription)
+        }
+        openEmpty(name, prompt: "Name", cancel: "task-form-cancel", discard: "task-form-discard", write)
+        name.tap()
+        name.typeText("Read the changelog")
+        element("task-form-words").tap()
+        element("task-form-words").typeText("Say what is new.")
+        putAway(above: name, until: name)
+        write()
+        XCTAssertEqual(name.value as? String, "Read the changelog", "Its words are back.")
+        button("task-form-cancel").tap()
+        questionButton("task-form-discard", "Discard").tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5), app.debugDescription)
+        write()
+        XCTAssertNotEqual(name.value as? String, "Read the changelog", "What was let go does not come back.")
+        name.tap()
+        name.typeText("Read the changelog")
+        element("task-form-words").tap()
+        element("task-form-words").typeText("Say what is new.")
+        button("task-form-save").tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 15), app.debugDescription)
+        let made = placeRow("task-", "Read the changelog")
+        XCTAssertTrue(made.waitForExistence(timeout: 10), app.debugDescription)
+        made.tap()
+        XCTAssertTrue(element("task-page").waitForExistence(timeout: 10), app.debugDescription)
+        marked(made)
+        pageMenu().tap()
+        menuButton("Delete…").tap()
+        XCTAssertTrue(said("Delete “Read the changelog”?").waitForExistence(timeout: 5), app.debugDescription)
+        questionButton("task-delete", "Delete").tap()
+        XCTAssertTrue(made.waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(placeRow("task-", "Nightly tests").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// Issues (MS_TEST_SCENE=list, MS_TEST_CHAT_PLAY=round,
+    /// MS_TEST_STAND_INS=1, MS_TEST_GH=lab, MS_TEST_ISSUES=1): an agent at work
+    /// on one shows in its row, a comment and a new issue keep their words
+    /// while their sheets are away and go out once, and a closed issue
+    /// leaves the open ones. GitHub is the lab's stand-in.
+    func testAnIssueIsCommentedOnMadeAndClosed() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_ISSUES"] == "1" else {
+            throw XCTSkip(
+                "Use MS_TEST_ISSUES=1 MS_TEST_GH=lab MS_TEST_STAND_INS=1 MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round.")
+        }
+        try start(list: true)
+        homeTab("issues")
+        let first = app.buttons["issue-41"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(element("issue-draft").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(
+            labelled(app.buttons["issue-33"].firstMatch, "Claude Code is working", timeout: 5), app.debugDescription)
+
+        first.tap()
+        XCTAssertTrue(element("issue-page").waitForExistence(timeout: 10), app.debugDescription)
+        marked(first)
+        let comment = element("issue-comment-words")
+        func say() {
+            pageMenu().tap()
+            menuButton("Write a Comment…").tap()
+            XCTAssertTrue(comment.waitForExistence(timeout: 10), app.debugDescription)
+        }
+        openEmpty(
+            comment, prompt: "Write a comment", cancel: "issue-comment-cancel", discard: "issue-comment-discard", say)
+        comment.tap()
+        comment.typeText("I can repeat it.")
+        putAway(above: comment, until: comment)
+        say()
+        XCTAssertEqual(comment.value as? String, "I can repeat it.", "Its words are back.")
+        button("issue-comment").tap()
+        XCTAssertTrue(comment.waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(said("I can repeat it.").waitForExistence(timeout: 10), app.debugDescription)
+
+        homeTab("issues")
+        let title = element("issue-title")
+        func write() {
+            button("issue-new").tap()
+            XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        }
+        openEmpty(title, prompt: "Title", cancel: "issue-cancel", discard: "issue-cancel-discard", write)
+        title.tap()
+        title.typeText("The total is wrong")
+        putAway(above: title, until: title)
+        write()
+        XCTAssertEqual(title.value as? String, "The total is wrong", "Its words are back.")
+        button("issue-make").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 15), app.debugDescription)
+        let made = app.buttons["issue-142"].firstMatch
+        XCTAssertTrue(made.waitForExistence(timeout: 10), app.debugDescription)
+        made.tap()
+        XCTAssertTrue(element("issue-page").waitForExistence(timeout: 10), app.debugDescription)
+        pageMenu().tap()
+        menuButton("Close as Done").tap()
+        homeTab("issues")
+        XCTAssertTrue(made.waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(first.exists, app.debugDescription)
+    }
+
     /// Scheduled Tasks (2b): every task of the computer with its next run
     /// and last result; a task's page with its schedule, its limits and its
     /// history, a run its plan stopped among them.
@@ -6747,8 +6928,7 @@ final class Flows: XCTestCase {
         for _ in 0..<2 { page.swipeUp() }
         sleep(1)
         capture("A task's history" + said, fold: false)
-        putAway()
-        if element("tasks-page").exists { putAway() }
+        homeTab("agents")
     }
 
     /// The task form (0.30): a new task with the keyboard up on its words,
@@ -6763,10 +6943,15 @@ final class Flows: XCTestCase {
         tasks.tap()
         let new = app.buttons["task-new"].firstMatch
         guard new.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
-        new.tap()
-        let form = element("task-form")
-        guard form.waitForExistence(timeout: 10) else { return XCTFail(app.debugDescription) }
-        let name = element("task-form-name")
+        let form = element("task-form"), name = element("task-form-name")
+        openEmpty(
+            name, prompt: turkish ? "Ad" : "Name", cancel: "task-form-cancel", discard: "task-form-discard",
+            turkish: turkish
+        ) {
+            new.tap()
+            _ = form.waitForExistence(timeout: 10)
+        }
+        guard form.exists else { return XCTFail(app.debugDescription) }
         if name.waitForExistence(timeout: 5) {
             name.tap()
             name.typeText(turkish ? "Gece incelemesi" : "Nightly review")
@@ -6787,7 +6972,7 @@ final class Flows: XCTestCase {
         _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
         for (shown, title) in [
             ("task-form-kind", "when it runs"), ("task-form-where", "where it runs"),
-            ("task-form-may-ask", "what the agent may do"), ("task-form-catch-up", "its limits"),
+            ("task-form-may", "what the agent may do"), ("task-form-catch-up", "its limits"),
         ] {
             let row = element(shown)
             for _ in 0..<5 where !(row.exists && row.isHittable && row.frame.maxY < form.frame.maxY - 80) {
@@ -6797,20 +6982,19 @@ final class Flows: XCTestCase {
             capture("A new task, " + title + said, fold: false)
         }
         button("task-form-cancel").tap()
+        questionButton("task-form-discard", turkish ? "Sil" : "Discard").tap()
         let nightly = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'task-' AND label CONTAINS 'Nightly tests'")
         ).firstMatch
         if nightly.waitForExistence(timeout: 10) {
             nightly.tap()
-            let edit = app.buttons["task-edit"].firstMatch
-            if edit.waitForExistence(timeout: 10) {
-                edit.tap()
-                XCTAssertTrue(form.waitForExistence(timeout: 10), app.debugDescription)
-                sleep(3)
-                capture("Editing a task" + said, fold: false)
-                button("task-form-cancel").tap()
-            }
-            putAway()
+            XCTAssertTrue(element("task-page").waitForExistence(timeout: 10), app.debugDescription)
+            pageMenu().tap()
+            menuButton(turkish ? "Düzenle…" : "Edit…").tap()
+            XCTAssertTrue(form.waitForExistence(timeout: 10), app.debugDescription)
+            sleep(3)
+            capture("Editing a task" + said, fold: false)
+            button("task-form-cancel").tap()
         }
         homeTab("agents")
         // Repeat This… of a message the person wrote, where a chat has one.
@@ -6832,8 +7016,9 @@ final class Flows: XCTestCase {
             sleep(3)
             capture("A message repeated as a task" + said, fold: false)
             button("task-form-cancel").tap()
+            questionButton("task-form-discard", turkish ? "Sil" : "Discard").tap()
         }
-        if element("tasks-page").exists { putAway() }
+        homeTab("agents")
     }
 
     /// The terminal with the keyboard up: its keys with the direction key in
@@ -7072,6 +7257,12 @@ final class Flows: XCTestCase {
     /// its comments and Start a Workspace. GitHub is the lab's stand-in.
     private func issuePictures() {
         backToList()
+        // Its row is far down, and the list loads those in sight.
+        let list = app.collectionViews.containing(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
+            .firstMatch
+        let shop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
+            .containing(NSPredicate(format: "label == 'Draw less'")).firstMatch
+        for _ in 0..<4 where !shop.waitForExistence(timeout: 1) { list.swipeUp() }
         openPlayed("Draw less", chat: false)
         guard let issues = menuItem("workspace-issues", "Issues") else { return XCTFail(app.debugDescription) }
         issues.tap()
@@ -7087,8 +7278,7 @@ final class Flows: XCTestCase {
         for _ in 0..<2 { page.swipeUp() }
         sleep(1)
         capture("An issue, its comments", fold: false)
-        putAway()
-        if element("issues-page").exists { putAway() }
+        homeTab("agents")
     }
 
     /// The pull request of shop's branch from its Changes: a check that
@@ -7317,13 +7507,10 @@ final class Flows: XCTestCase {
             capture("List, a plan's stop", fold: false)
             for _ in 0..<4 { app.swipeDown() }
         }
-        let bell = app.buttons["list-bell"].firstMatch
-        if bell.waitForExistence(timeout: 4) {
-            bell.tap()
-            sleep(2)
-            capture("Bell", fold: false)
-            putAway()
-        }
+        homeTab("inbox")
+        sleep(2)
+        capture("Inbox", fold: false)
+        homeTab("agents")
     }
 
     /// The workspace's menu open with the item `id` in it: a menu that did

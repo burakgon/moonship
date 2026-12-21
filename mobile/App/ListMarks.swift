@@ -45,9 +45,7 @@ extension Computer {
         switch reply {
         case .text(let text):
             if named { listNamesKinds = true }
-            let read = ListNotices.reading(text)
-            if let read { inboxUnread = read.unread }
-            return read
+            return ListNotices.reading(text)
         case .failed(let why) where named && ListKinds.refusesKinds(why):
             listNamesKinds = false
             return await notices()
@@ -55,13 +53,14 @@ extension Computer {
         }
     }
 
-    /// Mark All Read, of the kinds this phone shows.
-    func readAllNotices() async {
+    /// Mark All Read, of the kinds this phone shows; the computer's words
+    /// where it refused.
+    func readAllNotices() async -> String? {
         let named = listNamesKinds != false
-        if let why = await list(ListKinds.readAll(named: named)), named, ListKinds.refusesKinds(why) {
-            listNamesKinds = false
-            _ = await list(ListKinds.readAll(named: false))
-        }
+        let why = await list(ListKinds.readAll(named: named))
+        guard let why, named, ListKinds.refusesKinds(why) else { return why }
+        listNamesKinds = false
+        return await list(ListKinds.readAll(named: false))
     }
 }
 
@@ -265,209 +264,6 @@ struct ListSaid: View {
         }
     }
 }
-
-/// The bell of one computer: how many are unread, and its list.
-struct ListBell: View {
-    let host: Computer
-    @State private var open = false
-
-    var body: some View {
-        if host.keepsList {
-            let unread = Int(host.layout.list?.unread ?? 0)
-            Button {
-                open = true
-            } label: {
-                Image(systemName: unread > 0 ? "bell.badge" : "bell").font(.system(size: 16))
-                    .foregroundStyle(.primary)
-                    .overlay(alignment: .topTrailing) {
-                        if unread > 0 {
-                            Text(verbatim: unread > 99 ? "99+" : "\(unread)").font(.system(size: 10, weight: .bold))
-                                .monospacedDigit().foregroundStyle(.white).padding(.horizontal, 4)
-                                .frame(minWidth: 16, minHeight: 16).background(Ink.failed, in: .capsule)
-                                .offset(x: 9, y: -8)
-                        }
-                    }
-                    .frame(width: 36, height: 34).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Notifications"))
-            .accessibilityValue(unread > 0 ? Text("\(unread) unread") : Text(""))
-            .accessibilityIdentifier("list-bell")
-            .sheet(isPresented: $open) { NoticesSheet(host: host) }
-        }
-    }
-}
-
-/// The bell's list: newest first, the same in every window and phone of
-/// the computer. A press goes where it happened and reads it.
-struct NoticesSheet: View {
-    let host: Computer
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        NavigationStack {
-            NoticesList(host: host).sheetTitle("Notifications")
-        }
-        .fittedSheet()
-        .sheetGround(theme.raisedSheet)
-        .accessibilityIdentifier("bell-sheet")
-    }
-}
-
-/// The bell's list itself: in its sheet, and in the Inbox tab (0.31).
-struct NoticesList: View {
-    let host: Computer
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.asTab) private var asTab
-    @Environment(\.openURL) private var openURL
-    @State private var list: ListNotices?
-    @State private var failed = false
-
-    var body: some View {
-            List {
-                if let list {
-                    if list.notifications.isEmpty {
-                        Text("Nothing yet: what finishes, asks or fails on this computer comes here.")
-                            .foregroundStyle(Ink.secondary)
-                    }
-                    ForEach(list.notifications) { notice in
-                        Button {
-                            go(notice)
-                        } label: {
-                            row(notice)
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions(edge: .leading) {
-                            Button(notice.read ? "Unread" : "Read") {
-                                Task {
-                                    _ = await host.list([notice.read ? "unread" : "read", String(notice.number)])
-                                    await load()
-                                }
-                            }
-                            .tint(Ink.working)
-                        }
-                        .contextMenu {
-                            Button(notice.read ? "Mark as Unread" : "Mark as Read") {
-                                Task {
-                                    _ = await host.list([notice.read ? "unread" : "read", String(notice.number)])
-                                    await load()
-                                }
-                            }
-                        }
-                    }
-                } else if failed {
-                    Text("The computer did not answer. Try again.").foregroundStyle(Ink.failed)
-                } else {
-                    ProgressView()
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Mark All Read") {
-                        Task {
-                            await host.readAllNotices()
-                            await load()
-                        }
-                    }
-                    .disabled((list?.unread ?? 0) == 0)
-                    .accessibilityIdentifier("bell-read-all")
-                }
-            }
-        .task { await load() }
-        // Another window read or posted one: the list anew.
-        .onChange(of: host.layout.list?.revision) { Task { await load() } }
-    }
-
-    private func load() async {
-        if let read = await host.notices() {
-            list = read
-            failed = false
-        } else if list == nil {
-            failed = true
-        }
-    }
-
-    private func row(_ notice: ListNotice) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: Self.symbol(notice.kind)).font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Self.ink(notice.kind)).frame(width: 22).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                // The two kinds of 0.31 say what they are first.
-                if notice.kind == .renewed {
-                    Text("A limit renewed").font(.caption.weight(.semibold)).foregroundStyle(Ink.done)
-                } else if notice.kind == .resets {
-                    Text("A banked reset is about to end").font(.caption.weight(.semibold)).foregroundStyle(Ink.failed)
-                }
-                HStack(alignment: .firstTextBaseline) {
-                    // The Core's words: "Claude Code reached its 5-hour limit", "Checks failed".
-                    Text(verbatim: ChatWords.local(notice.title)).font(.body.weight(notice.read ? .regular : .semibold))
-                        .lineLimit(2)
-                    Spacer(minLength: 6)
-                    Text(verbatim: Self.age(notice.at, now: host.clockNow)).font(.footnote).monospacedDigit()
-                        .foregroundStyle(Ink.tertiary)
-                }
-                // "From Terminal 3", "Merged into main. It conflicts with main now.": the Core's words.
-                let place = [ChatWords.local(notice.about), ChatWords.sentences(notice.body)].filter { !$0.isEmpty }
-                    .joined(separator: " · ")
-                if !place.isEmpty {
-                    Text(verbatim: place).font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(2)
-                }
-            }
-            if !notice.read {
-                Circle().fill(Ink.working).frame(width: 8, height: 8).padding(.top, 7)
-                    .accessibilityLabel("Unread")
-            }
-        }
-        .padding(.vertical, 4).contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func go(_ notice: ListNotice) {
-        Task { _ = await host.list(["read", String(notice.number)]) }
-        if !asTab { dismiss() }
-        if notice.terminal != 0, host.terminals[notice.terminal] != nil {
-            fleet.select(host, notice.terminal)
-        } else if !notice.workspace.isEmpty,
-            let row = host.projects.rows.first(where: { $0.workspace?.id.word == notice.workspace })
-        {
-            fleet.open(row, on: host)
-        }
-        if let page = notice.page { openURL(page) }
-    }
-
-    static func symbol(_ kind: ListNotice.Kind?) -> String {
-        switch kind {
-        case .done?: "checkmark.circle"
-        case .asks?: "questionmark.bubble"
-        case .failed?: "exclamationmark.triangle"
-        case .checks?: "checklist"
-        case .tasks?: "calendar.badge.clock"
-        // A plan's stop is no failure: a clock, in the warning colour.
-        case .limit?: "clock"
-        // A limit renewed (green), a banked reset about to end (red): ↻ (0.31).
-        case .renewed?, .resets?: "arrow.clockwise"
-        case nil: "bell"
-        }
-    }
-
-    static func ink(_ kind: ListNotice.Kind?) -> Color {
-        switch kind {
-        case .done?, .renewed?: Ink.done
-        case .asks?, .limit?: Ink.waitingText
-        case .failed?, .resets?: Ink.failed
-        default: Ink.secondary
-        }
-    }
-
-    /// "now", "5 m", "3 h", "2 d", by the computer's clock.
-    static func age(_ at: Double, now: UInt64) -> String {
-        let seconds = at > 1e11 ? at / 1000 : at
-        let ago = max(0, Double(now) - seconds)
-        return ConversationAge.words(seconds: Int(ago))
-    }
-}
-
 
 extension ListMarking {
     /// What the watcher knows of each workspace's pull request on `host`:

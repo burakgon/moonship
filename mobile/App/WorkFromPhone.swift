@@ -5,9 +5,14 @@ import SwiftUI
 /// a workspace's pull request with its checks, threads and merge. All of
 /// it is asked of the computer, which alone talks with GitHub.
 /// The computer's words where it did not do what was asked.
-struct Refusal: Error {
+struct Refusal: Error, Equatable {
     let words: String
-    init(_ words: String) { self.words = words }
+    /// It went out and no answer came: it may be done all the same.
+    let unanswered: Bool
+    init(_ words: String, unanswered: Bool = false) {
+        self.words = words
+        self.unanswered = unanswered
+    }
 }
 
 extension Computer {
@@ -19,7 +24,7 @@ extension Computer {
         } catch BridgeFailure.remote(let words) {
             return .failure(Refusal(words))
         } catch {
-            return .failure(Refusal(String(localized: "The computer did not answer. Try again.")))
+            return .failure(Refusal(String(localized: "The computer did not answer. Try again."), unanswered: true))
         }
     }
 

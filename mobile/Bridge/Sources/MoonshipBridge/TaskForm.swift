@@ -138,10 +138,13 @@ public struct TaskForm: Equatable, Sendable, Codable {
         return (count, unit)
     }
 
-    /// The line `--when` takes, as the window writes it.
+    /// The line `--when` takes, as the window writes it, and the computer
+    /// after it: whole hours in hours, so that the same schedule is the same
+    /// line.
     public var line: String {
         switch kind {
         case .once: "once \(date) \(at)"
+        case .every where unit == .minutes && every > 0 && every % 60 == 0: "every \(every / 60)h"
         case .every: "every \(every)\(unit.rawValue)"
         case .daily: "daily \(at)"
         case .weekdays: "weekdays \(at)"
@@ -157,9 +160,15 @@ public struct TaskForm: Equatable, Sendable, Codable {
     /// The words fit what a task holds.
     public var wordsFit: Bool { words.utf8.count <= Self.wordsMost }
 
+    /// Its name as the computer keeps it: without the space around it, and
+    /// no longer than that holds.
+    public var kept: String {
+        String(String.UnicodeScalarView(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(100)))
+    }
+
     /// `tasks add`: all of it, as the window's form sends it, with no file.
     public var add: [String] {
-        var args = ["tasks", "add", name.trimmingCharacters(in: .whitespacesAndNewlines), "--words", words, "--when", line]
+        var args = ["tasks", "add", kept, "--words", words, "--when", line]
         if inConversation, let talk {
             args += ["--conversation", talk.agent, talk.id]
         } else {
@@ -185,8 +194,7 @@ public struct TaskForm: Equatable, Sendable, Codable {
     /// What changed since `base`, as the options of `tasks edit`.
     public func changes(from base: TaskForm) -> [String] {
         var args = [String]()
-        let name = self.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name != base.name.trimmingCharacters(in: .whitespacesAndNewlines) { args += ["--name", name] }
+        if kept != base.kept { args += ["--name", kept] }
         if words != base.words { args += ["--words", words] }
         // An interval sent again counts from now: only one that changed.
         if line != base.line { args += ["--when", line] }
@@ -271,18 +279,37 @@ public struct TaskSchedule: Equatable, Sendable {
     /// said ("in 14 hours": 14 and `.hour`; "in a moment": 0). Nil for
     /// words of another form, which are shown as they came.
     public static func moment(_ words: String, now: Double, zone: Int) -> (at: Double, away: Int, unit: Calendar.Component?)? {
-        guard words.hasSuffix(")"), let open = words.range(of: " (", options: .backwards) else { return nil }
-        let head = String(words[..<open.lowerBound])
+        guard words.hasSuffix(")"), let open = words.range(of: " (", options: .backwards),
+            let at = clock(String(words[..<open.lowerBound]), now: now, zone: zone)
+        else { return nil }
         let tail = String(words[open.upperBound...].dropLast())
-        guard let split = head.range(of: " at ", options: .backwards) else { return nil }
-        let clock = head[split.upperBound...].split(separator: ":").compactMap { Int($0) }
-        guard head[split.upperBound...].count == 5, clock.count == 2, (0..<24).contains(clock[0]), (0..<60).contains(clock[1])
+        if tail == "in a moment" || tail == "just now" { return (at, 0, nil) }
+        let parts = tail.split(separator: " ").map(String.init)
+        let units: [String: Calendar.Component] = [
+            "minute": .minute, "minutes": .minute, "hour": .hour, "hours": .hour, "day": .day, "days": .day,
+        ]
+        if parts.count == 3, parts[0] == "in", let count = Int(parts[1]), let unit = units[parts[2]] {
+            return (at, count, unit)
+        }
+        if parts.count == 3, parts[2] == "ago", let count = Int(parts[0]), let unit = units[parts[1]] {
+            return (at, -count, unit)
+        }
+        return nil
+    }
+
+    /// A time alone as the computer says it, "Tomorrow at 09:00", "On Monday
+    /// 21 December at 09:00", read back on its calendar: what its clock
+    /// shows then, whatever change of the clock lies between.
+    public static func clock(_ words: String, now: Double, zone: Int) -> Double? {
+        guard let split = words.range(of: " at ", options: .backwards) else { return nil }
+        let clock = words[split.upperBound...].split(separator: ":").compactMap { Int($0) }
+        guard words[split.upperBound...].count == 5, clock.count == 2, (0..<24).contains(clock[0]), (0..<60).contains(clock[1])
         else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         guard let place = TimeZone(secondsFromGMT: zone) else { return nil }
         calendar.timeZone = place
         let today = calendar.startOfDay(for: Date(timeIntervalSince1970: now))
-        let day = head[..<split.lowerBound].split(separator: " ").map(String.init)
+        let day = words[..<split.lowerBound].split(separator: " ").map(String.init)
         var date: Date?
         switch day.first ?? "" {
         case "Today": date = day.count == 1 ? today : nil
@@ -310,20 +337,6 @@ public struct TaskSchedule: Equatable, Sendable {
             }
         default: date = nil
         }
-        guard let date,
-            let at = calendar.date(bySettingHour: clock[0], minute: clock[1], second: 0, of: date)
-        else { return nil }
-        if tail == "in a moment" || tail == "just now" { return (at.timeIntervalSince1970, 0, nil) }
-        let parts = tail.split(separator: " ").map(String.init)
-        let units: [String: Calendar.Component] = [
-            "minute": .minute, "minutes": .minute, "hour": .hour, "hours": .hour, "day": .day, "days": .day,
-        ]
-        if parts.count == 3, parts[0] == "in", let count = Int(parts[1]), let unit = units[parts[2]] {
-            return (at.timeIntervalSince1970, count, unit)
-        }
-        if parts.count == 3, parts[2] == "ago", let count = Int(parts[0]), let unit = units[parts[1]] {
-            return (at.timeIntervalSince1970, -count, unit)
-        }
-        return nil
+        return date.flatMap { calendar.date(bySettingHour: clock[0], minute: clock[1], second: 0, of: $0) }?.timeIntervalSince1970
     }
 }

@@ -818,25 +818,29 @@ struct ChipFlow: Layout {
                 x = 0
                 line = 0
             }
+            widest = max(widest, x + size.width)
             x += size.width + spacing
             line = max(line, size.height)
-            widest = max(widest, x - spacing)
         }
         return CGSize(width: min(widest, width), height: y + line)
     }
 
+    /// In the lines it was measured in, by the same sums: against the width
+    /// it was given, what just fits can come out a hair too wide, and its
+    /// last piece would stand over what follows.
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
         var line: CGFloat = 0
         for view in subviews {
-            let size = view.sizeThatFits(.init(width: bounds.width, height: nil))
-            if x > bounds.minX && x + size.width > bounds.maxX {
+            let size = view.sizeThatFits(.init(width: width, height: nil))
+            if x > 0 && x + size.width > width {
                 y += line + spacing
-                x = bounds.minX
+                x = 0
                 line = 0
             }
-            view.place(at: CGPoint(x: x, y: y), proposal: .init(size))
+            view.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: .init(size))
             x += size.width + spacing
             line = max(line, size.height)
         }

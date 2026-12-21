@@ -905,6 +905,11 @@ Update Moonship on that computer to see its issues here.	Issue’larını burada
 This computer's Moonship is still an earlier version: restart it to use scheduled tasks.	Bu bilgisayardaki Moonship hâlâ eski bir sürüm: zamanlanmış görevleri kullanmak için yeniden başlatın.
 This computer's Moonship does not run scheduled tasks: its clock has not started. Restart Moonship to run them.	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: saati başlamadı. Çalıştırmak için Moonship’i yeniden başlatın.
 This computer's Moonship does not run scheduled tasks: %s	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: %s
+This computer's Moonship does not run scheduled tasks: it was started with a runtime folder and a restore file of its own, not this account's, as a test or another program starts it. Quit Moonship and start it the usual way to run them.	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: bu hesabınkiyle değil, kendi çalışma klasörü ve geri yükleme dosyasıyla başlatıldı; bir test ya da başka bir program böyle başlatır. Çalıştırmak için Moonship’ten çıkıp her zamanki gibi başlatın.
+This computer's Moonship does not run scheduled tasks: it was started with a runtime folder of its own, not this account's, as a test or another program starts it. Quit Moonship and start it the usual way to run them.	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: bu hesabınkiyle değil, kendi çalışma klasörüyle başlatıldı; bir test ya da başka bir program böyle başlatır. Çalıştırmak için Moonship’ten çıkıp her zamanki gibi başlatın.
+This computer's Moonship does not run scheduled tasks: it was started with a restore file of its own, not this account's, as a test or another program starts it. Quit Moonship and start it the usual way to run them.	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: bu hesabınkiyle değil, kendi geri yükleme dosyasıyla başlatıldı; bir test ya da başka bir program böyle başlatır. Çalıştırmak için Moonship’ten çıkıp her zamanki gibi başlatın.
+This computer's Moonship does not run scheduled tasks: it was started with MOONSHIP_TASKS_CLOCK=off. Start it without that to run them.	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: MOONSHIP_TASKS_CLOCK=off ile başlatıldı. Çalıştırmak için onsuz başlatın.
+This computer's Moonship does not run scheduled tasks: it does not say why	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: nedenini söylemiyor
 Its agent's plan stopped it, which is no failure.	Ajanının planı durdurdu; bu bir başarısızlık değil.
 %s runs now. Stop it first, or wait for it to end.	%s şu an çalışıyor. Önce durdurun ya da bitmesini bekleyin.
 %s runs now. Stop it first.	%s şu an çalışıyor. Önce durdurun.
@@ -1021,8 +1026,8 @@ Every %s minutes	Her %s dakika
 Every %s hours	Her %s saat
 Every %s days	Her %s gün
 Every day at %s	Her gün %s
-Weekdays at %s	Hafta içi her gün %s
-Weekends at %s	Hafta sonları %s
+Weekdays at %s	Hafta içi %s
+Weekends at %s	Hafta sonu %s
 Mondays at %s	Pazartesi günleri %s
 Tuesdays at %s	Salı günleri %s
 Wednesdays at %s	Çarşamba günleri %s
@@ -1030,23 +1035,23 @@ Thursdays at %s	Perşembe günleri %s
 Fridays at %s	Cuma günleri %s
 Saturdays at %s	Cumartesi günleri %s
 Sundays at %s	Pazar günleri %s
-Monthly on the %1$sst at %2$s	Her ay, ayın %1$s. günü %2$s
-Monthly on the %1$snd at %2$s	Her ay, ayın %1$s. günü %2$s
-Monthly on the %1$srd at %2$s	Her ay, ayın %1$s. günü %2$s
-Monthly on the %1$sth at %2$s	Her ay, ayın %1$s. günü %2$s
-Monthly on the %1$sst at %2$s, or the month's last day	Her ay, ayın %1$s. günü %2$s; o gün olmayan ayda ayın son günü
-Monthly on the %1$sth at %2$s, or the month's last day	Her ay, ayın %1$s. günü %2$s; o gün olmayan ayda ayın son günü
+Monthly on the %1$sst at %2$s	Her ayın %1$s. günü %2$s
+Monthly on the %1$snd at %2$s	Her ayın %1$s. günü %2$s
+Monthly on the %1$srd at %2$s	Her ayın %1$s. günü %2$s
+Monthly on the %1$sth at %2$s	Her ayın %1$s. günü %2$s
+Monthly on the %1$sst at %2$s, or the month's last day	Her ayın %1$s. günü %2$s, o gün yoksa ayın son günü
+Monthly on the %1$sth at %2$s, or the month's last day	Her ayın %1$s. günü %2$s, o gün yoksa ayın son günü
 As the cron line %s says	Cron satırına göre: %s
-Once, today at %s	Bir kez: bugün %s
-Once, tomorrow at %s	Bir kez: yarın %s
-Once, yesterday at %s	Bir kez: dün %s
-Once, on Monday at %s	Bir kez: Pazartesi %s
-Once, on Tuesday at %s	Bir kez: Salı %s
-Once, on Wednesday at %s	Bir kez: Çarşamba %s
-Once, on Thursday at %s	Bir kez: Perşembe %s
-Once, on Friday at %s	Bir kez: Cuma %s
-Once, on Saturday at %s	Bir kez: Cumartesi %s
-Once, on Sunday at %s	Bir kez: Pazar %s
+Once, today at %s	Bugün %s, bir kez
+Once, tomorrow at %s	Yarın %s, bir kez
+Once, yesterday at %s	Dün %s, bir kez
+Once, on Monday at %s	Pazartesi %s, bir kez
+Once, on Tuesday at %s	Salı %s, bir kez
+Once, on Wednesday at %s	Çarşamba %s, bir kez
+Once, on Thursday at %s	Perşembe %s, bir kez
+Once, on Friday at %s	Cuma %s, bir kez
+Once, on Saturday at %s	Cumartesi %s, bir kez
+Once, on Sunday at %s	Pazar %s, bir kez
 This repository’s own Git settings run programs: %s. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow, in the Changes panel.	Bu deponun kendi Git ayarları program çalıştırıyor: %s. Bir bilgisayardaki Moonship penceresinde (Moonship 0.29 ya da sonrası) izin verene kadar Moonship bunların hiçbirini çalıştırmaz: Changes panelinde Allow.
 This repository’s own Git hooks run programs: %s. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow, in the Changes panel.	Bu deponun kendi Git kancaları program çalıştırıyor: %s. Bir bilgisayardaki Moonship penceresinde (Moonship 0.29 ya da sonrası) izin verene kadar Moonship bunların hiçbirini çalıştırmaz: Changes panelinde Allow.
 This repository’s own Git settings and hooks run programs: %s. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow, in the Changes panel.	Bu deponun kendi Git ayarları ve kancaları program çalıştırıyor: %s. Bir bilgisayardaki Moonship penceresinde (Moonship 0.29 ya da sonrası) izin verene kadar Moonship bunların hiçbirini çalıştırmaz: Changes panelinde Allow.
