@@ -2,9 +2,19 @@
 //! profile it is in, by its colour or as Private; the sound it plays, or
 //! that it is muted; and how many errors it had since it last loaded. The
 //! last two are pressed: one mutes the page or lets it play again, the
-//! other shows the errors.
+//! other shows the errors. While elements are pointed at in a page, a line
+//! over it says so, how many are kept, and has Send and Done Pointing.
 use super::*;
 use crate::app::browser_pane::PageState;
+
+/// The words of the pointing line's Send: as the page's menu has them.
+fn send_words(elements: usize) -> String {
+    if elements == 1 { "Send 1 Element…".to_owned() } else { format!("Send {elements} Elements…") }
+}
+
+/// From the left of a page's tab past its globe and the first letters of
+/// its name.
+const NAMED: f64 = 64.0;
 
 impl Bar {
     /// The marks pressed at the right end of a page's tab or of the line
@@ -20,11 +30,25 @@ impl Bar {
             marks.push((Button::PageErrors(key), Rect { x: end, y: r.y + (r.height - side) / 2, width: wide, height: side }));
             end -= self.px(2.);
         }
-        if state.sound || state.muted {
+        // A tab with no room for both and a few letters of its name keeps
+        // the errors and the name: its menu mutes the page too.
+        if (state.sound || state.muted) && end - side >= r.x + self.px(NAMED) {
             end -= side;
             marks.push((Button::PageSound(key), Rect { x: end, y: r.y + (r.height - side) / 2, width: side, height: side }));
         }
         marks
+    }
+
+    /// The page in front that is a tab of its own: it has no line over it,
+    /// so that its menu is in the strip.
+    pub(super) fn page_alone(&self) -> Option<u32> {
+        self.browsers.selection().filter(|&key| self.browsers.host(key).is_none() && !self.file_replaces_terminal())
+    }
+
+    /// The room a page's marks take on its tab, with the gap before them.
+    pub(super) fn page_marks_wide(&self, key: u32) -> i32 {
+        let wide = self.px(1000.);
+        self.page_marks(key, Rect { width: wide, ..Rect::default() }, wide).last().map_or(0, |(_, r)| wide - r.x + self.px(4.))
     }
 
     /// Where the marks of the page on a tab stop: where its cross is.
@@ -32,17 +56,79 @@ impl Bar {
         r.x + r.width - self.px(26.)
     }
 
+    /// The buttons of the line that says elements are pointed at in a
+    /// page: Send, where some are kept, then Done Pointing at its end.
+    pub(super) fn pointing_buttons(&self, key: u32, line: Rect) -> Vec<(Button, Rect)> {
+        let elements = self.browsers.state(key).map_or(0, |state| state.elements);
+        let high = self.px(24.);
+        let y = line.y + (line.height - high) / 2;
+        let mut right = line.x + line.width - self.px(8.);
+        let mut buttons = Vec::new();
+        let words = [(Button::PageDone(key), "Done Pointing".to_owned())].into_iter().chain((elements > 0).then(|| (Button::PageSend(key), send_words(elements))));
+        for (button, words) in words {
+            let wide = crate::app::look::small_wide(&words, self.scale);
+            right -= wide;
+            buttons.push((button, Rect { x: right, y, width: wide, height: high }));
+            right -= self.px(8.);
+        }
+        buttons.reverse();
+        buttons
+    }
+
+    /// Draws the line that says elements are pointed at in a page: a dot,
+    /// what goes on, how many are kept, and its buttons.
+    pub(super) fn pointing_marks(&self, key: u32, line: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let c = &theme.chrome;
+        let elements = self.browsers.state(key).map_or(0, |state| state.elements);
+        let buttons = self.pointing_buttons(key, line);
+        let mut p = Paint { marks, scale: self.scale };
+        p.fill(Rect { y: line.y + line.height - p.px(1.).max(1), height: p.px(1.).max(1), ..line }, 0., theme.edge());
+        let side = p.px(7.);
+        let dot = Rect { x: line.x + p.px(16.), y: line.y + (line.height - side) / 2, width: side, height: side };
+        p.fill(dot, 3.5, tint(theme.accent(), 255));
+        let x = dot.x + side + p.px(9.);
+        let end = buttons.first().map_or(line.x + line.width, |(_, r)| r.x) - p.px(8.);
+        const SAYS: &str = "Pointing at elements";
+        let wide = |style: Style, words: &str| (style.wide(words) * self.scale).ceil() as i32;
+        let says = wide(Style::Title, SAYS);
+        p.text(Rect { x, width: (end - x).max(0).min(says + 1), ..line }, SAYS, Style::Title, Align::Start, c.label);
+        let kept = format!("{elements} kept");
+        let at = x + says + p.px(8.);
+        if elements > 0 && at + wide(Style::Quiet, &kept) <= end {
+            p.text(Rect { x: at, width: end - at, ..line }, &kept, Style::Quiet, Align::Start, c.secondary);
+        }
+        for (button, r) in buttons {
+            let words = if matches!(button, Button::PageSend(_)) { send_words(elements) } else { "Done Pointing".to_owned() };
+            let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+            crate::app::look::small(&mut p, r, &words, crate::app::look::State::hover(over), theme);
+        }
+    }
+
     /// The mark pressed at a pixel, on a tab or on the line over a page.
     pub(super) fn page_mark_at(&self, x: f64, y: f64) -> Option<Button> {
+        let pointing = self.browsers.slots.iter().filter_map(|slot| Some((slot.key, slot.notice_line()?))).find(|(_, line)| line.contains(x, y));
+        if let Some((key, line)) = pointing {
+            return self.pointing_buttons(key, line).into_iter().find(|(_, r)| r.contains(x, y)).map(|(button, _)| button);
+        }
+        self.marks_shown().into_iter().find(|(_, at)| at.contains(x, y)).map(|(button, _)| button)
+    }
+
+    /// Every mark pressed on the pages' tabs and on the lines over pages.
+    fn marks_shown(&self) -> Vec<(Button, Rect)> {
         let on_tabs = self.page_tabs().into_iter().map(|(key, r)| (key, r, self.tab_marks_end(r)));
         let on_lines = self.browsers.slots.iter().filter_map(|slot| {
             let line = slot.header()?;
             Some((slot.key, line, self.page_buttons(line).0.x - self.px(4.)))
         });
-        on_tabs
-            .chain(on_lines)
-            .filter(|(_, r, _)| r.contains(x, y))
-            .find_map(|(key, r, end)| self.page_marks(key, r, end).into_iter().find(|(_, at)| at.contains(x, y)).map(|(button, _)| button))
+        on_tabs.chain(on_lines).flat_map(|(key, r, end)| self.page_marks(key, r, end)).collect()
+    }
+
+    /// Where a page's mark is, for its menu to stand under: the one under
+    /// the pointer where its tab and the line over it both have it.
+    pub(super) fn page_mark_rect(&self, button: Button) -> Option<Rect> {
+        let mut places: Vec<Rect> = self.marks_shown().into_iter().filter(|(mark, _)| *mark == button).map(|(_, r)| r).collect();
+        places.sort_by_key(|r| !self.pointer.is_some_and(|(x, y)| r.contains(x, y)));
+        places.first().copied()
     }
 
     /// Draws a page's marks, its tab's or its line's: where its title must
@@ -54,7 +140,7 @@ impl Bar {
         let mut title_end = end;
         for (button, at) in &laid {
             title_end = title_end.min(at.x - self.px(4.));
-            let over = self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+            let over = crate::app::look::lit(*at, self.pointer.is_some_and(|(x, y)| at.contains(x, y)));
             let mut p = Paint { marks, scale: self.scale };
             match button {
                 Button::PageErrors(_) => {
@@ -128,6 +214,14 @@ impl Bar {
         for slot in &self.browsers.slots {
             if let Some(line) = slot.header() {
                 for (button, r) in self.page_marks(slot.key, line, self.page_buttons(line).0.x - self.px(4.)) {
+                    let _ = writeln!(text, "button {} {r}", button.name());
+                }
+            }
+            // `pointing KEY RECT N kept`, and its buttons.
+            if let Some(line) = slot.notice_line() {
+                let elements = self.browsers.state(slot.key).map_or(0, |state| state.elements);
+                let _ = writeln!(text, "pointing {} {line} {elements} kept", slot.key);
+                for (button, r) in self.pointing_buttons(slot.key, line) {
                     let _ = writeln!(text, "button {} {r}", button.name());
                 }
             }

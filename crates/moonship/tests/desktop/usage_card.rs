@@ -235,4 +235,6 @@ fn the_bell_of_a_computer_of_before_reads_and_marks_read_without_the_kinds() {
     holds(&mut app, "button bell ", "Notifications 0");
     let told = pair.there.ok(&["list", "notifications", "--json"]);
     assert!(told.contains(r#""unread":0,"#), "{told}");
+    // With nothing unread left, a row's menu has nothing to do to them all.
+    assert_eq!(app.menu_of("bell-row 0"), ["Mark as Unread"]);
 }

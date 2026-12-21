@@ -198,7 +198,7 @@ impl ProjectsPage {
     }
 
     /// The project's actions: name, command, key and Edit…; what its files
-    /// propose with Add both; Add action.
+    /// propose with Add Both; Add Action.
     fn action_parts(&self, form: &mut Form, section: &Section, root: &str, name: &str) {
         let told = section.actions.get(root);
         let shared = matches!(told, Some(Ok(told)) if told.actions.list.iter().any(|a| a.shared()));
@@ -248,9 +248,9 @@ impl ProjectsPage {
             let from = found.first().map(|p| p.from.clone()).unwrap_or_default();
             let names: Vec<String> = found.iter().map(|p| p.name.clone()).collect();
             let words = match found.len() {
-                1 => "Add it".to_owned(),
-                2 => "Add both".to_owned(),
-                n => format!("Add all {n}"),
+                1 => "Add It".to_owned(),
+                2 => "Add Both".to_owned(),
+                n => format!("Add All {n}"),
             };
             let bw = wide(Style::Entry, &words, form.scale) + form.px(24.);
             let y = form.y;
@@ -269,14 +269,14 @@ impl ProjectsPage {
         }
         if editable {
             let y = form.y;
-            form.button(Spot::Act(Act::AddAction), "+ Add action", Look::Plain, form.x, y);
+            form.button(Spot::Act(Act::AddAction), "+ Add Action", Look::Plain, form.x, y);
             form.y += form.px(CONTROL + 8.);
         } else {
             form.words(&format!("Actions of a project on {} are edited in a window of that computer.", section.title), Ink::Tertiary, Style::Note, 2);
         }
     }
 
-    /// Edit… and Add action: the Edit Actions sheet, of a project of the
+    /// Edit… and Add Action: the Edit Actions sheet, of a project of the
     /// computer in front, on the action or on a new one.
     pub(super) fn actions_outcome(&self, chosen: crate::app::actions::page::Chosen) -> Outcome {
         let Some(root) = self.root() else { return Outcome::Stay };
@@ -331,9 +331,9 @@ impl ProjectsPage {
             Some(allowed) => {
                 form.words("This repository’s hooks and Git settings may run programs when Moonship commits or pushes. You allowed them.", Ink::Secondary, Style::Message, 3);
                 let y = form.y;
-                let stop = form.button(Spot::Act(Act::StopAllowing), "Ask again before running them", Look::Plain, form.x, y);
+                let stop = form.button(Spot::Act(Act::StopAllowing), "Ask Again Before Running Them", Look::Plain, form.x, y);
                 // Beside it where it fits, else under it.
-                let words = if self.what_runs { "Hide what runs" } else { "What runs…" };
+                let words = if self.what_runs { "Hide What Runs" } else { "What Runs…" };
                 let beside = stop.x + stop.width + form.px(8.);
                 let (x, y) = if beside + wide(Style::Entry, words, form.scale) + form.px(24. + 24.) <= form.x + form.w {
                     (beside, y)

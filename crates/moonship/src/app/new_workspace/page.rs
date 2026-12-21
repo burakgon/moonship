@@ -416,8 +416,12 @@ impl NewWorkspace {
         form.options.as_ref().is_some_and(|opts| !opts.frame.contains(x, y) && !form.place.is_some_and(|chip| chip.contains(x, y)))
     }
 
-    /// What the composer lights under the pointer.
-    fn pressed(&self) -> Option<Press> {
+    /// What the composer lights: under the pointer, or the model's chip
+    /// while the picker it opened stands under the card.
+    fn pressed(&self, form: &Form) -> Option<Press> {
+        if the::opened(form.dock.card) {
+            return Some(Press::Model);
+        }
         match self.hover? {
             Part::Agent => Some(Press::Model),
             Part::Plus => Some(Press::Plus),
@@ -453,7 +457,7 @@ impl NewWorkspace {
         let lead = form.lead;
         let chip = form.chips[0].1;
         p.text(Rect { width: chip.x - lead.x, ..lead }, HEADING, Style::Display, Align::Start, c.label);
-        let lit = self.hover == Some(Part::Project) || self.held == Some(Part::Project);
+        let lit = the::lit(chip, self.hover == Some(Part::Project)) || self.held == Some(Part::Project);
         // The chip: what floats' face and its edge, lit under the pointer.
         p.fill(chip, CHIP_ROUND, tint(theme.plane(2), 0xff));
         if lit {
@@ -490,7 +494,7 @@ impl NewWorkspace {
         let place_says = self.place_words();
         let writing = self.focus == Part::Words && room.keys;
         let foot = form.dock.card.y + form.dock.card.height;
-        let pressed = self.pressed();
+        let pressed = self.pressed(&form);
         let (_, _, caret) = self.composer.paint(&mut p, theme, form.column, foot, &self.shown(&options, &hint, &place_says, scale, self.ready()), pressed.as_ref(), writing);
         for (part, r, radius) in [(Part::Agent, Some(form.chips[1].1), 8.), (Part::Options, form.place.filter(|_| self.source.is_some()), 8.), (Part::Start, Some(form.start), 16.)] {
             if let Some(r) = r.filter(|_| self.focus == part && room.keys) {

@@ -128,8 +128,7 @@ fn of_several_agents_in_a_workspace_the_one_chosen_gets_the_words_and_the_others
     note(&mut app, "Cover this one too");
     // Send names the one looked at last; its chevron offers each of them.
     see(&mut app, " Send 1 Note to Codex\n");
-    app.click("notes-head more");
-    assert_eq!(app.menu(), ["Codex · this Terminal", "Codex · Write the tests", "New Terminal with Codex", "Copy Notes as Text"]);
+    assert_eq!(app.menu_from("notes-head more"), ["Codex · this Terminal", "Codex · Write the tests", "New Terminal with Codex", "Copy Notes as Text"]);
     // With nobody chosen, nothing is sent and the notes stay.
     assert!(app.scene().contains("change-note 0 "), "{}", app.scene());
     app.click("notes-head more");
@@ -180,8 +179,7 @@ fn where_no_agent_works_a_new_one_starts_in_the_folder_with_the_words_in_its_pro
     project(&host);
     let mut app = window(&host, "quiet");
     note(&mut app, "Start here");
-    app.click("notes-head send");
-    assert_eq!(app.menu(), ["New Terminal with Codex", "Copy Notes as Text"]);
+    assert_eq!(app.menu_from("notes-head send"), ["New Terminal with Codex", "Copy Notes as Text"]);
     app.choose("New Terminal with Codex");
     takes(&mut app, &host, "2", &["notes.txt", "Start here"]);
     uncovered(&mut app, "2");
@@ -451,8 +449,7 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     file_note(&mut app, 2, "Why second?");
     // No agent runs here: Send offers where the notes may go.
     see(&mut app, " Send 1 Note to…\n");
-    app.click("file notessend");
-    assert_eq!(app.menu(), ["New Chat with Codex", "Copy Notes as Text"]);
+    assert_eq!(app.menu_from("file notessend"), ["New Chat with Codex", "Copy Notes as Text"]);
     app.choose("New Chat with Codex");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let waits = |app: &mut App, done: &dyn Fn(&str) -> bool| loop {
@@ -521,8 +518,7 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
     app.click("explorer-file notes.txt");
     see(&mut app, "file-line 2 ");
     file_note(&mut app, 2, "Why second?");
-    app.click("file notesmore");
-    assert_eq!(app.menu(), ["Codex · Typed Codex", "New Terminal with Codex", "Copy Notes as Text"]);
+    assert_eq!(app.menu_from("file notesmore"), ["Codex · Typed Codex", "New Terminal with Codex", "Copy Notes as Text"]);
     app.choose("Codex · Typed Codex");
     takes(&mut app, &host, "2", &["notes.txt#2", "Why second?"]);
     until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
@@ -548,8 +544,12 @@ fn an_agent_its_shell_holds_stopped_is_offered_no_words_until_fg_brings_it_back(
     see(&mut app, " Ask Codex\n");
     host.ok(&["write", &shell, "\u{1a}"]);
     see(&mut app, " Ask an agent\n");
-    app.click("file ask");
-    assert_eq!(app.menu(), ["New Codex"]);
+    // Whom to ask is offered under the button that was pressed: the one
+    // drawn under the pointer.
+    let (x, y) = app.center_of("file ask");
+    app.ask(&format!("mouse move 0 {x} {y}"));
+    app.ask(&format!("frame {}", host.0.join("over.png").display()));
+    assert_eq!(app.menu_from("file ask"), ["New Codex"]);
     host.ok(&["write", &shell, "fg\r"]);
     see(&mut app, " Ask Codex\n");
 }

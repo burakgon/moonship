@@ -255,7 +255,7 @@ impl Viewer {
             }
             Button::Close(id) => return self.close(view, id),
             Button::Add | Button::More | Button::PageMenu(_) | Button::PageErrors(_) => return,
-            Button::PageSound(_) => return self.press_page_mark(view, button),
+            Button::PageSound(_) | Button::PageSend(_) | Button::PageDone(_) => return self.press_page_mark(view, button),
             Button::Run => return self.run_button(view),
             Button::OpenIn => return self.open_in_button(view),
             Button::Actions | Button::Editors | Button::Folded => return,

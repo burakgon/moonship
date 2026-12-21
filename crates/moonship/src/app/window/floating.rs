@@ -26,8 +26,10 @@ pub(super) struct Floating {
     sheet: Option<Theme>,
     /// The menu open.
     menu: Option<Popup>,
-    /// Where the pointer was last, in pixels.
+    /// Where the pointer was last, in pixels, and whether what the window
+    /// does now came of its press rather than of a key.
     pointer: (f64, f64),
+    pressed: bool,
     /// The tip drawn last, to know when a wake brings another.
     tip: RefCell<Option<String>>,
     /// The toasts, the newest last; and the action the pointer is on.
@@ -52,6 +54,8 @@ pub(super) struct Shown {
 pub(super) struct Look {
     pub(super) icon: Option<Icon>,
     pub(super) key: Option<String>,
+    /// The command of the menu bar whose key that is.
+    pub(super) command: Option<isize>,
     pub(super) danger: bool,
     pub(super) off: bool,
     pub(super) line: String,
@@ -59,6 +63,8 @@ pub(super) struct Look {
     pub(super) sub: Option<(Vec<Line>, Vec<MenuItem>)>,
     /// A second thing it does, by its words and number (0.31).
     pub(super) aside: Option<(String, isize)>,
+    /// What it says under its name is a command it runs.
+    pub(super) code: bool,
 }
 
 /// The lines a menu's items are drawn as.
@@ -97,14 +103,17 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
             Some((title, detail)) => (title.to_owned(), detail.to_owned()),
             None => (title, String::new()),
         };
-        let icon = look.and_then(|look| look.icon).or_else(|| popup::icon_for(&title));
+        // A menu is words only: an icon only where the row stands for
+        // something that has one of its own, as a tab hidden from the strip.
         lines.push(Line::Row(Row {
-            icon,
+            icon: look.and_then(|look| look.icon),
             tint: None,
             key: look.and_then(|look| look.key.clone()).unwrap_or(key),
-            danger: look.is_some_and(|look| look.danger) || popup::destroys(&title),
+            command: look.and_then(|look| look.command),
+            danger: look.is_some_and(|look| look.danger),
             off: look.is_some_and(|look| look.off),
             line: look.map(|look| look.line.clone()).filter(|line| !line.is_empty()).unwrap_or(detail),
+            code: look.is_some_and(|look| look.code),
             sub: look.and_then(|look| look.sub.as_ref().map(|(lines, _)| lines.clone())).unwrap_or_default(),
             title,
             tick,
@@ -114,19 +123,6 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
     }
     while matches!(lines.last(), Some(Line::Rule)) {
         lines.pop();
-    }
-    // Every row of a menu has an icon, or none has: a menu where some have
-    // none shows none.
-    let rows = || lines.iter().filter_map(|line| match line {
-        Line::Row(row) => Some(row),
-        _ => None,
-    });
-    if rows().any(|row| row.icon.is_some()) && rows().any(|row| row.icon.is_none()) {
-        for line in &mut lines {
-            if let Line::Row(row) = line {
-                row.icon = None;
-            }
-        }
     }
     lines
 }
@@ -151,8 +147,14 @@ impl Viewer {
     /// the select at the end of its row, and reaches back over the row; and
     /// each choice's sentence goes on to a second line rather than being cut.
     pub(super) fn menu_of_a_setting(&mut self, under: Rect) {
+        self.menu_in_lines();
+        self.menu_to_end(under);
+    }
+
+    /// The menu open has sentences under its rows that say what each does:
+    /// one goes on to a second line rather than being cut.
+    pub(super) fn menu_in_lines(&mut self) {
         if let Some(menu) = &mut self.floating.menu {
-            menu.anchor = Anchor::UnderEnd(under);
             menu.two_lines = true;
         }
     }
@@ -171,6 +173,29 @@ impl Viewer {
     pub(super) fn menu_over(&mut self, under: Rect) {
         if let Some(menu) = self.floating.menu.as_mut() {
             menu.anchor = Anchor::Over(under);
+        }
+    }
+
+    /// The button that was pressed last, where the pointer still is on it:
+    /// a menu that comes of what it does stands under it. None where a key
+    /// did the same, or the button draws a face of its own.
+    pub(super) fn button_pressed(&self) -> Option<Rect> {
+        let (x, y) = self.floating.pointer;
+        crate::app::look::under_pointer().filter(|r| self.floating.pressed && r.contains(x, y))
+    }
+
+    /// The page that had the button pressed went with it: a menu that comes
+    /// of what it did opens where the pointer is.
+    pub(super) fn button_went(&mut self) {
+        self.floating.pressed = false;
+    }
+
+    /// The button the open menu, or the agent picker, stands under or over:
+    /// it shows lit while that is open.
+    pub(super) fn menu_opener(&self) -> Option<Rect> {
+        match &self.floating.menu {
+            Some(menu) => menu.opener(),
+            None => self.agent_picker.as_ref().map(|picker| picker.under()),
         }
     }
 
@@ -323,10 +348,14 @@ impl Viewer {
     pub(super) fn floating_input(&mut self, view: View, event: &Event) -> bool {
         if let Event::Mouse(mouse) = event {
             self.floating.pointer = (mouse.x, mouse.y);
+            self.floating.pressed |= matches!(mouse.kind, MouseKind::Down | MouseKind::Up);
             // A press puts the tip away, as the system's does.
             if mouse.kind == MouseKind::Down && view.put_tip_away() {
                 view.request_frame();
             }
+        }
+        if matches!(event, Event::Key(_) | Event::Command(_)) {
+            self.floating.pressed = false;
         }
         if matches!(event, Event::Wake) && desktop::window::held_tip() != *self.floating.tip.borrow() {
             view.request_frame();
@@ -348,11 +377,18 @@ impl Viewer {
                 return false;
             }
             // A command of the menu bar closes it and is done; its own
-            // items' numbers are the menu's to take.
-            Event::Command(_) => {
+            // items' numbers are the menu's to take. The key a row shows is
+            // that row's while the menu is open: it acts on what the menu
+            // is of, not on what is in front.
+            Event::Command(number) => {
+                let own = menu.keyed(*number).map(|row| row.what.clone().filter(|_| !row.off));
                 self.floating.menu = None;
                 view.request_frame();
-                return false;
+                let Some(what) = own else { return false };
+                if let Some(What::Command(number)) = what {
+                    self.handle(view, Event::Command(number));
+                }
+                return true;
             }
             // The window's tests type with a menu open as they did when the
             // system's menu showed nowhere: it closes and the keys go on.

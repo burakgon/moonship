@@ -129,32 +129,44 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     app.ask(&format!("page title {number} Orbit · Flight control"));
     until(|| app.scene().contains(" front Orbit · Flight control\n"));
     app.click(&format!("button {key}.page-menu"));
-    // A blank page has nothing to open elsewhere. The stand-in browser
-    // keeps profiles as the Mac's does: the page is in Default.
+    // In four groups: what it does with the page, what finds in it and
+    // plays it, how it shows, where else it goes. A blank page has nothing
+    // to open elsewhere. Its size and its profile are menus of their own,
+    // listed after the rest; the stand-in browser keeps profiles as the
+    // Mac's does: the page is in Default.
     assert_eq!(
         app.menu(),
         [
+            "Point at Elements",
             "Mark Up Screenshot…",
             "Record Page",
+            "Find in Page…",
+            "Reload Without Cache",
+            "Mute Page",
+            "Developer Tools",
+            "Put Beside Terminal",
             "Full Size",
             "Phone Size",
             "Tablet Size",
-            "Developer Tools",
-            "Reload Without Cache",
-            "Find in Page…",
-            "Mute Page",
-            "Point at Elements",
-            "In Default",
-            "In Private",
-            "Browser Profiles…",
-            "Put Beside Terminal"
+            "Default",
+            "Private",
+            "Browser Profiles…"
         ]
     );
-    assert_eq!(ticked(&mut app), ["Full Size", "In Default"]);
+    assert_eq!(ticked(&mut app), ["Full Size", "Default"]);
+    // What holds stands at the end of each one's row; the menu reaches
+    // back from the "…" it came from, which is drawn lit.
+    let scene = app.scene();
+    for (row, holds) in [("Size", "Full Size"), ("Profile", "Default")] {
+        assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" sub {row} | {holds}"))), "{row} {scene}");
+    }
+    let (more, menu) = (rect_of(&scene, &format!("button {key}.page-menu ")), rect_of(&scene, "menu shown "));
+    assert_eq!(menu[0] + menu[2], more[0] + more[2], "{scene}");
+    assert_eq!(rect_of(&scene, "menu-from "), more, "{scene}");
     app.choose("Phone Size");
     assert!(done(&mut app).contains(&format!("perform {number} phone")));
-    app.click(&format!("button {key}.page-menu"));
-    assert_eq!(ticked(&mut app), ["Phone Size", "In Default"]);
+    app.menu_from(&format!("button {key}.page-menu"));
+    assert_eq!(ticked(&mut app), ["Phone Size", "Default"]);
     app.choose("Record Page");
     until(|| pages(&mut app)[0].2 == "tab recording |");
     app.click(&format!("button {key}.page-menu"));
@@ -162,12 +174,128 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     assert!(menu.contains(&"Stop Recording".to_owned()) && !menu.contains(&"Record Page".to_owned()), "{menu:?}");
     app.choose("Put Beside Terminal");
     until(|| pages(&mut app)[0].2.starts_with("beside 1"));
-    // Its tab's menu now takes it back.
+    // Its tab's menu now takes it back: what it does itself, where else it
+    // goes, Close last.
     app.right_click(&format!("header {key}"));
     assert_eq!(app.menu(), ["Reload", "Reload Without Cache", "Mute Page", "Copy Address", "Open in Default Browser", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
     app.choose("Move Back to Tabs");
     until(|| pages(&mut app)[0].2.starts_with("tab"));
     assert_eq!(tabs(&mut app).0, ["1".to_owned(), key.clone(), "2".into()]);
+}
+
+/// In a window too narrow for the names of what runs an action and opens
+/// the folder, the one "…" they fold into has a page's menu too, first:
+/// no second "…" stands beside it, and at no width is the page without.
+#[test]
+fn the_one_button_of_a_narrow_strip_has_the_pages_menu_first() {
+    let host = Client::new();
+    host.has_editors(&["code", "zed"]);
+    let mut app = two(&host);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, number, _) = pages(&mut app).remove(0);
+    let own = format!("\nbutton {key}.page-menu ");
+    see(&mut app, &own);
+    for (width, size) in [(640, "Phone Size"), (420, "Full Size")] {
+        app.ask(&format!("resize {width} 700"));
+        see(&mut app, "\nbutton actions.folded ");
+        app.still();
+        assert!(!app.scene().contains(&own), "{}", app.scene());
+        let menu = app.menu_from("button actions.folded");
+        assert_eq!(menu[..5], ["Point at Elements", "Mark Up Screenshot…", "Record Page", "Find in Page…", "Reload Without Cache"], "{menu:?}");
+        let at = |name: &str| menu.iter().position(|row| row == name).unwrap_or_else(|| panic!("{name}: {menu:?}"));
+        assert!(at("Put Beside Terminal") < at("Open in VS Code"), "{menu:?}");
+        // It ends where its button ends, as the page's own "…" has it, but
+        // where that would leave the window.
+        let scene = app.scene();
+        let (more, menu) = (rect_of(&scene, "button actions.folded "), rect_of(&scene, "menu shown "));
+        let end = more[0] + more[2];
+        assert!(menu[0] + menu[2] == end || end < menu[2] + menu[0] && menu[0] <= 16, "{scene}");
+        app.choose(size);
+        let word = if size == "Phone Size" { "phone" } else { "fit" };
+        until(|| done(&mut app).contains(&format!("perform {number} {word}")));
+    }
+    app.ask("resize 1300 700");
+    see(&mut app, &own);
+}
+
+/// While elements are pointed at in a page, a line over it says so and
+/// how many are kept, with Send and Done Pointing; the page gives it its
+/// room. Either ends the pointing, as the menu's Done Pointing does, and
+/// what was kept comes up in its card to be sent.
+#[test]
+fn a_line_over_a_page_tells_of_the_pointing_and_ends_it() {
+    let host = Client::new();
+    let mut app = two(&host);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, number, _) = pages(&mut app).remove(0);
+    let page = format!("browser-pane {number} ");
+    let before = rect_of(&app.scene(), &page);
+    app.click(&format!("button {key}.page-menu"));
+    app.choose("Point at Elements");
+    see(&mut app, &format!("\npointing {key} "));
+    let scene = app.scene();
+    let (line, under) = (rect_of(&scene, &format!("pointing {key} ")), rect_of(&scene, &page));
+    assert_eq!([line[0], line[1], line[2]], [before[0], before[1], before[2]], "{scene}");
+    assert_eq!([under[1], under[3]], [line[1] + line[3], before[3] - line[3]], "{scene}");
+    assert!(scene.contains(&format!("\npointing {key} {} {} {} {} 0 kept\n", line[0], line[1], line[2], line[3])), "{scene}");
+    // Nothing kept yet: nothing to send.
+    let done_at = rect_of(&scene, &format!("button {key}.pointing-done "));
+    assert!(!scene.contains(&format!("\nbutton {key}.pointing-send ")), "{scene}");
+    assert!(done_at[1] >= line[1] && done_at[1] + done_at[3] <= line[1] + line[3] && done_at[0] + done_at[2] <= line[0] + line[2], "{scene}");
+    app.click(&format!("button {key}.pointing-done"));
+    until(|| !app.scene().contains(&format!("\npointing {key} ")));
+    assert_eq!(done(&mut app).matches(&format!("perform {number} pick-many")).count(), 2);
+    assert_eq!(rect_of(&app.scene(), &page), before);
+    // Three kept, and pointing again from the card: the line counts them,
+    // and its Send brings the card back to send them.
+    app.ask(&format!("page point {number} 3"));
+    until(|| app.scene().contains("\nbrowser-elements "));
+    app.click("browser-elements-button more");
+    see(&mut app, &format!("\npointing {key} "));
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with(&format!("pointing {key} ")) && line.ends_with(" 3 kept")), "{scene}");
+    let send = rect_of(&scene, &format!("button {key}.pointing-send "));
+    assert!(send[0] + send[2] <= rect_of(&scene, &format!("button {key}.pointing-done "))[0], "{scene}");
+    app.click(&format!("button {key}.pointing-send"));
+    until(|| app.scene().contains("\nbrowser-elements "));
+    assert!(!app.scene().contains(&format!("\npointing {key} ")), "{}", app.scene());
+}
+
+/// A page's errors and its sound are marks on its tab: the tab has the
+/// room for them beside its title, the errors' menu stands under their
+/// mark, which stays lit while it is open, and a right press on the sound
+/// is one on the tab.
+#[test]
+fn a_pages_marks_have_their_room_on_its_tab_and_the_errors_menu_stands_under_theirs() {
+    let host = Client::new();
+    let mut app = two(&host);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, number, _) = pages(&mut app).remove(0);
+    app.ask(&format!("page title {number} Orbit"));
+    until(|| app.scene().contains(" front Orbit\n"));
+    app.still();
+    let bare = rect_of(&app.scene(), &format!("tab {key} "));
+    app.ask(&format!("page errors {number} 2"));
+    app.ask(&format!("page sound {number} on"));
+    let (errors_at, sound_at) = (format!("button {key}.page-errors"), format!("button {key}.page-sound"));
+    until(|| {
+        let scene = app.scene();
+        scene.contains(&format!("\n{errors_at} ")) && scene.contains(&format!("\n{sound_at} "))
+    });
+    app.still();
+    let scene = app.scene();
+    let (tab, errors, sound) = (rect_of(&scene, &format!("tab {key} ")), rect_of(&scene, &format!("{errors_at} ")), rect_of(&scene, &format!("{sound_at} ")));
+    assert!(tab[2] >= bare[2] + errors[2] + sound[2], "{scene}");
+    assert!(sound[0] + sound[2] <= errors[0] && errors[0] + errors[2] <= tab[0] + tab[2], "{scene}");
+    app.menu_from(&errors_at);
+    let scene = app.scene();
+    assert!(rect_of(&scene, "menu shown ")[1] >= errors[1] + errors[3] && scene.contains(" 2 errors since the page loaded\n"), "{scene}");
+    let own = app.menu_of(&format!("tab {key}"));
+    assert!(own.contains(&"Copy Address".to_owned()), "{own:?}");
+    assert_eq!(app.menu_of(&sound_at), own);
 }
 
 #[test]
@@ -444,7 +572,5 @@ fn browser_elements_card_scrolls_its_rows_above_its_foot_and_offers_each_termina
     assert!(note[1] >= list[1] && note[1] + note[3] <= list[1] + list[3], "{scene}");
     assert_eq!(rect_of(&scene, "browser-elements-button send "), send, "the foot moved");
     // Where they can go: each Terminal of the workspace, named as its tab.
-    app.click("browser-elements-button to");
-    until(|| !app.menu().is_empty());
-    assert_eq!(app.menu(), ["#1 cat (Terminal)", "#2 cat (Terminal)"]);
+    assert_eq!(app.menu_from("browser-elements-button to"), ["#1 cat (Terminal)", "#2 cat (Terminal)"]);
 }

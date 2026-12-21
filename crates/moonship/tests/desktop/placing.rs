@@ -182,7 +182,7 @@ fn an_earlier_moonship_there_is_updated_from_its_row_and_its_programs_live_on() 
     says(&mut app, "computers-row bare", "Online · Moonship 0.5.0 · ada@bare");
     assert!(line(&mut app, "computers-button bare").ends_with(" Update"));
     app.click("computers-more bare");
-    assert_eq!(app.menu(), ["Show", "Edit…", "Disconnect", "Update Moonship", "Remove…"]);
+    assert_eq!(app.menu(), ["Show", "Update Moonship", "Disconnect", "Edit…", "Remove…"]);
     app.choose("Update Moonship");
     says(&mut app, "computers-row bare", "Online · ada@bare");
     assert!(line(&mut app, "computers-button bare").ends_with(" Disconnect"));

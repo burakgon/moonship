@@ -144,9 +144,13 @@ impl Viewer {
                 let head = items.iter().any(|(_, word)| *word == "reset-all");
                 let mut menu = Menu::new();
                 for (words, word) in items {
+                    if word == "reset-all" {
+                        menu.rule();
+                    }
                     menu.add(words, Offer::Keys(word));
                     if word == "reset-all" && !any {
                         menu.off();
+                        menu.line("Every command has the keys it came with");
                     }
                 }
                 self.offer_at(view, menu, Some(under));

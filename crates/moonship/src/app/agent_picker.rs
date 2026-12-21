@@ -770,6 +770,11 @@ impl AgentPicker {
         Self::new(connection, offers, Use::Open { wide: true }, Rect::default())
     }
 
+    /// The button it stands under.
+    pub fn under(&self) -> Rect {
+        self.under
+    }
+
     fn new(connection: Connection, offers: Offers, use_: Use, under: Rect) -> Self {
         Self {
             connection,

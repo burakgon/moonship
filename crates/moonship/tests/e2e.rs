@@ -6783,10 +6783,10 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     let described = app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("tab", &mouse).is_some());
     ms.wait_for_screen(&shell, |rows| rows.contains(&"some words"));
     let (x, y) = described.center("pane", &shell);
-    // On a Pane: what Ghostty and Terminal.app offer; Copy only with
-    // something selected.
+    // On a Pane: what Ghostty and Terminal.app offer, and what finds in it;
+    // Copy only with something selected.
     right_click(&mut app, (x, y), "");
-    let pane_menu = ["Paste", "Select All", "Clear Scrollback", "Split Right", "Split Down", "Close"];
+    let pane_menu = ["Paste", "Select All", "Find…", "Copy Mode", "Clear Scrollback", "Split Right", "Split Down", "Close"];
     assert_eq!(context_shown(&mut app), pane_menu);
     assert_eq!(app.ask("select-all"), "ok");
     right_click(&mut app, (x, y), "");

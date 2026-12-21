@@ -474,7 +474,7 @@ pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[Quote], x: i32, 
             let Some(quote) = quotes.get(n) else { continue };
             let w = px(quote_width(quote)).min(x + width - at);
             let r = Rect { x: at, y: top, width: w, height: px(QUOTE) };
-            let lit = hover == Some(&Press::Quoted(n));
+            let lit = crate::app::look::lit(r, hover == Some(&Press::Quoted(n)));
             p.fill(r, 11., tint(c.label, if lit { 0x1c } else { 0x14 }));
             // A quote's bar, as a quoted block has.
             p.fill(Rect { x: r.x + px(8.), y: r.y + px(9.), width: px(3.), height: r.height - px(18.) }, 1.5, tint(t.accent(), 0xff));

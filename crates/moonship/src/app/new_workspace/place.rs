@@ -124,7 +124,7 @@ impl NewWorkspace {
         let column = f64::from(form.column.width) / scale;
         let room_for = (column.min(MOST) - 2. * PAD - 2. * INSET - TICK).max(80.);
         let (left, right) = (form.area.x + px(8.), form.area.x + form.area.width - px(8.));
-        let widest = ways.iter().flatten().map(|way| Style::Title.wide(&way.title).max(Style::Message.wide(&way.line))).fold(0., f64::max);
+        let widest = ways.iter().flatten().map(|way| Style::Quiet.wide(&way.title).max(Style::Message.wide(&way.line))).fold(0., f64::max);
         let inner = widest.ceil().min(room_for);
         let width = px(inner + TICK + 2. * INSET + 2. * PAD);
         let mut y = PAD;
@@ -242,9 +242,9 @@ impl NewWorkspace {
             }
             if way.holds {
                 let tick = Rect { x: row.x + p.px(INSET), width: p.px(TICK - 6.), ..*title };
-                p.sized(tick, Icon::Check, 12., c.label);
+                p.sized(tick, Icon::Check, 13., c.secondary);
             }
-            p.text(*title, &way.title, Style::Title, Align::Start, c.label);
+            p.text(*title, &way.title, Style::Quiet, Align::Start, c.label);
             for (line, r) in lines {
                 p.text(*r, line, Style::Message, Align::Start, c.secondary);
             }

@@ -186,7 +186,13 @@ impl Viewer {
                 for item in items {
                     match item {
                         Some((title, _, word)) if word.is_empty() => menu.heading(title),
-                        Some((title, ticked, word)) => menu.choose(title, ticked, Offer::Pull(format!("list:{word}"))),
+                        Some((title, ticked, word)) => {
+                            let deletes = word.starts_with("view-delete:");
+                            menu.choose(title, ticked, Offer::Pull(format!("list:{word}")));
+                            if deletes {
+                                menu.danger();
+                            }
+                        }
                         None => menu.rule(),
                     }
                 }

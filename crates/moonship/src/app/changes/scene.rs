@@ -1094,7 +1094,7 @@ impl Changes {
         let mut x = pill.x;
         for ((action, what, label, key), width) in parts.into_iter().zip(widths) {
             let part = Rect { x, width, ..pill };
-            if c.hover == Some(action) {
+            if crate::app::look::lit(part, c.hover == Some(action)) {
                 c.p.fill(c.p.inset(part, 3., 3.), 7., tint(chrome.label, 0x14));
             }
             let words = c.wide(Style::Tab, label);

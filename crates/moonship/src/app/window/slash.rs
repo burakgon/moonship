@@ -34,15 +34,15 @@ impl Viewer {
         }
     }
 
-    /// A menu a chat asked for, under a place of its field: a line with no
-    /// title is a rule.
-    pub(super) fn pick_menu(&mut self, view: View, terminal: u32, lines: Vec<(String, bool, String)>, under: Rect) {
+    /// A menu a chat asked for, under a place of its field or where the
+    /// pointer is: a line with no title is a rule.
+    pub(super) fn pick_menu(&mut self, view: View, terminal: u32, lines: Vec<(String, bool, String)>, under: Option<Rect>) {
         let mut menu = Menu::new();
         for (title, holds, key) in lines {
             match key.as_str() {
-                // What the Edit menu has, as it has it.
+                // What the Edit menu has, of what is chosen here.
                 "@copy" => menu.copy(),
-                "@add-to-chat" => menu.command("Add to Chat", Offer::Command(Command::AddToChat), "l", super::menu::SHIFTED),
+                "@add-to-chat" => menu.keyed("Add to Chat", Offer::Command(Command::AddToChat), Command::AddToChat),
                 _ if title.is_empty() => menu.rule(),
                 // A choice that needs saying says what it does under its name.
                 _ => match title.split_once('\n') {
@@ -51,7 +51,7 @@ impl Viewer {
                 },
             }
         }
-        self.offer_at(view, menu, Some(under));
+        self.offer_at(view, menu, under);
     }
 
     /// A long paste of a field, read as the system opens a text file.

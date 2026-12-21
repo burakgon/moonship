@@ -69,6 +69,7 @@ impl Viewer {
     /// shows again, and the tab stays in the strip.
     pub(super) fn close_pull_page(&mut self, view: View) {
         self.park_pull();
+        self.button_went();
         self.pull_focus = false;
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
@@ -265,7 +266,13 @@ impl Viewer {
                 for item in items {
                     match item {
                         Some((title, _, word)) if word == "none" => menu.heading(title),
-                        Some((title, ticked, word)) => menu.choose(title, ticked, Offer::Pull(word)),
+                        Some((title, ticked, word)) => {
+                            let deletes = word.starts_with("comment-delete:");
+                            menu.choose(title, ticked, Offer::Pull(word));
+                            if deletes {
+                                menu.danger();
+                            }
+                        }
                         None => menu.rule(),
                     }
                 }
@@ -295,17 +302,15 @@ impl Viewer {
                             sub.rule();
                             continue;
                         };
-                        let offer = Offer::Pull(item.word.clone());
-                        let titled = match item.word.as_str() {
-                            "view:next" => Some("Next Change"),
-                            "view:previous" => Some("Previous Change"),
-                            "view:find" => Some("Find in All Files"),
-                            _ => None,
-                        };
-                        match (titled, item.key, item.ticked) {
-                            (Some(title), Some((key, held)), _) => sub.command(title, offer, key, held),
-                            (_, _, Some(on)) => sub.choose(item.title, on, offer),
-                            _ => sub.add(item.title, offer),
+                        let finds = item.word == "view:find";
+                        match item.ticked {
+                            Some(on) => sub.choose(item.title, on, Offer::Pull(item.word)),
+                            None => sub.add(item.title, Offer::Pull(item.word)),
+                        }
+                        match item.key {
+                            _ if finds => sub.keys_of(Command::Find),
+                            Some((key, held)) => sub.key(&crate::app::popup::key_text(key, held)),
+                            None => {}
                         }
                     }
                     menu.sub(title, sub);

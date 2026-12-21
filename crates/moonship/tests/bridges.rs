@@ -53,6 +53,17 @@ impl Client {
         lab.push(".lab");
         lab.into()
     }
+    /// Stand-ins for these editors, by the commands that start them: what
+    /// Open In finds on this computer.
+    fn has_editors(&self, commands: &[&str]) {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = self.lab().join("editors");
+        std::fs::create_dir_all(&folder).unwrap();
+        for command in commands {
+            std::fs::write(folder.join(command), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(folder.join(command), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_moonship"));
         c.args(args)
@@ -1894,6 +1905,37 @@ impl App {
         }
         Vec::new()
     }
+    /// Waits until the strip's tabs and buttons are where they stay: they
+    /// are laid out by a near width until a frame has measured their words.
+    #[track_caller]
+    fn still(&mut self) {
+        let mut before = Vec::new();
+        until(|| {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let strip: Vec<String> = self.scene().lines().filter(|line| ["tab ", "button ", "forms strip "].iter().any(|kind| line.starts_with(kind))).map(str::to_owned).collect();
+            let same = strip == before;
+            before = strip;
+            same
+        });
+    }
+    /// The menu a press on a button opens, which stands at that button: the
+    /// button is drawn lit while it is open.
+    #[track_caller]
+    fn menu_from(&mut self, button: &str) -> Vec<String> {
+        see(self, &format!("\n{button} "));
+        self.click(button);
+        // At the button, which a name measured since may have moved by a
+        // pixel.
+        until(|| {
+            let place = self.place_of(button);
+            let scene = self.scene();
+            scene.lines().filter_map(|line| line.strip_prefix("menu-from ")?.strip_suffix(" lit")).any(|from| {
+                let from: Vec<i32> = from.split(' ').map_while(|n| n.parse().ok()).collect();
+                from.len() == 4 && place.iter().zip(&from).all(|(a, b)| (a - b).abs() <= 3)
+            })
+        });
+        self.menu()
+    }
     fn choose(&mut self, item: &str) {
         self.ask(&format!("context-choose {item}"));
     }
@@ -2016,12 +2058,18 @@ impl App {
         })
     }
     fn center_of(&mut self, what: &str) -> (i32, i32) {
+        let [x, y, width, height] = self.place_of(what);
+        (x + width / 2, y + height / 2)
+    }
+    /// The rectangle of what the scene names so.
+    #[track_caller]
+    fn place_of(&mut self, what: &str) -> [i32; 4] {
         let scene = self.scene();
         let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
         let line = lines.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
             .unwrap_or_else(|| panic!("missing {what}: {scene}"));
         let b: Vec<i32> = line.split_whitespace().take(4).map(|n| n.parse().unwrap()).collect();
-        (b[0]+b[2]/2, b[1]+b[3]/2)
+        [b[0], b[1], b[2], b[3]]
     }
 }
 

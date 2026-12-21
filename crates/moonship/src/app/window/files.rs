@@ -64,7 +64,11 @@ impl Viewer {
         if let Event::Mouse(m) = event
             && m.kind == MouseKind::Down
             && (m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0)
-            && let Some(f) = self.files.as_deref_mut().filter(|f| f.menu_at(m.x, m.y).is_some())
+            && let Some(f) = self.files.as_deref_mut()
+            && {
+                f.lies_in(area, self.glyphs.scale);
+                f.menu_at(m.x, m.y).is_some()
+            }
         {
             f.caret_for_menu(area, self.glyphs.scale, m.x, m.y);
             view.request_frame();

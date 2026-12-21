@@ -187,6 +187,24 @@ impl Style {
         self.face(|face| face.and_then(|face| face.line(text)).map(|line| line.bounds().0))
             .unwrap_or_else(|| text.chars().count() as f64 * self.font().0 * 0.56)
     }
+
+    /// How wide a line of text is drawn in `room` points, for what stands
+    /// right after it: where it is cut, up to its ellipsis.
+    pub(super) fn wide_in(self, text: &str, room: f64) -> f64 {
+        let whole = self.wide(text);
+        if whole <= room {
+            return whole;
+        }
+        let cuts = text.rmatch_indices(' ').filter_map(|(end, _)| cut_at(text, end));
+        cuts.map(|cut| self.wide(&cut)).find(|&wide| wide <= room).unwrap_or(room)
+    }
+}
+
+/// `text` up to `end` with an ellipsis for the rest, and without the marks
+/// that would stand before that; none where nothing is left.
+fn cut_at(text: &str, end: usize) -> Option<String> {
+    let kept = text[..end].trim_end_matches([' ', ',', ';', ':', '·', '-', '(']);
+    (!kept.is_empty()).then(|| format!("{kept}…"))
 }
 
 impl Style {
@@ -511,11 +529,10 @@ impl Glyphs {
     fn words_fitting(&mut self, text: &str, style: Style, room: f64) -> Option<String> {
         let ends: Vec<usize> = text.char_indices().filter(|&(_, c)| c == ' ').map(|(at, _)| at).collect();
         ends.into_iter().rev().find_map(|end| {
-            let kept = text[..end].trim_end_matches([' ', ',', ';', ':', '·', '-', '(']);
-            let cut = format!("{kept}…");
+            let cut = cut_at(text, end)?;
             // Measured without keeping it: the words tried are not kept.
             let wide = self.ui_font(style)?.line(&cut)?.bounds().0;
-            (!kept.is_empty() && wide <= room).then_some(cut)
+            (wide <= room).then_some(cut)
         })
     }
 
@@ -838,6 +855,12 @@ mod tests {
         // never the whole name over what lies after it.
         assert_eq!(glyphs.label(name, Style::Heading, 0, [255; 3]), None);
         assert_eq!(glyphs.label(name, Style::Heading, 6, [255; 3]), None);
+        // What stands right after a name knows where it ends, cut or whole.
+        for room in [400_u16, 220, 150, 100] {
+            let drawn = glyphs.label(name, Style::Heading, room.into(), [255; 3]).expect("a label").width;
+            let said = Style::Heading.wide_in(name, f64::from(room) / glyphs.scale) * glyphs.scale;
+            assert!((f64::from(drawn) - said).abs() <= 4., "{drawn} drawn and {said} said in {room}");
+        }
     }
 
     #[test]

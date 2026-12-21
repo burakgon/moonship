@@ -52,7 +52,7 @@ impl Bar {
     }
 
     /// What the two controls say now: the action's button as its action
-    /// stands, or "Add action…"; "Open in" the editor used last. None where
+    /// stands, or "Add Action…"; "Open in" the editor used last. None where
     /// there is none.
     fn shown_actions(&self) -> (Option<String>, Option<String>) {
         let action = self.front_actions().map(|_| self.button_action().map_or_else(|| ADD.to_owned(), |(action, state)| run_name(action, state)));
@@ -125,6 +125,12 @@ impl Bar {
         end
     }
 
+    /// The page in front alone whose menu is in the one "…" the actions
+    /// fold into: two side by side would look the same.
+    pub fn page_folded(&self) -> Option<u32> {
+        self.place_of(Button::Folded).and_then(|_| self.page_alone())
+    }
+
     /// The mark before the action's name: how it stands, where it runs,
     /// failed or did its work; none while it waits to be run.
     fn run_mark(&self) -> Option<(Icon, usize)> {
@@ -152,7 +158,7 @@ impl Bar {
     /// pointer is, a hairline between the two.
     pub(super) fn action_marks(&self, button: Button, r: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
-        let over = self.lit.get() == Some(button) || self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let over = crate::app::look::lit(r, self.pointer.is_some_and(|(x, y)| r.contains(x, y))) || self.lit.get() == Some(button);
         let mut p = Paint { marks, scale: self.scale };
         if over {
             p.fill(r, 7., c.hover);
@@ -171,7 +177,7 @@ impl Bar {
             Button::Run => {
                 let (name, state) = match self.button_action() {
                     Some((action, state)) => (run_name(action, state), state),
-                    // "Add action…" promises no run: no mark.
+                    // "Add Action…" promises no run: no mark.
                     None => (ADD.to_owned(), State::Idle),
                 };
                 let mut x = r.x + p.px(PAD);
@@ -228,20 +234,23 @@ impl Bar {
             Button::Actions => Some("Other actions, and Edit Actions…".into()),
             Button::OpenIn => self.editor.map(|name| if linux { format!("Open in {name} (Ctrl+Alt+Shift+O)") } else { format!("Open in {name} (⌥⌘O)") }),
             Button::Editors => Some("Open in another editor".into()),
-            Button::Folded => Some(match self.button_action() {
-                Some((action, State::Running(_))) => format!("{} is running · Actions and Open In", action.name),
-                Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}) · Actions and Open In", action.name),
-                Some((action, _)) if linux => format!("Run {} (Ctrl+Shift+R) · Actions and Open In", action.name),
-                Some((action, _)) => format!("Run {} (⌘R) · Actions and Open In", action.name),
-                None => "Actions and Open In".into(),
-            }),
+            Button::Folded => {
+                let holds = if self.page_folded().is_some() { "This page, actions and Open In" } else { "Actions and Open In" };
+                Some(match self.button_action() {
+                    Some((action, State::Running(_))) => format!("{} is running · {holds}", action.name),
+                    Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}) · {holds}", action.name),
+                    Some((action, _)) if linux => format!("Run {} (Ctrl+Shift+R) · {holds}", action.name),
+                    Some((action, _)) => format!("Run {} (⌘R) · {holds}", action.name),
+                    None => holds.into(),
+                })
+            }
             _ => None,
         }
     }
 }
 
 /// What the button says while the project has no action.
-pub(super) const ADD: &str = "Add action…";
+pub(super) const ADD: &str = "Add Action…";
 
 /// What the Run button says as its action stands: its name, and that it
 /// runs or failed (0.31).

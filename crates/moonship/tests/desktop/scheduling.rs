@@ -206,6 +206,8 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     });
     let at = |item: &str| menu.iter().position(|said| said == item);
     assert!(at("Copy") == Some(0) && at("Reply") < at("Repeat This…") && at("Repeat This…").is_some(), "{menu:?}");
+    // A right press on the words: the menu is at the pointer, of no button.
+    assert!(!app.scene().contains("\nmenu-from "), "{}", app.scene());
     app.choose("Repeat This…");
     see(&mut app, "\ntasks field Words ");
     assert!(app.scene().lines().any(|line| line.starts_with("tasks field Words ") && line.ends_with(" Review the commits since yesterday.")), "{}", app.scene());
@@ -215,6 +217,12 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     app.click("tasks select Where");
     app.choose("A New Workspace Each Run");
     until(|| app.scene().lines().any(|line| line.starts_with("tasks select Agent ") && line.ends_with(" Claude Code")));
+    // What each choice of what it may do lets it do stands under its name.
+    app.menu_from("tasks select May");
+    let scene = app.scene();
+    let rows: Vec<&str> = scene.lines().filter(|line| line.starts_with("menu-row ")).collect();
+    assert!(rows.len() == 5 && rows[0].ends_with(" Plan First") && rows.iter().filter(|row| row.contains(" ticked ")).count() == 1, "{scene}");
+    assert_eq!(scene.lines().filter(|line| line.starts_with("menu-line ")).count(), 5, "{scene}");
 }
 
 /// A task made by a person on the command line, in Orbit: its id.

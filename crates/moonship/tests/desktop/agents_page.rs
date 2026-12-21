@@ -557,16 +557,14 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     holds(&mut app, "agents-select model ", " | Opus 5.5");
     holds(&mut app, "agents-select effort ", " | High");
     settled(&mut app);
-    app.click("agents-select model");
-    assert_eq!(app.menu(), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
+    assert_eq!(app.menu_from("agents-select model"), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
     app.choose("Sonnet 5");
     until(|| profiles_file(&host.0).contains("\nmodel = claude-sonnet-5\n"));
     holds(&mut app, "agents-select model ", " | Sonnet 5");
     assert!(profiles_file(&host.0).contains("\neffort = high\n"), "{}", profiles_file(&host.0));
     // Sonnet 5 has no Max: its efforts are its own.
     settled(&mut app);
-    app.click("agents-select effort");
-    assert!(app.menu().ends_with(&["Low".to_owned(), "Medium".to_owned(), "High".to_owned()]), "{:?}", app.menu());
+    assert!(app.menu_from("agents-select effort").ends_with(&["Low".to_owned(), "Medium".to_owned(), "High".to_owned()]), "{:?}", app.menu());
     app.choose("Low");
     until(|| profiles_file(&host.0).contains("\neffort = low\n"));
     holds(&mut app, "agents-select effort ", " | Low");

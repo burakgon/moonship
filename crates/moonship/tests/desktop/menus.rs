@@ -55,6 +55,31 @@ fn a_tab_is_closed_from_its_menu_or_its_cross_with_a_file_in_front() {
     assert!(app.scene().contains("\ntab 1 "));
 }
 
+/// Open In… of a row's menu shows the editors where it was chosen, not
+/// under the strip's caret, which has the same ones for what is in front.
+#[test]
+fn a_menus_open_in_shows_the_editors_where_it_was_chosen() {
+    let host = Client::new();
+    host.has_editors(&["code", "zed"]);
+    let shell = terminal_in(&host, "Orbit", "Server");
+    host.ok(&["focus", &shell]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nbutton actions.editors ");
+    app.still();
+    let menu = app.menu_of("workspace local.Orbit");
+    assert!(menu.contains(&"Open in VS Code".to_owned()) && menu.contains(&"Open In…".to_owned()), "{menu:?}");
+    let asked = rect_of(&app.scene(), "menu shown ");
+    app.choose("Open In…");
+    until(|| app.menu() == ["VS Code", "Zed"]);
+    let scene = app.scene();
+    assert_eq!(rect_of(&scene, "menu shown ")[..2], asked[..2], "{scene}");
+    assert!(!scene.contains("\nmenu-from "), "{scene}");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nmenu shown "));
+    assert_eq!(app.menu_from("button actions.editors"), ["VS Code", "Zed"]);
+}
+
 #[test]
 fn what_a_panes_menu_does_is_done_to_that_pane_and_not_to_the_file_beside_it() {
     let host = Client::new();
@@ -160,8 +185,10 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     let host = Client::new();
     let mut app = with_a_draft(&host);
     let file = host.0.join("Orbit/notes.txt").canonicalize().unwrap();
+    // A file stands beside a Terminal, never below one: that is not
+    // offered.
     let items = app.menu_of("file-tab notes.txt");
-    assert_eq!(items, ["Move to Right Split", "Move to Bottom Split", "Copy Relative Path", "Copy Path", FOLDER_WINDOW, "Close"]);
+    assert_eq!(items, ["Move to Right Split", "Copy Relative Path", "Copy Path", FOLDER_WINDOW, "Close"]);
     assert_eq!(app.menu_of("file-tab-close notes.txt"), items);
     app.choose("Copy Relative Path");
     assert_eq!(app.ask("pasteboard").trim(), "ok notes.txt");
@@ -177,7 +204,8 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     app.menu_of("file-tab notes.txt");
     app.choose("Move to Right Split");
     see(&mut app, "file-divider right ");
-    assert_eq!(app.menu_of("file-tab notes.txt")[..2], ["Move to Bottom Split", "Move Back to Tabs"]);
+    let beside = app.menu_of("file-tab notes.txt");
+    assert!(beside[0] == "Move Back to Tabs" && !beside.contains(&"Move to Bottom Split".to_owned()), "{beside:?}");
     app.choose("Move Back to Tabs");
     assert!(!app.scene().contains("file-divider right ") && app.scene().contains("files-lines "), "{}", app.scene());
     // A draft is asked about before its tab goes.
@@ -188,11 +216,107 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     keeps_the_draft(&host, &mut app);
     app.ask("review-changes");
     see(&mut app, "\nchanges ");
-    // A review takes the whole width: it moves nowhere, and says so.
-    assert_eq!(app.menu_of("review-tab changes"), ["Move to Right Split", "Move to Bottom Split", "Close"]);
+    // A review takes the whole width: it moves nowhere, and offers no move.
+    assert_eq!(app.menu_of("review-tab changes"), ["Close"]);
     app.choose("Close");
     assert!(!app.scene().contains("review-tab changes "), "{}", app.scene());
     see(&mut app, "files-lines ");
+}
+
+/// Esc puts a menu away: one a right click opened, and one a button
+/// opened, which is lit while its menu is open.
+#[test]
+fn escape_puts_a_menu_away() {
+    let host = Client::new();
+    github_fixture(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntab 1 ");
+    let layout = host.ok(&["layout"]);
+    assert!(!app.menu_of("tab 1").is_empty());
+    // One at the pointer came from no button.
+    assert!(app.scene().contains("\nmenu shown ") && !app.scene().contains("\nmenu-from "), "{}", app.scene());
+    for button in ["", "button list-filter", "button computers"] {
+        if !button.is_empty() {
+            assert!(!app.menu_from(button).is_empty());
+        }
+        send_key(&mut app, 0x35, 0);
+        until(|| !app.scene().contains("\nmenu shown "));
+        assert!(!app.scene().contains("\nmenu-from "), "{}", app.scene());
+    }
+    assert_eq!(host.ok(&["layout"]), layout);
+}
+
+/// The key a row of a menu shows is that row's while the menu is open: it
+/// does to the tab the menu is of what it does to the one in front with no
+/// menu open. A key no row shows closes the menu and does what it does.
+#[test]
+fn a_key_a_menu_shows_acts_on_what_the_menu_is_of() {
+    let host = Client::new();
+    github_fixture(&host);
+    let behind = another(&host, "Behind");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, &format!("\ntab {behind} "));
+    assert_eq!(app.menu_of(&format!("tab {behind}")).last().map(String::as_str), Some("Close"));
+    let close = if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+Shift+W" };
+    assert!(app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" Close | {close}"))), "{}", app.scene());
+    app.ask("command 7");
+    assert!(!app.scene().contains("\nmenu shown "), "{}", app.scene());
+    // Its program runs, so it asks first.
+    see(&mut app, "close card ");
+    send_key(&mut app, 0x24, 0);
+    until(|| !host.ok(&["layout"]).contains(&format!("tab {behind}\n")));
+    assert!(host.ok(&["layout"]).contains("tab 1\n"), "{}", host.ok(&["layout"]));
+    // One no row shows, as New Tab's, does what it always does.
+    assert!(!app.menu_of("tab 1").is_empty());
+    app.ask("command 2");
+    until(|| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count() == 2);
+    assert!(!app.scene().contains("\nmenu shown "), "{}", app.scene());
+}
+
+/// A file's menu in the tree goes in the one order and ends with the
+/// Trash, which is not red: what is there can be taken back. A folder's
+/// begins with what only a folder has.
+#[test]
+fn the_trees_menus_have_the_one_order_and_end_with_the_trash() {
+    let host = Client::new();
+    github_fixture(&host);
+    std::fs::create_dir(host.0.join("Orbit/src")).unwrap();
+    std::fs::write(host.0.join("Orbit/src/draw.rs"), "one\n").unwrap();
+    std::fs::write(host.0.join("Orbit/notes.txt"), "Kept\n").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntab 1 ");
+    app.show_files("file notes.txt");
+    let after = |menu: &[String], order: &[&str]| {
+        let at: Vec<usize> = order.iter().map(|row| menu.iter().position(|it| it == row).unwrap_or_else(|| panic!("no {row} in {menu:?}"))).collect();
+        assert!(at.is_sorted(), "{menu:?}");
+    };
+    let file = app.menu_of("explorer-file notes.txt");
+    after(&file, &["Open", "Open to the Side", "New File…", "New Folder…", "Rename…", "Duplicate", "Copy Relative Path", "Copy Path", FOLDER_WINDOW, "Move to Trash"]);
+    assert_eq!((file.first().map(String::as_str), file.last().map(String::as_str)), (Some("Open"), Some("Move to Trash")));
+    assert!(!app.scene().contains(" danger "), "{}", app.scene());
+    let folder = app.menu_of("explorer-folder src");
+    after(&folder, &["Find in Folder", "New File…", "Rename…", "Copy Path", FOLDER_WINDOW, "Move to Trash"]);
+    assert!(!folder.contains(&"Open".to_owned()) && folder.last().is_some_and(|row| row == "Move to Trash"), "{folder:?}");
+}
+
+/// A right press on the text of a file that only just opened shows what
+/// can be done with it at once: nothing has to have moved over it first.
+#[test]
+fn the_first_right_press_on_a_file_just_opened_shows_its_menu() {
+    let host = Client::new();
+    github_fixture(&host);
+    std::fs::write(host.0.join("Orbit/notes.txt"), "Kept\n").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntab 1 ");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfile-line 1 ");
+    app.right_click("file-line 1");
+    assert_eq!(app.menu(), ["Select All", "Find…", "Go to Line…", "Add Note…"]);
 }
 
 #[test]

@@ -1,8 +1,10 @@
 //! The one menu every menu of the window is drawn as: rows 28 points high
-//! with a rounded highlight inside four points of padding, a column for an
-//! icon, the name, and at the right its key in dim type, a chevron to a
-//! sub-menu, or a value; captions in small dim type; separators that stop
-//! short of the edges; rows of two lines for choices that need saying.
+//! with a rounded highlight inside four points of padding, a column for the
+//! tick of the one that holds, the name in words only, and at the right
+//! its key or a value in dim type, then a chevron to a sub-menu; captions
+//! in small dim type; separators that stop short of the edges; rows of two
+//! lines for choices that need saying, a command under its name in the
+//! type commands are written in.
 //! Arrow keys, typing to jump, Return, Esc; a sub-menu opens after a short
 //! rest and with the right arrow; a menu never leaves the window.
 //!
@@ -39,8 +41,13 @@ pub struct Row {
     pub title: String,
     /// What it does, under the name, for a choice that needs saying.
     pub line: String,
+    /// `line` is a command it runs: written as commands are.
+    pub code: bool,
     /// At the right in dim type: its key, or a value.
     pub key: String,
+    /// The command of the menu bar whose key that is: the key pressed while
+    /// the menu is open is this row's.
+    pub command: Option<isize>,
     /// The one of several that holds now.
     pub tick: bool,
     /// What destroys: in red.
@@ -123,6 +130,24 @@ pub struct Popup {
     pressed: bool,
 }
 
+/// The room a menu keeps beyond its longest row: one only as wide as that
+/// reads cramped.
+const AIR: f64 = 40.;
+/// The least a menu is wide, and a sub-menu beside one.
+const LEAST: f64 = 232.;
+const LEAST_SUB: f64 = 200.;
+/// The most a caption widens a menu to: a longer name is cut at its end.
+const CAPTION_MOST: f64 = 272.;
+/// Where a row's words start: after its padding, and after the column of
+/// ticks where a row of the menu has one.
+const PAD_X: f64 = 8.;
+const TICK: f64 = 14.;
+const TICK_GAP: f64 = 9.;
+
+fn words_x(lead: bool) -> f64 {
+    if lead { PAD_X + TICK + TICK_GAP } else { PAD_X }
+}
+
 /// Where a menu and each of its lines lie.
 pub struct Layout {
     pub rect: Rect,
@@ -142,19 +167,25 @@ fn px(n: f64, scale_: f64) -> i32 {
 /// sentences go on to a second line.
 const LINE_MOST: f64 = 320.;
 
+/// What a row's second line is written in: a command as commands are.
+fn under_style(row: &Row) -> Style {
+    if row.code { Style::Code } else { Style::Message }
+}
+
 /// A row's sentence in lines no wider than `room`: two at most, the second
 /// cut where it is longer still.
-fn wrapped(line: &str, room: i32, scale_: f64) -> Vec<String> {
-    let fits = |words: &str| (Style::Message.wide(words) * scale_).ceil() as i32 <= room;
+fn wrapped(row: &Row, room: i32, scale_: f64) -> Vec<String> {
+    let line = &row.line;
+    let fits = |words: &str| (under_style(row).wide(words) * scale_).ceil() as i32 <= room;
     match line.match_indices(' ').map(|(at, _)| at).rev().find(|&at| fits(&line[..at])).filter(|_| !fits(line)) {
         Some(at) => vec![line[..at].to_owned(), line[at + 1..].to_owned()],
-        None => vec![line.to_owned()],
+        None => vec![line.clone()],
     }
 }
 
 /// Where a row's sentence stands in a menu `width` wide.
 fn line_room(width: i32, lead: bool, scale_: f64) -> i32 {
-    width - 2 * px(scale::MENU_PAD, scale_) - px(if lead { 8. + 15. + 9. } else { 10. }, scale_) - px(10., scale_)
+    width - 2 * px(scale::MENU_PAD, scale_) - px(words_x(lead), scale_) - px(PAD_X, scale_)
 }
 
 /// The height of a line: in a menu whose sentences go on to a second line,
@@ -162,7 +193,7 @@ fn line_room(width: i32, lead: bool, scale_: f64) -> i32 {
 fn high(line: &Line, room: Option<i32>, scale_: f64) -> i32 {
     match line {
         Line::Row(row) if !row.line.is_empty() => {
-            let lines = room.map_or(1, |room| wrapped(&row.line, room, scale_).len());
+            let lines = room.map_or(1, |room| wrapped(row, room, scale_).len());
             px(7. + 17. + 7. + 16. * lines as f64, scale_)
         }
         Line::Row(_) => px(scale::MENU_ROW, scale_),
@@ -171,21 +202,24 @@ fn high(line: &Line, room: Option<i32>, scale_: f64) -> i32 {
     }
 }
 
-/// How wide the lines want the menu.
-fn wide(lines: &[Line], lead: bool, two_lines: bool, scale_: f64) -> i32 {
+/// How wide the lines want the menu: its longest row with air beyond it,
+/// and never narrower than a menu is. A setting's choices, whose sentences
+/// go on to a second line, are as wide as those sentences let them be.
+fn wide(lines: &[Line], lead: bool, two_lines: bool, sub: bool, scale_: f64) -> i32 {
     let text = |style: Style, words: &str| (style.wide(words) * scale_).ceil() as i32;
-    let mut most = px(180., scale_);
+    let mut most = px(if sub { LEAST_SUB } else { LEAST }, scale_);
+    let air = if two_lines { 0 } else { px(AIR, scale_) };
     for line in lines {
         let need = match line {
             Line::Row(row) => {
                 let title = text(Style::Quiet, &row.title);
-                let line = if row.line.is_empty() { 0 } else { text(Style::Message, &row.line).min(px(if two_lines { LINE_MOST } else { 420. }, scale_)) };
-                let end = if !row.sub.is_empty() { px(12. + 16., scale_) } else if row.key.is_empty() { 0 } else { text(Style::Message, &row.key) + px(24., scale_) };
+                let line = if row.line.is_empty() { 0 } else { text(under_style(row), &row.line).min(px(if two_lines { LINE_MOST } else { 420. }, scale_)) };
+                let value = if row.key.is_empty() { 0 } else { text(Style::Message, &row.key) + px(22., scale_) };
+                let end = value + if row.sub.is_empty() { 0 } else { px(22. + 12., scale_) };
                 let end = end + row.aside.as_ref().map_or(0, |(words, _)| text(Style::Message, words) + px(24., scale_));
-                let tick_end = if row.tick && row.icon.is_some() { px(24., scale_) } else { 0 };
-                title.max(line) + end + tick_end + px(if lead { 8. + 15. + 9. + 10. } else { 18. }, scale_) + 2 * px(scale::MENU_PAD, scale_)
+                title.max(line) + end + air + px(words_x(lead) + PAD_X, scale_) + 2 * px(scale::MENU_PAD, scale_)
             }
-            Line::Caption(words) => text(Style::Caption, words) + px(16. + 8., scale_),
+            Line::Caption(words) => (text(Style::Age, words) + 1 + px(2. * PAD_X, scale_)).min(px(CAPTION_MOST, scale_)) + 2 * px(scale::MENU_PAD, scale_),
             Line::Rule => 0,
         };
         most = most.max(need);
@@ -198,7 +232,6 @@ impl Popup {
         Self { lines, anchor, on: None, sub: None, keys_in_sub: false, resting: None, typed: (String::new(), None), top: 0, two_lines: false, opened: Instant::now(), pressed: false }
     }
 
-
     /// Where it lies in a window of `size` pixels: under its button and
     /// flipped over it where there is no room below; moved in from the
     /// window's edges; as tall as the window lets it be, then scrolled.
@@ -206,7 +239,8 @@ impl Popup {
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(8., scale_);
         let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tick));
-        let width = wide(&self.lines, lead, self.two_lines, scale_).min(w - 2 * margin).max(0);
+        let sub = matches!(self.anchor, Anchor::Beside(_) | Anchor::BesideStart(_));
+        let width = wide(&self.lines, lead, self.two_lines, sub, scale_).min(w - 2 * margin).max(0);
         let pad = px(scale::MENU_PAD, scale_);
         let room = self.two_lines.then(|| line_room(width, lead, scale_));
         let natural = self.lines.iter().map(|line| high(line, room, scale_)).sum::<i32>() + 2 * pad;
@@ -259,11 +293,32 @@ impl Popup {
         Layout { rect, lines, view, most, lead }
     }
 
+    /// What it opened from: the button it stands under or over, which
+    /// shows lit while it is open. None for a menu at the pointer.
+    pub fn opener(&self) -> Option<Rect> {
+        match self.anchor {
+            Anchor::Under(r) | Anchor::UnderEnd(r) | Anchor::Over(r) => Some(r),
+            Anchor::At(..) | Anchor::Beside(_) | Anchor::BesideStart(_) => None,
+        }
+    }
+
     fn row(&self, at: usize) -> Option<&Row> {
         match self.lines.get(at)? {
             Line::Row(row) => Some(row),
             _ => None,
         }
+    }
+
+    /// The row that shows the key of a command of the menu bar, by the
+    /// command's number: of the sub-menu open first.
+    pub fn keyed(&self, command: isize) -> Option<&Row> {
+        let here = || {
+            self.lines.iter().find_map(|line| match line {
+                Line::Row(row) if row.command == Some(command) => Some(row),
+                _ => None,
+            })
+        };
+        self.sub.as_ref().and_then(|sub| sub.keyed(command)).or_else(here)
     }
 
     fn usable(&self, at: usize) -> bool {
@@ -542,6 +597,10 @@ impl Popup {
     pub fn describe(&self, size: (usize, usize), scale_: f64) -> String {
         let layout = self.lay_out(size, scale_);
         let mut out = format!("menu shown {}{}\n", layout.rect, if layout.most > 0 { " scrolls" } else { "" });
+        // The button it came from, and whether it is drawn lit.
+        if let Some(r) = self.opener() {
+            out.push_str(&format!("menu-from {r}{}\n", if look::opener_lit() { " lit" } else { "" }));
+        }
         for (at, (line, r)) in self.lines.iter().zip(&layout.lines).enumerate() {
             if r.y + r.height <= layout.view.y || r.y >= layout.view.y + layout.view.height {
                 continue;
@@ -585,9 +644,10 @@ pub fn draw_lines(p: &mut Paint<'_, '_>, layout: &Layout, lines: &[Line], on: Op
             continue;
         }
         match line {
+            // Small, plain and dim: a name over the rows, not one of them.
             Line::Caption(words) => {
-                let words_at = Rect { x: r.x + p.px(8.), y: r.y + p.px(3.), width: r.width - p.px(16.), height: r.height - p.px(2.) };
-                p.text(words_at, words, Style::Caption, Align::Start, c.tertiary);
+                let words_at = Rect { x: r.x + p.px(PAD_X), y: r.y + p.px(3.), width: r.width - p.px(2. * PAD_X), height: r.height - p.px(2.) };
+                p.text(words_at, words, Style::Age, Align::Start, c.tertiary);
             }
             Line::Rule => {
                 let y = r.y + r.height / 2;
@@ -599,7 +659,7 @@ pub fn draw_lines(p: &mut Paint<'_, '_>, layout: &Layout, lines: &[Line], on: Op
     p.marks.push(Mark::Clip(None));
 }
 
-/// A row of a menu at `r`: lit, its icon or tick in the leading column.
+/// A row of a menu at `r`: lit, its tick in the leading column.
 pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool, theme: &Theme) {
     let c = &theme.chrome;
     if lit {
@@ -613,20 +673,21 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
         c.label
     };
     let two = !row.line.is_empty();
-    // A row of two lines has its name and its icon at the top.
+    // A row of two lines has its name and its tick at the top.
     let top = if two { Rect { y: r.y + p.px(7.), height: p.px(17.), ..r } } else { r };
-    let icon_at = Rect { x: r.x + p.px(8.), width: p.px(15.), ..top };
-    let tick_ink = if theme.is_dark() { [0x7f, 0xa0, 0xff] } else { theme.accent() };
+    let lead_at = Rect { x: r.x + p.px(PAD_X), width: p.px(TICK), ..top };
+    // The tick is quieter than the words it stands before: what holds is
+    // told by its being there, not by a colour.
     match (row.icon, row.tick) {
         (Some(icon), _) => {
             let icon_ink = if row.off { c.tertiary } else if row.danger { ink } else { row.tint.unwrap_or(c.secondary) };
-            p.sized(icon_at, icon, 15., icon_ink);
+            p.sized(lead_at, icon, 15., icon_ink);
         }
-        (None, true) => p.sized(icon_at, Icon::Check, 13., if row.off { c.tertiary } else { tick_ink }),
+        (None, true) => p.sized(lead_at, Icon::Check, 13., if row.off { c.tertiary } else { c.secondary }),
         (None, false) => {}
     }
-    let x = r.x + p.px(if lead { 8. + 15. + 9. } else { 10. });
-    let mut end = r.x + r.width - p.px(8.);
+    let x = r.x + p.px(words_x(lead));
+    let mut end = r.x + r.width - p.px(PAD_X);
     if let Some((words, _)) = &row.aside {
         let at = aside_at(r, words, p.scale);
         p.text(Rect { y: top.y, height: top.height, ..at }, words, Style::Message, Align::Center, look::link_ink(theme));
@@ -635,22 +696,20 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
     if !row.sub.is_empty() {
         p.sized(Rect { x: end - p.px(12.), width: p.px(12.), ..top }, Icon::Right, 12., c.tertiary);
         end -= p.px(12. + 10.);
-    } else if !row.key.is_empty() {
+    }
+    // Its key, or what holds of a sub-menu's choices, before its chevron.
+    if !row.key.is_empty() {
         let w = (Style::Message.wide(&row.key) * p.scale).ceil() as i32 + 1;
         p.text(Rect { x: end - w, width: w, ..top }, &row.key, Style::Message, Align::End, c.tertiary);
         end -= w + p.px(14.);
     }
-    if row.tick && row.icon.is_some() {
-        p.sized(Rect { x: end - p.px(13.), width: p.px(13.), ..top }, Icon::Check, 13., tick_ink);
-        end -= p.px(13. + 10.);
-    }
     p.text(Rect { x, width: (end - x).max(0), ..top }, &row.title, Style::Quiet, Align::Start, ink);
     if two {
-        let under = Rect { x, y: top.y + top.height, width: r.x + r.width - p.px(10.) - x, height: p.px(16.) };
+        let under = Rect { x, y: top.y + top.height, width: r.x + r.width - p.px(PAD_X) - x, height: p.px(16.) };
         // A row the menu gave room for two lines holds its sentence on two.
-        let lines = if r.height >= p.px(7. + 17. + 7. + 32.) { wrapped(&row.line, under.width, p.scale) } else { vec![row.line.clone()] };
+        let lines = if r.height >= p.px(7. + 17. + 7. + 32.) { wrapped(row, under.width, p.scale) } else { vec![row.line.clone()] };
         for (i, words) in lines.iter().enumerate() {
-            p.text(Rect { y: under.y + p.px(16.) * i as i32, ..under }, words, Style::Message, Align::Start, if row.off { c.tertiary } else { c.secondary });
+            p.text(Rect { y: under.y + p.px(16.) * i as i32, ..under }, words, under_style(row), Align::Start, if row.off { c.tertiary } else { c.secondary });
         }
     }
 }
@@ -692,45 +751,6 @@ pub fn key_text(key: &str, held: usize) -> String {
         }
     }
     out + &name
-}
-
-/// The ink of a row's icon by its words, for the rows of the window's own
-/// menus that come without one.
-pub fn icon_for(title: &str) -> Option<Icon> {
-    Some(match title {
-        "New Tab" | "New Workspace…" | "New Conversation" | "New Terminal" => Icon::Plus,
-        "New Workspace from Here…" => Icon::Branch,
-        "Setup Command…" | "Show Terminal" | "New Temp Project Here" => Icon::Prompt,
-        "Rename…" | "Edit…" => Icon::Pencil,
-        "Pin to Top" | "Unpin" => Icon::Pin,
-        "Fold Project" | "Show Project" | "Open Folder…" | "Keep as Project" => Icon::Folder,
-        "Show in Finder" | "Show in File Manager" => Icon::Folder,
-        "Delete…" | "Remove…" | "Clear Scrollback" => Icon::Trash,
-        "Remove from List…" | "Remove from Moonship…" | "Dismiss" | "Close" | "Close Temp Project" => Icon::Close,
-        "Copy" | "Copy Path" | "Copy Relative Path" | "Copy Last Answer" => Icon::Copy,
-        "Split Right" => Icon::PaneRight,
-        "Split Down" => Icon::PaneDown,
-        "Show as Chat" | "Show Chat" => Icon::Chat,
-        "Find…" => Icon::Search,
-        "Keep as Its Own Tab" | "Move to Its Own Tab" | "Open" => Icon::OpenOut,
-        "Move Beside Terminal" | "Open to the Side" => Icon::PaneRight,
-        "Open Diff" | "Open File" => Icon::File,
-        "Try Again…" | "Refresh" | "Reload" | "Update Moonship" => Icon::Refresh,
-        "Copy Address" => Icon::Copy,
-        "Install Moonship" => Icon::Plus,
-        "Compact" => Icon::Archive,
-        "Connect" | "Disconnect" | "Computers…" | "Show" => Icon::Computers,
-        "Computer Settings…" => Icon::Settings,
-        "Open In…" => Icon::OpenOut,
-        _ if title.starts_with("Open in ") => Icon::OpenOut,
-        _ if title.starts_with("Keep as Workspace in ") => Icon::Branch,
-        _ => return None,
-    })
-}
-
-/// Whether a row of the window's own menus destroys something.
-pub fn destroys(title: &str) -> bool {
-    matches!(title, "Delete…" | "Remove…")
 }
 
 #[cfg(test)]
@@ -791,7 +811,8 @@ mod tests {
             // The long one on two lines, each in the room the row gives it,
             // and nothing of it lost; the short one on one.
             let room = line_room(layout.rect.width, layout.lead, scale_);
-            let two = wrapped(long, room, scale_);
+            let Line::Row(first) = &lines[0] else { unreachable!() };
+            let two = wrapped(first, room, scale_);
             assert!(two.len() == 2 && two.join(" ") == long, "{two:?}");
             assert!(two.iter().all(|line| (Style::Message.wide(line) * scale_).ceil() as i32 <= room), "{two:?} {room}");
             assert_eq!((layout.lines[0].height, layout.lines[1].height), (px(7. + 17. + 7. + 32., scale_), px(47., scale_)));
@@ -831,6 +852,74 @@ mod tests {
         assert_eq!(rest_on(&mut popup, 0).as_deref(), Some("Split"));
         assert_eq!(rest_on(&mut popup, 1).as_deref(), Some("Off"));
         assert!(popup.waits().is_none() && !popup.tick(size, 1.));
+    }
+
+    #[test]
+    fn a_menu_is_never_narrower_than_the_least_and_names_the_button_it_came_from() {
+        let short = vec![row("Close")];
+        for scale_ in [1., 2.] {
+            let size = ((1200. * scale_) as usize, (800. * scale_) as usize);
+            let button = Rect { x: px(600., scale_), y: px(40., scale_), width: px(26., scale_), height: px(26., scale_) };
+            let menu = Popup::new(short.clone(), Anchor::UnderEnd(button));
+            assert_eq!((menu.lay_out(size, scale_).rect.width, menu.opener()), (px(LEAST, scale_), Some(button)));
+            assert_eq!(Popup::new(short.clone(), Anchor::Over(button)).opener(), Some(button));
+            // What opens beside a row may be narrower; one a right click
+            // opened came from no button.
+            assert_eq!(Popup::new(short.clone(), Anchor::BesideStart(button)).lay_out(size, scale_).rect.width, px(LEAST_SUB, scale_));
+            assert_eq!(Popup::new(short.clone(), Anchor::At(10, 10)).opener(), None);
+            // A row's words, its key and air after them, inside the edges.
+            let long = vec![Line::Row(Row { title: "Reload Without Cache Again and Again".into(), key: "⇧⌘R".into(), what: Some(What::Command(1)), ..Row::default() })];
+            let wide = Popup::new(long, Anchor::At(10, 10)).lay_out(size, scale_).rect.width;
+            let need = (Style::Quiet.wide("Reload Without Cache Again and Again") * scale_).ceil() as i32 + (Style::Message.wide("⇧⌘R") * scale_).ceil() as i32 + px(22. + AIR, scale_);
+            assert!(wide >= need && wide > px(LEAST, scale_), "{wide} {need}");
+        }
+    }
+
+    #[test]
+    fn a_row_is_found_by_the_command_whose_key_it_shows_a_sub_menus_first() {
+        let keyed = |title: &str, command: isize| Line::Row(Row { title: title.into(), key: "⌘W".into(), command: Some(command), what: Some(What::Command(1)), ..Row::default() });
+        let mut popup = Popup::new(vec![row("Rename…"), keyed("Close", 13), Line::Rule, keyed("Archive", 302)], Anchor::At(0, 0));
+        let found = |popup: &Popup, command: isize| popup.keyed(command).map(|row| row.title.clone());
+        assert_eq!(found(&popup, 13).as_deref(), Some("Close"));
+        assert_eq!(found(&popup, 302).as_deref(), Some("Archive"));
+        // A command no row shows the key of is the window's to do.
+        assert_eq!(found(&popup, 1), None);
+        // With a sub-menu open, its rows are what the keys are for.
+        popup.sub = Some(Box::new(Popup::new(vec![keyed("Close Them All", 13)], Anchor::At(0, 0))));
+        assert_eq!(found(&popup, 13).as_deref(), Some("Close Them All"));
+        assert_eq!(found(&popup, 302).as_deref(), Some("Archive"));
+    }
+
+    #[test]
+    fn a_long_name_in_a_caption_is_cut_and_does_not_make_its_menu_wide() {
+        let named = |name: &str| Popup::new(vec![Line::Caption(name.into()), row("Close")], Anchor::At(0, 0));
+        let long = "Measure the idle frames and keep the ones that change, then write what was found into the notes";
+        for scale_ in [1., 2.] {
+            let size = ((1200. * scale_) as usize, (800. * scale_) as usize);
+            let wide = |name: &str| named(name).lay_out(size, scale_).rect.width;
+            assert_eq!(wide("Orbit"), px(LEAST, scale_));
+            assert_eq!(wide(long), px(CAPTION_MOST, scale_) + 2 * px(scale::MENU_PAD, scale_));
+            // It is told whole, and drawn inside the menu.
+            assert!(named(long).describe(size, scale_).contains(long));
+            let mut marks = vec![];
+            named(long).draw(size, scale_, &Theme::named("dark").unwrap(), &mut marks);
+            let drawn = marks.iter().find_map(|mark| if let Mark::Label { text, width, .. } = mark { text.starts_with("Measure").then_some(*width) } else { None });
+            assert!(drawn.is_some_and(|width| i32::from(width) <= px(CAPTION_MOST, scale_)), "{drawn:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_is_red_because_it_destroys_and_never_for_its_name() {
+        let theme = Theme::named("dark").unwrap();
+        let ink = |danger: bool, off: bool| {
+            let row = Line::Row(Row { title: "Delete…".into(), danger, off, what: Some(What::Command(1)), ..Row::default() });
+            let mut marks = vec![];
+            Popup::new(vec![row], Anchor::At(0, 0)).draw((800, 600), 1., &theme, &mut marks);
+            marks.iter().find_map(|mark| if let Mark::Label { text, color, .. } = mark { (&**text == "Delete…").then_some(*color) } else { None }).unwrap()
+        };
+        assert_eq!(ink(true, false), theme.danger());
+        assert_eq!(ink(false, false), theme.chrome.label);
+        assert!(ink(true, true) != theme.danger(), "a row that cannot be chosen is quiet");
     }
 
     #[test]

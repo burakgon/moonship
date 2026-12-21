@@ -59,6 +59,58 @@ fn a_chat_reads_in_place_of_its_terminal_and_its_turns_open() {
     assert!(host.ok(&["layout"]).contains(&format!("chat {id} ")), "{}", host.ok(&["layout"]));
 }
 
+/// In a split a chat's head is its Pane's line, where the line over a
+/// Terminal beside it is: its name, its "…", and the cross that closes the
+/// Pane, which has the Pane's menu. What it reads starts under it, with
+/// no other line over it.
+#[test]
+fn in_a_split_a_chats_head_is_its_panes_line() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let beside = terminal_in(&host, "Orbit", "Shell");
+    host.ok(&["join", &beside, &id, "right"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    see(&mut app, &format!("\nheader {beside} "));
+    let scene = app.scene();
+    let (line, other) = (rect_of(&scene, &format!("header {id} ")), rect_of(&scene, &format!("header {beside} ")));
+    // As high as the head, from where the Terminal's line starts.
+    assert!(line[1] == other[1] && line[3] > other[3], "{scene}");
+    let (head, more, cross, feed) = (
+        rect_of(&scene, &format!("talk-head {id} ")),
+        rect_of(&scene, &format!("talk-more {id} ")),
+        rect_of(&scene, &format!("button {id}.close ")),
+        rect_of(&scene, &format!("talk-feed {id} ")),
+    );
+    for part in [head, more, cross] {
+        assert!(part[1] >= line[1] && part[1] + part[3] <= line[1] + line[3], "{part:?} {scene}");
+    }
+    assert!(head[0] + head[2] <= more[0] && more[0] + more[2] <= cross[0] && cross[0] + cross[2] <= line[0] + line[2], "{scene}");
+    assert_eq!(feed[1], line[1] + line[3], "{scene}");
+    // The cross is the Pane's: its menu is the Pane's.
+    let menu = app.menu_of(&format!("button {id}.close"));
+    assert!(menu.contains(&"Move Back to Tabs".to_owned()) && menu.last().map(String::as_str) == Some("Close"), "{menu:?}");
+}
+
+/// From a button of the window straight onto a chat, as a quick hand goes:
+/// the window's own parts know where the pointer is over a chat too, so
+/// what it left is not lit there any more and says nothing.
+#[test]
+fn a_button_the_pointer_left_for_a_chat_says_nothing_more() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    let point = |app: &mut App, what: &str| {
+        let [x, y, w, h] = rect_of(&app.scene(), what);
+        app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+        app.ask("tip").trim().to_owned()
+    };
+    assert_ne!(point(&mut app, "button sidebar "), "ok");
+    assert_eq!(point(&mut app, &format!("talk-feed {id} ")), "ok");
+}
+
 #[test]
 fn keys_typed_over_a_chat_go_to_its_composer_and_never_to_the_terminal_under_it() {
     let host = Client::new();
@@ -496,9 +548,7 @@ fn the_chats_more_menu_finds_and_holds_the_steps_and_the_agents_panels() {
     app.ask("focus in");
     see(&mut app, "\ntalk-text i5 ");
     let chat = app.scene().lines().find_map(|l| l.strip_prefix("talk-more ")).and_then(|l| l.split(' ').next()).unwrap_or_default().to_owned();
-    app.click(&format!("talk-more {chat}"));
-    until(|| !app.menu().is_empty());
-    let (menu, scene) = (app.menu(), app.scene());
+    let (menu, scene) = (app.menu_from(&format!("talk-more {chat}")), app.scene());
     assert!(menu.first().is_some_and(|row| row == "Find…") && ["Compact", "New Conversation"].iter().all(|row| menu.iter().any(|m| m == row)), "{menu:?}");
     let subs: Vec<&str> = scene.lines().filter_map(|l| l.strip_prefix("context-heading ")).map(|l| l.splitn(6, ' ').nth(5).unwrap_or_default()).collect();
     assert!(subs.first() == Some(&"Steps") && subs.iter().all(|sub| ["Steps", "Agent"].contains(sub)), "{scene}");
@@ -1174,9 +1224,7 @@ fn the_model_is_chosen_in_the_picker_over_its_chip_and_the_mode_in_a_menu_of_the
     app.click("picker-model 1");
     until(|| !app.scene().contains("\nagent-picker "));
     until(|| model_chip(&mut app).starts_with("Sonnet 5"));
-    app.click("talk-dock mode");
-    let modes = app.menu();
-    assert_eq!(modes, ["Ask Before Edits", "Plan First"]);
+    assert_eq!(app.menu_from("talk-dock mode"), ["Ask Before Edits", "Plan First"]);
 }
 
 /// A turn that asks to run a command, after a moment, and holds there.
@@ -1794,8 +1842,7 @@ fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
     // Planning first is a row of the access chip's menu, ticked while on.
     see(&mut app, "\ntalk-dock access ");
     assert!(app.scene().contains("plan off"), "{}", app.scene());
-    app.click("talk-dock access");
-    until(|| app.menu().iter().any(|row| row.starts_with("Plan First")));
+    assert!(app.menu_from("talk-dock access").iter().any(|row| row.starts_with("Plan First")));
     assert!(!app.scene().lines().any(|l| l.starts_with("context-holds ") && l.contains(" Plan First")), "{}", app.scene());
     app.choose("Plan First");
     see(&mut app, "plan on");

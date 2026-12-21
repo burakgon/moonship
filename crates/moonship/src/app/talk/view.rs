@@ -62,6 +62,10 @@ pub struct Frame {
     /// field, empty while there is none.
     pub head: Rect,
     pub strip: Rect,
+    /// In a split the head is the Pane's line: it has the Pane's mark
+    /// before the name and its cross after the "…", and stands where the
+    /// line over a Pane does.
+    pub line: bool,
 }
 
 impl Frame {
@@ -72,13 +76,15 @@ impl Frame {
     pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64, strip: impl Fn(f64) -> f64) -> Frame {
         let px = |v: f64| (v * scale).round() as i32;
         let part = shown.part;
-        let top = shown.header.y + shown.header.height;
+        // In a split the head takes the place of the line over the Pane.
+        let line = shown.header.height > 0;
+        let top = if line { shown.header.y } else { shown.header.y + shown.header.height };
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., widest().max(120.));
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
         // A pane too low for it has no line at its top.
         let high = f64::from(area.height) / scale;
-        let mut head_high = if high >= 260. { super::reading::HEAD } else { 0. };
+        let mut head_high = if line || high >= 260. { super::reading::HEAD } else { 0. };
         let mut strip_high = strip(width);
         let fit = |head: f64, strip: f64| {
             let room = high - DOCK_TOP - DOCK_BOTTOM - head - strip;
@@ -93,7 +99,7 @@ impl Frame {
             strip_high = 0.;
             (docked, left) = fit(head_high, strip_high);
         }
-        if left < FEED_LEAST && head_high > 0. {
+        if left < FEED_LEAST && head_high > 0. && !line {
             head_high = 0.;
             (docked, _) = fit(head_high, strip_high);
         }
@@ -103,7 +109,7 @@ impl Frame {
         let strip_height = px(strip_high).min((dock.y - head.y - head.height).max(0));
         let strip = Rect { x: column.x, y: dock.y - strip_height, width: column.width, height: strip_height };
         let feed = Rect { x: area.x, y: area.y + head.height, width: area.width, height: (strip.y - area.y - head.height).max(0) };
-        Frame { area, room: shown.room, feed, column, dock, scale, head, strip }
+        Frame { area, room: shown.room, feed, column, dock, scale, head, strip, line }
     }
 
     pub fn px(&self, v: f64) -> i32 {
@@ -310,9 +316,10 @@ pub enum Want {
     /// A command of Moonship's the window does, typed in the chat of a
     /// Terminal: its name and the words after it (0.29).
     Slash(u32, String, String),
-    /// A menu of the chat's own, under a place: each line's title, whether
-    /// it holds now, and the key it answers `Talk::picked` with.
-    Pick(u32, Vec<(String, bool, String)>, Rect),
+    /// A menu of the chat's own, under a place, or at the pointer where a
+    /// right click asked for it: each line's title, whether it holds now,
+    /// and the key it answers `Talk::picked` with.
+    Pick(u32, Vec<(String, bool, String)>, Option<Rect>),
     /// A file of this computer to read, as the system opens one.
     Read(String),
     /// What taking back asks of the window (0.29).
@@ -324,8 +331,8 @@ pub enum Want {
     /// (0.29, parity).
     Text(String),
     /// The menu of a message of the chat in a Terminal, right-clicked: the
-    /// person's, an answer or a note, by its item, at a place (0.29).
-    Message(u32, String, Rect),
+    /// person's, an answer or a note, by its item (0.29).
+    Message(u32, String),
 }
 
 impl Talk {

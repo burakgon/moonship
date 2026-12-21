@@ -95,9 +95,7 @@ fn the_actions_sheet_opened_from_settings_stands_over_it_and_gives_it_back_as_it
     // The question of Remove, in the sheet's head: its Cancel puts away
     // the question alone.
     app.click("button projects-edit-action");
-    see(&mut app, "\nactions-button more ");
-    app.click("actions-button more");
-    until(|| app.menu().iter().any(|item| item == "Remove Action…"));
+    assert!(app.menu_from("actions-button more").contains(&"Remove Action…".to_owned()));
     app.choose("Remove Action…");
     until(|| app.scene().lines().any(|line| line.starts_with("actions-head asks ") && line.ends_with("| Remove Dev? Its key goes with it.")));
     app.click("actions-button cancel");
@@ -159,9 +157,7 @@ fn a_projects_remove_is_asked_over_settings_which_stays_as_it_was() {
     let mut app = orbit(&host);
     let add = at_orbits_actions(&mut app);
     let ask = |app: &mut App| {
-        app.click("button projects-more");
-        until(|| app.menu().contains(&"Remove from Moonship…".to_owned()));
-        let menu = app.menu();
+        let menu = app.menu_from("button projects-more");
         assert!(menu.contains(&"Pin to Top".to_owned()) && menu.contains(&"Archive".to_owned()) && menu.last().map(String::as_str) == Some("Remove from Moonship…"), "{menu:?}");
         app.choose("Remove from Moonship…");
         see(app, "\nremove-project card ");

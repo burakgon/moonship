@@ -162,7 +162,7 @@ fn a_server_of_another_computer_is_reached_through_a_port_of_this_one_until_that
     // Found again it has the same port, and whoever is connected is cut off
     // when that is stopped.
     find(&mut app, server.port);
-    assert_eq!(menu(&mut app), ["Open in Default Browser", "Copy Address", "Stop Forwarding", "Use HTTPS"]);
+    assert_eq!(menu(&mut app), ["Open in Default Browser", "Copy Address", "Use HTTPS", "Stop Forwarding"]);
     app.choose("Copy Address");
     until(|| app.ask("pasteboard").trim() == format!("ok http://127.0.0.1:{port}/"));
     let mut active = connect(port);

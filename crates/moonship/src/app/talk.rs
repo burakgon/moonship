@@ -40,7 +40,7 @@ use crate::app::{
     card::Paint,
     connection::Connection,
     menus::Command,
-    sidebar::{Bar, Shown},
+    sidebar::{Bar, ChatLine, Shown},
     theme::Theme,
 };
 use desktop::window::{Dropped, Event, KeyKind, MouseKind, Pointer, View, modifiers};
@@ -168,6 +168,21 @@ impl Talks {
         let talks = self.talks.borrow();
         let talk = talks.iter().find(|t| t.terminal == id && t.route.same(route))?;
         talk.head_foot(&Self::frame(talk, &shown, scale))
+    }
+
+    /// The heads of the chats in a split, each its Pane's line: where each
+    /// is, and its name, its "…" and its cross.
+    pub fn lines(&self, route: &Connection, bar: &Bar, scale: f64) -> Vec<ChatLine> {
+        let talks = self.talks.borrow();
+        self.shown(route, bar)
+            .filter(|s| s.header.height > 0 && self.covers(route, bar, s.id))
+            .filter_map(|s| {
+                let talk = talks.iter().find(|t| t.terminal == s.id && t.route.same(route))?;
+                let frame = Self::frame(talk, s, scale);
+                let (title, more, cross) = talk.line_place(&frame)?;
+                Some(ChatLine { id: s.id, line: frame.head, title, more, cross })
+            })
+            .collect()
     }
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
@@ -413,7 +428,7 @@ impl Talks {
     /// it was chosen, also while the Terminal is still in sight.
     fn target<'b>(&self, route: &Connection, bar: &'b Bar, point: Option<(f64, f64)>) -> Option<&'b Shown> {
         self.shown(route, bar).find(|s| match point {
-            Some((x, y)) => self.covers(route, bar, s.id) && s.part.contains(x, y) && !s.header.contains(x, y),
+            Some((x, y)) => self.covers(route, bar, s.id) && s.part.contains(x, y) && !bar.line_passes(s.id, x, y),
             None => bar.selection() == Some(s.id) && self.shows(route, bar, s.id) == Some(true),
         })
     }
@@ -573,13 +588,12 @@ impl Talks {
                 // which quotes it in this chat's field (0.29).
                 let right = m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0;
                 if m.kind == MouseKind::Down && right && !in_dock {
-                    let at = crate::app::sidebar::Rect { x: m.x as i32, y: m.y as i32, width: 1, height: 1 };
                     if talk.selection.is_some() {
                         let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
-                        talk.wants.push(Want::Pick(talk.terminal, lines, at));
+                        talk.wants.push(Want::Pick(talk.terminal, lines, None));
                     } else if let Some(item) = talk.message_at(&frame, m.x, m.y) {
                         // On a message: its menu (`under::Message`).
-                        talk.wants.push(Want::Message(talk.terminal, item, at));
+                        talk.wants.push(Want::Message(talk.terminal, item));
                     }
                     // Either menu opens now, not at the next press.
                     Self::hand_over(view, talk, &mut self.wants);
@@ -831,6 +845,8 @@ impl Talks {
                 if talk.reading.title != name {
                     talk.reading.title = name.into_owned();
                 }
+                // In a split its head is the Pane's line, with its mark.
+                talk.reading.mark = (s.header.height > 0).then(|| bar.pane_mark(s.id, theme));
                 talk.going.plan = going_on::plan_of(route, bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
                 talk.paint(&frame, p, theme, spin);

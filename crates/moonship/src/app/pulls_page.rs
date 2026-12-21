@@ -1634,7 +1634,7 @@ impl PullsPage {
                         if let Some(Spot::View(n)) = spot
                             && let Some(r) = l.row.spots.rect(page::Part::Tab(FILTERS.len() + n))
                         {
-                            return Outcome::Menu(r, vec![Some(("Rename…".into(), false, format!("view-rename:{n}"))), Some(("Delete".into(), false, format!("view-delete:{n}")))]);
+                            return Outcome::Menu(r, vec![Some(("Rename…".into(), false, format!("view-rename:{n}"))), None, Some(("Delete".into(), false, format!("view-delete:{n}")))]);
                         }
                     }
                     MouseKind::Up => {

@@ -70,6 +70,7 @@ mod phones;
 mod temp;
 mod page_split;
 mod project_flags;
+mod row_menu;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -1803,6 +1804,12 @@ impl Viewer {
             || self.has_dialog() && !self.for_terminal(event) {return false;}
         let Some(bar) = &self.bar else {return false};
         if bar.dragging() || self.held.is_some() {return false;}
+        // The window's own parts know where the pointer is over a chat too:
+        // what it left is not lit any more, and the cross of the Pane it is
+        // in shows.
+        if let Event::Mouse(m) = event && m.kind == MouseKind::Moved {
+            self.point_bar(view, m.x, m.y);
+        }
         // A chat's find bar takes the keys, and a press on it; a press
         // elsewhere closes it, as over a Terminal.
         if let Some(pane) = self.panes.get(self.focused).filter(|pane| pane.talk && pane.finding().is_some()) {
@@ -1849,7 +1856,7 @@ impl Viewer {
                     super::talk::Want::Takeback(ask) => self.takeback(view, ask),
                     super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                     super::talk::Want::Text(path) => self.read_as_text(&path),
-                    super::talk::Want::Message(id, item, at) => self.message_menu(view, id, &item, at),
+                    super::talk::Want::Message(id, item) => self.message_menu(view, id, &item),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -3559,6 +3566,7 @@ impl Viewer {
             bar.covered.set(self.starting.in_front());
             bar.lit.set(self.agent_picker_lit());
         }
+        self.tell_chat_lines(false);
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         if self.bar.as_ref().is_some_and(|bar| bar.projects.ready) {
             rows.push_str("projects-ready\n");
@@ -3821,6 +3829,8 @@ impl Viewer {
         }
         let step = if self.turning { self.step_at(started) } else { self.stilled };
         let lit = self.agent_picker_lit();
+        // The button the open menu came from is drawn lit.
+        super::look::set_opened(self.menu_opener());
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
@@ -3828,6 +3838,7 @@ impl Viewer {
             bar.lit.set(lit);
             bar.named.open = super::sidebar::named::open_page(self.pulls_page.is_some(), self.issues_page.is_some(), self.tasks_page.is_some());
         }
+        self.tell_chat_lines(waiting);
         let page = self.review_area();
         let reads = !self.writing_message();
         let behind = self.behind();

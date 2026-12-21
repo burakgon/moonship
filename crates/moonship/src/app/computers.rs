@@ -1600,10 +1600,11 @@ impl Computers {
                 if self.focus.as_ref() == Some(&spot) {
                     super::look::ring(p, m, crate::app::theme::scale::CONTROL, theme);
                 }
-                if self.lit(&spot) {
+                let lit = super::look::lit(m, self.lit(&spot));
+                if lit {
                     p.fill(m, crate::app::theme::scale::CONTROL, theme.over());
                 }
-                p.sized(m, Icon::More, 16., if self.lit(&spot) { c.label } else { c.secondary });
+                p.sized(m, Icon::More, 16., if lit { c.label } else { c.secondary });
             }
         }
         if let (Some(block), Phones::Paired(phones)) = (&layout.phones, &self.phones) {
@@ -1698,7 +1699,7 @@ impl Computers {
             if self.focus.as_ref() == Some(&Spot::Network) {
                 ring(p, r, 8., theme);
             }
-            p.fill(r, 8., tint(c.label, if self.lit(&Spot::Network) { 0x20 } else { 0x12 }));
+            p.fill(r, 8., tint(c.label, if super::look::lit(r, self.lit(&Spot::Network)) { 0x20 } else { 0x12 }));
             let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
             p.text(Rect { x: r.x + p.px(11.), width: r.width - p.px(30.), ..r }, label, Style::Tab, Align::Start, c.label);
             p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);

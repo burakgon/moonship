@@ -26,6 +26,7 @@ pub enum Icon {
     Sidebar,
     Panel,
     /// A window divided across, and text in two columns.
+    #[allow(dead_code, reason = "menus are words only: no row of one draws a move into a split")]
     PaneRight,
     #[allow(dead_code, reason = "the diff's two columns are in its menu since 0.31")]
     Columns,
@@ -100,12 +101,14 @@ pub enum Icon {
     Keyboard,
     Palette,
     Info,
+    #[allow(dead_code, reason = "menus are words only: no row of one draws a move into a split")]
     PaneDown,
     /// For a toast's or a menu's Undo.
     #[allow(dead_code)]
     Undo,
     /// A person and a pin.
     User,
+    #[allow(dead_code, reason = "menus are words only: no row of one draws a pin")]
     Pin,
     /// A phone, upright, with the line of its speaker.
     Phone,

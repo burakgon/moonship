@@ -225,17 +225,29 @@ impl Viewer {
     /// What can be done with a page besides what its tab's menu has: as
     /// the browser tells what holds of it now.
     pub(super) fn page_menu(&mut self, view: View, key: u32) -> bool {
+        let mut menu = Menu::new();
+        if !self.page_items(view, &mut menu, key) {
+            return false;
+        }
+        // Its "…" ends the strip or the page's line: the menu reaches back
+        // from under it, and what opens beside a row opens before it.
+        menu.end();
+        let under = self.bar.as_ref().and_then(|bar| bar.button_rect(Button::PageMenu(key)));
+        self.offer_at(view, menu, under);
+        true
+    }
+
+    /// The rows of that menu, in four groups; whether there are any.
+    pub(super) fn page_items(&mut self, view: View, menu: &mut Menu, key: u32) -> bool {
         let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return false };
         let state = self.browser(view, &format!("menu {page}")).unwrap_or_default();
         let holds = |word: &str| state.split(' ').any(|w| w == word);
-        let mut menu = Menu::new();
-        if holds("web") {
-            menu.add("Open in Default Browser", Offer::Page(page, "external"));
-        }
-        menu.rule();
+        // What it does with the page as it is: point, mark up, record.
         // Where elements are pointed at one after another, that takes the
         // place of one alone.
-        if !self.browser_can(view, "elements") {
+        if self.browser_can(view, "elements") {
+            self.pointing_items(view, menu, page, key);
+        } else {
             menu.add(if holds("picking") { "Stop Pointing" } else { "Point at an Element" }, Offer::Page(page, "pick"));
         }
         if !holds("busy") {
@@ -253,17 +265,27 @@ impl Viewer {
             menu.add("Stop Sharing Capture", Offer::Page(page, "unshare"));
         }
         menu.rule();
+        // What finds in it, loads it again and plays it.
+        self.browser_page_items(view, menu, page, key);
+        menu.rule();
+        // How it shows: its size and its profile, each a menu of its own
+        // with what holds at its end, and its tools.
+        let sizes = [("fit", "Full Size"), ("phone", "Phone Size"), ("tablet", "Tablet Size")];
         let size = if holds("phone") { "phone" } else if holds("tablet") { "tablet" } else { "fit" };
-        menu.choose("Full Size", size == "fit", Offer::Page(page, "fit"));
-        menu.choose("Phone Size", size == "phone", Offer::Page(page, "phone"));
-        menu.choose("Tablet Size", size == "tablet", Offer::Page(page, "tablet"));
+        let mut sub = Menu::new();
+        for (word, title) in sizes {
+            sub.choose(title, size == word, Offer::Page(page, word));
+        }
+        menu.sub("Size", sub);
+        menu.key(sizes.iter().find(|(word, _)| *word == size).map_or("Full Size", |(_, title)| *title));
+        self.profile_sub(view, menu, page, key);
         menu.command("Developer Tools", Offer::Page(page, "tools"), "i", COMMAND | modifiers::OPTION);
         menu.rule();
-        self.browser_page_items(view, &mut menu, page, key);
-        menu.rule();
-        self.place_items(&mut menu, key);
-        let under = self.bar.as_ref().and_then(|bar| bar.button_rect(Button::PageMenu(key)));
-        self.offer_at(view, menu, under);
+        // Where else it goes.
+        if holds("web") {
+            menu.add("Open in Default Browser", Offer::Page(page, "external"));
+        }
+        self.place_items(menu, key);
         true
     }
 
@@ -282,14 +304,15 @@ impl Viewer {
         let mut menu = Menu::new();
         let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return menu };
         menu.add("Reload", Offer::Page(page, "reload"));
-        self.browser_tab_items(&mut menu, page, key);
+        self.reload_fresh_item(&mut menu, page);
+        self.mute_item(&mut menu, page, key);
         menu.add("Copy Address", Offer::Page(page, "copy"));
         menu.add("Open in Default Browser", Offer::Page(page, "external"));
         menu.rule();
         // Into a split beside what is in front, or back (0.31).
         self.move_items(&mut menu, key);
         menu.rule();
-        menu.command("Close", Offer::Close(key), "w", COMMAND);
+        menu.keyed("Close", Offer::Close(key), Command::CloseTerminal);
         menu
     }
 

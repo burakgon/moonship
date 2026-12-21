@@ -264,18 +264,20 @@ impl Viewer {
         {
             self.stash_menu(view, list, under);
         }
+        // The branches of a commit's Cherry-Pick onto… are read first: their
+        // menu follows at the commit.
         if let Some((hash, subject, branches)) = self.shipping.take_onto()
-            && let Some(under) = under
+            && let Some(under) = self.changes_area().and_then(|area| self.shipping.commit_button(&self.seeing(area), &self.theme, &hash)).or(under)
         {
             let mut menu = menu::Menu::new();
             menu.caption("Cherry-Pick onto");
             if branches.is_empty() {
-                menu.add("No other branch here", menu::Offer::Ship(Pick::Stash));
-                menu.off();
+                menu.heading("No other branch here");
             }
             for branch in branches {
                 menu.add(crate::app::text_field::visible(&branch), menu::Offer::Ship(Pick::Onto { hash: hash.clone(), subject: subject.clone(), branch }));
             }
+            menu.end();
             self.offer_at(view, menu, Some(under));
         }
         if self.shipping.take_opening() {
@@ -283,28 +285,31 @@ impl Viewer {
         }
     }
 
-    /// A commit's "…": copy its hash or message, open it on GitHub, its
-    /// changes, revert it, pick it onto another branch, check it out, or
-    /// ask the agent of the workspace to explain it.
-    fn commit_menu(&mut self, view: View, commit: crate::app::shipping::Commit, web: Option<String>, under: Rect) {
+    /// A commit's "…": its changes, or the agent of the workspace asked to
+    /// explain it; its hash or message copied; reverted, picked onto
+    /// another branch or checked out; and its page on GitHub.
+    fn commit_menu(&mut self, view: View, commit: crate::app::shipping::Commit, web: Option<String>, under: Option<Rect>) {
         let mut menu = menu::Menu::new();
         let short: String = commit.hash.chars().take(7).collect();
+        menu.add("Show Changes", menu::Offer::Ship(Pick::Show { key: commit.key, subject: commit.subject.clone() }));
+        if let Some(writer) = self.commit_writer() {
+            menu.add(format!("Ask {} to Explain It", writer.by), menu::Offer::Ship(Pick::Explain { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+        }
+        menu.rule();
         menu.add("Copy Hash", menu::Offer::Copy(commit.hash.clone()));
         menu.key(&short);
         menu.add("Copy Message", menu::Offer::Copy(commit.subject.clone()));
-        if let Some(web) = web {
-            menu.add("Open on GitHub", menu::Offer::Web(format!("{web}/commit/{}", commit.hash)));
-        }
-        menu.add("Show Changes", menu::Offer::Ship(Pick::Show { key: commit.key, subject: commit.subject.clone() }));
         menu.rule();
         menu.add("Revert…", menu::Offer::Ship(Pick::Revert { hash: commit.hash.clone(), subject: commit.subject.clone() }));
         menu.add("Cherry-Pick onto…", menu::Offer::Ship(Pick::ChooseOnto { hash: commit.hash.clone(), subject: commit.subject.clone() }));
         menu.add("Check Out This Commit…", menu::Offer::Ship(Pick::CheckOut { hash: commit.hash.clone(), subject: commit.subject.clone() }));
-        if let Some(writer) = self.commit_writer() {
+        if let Some(web) = web {
             menu.rule();
-            menu.add(format!("Ask {} to Explain It", writer.by), menu::Offer::Ship(Pick::Explain { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+            menu.add("Open on GitHub", menu::Offer::Web(format!("{web}/commit/{}", commit.hash)));
         }
-        self.offer_at(view, menu, Some(under));
+        // Its "…" ends the commit's row.
+        menu.end();
+        self.offer_at(view, menu, under);
     }
 
     /// Git's stash: each entry with Apply, and Drop….
@@ -312,17 +317,18 @@ impl Viewer {
         let mut menu = menu::Menu::new();
         menu.caption("Stashes");
         if list.is_empty() {
-            menu.add("The stash is empty", menu::Offer::Ship(Pick::Stash));
-            menu.off();
+            menu.heading("The stash is empty");
         }
         for stash in list {
             let name = crate::app::text_field::visible(stash.message.trim_start_matches("On ").split_once(": ").map_or(stash.message.as_str(), |(_, rest)| rest));
             let mut sub = menu::Menu::new();
             sub.add("Apply", menu::Offer::Ship(Pick::Apply { hash: stash.hash.clone(), message: stash.message.clone() }));
+            sub.rule();
             sub.add("Drop…", menu::Offer::Ship(Pick::Drop { hash: stash.hash.clone(), message: name.clone() }));
             sub.danger();
             menu.sub(name, sub);
         }
+        menu.end();
         self.offer_at(view, menu, Some(under));
     }
 
@@ -334,18 +340,6 @@ impl Viewer {
             } else {
                 menu.add("Stage", menu::Offer::Ship(Pick::Stage(paths)));
             }
-        }
-    }
-
-    /// Its path from the repository's top, and the file where this computer
-    /// shows files.
-    pub(super) fn path_items(&self, menu: &mut menu::Menu, path: &str) {
-        menu.add("Copy Relative Path", menu::Offer::Copy(path.to_owned()));
-        if !self.connection.remote()
-            && let Some(folder) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.folder.clone())
-            && let Some(full) = Path::new(&folder).join(path).to_str()
-        {
-            menu.add(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Files" }, menu::Offer::Reveal(full.to_owned()));
         }
     }
 

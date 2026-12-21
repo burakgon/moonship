@@ -530,9 +530,9 @@ impl Foot {
         if !self.on || !laid.bar.contains(x, y) {
             return None;
         }
-        let front = self.front_plan();
-        let account = laid.account.iter().chain(laid.limits.iter().map(|(_, r)| r)).any(|r| r.contains(x, y));
-        if account && let Some(front) = front {
+        if self.plan_button().is_some_and(|r| r.contains(x, y))
+            && let Some(front) = self.front_plan()
+        {
             return Some(Piece::Plan(front));
         }
         if let Some((r, at)) = laid.can_work
@@ -596,7 +596,13 @@ impl Foot {
         let note = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
         if let (Some(front), Some(account)) = (self.front_plan(), laid.account) {
             let plan = &self.plans[front];
-            let lit = over == Some(Piece::Plan(front));
+            // The account and its limits are one button, with one ground
+            // under all of them while the pointer is on any.
+            if over == Some(Piece::Plan(front))
+                && let Some(r) = self.plan_button()
+            {
+                p.fill(r, 8., c.hover);
+            }
             if let Some(r) = laid.new_work {
                 p.text(r, NEW_WORK, Style::Note, Align::Start, c.tertiary);
             }
@@ -622,7 +628,7 @@ impl Foot {
                 x += p.px(RING + AFTER_RING);
                 if laid.room < Room::Bare {
                     let name = new_tab::window_name(window);
-                    p.text(Rect { x, width: note(&name) + 1, ..r }, &name, Style::Note, Align::Start, if lit { c.label } else { c.secondary });
+                    p.text(Rect { x, width: note(&name) + 1, ..r }, &name, Style::Note, Align::Start, c.secondary);
                     x += note(&name) + p.px(6.);
                 }
                 let (words, style) = if window.used >= 100.0 { ("used up".to_owned(), Style::Note) } else { (percent(window, self.used), Style::Figure) };
@@ -692,6 +698,14 @@ impl Foot {
         }
     }
 
+    /// The account in front and its limits, as the one button they are:
+    /// from the account to the end of its last limit.
+    fn plan_button(&self) -> Option<Rect> {
+        let account = self.laid.account?;
+        let end = self.laid.limits.iter().map(|(_, r)| r.x + r.width).fold(account.x + account.width, i32::max);
+        Some(Rect { width: end - account.x, ..account })
+    }
+
     /// Where the account in front stands: what the card opens over.
     pub fn more_chip(&self) -> Option<Rect> {
         self.laid.account.filter(|_| self.on)
@@ -732,6 +746,10 @@ impl Foot {
                 Room::Bare => "bare",
             };
             let _ = writeln!(out, "foot-room {room}{}", if laid.named { " named" } else { "" });
+            // The one button the account and its limits are.
+            if let Some(r) = self.plan_button() {
+                let _ = writeln!(out, "foot-plan {}.{} {r}", self.computer, plan.id);
+            }
             let now = crate::core::seconds();
             for &(at, r) in &laid.limits {
                 let Some(window) = plan.windows().get(at) else { continue };

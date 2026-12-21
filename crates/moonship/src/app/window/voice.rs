@@ -368,12 +368,10 @@ impl Viewer {
                             let who = computer.clone();
                             self.voice.fetch(format!("offers {computer}"), &view.waker(), move || talking::Fetched::Offers(who, route.voice(&["offers".into()], &[], 20).and_then(|text| talking::offers(&text))));
                         }
-                        menu.add("Reading what it can hear with…", Offer::Command(Command::Talk));
-                        menu.off();
+                        menu.heading("Reading what it can hear with…");
                     }
                     Some(Err(why)) => {
-                        menu.add(format!("It cannot say: {why}"), Offer::Command(Command::Talk));
-                        menu.off();
+                        menu.heading(format!("It cannot say: {why}"));
                     }
                     Some(Ok(offers)) => {
                         for offer in &offers {
@@ -391,8 +389,7 @@ impl Viewer {
                             keys.add(p.name, Offer::VoiceKey(computer.clone(), p.id.to_owned()));
                         }
                         if offers.is_empty() {
-                            menu.add(format!("{computer} has no service with a key yet"), Offer::Command(Command::Talk));
-                            menu.off();
+                            menu.heading("No service with a key yet");
                         }
                         if !keys.is_empty() {
                             menu.sub(format!("Give {computer} a Key"), keys);
@@ -432,6 +429,7 @@ impl Viewer {
             let mut gone = Menu::new();
             for m in models.list.iter().filter(|m| m.state != "absent") {
                 gone.add(format!("Delete {}", m.name), Offer::VoiceDelete(m.id.clone()));
+                gone.danger();
             }
             if !gone.is_empty() {
                 menu.rule();
@@ -458,13 +456,11 @@ impl Viewer {
                 let server = choices.server.clone();
                 self.voice.fetch(format!("catalog {}", p.id), &view.waker(), move || talking::Fetched::Catalog(p.id.into(), crate::hearing::models(&p, &server, false).map_err(|f| f.short())));
                 menu.rule();
-                menu.add("Reading its list of models…", Offer::Command(Command::Talk));
-                menu.off();
+                menu.heading("Reading its list of models…");
             }
             Some(Err(why)) => {
                 menu.rule();
-                menu.add(format!("Its list could not be read: {why}"), Offer::Command(Command::Talk));
-                menu.off();
+                menu.heading(format!("Its list could not be read: {why}"));
             }
             Some(Ok(list)) => {
                 let more: Vec<_> = list.iter().filter(|(m, _)| !p.models.iter().any(|(k, _)| k == m)).collect();
@@ -478,7 +474,7 @@ impl Viewer {
             }
         }
         menu.rule();
-        menu.add("Type a Model's Name…", Offer::VoiceTypeModel(i));
+        menu.add("Type a Model’s Name…", Offer::VoiceTypeModel(i));
         self.offer_at(view, menu, Some(under));
     }
 

@@ -955,7 +955,7 @@ impl Explorer {
             }
         }
         for (a, r) in layout.actions(self) {
-            let hover = Some(a) == self.hover;
+            let hover = crate::app::look::lit(r, Some(a) == self.hover);
             let ink = if hover { c.label } else { c.secondary };
             if hover && !matches!(a, Action::Told | Action::Undo) {
                 p.fill(r, 5., c.tile);

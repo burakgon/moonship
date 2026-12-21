@@ -428,6 +428,16 @@ impl Bar {
         quick
     }
 
+    /// Where the button that snoozes a row is, while the row is in sight.
+    pub fn snooze_button(&self, computer: &str, row: &Row) -> Option<Rect> {
+        let (top, bottom) = (self.list_top(), self.list_bottom());
+        let place = self.list.places.iter().find(|place| {
+            matches!(place.kind, Kind::Quick(_, _, _, Quick::Snooze))
+                && Bar::quick_row(place.kind).and_then(|kind| self.list.row_of(kind)).is_some_and(|(of, at)| of == computer && at == *row)
+        })?;
+        Some(place.rect).filter(|r| self.listed() && r.y >= top && r.y + r.height <= bottom)
+    }
+
     /// The row a button stands over.
     pub(super) fn quick_row(kind: Kind) -> Option<Kind> {
         match kind {
@@ -761,6 +771,8 @@ impl Bar {
     /// Draws a piece of the bar of the rows chosen: whether it was one.
     pub(super) fn chosen_marks(&self, r: Rect, action: &Action, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) -> bool {
         let c = &theme.chrome;
+        // The "…" opens its menu from the whole bar's height.
+        let over = (*action == Action::ChosenMenu && self.chosen_more().is_some_and(crate::app::look::opened)) || over;
         let state = crate::app::look::State::hover(over);
         match action {
             Action::BlocksPresses => {

@@ -251,7 +251,8 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, files: &[File], thumbs: &[Option<
     for (n, (file, tile)) in files.iter().zip(tiles(files, x, y, width, scale)).enumerate() {
         let says = file.says();
         let lead = lead(file);
-        p.fill(tile, 11., tint(c.label, 0x14));
+        // A long paste has a menu, and stays lit while that is open.
+        p.fill(tile, 11., tint(c.label, if crate::app::look::opened(tile) { 0x24 } else { 0x14 }));
         let picture = Rect { x: tile.x + px(4.), y: tile.y + px(4.), width: px(THUMB), height: px(THUMB) };
         match thumbs.get(n).copied().flatten() {
             Some(key) => p.marks.push(Mark::Picture { key, x: picture.x, y: picture.y, width: picture.width as u16, height: picture.height as u16 }),
@@ -322,6 +323,28 @@ mod tests {
         let tiles = tiles(&files, 0, 0, 840, 2.);
         assert!(tiles.iter().all(|t| t.x + t.width <= 840), "{tiles:?}");
         assert_eq!(tiles[2].y, ((TILE + ROW_SPACE) * 2.).round() as i32);
+    }
+
+    #[test]
+    fn a_tile_stays_lit_while_the_menu_it_opened_is_open() {
+        use crate::app::look::{opener_lit, set_opened};
+        let files = [file("notes.txt"), file("auth-flow.md")];
+        let theme = Theme::named("dark").unwrap();
+        let grounds = |opener: Option<Rect>| {
+            set_opened(opener);
+            let mut marks = vec![];
+            paint(&mut Paint { marks: &mut marks, scale: 2. }, &theme, &files, &[], 0, 0, 1200);
+            let at = tiles(&files, 0, 0, 1200, 2.);
+            at.iter().map(|tile| marks.iter().find_map(|mark| match *mark {
+                Mark::Rect { x, y, width, color, .. } if (x, y, i32::from(width)) == (tile.x, tile.y, tile.width) => Some(color),
+                _ => None,
+            }).unwrap()).collect::<Vec<_>>()
+        };
+        let rest = grounds(None);
+        assert!(rest[0] == rest[1] && !opener_lit());
+        let lit = grounds(Some(tiles(&files, 0, 0, 1200, 2.)[0]));
+        assert!(lit[0][3] > rest[0][3] && lit[1] == rest[1] && opener_lit(), "{lit:?} {rest:?}");
+        set_opened(None);
     }
 
     #[test]

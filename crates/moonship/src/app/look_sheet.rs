@@ -27,33 +27,33 @@ pub fn theme(word: &str) -> Option<Theme> {
     })
 }
 
-fn row(icon: Option<Icon>, title: &str, key: &str) -> Line {
-    Line::Row(Row { icon, title: title.into(), key: key.into(), what: Some(What::Command(0)), ..Row::default() })
+fn row(title: &str, key: &str) -> Line {
+    Line::Row(Row { title: title.into(), key: key.into(), what: Some(What::Command(0)), ..Row::default() })
 }
 
-/// The menu of a row of the list, as the drawing has it.
+/// The menu of a row of the list, as the drawing has it: words only.
 fn row_menu() -> Vec<Line> {
     let snooze = vec![
-        row(None, "In an Hour", "05:10"),
-        row(None, "This Evening", "19:00"),
-        row(None, "Tomorrow", "Sun 09:00"),
-        row(None, "Next Week", "Mon 09:00"),
+        row("In an Hour", "05:10"),
+        row("This Evening", "19:00"),
+        row("Tomorrow", "Sun 09:00"),
+        row("Next Week", "Mon 09:00"),
         Line::Rule,
-        row(None, "Pick a Time…", ""),
+        row("Pick a Time…", ""),
     ];
     vec![
         Line::Caption("orbit · skip-idle-frames".into()),
-        row(Some(Icon::Pencil), "Rename…", ""),
-        row(Some(Icon::Pin), "Pin to Top", ""),
-        row(Some(Icon::Complete), "Mark as Done", "⌘D"),
-        Line::Row(Row { icon: Some(Icon::Clock), title: "Snooze".into(), sub: snooze, ..Row::default() }),
-        row(Some(Icon::Muted), "Mute", ""),
+        row("Rename…", ""),
+        row("Pin to Top", ""),
+        row("Mark as Done", "⌘D"),
+        Line::Row(Row { title: "Snooze".into(), sub: snooze, ..Row::default() }),
+        row("Mute", ""),
         Line::Rule,
-        Line::Row(Row { icon: Some(Icon::OpenOut), title: "Open In".into(), sub: vec![row(None, "Finder", "")], ..Row::default() }),
-        row(Some(Icon::Copy), "Copy Path", "⌥⌘C"),
+        Line::Row(Row { title: "Open In".into(), sub: vec![row("Finder", "")], ..Row::default() }),
+        row("Copy Path", "⌥⌘C"),
         Line::Rule,
-        row(Some(Icon::Archive), "Archive", ""),
-        Line::Row(Row { icon: Some(Icon::Trash), title: "Delete…".into(), key: "⌘⌫".into(), danger: true, what: Some(What::Command(0)), ..Row::default() }),
+        row("Archive", ""),
+        Line::Row(Row { title: "Delete…".into(), key: "⌘⌫".into(), danger: true, what: Some(What::Command(0)), ..Row::default() }),
     ]
 }
 

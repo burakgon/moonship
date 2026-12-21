@@ -116,12 +116,23 @@ pub struct Slot {
     /// for the bottom left, two for the bottom right.
     pub corners: u8,
     parent: Rect,
+    /// The line under its own that says elements are pointed at in it,
+    /// while they are: how high it is.
+    pub notice: i32,
 }
 
 impl Slot {
-    /// What the browser draws in: the page under its line.
+    /// What the browser draws in: the page under its line, and under the
+    /// line that says elements are pointed at.
     pub fn page_rect(self) -> Rect {
-        Rect { y: self.frame.y + self.line, height: (self.frame.height - self.line).max(0), ..self.frame }
+        let top = self.line + self.notice;
+        Rect { y: self.frame.y + top, height: (self.frame.height - top).max(0), ..self.frame }
+    }
+
+    /// The line that says elements are pointed at in the page, while they
+    /// are: under the strip, or under the page's own line.
+    pub fn notice_line(self) -> Option<Rect> {
+        (self.notice > 0).then_some(Rect { y: self.frame.y + self.line, height: self.notice, ..self.frame })
     }
 
     /// The line over it, where it stands beside a Terminal.
@@ -472,7 +483,16 @@ impl Browsers {
     /// A page that is a tab, in front: it takes all of the area.
     pub fn alone(&mut self, number: u32, area: Rect) {
         if let Some(key) = self.key(number) {
-            self.slots.push(Slot { page: number, key, side: Side::Right, frame: area, line: 0, divider: Rect::default(), zoom: false, corners: 0, parent: area });
+            self.slots.push(Slot { page: number, key, side: Side::Right, frame: area, line: 0, divider: Rect::default(), zoom: false, corners: 0, parent: area, notice: 0 });
+        }
+    }
+
+    /// Each page that elements are pointed at in has a line `high` over it
+    /// that says so, where it is more than three such lines high.
+    pub fn pointing_lines(&mut self, high: i32) {
+        for slot in &mut self.slots {
+            let pointing = self.pages.iter().any(|page| page.key == slot.key && page.state.pointing);
+            slot.notice = if pointing && slot.frame.height - slot.line > 3 * high { high } else { 0 };
         }
     }
 
@@ -544,7 +564,7 @@ fn cut(page: &Page, part: &mut Rect, scale: f64, gap: i32, line: i32) -> Slot {
         _ if can_row && (parent.width >= px(760.0) || !can_stack) => Side::Right,
         _ => Side::Down,
     };
-    let mut slot = Slot { page: page.number, key: page.key, side, frame: parent, line, divider: Rect::default(), parent, zoom: !(can_row || can_stack), corners: 0 };
+    let mut slot = Slot { page: page.number, key: page.key, side, frame: parent, line, divider: Rect::default(), parent, zoom: !(can_row || can_stack), corners: 0, notice: 0 };
     // On a very small split keep the Terminal its size behind the page:
     // a PTY is never made one cell wide.
     if !slot.zoom {

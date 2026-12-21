@@ -1,0 +1,161 @@
+//! The menus of the list's rows: a project's heading and a workspace's row.
+//! Each has its rows in one order: what the row does itself; what holds of
+//! it (pinned, done, snoozed, muted, archived); where else it opens; its
+//! settings; and last what takes it away. What only a project has is only
+//! in the project's menu, and no row is listed that can never be chosen.
+use super::menu::{Menu, Offer, REVEAL};
+use super::*;
+use crate::app::projects::{Projects, Workspace};
+use crate::app::sidebar::{Action, Heading};
+
+impl Viewer {
+    /// The menu of a project's heading: the project's, through its own
+    /// workspace where the computer in front has it. One whose own folder
+    /// is not in the list, and one of another computer, have what can be
+    /// done without it, in the same order.
+    pub(super) fn heading_menu(&self, heading: &Heading) -> Menu {
+        let mut menu = Menu::new();
+        let Some(bar) = &self.bar else { return menu };
+        let Heading { computer, root, name, own } = heading;
+        let here = computer == self.connection.name();
+        if here {
+            let main = bar.projects.workspaces.iter().find(|ws| ws.main() && ws.root == *root);
+            let own = || bar.projects.find(own.as_deref()?).filter(|ws| !ws.temp);
+            if let Some(ws) = main.or_else(own) {
+                return self.heading_project_menu(ws, computer);
+            }
+        }
+        menu.caption(name);
+        if let Some(own) = own {
+            menu.add("Open", Offer::List(Action::Open { computer: computer.clone(), workspace: own.clone(), terminal: None }));
+        }
+        let projects = if here { Some(&bar.projects) } else { self.fleet.ready_bars().find(|(name, _)| name == computer).map(|(_, bar)| &bar.projects) };
+        let ready = projects.is_some_and(|projects| projects.ready);
+        if ready {
+            menu.add("New Workspace…", Offer::List(Action::Add { computer: computer.clone(), project: root.clone() }));
+        }
+        menu.rule();
+        if let Some(projects) = projects {
+            Self::flag_items(&mut menu, projects, computer, root);
+        }
+        self.fold_item(&mut menu, computer, root);
+        // Its folder is still where its workspaces came from.
+        if let Some(first) = projects.filter(|_| here).and_then(|projects| projects.main(root)) {
+            menu.rule();
+            self.where_items(&mut menu, root);
+            menu.rule();
+            self.settings_items(&mut menu, first, computer);
+        }
+        menu
+    }
+
+    /// Fold Project, or Show Project where it is folded, where the heading
+    /// has something under it to fold: only a project's menu has it.
+    fn fold_item(&self, menu: &mut Menu, computer: &str, root: &str) {
+        let Some(folded) = self.bar.as_ref().and_then(|bar| bar.heading_folds(computer, root)) else { return };
+        menu.add(if folded { "Show Project" } else { "Fold Project" }, Offer::List(Action::Fold { computer: computer.to_owned(), project: root.to_owned() }));
+    }
+
+    /// A project's menu: its own workspace's jobs, what holds of the
+    /// project, where it opens, its settings, and Remove last.
+    pub(super) fn heading_project_menu(&self, ws: &Workspace, computer: &str) -> Menu {
+        let mut menu = Menu::new();
+        let Some(bar) = &self.bar else { return menu };
+        menu.caption(&bar.called(&ws.root, &ws.project));
+        menu.add("New Tab", Offer::Shell(ws.id.clone()));
+        if bar.projects.ready {
+            menu.add("New Workspace from Here…", Offer::From(ws.id.clone()));
+        }
+        menu.rule();
+        Self::flag_items(&mut menu, &bar.projects, computer, &ws.root);
+        self.fold_item(&mut menu, computer, &ws.root);
+        menu.rule();
+        self.where_items(&mut menu, &ws.folder);
+        menu.rule();
+        self.settings_items(&mut menu, ws, computer);
+        self.remove_item(&mut menu, ws);
+        menu
+    }
+
+    /// Pinned first and archived out of the list, where its computer keeps
+    /// them, as the project's page has them.
+    fn flag_items(menu: &mut Menu, projects: &Projects, computer: &str, root: &str) {
+        if !projects.ready {
+            return;
+        }
+        let (pinned, archived) = (projects.pinned(root), projects.archived(root));
+        menu.add(if pinned { "Unpin" } else { "Pin to Top" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "pinned", !pinned));
+        menu.add(if archived { "Unarchive" } else { "Archive" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "archived", !archived));
+    }
+
+    /// What is set for the project of a workspace: where its pages open,
+    /// its own page, and its workspaces cleaned up.
+    fn settings_items(&self, menu: &mut Menu, ws: &Workspace, computer: &str) {
+        self.project_browser_item(menu, computer, &ws.root);
+        if self.bar.as_ref().is_some_and(|bar| bar.projects.ready) {
+            menu.add("Project Settings…", Offer::ProjectPage(ws.id.clone()));
+            if ws.git {
+                menu.add("Clean Up Workspaces…", Offer::CleanUp(ws.id.clone()));
+            }
+        }
+    }
+
+    /// A workspace's row: its jobs, what holds of it, where it opens, and
+    /// Delete last.
+    pub(super) fn workspace_menu(&self, ws: &Workspace, computer: &str) -> Menu {
+        let mut menu = Menu::new();
+        let Some(bar) = &self.bar else { return menu };
+        menu.caption(&ws.name);
+        menu.add("New Tab", Offer::Shell(ws.id.clone()));
+        if bar.projects.ready {
+            menu.add("New Workspace from Here…", Offer::From(ws.id.clone()));
+            if bar.projects.tasks {
+                menu.add("Rename…", Offer::RenameWorkspace(ws.id.clone()));
+            }
+        }
+        // A workspace's row pins its Terminals.
+        let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
+        let pinned: Vec<_> = open.iter().copied().filter(|&id| bar.pinned(id)).collect();
+        let pin = if !pinned.is_empty() {
+            Some(("Unpin", Offer::Pin(pinned, false)))
+        } else {
+            open.first().map(|&first| ("Pin to Top", Offer::Pin(vec![first], true)))
+        };
+        self.tidy_items(&mut menu, computer, crate::rows::Row::Workspace(ws.id.clone()), pin);
+        menu.rule();
+        self.where_items(&mut menu, &ws.folder);
+        self.remove_item(&mut menu, ws);
+        menu
+    }
+
+    /// Where a folder opens: shown where this computer shows files, and in
+    /// the editors.
+    fn where_items(&self, menu: &mut Menu, folder: &str) {
+        if folder.is_empty() {
+            return;
+        }
+        if !self.connection.remote() {
+            menu.add(REVEAL, Offer::Reveal(folder.to_owned()));
+        }
+        self.editor_items(menu, Self::folder_target(folder));
+    }
+
+    /// What takes it away, as its page says it: a workspace is deleted,
+    /// one that shares a folder leaves the list, a project leaves
+    /// Moonship. Only what deletes is red.
+    fn remove_item(&self, menu: &mut Menu, ws: &Workspace) {
+        if !self.bar.as_ref().is_some_and(|bar| bar.projects.ready) {
+            return;
+        }
+        menu.rule();
+        let remove = match (ws.deletable, ws.main()) {
+            (true, _) => "Delete…",
+            (false, true) => "Remove from Moonship…",
+            (false, false) => "Remove from List…",
+        };
+        menu.add(remove, Offer::Delete(ws.id.clone()));
+        if ws.deletable {
+            menu.danger();
+        }
+    }
+}

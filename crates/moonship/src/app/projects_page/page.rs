@@ -1116,7 +1116,7 @@ impl ProjectsPage {
         }
         form.y += form.px(4.);
         let y = form.y;
-        let add = form.button(Spot::Act(Act::AddVariable), "+ Add variable", Look::Plain, form.x, y);
+        let add = form.button(Spot::Act(Act::AddVariable), "+ Add Variable", Look::Plain, form.x, y);
         if self.section().is_some_and(|section| section.here && !section.connection.remote()) || cfg!(test) {
             form.button(Spot::Act(Act::ImportEnv), "Import .env…", Look::Plain, add.x + add.width + form.px(8.), y);
         }
@@ -1279,12 +1279,12 @@ impl ProjectsPage {
                     form.words(kept, Ink::Secondary, Style::Note, 2);
                 }
                 let y = form.y;
-                let edit = form.button(Spot::Act(Act::EditAddress(clone.id.clone())), "Edit address", Look::Plain, form.x, y);
-                let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try again", Look::Plain, edit.x + edit.width + form.px(8.), y);
+                let edit = form.button(Spot::Act(Act::EditAddress(clone.id.clone())), "Edit Address", Look::Plain, form.x, y);
+                let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain, edit.x + edit.width + form.px(8.), y);
                 let mut x = again.x + again.width + form.px(8.);
                 let here = self.section().is_some_and(|section| section.here);
                 if failure.sign_in && here {
-                    let sign = form.button(Spot::Act(Act::SignIn), "Sign in with GitHub…", Look::Plain, x, y);
+                    let sign = form.button(Spot::Act(Act::SignIn), "Sign In to GitHub…", Look::Plain, x, y);
                     x = sign.x + sign.width + form.px(8.);
                 }
                 let x = self.reveal_button(form, clone, x, y);
@@ -2190,7 +2190,7 @@ impl ProjectsPage {
             Part::Select(spot, words) => the::select(p, r, &visible(words), State::hover(lit(spot)).focused(focused(spot)), theme),
             // A head's "…": its three dots.
             Part::Button(spot, words, Look::Quiet) if words == "⋯" => {
-                let state = State::hover(lit(spot)).focused(focused(spot));
+                let state = State::hover(lit(spot)).focused(focused(spot)).opened(r);
                 the::button(p, r, "", None, Kind::Quiet, state, theme);
                 p.sized(r, Icon::More, 16., if state.hover { c.label } else { c.secondary });
             }
@@ -2665,6 +2665,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_button_of_the_page_is_in_title_case() {
+        let picks = [Pick::All, Pick::Add, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0));
+        let tabs = (0..work::TABS.len()).map(|at| (Pick::Project("/code/orbit".into()), at));
+        let mut seen = Vec::new();
+        for (pick, showing) in picks.chain(tabs) {
+            let mut page = page(pick);
+            page.showing = showing;
+            let layout = page.lay_out((1360, 850), 1.);
+            seen.extend(layout.parts.iter().filter_map(|(part, _)| if let Part::Button(_, words, _) = part { Some(words.clone()) } else { None }));
+        }
+        for words in ["+ Add Variable", "Import .env…", "Ask Again Before Running Them", "What Runs…"] {
+            assert!(seen.iter().any(|said| said == words), "{words}: {seen:?}");
+        }
+        // Short words of a title stay small: "of", "to", "with".
+        let low = |words: &str| words.split(' ').any(|word| word.chars().count() > 4 && word.starts_with(char::is_lowercase));
+        assert!(!seen.iter().any(|words| low(words)), "{seen:?}");
     }
 
     #[test]

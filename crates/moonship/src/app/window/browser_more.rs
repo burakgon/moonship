@@ -500,7 +500,8 @@ impl Viewer {
         let profiles = self.browser_profiles();
         let mut menu = Menu::new();
         if projects.is_empty() {
-            menu.add("No project is open on this Mac", Offer::Command(Command::OpenFolder));
+            menu.heading("No project is open here");
+            menu.keyed("Open Folder…", Offer::Command(Command::OpenFolder), Command::OpenFolder);
         }
         for (root, name) in &projects {
             let on = profiles.of_project(&here, root) == Some(chosen.as_str());
@@ -634,42 +635,74 @@ impl Viewer {
         }
     }
 
-    /// The items a page's menu adds for this part.
-    pub(super) fn browser_page_items(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
+    /// The first rows of a page's menu this part adds: pointing at
+    /// elements one after another, and sending those kept.
+    pub(super) fn pointing_items(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
         if !self.browser_can(view, "profiles") {
             return;
         }
         let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
-        menu.command("Reload Without Cache", Offer::Page(page, "reload-fresh"), "r", SHIFTED);
-        menu.command("Find in Page…", Offer::Page(page, "find"), "f", COMMAND);
-        if state.muted {
-            menu.add("Unmute Page", Offer::Page(page, "unmute"));
-        } else {
-            menu.add("Mute Page", Offer::Page(page, "mute"));
-        }
-        menu.rule();
         menu.add(if state.pointing { "Done Pointing" } else { "Point at Elements" }, Offer::Page(page, "pick-many"));
         if state.elements > 0 && !state.pointing {
             let words = if state.elements == 1 { "Send 1 Element…".to_owned() } else { format!("Send {} Elements…", state.elements) };
             menu.add(words, Offer::Browser(Do::Elements(page)));
         }
-        menu.rule();
-        let profiles = self.browser_profiles();
-        let now = if state.profile.is_empty() { DEFAULT.to_owned() } else { state.profile.clone() };
-        for id in profiles.ids() {
-            let title = format!("In {}", profiles.name(&id));
-            menu.choose(title, id == now, Offer::Browser(Do::Move(page, id)));
-        }
-        menu.add("Browser Profiles…", Offer::Command(Command::BrowserProfiles));
     }
 
-    /// The items a page's tab's menu adds.
-    pub(super) fn browser_tab_items(&self, menu: &mut Menu, page: u32, key: u32) {
-        if !self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "sound")) {
+    /// What finds in a page, loads it and plays it: rows of its menu.
+    pub(super) fn browser_page_items(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
+        if !self.browser_can(view, "profiles") {
+            return;
+        }
+        let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
+        menu.command("Find in Page…", Offer::Page(page, "find"), "f", COMMAND);
+        menu.command("Reload Without Cache", Offer::Page(page, "reload-fresh"), "r", SHIFTED);
+        if state.muted {
+            menu.add("Unmute Page", Offer::Page(page, "unmute"));
+        } else {
+            menu.add("Mute Page", Offer::Page(page, "mute"));
+        }
+    }
+
+    /// The profile a page is in, as a row of its menu that opens the
+    /// profiles it can move to, each by its name and the one it is in
+    /// ticked, and has that one's name at its end.
+    pub(super) fn profile_sub(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
+        if !self.browser_can(view, "profiles") {
+            return;
+        }
+        let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
+        let profiles = self.browser_profiles();
+        let now = if state.profile.is_empty() { DEFAULT.to_owned() } else { state.profile.clone() };
+        let mut sub = Menu::new();
+        for id in profiles.ids() {
+            sub.choose(profiles.name(&id), id == now, Offer::Browser(Do::Move(page, id)));
+        }
+        let name = profiles.name(&now);
+        sub.rule();
+        sub.add("Browser Profiles…", Offer::Command(Command::BrowserProfiles));
+        menu.sub("Profile", sub);
+        menu.key(&name);
+    }
+
+    /// Whether the browser tells of a page's sound.
+    fn sounds(&self) -> bool {
+        self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "sound"))
+    }
+
+    /// The row of a page's tab's menu that loads it again, its cache aside.
+    pub(super) fn reload_fresh_item(&self, menu: &mut Menu, page: u32) {
+        if self.sounds() {
+            menu.add("Reload Without Cache", Offer::Page(page, "reload-fresh"));
+        }
+    }
+
+    /// The row of a page's tab's menu that mutes it, or lets it play.
+    pub(super) fn mute_item(&self, menu: &mut Menu, page: u32, key: u32) {
+        if !self.sounds() {
             return;
         }
         let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key));
-        menu.add("Reload Without Cache", Offer::Page(page, "reload-fresh"));
         if state.is_some_and(|state| state.muted) {
             menu.add("Unmute Page", Offer::Page(page, "unmute"));
         } else {
@@ -677,14 +710,24 @@ impl Viewer {
         }
     }
 
-    /// A press on a page's sound: it is muted, or plays again.
+    /// A press on a page's sound: it is muted, or plays again. On the line
+    /// that says elements are pointed at, Send and Done Pointing both end
+    /// the pointing, as the menu's Done Pointing does; what was kept then
+    /// comes up in its card to be sent.
     pub(super) fn press_page_mark(&mut self, view: View, button: Button) {
-        if let Button::PageSound(key) = button
-            && let Some(bar) = &self.bar
-            && let Some(page) = bar.browsers.page(key)
-        {
-            let muted = bar.browsers.state(key).is_some_and(|state| state.muted);
-            let _ = self.browser(view, &format!("perform {page} {}", if muted { "unmute" } else { "mute" }));
+        let Some(bar) = &self.bar else { return };
+        match button {
+            Button::PageSound(key) if let Some(page) = bar.browsers.page(key) => {
+                let muted = bar.browsers.state(key).is_some_and(|state| state.muted);
+                let _ = self.browser(view, &format!("perform {page} {}", if muted { "unmute" } else { "mute" }));
+            }
+            Button::PageSend(key) | Button::PageDone(key)
+                if let Some(page) = bar.browsers.page(key)
+                    && bar.browsers.state(key).is_some_and(|state| state.pointing) =>
+            {
+                let _ = self.browser(view, &format!("perform {page} pick-many"));
+            }
+            _ => {}
         }
     }
 
@@ -705,8 +748,7 @@ impl Viewer {
         };
         let mut menu = Menu::new();
         let count = self.bar.as_ref().and_then(|bar| bar.browsers.state(key)).map_or(errors.len(), |state| state.errors);
-        menu.add(if count == 1 { "1 error since the page loaded".to_owned() } else { format!("{count} errors since the page loaded") }, Offer::Page(page, "tools"));
-        menu.rule();
+        menu.caption(&if count == 1 { "1 error since the page loaded".to_owned() } else { format!("{count} errors since the page loaded") });
         let all: Vec<String> = errors.iter().map(|(kind, text, place)| if place.is_empty() { format!("{kind}: {text}") } else { format!("{kind}: {text} ({place})") }).collect();
         for (line, (_, text, _)) in all.iter().zip(&errors).rev().take(12) {
             let short: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();

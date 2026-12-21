@@ -80,7 +80,9 @@ fn the_card_shows_every_computer_dials_none_and_a_disconnect_leaves_its_terminal
     pair.here.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
     until(|| app.scene().contains("\ncomputer studio "));
+    // The computer button's menu has the card as its last row.
     app.click("button computers");
+    app.choose("Computers and Phones…");
     says(&mut app, "computers-row studio", "online | studio | Online · dev@studio");
     // Its account, address and port, never the rest of its route.
     assert!(line(&mut app, "computers-row build").contains("offline | build | Not connected · b@[2001:db8::2]:2222"));
@@ -227,7 +229,10 @@ fn changing_an_address_keeps_the_name_and_removing_asks_and_leaves_its_terminals
     app.choose("Computer Settings…");
     says(&mut app, "computers-row build", " marked ");
     app.click("computers-more build");
-    assert_eq!(app.menu(), ["Show", "Edit…", "Connect", "Remove…"]);
+    // Itself, how it stands, its settings, and last what takes it away: no
+    // red, as nothing there is deleted.
+    assert_eq!(app.menu(), ["Show", "Connect", "Edit…", "Remove…"]);
+    assert!(!app.scene().contains(" danger "), "{}", app.scene());
     app.choose("Edit…");
     says(&mut app, "computers card", " edit");
     says(&mut app, "computers-field name", "fixed text build");
@@ -439,8 +444,7 @@ fn the_buttons_and_the_field_in_use_stay_in_sight_of_a_small_window() {
     assert!(inside(more) && inside(phone) && apart(more, phone) && !scene.contains("\ncomputers-add "), "{scene}");
     let row = place(&scene, "computers-button a-computer-with-a-rather-long-name");
     assert!(inside(row) && apart(row, place(&scene, "computers-more a-computer-with-a-rather-long-name")), "{scene}");
-    app.click("computers-page-more");
-    until(|| app.menu() == ["Add a Computer…"]);
+    assert_eq!(app.menu_from("computers-page-more"), ["Add a Computer…"]);
     app.choose("Add a Computer…");
     app.ask("commit dev@nowhere.example");
     app.click("computers-main");
@@ -507,8 +511,7 @@ fn a_phone_gets_the_code_of_the_network_chosen_and_nothing_is_dialed() {
         };
         let local = copied(&mut app);
         assert!(local.contains("192.0.2.15") && local.contains("SHA256:") && !local.contains("198.51."), "{local}");
-        app.click("computers-network");
-        assert_eq!(app.menu(), ["Local network", "Tailscale", "Local network and Tailscale"]);
+        assert_eq!(app.menu_from("computers-network"), ["Local network", "Tailscale", "Local network and Tailscale"]);
         app.choose("Tailscale");
         let tail = copied(&mut app);
         assert!(tail.contains("198.51.100.5") && !tail.contains("192.0.2."), "{tail}");

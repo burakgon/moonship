@@ -214,10 +214,10 @@ impl Bar {
         if forms {
             end = self.place_forms(&mut strip, end, y) - px(GAP);
         }
-        // A page in front alone has its menu in the strip.
-        if let Some(key) = self.browsers.selection().filter(|&key| self.browsers.host(key).is_none())
-            && !self.file_replaces_terminal()
-            && end - x >= px(260.)
+        // A page in front alone has its menu in the strip: a "…" of its
+        // own, or the one the actions fold into.
+        if let Some(key) = self.page_alone()
+            && !strip.actions.iter().any(|(button, _)| *button == Button::Folded)
         {
             end -= side;
             strip.actions.push((Button::PageMenu(key), square(end)));
@@ -228,7 +228,7 @@ impl Bar {
         let who = |tab: &Tab| match tab {
             Tab::Panes(ids) if ids.len() == 1 && self.browsers.page(ids[0]).is_some() => {
                 let who = self.page_agents(ids[0]);
-                if who.is_empty() { 0 } else { self.wide(Style::Tab, &who) + px(5.) }
+                self.page_marks_wide(ids[0]) + if who.is_empty() { 0 } else { self.wide(Style::Tab, &who) + px(5.) }
             }
             // The colour of its profile, as a mark before its title.
             Tab::Panes(ids) if self.browsers.page(ids[0]).is_none() && self.tab_hue(ids).is_some() => px(crate::app::new_tab::MARK),
@@ -276,7 +276,7 @@ impl Bar {
     /// That button: how many tabs it holds, and its chevron.
     fn more_marks(&self, r: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
-        let over = self.lit.get() == Some(Button::More) || self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let over = crate::app::look::lit(r, self.pointer.is_some_and(|(x, y)| r.contains(x, y))) || self.lit.get() == Some(Button::More);
         let mut p = Paint { marks, scale: self.scale };
         if over {
             p.fill(r, 7., c.tab);
@@ -808,6 +808,11 @@ mod tests {
         bar.facts.get_mut(&5).unwrap().exited = Some(256);
         bar.lay_out((1800, 800), 1.0);
         assert_eq!(icons(&bar), [Icon::Problem]);
+        // The last one removed: what a press on it does, and no mark.
+        bar.projects.actions = Some(std::collections::HashMap::from([("/code/orbit".to_owned(), crate::app::actions::Actions::default())]));
+        bar.lay_out((1800, 800), 1.0);
+        assert!(bar.describe().lines().any(|line| line.starts_with("button actions.run ") && line.ends_with(" Add Action…")), "{}", bar.describe());
+        assert_eq!(icons(&bar), []);
     }
 
     #[test]

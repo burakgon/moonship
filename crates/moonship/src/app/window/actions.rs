@@ -275,7 +275,8 @@ impl Viewer {
         let px = |n: f64| (n * self.glyphs.scale).round() as i32;
         let fallback = Rect { x: self.size.0 as i32 - px(240.), y: px(8.), width: 1, height: px(28.) };
         let Some(bar) = &self.bar else { return fallback };
-        bar.place_of(button).or_else(|| bar.place_of(Button::Panel)).unwrap_or(fallback)
+        // Folded, both are the one "…".
+        bar.place_of(button).or_else(|| bar.place_of(Button::Folded)).or_else(|| bar.place_of(Button::Panel)).unwrap_or(fallback)
     }
 
     /// The caret's menu: every action, the one the button runs ticked; a
@@ -292,9 +293,14 @@ impl Viewer {
     }
 
     /// The one button both fold into in a narrow window: the actions'
-    /// menu, then Open In's.
+    /// menu, then Open In's. A page in front alone has its own menu there
+    /// too, first.
     pub(super) fn folded_menu(&mut self, view: View) -> bool {
         let mut menu = Menu::new();
+        if let Some(key) = self.bar.as_ref().and_then(|bar| bar.page_folded()) {
+            self.page_items(view, &mut menu, key);
+            menu.rule();
+        }
         self.action_items(&mut menu);
         if let Some(target) = self.front_target() {
             menu.rule();
@@ -303,6 +309,8 @@ impl Viewer {
         if menu.is_empty() {
             return false;
         }
+        // It ends the strip, as a page's own "…" does.
+        menu.end();
         let under = self.actions_place(Button::Folded);
         self.offer_at(view, menu, Some(under));
         true
@@ -336,6 +344,7 @@ impl Viewer {
             // repository's file brought it.
             let runs = cut_in_the_middle(action.command.lines().next().unwrap_or_default().trim(), COMMAND_SHOWN);
             menu.choose_with(&title, &runs, button.as_deref() == Some(action.id.as_str()), Offer::Act(Act::Run(ws.id.clone(), action.id.clone())));
+            menu.code();
         }
         menu.rule();
         if let Some(action) = failed {
@@ -364,10 +373,9 @@ impl Viewer {
             Act::Address(terminal, url) => self.open_address(view, terminal, &url),
             Act::Edit(id) => self.open_actions_page(view, id),
             Act::Editor(id, target) => self.open_in(view, id, target),
-            Act::Editors(target) => {
-                let under = self.actions_place(Button::Editors);
-                self.editors_menu(view, target, Some(under));
-            }
+            // Where Open In… was chosen, which may be far from the strip's
+            // caret with the same editors.
+            Act::Editors(target) => self.editors_menu(view, target, None),
             Act::Page(choice, value) => {
                 if let Some(page) = &mut self.desk.page {
                     let asks = page.chosen(choice, &value);
@@ -591,20 +599,30 @@ impl Viewer {
     /// last where it opens it, else the first that does; and whether
     /// others do too. None where no editor here reaches it.
     pub(super) fn editor_for(&self, folder: bool) -> Option<(&'static str, &'static str, bool)> {
+        self.editor_beside(folder, false)
+    }
+
+    /// As `editor_for`, in a menu that shows the file where this computer
+    /// shows files, where `reveals`: the file manager is not offered
+    /// again as an editor beside it.
+    pub(super) fn editor_beside(&self, folder: bool, reveals: bool) -> Option<(&'static str, &'static str, bool)> {
         let found = self.desk.found.as_ref()?;
         let remote = self.connection.remote();
         if remote && self.connection.host().is_none() {
             return None;
         }
-        let favourite = self.desk.favourite.and_then(|id| found.by_id(id)).filter(|e| (!folder || e.opens_folders()) && (!remote || e.reaches()));
-        let first = favourite.or_else(|| found.for_target(folder, remote).next())?;
-        Some((first.id, first.name, found.for_target(folder, remote).nth(1).is_some()))
+        let offered = |e: &&crate::app::editors::Editor| !(reveals && e.id == "files");
+        let favourite = self.desk.favourite.and_then(|id| found.by_id(id)).filter(|e| (!folder || e.opens_folders()) && (!remote || e.reaches())).filter(offered);
+        let first = favourite.or_else(|| found.for_target(folder, remote).find(offered))?;
+        Some((first.id, first.name, found.for_target(folder, remote).filter(offered).nth(1).is_some()))
     }
 
     /// The items a file's or a workspace's menu has: Open in the editor
-    /// used last, and the menu of the others.
+    /// used last, and the menu of the others; beside the menu's Show in
+    /// Finder, not the file manager again.
     pub(super) fn editor_items(&self, menu: &mut Menu, target: Target) {
-        let Some((id, name, more)) = self.editor_for(target.folder) else { return };
+        let reveals = menu.has(super::menu::REVEAL);
+        let Some((id, name, more)) = self.editor_beside(target.folder, reveals) else { return };
         menu.add(format!("Open in {name}"), Offer::Act(Act::Editor(id, target.clone())));
         if more {
             menu.add("Open In…", Offer::Act(Act::Editors(target)));
@@ -809,10 +827,25 @@ impl Viewer {
             }
             Outcome::Menu(choice, items, under) => {
                 let mut menu = Menu::new();
+                let more = choice == crate::app::actions::page::Choice::More;
                 for (title, value, holds) in items {
-                    menu.choose(title, holds, Offer::Act(Act::Page(choice, value)));
+                    let gone = more && value == "remove";
+                    let offer = Offer::Act(Act::Page(choice, value));
+                    if !more {
+                        menu.choose(title, holds, offer);
+                    } else if gone {
+                        // The action goes: last, on its own.
+                        menu.rule();
+                        menu.add(title, offer);
+                        menu.danger();
+                    } else {
+                        menu.add(title, offer);
+                    }
                 }
                 self.offer_at(view, menu, Some(under));
+                if more {
+                    self.menu_to_end(under);
+                }
             }
             Outcome::Setup => {
                 // New Workspace takes the window: Settings, under the

@@ -468,7 +468,7 @@ impl ElementsCard {
         // Where it goes, as wide as its name up to a limit: a long name is
         // cut short, never under Send.
         let room = (send.x - px(8.) - (clear.x + clear.width + px(16.))).max(0);
-        let to_width = (button(&to_words) + px(14.)).min(px(240.)).min(room);
+        let to_width = crate::app::look::select_wide(&to_words, scale).min(px(240.)).min(room);
         let to = Rect { x: send.x - px(8.) - to_width, y: foot, width: to_width, height: px(30.) };
         spots.extend([(Spot::More, more), (Spot::Clear, clear), (Spot::To, to), (Spot::Send, send)]);
         let most = (self.elements.len() as i32 * px(ROW) - list.height).max(0);
@@ -815,6 +815,21 @@ mod tests {
         assert_eq!(elements[0].role, "x y");
         let quoted = elements[0].quoted("Make it blue");
         assert!(!quoted.chars().any(|c| matches!(c, '\u{200b}' | '\u{202e}' | '\u{2066}' | '\u{e0041}' | '\u{ad}' | '\u{7}')), "{quoted:?}");
+    }
+
+    /// Whom the elements go to is said whole where there is room for it.
+    #[test]
+    fn a_name_that_fits_is_not_cut_short_beside_send() {
+        let element = read(r#"[{"number":1,"tag":"p"}]"#);
+        for (name, chat) in [("Claude Code", false), ("Codex", true), ("sh", false)] {
+            let to = Destination { terminal: 1, name: name.into(), chat };
+            let card = ElementsCard::new(7, element.clone(), Some(to));
+            for scale in [1., 2.] {
+                let layout = card.lay_out(((1200. * scale) as usize, (800. * scale) as usize), scale);
+                let to = layout.spots.iter().find(|(spot, _)| *spot == Spot::To).expect("whom to send to").1;
+                assert!(to.width >= crate::app::look::select_wide(&format!("To {name}"), scale), "{name} at {scale}: {}", to.width);
+            }
+        }
     }
 
     /// The browser's own reading of what a page answers for an element is

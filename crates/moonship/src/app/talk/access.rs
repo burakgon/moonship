@@ -132,7 +132,7 @@ impl Access {
             let said = self.said();
             let wide = if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &said) + if self.locked { 0. } else { 7. + 10. } + 8. };
             r = Rect { x, width: px(wide), ..chip };
-            let lit = hover == Some(&Press::Access) && !self.locked;
+            let lit = crate::app::look::lit(r, hover == Some(&Press::Access)) && !self.locked;
             // Words on the card's own ground, as the line under the field
             // has them; the control's face under the pointer.
             if lit {

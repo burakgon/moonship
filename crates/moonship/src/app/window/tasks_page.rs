@@ -165,9 +165,20 @@ impl Viewer {
                     menu.heading(words);
                 }
                 for (words, value, holds) in choices {
+                    // What deletes the task comes last, in red.
+                    let deletes = which == S::Actions && value == "delete";
+                    if deletes {
+                        menu.rule();
+                    }
                     menu.choose(words, holds, Offer::TaskChoice(which, value));
+                    if deletes {
+                        menu.danger();
+                    }
                 }
                 self.offer_at(view, menu, Some(under));
+                if matches!(which, S::May | S::Overlap) {
+                    self.menu_in_lines();
+                }
             }
             Outcome::ChooseFiles => {
                 page.asked_files = true;

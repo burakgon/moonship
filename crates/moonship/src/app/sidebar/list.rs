@@ -211,6 +211,17 @@ impl Entry {
     }
 }
 
+/// A project's heading, as its menu is made from it: its computer, its
+/// folder, its name as the heading says it, and the workspace of the
+/// project's own folder, which is not always in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub computer: String,
+    pub root: String,
+    pub name: String,
+    pub own: Option<String>,
+}
+
 /// What a project whose rows are folded away tells in its heading.
 struct Sum {
     agents: usize,
@@ -1137,14 +1148,31 @@ impl Bar {
         }
     }
 
-    /// The project a workspace is of, and whether it is folded, where there
-    /// is something to fold.
-    pub fn project_of(&self, computer: &str, workspace: &str) -> Option<(&str, bool)> {
+    /// Whether what is under a project's heading is folded, where the
+    /// heading folds at all: by the project's computer and folder.
+    pub fn heading_folds(&self, computer: &str, root: &str) -> Option<bool> {
         let group = self.list.groups.iter().find(|group| group.name == computer)?;
-        // A temp project is no project to fold.
-        let root = &group.rows.iter().find(|row| row.workspace == workspace && !row.temp)?.root;
-        let first = group.rows.iter().position(|row| &row.root == root)?;
-        group.folds(first).then(|| (root.as_str(), self.list.away(computer, root)))
+        let first = group.rows.iter().position(|row| row.root == root && !row.temp)?;
+        group.folds(first).then(|| self.list.away(computer, root))
+    }
+
+    /// The project whose heading, or the chevron that folds it, is at a
+    /// point: its menu is the project's.
+    pub fn heading_at(&self, x: f64, y: f64) -> Option<Heading> {
+        let kind = self.place_at(x, y)?.kind;
+        if !matches!(kind, Kind::Project(..) | Kind::Fold(..)) {
+            return None;
+        }
+        let (group, first) = self.list.entry(kind)?;
+        if first.temp {
+            return None;
+        }
+        Some(Heading {
+            computer: group.name.clone(),
+            root: first.root.clone(),
+            name: if first.own { first.name.clone() } else { first.project.clone() },
+            own: first.own.then(|| first.workspace.clone()),
+        })
     }
 
     pub fn fold_computer(&mut self, name: &str) {
@@ -1580,7 +1608,10 @@ impl Bar {
     /// The list, on the window's own color.
     pub(super) fn list_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let (top, bottom) = (self.list_top(), self.list_bottom());
-        let hovered = self.pointer.and_then(|(x, y)| self.place_at(x, y)).map(|place| place.kind);
+        // A button whose menu is open stays as it is under the pointer, and
+        // its row with it.
+        let opener = self.list.places.iter().find(|place| crate::app::look::opened(place.rect));
+        let hovered = opener.or_else(|| self.pointer.and_then(|(x, y)| self.place_at(x, y))).map(|place| place.kind);
         for place in &self.list.places {
             if place.rect.y < bottom && place.rect.y + place.rect.height > top {
                 self.place_marks(place, hovered, theme, marks);
@@ -1876,9 +1907,11 @@ impl Bar {
             quick,
             held: self.held_in(&entry.workspace),
         };
-        // Its pull request's mark at the end of its first line.
+        // Its pull request's mark at the end of its first line, but where
+        // its buttons take that end.
         let first = Rect { height: if says { p.px(26.) } else { r.height }, ..r };
-        let end = crate::app::pull_marks::draw(self.pulls.get(&entry.workspace), first, r.x + r.width - p.px(10.), theme, p);
+        let pull = self.pulls.get(&entry.workspace).filter(|_| !quick);
+        let end = crate::app::pull_marks::draw(pull, first, r.x + r.width - p.px(10.), theme, p);
         self.row_marks(&said, Rect { width: end + p.px(8.) - r.x, ..r }, theme, p);
     }
 
@@ -1992,7 +2025,8 @@ impl Bar {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale: self.scale };
         for (r, action) in self.fixed() {
-            let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+            // Lit under the pointer, and while the menu it opened is open.
+            let over = crate::app::look::lit(r, self.pointer.is_some_and(|(x, y)| r.contains(x, y)));
             let quiet = if over { c.label } else { c.secondary };
             let lead = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
             let text = Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r };
@@ -2029,7 +2063,14 @@ impl Bar {
                     p.text(text, &crate::app::shortcuts::label(command), Style::Message, Align::End, c.tertiary);
                 }
                 Action::Notice => {
-                    let Some((icon, says, _)) = self.notice() else { continue };
+                    let Some((icon, says, notice)) = self.notice() else { continue };
+                    // What is new is a row as the others are; an update,
+                    // or what went wrong, stands out in its colour.
+                    if notice == Notice::News {
+                        p.icon(lead, icon, c.secondary);
+                        p.text(text, &says, Style::Title, Align::Start, c.label);
+                        continue;
+                    }
                     let failed = icon == Icon::Problem;
                     let ink = if failed { c.status[4] } else { theme.accent() };
                     p.fill(r, 9., tint(ink, if over { 0x38 } else { 0x22 }));
@@ -2304,12 +2345,18 @@ mod tests {
         shown(bar).into_iter().map(|(name, ..)| name).collect()
     }
 
-    /// Where a press on a row, a tile or a "+" goes.
-    fn press(bar: &Bar, what: &str) -> Option<Action> {
+    /// The middle of a row, a tile or a "+".
+    fn middle(bar: &Bar, what: &str) -> Option<(f64, f64)> {
         let scene = bar.describe();
         let line = scene.lines().find(|line| line.starts_with(&format!("{what} ")))?;
         let at: Vec<f64> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
-        bar.list_action_at(at[0] + at[2] / 2., at[1] + at[3] / 2.)
+        Some((at[0] + at[2] / 2., at[1] + at[3] / 2.))
+    }
+
+    /// Where a press on one goes.
+    fn press(bar: &Bar, what: &str) -> Option<Action> {
+        let (x, y) = middle(bar, what)?;
+        bar.list_action_at(x, y)
     }
 
     fn open(workspace: &str, terminal: Option<u32>) -> Option<Action> {
@@ -2344,6 +2391,28 @@ mod tests {
         // A chat is an agent before it has any name.
         bar.facts.insert(2, Facts { id: 2, program: "moonship".into(), conversation: true, ..Facts::default() });
         assert_eq!(names(&mut bar)[2], "agent 2");
+    }
+
+    #[test]
+    fn a_rows_buttons_take_the_end_of_its_line_from_its_pull_requests_mark() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[5])]);
+        agent(&mut bar, 5, "working", "Reading");
+        bar.pulls = crate::app::pull_marks::parse(r#"{"version":1,"pulls":[{"workspace":"id-Flaky test","number":128,"title":"Draw less","url":"https://github.com/team/orbit/pull/128","state":"open","checks":"failing"}]}"#).unwrap();
+        shown(&mut bar);
+        let theme = Theme::named("dark").unwrap();
+        let (_, height) = middle(&bar, "workspace local.Flaky_test").unwrap();
+        let drawn = |bar: &Bar| {
+            let mut marks = vec![];
+            bar.list_marks(&theme, &mut marks);
+            let words = marks.iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == "#128"));
+            let beside = |y: i32| (f64::from(y) - height).abs() < 20.;
+            let buttons = marks.iter().filter(|mark| matches!(mark, Mark::Icon { icon: Icon::Clock | Icon::Check, y, .. } if beside(*y))).count();
+            (words, buttons)
+        };
+        assert_eq!(drawn(&bar), (true, 0));
+        // Under the pointer its buttons stand where the mark was.
+        bar.pointer = middle(&bar, "workspace local.Flaky_test");
+        assert_eq!(drawn(&bar), (false, 2));
     }
 
     #[test]
@@ -2403,7 +2472,8 @@ mod tests {
         shown(&mut bar);
         // There is nothing to fold where nothing is under the heading.
         assert_eq!(press(&bar, "fold local.notes"), None);
-        assert_eq!(bar.project_of("local", "id-Flaky test"), Some(("/code/orbit", false)));
+        assert_eq!(bar.heading_folds("local", "/code/orbit"), Some(false));
+        assert_eq!(bar.heading_folds("local", "/code/notes"), None);
         let Some(Action::Fold { computer, project }) = press(&bar, "fold local.orbit") else { panic!() };
         bar.fold_project(&computer, &project);
         assert_eq!(names(&mut bar), ["workspace orbit", "workspace notes"]);
@@ -2439,6 +2509,10 @@ mod tests {
         assert_eq!(rows.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(), ["project orbit", "workspace Flaky_test"]);
         // No folder to go to: a press folds it.
         assert_eq!(press(&bar, "project local.orbit"), Some(Action::Fold { computer: "local".into(), project: "/code/orbit".into() }));
+        // Its menu is the project's, as any heading's; a row's is not.
+        let heading = |what: &str| middle(&bar, what).and_then(|(x, y)| bar.heading_at(x, y));
+        assert_eq!(heading("project local.orbit"), Some(Heading { computer: "local".into(), root: "/code/orbit".into(), name: "orbit".into(), own: None }));
+        assert_eq!(heading("workspace local.Flaky_test"), None);
     }
 
     #[test]

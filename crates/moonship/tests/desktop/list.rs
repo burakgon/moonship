@@ -490,6 +490,79 @@ fn two_workspaces(host: &Client) {
     }
 }
 
+/// A row's menu has its rows in one order: what it does itself, what
+/// holds of it, where it opens, and last what takes it away, red where it
+/// deletes. A workspace's row has none of the project's own rows, and the
+/// project's heading, by its name or by its chevron, has them all and none
+/// of a workspace's.
+#[test]
+fn a_rows_menu_has_one_order_and_only_its_own_rows() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1280 800");
+    until(|| rows(&mut app).contains(&"Search".to_owned()) && app.scene().lines().any(|line| line == "projects-ready"));
+    let items = app.menu_of("workspace local.Search");
+    let at = |items: &[String], item: &str| items.iter().position(|it| it == item).unwrap_or_else(|| panic!("no {item} in {items:?}"));
+    assert!(at(&items, "New Tab") < at(&items, "Mark as Done") && at(&items, "Mark as Done") < at(&items, "Archive") && at(&items, "Archive") < at(&items, FOLDER_WINDOW), "{items:?}");
+    assert_eq!(items.last().map(String::as_str), Some("Delete…"), "{items:?}");
+    for gone in ["Project Settings…", "Clean Up Workspaces…", "Fold Project", "Show Project", "Remove from Moonship…"] {
+        assert!(!items.contains(&gone.to_owned()), "{gone} in {items:?}");
+    }
+    assert!(!items.iter().any(|item| item.starts_with("Browser Profile") || item.contains("Deletes Nothing")), "{items:?}");
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" danger Delete…")), "{scene}");
+    assert!(!scene.lines().any(|line| line.starts_with("menu-row ") && line.contains(" danger Archive")), "{scene}");
+    let project = app.menu_of("workspace local.Orbit");
+    for item in ["New Tab", "Pin to Top", "Archive", FOLDER_WINDOW, "Project Settings…", "Remove from Moonship…"] {
+        assert!(project.contains(&item.to_owned()), "no {item} in {project:?}");
+    }
+    assert!(at(&project, "Archive") < at(&project, FOLDER_WINDOW) && at(&project, FOLDER_WINDOW) < at(&project, "Project Settings…"), "{project:?}");
+    assert_eq!(project.last().map(String::as_str), Some("Remove from Moonship…"), "{project:?}");
+    for gone in ["Mark as Done", "Snooze…", "Rename…", "Delete…"] {
+        assert!(!project.contains(&gone.to_owned()), "{gone} in {project:?}");
+    }
+    let scene = app.scene();
+    if scene.contains("\nfold local.Orbit ") {
+        assert_eq!(app.menu_of("fold local.Orbit"), project);
+    }
+}
+
+/// Snooze… of a row asks until when where it was asked for: from the row's
+/// own button under that button, which stays in sight and lit while the
+/// times are offered; by its key while the row's menu is open, of that row
+/// and not of the one in front.
+#[test]
+fn a_row_is_asked_until_when_where_its_snooze_was_pressed() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1280 800");
+    until(|| rows(&mut app).contains(&"Search".to_owned()));
+    let (x, y) = app.center_of("workspace local.Search");
+    app.ask(&format!("mouse move 0 {x} {y}"));
+    let button = |app: &mut App| {
+        app.scene().lines().find(|line| line.starts_with("list-quick ") && line.ends_with(" snooze")).map(|line| line.split(' ').rev().skip(1).take(4).map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>())
+    };
+    until(|| button(&mut app).is_some());
+    let at: Vec<i32> = button(&mut app).unwrap().into_iter().rev().collect();
+    let point = format!("{} {}", at[0] + at[2] / 2, at[1] + at[3] / 2);
+    app.ask(&format!("mouse move 0 {point}"));
+    app.ask(&format!("mouse down 0 {point}"));
+    app.ask(&format!("mouse up 0 {point}"));
+    until(|| app.menu().last().is_some_and(|item| item == "Until a Time…"));
+    see(&mut app, &format!("\nmenu-from {} {} {} {} lit\n", at[0], at[1], at[2], at[3]));
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nmenu shown "));
+    // The key its menu shows for Snooze….
+    assert!(app.menu_of("workspace local.Search").contains(&"Snooze…".to_owned()));
+    app.ask("command 301");
+    until(|| app.menu().last().is_some_and(|item| item == "Until a Time…"));
+    let hour = app.menu().into_iter().find(|item| item.starts_with("In 1 Hour")).unwrap();
+    app.choose(&hour);
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains("Search")));
+    until(|| !rows(&mut app).contains(&"Search".to_owned()));
+    assert!(rows(&mut app).contains(&"Orbit".to_owned()), "{}", app.scene());
+}
+
 /// How many rows the bar of the rows chosen says, if it stands.
 fn chosen(app: &mut App) -> Option<String> {
     app.scene().lines().find_map(|line| line.strip_prefix("button list-chosen ")).and_then(|line| line.rsplit(' ').next()).map(str::to_owned)
@@ -526,6 +599,7 @@ fn rows_chosen_together_have_a_bar_whose_more_snoozes_or_archives_them_all() {
     both(&mut app);
     app.click("button list-chosen-more");
     until(|| app.menu() == ["Snooze…", "Archive"]);
+    until(|| app.scene().lines().any(|line| line.starts_with("menu-from ") && line.ends_with(" lit")));
     let scene = app.scene();
     let (bar, more, menu) = (rect_of(&scene, "button list-chosen "), rect_of(&scene, "button list-chosen-more "), rect_of(&scene, "menu shown "));
     assert!(menu[0] == more[0] && menu[1] + menu[3] <= bar[1], "{menu:?} over {bar:?}: {scene}");
@@ -558,8 +632,7 @@ fn a_filter_that_leaves_out_every_project_says_so_under_the_computer_and_show_al
     terminal_in(&host, "Orbit", "Editor");
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app).contains(&"Orbit".to_owned()));
-    app.click("button list-filter");
-    until(|| app.menu().iter().any(|item| item == "Needs You"));
+    assert!(app.menu_from("button list-filter").contains(&"Needs You".to_owned()));
     app.choose("Needs You");
     // None of its projects needs you: under its heading it says so, with
     // the way back to all of them right under the words.

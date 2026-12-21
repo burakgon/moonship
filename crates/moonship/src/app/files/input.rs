@@ -460,6 +460,14 @@ impl Files {
         }
         None
     }
+    /// Keeps where its text is before anything happened over it: a file
+    /// opened from the keyboard may already lie under the pointer.
+    pub fn lies_in(&mut self, area: Rect, scale: f64) {
+        if self.opening.is_none() {
+            let b = Bounds::new(self, area, scale);
+            (self.last_body, self.last_head) = (Some(b.body), Some(b.head));
+        }
+    }
     pub fn input(
         &mut self,
         view: View,

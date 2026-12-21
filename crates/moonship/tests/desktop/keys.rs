@@ -148,9 +148,7 @@ fn the_shortcuts_head_holds_the_find_field_and_its_menu_asks_before_every_key_is
     // "…": the settings file, and Reset All Keys…, which asks first over
     // Settings; Esc and Cancel leave the page as it was.
     for answer in ["esc", "cancel"] {
-        app.click("keys more");
-        until(|| !app.menu().is_empty());
-        assert_eq!(app.menu(), ["Open Settings File", "Reset All Keys…"]);
+        assert_eq!(app.menu_from("keys more"), ["Open Settings File", "Reset All Keys…"]);
         app.choose("Reset All Keys…");
         see(&mut app, "\nreset-keys ");
         assert!(app.scene().contains("Reset every key?"), "{}", app.scene());
@@ -203,9 +201,7 @@ fn tabs_with_no_room_go_into_the_rows_more_and_one_chosen_there_stands_in_the_ro
     assert!(folded, "{}", app.scene());
     assert!(line(&mut app, "keys-filter all ").ends_with(" on"), "{}", app.scene());
     assert!(!app.scene().contains("\nkeys-filter keyless "), "{}", app.scene());
-    app.click("keys more-tabs");
-    until(|| !app.menu().is_empty());
-    let menu = app.menu();
+    let menu = app.menu_from("keys more-tabs");
     assert!(menu.iter().any(|item| item == "Without Keys"), "{menu:?}");
     app.choose("Without Keys");
     until(|| line(&mut app, "keys-filter keyless ").ends_with(" on"));

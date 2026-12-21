@@ -18,7 +18,7 @@ mod frame;
 pub use frame::{Control, Frame};
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -35,7 +35,7 @@ use super::starts;
 use super::browser_pane::{Dock, Place};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Group, How, Notice, State};
+pub use list::{Action, Group, Heading, How, Notice, State};
 pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;
@@ -101,6 +101,10 @@ pub enum Button {
     PageSound(u32),
     /// A page's errors since it loaded: pressed, they are shown.
     PageErrors(u32),
+    /// On the line that says elements are pointed at in a page: what was
+    /// pointed at goes to an agent, or pointing ends.
+    PageSend(u32),
+    PageDone(u32),
     /// Where the strip is the window's top (Linux): the primary menu's
     /// button, and the window's own.
     MainMenu,
@@ -127,6 +131,8 @@ impl Button {
             Button::Folded => Icon::More,
             Button::PageSound(_) => Icon::Speaker,
             Button::PageErrors(_) => Icon::Warn,
+            // Buttons of words.
+            Button::PageSend(_) | Button::PageDone(_) => Icon::Check,
             Button::MainMenu => Icon::Menu,
             Button::Window(Control::Minimize) => Icon::Minimize,
             Button::Window(Control::Maximize) => Icon::Maximize,
@@ -155,6 +161,8 @@ impl Button {
             Button::Folded => "actions.folded".into(),
             Button::PageSound(id) => format!("{id}.page-sound"),
             Button::PageErrors(id) => format!("{id}.page-errors"),
+            Button::PageSend(id) => format!("{id}.pointing-send"),
+            Button::PageDone(id) => format!("{id}.pointing-done"),
             Button::MainMenu => "main-menu".into(),
             Button::Window(Control::Minimize) => "minimize".into(),
             Button::Window(Control::Maximize) => "maximize".into(),
@@ -185,6 +193,8 @@ impl Button {
             Button::Folded => "Actions and Open In",
             Button::PageSound(_) => "Mute this page, or let it play sound again",
             Button::PageErrors(_) => "Errors on this page since it loaded: press to see them",
+            Button::PageSend(_) => "Stop pointing, and send what was pointed at to an agent",
+            Button::PageDone(_) => "Stop pointing at elements",
             Button::MainMenu => "Main menu (F10)",
             Button::Window(Control::Minimize) => "Minimize",
             Button::Window(Control::Maximize) => "Maximize or restore",
@@ -417,6 +427,17 @@ pub struct Shown {
     pub(super) part: Rect,
 }
 
+/// A chat's head that is its Pane's line, in a split: where it is, and
+/// its name, its "…" and its cross. The window tells them as it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChatLine {
+    pub id: u32,
+    pub line: Rect,
+    pub title: Rect,
+    pub more: Rect,
+    pub cross: Rect,
+}
+
 /// Selecting another window's existing row should show its screen
 /// without taking over the size of its terminals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -523,6 +544,8 @@ pub struct Bar {
     pub covered: Cell<bool>,
     /// The button whose card stands open under it, lit as while pressed.
     pub lit: Cell<Option<Button>>,
+    /// The Panes of a split whose chat's head is their line, as drawn.
+    pub chat_lines: RefCell<Vec<ChatLine>>,
     /// The button pressed and not yet let go of.
     pub pressed: Cell<Option<Button>>,
     /// Where Moonship's strip is the window's top (Linux): the window's own
@@ -603,6 +626,7 @@ impl Bar {
             away: false,
             covered: Cell::new(false),
             lit: Cell::new(None),
+            chat_lines: RefCell::new(Vec::new()),
             pressed: Cell::new(None),
             frame: None,
             new_work: false,
@@ -880,9 +904,10 @@ impl Bar {
             })
     }
 
-    /// Where a button is, of those beside a page or in the strip.
+    /// Where a button is, of those beside a page, on its tab or in the
+    /// strip.
     pub fn button_rect(&self, button: Button) -> Option<Rect> {
-        self.place_of(button).or_else(|| {
+        self.place_of(button).or_else(|| self.page_mark_rect(button)).or_else(|| {
             self.browsers.slots.iter().find_map(|slot| {
                 let (more, close) = self.page_buttons(slot.header()?);
                 match button {
@@ -902,8 +927,36 @@ impl Bar {
         self.tabs.actions.iter().find(|(found, _)| *found == button).map(|&(_, rect)| rect)
     }
 
+    /// The head of Pane `id`'s chat, where it is the Pane's line.
+    pub fn chat_line(&self, id: u32) -> Option<ChatLine> {
+        self.chat_lines.borrow().iter().find(|line| line.id == id).copied()
+    }
+
+    /// The line over a Pane of a split: its chat's head, where that is it.
+    fn line_of(&self, shown: &Shown) -> Rect {
+        self.chat_line(shown.id).map_or(shown.header, |line| line.line)
+    }
+
+    /// Whether a point on Pane `id`'s line is the window's, to drag the
+    /// Pane by, rather than its chat's: all of a Terminal's line, and the
+    /// head of a chat but its name and its "…".
+    pub fn line_passes(&self, id: u32, x: f64, y: f64) -> bool {
+        if let Some(line) = self.chat_line(id) {
+            return line.line.contains(x, y) && !line.title.contains(x, y) && !line.more.contains(x, y);
+        }
+        self.shown.iter().find(|shown| shown.id == id).is_some_and(|shown| shown.header.contains(x, y))
+    }
+
+    /// The mark of a Pane, as its tab has it.
+    pub fn pane_mark(&self, id: u32, theme: &Theme) -> (Icon, Rgb) {
+        self.icon(id, theme)
+    }
+
     /// Where a Pane of a Split is closed, at the end of the line over it.
     fn pane_close(&self, shown: &Shown) -> Option<Rect> {
+        if let Some(line) = self.chat_line(shown.id) {
+            return Some(line.cross);
+        }
         let side = self.px(20.);
         let header = shown.header;
         (header.height >= side && header.width >= self.px(80.)).then(|| Rect { x: header.x + header.width - side - self.px(6.), y: header.y + (header.height - side) / 2, width: side, height: side })
@@ -952,6 +1005,8 @@ impl Bar {
             self.pointer.and_then(|(x, y)| self.document_at(x, y)),
             at(&|x, y| self.tab_at(x, y)),
             at(&|x, y| self.header_at(x, y)),
+            // The Pane it is in, which shows its cross.
+            at(&|x, y| self.shown.iter().find(|shown| shown.part.contains(x, y)).map(|shown| shown.id)),
             at(&|x, y| self.browsers.slots.iter().find(|slot| slot.grabbed(x, y, self.scale)).map(|slot| slot.page)),
             self.pointer.and_then(|(x, y)| self.divider_at(x, y)).map(|divider| (divider.id, divider.across())),
             self.pointer.is_some_and(|(x, y)| self.panel_grip(x, y) || self.file_divider().is_some_and(|r| r.contains(x, y))),
@@ -1007,7 +1062,7 @@ impl Bar {
             return None;
         }
         let page = || self.browsers.slots.iter().find(|slot| slot.header().is_some_and(|line| line.contains(x, y))).map(|slot| slot.key);
-        self.shown.iter().find(|shown| shown.header.contains(x, y)).map(|shown| shown.id).or_else(page)
+        self.shown.iter().find(|shown| self.line_of(shown).contains(x, y)).map(|shown| shown.id).or_else(page)
     }
 
     /// Starts dragging a tab, with all its Panes, or one Pane by the line
@@ -1764,6 +1819,7 @@ impl Bar {
                 self.browsers.split(*id, rect, scale, line, px(size::HEADER));
             }
         }
+        self.browsers.pointing_lines(px(super::page::NOTICE));
         self.browsers.round(area);
         let several = parts.len() + self.browsers.slots.len() > 1;
         self.shown = parts
@@ -2233,12 +2289,15 @@ impl Bar {
             if let Some(line) = slot.header() {
                 self.page_line_marks(slot.key, line, theme, &mut marks);
             }
+            if let Some(line) = slot.notice_line() {
+                self.pointing_marks(slot.key, line, theme, &mut marks);
+            }
         }
         let line = |rect: Rect, across: bool, over: bool, marks: &mut Vec<Mark<'_>>| {
             // Wider under the pointer: that it can be dragged.
             let reach = if over { self.px(1.).max(1) } else { 0 };
             let rect = if across { Rect { x: rect.x - reach, width: rect.width + 2 * reach, ..rect } } else { Rect { y: rect.y - reach, height: rect.height + 2 * reach, ..rect } };
-            marks.push(filled(rect, 0., self.scale, if over { tint(theme.accent(), 255) } else { theme.chrome.edge }));
+            marks.push(filled(rect, 0., self.scale, if over { tint(theme.accent(), 255) } else { theme.chrome.rule }));
         };
         let pointed = self.pointer.and_then(|(x, y)| self.divider_at(x, y));
         for divider in &self.dividers {
@@ -2259,7 +2318,8 @@ impl Bar {
     /// The line over a Pane of a Split: what is in it.
     fn header_marks<'a>(&'a self, shown: &Shown, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
         let header = shown.header;
-        if header.height < self.px(size::HEADER) {
+        // A chat's head is its line: the chat draws it.
+        if header.height < self.px(size::HEADER) || self.chat_line(shown.id).is_some() {
             return;
         }
         let front = self.selection() == Some(shown.id);
@@ -2349,6 +2409,11 @@ impl Bar {
             Named::Workspace(id) => Some((self.row_name(id)?, Style::Name)),
             Named::Row(id) => Some((self.agent_name(*id)?, Style::Tab)),
             Named::Tab(id) => {
+                // On a chat's head, where its name is.
+                if let Some(line) = self.chat_line(*id) {
+                    let width = (line.more.x - line.title.x - self.px(8.)).min(self.px(260.)).max(least.min(line.more.x - line.title.x));
+                    return Some((Rect { width, ..line.title }, Style::Tab));
+                }
                 let line = self.shown.iter().find(|shown| shown.id == *id && shown.header.height >= self.px(size::HEADER));
                 if let Some(shown) = line {
                     let r = shown.header;
@@ -2433,7 +2498,8 @@ impl Bar {
     /// A button, under the pointer or not.
     fn button_mark(&self, button: Button, at: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
-        let over = self.lit.get() == Some(button) || self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+        // Lit too while the menu it opened is open.
+        let over = super::look::lit(at, self.pointer.is_some_and(|(x, y)| at.contains(x, y))) || self.lit.get() == Some(button);
         let mut p = Paint { marks, scale: self.scale };
         if over {
             p.fill(at, 7., c.tab);
@@ -2475,7 +2541,7 @@ impl Bar {
             let _ = writeln!(text, "page {key} {page} {place}{mark} |{}{who}", if who.is_empty() { "" } else { " " });
         }
         for shown in self.shown.iter().filter(|shown| shown.header.height > 0) {
-            let _ = writeln!(text, "header {} {}", shown.id, shown.header);
+            let _ = writeln!(text, "header {} {}", shown.id, self.line_of(shown));
             if let Some(rect) = self.pane_close(shown) {
                 let _ = writeln!(text, "button {}.close {rect}", shown.id);
             }
@@ -2644,6 +2710,45 @@ mod tests {
         bar.look_at(2);
         assert!(bar.browsers.slots.is_empty() && place(&bar, &format!("button {key}.page-menu")).is_none());
         assert_eq!(bar.last_page(), Some(700));
+    }
+
+    #[test]
+    fn a_narrow_tab_of_a_page_keeps_its_errors_and_its_name_and_lets_its_sound_go() {
+        let (mut bar, key) = with_page((1800, 900));
+        let marks = |bar: &Bar, width: i32| -> Vec<Button> {
+            let tab = Rect { x: 10, y: 0, width, height: 28 };
+            bar.page_marks(key, tab, tab.x + width - 26).into_iter().map(|(button, _)| button).collect()
+        };
+        bar.browsers.set_state(700, r#"{"sound":true,"errors":2}"#);
+        assert_eq!(marks(&bar, 220), [Button::PageErrors(key), Button::PageSound(key)]);
+        assert_eq!(marks(&bar, 130), [Button::PageErrors(key)]);
+        // Alone, it has its room.
+        bar.browsers.set_state(700, r#"{"errors":0}"#);
+        assert_eq!(marks(&bar, 130), [Button::PageSound(key)]);
+    }
+
+    #[test]
+    fn a_page_in_front_has_its_menu_in_one_button_at_every_width() {
+        for editor in [None, Some("VS Code")] {
+            let (mut bar, key) = with_page((1800, 900));
+            bar.set_editor(editor);
+            bar.look_at(key);
+            let mut folded = 0;
+            for width in (420..=1800).rev().step_by(10) {
+                bar.lay_out((width, 900), 1.0);
+                bar.measure(&mut glyphs(1.0));
+                let own = place(&bar, &format!("button {key}.page-menu")).is_some();
+                // Its own "…", or the one Open In folds into, which knows
+                // that it has the page's rows: never both, never neither.
+                assert_eq!(own, bar.page_folded().is_none(), "{editor:?} at {width}: {}", bar.describe());
+                assert_eq!(own, place(&bar, "button actions.folded").is_none(), "{editor:?} at {width}: {}", bar.describe());
+                folded += usize::from(!own);
+            }
+            assert_eq!(folded > 0, editor.is_some());
+            // A Terminal in front: the one button has nothing of a page.
+            bar.look_at(2);
+            assert_eq!(bar.page_folded(), None);
+        }
     }
 
     #[test]
@@ -2998,6 +3103,29 @@ mod tests {
         let over = bar.over(&theme);
         let fade = over.iter().position(|mark| matches!(mark, Mark::Rect { .. })).unwrap();
         assert!(over.iter().position(|mark| matches!(mark, Mark::Icon { icon: Icon::Close, .. })).is_some_and(|at| at > fade));
+        // Wherever in a Pane the pointer is, that Pane shows its cross and
+        // no other does.
+        let drawn = |bar: &Bar| -> Vec<(i32, i32)> {
+            let over = bar.over(&theme);
+            over.iter().filter_map(|mark| if let Mark::Icon { icon: Icon::Close, x, y, .. } = mark { Some((*x, *y)) } else { None }).collect()
+        };
+        for id in [1, 2] {
+            bar.point_at(None);
+            assert!(drawn(&bar).is_empty());
+            let part = bar.shown.iter().find(|shown| shown.id == id).unwrap().part;
+            assert!(bar.point_at(Some(middle(part))), "entering a Pane shows its cross");
+            let cross = place(&bar, &format!("button {id}.close")).unwrap();
+            assert!(matches!(drawn(&bar)[..], [(x, y)] if cross.contains(f64::from(x), f64::from(y))), "{:?} not in {cross}", drawn(&bar));
+        }
+        // A chat's head is its Pane's line: the cross is where it ends.
+        let line = bar.shown[0].part;
+        let head = Rect { height: 40, ..line };
+        let cross = Rect { x: line.x + line.width - 40, y: line.y + 10, width: 20, height: 20 };
+        bar.chat_lines.replace(vec![ChatLine { id: 1, line: head, title: Rect { width: 120, ..head }, more: Rect { x: cross.x - 30, width: 26, ..head }, cross }]);
+        assert!(bar.point_at(Some(middle(line))));
+        assert!(matches!(drawn(&bar)[..], [(x, y)] if cross.contains(f64::from(x), f64::from(y))));
+        assert_eq!(bar.button_at(middle(cross).0, middle(cross).1), Some(Button::Close(1)));
+        assert_eq!(bar.header_at(f64::from(head.x + 200), f64::from(head.y + 20)), Some(1), "the head drags its Pane");
     }
 
     #[test]

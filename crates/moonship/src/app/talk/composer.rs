@@ -928,10 +928,13 @@ impl Composer {
         let mut x = low.x - px(6.) + px(6.);
         // The New workspace page has the chat's own "+" too (0.32).
         let plus = Rect { x, width: px(31.), ..chip };
-        if hover == Some(&Press::Plus) {
+        // Each is lit under the pointer, and while the menu it opened is.
+        let lit = |press: Press, r: Rect| crate::app::look::lit(r, hover == Some(&press));
+        let over = lit(Press::Plus, plus);
+        if over {
             p.fill(plus, crate::app::theme::scale::CONTROL, t.over());
         }
-        p.sized(plus, Icon::Plus, 15., if hover == Some(&Press::Plus) { c.label } else { c.secondary });
+        p.sized(plus, Icon::Plus, 15., if over { c.label } else { c.secondary });
         hits.push((Press::Plus, plus));
         x += plus.width + px(4.);
         let option = |id: &str| shown.options.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned();
@@ -1030,7 +1033,7 @@ impl Composer {
         } else if let Some(o) = &model_o {
             let effort = effort.as_deref().filter(|_| show_effort);
             let r = Rect { x, width: px(model_chip_w(&model_name, effort, show_held).min(model_room)), ..chip };
-            paint_model_chip(p, t, r, (&model_name, effort), who, show_held, o.flag("locked"), hover == Some(&Press::Model));
+            paint_model_chip(p, t, r, (&model_name, effort), who, show_held, o.flag("locked"), lit(Press::Model, r));
             hits.push((Press::Model, r));
             model = r;
             x += r.width + px(4.);
@@ -1048,7 +1051,7 @@ impl Composer {
             let nw = if icon_mode { 15. } else { text::wide(Style::Tab, &mode_name) };
             let r = Rect { x, width: px(8. + nw + mode_arrow + 8.), ..chip };
             let locked = o.flag("locked");
-            if hover == Some(&Press::Mode) && !locked {
+            if lit(Press::Mode, r) && !locked {
                 p.fill(r, 8., tint(c.label, 0x10));
             }
             let ink = if locked { c.tertiary } else { c.secondary };

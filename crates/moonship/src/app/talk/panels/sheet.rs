@@ -366,7 +366,8 @@ impl Panel for Sheet {
         let title = self.kind.title();
         let tw = px(text::wide(Style::Section, &title)).min(right - r.x - px(2. * SIDE + 18.)).max(0);
         let name = Rect { x: r.x + px(SIDE - 6.), y: close.y, width: px(6.) + tw + px(4. + 12. + 6.), height: close.height };
-        if over(name) {
+        // Lit under the pointer, and while the menu of the panels is open.
+        if look::lit(name, over(name)) {
             p.fill(name, 7., t.over());
         }
         p.text(Rect { x: r.x + px(SIDE), width: tw + 2, ..head }, &title, Style::Section, Align::Start, c.label);

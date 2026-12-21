@@ -21,6 +21,11 @@ use std::fmt::Write as _;
 
 /// How high the line at the head is, in points.
 pub const HEAD: f64 = 40.;
+/// In a split, where the head is the Pane's line: its mark before the
+/// name, and its cross at the end, a little past the column's.
+const LINE_MARK: f64 = 14.;
+const LINE_CROSS: f64 = 20.;
+const LINE_PAST: f64 = 2.;
 /// The rail's marks: how far apart at most and at least, how wide.
 const MARK_GAP: f64 = 14.;
 const MARK_LEAST: f64 = 5.;
@@ -161,6 +166,9 @@ pub struct Reading {
     /// anew was.
     pub more_at: Option<Rect>,
     pub caret: Option<Rect>,
+    /// The Pane's mark, as its tab has it, where the head is the Pane's
+    /// line in a split.
+    pub mark: Option<(Icon, crate::app::theme::Rgb)>,
 }
 
 impl Reading {
@@ -541,16 +549,40 @@ impl Talk {
     }
 
     /// The head's parts: the name, and "…", which also holds how much of
-    /// the work shows and the agent's panels.
+    /// the work shows and the agent's panels. In a split the Pane's mark
+    /// stands before the name and its cross after the "…".
     fn head_place(&self, frame: &Frame) -> Option<(Rect, Rect)> {
         if frame.head.height == 0 {
             return None;
         }
         let y = frame.head.y + (frame.head.height - frame.px(26.)) / 2;
-        let more = Rect { x: frame.column.x + frame.column.width - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) };
-        let title_wide = frame.px(Style::Tab.wide(&self.reading.title) + 30.).min(more.x - frame.column.x - frame.px(16.)).max(frame.px(80.));
-        let title = Rect { x: frame.column.x - frame.px(8.), y, width: title_wide, height: frame.px(26.) };
+        let end = frame.column.x + frame.column.width - if frame.line { frame.px(LINE_CROSS - LINE_PAST + 1.) } else { 0 };
+        let more = Rect { x: end - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) };
+        let start = frame.column.x - frame.px(8.) + if frame.line { frame.px(LINE_MARK + 9.) } else { 0 };
+        // Its chevron stands right after the name, where that is cut too.
+        let room = more.x - start - frame.px(8.);
+        let name = Style::Tab.wide_in(self.head_name(), f64::from(room) / frame.scale - 30.);
+        let title_wide = frame.px(name + 30.).min(room).max(frame.px(80.));
+        let title = Rect { x: start, y, width: title_wide, height: frame.px(26.) };
         Some((title, more))
+    }
+
+    /// What the head calls the conversation: its title, or its agent until
+    /// it has one.
+    fn head_name(&self) -> &str {
+        if self.reading.title.is_empty() { self.conv.agent_name() } else { &self.reading.title }
+    }
+
+    /// Where the head is the Pane's line in a split: its name, its "…" and
+    /// its cross, which the window presses and draws as every Pane's.
+    pub(super) fn line_place(&self, frame: &Frame) -> Option<(Rect, Rect, Rect)> {
+        if !frame.line {
+            return None;
+        }
+        let (title, more) = self.head_place(frame)?;
+        let side = frame.px(LINE_CROSS);
+        let cross = Rect { x: frame.column.x + frame.column.width + frame.px(LINE_PAST) - side, y: frame.head.y + (frame.head.height - side) / 2, width: side, height: side };
+        Some((title, more, cross))
     }
 
     /// The bottom of the head, in pixels, where the chat has one: what
@@ -781,6 +813,13 @@ impl Talk {
         if let Some((title, more)) = self.head_place(frame) {
             // Words that scroll under it fade out at its foot.
             p.fill(Rect { height: frame.head.height, ..frame.head }, 0., tint(t.background, 0xff));
+            // The Pane's mark, where the head is its line.
+            if frame.line
+                && let Some((icon, ink)) = self.reading.mark
+            {
+                let side = p.px(LINE_MARK);
+                p.sized(Rect { x: frame.column.x, y: title.y + (title.height - side) / 2, width: side, height: side }, icon, 13., ink);
+            }
             let band = Rect { y: frame.head.y + frame.head.height, height: p.px(10.), ..frame.head };
             for k in 0..5 {
                 let (from, to) = (band.y + band.height * k / 5, band.y + band.height * (k + 1) / 5);
@@ -797,12 +836,13 @@ impl Talk {
                     p.fill(title, 7., c.hover);
                 }
                 let words = Rect { x: title.x + p.px(8.), width: title.width - p.px(28.), ..title };
-                let name = if self.reading.title.is_empty() { self.conv.agent_name() } else { self.reading.title.as_str() };
+                let name = self.head_name();
                 p.text(words, name, Style::Tab, Align::Start, c.label);
-                let wide = p.px(Style::Tab.wide(name)).min(words.width);
+                let wide = p.px(Style::Tab.wide_in(name, f64::from(words.width) / p.scale)).min(words.width);
                 p.sized(Rect { x: words.x + wide + p.px(4.), y: title.y + (title.height - p.px(14.)) / 2, width: p.px(14.), height: p.px(14.) }, Icon::Down, 11., c.tertiary);
             }
-            if hover == Some(Spot::More) {
+            // Lit while its menu is open, as every button that opens one.
+            if crate::app::look::lit(more, hover == Some(Spot::More)) {
                 p.fill(more, 7., c.hover);
             }
             p.sized(more, Icon::More, 14., c.secondary);

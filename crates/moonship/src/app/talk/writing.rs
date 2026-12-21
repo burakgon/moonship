@@ -1649,7 +1649,7 @@ impl Talk {
                 if let Some(access) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked) {
                     let mut lines: Vec<(String, bool, String)> = access.menu().into_iter().map(|(title, holds, id)| (title, holds, format!("access:{id}"))).collect();
                     lines.extend(access.plan_rows("fold:plan"));
-                    self.wants.push(Want::Pick(self.terminal, lines, self.dock.access));
+                    self.wants.push(Want::Pick(self.terminal, lines, Some(self.dock.access)));
                 }
             }
             Press::Parked => self.show_parked(),
@@ -1710,7 +1710,7 @@ impl Talk {
                 }
                 lines.push(("Remove".to_owned(), false, format!("unfile:{n}")));
                 let under = self.hit_place(&Press::Filed(n));
-                self.wants.push(Want::Pick(self.terminal, lines, under));
+                self.wants.push(Want::Pick(self.terminal, lines, Some(under)));
             }
             Press::Unquote(n) => {
                 if n < self.composer.quotes.len() {
@@ -1722,7 +1722,7 @@ impl Talk {
             Press::Quoted(n) => {
                 let lines = vec![("Edit as Words".to_owned(), false, format!("quote-words:{n}")), (String::new(), false, String::new()), ("Remove".to_owned(), false, format!("unquote:{n}"))];
                 let under = self.hit_place(&Press::Quoted(n));
-                self.wants.push(Want::Pick(self.terminal, lines, under));
+                self.wants.push(Want::Pick(self.terminal, lines, Some(under)));
             }
             Press::Menu(n) => {
                 let runs = self.composer.menu.as_ref().and_then(|m| m.items.get(n)).is_some_and(|(_, _, insert)| insert.starts_with('/') && !insert.ends_with(' '));
@@ -1777,7 +1777,7 @@ impl Talk {
             }
         }
         let plus = self.hit_place(&Press::Plus);
-        self.wants.push(Want::Pick(self.terminal, lines, plus));
+        self.wants.push(Want::Pick(self.terminal, lines, Some(plus)));
     }
 
     /// A choice of a menu the chat asked the window for, by its key.

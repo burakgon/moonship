@@ -204,7 +204,7 @@ impl Canvas<'_> {
         group.x
     }
     pub(super) fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
-        let over = self.hover == Some(a);
+        let over = crate::app::look::lit(r, self.hover == Some(a));
         if over {
             self.p.fill(r, crate::app::theme::scale::CONTROL, self.theme.over())
         }
@@ -578,7 +578,8 @@ impl Files {
         };
         let r = rect(x, y, width, height);
         card::small(r, 10., b.scale, c.theme, c.p.marks);
-        if self.hover == Some(Action::Ask) {
+        // Lit too while it asks which agent, or a new one.
+        if crate::app::look::lit(r, self.hover == Some(Action::Ask)) {
             c.p.fill(r, 10., tint(ch.label, 0x0c));
         }
         c.p.sized(rect(r.x + p(12.), r.y, p(13.), r.height), Icon::Agent, 13., ch.label);

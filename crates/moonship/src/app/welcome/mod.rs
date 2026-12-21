@@ -1775,7 +1775,7 @@ impl Welcome {
         let px = move |points: f64| (points * scale).round() as i32;
         let mut y = Self::row(pen, Rect { y: at.y, ..at }, Lead::Icon(Icon::Monitor), "Another computer", ("Its agents in this same list, reached by SSH.", Style::Note, |t| t.chrome.secondary), Some((Part::AddComputer, "Add a Computer…", Face::Plain)), None) + px(8.);
         y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Computers), "Your phone", ("Follow and answer your agents from an iPhone or an Android phone.", Style::Note, |t| t.chrome.secondary), Some((Part::ConnectPhone, "Connect a Phone…", Face::Plain)), None) + px(14.);
-        y + pen.lines(Rect { y, ..at }, "Both stay in Computers… under the list, with the computers already added.", Style::Note, |t| t.chrome.tertiary, 2)
+        y + pen.lines(Rect { y, ..at }, "Both stay in Computers and Phones… under the list, with the computers already added.", Style::Note, |t| t.chrome.tertiary, 2)
     }
 }
 

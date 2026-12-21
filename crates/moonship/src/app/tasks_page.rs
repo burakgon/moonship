@@ -19,7 +19,7 @@ use super::theme::{Rgb, Theme, scale as the_scale};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::tasks::store::{May, Overlap};
-use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
+use desktop::window::{self, Event, KeyKind, MENU_DETAIL, MouseKind, Pointer, View, Waker, modifiers};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -1487,9 +1487,9 @@ impl TasksPage {
                 .unwrap_or_default(),
             S::Kind => KINDS.iter().map(|(k, words)| ((*words).to_owned(), (*k).to_owned(), *k == form.kind)).collect(),
             S::Limit => LIMITS.iter().map(|m| (limit_words(*m), m.to_string(), *m == form.limit)).collect(),
-            S::Overlap => Overlap::ALL.iter().map(|o| (format!("{}: {}", o.title(), o.about()), o.word().to_owned(), *o == form.overlap)).collect(),
-            // As the choices stood in the form before: what each lets it do.
-            S::May => [May::Plan, May::Ask, May::Edits, May::Auto, May::Full].iter().map(|m| (format!("{}: {}", m.title(), m.about()), m.word().to_owned(), *m == form.may)).collect(),
+            // What each does stands under its name.
+            S::Overlap => Overlap::ALL.iter().map(|o| (format!("{}{MENU_DETAIL}{}", o.title(), o.about()), o.word().to_owned(), *o == form.overlap)).collect(),
+            S::May => [May::Plan, May::Ask, May::Edits, May::Auto, May::Full].iter().map(|m| (format!("{}{MENU_DETAIL}{}", m.title(), m.about()), m.word().to_owned(), *m == form.may)).collect(),
             S::Actions | S::Page => Vec::new(),
         }
     }

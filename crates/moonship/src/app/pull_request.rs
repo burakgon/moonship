@@ -1087,7 +1087,8 @@ impl PullRequest {
         // The window's chips: the control's face with its edge.
         let chip = |p: &mut Paint<'_, '_>, r: Rect, lit: bool| {
             p.fill(r, super::theme::scale::CONTROL, theme.over());
-            if lit {
+            // Under the pointer, and while the menu it opened is open.
+            if super::look::lit(r, lit) {
                 p.fill(r, super::theme::scale::CONTROL, theme.over());
             }
             super::look::edge(p, r, super::theme::scale::CONTROL, theme.edge());

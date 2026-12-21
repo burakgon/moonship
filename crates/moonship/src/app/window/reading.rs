@@ -6,12 +6,21 @@ use super::menu::{Menu, Offer, TalkDo};
 use crate::app::talk::Read;
 
 impl Viewer {
+    /// The heads of the chats in a split, which stand as their Panes'
+    /// lines: told to the Bar before it draws, so it leaves those lines to
+    /// the chats and finds their crosses there.
+    pub(super) fn tell_chat_lines(&self, waiting: bool) {
+        let Some(bar) = &self.bar else { return };
+        let lines = if waiting { Vec::new() } else { self.talks.lines(&self.connection, bar, self.glyphs.scale) };
+        *bar.chat_lines.borrow_mut() = lines;
+    }
+
     pub(super) fn reading_asks(&mut self, view: View, read: Read) {
         match read {
             Read::More(id, under) => {
                 let mut menu = Menu::new();
                 self.head_items(&mut menu, id);
-                let under = self.right_under(&menu, under);
+                menu.end();
                 self.offer_at(view, menu, Some(under));
             }
             // As T3 Code's MarkdownTable offers a table: words to paste
@@ -51,7 +60,7 @@ impl Viewer {
         use super::menu::TalkDo;
         let route = &self.connection;
         // Find in the chat, with its key.
-        menu.command("Find…", Offer::TalkDo(id, TalkDo::Find), "f", super::menu::COMMAND);
+        menu.keyed("Find…", Offer::TalkDo(id, TalkDo::Find), Command::Find);
         if self.talks.has_answer(route, id) && !self.talks.is_side(route, id) {
             if self.talks.can(route, id, "fork") {
                 menu.add("Fork from the Last Answer", Offer::Takeback(id, Command::ForkConversation));
@@ -80,14 +89,6 @@ impl Viewer {
         }
         menu.rule();
         self.head_subs(menu, id);
-    }
-
-    /// Where a menu goes so that it ends where its button ends, as the
-    /// chat head's "…" at the column's right end has it: the place it is
-    /// put under, moved left by what the menu is wider.
-    fn right_under(&self, menu: &Menu, under: Rect) -> Rect {
-        let wide = crate::app::popup::Popup::new(menu.lines(), crate::app::popup::Anchor::Under(under)).lay_out(self.size, self.glyphs.scale).rect.width;
-        Rect { x: under.x + under.width - wide.max(under.width), ..under }
     }
 
     /// The head's "…" ends with two menus beside their rows: how much of

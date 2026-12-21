@@ -528,3 +528,49 @@ fn another_computer_in_front_counts_its_own_servers_and_one_of_before_too() {
         assert!(tip_of(&mut app, rect).contains(&format!("Python on {there}")));
     }
 }
+
+/// The account and its limits are one button: from the account to the end
+/// of its last limit, pressed anywhere along it, it opens the card.
+#[test]
+fn the_account_and_its_limits_are_one_button_that_opens_the_card() {
+    let host = Client::new();
+    computer(&host, &four(&host));
+    started(&host, "claude@work");
+    let mut app = window(&host, true);
+    until(|| account(&mut app).is_some_and(|(id, ..)| id == "local.claude@work") && limits(&mut app).len() == 2);
+    let scene = app.scene();
+    let one = rect_of(&scene, "foot-plan local.claude@work ");
+    let (_, at, _) = account(&mut app).unwrap();
+    let laid = limits(&mut app);
+    let last = laid[1].1;
+    assert_eq!([one[0], one[1], one[3]], [at[0], at[1], at[3]], "{scene}");
+    assert_eq!(one[0] + one[2], last[0] + last[2], "{scene}");
+    // Between the account and its first limit as well.
+    let (x, y) = ((at[0] + at[2] + laid[0].1[0]) / 2, at[1] + at[3] / 2);
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    app.ask(&format!("mouse up 0 {x} {y}"));
+    see(&mut app, "\nusage popover ");
+}
+
+/// The computer button opens a menu over it: the computers, the one in
+/// front ticked, then what adds a computer or a phone and the card of
+/// them all. A computer chosen there is gone to.
+#[test]
+fn the_computer_button_opens_a_menu_of_the_computers_and_goes_to_the_one_chosen() {
+    let pair = Pair::new();
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains("\ncomputer studio "));
+    let this = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+    assert_eq!(app.menu_from("button computers"), [this, "studio", "Add a Computer…", "Connect a Phone…", "Computers and Phones…"]);
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" ticked {this}"))), "{scene}");
+    let (button, menu) = (rect_of(&scene, "button computers "), rect_of(&scene, "menu shown "));
+    assert!(menu[1] + menu[3] <= button[1], "{scene}");
+    app.choose("studio");
+    see(&mut app, "active-computer studio ");
+    app.click("button computers");
+    until(|| app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" ticked studio")));
+    app.choose("Computers and Phones…");
+    see(&mut app, "computers card ");
+}

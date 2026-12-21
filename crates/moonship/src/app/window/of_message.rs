@@ -6,7 +6,6 @@
 //! Here and Fork from Here where they cannot.
 use super::menu::{Menu, Offer};
 use super::*;
-use crate::app::icons::Icon;
 use crate::app::talk::Want;
 use crate::app::talk::under::{Message, Of};
 
@@ -18,15 +17,13 @@ const ISSUE: &str = "make-issue";
 const TITLE: usize = 80;
 
 impl Viewer {
-    /// The menu of message `item` of the chat of `terminal`, at a place.
-    pub(super) fn message_menu(&mut self, view: View, terminal: u32, item: &str, at: Rect) {
+    /// The menu of message `item` of the chat of `terminal`, where the
+    /// pointer is.
+    pub(super) fn message_menu(&mut self, view: View, terminal: u32, item: &str) {
         let Some(message) = self.talks.message(&self.connection, terminal, item) else { return };
         let mut menu = Menu::new();
         for action in &message.actions {
             menu.add(action.title(), Offer::Message(terminal, message.item.clone(), action.id.clone()));
-            // Each item with its row button's icon, as every item of a
-            // menu has one or none does.
-            menu.icon(action.icon);
         }
         let repeat = message.of == Of::Said && self.repeats(&message);
         let issue = !message.words.trim().is_empty() && self.shipping.repo().is_some();
@@ -35,15 +32,11 @@ impl Viewer {
         }
         if repeat {
             menu.add("Repeat This…", Offer::Message(terminal, message.item.clone(), REPEAT.into()));
-            menu.icon(Icon::Clock);
         }
         if issue {
             menu.add("Make an Issue of This…", Offer::Message(terminal, message.item.clone(), ISSUE.into()));
-            menu.icon(Icon::Issue);
         }
-        if !menu.is_empty() {
-            self.offer_at(view, menu, Some(at));
-        }
+        self.offer_at(view, menu, None);
     }
 
     /// What was chosen in a message's menu.

@@ -475,7 +475,7 @@ impl Floating {
             for (n, (b, words)) in buttons.iter().zip(&line.buttons).enumerate() {
                 let lit = self.hover == Some(if n == 0 { Spot::Row(at) } else { Spot::Other(at) });
                 // What deletes is said in red.
-                let kind = if words.starts_with("Delete") || words.starts_with("Remove") { Look::Danger } else { Look::Plain };
+                let kind = if words.starts_with("Delete") { Look::Danger } else { Look::Plain };
                 the::button(&mut p, *b, words, None, kind, State::hover(lit), theme);
             }
         }

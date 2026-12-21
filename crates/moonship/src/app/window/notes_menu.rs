@@ -18,6 +18,12 @@ fn first_words(body: &str) -> String {
     words
 }
 
+/// An agent the notes can go to, with where it is: a tab with no name but
+/// its agent's says no more than the agent.
+fn agent_row(agent: &str, place: &str) -> String {
+    if agent == place { agent.to_owned() } else { format!("{agent} · {place}") }
+}
+
 impl Viewer {
     /// A press on the notes of the file's head.
     pub(super) fn notes_pressed(&mut self, view: View, press: Press) {
@@ -96,7 +102,7 @@ impl Viewer {
                     (true, false) => "this Terminal".to_owned(),
                     (false, _) => bar.name(agent).into_owned(),
                 };
-                (agent, format!("{} · {place}", self.agent_name(agent)))
+                (agent, agent_row(&self.agent_name(agent), &place))
             })
             .collect();
         for (agent, title) in rows {
@@ -174,5 +180,15 @@ impl Viewer {
         if let Some(f) = self.files.as_deref_mut() {
             f.go_to_note(id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_agent_whose_tab_has_no_name_of_its_own_is_said_once() {
+        assert_eq!(super::agent_row("Claude Code", "Claude Code"), "Claude Code");
+        assert_eq!(super::agent_row("Codex", "Write the tests"), "Codex · Write the tests");
+        assert_eq!(super::agent_row("Codex", "this Terminal"), "Codex · this Terminal");
     }
 }

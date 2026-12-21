@@ -1119,7 +1119,7 @@ impl PullPage {
                         self.held = at;
                         view.request_frame();
                         // A menu opens on the press, as everywhere.
-                        if let Some(spot @ (Spot::Methods | Spot::More | Spot::Request | Spot::MoreTabs)) = at {
+                        if let Some(spot @ (Spot::Methods | Spot::More | Spot::Request | Spot::AddLabel | Spot::AddReaction(_) | Spot::CommentMenu(_) | Spot::MoreTabs)) = at {
                             self.held = None;
                             return self.press(view, spot, &scene);
                         }
@@ -2183,7 +2183,7 @@ impl PullPage {
             // One's own has a "…" with Edit and Delete.
             if self.own_comment(&comment.id) && changing.is_none() {
                 let dots = Rect { x: at.x + at.width - d.px(30.), y: y - d.px(4.), width: d.px(30.), height: d.px(26.) };
-                if d.lit(Spot::CommentMenu(*n)) {
+                if crate::app::look::lit(dots, d.lit(Spot::CommentMenu(*n))) {
                     d.fill(dots, 6., c.hover);
                 }
                 d.icon(dots, Icon::More, 13., c.secondary);

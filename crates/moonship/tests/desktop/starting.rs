@@ -212,8 +212,7 @@ fn the_card_calls_the_home_folder_home_as_the_list_does() {
     see(&mut app, "\nworkspace local.Home ");
     new_card(&mut app);
     until(|| chip(&mut app, "project") == "Home");
-    app.click("chip project");
-    until(|| app.menu().iter().any(|item| item == "Home"));
+    assert!(app.menu_from("chip project").contains(&"Home".to_owned()));
     let own = host.0.file_name().unwrap().to_str().unwrap().to_owned();
     assert!(!app.menu().contains(&own), "{:?}", app.menu());
 }

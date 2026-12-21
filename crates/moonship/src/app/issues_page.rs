@@ -2602,7 +2602,7 @@ impl IssuesPage {
                 // An outline, filled under the pointer.
                 Part::Add(which, words) => {
                     let spot = Spot::Select(*which, r);
-                    if lit(&spot) {
+                    if the::lit(r, lit(&spot)) {
                         p.fill(r, 9., theme.over());
                     }
                     the::edge(&mut p, r, 9., tint(c.tertiary, 0x66));

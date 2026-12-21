@@ -1062,7 +1062,7 @@ impl NewWorkspace {
                     .mains()
                     .map(|ws| Line::Choice(bar.called(&ws.root, &ws.project), self.source.as_ref().is_some_and(|source| ws.root == source.root), Change::Project(Source::of(ws, bar))))
                     .collect();
-                lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder), Line::Choice("Add Project… (Folder, Clone or New)".into(), false, Change::AddProject)]);
+                lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder), Line::Choice("Add Project…".into(), false, Change::AddProject)]);
                 lines
             }
             // The page draws it, a line under each title: see `place`.

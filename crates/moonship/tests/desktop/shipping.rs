@@ -251,17 +251,50 @@ fn a_right_click_on_a_file_offers_its_diff_itself_and_its_path() {
         std::fs::remove_file(folder.join("src/pane.rs")).unwrap();
     });
     ship.see("\nship-file 1 ");
-    let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Files" };
-    assert_eq!(ship.app.menu_of("ship-file 0"), ["Open Diff", "Open File", "Stage", "Copy Path", "Copy Relative Path", reveal, "Discard Changes…"]);
+    let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+    // What it does with the change, what it copies, where it opens, and
+    // last what loses the change, which is red.
+    assert_eq!(ship.app.menu_of("ship-file 0"), ["Open Diff", "Open File", "Stage", "Copy Relative Path", "Copy Path", reveal, "Discard Changes…"]);
+    assert!(ship.app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" danger Discard Changes…")), "{}", ship.app.scene());
     ship.app.choose("Copy Path");
     assert!(ship.app.ask("pasteboard").contains("/Orbit/README.md"));
     ship.app.right_click("ship-file 0");
     ship.app.choose("Open File");
     ship.see("\nfile-tab README.md ");
-    // One that is gone can only be compared.
-    assert_eq!(ship.app.menu_of("ship-file 1"), ["Open Diff", "Stage", "Copy Path", "Copy Relative Path", reveal, "Restore File…"]);
+    // One that is gone can only be compared and brought back: it is
+    // nowhere to be shown, and nothing is lost.
+    assert_eq!(ship.app.menu_of("ship-file 1"), ["Open Diff", "Stage", "Copy Relative Path", "Copy Path", "Restore File…"]);
+    assert!(!ship.app.scene().contains(" danger "), "{}", ship.app.scene());
     ship.app.choose("Open Diff");
     ship.see(" D src/pane.rs −1 front\n");
+}
+
+/// A commit's menu is at the pointer where a right press asked for it, and
+/// under the commit's "…" where that was pressed. The branches to pick it
+/// onto are offered at its "…", which is lit while they are.
+#[test]
+fn a_commits_menu_is_where_it_was_asked_for() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("src/draw.rs"), "one\n").unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Draw less"]);
+    });
+    ship.see("\nship-commit 0 ");
+    let rows = ["Show Changes", "Copy Hash", "Copy Message", "Revert…", "Cherry-Pick onto…", "Check Out This Commit…"];
+    assert_eq!(ship.app.menu_of("ship-commit 0"), rows);
+    let (_, y) = ship.app.center_of("ship-commit 0");
+    let scene = ship.app.scene();
+    let menu = rect_of(&scene, "menu shown ");
+    assert!((menu[1] == y || menu[1] + menu[3] == y) && !scene.contains("\nmenu-from "), "{y} {scene}");
+    // The "…" is in sight while the pointer is on its row.
+    ship.app.ask(ESCAPE);
+    until(|| !ship.app.scene().contains("\nmenu shown "));
+    let (x, y) = ship.app.center_of("ship-commit 0");
+    ship.app.ask(&format!("mouse move 0 {x} {y}"));
+    assert_eq!(ship.app.menu_from("ship-commit-menu 0"), rows);
+    let dots = ship.app.place_of("ship-commit-menu 0").map(|n| n.to_string()).join(" ");
+    ship.app.choose("Cherry-Pick onto…");
+    until(|| ship.app.menu() == ["main"]);
+    ship.see(&format!("\nmenu-from {dots} lit\n"));
 }
 
 #[test]
@@ -606,9 +639,8 @@ fn the_button_follows_the_pull_request_on_github() {
     ship.app.ask("focus in");
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(ship.asked(), 1);
-    ship.app.click("ship more");
     // The other steps of the branch are there, Refresh last; no pull request.
-    let menu = ship.app.menu();
+    let menu = ship.app.menu_from("ship more");
     assert!(menu.last().is_some_and(|last| last == "Refresh") && !menu.iter().any(|item| item.starts_with("View")), "{menu:?}");
     ship.app.choose("Refresh");
     ship.see(" View #128\n");
@@ -633,9 +665,11 @@ fn the_button_follows_the_pull_request_on_github() {
     ship.stir();
     ship.see(" Commit off\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
-    ship.app.click("ship more");
-    let menu = ship.app.menu();
-    assert!(menu.contains(&"View #128".to_owned()) && menu.last().is_some_and(|last| last == "Refresh"), "{menu:?}");
+    let menu = ship.app.menu_from("ship more");
+    assert!(menu.contains(&"View #128".to_owned()), "{menu:?}");
+    // What throws the files' changes away is last, after a rule and red.
+    assert_eq!(menu[menu.len() - 2..], ["Refresh", "Discard All Changes…"]);
+    assert!(ship.app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" danger Discard All Changes…")), "{}", ship.app.scene());
     ship.git(&["checkout", "-q", "README.md"]);
     ship.stir();
     ship.see(" View #128\n");
@@ -834,8 +868,7 @@ fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
     ship.write("README.md", "more\ntwo\nthree\n");
     ship.stir();
     see(&mut ship.app, " +more\n");
-    ship.app.click("change more");
-    assert_eq!(ship.app.menu(), ["Split", "Word Wrap", "Hide Whitespace", "Whole File", "Expand All", "Collapse All", "Hide File List", "Next Change", "Previous Change", "Find in All Files", "Copy Patch", "Copy Path", "Delete Note"]);
+    assert_eq!(ship.app.menu_from("change more"), ["Split", "Word Wrap", "Hide Whitespace", "Whole File", "Expand All", "Collapse All", "Hide File List", "Next Change", "Previous Change", "Find in All Files", "Copy Patch", "Copy Path", "Delete Note"]);
     ship.app.choose("Delete Note");
     assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
     ship.app.click("change more");
@@ -1163,16 +1196,17 @@ fn command_d_puts_the_pull_request_in_front_beside_the_terminal_and_makes_no_ter
     ship.app.click("ship pull");
     see(&mut ship.app, "\npull-tab ");
     let layout = ship.host.ok(&["layout"]);
-    // Its tab's menu: to the right of the Terminal, never below it.
+    // Its tab's menu: to the right of the Terminal; below it is no place
+    // for one, and that is not offered.
     let menu = ship.app.menu_of("pull-tab pull1");
-    assert_eq!(menu, ["Move to Right Split", "Move to Bottom Split", "Close"]);
-    let scene = ship.app.scene();
-    assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" off Move to Bottom Split")), "{scene}");
+    assert_eq!(menu, ["Move to Right Split", "Close"]);
     ship.app.choose("Move to Right Split");
     see(&mut ship.app, "\nfile-divider right ");
     assert!(ship.app.scene().contains("\npr page "), "the pull request is what stands beside");
     assert_eq!(ship.host.ok(&["layout"]), layout);
-    assert_eq!(ship.app.menu_of("pull-tab pull1"), ["Move to Bottom Split", "Move Back to Tabs", "Close"]);
+    // Beside the Terminal it only goes back: a pull request never stands
+    // below one.
+    assert_eq!(ship.app.menu_of("pull-tab pull1"), ["Move Back to Tabs", "Close"]);
     ship.app.choose("Move Back to Tabs");
     until(|| !ship.app.scene().contains("\nfile-divider right "));
     assert!(ship.app.scene().contains("\npr page "), "{}", ship.app.scene());
@@ -1260,8 +1294,7 @@ fn a_paused_merge_says_what_is_left_and_continue_is_the_blue_once_nothing_is() {
     assert!(said(&scene, "merge ask").is_some_and(|ask| ask.ends_with(" to Resolve the Conflicts")) && said(&scene, "merge continue").is_none(), "{scene}");
     until(|| has(&ship.panel(), "conflicts 1 conflict left in 1 file"));
     // "…" holds the way from one conflict to the next.
-    ship.app.click("merge more");
-    let menu = ship.app.menu();
+    let menu = ship.app.menu_from("merge more");
     assert!(menu.iter().any(|row| row.contains("Next Conflict")) && menu.iter().any(|row| row.contains("Previous Conflict")), "{menu:?}");
     ship.app.choose("Next Conflict");
     // The last block taken: Continue Merge is the one blue, here and there.

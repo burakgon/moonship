@@ -67,7 +67,6 @@ fn keyed(title: &'static str, what: Do, key: &'static str, held: usize) -> MenuI
 }
 
 const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
-const TRASH: &str = "Move to Trash";
 
 impl Viewer {
     fn tree_target(&self, paths: Vec<String>, directory: bool) -> Option<Target> {
@@ -119,11 +118,11 @@ impl Viewer {
             items.push(MenuItem::Separator);
         }
         if paths.len() > 1 {
-            items.push(item(format!("{TRASH} ({})", paths.len()), Do::Trash));
             items.push(item(format!("Duplicate {} Items", paths.len()), Do::Duplicate));
-            items.push(MenuItem::Separator);
-            items.push(item("Copy Paths", Do::Path));
             items.push(item("Copy Relative Paths", Do::RelativePath));
+            items.push(item("Copy Paths", Do::Path));
+            items.push(MenuItem::Separator);
+            items.push(item(format!("Move {} Items to Trash", paths.len()), Do::Trash));
         } else if let Some(row) = row {
             if directory {
                 items.push(item("Find in Folder", Do::Find));
@@ -144,19 +143,25 @@ impl Viewer {
                 items.push(keyed("Rename…", Do::Rename, "\r", 0));
                 // ⌘D is Split Right's on a Mac: Duplicate has a key on Linux alone.
                 items.push(if cfg!(target_os = "linux") { keyed("Duplicate", Do::Duplicate, "d", modifiers::COMMAND) } else { item("Duplicate", Do::Duplicate) });
-                items.push(keyed(TRASH, Do::Trash, "\u{8}", modifiers::COMMAND));
+            } else {
+                items.push(MenuItem::Separator);
             }
-            items.push(MenuItem::Separator);
-            items.push(keyed("Copy Path", Do::Path, "c", modifiers::COMMAND | modifiers::OPTION));
             items.push(keyed("Copy Relative Path", Do::RelativePath, "c", modifiers::COMMAND | modifiers::OPTION | modifiers::SHIFT));
+            items.push(keyed("Copy Path", Do::Path, "c", modifiers::COMMAND | modifiers::OPTION));
+            items.push(MenuItem::Separator);
             if local {
                 items.push(item(REVEAL, Do::Reveal));
             }
-            if let Some((_, name, more)) = self.editor_for(directory) {
+            if let Some((_, name, more)) = self.editor_beside(directory, local) {
                 items.push(item(format!("Open in {name}"), Do::OpenIn));
                 if more {
                     items.push(item("Open In…", Do::OpenInMenu));
                 }
+            }
+            // What puts it away stands last.
+            if whole {
+                items.push(MenuItem::Separator);
+                items.push(keyed("Move to Trash", Do::Trash, "\u{8}", modifiers::COMMAND));
             }
         } else {
             if whole {
@@ -255,7 +260,7 @@ impl Viewer {
                 let opened = crate::app::editors::Target { path: path.to_owned(), line: None, folder: target.directory, root: Some(target.catalog.root.clone()) };
                 if what == Do::OpenInMenu {
                     self.editors_menu(view, opened, None);
-                } else if let Some((id, ..)) = self.editor_for(target.directory) {
+                } else if let Some((id, ..)) = self.editor_beside(target.directory, !self.connection.remote()) {
                     self.open_in(view, id, opened);
                 }
             }

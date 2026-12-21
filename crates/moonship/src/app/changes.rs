@@ -1044,14 +1044,15 @@ impl Changes {
         if self.front_file().is_some() {
             add("Copy Path", Offer::CopyPath, None, None, false);
         }
-        let notes = self.review.notes.len();
-        if notes > 0 {
-            add(if notes == 1 { "Delete Note" } else { "Delete All Notes" }, Offer::DeleteNotes, None, None, true);
-        }
         match self.review.removed.len() {
             0 => {}
-            1 => add("Bring Back the Note", Offer::BringBack, None, None, notes == 0),
-            count => add(&format!("Bring Back {count} Notes"), Offer::BringBack, None, None, notes == 0),
+            1 => add("Bring Back the Note", Offer::BringBack, None, None, true),
+            count => add(&format!("Bring Back {count} Notes"), Offer::BringBack, None, None, true),
+        }
+        match self.review.notes.len() {
+            0 => {}
+            1 => add("Delete Note", Offer::DeleteNotes, None, None, true),
+            _ => add("Delete All Notes", Offer::DeleteNotes, None, None, true),
         }
         offers
     }

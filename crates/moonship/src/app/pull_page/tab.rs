@@ -356,7 +356,7 @@ impl PullPage {
         }
         if live {
             let add = Rect { x: cx, y, width: d.px(40.), height: d.px(22.) };
-            let lit = d.lit(Spot::AddReaction(subject));
+            let lit = super::super::look::lit(add, d.lit(Spot::AddReaction(subject)));
             d.fill(add, 11., if lit { c.hover } else { d.theme.over() });
             d.text(add, "+ 🙂", Style::Note, Align::Center, c.secondary);
             d.hit(Spot::AddReaction(subject), add);
@@ -375,7 +375,7 @@ impl PullPage {
         let add = |d: &mut Draw<'_>, x: i32, words: &str, spot: Spot| {
             let w = d.wide(Style::Note, words) + d.px(18.);
             let r = Rect { x, y: row.y + (row.height - d.px(24.)) / 2, width: w, height: d.px(24.) };
-            if d.lit(spot) {
+            if super::super::look::lit(r, d.lit(spot)) {
                 d.fill(r, 7., c.hover);
             }
             d.text(r, words, Style::Note, Align::Center, c.secondary);
@@ -601,7 +601,7 @@ impl PullPage {
         for (n, commit) in more.commits.iter().enumerate().rev() {
             let row = Rect { y, height: d.px(52.), ..at };
             if row.y + row.height >= body.y && row.y <= body.y + body.height {
-                if d.lit(Spot::CommitRow(n)) {
+                if super::super::look::lit(row, d.lit(Spot::CommitRow(n))) {
                     d.fill(row, 8., c.hover);
                 }
                 d.icon(Rect { x: row.x + d.px(8.), width: d.px(16.), height: d.px(30.), ..row }, Icon::Commit, 13., c.secondary);
@@ -633,13 +633,13 @@ impl PullPage {
         y
     }
 
-    /// The menu of a commit: Copy Hash, Open on GitHub.
+    /// The menu of a commit: its changes, its hash, its page on GitHub.
     pub(super) fn commit_menu(&self, n: usize) -> Vec<Option<(String, bool, String)>> {
         let Some(commit) = self.more.as_ref().and_then(|m| m.commits.get(n)) else { return Vec::new() };
         vec![
-            Some(("Show its changes".into(), false, format!("commit-show:{}", commit.oid))),
-            None,
+            Some(("Show Changes".into(), false, format!("commit-show:{}", commit.oid))),
             Some(("Copy Hash".into(), false, format!("copy-hash:{}", commit.oid))),
+            None,
             Some(("Open on GitHub".into(), false, format!("commit-site:{}", commit.oid))),
         ]
     }
@@ -652,6 +652,9 @@ impl PullPage {
         let mut items = Vec::new();
         if mine.edit {
             items.push(Some(("Edit".into(), false, format!("comment-edit:{n}"))));
+        }
+        if mine.edit && mine.delete {
+            items.push(None);
         }
         if mine.delete {
             items.push(Some(("Delete…".into(), false, format!("comment-delete:{n}"))));

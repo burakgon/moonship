@@ -466,7 +466,7 @@ impl Fleet {
 
     /// Every computer's heading and rows, this one first. The one in front
     /// fills in its own rows.
-    fn groups(&self, active: &Connection) -> Vec<Group> {
+    pub(super) fn groups(&self, active: &Connection) -> Vec<Group> {
         let group = |name: &str, status: &str, detail: &str| match self.others.get(name).filter(|p| p.ready()) {
             Some(parked) => parked.bar.group(name, status, detail),
             None => Group { name: name.into(), status: status.into(), detail: detail.into(), rows: vec![], bare: false, temps: false },
@@ -558,6 +558,41 @@ impl Viewer {
         }
         self.computers_over_settings(view, listing);
         view.request_frame();
+    }
+
+    /// The menu of the computer button at the Sidebar's foot: the
+    /// computers, the one in front ticked, each to go to; then what adds
+    /// one, and Computers and Phones in Settings.
+    pub(super) fn computers_menu(&self) -> super::menu::Menu {
+        use super::menu::{Menu, Offer};
+        let mut menu = Menu::new();
+        for group in self.fleet.groups(&self.connection) {
+            // One that was removed is no place to go.
+            if group.status == "removed" {
+                continue;
+            }
+            menu.choose(group.title(), group.name == self.connection.name(), Offer::GoTo(group.name.clone()));
+            match group.status.as_str() {
+                "offline" => menu.key("Not connected"),
+                "connecting" | "retrying" => menu.key("Connecting…"),
+                _ => {}
+            }
+        }
+        menu.rule();
+        menu.add("Add a Computer…", Offer::AddComputer);
+        menu.add("Connect a Phone…", Offer::Command(Command::PairPhone));
+        menu.add("Computers and Phones…", Offer::Command(Command::Computers));
+        menu
+    }
+
+    /// A press on the computer button: its menu, over it.
+    pub(super) fn show_computers_menu(&mut self, view: View) {
+        let menu = self.computers_menu();
+        let over = self.bar.as_ref().and_then(|bar| bar.computers_button());
+        self.offer_at(view, menu, over);
+        if let Some(r) = over {
+            self.menu_over(r);
+        }
     }
 
     /// The "…" of the page's head: the buttons it had no room for.
@@ -987,6 +1022,11 @@ impl Viewer {
     pub(super) fn list_action(&mut self, view: View, action: Action) {
         // What tidies the list is its own.
         let Some(action) = self.tidy_action(view, action) else { return };
+        // The computer button opens its menu: nothing else changes until
+        // something in it is chosen.
+        if action == Action::Computers {
+            return self.show_computers_menu(view);
+        }
         // Any other row, or what opens another surface, leaves the page in
         // the middle; folding a heading or a look at a plan does not (0.31).
         if !matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::Usage(_) | Action::Awake) {
@@ -1006,7 +1046,7 @@ impl Viewer {
             Action::Hide => self.toggle_sidebar(view),
             Action::New => self.new_selected_workspace(view),
             Action::Search => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
-            Action::Computers => self.open_computers(view, None),
+            Action::Computers => self.show_computers_menu(view),
             Action::Settings => self.toggle_settings(view),
             // Opens it, and never puts it away.
             Action::Agents => {

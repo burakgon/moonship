@@ -41,7 +41,7 @@ impl Viewer {
 }
 
 impl Viewer {
-    /// Sign in with GitHub…, where a clone was refused: gh's own sign in,
+    /// Sign In to GitHub…, where a clone was refused: gh's own sign in,
     /// in a Terminal of the computer in front, where it asks its questions.
     pub(super) fn github_sign_in(&mut self, view: View) {
         let (_, start, env) = self.connection.shell(&self.settings);

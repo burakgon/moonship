@@ -70,6 +70,7 @@ impl Viewer {
 
     pub(super) fn close_issues_page(&mut self, view: View) {
         self.issues_page = None;
+        self.button_went();
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
         view.request_frame();

@@ -985,24 +985,32 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
     }
 }
 
+/// Where the "…" of a commit's row is.
+pub(super) fn commit_dots(row: Rect, scale: f64) -> Rect {
+    let px = |n: f64| (n * scale).round() as i32;
+    Rect { x: row.x + row.width - px(SIDE) - px(22.), y: row.y + (row.height - px(20.)) / 2, width: px(22.), height: px(20.) }
+}
+
 /// A commit: its subject, and at its right who wrote it and when, with "not
 /// pushed" where no remote branch has it; under the pointer its short hash
 /// and the "…" of its menu in their place.
 fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize, look: &Look, remoteless: bool) {
     let c = d.theme.chrome;
     let shown = look.front == Some(Shown::Commit(commit.key));
-    let over = d.over(Action::Single(at)) || d.over(Action::CommitMenu(at));
+    let mut end = row.x + row.width - d.px(SIDE);
+    let dots = commit_dots(row, d.p.scale);
+    // Under the pointer, and while its menu is open: the "…" stays then
+    // where the menu is under it.
+    let opened = crate::app::look::opened(dots);
+    let over = opened || d.over(Action::Single(at)) || d.over(Action::CommitMenu(at));
     if shown || over {
         d.p.fill(row, 8., if shown { c.focus } else { c.hover });
     }
     d.p.sized(Rect { x: row.x + d.px(8.), width: d.px(14.), ..row }, Icon::Commit, 14., c.tertiary);
-    let mut end = row.x + row.width - d.px(SIDE);
     let mut said = Vec::new();
     let mut menu = None;
-    // The "…" stays where it is under the pointer: the menu is under it.
     if over && !commit.hash.is_empty() {
-        let dots = Rect { x: end - d.px(22.), y: row.y + (row.height - d.px(20.)) / 2, width: d.px(22.), height: d.px(20.) };
-        if d.over(Action::CommitMenu(at)) {
+        if opened || d.over(Action::CommitMenu(at)) {
             d.p.fill(dots, 5., tint(c.label, 0x20));
         }
         d.p.sized(dots, Icon::More, 14., c.label);
@@ -1403,7 +1411,7 @@ fn step_button(d: &mut Draft<'_>, rect: Rect, label: &str, key: Option<&str>, re
     }
     if others {
         let chevron = Rect { x: face.x + face.width, width: more, ..rect };
-        if d.over(Action::More) {
+        if look::lit(chevron, d.over(Action::More)) {
             let c = d.theme.chrome;
             d.p.fill(chevron, 8., tint(if ready { [0, 0, 0] } else { c.label }, 0x22));
         }

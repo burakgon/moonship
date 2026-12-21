@@ -104,8 +104,9 @@ impl Viewer {
                 self.put_rows(view, rows, how);
             }
             Action::Snooze { computer, row } => {
+                let under = self.bar.as_ref().and_then(|bar| bar.snooze_button(&computer, &row));
                 let rows = self.rows_for(Some((computer, row)));
-                self.snooze_menu(view, rows);
+                self.snooze_menu(view, rows, under);
             }
             Action::Shelf { computer, project } => {
                 if let Some(bar) = &mut self.bar {
@@ -165,7 +166,12 @@ impl Viewer {
                 let how = if self.all_put(&rows, |put| put == Put::Done) { How::Back } else { How::Done };
                 self.put_rows(view, rows, how);
             }
-            Command::Snooze if !rows.is_empty() => self.snooze_menu(view, rows),
+            // The key's menu stands at the row it is for, where that is in
+            // sight.
+            Command::Snooze if !rows.is_empty() => {
+                let under = rows.first().and_then(|(computer, row)| self.bar.as_ref()?.snooze_button(computer, row));
+                self.snooze_menu(view, rows, under);
+            }
             Command::Archive if !rows.is_empty() => {
                 let how = if self.all_put(&rows, |put| put == Put::Archived) { How::Back } else { How::Archive };
                 self.put_rows(view, rows, how);
@@ -186,7 +192,7 @@ impl Viewer {
     /// the rows chosen.
     fn put_rows(&mut self, view: View, rows: Vec<(String, Row)>, how: How) {
         match how {
-            How::SnoozeMenu => return self.snooze_menu(view, rows),
+            How::SnoozeMenu => return self.snooze_menu(view, rows, None),
             How::SnoozeUntil => {
                 self.tidying.bell = None;
                 self.tidying.archived = None;
@@ -288,7 +294,7 @@ impl Viewer {
 
     /// The times a row is snoozed until, as a menu: under the row's own
     /// button where it was pressed.
-    fn snooze_menu(&mut self, view: View, rows: Vec<(String, Row)>) {
+    fn snooze_menu(&mut self, view: View, rows: Vec<(String, Row)>, under: Option<Rect>) {
         if rows.is_empty() {
             return;
         }
@@ -305,7 +311,7 @@ impl Viewer {
         }
         menu.rule();
         menu.add("Until a Time…", Offer::List(Action::Put { rows, how: How::SnoozeUntil }));
-        self.offer_at(view, menu, None);
+        self.offer_at(view, menu, under);
     }
 
     /// The menu of the "…" of the bar of the rows chosen: what else is done
@@ -346,26 +352,31 @@ impl Viewer {
         self.offer_at(view, menu, under);
     }
 
-    /// The items a row's menu gains: Done, Snooze, Mute, and Archive beside
-    /// Delete, saying it deletes nothing; for all the rows chosen where it
-    /// is one of them.
-    pub(super) fn tidy_items(&self, menu: &mut Menu, computer: &str, row: Row) {
+    /// The items a row's menu gains: what holds of the row, `first` (as
+    /// Pin to Top), then Done, Snooze, Mute and Archive; for all the rows
+    /// chosen where it is one of them.
+    pub(super) fn tidy_items(&self, menu: &mut Menu, computer: &str, row: Row, first: Option<(&'static str, Offer)>) {
         let Some(bar) = &self.bar else { return };
-        let Some(row) = bar.row_for(computer, row) else { return };
+        menu.rule();
+        let Some(row) = bar.row_for(computer, row) else {
+            if let Some((title, offer)) = first {
+                menu.add(title, offer);
+            }
+            return;
+        };
         let rows = self.rows_for(Some((computer.to_owned(), row.clone())));
         let many = if rows.len() > 1 { format!(" {} Rows", rows.len()) } else { String::new() };
         let put = |how: How| Offer::List(Action::Put { rows: rows.clone(), how });
         // One row's items show their keys; many rows' say how many.
         let one = rows.len() == 1;
-        let item = |menu: &mut Menu, title: &'static str, offer: Offer, key: &'static str, held: usize| {
+        let item = |menu: &mut Menu, title: &str, offer: Offer, command: Command| {
             if one {
-                menu.command(title, offer, key, held);
+                menu.keyed(title, offer, command);
             } else {
                 let (head, tail) = title.split_once(' ').unwrap_or((title, ""));
                 menu.add(format!("{head}{many} {tail}").trim_end().to_owned(), offer);
             }
         };
-        menu.rule();
         // One row put away says why, and until when.
         if one && let Some(mark) = bar.mark_of(computer, &row) {
             use crate::rows::Why;
@@ -380,16 +391,19 @@ impl Viewer {
                 menu.heading(words);
             }
         }
+        if let Some((title, offer)) = first {
+            menu.add(title, offer);
+        }
         if self.all_put(&rows, |put| put == Put::Done) {
-            item(menu, "Mark as Not Done", put(How::Back), "s", modifiers::COMMAND | modifiers::SHIFT);
+            item(menu, "Mark as Not Done", put(How::Back), Command::MarkDone);
         } else {
-            item(menu, "Mark as Done", put(How::Done), "s", modifiers::COMMAND | modifiers::SHIFT);
+            item(menu, "Mark as Done", put(How::Done), Command::MarkDone);
         }
         if self.all_put(&rows, |put| matches!(put, Put::Snoozed(_))) {
             menu.add(format!("Wake{many} Now"), put(How::Back));
         }
         if one {
-            menu.command("Snooze…", put(How::SnoozeMenu), "s", modifiers::CONTROL | modifiers::COMMAND);
+            menu.keyed("Snooze…", put(How::SnoozeMenu), Command::Snooze);
         } else {
             menu.add(format!("Snooze{many}…"), put(How::SnoozeMenu));
         }
@@ -400,7 +414,7 @@ impl Viewer {
             if self.all_put(&rows, |put| put == Put::Archived) {
                 menu.add(format!("Restore{many}"), put(How::Back));
             } else {
-                item(menu, "Archive (Deletes Nothing)", put(How::Archive), "a", modifiers::CONTROL | modifiers::COMMAND);
+                item(menu, "Archive", put(How::Archive), Command::Archive);
             }
         }
     }
@@ -535,7 +549,9 @@ impl Viewer {
                     let computer = self.connection.name().to_owned();
                     let mut menu = Menu::new();
                     menu.add(if notice.read { "Mark as Unread" } else { "Mark as Read" }, Offer::List(Action::Read { computer: computer.clone(), number: Some(notice.number), read: !notice.read }));
-                    menu.add("Mark All Read", Offer::List(Action::Read { computer, number: None, read: true }));
+                    if self.tidying.notices.unread > 0 {
+                        menu.add("Mark All Read", Offer::List(Action::Read { computer, number: None, read: true }));
+                    }
                     self.offer_at(view, menu, None);
                     return true;
                 }

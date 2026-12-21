@@ -700,7 +700,7 @@ pub const APP: [Menu; 7] = [
             Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),
             Do("Issues", Command::Issues as isize, "e", COMMAND | OPTION),
             Do("New Issue…", Command::NewIssue as isize, "", 0),
-            Do("Computers…", Command::Computers as isize, "", 0),
+            Do("Computers and Phones…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect a Phone…", Command::PairPhone as isize, "", 0),
             Separator,

@@ -1013,7 +1013,7 @@ pub enum Outcome {
     /// Words for the agent of the workspace.
     Hand(String),
     /// Since 0.31: a commit's menu with the repository's address on GitHub.
-    Commit(state::Commit, Option<String>, Rect),
+    Commit(state::Commit, Option<String>, Option<Rect>),
 }
 
 /// A row of the list of what a diff can be of.
@@ -1724,18 +1724,20 @@ impl Shipping {
     }
 
     /// What the menu of a changed file offers to discard: it, or the files
-    /// ticked for a commit where it is one of several.
-    pub fn discards(&self, path: &str) -> Option<(String, Vec<String>)> {
+    /// ticked for a commit where it is one of several; and whether what was
+    /// written goes with it.
+    pub fn discards(&self, path: &str) -> Option<(String, Vec<String>, bool)> {
         let work = self.work().filter(|work| !work.offline() && work.doing().is_none())?;
         let state = work.state.as_ref().filter(|state| state.onward && state.paused.is_none())?;
         let row = state.files.iter().find(|row| row.path == path)?;
         // Ticked, with others ticked: all of them, as they go into the commit.
         if let Some(form) = work.form.as_ref().filter(|form| row.staged && row.status != 'U' && form.count(&state.files) > 1) {
-            return Some((format!("Discard Changes to {} Chosen Files…", form.count(&state.files)), form.named(&state.files)));
+            return Some((format!("Discard Changes to {} Chosen Files…", form.count(&state.files)), form.named(&state.files), true));
         }
         // A deleted file comes back, as VS Code and Orca say it.
-        let title = if row.status == 'D' { "Restore File…" } else { "Discard Changes…" };
-        Some((title.into(), row.paths().map(str::to_owned).collect()))
+        let back = row.status == 'D';
+        let title = if back { "Restore File…" } else { "Discard Changes…" };
+        Some((title.into(), row.paths().map(str::to_owned).collect(), !back))
     }
 
     /// What the menu of a file in conflict offers: the ways its row offers
@@ -1951,7 +1953,13 @@ impl Shipping {
     /// Where the menu of the button's arrow opens.
     pub fn under_button(&self, look: &Seeing, theme: &Theme) -> Option<Rect> {
         let scene = self.scene(look, theme);
-        scene.place(Action::Next).or_else(|| scene.place(Action::More))
+        scene.place(Action::More).or_else(|| scene.place(Action::Next))
+    }
+
+    /// Where the "…" of a commit is, for what its menu goes on to.
+    pub fn commit_button(&self, look: &Seeing, theme: &Theme, hash: &str) -> Option<Rect> {
+        let at = self.work()?.commits_shown().iter().position(|commit| commit.hash == hash)?;
+        Some(scene::commit_dots(self.scene(look, theme).place(Action::Single(at))?, look.scale))
     }
 
     /// What the file menu stages: its paths, and whether they are staged
@@ -2160,9 +2168,7 @@ impl Shipping {
                     let at = steps.iter().position(|step| matches!(step, Some((Step::Pull, ..)))).map_or(steps.len(), |at| at + 1);
                     steps.insert(at, Some((Step::Fetch, state.says(Step::Fetch), age)));
                 }
-                // Under the button, or its caret alone where nothing else is to do.
-                let under = scene.place(Action::Next).or_else(|| scene.place(Action::More));
-                return under.map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
+                return scene.place(Action::More).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
             }
             Action::Stage(at) | Action::Unstage(at) => {
                 let Some(row) = state.files.get(at) else { return Outcome::Stay };
@@ -2179,7 +2185,7 @@ impl Shipping {
             Action::CommitMenu(at) => {
                 let commit = work.commits_shown().get(at).cloned();
                 return match (commit, scene.place(Action::CommitMenu(at))) {
-                    (Some(commit), Some(rect)) => Outcome::Commit(commit, work.web(), rect),
+                    (Some(commit), Some(rect)) => Outcome::Commit(commit, work.web(), Some(rect)),
                     _ => Outcome::Stay,
                 };
             }
@@ -2427,13 +2433,11 @@ impl Shipping {
                 None
             }
             MouseKind::Down if second => {
-                // A commit's right-click is its "…" menu, at its row.
+                // A commit's right-click is its "…" menu, where the pointer is.
                 if let Some(Action::Single(at) | Action::CommitMenu(at)) = at {
                     let work = self.work()?;
                     let commit = work.commits_shown().get(at).cloned()?;
-                    let row = scene.place(Action::Single(at))?;
-                    let under = Rect { y: row.y + row.height, height: 0, ..row };
-                    return Some(Outcome::Commit(commit, work.web(), under));
+                    return Some(Outcome::Commit(commit, work.web(), None));
                 }
                 let row = match at {
                     Some(

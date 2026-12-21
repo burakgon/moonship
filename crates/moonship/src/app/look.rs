@@ -176,6 +176,77 @@ impl State {
         self.off = off;
         self
     }
+    /// Lit as under the pointer while the menu it opened is open: the
+    /// button at `r` is the one the menu stands under or over. The buttons
+    /// and selects drawn here ask it themselves; one that draws a face of
+    /// its own asks `lit`.
+    pub fn opened(mut self, r: Rect) -> State {
+        self.hover |= opened(r);
+        self
+    }
+}
+
+thread_local! {
+    /// The button the window's open menu opened from, as it is drawn now.
+    static OPENED: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+    /// Whether that button was drawn lit since the window told of it.
+    static LIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The button drawn under the pointer since then, not dim.
+    static OVER: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+}
+
+/// The window tells, before it draws, which button its open menu opened
+/// from: none where no menu is open, or one opened at the pointer.
+pub fn set_opened(r: Option<Rect>) {
+    OPENED.with(|opened| opened.set(r));
+    LIT.with(|lit| lit.set(false));
+    OVER.with(|over| over.set(None));
+}
+
+/// How a button at `r` stands: the one under the pointer is remembered,
+/// and the one whose menu is open is lit as if it were.
+fn met(r: Rect, state: State) -> State {
+    if state.hover && !state.off {
+        OVER.with(|over| over.set(Some(r)));
+    }
+    state.opened(r)
+}
+
+/// The button the pointer is on in the last picture, for a menu that what
+/// it does opens later: it stands under the button that was pressed.
+pub fn under_pointer() -> Option<Rect> {
+    OVER.with(std::cell::Cell::get)
+}
+
+/// Whether two places are one button's: a name beside it that is measured
+/// anew moves it by a pixel or so while its menu is open, and no two
+/// buttons are that near.
+fn same(a: Rect, b: Rect) -> bool {
+    let near = |a: i32, b: i32| (a - b).abs() <= 3;
+    near(a.x, b.x) && near(a.y, b.y) && near(a.width, b.width) && near(a.height, b.height)
+}
+
+/// Whether the button at `r` opened the menu that is open: it shows lit,
+/// as under the pointer, until the menu goes.
+pub fn opened(r: Rect) -> bool {
+    let holds = r.width > 0 && OPENED.with(|opened| opened.get().is_some_and(|from| same(from, r)));
+    if holds {
+        LIT.with(|lit| lit.set(true));
+    }
+    holds
+}
+
+/// Whether a button that draws a face of its own shows lit: while the
+/// pointer is on it, which is remembered as a shared button's is, and while
+/// the menu it opened is open.
+pub fn lit(r: Rect, hover: bool) -> bool {
+    met(r, State::hover(hover)).hover
+}
+
+/// Whether the last picture had the open menu's button lit, as the
+/// window's tests read it.
+pub fn opener_lit() -> bool {
+    LIT.with(std::cell::Cell::get)
 }
 
 /// The ring round a control the keys are on: the ink at a little over
@@ -213,6 +284,11 @@ pub fn danger_fill(theme: &Theme) -> Rgb {
 /// of its kind: two faces side by side, its words in the first and the
 /// chevron in the second, cut apart by a point of the page's ground.
 pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind, state: State, theme: &Theme) {
+    let main = Rect { width: r.width - more, ..r };
+    let chevron = Rect { x: main.x + main.width, width: more, ..r };
+    // A menu of either half lights it as the pointer on it does: its
+    // chevron's, or that of the words where they ask first ("Send to…").
+    let state = state.opened(chevron).opened(main).opened(r);
     button(p, r, "", None, kind, state, theme);
     let c = &theme.chrome;
     let ink = match kind {
@@ -222,8 +298,6 @@ pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind,
         Kind::Plain | Kind::Quiet => c.label,
     };
     let (ink, style) = words_ink(ink, kind, state, theme);
-    let main = Rect { width: r.width - more, ..r };
-    let chevron = Rect { x: main.x + main.width, width: more, ..r };
     p.text(main, words, style, Align::Center, ink);
     p.fill(Rect { x: chevron.x, width: p.px(1.).max(1), ..chevron }, 0., tint(theme.plane(0), 0xff));
     p.sized(chevron, Icon::Down, 14., ink);
@@ -330,6 +404,19 @@ fn key_wide(key: &str, scale_: f64) -> i32 {
     if key.is_empty() { 0 } else { (Style::Message.wide(key) * scale_).ceil() as i32 + (7. * scale_).round() as i32 }
 }
 
+/// How wide a small button with `words` is.
+pub fn small_wide(words: &str, scale_: f64) -> i32 {
+    (scale::DIM.wide(words) * scale_).ceil() as i32 + (18. * scale_).round() as i32
+}
+
+/// A button on a line that says what goes on over a page: 24 points high,
+/// 12-point words.
+pub fn small(p: &mut Paint<'_, '_>, r: Rect, words: &str, state: State, theme: &Theme) {
+    let state = met(r, state);
+    face(p, r, scale::HIGHLIGHT, theme.plane(2), state, theme);
+    p.text(r, words, scale::DIM, Align::Center, ink_of(theme.chrome.label, state, theme));
+}
+
 /// The keys of Return and of ⌘Return as a button shows them after its
 /// words, as this computer writes them.
 pub const RETURN_KEY: &str = "⏎";
@@ -347,6 +434,7 @@ pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, k
 pub fn keyed(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, key: &str, kind: Kind, state: State, theme: &Theme) {
     let c = &theme.chrome;
     let radius = scale::CONTROL;
+    let state = met(r, state);
     let ink = match kind {
         Kind::Plain => c.label,
         Kind::Primary => theme.plane(0),
@@ -413,6 +501,7 @@ pub fn select_wide(value: &str, scale_: f64) -> i32 {
 /// A select: its value and a chevron, opening a menu under it.
 pub fn select(p: &mut Paint<'_, '_>, r: Rect, value: &str, state: State, theme: &Theme) {
     let c = &theme.chrome;
+    let state = state.opened(r);
     face(p, r, scale::CONTROL, theme.plane(2), state, theme);
     let words = Rect { x: r.x + p.px(11.), width: r.width - p.px(11. + 8. + 12. + 8.) + 1, ..r };
     p.text(words, value, Style::Quiet, Align::Start, ink_of(c.label, state, theme));
@@ -880,6 +969,58 @@ mod tests {
             // Danger stays red words on a plain face.
             assert_eq!(drawn(Kind::Danger, State::REST, &theme).1, vec![theme.danger()], "{}", theme.name);
         }
+    }
+
+    #[test]
+    fn whatever_draws_a_button_lights_it_while_the_menu_it_opened_is_open() {
+        const MORE: i32 = 56;
+        let r = Rect { x: 10, y: 10, width: 300, height: 56 };
+        let caret = Rect { x: r.x + r.width - MORE, width: MORE, ..r };
+        type Draw = fn(&mut Paint<'_, '_>, Rect, State);
+        let ways: [(&str, Draw, Rect); 8] = [
+            ("button", |p, r, state| button(p, r, "More", None, Kind::Plain, state, &DARK), r),
+            ("keyed", |p, r, state| keyed(p, r, "Ask", None, "⌘K", Kind::Quiet, state, &DARK), r),
+            ("small", |p, r, state| small(p, r, "Send", state, &DARK), r),
+            ("select", |p, r, state| select(p, r, "Squash and Merge", state, &DARK), r),
+            ("select counted", |p, r, state| select_counted(p, r, "Notes", 2, state, &DARK), r),
+            // A menu of either half of it lights the whole.
+            ("split's caret", |p, r, state| split(p, r, MORE, "Commit", Kind::Main, state, &DARK), caret),
+            ("split's words", |p, r, state| split(p, r, MORE, "Send to…", Kind::Main, state, &DARK), Rect { width: r.width - MORE, ..r }),
+            ("split", |p, r, state| split(p, r, MORE, "Commit", Kind::Main, state, &DARK), r),
+        ];
+        for (name, draw, opener) in ways {
+            let drawn = |state: State| {
+                let mut marks = Vec::new();
+                draw(&mut Paint { marks: &mut marks, scale: 2. }, r, state);
+                format!("{marks:?}")
+            };
+            set_opened(None);
+            let (rest, hover) = (drawn(State::REST), drawn(State::hover(true)));
+            assert!(rest != hover && !opener_lit(), "{name}");
+            set_opened(Some(opener));
+            assert!(!opener_lit(), "{name}");
+            assert_eq!(drawn(State::REST), hover, "{name}");
+            assert!(opener_lit(), "{name}");
+            // Moved by a pixel, once the names before it are measured, it
+            // is still the one.
+            set_opened(Some(Rect { x: opener.x + 1, width: opener.width - 1, ..opener }));
+            assert_eq!(drawn(State::REST), hover, "{name}");
+            // With another button's menu open it is as it was, however
+            // near that one stands.
+            for other in [Rect { x: 900, ..opener }, Rect { x: opener.x + 24, ..opener }, Rect { y: opener.y + 20, ..opener }] {
+                set_opened(Some(other));
+                assert_eq!(drawn(State::REST), rest, "{name}");
+                assert!(!opener_lit(), "{name}");
+            }
+        }
+        // One that draws a face of its own asks the same, and the one under
+        // the pointer is known for a menu that comes later.
+        set_opened(None);
+        assert!(!lit(r, false) && under_pointer().is_none());
+        assert!(lit(r, true) && !lit(caret, false) && under_pointer() == Some(r) && !opener_lit());
+        set_opened(Some(r));
+        assert!(under_pointer().is_none() && lit(r, false) && !lit(caret, false) && opener_lit());
+        set_opened(None);
     }
 
     #[test]

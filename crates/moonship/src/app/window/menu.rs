@@ -27,6 +27,9 @@ pub(super) enum Offer {
     Reveal(String),
     Connect(String, bool),
     Manage(String),
+    /// Another computer to be in front, from the menu of the computer
+    /// button at the Sidebar's foot.
+    GoTo(String),
     Rename(u32),
     /// Where its row of the list is.
     RenameRow(u32),
@@ -268,17 +271,29 @@ impl Menu {
         }
     }
 
+    /// What the last item says under its name is a command it runs:
+    /// written as commands are.
+    pub(super) fn code(&mut self) {
+        if let Some(look) = self.last_look() {
+            look.code = true;
+        }
+    }
+
+    /// Whether it has an item of these words.
+    pub(super) fn has(&self, title: &str) -> bool {
+        self.items.iter().any(|item| match item {
+            MenuItem::Choice(words, _) | MenuItem::Chosen(words, _) => words == title,
+            MenuItem::Command(words, ..) | MenuItem::Action(words, ..) => *words == title,
+            _ => false,
+        })
+    }
+
     /// The last item is shown, not to be chosen now.
     #[allow(dead_code)]
     pub(super) fn off(&mut self) {
         if let Some(look) = self.last_look() {
             look.off = true;
         }
-    }
-
-    /// Its rows as they are drawn: for where it goes.
-    pub(super) fn lines(&self) -> Vec<crate::app::popup::Line> {
-        floating::lines(&self.items, &self.looks)
     }
 
     /// An item that opens `sub` beside it.
@@ -315,10 +330,28 @@ impl Menu {
         self.choose(format!("{title}{}{detail}", desktop::window::MENU_DETAIL), holds, offer);
     }
 
-    /// One the menu bar has too: with its shortcut.
+    /// One with a key of its place that never changes, as a page's of the
+    /// browser.
     pub(super) fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
         self.items.push(MenuItem::Command(title, FIRST + self.offers.len() as isize, key, held));
         self.offers.push(offer);
+    }
+
+    /// One the menu bar has too: with the keys that command has now, and
+    /// none where the person took them from it. Pressed while the menu is
+    /// open they are this item's: they act on what the menu is of.
+    pub(super) fn keyed(&mut self, title: impl Into<String>, offer: Offer, command: Command) {
+        self.add(title, offer);
+        self.keys_of(command);
+    }
+
+    /// The last item has the keys of a command of the menu bar.
+    pub(super) fn keys_of(&mut self, command: Command) {
+        let key = crate::app::shortcuts::label(command);
+        if let Some(look) = self.last_look().filter(|_| !key.is_empty()) {
+            look.key = Some(key);
+            look.command = Some(command as isize);
+        }
     }
 
     /// Whether it has no item yet.
@@ -337,14 +370,14 @@ impl Menu {
         }
     }
 
-    /// Copy, as the Edit menu has it: what is selected where the keys are
+    /// Copy, as the Edit menu does it: what is selected where the keys are
     /// (0.29).
     pub(super) fn copy(&mut self) {
-        self.items.push(MenuItem::Action("Copy", c"copy:", "c", COMMAND));
+        self.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
     }
 }
 
-const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+pub(super) const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
 pub(super) const COMMAND: usize = modifiers::COMMAND;
 pub(super) const SHIFTED: usize = modifiers::COMMAND | modifiers::SHIFT;
 
@@ -422,14 +455,16 @@ impl Viewer {
     pub(super) fn server_menu(&mut self, view: View, route: &Connection, server: crate::bridge::preview::Server, row: Rect) {
         let mut menu = Menu::new();
         let (preview, items) = self.preview_items(route, server);
-        for (how, title) in items {
-            if how == previews::Open::Stop {
-                menu.rule();
-            }
+        let (last, own): (Vec<_>, Vec<_>) = items.into_iter().partition(|(how, _)| *how == previews::Open::Stop);
+        for (how, title) in own {
             menu.add(title, Offer::Preview(preview.clone(), how));
         }
         menu.rule();
         menu.choose("Use HTTPS", self.secure_previews, Offer::Secure(!self.secure_previews));
+        menu.rule();
+        for (how, title) in last {
+            menu.add(title, Offer::Preview(preview.clone(), how));
+        }
         self.offer_at(view, menu, Some(row));
     }
 
@@ -437,29 +472,42 @@ impl Viewer {
     pub(super) fn card_menu(&mut self, view: View, part: Part, chip: Rect) {
         let mut menu = Menu::new();
         let (Some(card), Some(bar)) = (self.starting.card(), &self.bar) else { return };
+        // The other computers' projects follow this one's, before what
+        // opens or adds one.
+        let mut others = part == Part::Project;
         for line in card.menu(part, bar) {
             match line {
                 Line::Choice(title, holds, change) => menu.choose(title, holds, Offer::Card(change)),
-                Line::Rule => menu.rule(),
-            }
-        }
-        if part == Part::Project {
-            for (name, bar) in self.fleet.ready_bars() {
-                let projects: Vec<_> = bar.projects.mains().collect();
-                if !projects.is_empty() {
-                    menu.items.push(MenuItem::Heading(if name == "local" { "This Computer".into() } else { name.to_owned() }));
-                }
-                for ws in projects {
-                    menu.add(bar.called(&ws.root, &ws.project), Offer::Elsewhere(name.to_owned(), ws.root.clone()));
+                Line::Rule => {
+                    if std::mem::take(&mut others) {
+                        self.projects_elsewhere(&mut menu);
+                    }
+                    menu.rule();
                 }
             }
         }
         self.offer_at(view, menu, Some(chip));
     }
 
+    /// The projects of the other computers, each under its computer's name.
+    fn projects_elsewhere(&self, menu: &mut Menu) {
+        for (name, bar) in self.fleet.ready_bars() {
+            let projects: Vec<_> = bar.projects.mains().collect();
+            if !projects.is_empty() {
+                menu.heading(bar.computer_called(name));
+            }
+            for ws in projects {
+                menu.add(bar.called(&ws.root, &ws.project), Offer::Elsewhere(name.to_owned(), ws.root.clone()));
+            }
+        }
+    }
+
     /// Under the panel's button: the other steps that are possible now.
     pub(super) fn steps_menu(&mut self, view: View, steps: Vec<Option<(Step, String, String)>>, under: Rect) {
         let mut menu = Menu::new();
+        // What throws away comes last, after Refresh, and is red.
+        let throws = |step: &Option<(Step, String, String)>| matches!(step, Some((Step::Discard | Step::Delete, ..)));
+        let (last, steps): (Vec<_>, Vec<_>) = steps.into_iter().partition(throws);
         for step in steps {
             let Some((step, says, beside)) = step else {
                 menu.rule();
@@ -469,12 +517,15 @@ impl Viewer {
             if !beside.is_empty() {
                 menu.key(&beside);
             }
-            if step == Step::Discard {
-                menu.danger();
-            }
         }
         menu.rule();
         menu.add("Refresh", Offer::Step(None));
+        menu.rule();
+        for (step, says, _) in last.into_iter().flatten() {
+            menu.add(says, Offer::Step(Some(step)));
+            menu.danger();
+        }
+        menu.end();
         self.offer_at(view, menu, Some(under));
     }
 
@@ -485,6 +536,7 @@ impl Viewer {
         for (title, how) in self.shipping.takes(&path) {
             menu.add(title, Offer::Settle(path.clone(), how));
         }
+        menu.end();
         self.offer_at(view, menu, Some(under));
     }
 
@@ -499,23 +551,25 @@ impl Viewer {
                 menu.rule();
             }
             if let Some(heading) = offered.heading {
-                menu.items.push(MenuItem::Heading(heading.into()));
+                menu.heading(heading);
             }
             let offer = Offer::Review(offered.offer);
-            match (offered.offer, offered.ticked, offered.key) {
-                (changes::Offer::NextChange, _, Some((key, held))) => menu.command("Next Change", offer, key, held),
-                (changes::Offer::PreviousChange, _, Some((key, held))) => menu.command("Previous Change", offer, key, held),
-                (changes::Offer::Find, _, Some((key, held))) => menu.command("Find in All Files", offer, key, held),
-                (changes::Offer::NextConflict, _, Some((key, held))) => menu.command("Next Conflict", offer, key, held),
-                (changes::Offer::PreviousConflict, _, Some((key, held))) => menu.command("Previous Conflict", offer, key, held),
-                (_, Some(on), _) => menu.choose(offered.title, on, offer),
-                _ => menu.add(offered.title, offer),
+            match offered.ticked {
+                Some(on) => menu.choose(offered.title, on, offer),
+                None => menu.add(offered.title, offer),
             }
+            match (offered.offer, offered.key) {
+                (changes::Offer::Find, _) => menu.keys_of(Command::Find),
+                (changes::Offer::DeleteNotes, _) => menu.danger(),
+                (_, Some((key, held))) => menu.key(&crate::app::popup::key_text(key, held)),
+                _ => {}
+            }
+            // Only the ways between conflicts are ever off, once none is left.
             if offered.off {
                 menu.off();
+                menu.line("Every conflict is resolved");
             }
         }
-        let _ = modifiers::OPTION;
         menu.end();
         self.offer_at(view, menu, Some(under));
     }
@@ -527,25 +581,31 @@ impl Viewer {
         menu.add("Open Diff", Offer::Diff(path.clone()));
         if !gone {
             menu.add("Open File", Offer::Changed(path.clone()));
-            if let Some(target) = self.target_in_front(&path, None) {
-                self.editor_items(&mut menu, target);
-            }
         }
-        // Stage or Unstage, as its row offers (0.31, `window/shipping.rs`).
-        self.staging_items(&mut menu, &path);
         menu.rule();
-        menu.add("Copy Path", Offer::CopyPath(path.clone()));
-        self.path_items(&mut menu, &path);
-        let settles = self.shipping.resolutions(&path);
-        if !settles.is_empty() {
-            menu.rule();
-            for (title, how) in settles {
-                menu.add(title, Offer::Settle(path.clone(), how));
-            }
+        // Stage or Unstage, as its row offers (`window/shipping.rs`), or how
+        // its conflict is settled.
+        self.staging_items(&mut menu, &path);
+        for (title, how) in self.shipping.resolutions(&path) {
+            menu.add(title, Offer::Settle(path.clone(), how));
         }
-        if let Some((title, files)) = self.shipping.discards(&path) {
+        menu.rule();
+        menu.add("Copy Relative Path", Offer::Copy(path.clone()));
+        menu.add("Copy Path", Offer::CopyPath(path.clone()));
+        menu.rule();
+        // One that is gone is nowhere to be shown or opened.
+        if !gone && let Some(target) = self.target_in_front(&path, None) {
+            if !self.connection.remote() {
+                menu.add(REVEAL, Offer::Reveal(target.path.clone()));
+            }
+            self.editor_items(&mut menu, target);
+        }
+        if let Some((title, files, loses)) = self.shipping.discards(&path) {
             menu.rule();
             menu.add(title, Offer::Discard(files));
+            if loses {
+                menu.danger();
+            }
         }
         self.offer(view, menu);
     }
@@ -596,13 +656,16 @@ impl Viewer {
         let mut menu = Menu::new();
         let offer = |choice| Offer::Computer(name.to_owned(), choice);
         menu.add("Show", offer(Choice::Show));
-        menu.add("Edit…", offer(Choice::Edit));
-        let connected = machine.link.connected();
-        menu.add(if connected { "Disconnect" } else { "Connect" }, offer(if connected { Choice::Disconnect } else { Choice::Connect }));
         if let Some((Choice::Install, what)) = machine.choice() {
             menu.add(format!("{what} Moonship"), offer(Choice::Install));
         }
         menu.rule();
+        let connected = machine.link.connected();
+        menu.add(if connected { "Disconnect" } else { "Connect" }, offer(if connected { Choice::Disconnect } else { Choice::Connect }));
+        menu.rule();
+        menu.add("Edit…", offer(Choice::Edit));
+        menu.rule();
+        // It leaves this list; nothing on it is deleted.
         menu.add("Remove…", offer(Choice::Remove));
         self.offer_at(view, menu, Some(under));
     }
@@ -653,6 +716,12 @@ impl Viewer {
     pub(super) fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> bool {
         self.context = None;
         let Some(bar) = &self.bar else { return false };
+        // Every project's heading has the project's menu, folded or not.
+        if let Some(heading) = bar.heading_at(x, y) {
+            let menu = self.heading_menu(&heading);
+            self.offer(view, menu);
+            return true;
+        }
         if let Some(action) = bar.list_action_at(x, y) {
             let menu = self.list_menu(action);
             self.offer(view, menu);
@@ -663,8 +732,9 @@ impl Viewer {
             self.offer(view, menu);
             return true;
         }
-        // A cross is a part of what it closes.
-        if let Some(Button::Close(id)) = bar.button_at(x, y) {
+        // A cross is a part of what it closes, and the mark of a page's
+        // sound a part of its tab.
+        if let Some(Button::Close(id) | Button::PageSound(id)) = bar.button_at(x, y) {
             let menu = self.tab_menu(id, bar.tab_at(x, y).is_some());
             self.offer(view, menu);
             return true;
@@ -673,15 +743,16 @@ impl Viewer {
         if let Some((chosen, notes)) = self.files.as_deref().and_then(|file| file.menu_at(x, y)) {
             let mut menu = Menu::new();
             if chosen {
-                menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
+                menu.copy();
             }
             menu.add("Select All", Offer::Command(Command::SelectAll));
+            menu.rule();
+            menu.keyed("Find…", Offer::Command(Command::Find), Command::Find);
+            menu.keyed("Go to Line…", Offer::Command(Command::GoToLine), Command::GoToLine);
             menu.rule();
             if notes {
                 menu.add("Add Note…", Offer::File(crate::app::files::Item::Note));
             }
-            menu.add("Find…", Offer::Command(Command::Find));
-            menu.add("Go to Line…", Offer::Command(Command::GoToLine));
             self.offer(view, menu);
             return true;
         }
@@ -708,18 +779,22 @@ impl Viewer {
                     menu.rule();
                 }
                 if selected {
-                    menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
-                    if quotable {
-                        menu.command("Add to Chat", Offer::Command(Command::AddToChat), "l", SHIFTED);
-                    }
+                    menu.copy();
                 }
                 menu.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
                 menu.add("Select All", Offer::Command(Command::SelectAll));
-                menu.add("Clear Scrollback", Offer::Command(Command::ClearScrollback));
+                menu.rule();
+                menu.keyed("Find…", Offer::Command(Command::Find), Command::Find);
+                menu.keyed("Copy Mode", Offer::Command(Command::CopyMode), Command::CopyMode);
+                if quotable {
+                    menu.keyed("Add to Chat", Offer::Command(Command::AddToChat), Command::AddToChat);
+                }
+                menu.rule();
+                menu.keyed("Clear Scrollback", Offer::Command(Command::ClearScrollback), Command::ClearScrollback);
                 menu.rule();
                 self.beside_items(&mut menu, id);
                 menu.rule();
-                menu.command("Close", Offer::Close(id), "w", COMMAND);
+                menu.keyed("Close", Offer::Close(id), Command::CloseTerminal);
             }
             _ => match self.bar.as_ref().and_then(|bar| bar.button_at(x, y)) {
                 Some(Button::Run) => return self.actions_menu(view),
@@ -734,7 +809,7 @@ impl Viewer {
     }
 
     /// Whom words can be given to, where the workspace does not have just
-    /// one Agent. Whether there is any.
+    /// one Agent, under the button that gives them. Whether there is any.
     pub(super) fn offer_agents(&mut self, view: View, running: &[u32], words: &Words) -> bool {
         let (mut menu, words) = (Menu::new(), Rc::new(words.clone()));
         let Some(bar) = &self.bar else { return false };
@@ -746,13 +821,14 @@ impl Viewer {
             menu.add(format!("New {}", agent.title()), Offer::AskNew(agent, words.clone()));
         }
         let any = !menu.offers.is_empty();
-        self.offer(view, menu);
+        let under = self.button_pressed();
+        self.offer_at(view, menu, under);
         any
     }
 
     fn beside_items(&self, menu: &mut Menu, id: u32) {
-        menu.command("Split Right", Offer::Beside(id, 1), "d", COMMAND);
-        menu.command("Split Down", Offer::Beside(id, 3), "d", SHIFTED);
+        menu.keyed("Split Right", Offer::Beside(id, 1), Command::NewPaneRight);
+        menu.keyed("Split Down", Offer::Beside(id, 3), Command::NewPaneBelow);
     }
 
     /// Move to Right Split, Move to Bottom Split, Move Back to Tabs: what
@@ -784,6 +860,15 @@ impl Viewer {
         if bar.browsers.page(id).is_some() {
             return self.page_tab_menu(id);
         }
+        self.tab_jobs(&mut menu, id, Offer::Rename(id));
+        self.tab_end(&mut menu, id, whole);
+        menu
+    }
+
+    /// What a tab's menu starts with: its name, then what it does itself.
+    /// An agent's row has the same, renamed where its row is.
+    fn tab_jobs(&self, menu: &mut Menu, id: u32, rename: Offer) {
+        let Some(bar) = &self.bar else { return };
         menu.caption(&bar.name(id));
         // A conversation that has two forms shows in the other.
         let shows = self.talks.shows(&self.connection, bar, id);
@@ -794,27 +879,30 @@ impl Viewer {
             Some(false) => menu.add("Show Chat", Offer::Show(id, true)),
             None => {}
         }
-        menu.add("Rename…", Offer::Rename(id));
+        menu.add("Rename…", rename);
         if shows == Some(true) {
             menu.add("Copy Last Answer", Offer::TalkDo(id, TalkDo::CopyLast));
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
         }
+    }
+
+    /// What a tab's menu ends with: where it can go, then Close.
+    fn tab_end(&self, menu: &mut Menu, id: u32, whole: bool) {
+        let Some(bar) = &self.bar else { return };
         menu.rule();
         // The tab moves into a split, or back (0.31): nothing is split off
         // it any more.
-        let _ = whole;
-        self.move_items(&mut menu, id);
+        self.move_items(menu, id);
         menu.rule();
         // ⌘W closes one Pane.
         let panes: Vec<_> = bar.split_of(id).iter().copied().filter(|&id| bar.browsers.page(id).is_none()).collect();
         if whole && panes.len() > 1 {
             menu.add("Close", Offer::CloseTab(panes));
         } else {
-            menu.command("Close", Offer::Close(id), "w", COMMAND);
+            menu.keyed("Close", Offer::Close(id), Command::CloseTerminal);
         }
-        menu
     }
 
     /// The menu of an open file's tab, with the words of the tree's, or of
@@ -834,6 +922,7 @@ impl Viewer {
                 menu.rule();
                 menu.add("Copy Relative Path", Offer::Copy(path));
                 menu.add("Copy Path", Offer::Copy(full.clone()));
+                menu.rule();
                 if !self.connection.remote() {
                     menu.add(REVEAL, Offer::Reveal(full));
                 }
@@ -847,39 +936,28 @@ impl Viewer {
             self.document_moves(&mut menu, key);
             menu.rule();
         }
-        menu.command("Close", Offer::CloseDocument(key), "w", COMMAND);
+        menu.keyed("Close", Offer::CloseDocument(key), Command::CloseTerminal);
         menu
     }
 
     /// A file's or a pull request's tab stands beside the Terminal at its
-    /// right, as the window has always shown one; below it is no place for
-    /// one, and a review takes the whole width (0.31).
+    /// right, as the window has always shown one, or back among the tabs;
+    /// it never goes below one, and a review takes the whole width and
+    /// goes nowhere. What it can never do is not offered.
     fn document_moves(&self, menu: &mut Menu, key: u64) {
         let Some(bar) = &self.bar else { return };
         let Some(document) = bar.open_documents().iter().find(|document| document.key == key) else { return };
         if document.review {
-            for title in ["Move to Right Split", "Move to Bottom Split"] {
-                menu.add(title, Offer::Off);
-                menu.off();
-                menu.line("A review takes the whole width of the window");
-            }
             return;
         }
-        let docked = document.active && bar.file_dock().is_some();
-        if !docked {
-            if bar.can_dock_file() {
-                menu.add("Move to Right Split", Offer::MoveDocument(key, true));
-            } else {
-                menu.add("Move to Right Split", Offer::Off);
-                menu.off();
-                menu.line("It stands beside a Terminal, and there is none in sight or no room");
-            }
-        }
-        menu.add("Move to Bottom Split", Offer::Off);
-        menu.off();
-        menu.line(if document.pull { "A pull request stands at the Terminal's right only" } else { "A file stands at the Terminal's right only" });
-        if docked {
+        if document.active && bar.file_dock().is_some() {
             menu.add("Move Back to Tabs", Offer::MoveDocument(key, false));
+        } else if bar.can_dock_file() {
+            menu.add("Move to Right Split", Offer::MoveDocument(key, true));
+        } else {
+            menu.add("Move to Right Split", Offer::Off);
+            menu.off();
+            menu.line("It stands beside a Terminal, and there is none in sight or no room");
         }
     }
 
@@ -888,19 +966,12 @@ impl Viewer {
         let Some(bar) = &self.bar else { return menu };
         match action {
             Action::Open { computer, workspace, terminal } => {
-                let here = computer == self.connection.name();
-                let other = || Action::Open { computer: computer.clone(), workspace: workspace.clone(), terminal };
-                let fold = |menu: &mut Menu| {
-                    if let Some((project, folded)) = bar.project_of(&computer, &workspace) {
-                        let (computer, project) = (computer.clone(), project.to_owned());
-                        menu.add(if folded { "Show Project" } else { "Fold Project" }, Offer::List(Action::Fold { computer, project }));
-                    }
-                };
                 // What a row's computer can do is known once it is in front.
-                if !here {
-                    menu.add("Open", Offer::List(other()));
-                    fold(&mut menu);
-                    self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
+                if computer != self.connection.name() {
+                    let row = crate::rows::Row::Workspace(workspace.clone());
+                    menu.caption(&bar.row_words(&computer, &row));
+                    menu.add("Open", Offer::List(Action::Open { computer: computer.clone(), workspace, terminal }));
+                    self.tidy_items(&mut menu, &computer, row, None);
                     return menu;
                 }
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
@@ -909,61 +980,12 @@ impl Viewer {
                 if ws.temp {
                     return self.temp_menu(ws);
                 }
-                // The project's folder for its own workspace, as the row
-                // names it; a task's name for the others.
-                let folder = ws.folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
-                menu.caption(if ws.main() && !folder.is_empty() { folder } else { &ws.name });
-                menu.add("New Tab", Offer::Shell(workspace.clone()));
-                if bar.projects.ready {
-                    menu.add("New Workspace from Here…", Offer::From(workspace.clone()));
+                // The project's own folder is its heading: the project's
+                // menu.
+                if ws.main() {
+                    return self.heading_project_menu(ws, &computer);
                 }
-                self.project_browser_item(&mut menu, &computer, &ws.root);
-                // A project's own folder goes by the project's name.
-                if bar.projects.ready && bar.projects.tasks && !ws.main() {
-                    menu.add("Rename…", Offer::RenameWorkspace(workspace.clone()));
-                }
-                menu.rule();
-                // The project's own row has what its page's "…" has, in the
-                // same words and order (0.31): pinned first and archived out
-                // of the list, where its computer keeps them; a workspace's
-                // row pins its Terminals.
-                let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
-                let pinned: Vec<_> = open.iter().copied().filter(|&id| bar.pinned(id)).collect();
-                if ws.main() && bar.projects.ready {
-                    let (pinned, archived) = (bar.projects.pinned(&ws.root), bar.projects.archived(&ws.root));
-                    menu.add(if pinned { "Unpin" } else { "Pin to Top" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "pinned", !pinned));
-                    menu.add(if archived { "Unarchive" } else { "Archive" }, Offer::ProjectFlag(computer.clone(), ws.root.clone(), "archived", !archived));
-                } else if !pinned.is_empty() {
-                    menu.add("Unpin", Offer::Pin(pinned, false));
-                } else if let Some(&first) = open.first() {
-                    menu.add("Pin to Top", Offer::Pin(vec![first], true));
-                }
-                fold(&mut menu);
-                if !self.connection.remote() && !ws.folder.is_empty() {
-                    menu.add(REVEAL, Offer::Reveal(ws.folder.clone()));
-                }
-                if !ws.folder.is_empty() {
-                    self.editor_items(&mut menu, Self::folder_target(&ws.folder));
-                }
-                self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
-                // Its project's own page, and what of it can go: the page
-                // has its setup too.
-                if bar.projects.ready {
-                    menu.rule();
-                    menu.add("Project Settings…", Offer::ProjectPage(workspace.clone()));
-                    if ws.git {
-                        menu.add("Clean Up Workspaces…", Offer::CleanUp(workspace.clone()));
-                    }
-                    menu.rule();
-                    // The project goes as its page says it; a workspace is
-                    // deleted, or one that shares a folder leaves the list.
-                    let remove = match (ws.deletable, ws.main()) {
-                        (true, _) => "Delete…",
-                        (false, true) => "Remove from Moonship…",
-                        (false, false) => "Remove from List…",
-                    };
-                    menu.add(remove, Offer::Delete(workspace.clone()));
-                }
+                return self.workspace_menu(ws, &computer);
             }
             Action::Add { computer, project } => menu.add("New Workspace…", Offer::List(Action::Add { computer, project })),
             // A named row under the list goes, and comes back in Settings
@@ -977,30 +999,33 @@ impl Viewer {
                 menu.add("Try Again…", Offer::List(Action::Starting(id)));
                 menu.add("Dismiss", Offer::Dismiss(id));
             }
-            // As its tab has it, but named where it is.
+            // As its tab has it, renamed where its row is, with what holds
+            // of the row before where it can go.
             Action::Agent { computer, terminal } if computer == self.connection.name() => {
-                menu = self.tab_menu(terminal, false);
-                for offer in &mut menu.offers {
-                    if let Offer::Rename(id) = *offer {
-                        *offer = Offer::RenameRow(id);
-                    }
-                }
-                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal));
+                self.tab_jobs(&mut menu, terminal, Offer::RenameRow(terminal));
+                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), None);
+                self.tab_end(&mut menu, terminal, false);
             }
             Action::Agent { computer, terminal } => {
+                let row = crate::rows::Row::Terminal(terminal);
+                menu.caption(&bar.row_words(&computer, &row));
                 menu.add("Open", Offer::List(Action::Agent { computer: computer.clone(), terminal }));
-                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal));
+                self.tidy_items(&mut menu, &computer, row, None);
             }
             Action::Helper { computer, terminal } => {
-                menu.add("Open", Offer::List(Action::Helper { computer: computer.clone(), terminal }));
-                if computer == self.connection.name() {
+                let here = computer == self.connection.name();
+                if here {
+                    menu.caption(&bar.name(terminal));
+                }
+                menu.add("Open", Offer::List(Action::Helper { computer, terminal }));
+                if here {
                     menu.add("Keep as Its Own Tab", Offer::Detach(terminal));
                     menu.rule();
-                    menu.add("Close", Offer::Close(terminal));
+                    menu.keyed("Close", Offer::Close(terminal), Command::CloseTerminal);
                 }
             }
             Action::Computer(name) => {
-                menu.caption(&name);
+                menu.caption(&bar.computer_called(&name));
                 let connected = self.fleet.connected(&name);
                 if connected != Some(false) {
                     menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
@@ -1010,11 +1035,14 @@ impl Viewer {
                 }
                 if let Some(connected) = connected {
                     menu.add(if connected { "Disconnect" } else { "Connect" }, Offer::Connect(name.clone(), !connected));
+                    menu.rule();
                     menu.add("Computer Settings…", Offer::Manage(name));
                 } else {
-                    menu.add("Computers…", Offer::List(Action::Computers));
+                    menu.add("Computers and Phones…", Offer::Command(Command::Computers));
                 }
             }
+            // The computer button at the foot: the same menu at the pointer.
+            Action::Computers => return self.computers_menu(),
             _ => {}
         }
         menu
@@ -1139,8 +1167,11 @@ impl Viewer {
                 self.refresh_machines(view);
             }
             Offer::Manage(name) => self.open_computers(view, Some(&name)),
+            Offer::GoTo(name) => self.go_to_computer(view, name, computers::Then::Show),
             Offer::Computer(name, choice) => self.computer_choice(view, name, choice),
-            Offer::AddComputer => self.add_computer(view),
+            // In Settings, the form over its list; anywhere else alone.
+            Offer::AddComputer if self.computers.is_some() => self.add_computer(view),
+            Offer::AddComputer => self.add_computer_alone(view),
             Offer::Network(at) => {
                 if let Some(card) = &mut self.computers {
                     card.choose_network(at);

@@ -223,10 +223,30 @@ impl Bar {
         let y = foot.y + (foot.height - height) / 2;
         let settings = Rect { x: foot.x, y, width: self.px(36.) + self.wide(Style::Title, "Settings") + self.px(10.), height };
         let name = self.computer_words();
-        let wanted = self.px(10. + 16. + 8.) + self.wide(Style::Message, &name) + self.px(6. + 12. + 8.);
+        // As wide as it is drawn: its name and what it is drawn round
+        // with, each rounded as it is drawn.
+        let wanted = self.computer_around(false) + self.wide(Style::Message, &name);
         let room = (foot.x + foot.width - (settings.x + settings.width) - self.px(8.)).max(self.px(48.));
         let width = wanted.min(room);
         [settings, Rect { x: foot.x + foot.width - width, y, width, height }]
+    }
+
+    /// Where the computer button's mark, name and chevron are in it: the
+    /// room round the mark and the chevron tightened where its name has
+    /// not all it wants. What it reserves and what it draws are one sum.
+    fn computer_insets(tight: bool) -> (f64, f64, f64, f64) {
+        if tight { (6., 6., 4., 4.) } else { (10., 8., 6., 8.) }
+    }
+
+    /// The pixels of the computer button that are not its name.
+    fn computer_around(&self, tight: bool) -> i32 {
+        let (lead, gap, tail, end) = Self::computer_insets(tight);
+        self.px(lead) + self.px(16.) + self.px(gap) + self.px(tail) + self.px(end + 12.)
+    }
+
+    /// The computer button at the foot, where the list shows it.
+    pub fn computers_button(&self) -> Option<Rect> {
+        self.named_fixed().into_iter().find(|(_, action)| *action == Action::Computers).map(|(r, _)| r)
     }
 
     /// The computer's name and its cuts, to be measured: whole, then a
@@ -238,6 +258,12 @@ impl Bar {
     /// The name of the computer in front, as its heading says it.
     pub(super) fn computer_words(&self) -> String {
         self.list.groups.iter().find(|group| group.name == self.list.active).map_or_else(|| Group::local().title().to_owned(), |group| group.title().to_owned())
+    }
+
+    /// What a computer is called wherever it is named, as its heading in
+    /// the list says it.
+    pub fn computer_called(&self, name: &str) -> String {
+        Group { name: name.to_owned(), ..Group::local() }.title().to_owned()
     }
 
     /// The bell, in the head, before the filter.
@@ -307,11 +333,12 @@ impl Bar {
                 // few letters fit: a mark alone tells nobody which
                 // computer it is.
                 let name = self.computer_words();
-                let room = |lead: f64, gap: f64, tail: f64| r.width - p.px(lead + 16. + gap + tail + 12. + 8.);
-                let tight = self.wide(Style::Message, &name) > room(10., 8., 6.);
-                let (lead, gap, tail, end) = if tight { (6., 6., 4., 4.) } else { (10., 8., 6., 8.) };
+                let tight = self.wide(Style::Message, &name) > r.width - self.computer_around(false);
+                let (lead, gap, tail, end) = Self::computer_insets(tight);
                 let chevron = Rect { x: r.x + r.width - p.px(end + 12.), width: p.px(12.), ..r };
-                p.icon(chevron, Icon::Down, ink);
+                // The words light under the pointer, and while the menu is
+                // open; the mark and the chevron stay quiet beside them.
+                p.sized(chevron, Icon::Down, 11., c.secondary);
                 let mark = Rect { x: r.x + p.px(lead), width: p.px(16.), ..r };
                 let x = mark.x + mark.width + p.px(gap);
                 let words = Rect { x, width: chevron.x - p.px(tail) - x, ..r };
@@ -321,7 +348,7 @@ impl Bar {
                 if let Some(shown) = shown {
                     p.text(words, &shown, Style::Message, Align::Start, ink);
                 }
-                p.icon(mark, Icon::Monitor, ink);
+                p.icon(mark, Icon::Monitor, c.secondary);
                 true
             }
             _ => false,

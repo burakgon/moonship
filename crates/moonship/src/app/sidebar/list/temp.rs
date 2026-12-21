@@ -223,11 +223,13 @@ impl Bar {
         let x = r.x + p.px(WORDS);
         let mut end = r.x + r.width - p.px(10.);
         let ends = [(Kind::TempMore(group, at), Icon::More), (Kind::TempClose(group, at), Icon::Close)];
-        let over = hovered.and_then(row) == Some(place.kind) && self.list.places.iter().any(|one| one.kind == ends[0].0);
-        if over {
+        let more = self.list.places.iter().find(|one| one.kind == ends[0].0).map(|one| one.rect);
+        // They stay while the menu of the "⋯" is open.
+        let opened = more.is_some_and(crate::app::look::opened);
+        if more.is_some() && (opened || hovered.and_then(row) == Some(place.kind)) {
             for (kind, icon) in ends {
                 let Some(button) = self.list.places.iter().find(|one| one.kind == kind) else { continue };
-                let on = hovered == Some(kind);
+                let on = hovered == Some(kind) || opened && Some(button.rect) == more;
                 if on {
                     p.fill(button.rect, 6., c.hover);
                 }

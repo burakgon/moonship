@@ -193,6 +193,11 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
                         continue; // Not shown at this width.
                     }
                     app.click(tool);
+                    // The computer button opens a menu: its last row opens
+                    // the card of the computers.
+                    if tool == "button computers" {
+                        app.choose("Computers and Phones…");
+                    }
                 }
                 _ => drop(app.ask(tool)),
             }

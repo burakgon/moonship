@@ -794,7 +794,7 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                     // Bare: its icon, its words in the name's size, a
                     // chevron; a faint ground under the pointer.
                     Some(icon) => {
-                        let state = lit.state(part);
+                        let state = lit.state(part).opened(at);
                         if state.hover || state.pressed {
                             p.fill(Rect { x: at.x - p.px(6.), width: at.width + p.px(6.) - p.px(4.), ..at }, scale::CONTROL, theme.over());
                         }
@@ -915,7 +915,7 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
             }
             Part::MainArrow => say(part, at, ""),
             Part::More => {
-                let state = lit.state(part);
+                let state = lit.state(part).opened(at);
                 look::button(p, at, "", None, Kind::Quiet, state, theme);
                 p.sized(at, Icon::More, 16., if state.hover { c.label } else { c.secondary });
                 say(part, at, "");
@@ -1101,7 +1101,7 @@ pub fn row(p: &mut Paint<'_, '_>, laid: &RowLaid, row: &Row<'_>, lit: Lit, theme
             Part::Tab(i) => {
                 let Some(tab) = row.tabs.get(i) else { continue };
                 let on = row.chosen == Some(i);
-                let ink = if on || lit.hover == Some(part) { c.label } else { c.secondary };
+                let ink = if look::lit(at, lit.hover == Some(part)) || on { c.label } else { c.secondary };
                 let words_w = wide(Style::Title, tab.words, p.scale) + 1;
                 p.text(Rect { width: words_w, ..at }, tab.words, Style::Title, Align::Start, ink);
                 if let Some(n) = tab.count {
@@ -1118,7 +1118,7 @@ pub fn row(p: &mut Paint<'_, '_>, laid: &RowLaid, row: &Row<'_>, lit: Lit, theme
                 say(part, at, &if on { format!("{words} chosen") } else { words });
             }
             Part::MoreTabs => {
-                let state = lit.state(part);
+                let state = lit.state(part).opened(at);
                 look::button(p, at, "", None, Kind::Quiet, state, theme);
                 p.sized(at, Icon::More, 16., if state.hover { c.label } else { c.secondary });
                 let folded: Vec<&str> = laid.tabs_folded.iter().filter_map(|&i| row.tabs.get(i).map(|t| t.words)).collect();
