@@ -79,6 +79,9 @@ pub enum Anchor {
     /// Beside a row of a menu that opened at the end of its row: before
     /// it, over the page, where there is room.
     BesideStart(Rect),
+    /// Over what stands at the foot of a list, its left edge at that
+    /// rectangle's: under it only where there is no room above.
+    Over(Rect),
 }
 
 /// What an event did to the menu.
@@ -215,6 +218,10 @@ impl Popup {
                 let y = if below + height <= h - margin || r.y - gap - height < margin { below } else { r.y - gap - height };
                 let x = if matches!(self.anchor, Anchor::UnderEnd(_)) { r.x + r.width - width } else { r.x };
                 (x, y)
+            }
+            Anchor::Over(r) => {
+                let above = r.y - gap - height;
+                (r.x, if above >= margin { above } else { r.y + r.height + gap })
             }
             Anchor::At(x, y) => {
                 let x = if x + width > w - margin && x - width >= margin { x - width } else { x };

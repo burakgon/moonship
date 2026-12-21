@@ -132,14 +132,12 @@ pub struct Foot {
     /// How the computer in front is kept awake, and whether it is this
     /// computer: the cup at the bar's end (0.31: always there).
     awake: Option<(Cup, bool)>,
-    /// How many notifications of the computer in front are unread.
-    unread: u32,
     laid: Laid,
 }
 
 impl Default for Foot {
     fn default() -> Self {
-        Foot { on: true, computer: String::new(), plans: Vec::new(), front: None, used: false, updates: Vec::new(), servers: Vec::new(), awake: None, unread: 0, laid: Laid::default() }
+        Foot { on: true, computer: String::new(), plans: Vec::new(), front: None, used: false, updates: Vec::new(), servers: Vec::new(), awake: None, laid: Laid::default() }
     }
 }
 
@@ -326,12 +324,6 @@ impl Foot {
         }
         (self.servers, self.awake) = (servers, awake);
         true
-    }
-
-    /// How many notifications of the computer in front are unread: whether
-    /// that changes what it shows.
-    pub fn tell_unread(&mut self, unread: u32) -> bool {
-        std::mem::replace(&mut self.unread, unread) != unread
     }
 
     /// What Update All would bring on the computer in front, as the Agents

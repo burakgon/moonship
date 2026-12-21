@@ -9,10 +9,10 @@ use crate::app::settings_screen::{Now, Section as SettingsSection};
 pub(super) enum Door {
     /// "Agents…": the page on the account.
     Agents,
-    /// "New profile…": its form, for the agent of the profile the picker
+    /// "New Profile…": its form, for the agent of the profile the picker
     /// opened on; the first agent where it opened on none.
     Add,
-    /// "Edit profile…", at the end of the line of what the profile starts
+    /// "Edit Profile…", at the end of the line of what the profile starts
     /// with: the page on it, the caret in its Arguments field.
     Arguments,
 }

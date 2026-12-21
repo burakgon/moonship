@@ -166,6 +166,14 @@ impl Viewer {
         }
     }
 
+    /// The menu open, over what stands at the foot of a list: its bottom
+    /// over the top of `under`, where there is room above it.
+    pub(super) fn menu_over(&mut self, under: Rect) {
+        if let Some(menu) = self.floating.menu.as_mut() {
+            menu.anchor = Anchor::Over(under);
+        }
+    }
+
     pub(super) fn close_menu(&mut self, view: View) {
         if self.floating.menu.take().is_some() {
             view.request_frame();

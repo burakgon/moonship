@@ -1,9 +1,10 @@
 //! The two quiet controls at the end of the strip: the project's action
 //! used last, with a caret for the others, and Open In, with the editor
-//! used last and a caret for the rest. As the strip narrows they give up
-//! their names and keep their icons; where even those would leave a tab no
-//! room, both fold into one button with both menus, which still tells how
-//! the action stands.
+//! used last and a caret for the rest. Each says its name; the action's
+//! has a mark only for how it stands: running, failed or done. Where their
+//! names would leave the tabs too little room, both fold into one "…" with
+//! both menus, which still tells how the action stands. They fold before
+//! Chat | Terminal goes.
 use super::*;
 use crate::app::actions::{Action, Actions, State};
 use crate::app::projects::Workspace;
@@ -14,11 +15,10 @@ const STYLE: Style = Style::Message;
 const CARET: f64 = 18.0;
 const PAD: f64 = 8.0;
 /// What the tabs keep before the controls say their names: two or three
-/// tabs that can be read, as before Chat and Terminal are named.
+/// tabs that can be read.
 const NAMED: f64 = 320.0;
-/// The least the tabs keep beside the controls' icons: one tab, the button
-/// with the others and the one that adds one.
-const ONE_TAB: f64 = 84.0 + 4.0 + 2.0 * (size::TAB + 4.0);
+/// The room of the mark before the action's name, with the gap after it.
+const MARK: f64 = 16.0 + 6.0;
 
 impl Bar {
     /// The workspace in front, and its project's actions where its
@@ -45,38 +45,69 @@ impl Bar {
     pub(super) fn action_texts(&self) -> Vec<(Style, String)> {
         let mut texts = vec![(STYLE, ADD.to_owned())];
         if let Some((_, actions)) = self.front_actions() {
-            texts.extend(actions.list.iter().flat_map(|a| [(STYLE, format!("{} running", a.name)), (STYLE, format!("{} failed", a.name))]));
+            texts.extend(actions.list.iter().flat_map(|a| [(STYLE, a.name.clone()), (STYLE, format!("{} running", a.name)), (STYLE, format!("{} failed", a.name))]));
         }
         texts.extend(self.editor.map(|name| (STYLE, format!("Open in {name}"))));
         texts
     }
 
-    /// Places the two controls with their right edge at `end`, as much of
-    /// them as leaves the tabs from `x` their room: where the strip goes on
-    /// from.
+    /// What the two controls say now: the action's button as its action
+    /// stands, or "Add action…"; "Open in" the editor used last. None where
+    /// there is none.
+    fn shown_actions(&self) -> (Option<String>, Option<String>) {
+        let action = self.front_actions().map(|_| self.button_action().map_or_else(|| ADD.to_owned(), |(action, state)| run_name(action, state)));
+        (action, self.editor.map(|name| format!("Open in {name}")))
+    }
+
+    /// How wide a control is that says `name`, with the mark of how its
+    /// action stands before it where it has one.
+    fn named_wide(&self, name: &str, marked: bool) -> i32 {
+        self.px(PAD + if marked { MARK } else { 0. }) + self.wide(STYLE, name) + self.px(4.)
+    }
+
+    /// The widest the action's button gets: running or failed, with its
+    /// mark, or waiting, without one.
+    fn run_widest(&self) -> i32 {
+        match self.button_action() {
+            Some((action, _)) => {
+                let marked = |words: String| self.named_wide(&words, true);
+                self.named_wide(&action.name, false).max(marked(format!("{} running", action.name))).max(marked(format!("{} failed", action.name)))
+            }
+            None => self.named_wide(ADD, false),
+        }
+    }
+
+    /// The room the two controls take folded into one "…", with the gap
+    /// after it: none where there is neither.
+    pub(super) fn folded_room(&self) -> i32 {
+        match self.shown_actions() {
+            (None, None) => 0,
+            _ => self.px(size::TAB + 6.),
+        }
+    }
+
+    /// Places the two controls with their right edge at `end`: by their
+    /// names where the tabs from `x` keep their room beside them at the
+    /// widest the action's button gets, so that the strip stays as the
+    /// action starts and ends; else folded into one "…". Where the strip
+    /// goes on from.
     pub(super) fn place_actions(&self, strip: &mut tabs::Strip, x: i32, mut end: i32, y: i32) -> i32 {
         let px = |n: f64| self.px(n);
         let side = px(size::TAB);
-        let room = end - x;
         let caret = px(CARET);
         let rect = |x: i32, width: i32| Rect { x, y, width, height: side };
-        // What the button says as the action stands (0.31): "Test failed".
-        let action = self.front_actions().map(|_| self.button_action().map_or_else(|| ADD.to_owned(), |(action, state)| run_name(action, state)));
-        let editor = self.editor.map(|name| format!("Open in {name}"));
-        let shown = [action.as_deref(), editor.as_deref()];
-        if shown.iter().all(Option::is_none) {
+        let (action, editor) = self.shown_actions();
+        if action.is_none() && editor.is_none() {
             return end;
         }
-        let named_wide = |name: &str| px(PAD + 16. + 6.) + self.wide(STYLE, name) + px(4.);
-        let wide = |named: bool| shown.iter().flatten().map(|name| (if named { named_wide(name) } else { side }) + caret + px(6.)).sum::<i32>();
-        let named = room - wide(true) >= px(NAMED);
-        if !named && room - wide(false) < px(ONE_TAB) {
+        let widest = action.as_ref().map_or(0, |_| self.run_widest() + caret + px(6.)) + editor.as_deref().map_or(0, |name| self.named_wide(name, false) + caret + px(6.));
+        if end - x - widest < px(NAMED) {
             end -= side;
             strip.actions.push((Button::Folded, rect(end, side)));
             return end - px(6.);
         }
         if let Some(name) = editor.as_deref() {
-            let main = if named { named_wide(name) } else { side };
+            let main = self.named_wide(name, false);
             end -= caret;
             strip.actions.push((Button::Editors, rect(end, caret)));
             end -= main;
@@ -84,8 +115,7 @@ impl Bar {
             end -= px(6.);
         }
         if let Some(name) = action.as_deref() {
-            // Narrow, it keeps its first letters beside its icon.
-            let main = if named { named_wide(name) } else { side + self.wide(STYLE, &initials(name)) + px(2.) };
+            let main = self.named_wide(name, self.run_mark().is_some());
             end -= caret;
             strip.actions.push((Button::Actions, rect(end, caret)));
             end -= main;
@@ -93,6 +123,17 @@ impl Bar {
             end -= px(6.);
         }
         end
+    }
+
+    /// The mark before the action's name: how it stands, where it runs,
+    /// failed or did its work; none while it waits to be run.
+    fn run_mark(&self) -> Option<(Icon, usize)> {
+        match self.button_action()?.1 {
+            State::Running(_) => Some((Icon::Spinner(self.spin), 1)),
+            State::Failed(..) => Some((Icon::Problem, 4)),
+            State::Done(_) => Some((Icon::Complete, 3)),
+            State::Idle | State::Stopped(_) => None,
+        }
     }
 
     /// The editor Open In names, measured and placed anew.
@@ -128,29 +169,18 @@ impl Bar {
                 }
             }
             Button::Run => {
-                let (icon, name, state) = match self.button_action() {
-                    Some((action, state)) => (Some(action.glyph()), run_name(action, state), state),
-                    // "Add action…" promises no run: no play mark.
-                    None => (None, ADD.to_owned(), State::Idle),
+                let (name, state) = match self.button_action() {
+                    Some((action, state)) => (run_name(action, state), state),
+                    // "Add action…" promises no run: no mark.
+                    None => (ADD.to_owned(), State::Idle),
                 };
-                let (icon, tone) = match state {
-                    State::Running(_) => (Some(Icon::Spinner(self.spin)), Some(c.status[1])),
-                    State::Failed(..) => (Some(Icon::Problem), Some(c.status[4])),
-                    State::Done(_) => (icon, Some(c.status[3])),
-                    State::Idle | State::Stopped(_) => (icon, None),
-                };
-                let full = r.width > r.height + p.px(40.);
-                let at = Rect { x: r.x + p.px(PAD), width: p.px(16.), ..r };
-                if let Some(icon) = icon {
-                    p.sized(if full || r.width > r.height { at } else { r }, icon, if matches!(icon, Icon::Spinner(_)) { 14. } else { 15. }, tone.unwrap_or(ink));
+                let mut x = r.x + p.px(PAD);
+                if let Some((icon, tone)) = self.run_mark() {
+                    p.sized(Rect { x, width: p.px(16.), ..r }, icon, if matches!(icon, Icon::Spinner(_)) { 14. } else { 15. }, c.status[tone]);
+                    x += p.px(MARK);
                 }
-                let x = if icon.is_some() { r.x + p.px(PAD + 16. + 6.) } else { r.x + p.px(PAD) };
-                let ink = if state.running() { c.label } else if matches!(state, State::Failed(..)) { tone.unwrap_or(ink) } else { ink };
-                if full {
-                    p.text(Rect { x, width: r.x + r.width - x, ..r }, &name, STYLE, Align::Start, ink);
-                } else if r.width > r.height {
-                    p.text(Rect { x, width: r.x + r.width - x, ..r }, &initials(&name), STYLE, Align::Start, ink);
-                }
+                let ink = if state.running() { c.label } else if matches!(state, State::Failed(..)) { c.status[4] } else { ink };
+                p.text(Rect { x, width: r.x + r.width - x, ..r }, &name, STYLE, Align::Start, ink);
             }
             Button::Folded => {
                 let (icon, tone) = match self.button_action().map(|(_, state)| state) {
@@ -161,11 +191,8 @@ impl Bar {
                 p.sized(r, icon, if matches!(icon, Icon::Spinner(_)) { 14. } else { 15. }, tone.unwrap_or(ink));
             }
             Button::OpenIn => {
-                let named = r.width > r.height;
-                let at = if named { Rect { x: r.x + p.px(PAD), width: p.px(16.), ..r } } else { r };
-                p.sized(at, Icon::OpenOut, 15., ink);
-                if named && let Some(name) = self.editor {
-                    let x = r.x + p.px(PAD + 16. + 6.);
+                if let Some(name) = self.editor {
+                    let x = r.x + p.px(PAD);
                     p.text(Rect { x, width: r.x + r.width - x, ..r }, &format!("Open in {name}"), STYLE, Align::Start, ink);
                 }
             }
@@ -224,9 +251,4 @@ fn run_name(action: &Action, state: State) -> String {
         State::Failed(..) => format!("{} failed", action.name),
         _ => action.name.clone(),
     }
-}
-
-/// The first letters of an action's name, as a narrow button keeps them.
-fn initials(name: &str) -> String {
-    name.split_whitespace().next().unwrap_or(name).chars().take(4).collect()
 }

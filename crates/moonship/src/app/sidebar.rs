@@ -2882,6 +2882,12 @@ mod tests {
             }
             let more = place(&bar, "button more-tabs").unwrap();
             assert!(before < more.x && more.x + more.width < add.x && add.x + add.width <= card.x + card.width, "{more:?} {add:?}");
+            // It says how many it holds, and nothing after "+" reaches back
+            // over it.
+            let count = format!(" +{}", bar.more_tabs().len());
+            assert!(bar.describe().lines().any(|line| line.starts_with("button more-tabs ") && line.ends_with(&count)), "{count}: {}", bar.describe());
+            let panel = place(&bar, "button panel").unwrap();
+            assert!(more.width > more.height && add.x + add.width < panel.x, "{more:?} {add:?} {panel:?}");
         }
         // More than a few are shown only where each can be read; those few
         // also where it is tight.

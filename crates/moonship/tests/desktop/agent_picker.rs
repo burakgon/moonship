@@ -111,8 +111,8 @@ fn choosing_a_profile_its_model_and_effort_with_keys_and_presses() {
     reads(&mut app, "pick 1 ", " chosen Claude Code · Work | 24% left");
     see(&mut app, "\npicker-left 1 warning\n");
     // Flush with the composer, 6 points under it and as wide: in pixels,
-    // two to a point. Its foot has no Agents…: Edit profile… and New
-    // profile… are its doors there.
+    // two to a point. It has no Agents…: Edit Profile… and New Profile…
+    // are its doors there.
     let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!(card[..3], [300, 452, 1280], "{card:?}");
     see(&mut app, "\npicker-meter ");
@@ -192,10 +192,10 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     choose(&mut app, "claude@work claude-haiku-5-5 high");
     until(|| rows(&mut app).iter().any(|row| row == "Codex · Keys"));
     // Work: its arguments in a word, whole; at the end of the line Edit
-    // profile…, and the agent column ends in New profile….
+    // profile…, and the agent column ends in New Profile….
     reads(&mut app, "picker-starts line ", " whole | --chrome |  | --chrome");
-    assert!(line(&mut app, "button picker-edit ").ends_with(" Edit profile…"), "{}", app.scene());
-    assert!(line(&mut app, "button picker-add ").ends_with(" New profile…"), "{}", app.scene());
+    assert!(line(&mut app, "button picker-edit ").ends_with(" Edit Profile…"), "{}", app.scene());
+    assert!(line(&mut app, "button picker-add ").ends_with(" New Profile…"), "{}", app.scene());
     // Long: its arguments cut where the line ends, quietly two variables
     // after them; the tip says all of it.
     app.pick("Claude Code · Long");
@@ -209,7 +209,7 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     reads(&mut app, "picker-starts line ", " none |  | no extra arguments | ");
     app.pick("Codex · Keys");
     reads(&mut app, "picker-starts line ", " none |  | 1 variable | Variables: OPENAI_BASE_URL");
-    // Over the words the pointer stays an arrow; over Edit profile… it is
+    // Over the words the pointer stays an arrow; over Edit Profile… it is
     // a hand. Nothing in the line takes a key.
     app.pick("Claude Code · Long");
     reads(&mut app, "picker-starts line ", " NOTE");
@@ -219,7 +219,7 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     let [x, y, w, h] = rect_after_words(&line(&mut app, "button picker-edit "), 2);
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
     assert_eq!(app.ask("pointer").trim(), "ok link");
-    // Edit profile… opens the Agents page on Long, the caret at the end of
+    // Edit Profile… opens the Agents page on Long, the caret at the end of
     // its Arguments, the picker gone.
     app.click("button picker-edit");
     see(&mut app, "\nagents page ");
@@ -232,7 +232,7 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
         send_key(&mut app, ESCAPE, 0);
         !app.scene().contains("\nagents page ")
     });
-    // New profile… opens its form for the agent of the profile the picker
+    // New Profile… opens its form for the agent of the profile the picker
     // opened on: Codex.
     choose(&mut app, "codex@keys - -");
     app.click("button picker-add");
@@ -256,22 +256,22 @@ fn down_to(app: &mut App, keys: &str) {
 fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_goes_through_them() {
     let host = Client::new();
     let mut app = window(&host);
-    // Under the composer: ↓ past Terminal only is New profile…, which
+    // Under the composer: ↓ past Terminal only is New Profile…, which
     // chooses nothing; ↑ goes back to the row. On either, no profile is
-    // lit: the right side is one pane that says what it is, with no foot
+    // lit: the right side is one pane with nothing in it, and no foot
     // under it.
     choose(&mut app, "codex - -");
     rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal only"]);
     down_to(&mut app, "new-profile");
     chosen(&mut app, "- - -");
-    reads(&mut app, "picker-pane says ", " | Another sign-in, program or set of arguments for an agent.");
+    let pane = line(&mut app, "picker-pane ");
+    assert_eq!(pane.split(' ').count(), 5, "nothing said: {pane}");
     send_key(&mut app, UP, 0);
     see(&mut app, "\npicker-keys agent\n");
     chosen(&mut app, "- - -");
     rows_are(&mut app, &["Claude Code", "Claude Code · Work", "Codex", "*Terminal only"]);
-    reads(&mut app, "picker-pane says ", " | A Terminal in the workspace. No agent starts.");
     let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
-    let pane: Vec<i32> = line(&mut app, "picker-pane says ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    let pane: Vec<i32> = line(&mut app, "picker-pane ").split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!(pane[1] + pane[3], card[1] + card[3], "{pane:?} {card:?}");
     assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\npicker-starts ") && !app.scene().contains("\nbutton picker-edit "), "{}", app.scene());
     // Return on it opens the form of a new profile, for the agent of the
@@ -288,7 +288,7 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
         send_key(&mut app, ESCAPE, 0);
         !app.scene().contains("\nagents page ")
     });
-    // ↓ past the last model is Edit profile…, the model chosen held; ↑
+    // ↓ past the last model is Edit Profile…, the model chosen held; ↑
     // goes back to it, and Return there opens Work on the Agents page,
     // the caret in its Arguments.
     choose(&mut app, "claude@work claude-haiku-5-5 high");
@@ -323,43 +323,60 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     see(&mut app, "\npicker-keys effort\n");
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
-    // Under "+": ↓ past the last profile is New profile…, whose form is
+    // Under "+": ↓ past the last profile is New Profile…, whose form is
     // for the agent of the profile "+" opened on, not of the row the keys
-    // came from.
+    // came from; ↓ once more Agents…, the list's last row, and ↑ back.
     app.new_tab();
     see(&mut app, "\nagent-picker open ");
     until(|| app.scene().contains("\nbutton picker-add "));
     assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code | ")), "{:?}", app.picks());
     down_to(&mut app, "new-profile");
     assert!(app.picks().last().is_some_and(|row| row == "*Codex"), "{:?}", app.picks());
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys agents\n");
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys agents\n");
+    send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys new-profile\n");
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents page ");
     reads(&mut app, "button agents-new-agent local.claude ", " chosen | Claude Code");
-    // Wide, the rows of no profile say what each is too: the Browser
-    // (its stand-in here), Resume, the Terminal.
     until(|| {
         send_key(&mut app, ESCAPE, 0);
         !app.scene().contains("\nagents page ")
     });
+    // Return on Agents… opens the Agents page, the picker gone.
+    app.new_tab();
+    until(|| app.scene().contains("\nbutton picker-agents "));
+    down_to(&mut app, "agents");
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents page ");
+    assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
+    until(|| {
+        send_key(&mut app, ESCAPE, 0);
+        !app.scene().contains("\nagents page ")
+    });
+    // Wide, a row that is no profile makes it slim again: ↑ from Claude
+    // Code to the Browser (its stand-in here), and ↓ past the last profile
+    // to New Profile….
     assert!(app.ask("page on").starts_with("ok"));
     app.new_tab();
     until(|| app.scene().contains("\nbutton picker-add "));
-    let at = rows(&mut app).iter().position(|row| row.trim_start_matches('*') == "Claude Code").unwrap();
-    app.right_click(&format!("pick {at}"));
-    see(&mut app, "\nagent-picker open wide ");
-    for (row, says) in [
-        ("Browser", "A page in the built-in browser, beside your Terminals."),
-        ("Resume a conversation…", "Go on with an earlier conversation of this project."),
-        ("Terminal", "A Terminal in the workspace. No agent starts."),
-    ] {
-        assert!(rows(&mut app).iter().any(|name| name.trim_start_matches('*') == row), "{:?}", rows(&mut app));
-        until(|| rows(&mut app).iter().any(|name| *name == format!("*{row}")) || {
-            send_key(&mut app, UP, 0);
-            false
-        });
-        reads(&mut app, "picker-pane says ", &format!(" | {says}"));
-        assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\nbutton picker-edit "), "{}", app.scene());
-    }
+    let wide = |app: &mut App| {
+        let at = rows(app).iter().position(|row| row.trim_start_matches('*') == "Claude Code").unwrap();
+        app.right_click(&format!("pick {at}"));
+        see(app, "\nagent-picker open wide ");
+    };
+    wide(&mut app);
+    until(|| rows(&mut app).iter().any(|name| name == "*Browser") || {
+        send_key(&mut app, UP, 0);
+        false
+    });
+    see(&mut app, "\nagent-picker open ");
+    assert!(!app.scene().contains("\nagent-picker open wide ") && !app.scene().contains("\npicker-pane ") && column(&mut app, "model").is_empty(), "{}", app.scene());
+    wide(&mut app);
+    down_to(&mut app, "new-profile");
+    assert!(!app.scene().contains("\nagent-picker open wide ") && !app.scene().contains("\npicker-model "), "{}", app.scene());
 }
 
 #[test]
@@ -628,8 +645,8 @@ fn inside(r: [i32; 4], within: [i32; 4]) -> bool {
 /// the card, and each of its middle inside what scrolls.
 #[track_caller]
 fn told_through(app: &mut App, size: [i32; 2]) -> (std::collections::BTreeSet<String>, bool) {
-    const MIDDLE: [&str; 6] = ["pick ", "picker-model ", "picker-effort ", "button picker-add ", "picker-starts line ", "button picker-edit "];
-    const FOOT: [&str; 4] = ["button picker-open ", "button picker-agents ", "picker-open-as ", "picker-find field "];
+    const MIDDLE: [&str; 7] = ["pick ", "picker-model ", "picker-effort ", "button picker-add ", "button picker-agents ", "picker-starts line ", "button picker-edit "];
+    const FOOT: [&str; 3] = ["button picker-open ", "picker-open-as ", "picker-find field "];
     let mut told = std::collections::BTreeSet::new();
     let mut scrolled = false;
     loop {

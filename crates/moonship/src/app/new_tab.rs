@@ -421,19 +421,6 @@ pub fn window_name(window: &crate::usage::Window) -> String {
     }
 }
 
-/// A window of a plan in words, the same in every place: its scope and
-/// kind, what is left, and where `resets`, when it starts anew:
-/// `Week 24% left · resets Sat 00:00`, `5 hours 97% left`.
-#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
-fn words_of(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
-    let name = window_name(window);
-    let when = window.resets.filter(|_| resets).map(|at| format!(" · resets {}", crate::usage::when(at, now, offset))).unwrap_or_default();
-    match left_of(window) {
-        (_, Tone::Error) => (format!("{name} used up{when}"), Tone::Error),
-        (left, tone) => (format!("{name} {left}% left{when}"), tone),
-    }
-}
-
 /// What is left of a window, in whole percent, and the tone it is said
 /// in, wherever it is said: plain, the warning colour under a quarter, and
 /// the error colour where nothing is.
@@ -458,16 +445,6 @@ pub fn left_words(window: &crate::usage::Window, now: u64, offset: i64) -> Strin
     }
 }
 
-/// The same, short, where there is no room for when: `19% left`, or
-/// `used up until 09:00`, which says when it is used up for.
-#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
-pub fn left_short(window: &crate::usage::Window, now: u64, offset: i64) -> String {
-    match left_of(window) {
-        (_, Tone::Error) => left_words(window, now, offset),
-        (left, _) => format!("{left}% left"),
-    }
-}
-
 /// `words` with a capital first letter, as a line begins.
 pub fn capital_first(words: &str) -> String {
     let mut chars = words.chars();
@@ -483,35 +460,6 @@ pub fn shown_window(told: &Told) -> Option<&crate::usage::Window> {
     }
 }
 
-/// Every window of a plan in words, each in its own tone, the one shown
-/// first. A window with little left says when it starts anew right after
-/// it; where every one that says so starts anew at the same moment, and
-/// they stand together, it is said once, after the last of them:
-/// `Fable week 14% left · Week 24% left · resets Sat 00:00`.
-#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
-pub fn reading(usage: &Usage, show: Option<usize>, now: u64, offset: i64) -> Vec<(String, Tone)> {
-    reading_as(usage, show, now, offset, low)
-}
-
-/// The same, saying when a window starts anew wherever `resets` says.
-#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
-fn reading_as(usage: &Usage, show: Option<usize>, now: u64, offset: i64, resets: fn(&crate::usage::Window) -> bool) -> Vec<(String, Tone)> {
-    let first = show.and_then(|at| usage.windows.get(at));
-    let rest = usage.windows.iter().enumerate().filter(|(at, _)| Some(*at) != show.filter(|_| first.is_some())).map(|(_, window)| window);
-    let order: Vec<_> = first.into_iter().chain(rest).collect();
-    let resetting: Vec<usize> = (0..order.len()).filter(|&at| resets(order[at]) && order[at].resets.is_some()).collect();
-    let once = resetting.len() > 1 && resetting.windows(2).all(|pair| pair[1] == pair[0] + 1 && order[pair[1]].resets == order[pair[0]].resets);
-    let mut parts = Vec::new();
-    for (at, window) in order.iter().enumerate() {
-        parts.push(words_of(window, !once && resets(window), now, offset));
-        if let Some(when) = window.resets.filter(|_| once && resetting.last() == Some(&at)) {
-            let tone = if resetting.iter().any(|&at| order[at].used >= 100.0) { Tone::Error } else { Tone::Warning };
-            parts.push((format!("resets {}", crate::usage::when(when, now, offset)), tone));
-        }
-    }
-    parts
-}
-
 /// The ink of a tone, in the card's own colours.
 pub fn ink(tone: Tone, theme: &Theme) -> Rgb {
     let c = &theme.chrome;
@@ -520,34 +468,6 @@ pub fn ink(tone: Tone, theme: &Theme) -> Rgb {
         Tone::Warning => theme.status_label("blocked"),
         Tone::Error => theme.status_label("error"),
     }
-}
-
-/// What the options' head says of a profile's plan: its windows, or
-/// `signed out`.
-#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
-pub fn head_parts(told: &Told, now: u64, offset: i64) -> Vec<(String, Tone)> {
-    match told {
-        Told::Problem(Problem::SignedOut) => vec![("signed out".into(), Tone::Plain)],
-        Told::Problem(_) => Vec::new(),
-        Told::Left(usage, show) => reading(usage, *show, now, offset),
-    }
-}
-
-/// Every window of a plan in words, the shown one first, each saying when
-/// it starts anew, however much is left: what a chip of the bar at the
-/// bottom tells under the pointer.
-#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
-pub fn tip_words(told: &Told, now: u64, offset: i64) -> String {
-    match told {
-        Told::Left(usage, show) => reading_as(usage, *show, now, offset, |_| true).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · "),
-        told => head_words(told, now, offset),
-    }
-}
-
-/// The same as words alone.
-#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
-pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
-    head_parts(told, now, offset).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · ")
 }
 
 /// The words a start of `profile` sends its computer: a chat or the
@@ -580,7 +500,6 @@ pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usage::Window;
 
     fn profile(id: &str, title: &str, model: &str, effort: &str) -> Profile {
         let (agent, name) = id.split_once('@').map_or((id, ""), |(agent, _)| (agent, title.rsplit(" · ").next().unwrap()));
@@ -618,54 +537,6 @@ mod tests {
         assert_eq!(last.profile("/moon", &profiles), None);
         set_defaults(None, None);
         assert_eq!(LastStart::read(&crate::json::parse(r#"{"version":1,"workspaces":[]}"#).unwrap()), None);
-    }
-
-    fn usage(windows: &[(Kind, &str, f32, Option<u64>)]) -> Usage {
-        Usage { plan: "Max".into(), windows: windows.iter().map(|&(kind, scope, used, resets)| Window { kind, scope: scope.into(), used, resets, binds: false }).collect(), ..Default::default() }
-    }
-
-    #[test]
-    fn every_window_of_a_plan_is_named_the_one_shown_first() {
-        // Thursday 2026-12-17 12:00 UTC, in a zone three hours east.
-        let (now, east) = (1_797_508_800, 3 * 3600);
-        let friday = now + 30 * 3600;
-        let week = usage(&[(Kind::Week, "", 76., Some(friday)), (Kind::Week, "Fable", 86., Some(friday)), (Kind::FiveHours, "", 3., None)]);
-        // Every window in the same words, the one shown first; when those
-        // with little left start anew together is said once.
-        assert_eq!(head_words(&Told::Left(week.clone(), Some(1)), now, east), "Fable week 14% left · Week 24% left · resets Fri 21:00 · 5 hours 97% left");
-        assert_eq!(head_words(&Told::Left(week, Some(2)), now, east), "5 hours 97% left · Week 24% left · Fable week 14% left · resets Fri 21:00");
-        let up = usage(&[(Kind::Month, "GPT-6", 100., None), (Kind::Other, "", 10., None)]);
-        assert_eq!(head_words(&Told::Left(up, None), now, east), "GPT-6 month used up · Limit 90% left");
-    }
-
-    #[test]
-    fn each_window_reads_in_its_own_tone_and_says_when_it_starts_anew_after_itself_or_once_for_all() {
-        // Thursday 2026-12-17 12:00 UTC, in a zone three hours east.
-        let (now, east) = (1_797_508_800, 3 * 3600);
-        let (friday, evening) = (now + 30 * 3600, now + 6 * 3600);
-        let read = |windows: &[(Kind, &str, f32, Option<u64>)]| reading(&usage(windows), None, now, east);
-        let part = |words: &str, tone| (words.to_owned(), tone);
-        // None low: nothing says when it starts anew.
-        assert_eq!(read(&[(Kind::Week, "", 40., Some(friday)), (Kind::FiveHours, "", 3., Some(evening))]), [part("Week 60% left", Tone::Plain), part("5 hours 97% left", Tone::Plain)]);
-        // One low: it says so right after itself, in its tone.
-        assert_eq!(read(&[(Kind::Week, "", 40., Some(friday)), (Kind::Week, "Fable", 86., Some(friday))]), [part("Week 60% left", Tone::Plain), part("Fable week 14% left · resets Fri 21:00", Tone::Warning)]);
-        // Two low that start anew at the same moment: once, after both.
-        assert_eq!(
-            read(&[(Kind::Week, "", 76., Some(friday)), (Kind::Week, "Fable", 86., Some(friday)), (Kind::FiveHours, "", 3., None)]),
-            [part("Week 24% left", Tone::Warning), part("Fable week 14% left", Tone::Warning), part("resets Fri 21:00", Tone::Warning), part("5 hours 97% left", Tone::Plain)]
-        );
-        // Two low that start anew at different moments: each after itself.
-        assert_eq!(
-            read(&[(Kind::FiveHours, "", 90., Some(evening)), (Kind::Week, "", 100., Some(friday))]),
-            [part("5 hours 10% left · resets 21:00", Tone::Warning), part("Week used up · resets Fri 21:00", Tone::Error)]
-        );
-        // The same moment, but a window with more left between them: each.
-        assert_eq!(
-            read(&[(Kind::Week, "", 76., Some(friday)), (Kind::FiveHours, "", 3., Some(evening)), (Kind::Week, "Fable", 100., Some(friday))]),
-            [part("Week 24% left · resets Fri 21:00", Tone::Warning), part("5 hours 97% left", Tone::Plain), part("Fable week used up · resets Fri 21:00", Tone::Error)]
-        );
-        let up = read(&[(Kind::Week, "", 100., Some(friday)), (Kind::Week, "Fable", 90., Some(friday))]);
-        assert_eq!(up.last(), Some(&part("resets Fri 21:00", Tone::Error)));
     }
 
     #[test]

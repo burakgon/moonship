@@ -228,8 +228,11 @@ fn wide_it_names_what_each_window_of_a_plan_has_left_and_a_model_found_opens_wit
     column_is(&mut app, "effort", &["Default", "Low", "*High"]);
     see(&mut app, "\npicker-meter Week 24% warning\n");
     see(&mut app, "\npicker-meter Fable 14% warning\n");
-    see(&mut app, "\nbutton picker-open ");
-    assert!(!app.scene().contains("\nbutton picker-agents "), "{}", app.scene());
+    // Open, what Return does, with its key; Agents… stays the last row of
+    // the list, under New Profile….
+    assert!(line(&mut app, "button picker-open ").ends_with(" Open ⏎"), "{}", app.scene());
+    let (add, agents) = (rect_after(&mut app, "button picker-add "), rect_after(&mut app, "button picker-agents "));
+    assert!(agents[0] == add[0] && agents[1] > add[1], "{}", app.scene());
     // 682 points wide, or as wide as the main area less eight points of
     // air on each side where that is narrower: never over the panel beside
     // it.
@@ -310,7 +313,7 @@ fn a_computer_without_an_agent_says_so_under_the_rows_while_nothing_is_typed() {
     assert_eq!(rows_but_browser(&mut app), ["Terminal"]);
     let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     see(&mut app, &format!(" No agent was found on {here}\n"));
-    // Under the rows, as tall as one, and the foot's "Agents…" stays.
+    // Under the rows, as tall as one; Agents… stays, the list's last row.
     let last = app.picks().len() - 1;
     let [x, y, width, height] = rect_after(&mut app, &format!("pick {last} "));
     let note = rect_after(&mut app, "picker-note ");

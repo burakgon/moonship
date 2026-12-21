@@ -60,11 +60,11 @@ fn window(host: &Client) -> App {
     app
 }
 
-/// Opens the Agents page from the start card's foot.
+/// Opens the Agents page from the start card's last row.
 #[track_caller]
 fn open_page(app: &mut App) {
     until(|| !app.new_tab().is_empty());
-    // Its foot has Agents… once the computer has told its profiles.
+    // Its list ends in Agents… once the computer has told its profiles.
     see(app, "\nbutton picker-agents ");
     app.click("button picker-agents");
     see(app, "\nagents page ");

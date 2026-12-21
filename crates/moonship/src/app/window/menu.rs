@@ -630,7 +630,9 @@ impl Viewer {
             Button::More => {
                 let Some(bar) = &self.bar else { return false };
                 for (tab, title) in bar.more_tabs() {
+                    let icon = bar.tab_icon(&tab, &self.theme);
                     menu.add(title, Offer::Tab(tab));
+                    menu.icon(icon);
                 }
             }
             Button::PageMenu(key) => return self.page_menu(view, key),

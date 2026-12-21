@@ -359,8 +359,12 @@ pub enum Action {
     See(super::tidy::Seeing),
     /// Lets go of the rows chosen.
     LetGo,
-    /// The bar of the rows chosen, pressed where it has no button.
-    Chosen,
+    /// A press on the bar of the rows chosen where it has no button: it
+    /// does nothing but keep the press off the rows under the bar.
+    BlocksPresses,
+    /// The menu of the "…" of that bar: what else is done to the rows
+    /// chosen, all together.
+    ChosenMenu,
     /// A temp project on a computer, from the "+" of its heading with the
     /// modifier held: in the folder in front, or in the home of another.
     Temp(String),
@@ -425,6 +429,10 @@ pub(super) enum Kind {
     Temp(usize, usize),
     TempMore(usize, usize),
     TempClose(usize, usize),
+    /// Under a computer's heading, where what the list shows leaves none of
+    /// its projects: that nothing matches, and the way back to all of it.
+    Nothing(usize),
+    ShowAll(usize),
 }
 
 /// Where a row's icon has its middle and where its words begin, in points
@@ -642,6 +650,9 @@ impl List {
             }
             Kind::TempMore(..) => Action::TempMenu(self.entry(kind)?.1.workspace.clone()),
             Kind::TempClose(..) => Action::CloseTemp(self.entry(kind)?.1.workspace.clone()),
+            Kind::Nothing(_) => return None,
+            // What the filter's "All" does: its two switches stay.
+            Kind::ShowAll(_) => Action::See(tidy::Seeing { filter: tidy::Filter::All, ..self.seeing }),
         })
     }
 
@@ -1254,6 +1265,9 @@ impl Bar {
             let mut row = 0;
             let mut archived = 0;
             let mut archived_told = false;
+            // How many projects what the list shows left out, and how many
+            // it showed.
+            let (mut hidden, mut shown_any) = (0, false);
             // Whether the block before left room under it.
             let mut spaced = false;
             while row < group.rows.len() {
@@ -1279,9 +1293,11 @@ impl Bar {
                 // While the list shows less than all, a project with none of
                 // it shown has no heading either.
                 if self.list.seeing.filter != tidy::Filter::All && seen.is_empty() {
+                    hidden += 1;
                     row += block.len();
                     continue;
                 }
+                shown_any = true;
                 // A temp project is a row of two lines: eight points under
                 // the projects, and four under the one before it.
                 let apart = block[0].temp;
@@ -1323,11 +1339,25 @@ impl Bar {
                 }
                 row += block.len();
             }
+            // None of its projects is shown: it says so under its heading,
+            // with the way back to all of them, before what is archived.
+            if hidden > 0 && !shown_any {
+                y += px(7.);
+                put(&mut y, 10., 22., Kind::Nothing(at));
+                put(&mut y, 10., 24., Kind::ShowAll(at));
+                y += px(6.);
+            }
             if archived > 0 && !archived_told {
                 put(&mut y, 10., 26., Kind::Archived(at, archived));
             }
             if group.bare && group.connected() {
                 put(&mut y, 10., 34., Kind::Folder(at));
+            }
+        }
+        // The way back to all of it is pressed on its words alone.
+        for place in &mut places {
+            if let Kind::ShowAll(_) = place.kind {
+                place.rect = Rect { x: px(14.), width: self.wide(Style::Tab, tidy::SHOW_ALL) + px(12.), ..place.rect };
             }
         }
         // The place to start something, at the end of each heading.
@@ -1456,7 +1486,8 @@ impl Bar {
         if !self.owns(x) {
             return None;
         }
-        let fixed = self.fixed().into_iter().find(|(rect, _)| rect.contains(x, y)).map(|(_, action)| action);
+        // Where two meet, the one drawn last, over the other.
+        let fixed = self.fixed().into_iter().rfind(|(rect, _)| rect.contains(x, y)).map(|(_, action)| action);
         fixed.or_else(|| self.list.action(self.place_at(x, y)?.kind))
     }
 
@@ -1517,12 +1548,14 @@ impl Bar {
                 Kind::Archived(group, _) => {
                     if self.list.groups.get(group).is_some_and(|g| self.list.archived.contains(&g.name)) { "Leave the archived projects out".into() } else { "Show the archived projects".into() }
                 }
+                // They say what they are.
+                Kind::Nothing(_) | Kind::ShowAll(_) => return None,
             }));
         }
         if self.list_action_at(x, y) == Some(Action::Bell) {
             return Some(Button::Bell.tip(self.bell_count()).into());
         }
-        if let Some((_, tip)) = self.list_action_at(x, y).as_ref().and_then(Bar::chosen_words).filter(|(_, tip)| !tip.is_empty()) {
+        if let Some(tip) = self.list_action_at(x, y).as_ref().and_then(Bar::chosen_tip) {
             return Some(tip.into());
         }
         use crate::app::menus::Command;
@@ -1685,6 +1718,16 @@ impl Bar {
                 }
                 let x = r.x + p.px(WORDS);
                 p.text(Rect { x, width: r.x + r.width - x - p.px(10.), ..r }, &self.archived_words(group, count), Style::Note, Align::Start, if over { c.secondary } else { c.tertiary });
+            }
+            Kind::Nothing(_) => {
+                let x = r.x + p.px(10.);
+                p.text(Rect { x, width: end - x, ..r }, self.list.seeing.filter.nothing(), Style::Message, Align::Start, c.secondary);
+            }
+            Kind::ShowAll(_) => {
+                if over {
+                    p.fill(r, 6., c.hover);
+                }
+                p.text(Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r }, tidy::SHOW_ALL, Style::Tab, Align::Start, if over { c.label } else { crate::app::look::link_ink(theme) });
             }
             Kind::Quick(_, _, _, quick) => {
                 let row = Bar::quick_row(place.kind);
@@ -2008,7 +2051,7 @@ impl Bar {
                 [(style, row.name.as_str()), (Style::Name, row.project.as_str()), (Style::Age, row.age.as_str())].into_iter().chain(agents).chain(helpers)
             });
             std::iter::once((Style::Section, group.title())).chain(names)
-        }).chain(temp::TEXTS)
+        }).chain(temp::TEXTS).chain(tidy::TEXTS)
     }
 
     /// Whether an arc turns in the list. One that nobody sees, scrolled away
@@ -2055,11 +2098,7 @@ impl Bar {
                     let said = if words.is_empty() { String::new() } else { format!(" | {words}{tone}") };
                     (page.word(), format!("{}{lit}{said}", page.name()).into())
                 }
-                ref chosen if Bar::chosen_words(chosen).is_some() => {
-                    let (name, _) = Bar::chosen_words(chosen).unwrap_or_default();
-                    let count = if action == Action::Chosen { self.list.picked.len().to_string() } else { String::new() };
-                    (name, count.into())
-                }
+                ref chosen if let Some((name, said)) = self.chosen_words(chosen) => (name, said.into()),
                 Action::Notice => ("notice", self.notice().map(|(_, text, _)| text).unwrap_or_default()),
                 _ => continue,
             };
@@ -2148,6 +2187,13 @@ impl Bar {
                 Kind::Archived(group, count) => {
                     let Some(g) = self.list.groups.get(group) else { continue };
                     let _ = writeln!(out, "list-archived {} {rect} {}", g.name, self.archived_words(group, count));
+                }
+                Kind::Nothing(group) => {
+                    let Some(g) = self.list.groups.get(group) else { continue };
+                    let _ = writeln!(out, "list-nothing {} {rect} {}", g.name, self.list.seeing.filter.nothing());
+                }
+                Kind::ShowAll(_) => {
+                    let _ = writeln!(out, "button list-show-all {rect} {}", tidy::SHOW_ALL);
                 }
             }
         }
@@ -2902,5 +2948,107 @@ mod tests {
         bar.projects.index();
         bar.note_temps();
         assert!(!see(&mut bar).contains("Old_notes"));
+    }
+
+    /// The line of the scene that begins so, and its rectangle.
+    fn told_at(scene: &str, start: &str) -> Option<(String, Rect)> {
+        let line = scene.lines().find(|line| line.starts_with(start))?;
+        let n: Vec<i32> = line[start.len()..].split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+        Some((line.to_owned(), Rect { x: n[0], y: n[1], width: n[2], height: n[3] }))
+    }
+
+    #[test]
+    fn rows_chosen_together_have_a_bar_that_says_how_many_and_marks_them_done_by_name() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
+        agent(&mut bar, 1, "working", "Reading");
+        agent(&mut bar, 2, "idle", "Looks right");
+        shown(&mut bar);
+        let rows = vec![("local".to_owned(), Row::Terminal(1)), ("local".to_owned(), Row::Terminal(2))];
+        bar.list.picked.clone_from(&rows);
+        bar.lay_out_list();
+        // A card at the list's foot: how many, Mark as Done by its name,
+        // then "…" and ×, each square.
+        let scene = bar.describe();
+        let (card, card_r) = told_at(&scene, "button list-chosen ").unwrap();
+        let (done, done_r) = told_at(&scene, "button list-chosen-done ").unwrap();
+        let (_, more_r) = told_at(&scene, "button list-chosen-more ").unwrap();
+        let (_, go_r) = told_at(&scene, "button list-chosen-let-go ").unwrap();
+        assert!(card.ends_with(" 2") && done.ends_with(" Mark as Done"), "{scene}");
+        assert_eq!((more_r.width, more_r.height, go_r.width, go_r.height, done_r.height), (30, 30, 30, 30, 24));
+        assert!(done_r.x + done_r.width < more_r.x && more_r.x + more_r.width < go_r.x && go_r.x + go_r.width < card_r.x + card_r.width, "{scene}");
+        // Each does what it says; the card under them does nothing.
+        assert_eq!(press(&bar, "button list-chosen-done"), Some(Action::Put { rows: rows.clone(), how: How::Done }));
+        assert_eq!(press(&bar, "button list-chosen-more"), Some(Action::ChosenMenu));
+        assert_eq!(press(&bar, "button list-chosen-let-go"), Some(Action::LetGo));
+        assert_eq!(bar.list_action_at(f64::from(card_r.x + 4), f64::from(card_r.y + card_r.height / 2)), Some(Action::BlocksPresses));
+        // Its menu opens from the "…"'s left edge, over the whole bar.
+        assert_eq!(bar.chosen_more(), Some(Rect { x: more_r.x, width: more_r.width, ..card_r }));
+        // The pointer on them: the key of Mark as Done, what the others do.
+        use crate::app::{menus::Command, shortcuts::hint};
+        assert_eq!(Bar::chosen_tip(&Action::Put { rows: rows.clone(), how: How::Done }), Some(hint("Mark as Done", Command::MarkDone)));
+        assert_eq!((Bar::chosen_tip(&Action::ChosenMenu).as_deref(), Bar::chosen_tip(&Action::LetGo).as_deref(), Bar::chosen_tip(&Action::BlocksPresses)), (Some("More"), Some("Let go (Esc)"), None));
+        // All of them Done: it brings them back.
+        let done = Placed { put: Put::Done, at: 100, why: crate::rows::Why::Person };
+        bar.sidebar.list = crate::rows::Told { marks: vec![(Row::Terminal(1), done), (Row::Terminal(2), done)], ..crate::rows::Told::default() };
+        bar.lay_out_list();
+        let scene = bar.describe();
+        assert!(told_at(&scene, "button list-chosen-back ").is_some_and(|(line, _)| line.ends_with(" Mark as Not Done")) && !scene.contains("\nbutton list-chosen-done "), "{scene}");
+        assert_eq!(press(&bar, "button list-chosen-back"), Some(Action::Put { rows: rows.clone(), how: How::Back }));
+        // In the narrowest list, a dozen chosen and all of them Done, the
+        // widest button is whole and the count gives way to it: the number
+        // alone, or nothing.
+        let ids: Vec<u32> = (1..=12).collect();
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &ids)]);
+        for &id in &ids {
+            agent(&mut bar, id, "idle", "Looks right");
+        }
+        bar.sidebar.list = crate::rows::Told { marks: ids.iter().map(|&id| (Row::Terminal(id), done)).collect(), ..crate::rows::Told::default() };
+        bar.set_width(size::LEAST_WIDTH);
+        shown(&mut bar);
+        bar.list.picked = ids.iter().map(|&id| ("local".to_owned(), Row::Terminal(id))).collect();
+        bar.lay_out_list();
+        let scene = bar.describe();
+        let (_, card_r) = told_at(&scene, "button list-chosen ").unwrap();
+        let (back, button) = told_at(&scene, "button list-chosen-back ").unwrap();
+        let (_, more_r) = told_at(&scene, "button list-chosen-more ").unwrap();
+        assert!(back.ends_with(" Mark as Not Done") && card_r.width == 220, "{scene}");
+        assert!(button.x > card_r.x && button.x + button.width < more_r.x && f64::from(button.width) > Style::Quiet.wide("Mark as Not Done"), "{scene}");
+        let theme = Theme::named("dark").unwrap();
+        let counts: Vec<(String, i32)> = bar.marks(&theme).iter().filter_map(|mark| match mark {
+            Mark::Label { text, style: Style::Title, x, y, .. } if *y >= card_r.y && *y < card_r.y + card_r.height && *x < button.x => Some((text.to_string(), *x)),
+            _ => None,
+        }).collect();
+        assert!(counts.iter().all(|(words, x)| (words == "12 chosen" || words == "12") && x + (Style::Title.wide(words)).ceil() as i32 <= button.x), "{counts:?}");
+    }
+
+    #[test]
+    fn a_computer_whose_projects_the_filter_leaves_out_says_so_under_its_heading_and_show_all_brings_them_back() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
+        agent(&mut bar, 1, "working", "Reading");
+        agent(&mut bar, 2, "idle", "Looks right");
+        // All, or a filter that leaves a project: no such line.
+        for filter in [Filter::All, Filter::Working] {
+            bar.list.seeing.filter = filter;
+            shown(&mut bar);
+            let scene = bar.describe();
+            assert!(!scene.contains("\nlist-nothing ") && !scene.contains("\nbutton list-show-all "), "{scene}");
+        }
+        // Needs You leaves out both: under the computer's heading what it
+        // matches, and the way back to all of them right under it.
+        bar.list.seeing.filter = Filter::NeedsYou;
+        assert!(names(&mut bar).is_empty());
+        let scene = bar.describe();
+        let (heading, heading_r) = told_at(&scene, "computer local ").unwrap();
+        let (nothing, nothing_r) = told_at(&scene, "list-nothing local ").unwrap();
+        let (_, all_r) = told_at(&scene, "button list-show-all ").unwrap();
+        assert!(nothing.ends_with(" Nothing matches Needs You."), "{scene}");
+        assert!(heading_r.y + heading_r.height <= nothing_r.y && nothing_r.y + nothing_r.height <= all_r.y && all_r.y - nothing_r.y < 30, "{heading} {scene}");
+        // Pressed on its words alone, and as it reads.
+        assert!(all_r.x == 14 && all_r.width < 100, "{all_r:?}");
+        let seeing = bar.list.seeing;
+        assert_eq!(press(&bar, "button list-show-all"), Some(Action::See(Seeing { filter: Filter::All, ..seeing })));
+        assert_eq!(bar.list_action_at(f64::from(nothing_r.x + 20), f64::from(nothing_r.y + nothing_r.height / 2)), None);
+        // Each filter in its own words.
+        assert_eq!([Filter::NeedsYou, Filter::Working, Filter::MineToday].map(Filter::nothing), ["Nothing matches Needs You.", "Nothing matches Working.", "Nothing matches Mine Today."]);
     }
 }

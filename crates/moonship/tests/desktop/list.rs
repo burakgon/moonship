@@ -453,3 +453,122 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     app.choose("Unarchive");
     until(|| !app.scene().contains("\nlist-archived "));
 }
+
+/// Presses what the scene names with ⌘ held, as a person chooses one more
+/// row.
+fn press_with_command(app: &mut App, what: &str) {
+    let (x, y) = app.center_of(what);
+    app.ask(&format!("mouse down 0 {x} {y} 1 command"));
+    app.ask(&format!("mouse up 0 {x} {y} 1 command"));
+}
+
+/// Orbit, a repository with a first commit, and two workspaces of it:
+/// Search and Draw. A project's own folder is no row to choose; its
+/// workspaces are.
+fn two_workspaces(host: &Client) {
+    github_fixture(host);
+    let git = |args: &[&str]| {
+        let out = Command::new("/usr/bin/git")
+            .current_dir(host.0.join("Orbit"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &host.0)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    std::fs::write(host.0.join("Orbit/README.md"), "# Orbit\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "First"]);
+    let list = host.ok(&["projects", "list"]);
+    let id = first_workspace(&list).to_owned();
+    for name in ["Search", "Draw"] {
+        host.ok(&["projects", "create", &id, name]);
+    }
+}
+
+/// How many rows the bar of the rows chosen says, if it stands.
+fn chosen(app: &mut App) -> Option<String> {
+    app.scene().lines().find_map(|line| line.strip_prefix("button list-chosen ")).and_then(|line| line.rsplit(' ').next()).map(str::to_owned)
+}
+
+#[test]
+fn rows_chosen_together_have_a_bar_whose_more_snoozes_or_archives_them_all() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1280 800");
+    until(|| {
+        let rows = rows(&mut app);
+        rows.contains(&"Search".to_owned()) && rows.contains(&"Draw".to_owned())
+    });
+    // ⌘ on a row chooses it, and on another both: the bar at the list's
+    // foot says how many, Mark as Done by its name, "…", ×.
+    let both = |app: &mut App| {
+        press_with_command(app, "workspace local.Search");
+        until(|| chosen(app).is_some());
+        if chosen(app).as_deref() == Some("1") {
+            press_with_command(app, "workspace local.Draw");
+        }
+        until(|| chosen(app).as_deref() == Some("2"));
+    };
+    both(&mut app);
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("button list-chosen-done ") && line.ends_with(" Mark as Done")), "{scene}");
+    assert!(scene.contains("\nbutton list-chosen-more ") && scene.contains("\nbutton list-chosen-let-go "), "{scene}");
+    // × lets go of them.
+    app.click("button list-chosen-let-go");
+    until(|| chosen(&mut app).is_none());
+    // Its "…": Snooze… and, both being workspaces, Archive; over the bar,
+    // from the "…"'s left edge.
+    both(&mut app);
+    app.click("button list-chosen-more");
+    until(|| app.menu() == ["Snooze…", "Archive"]);
+    let scene = app.scene();
+    let (bar, more, menu) = (rect_of(&scene, "button list-chosen "), rect_of(&scene, "button list-chosen-more "), rect_of(&scene, "menu shown "));
+    assert!(menu[0] == more[0] && menu[1] + menu[3] <= bar[1], "{menu:?} over {bar:?}: {scene}");
+    // Snooze… offers the times to snooze them until; Esc puts it away.
+    app.choose("Snooze…");
+    until(|| app.menu().last().is_some_and(|item| item == "Until a Time…"));
+    see(&mut app, "\nmenu shown ");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nmenu shown "));
+    // Archive puts both away, and the bar with them.
+    if chosen(&mut app).as_deref() != Some("2") {
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| chosen(&mut app).is_none());
+        both(&mut app);
+    }
+    app.click("button list-chosen-more");
+    until(|| app.menu() == ["Snooze…", "Archive"]);
+    app.choose("Archive");
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains(" Archived ") && line.ends_with(" | Undo")));
+    until(|| {
+        let rows = rows(&mut app);
+        !rows.contains(&"Search".to_owned()) && !rows.contains(&"Draw".to_owned())
+    });
+    assert!(chosen(&mut app).is_none(), "{}", app.scene());
+}
+
+#[test]
+fn a_filter_that_leaves_out_every_project_says_so_under_the_computer_and_show_all_brings_them_back() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Editor");
+    let mut app = window(&host, "1280 800");
+    until(|| rows(&mut app).contains(&"Orbit".to_owned()));
+    app.click("button list-filter");
+    until(|| app.menu().iter().any(|item| item == "Needs You"));
+    app.choose("Needs You");
+    // None of its projects needs you: under its heading it says so, with
+    // the way back to all of them right under the words.
+    until(|| app.scene().lines().any(|line| line.starts_with("list-nothing local ") && line.ends_with(" Nothing matches Needs You.")));
+    assert!(rows(&mut app).is_empty(), "{}", app.scene());
+    let scene = app.scene();
+    let (computer, nothing, all) = (rect_of(&scene, "computer local "), rect_of(&scene, "list-nothing local "), rect_of(&scene, "button list-show-all "));
+    assert!(computer[1] + computer[3] <= nothing[1] && nothing[1] + nothing[3] <= all[1], "{}", app.scene());
+    app.click("button list-show-all");
+    until(|| rows(&mut app).contains(&"Orbit".to_owned()) && !app.scene().contains("\nlist-nothing "));
+    assert!(app.scene().lines().any(|line| line.starts_with("button list-filter ") && line.contains(" all ")), "{}", app.scene());
+}

@@ -685,10 +685,33 @@ impl Bar {
 /// points.
 pub(super) const CHOSEN: f64 = 48.;
 
+/// What the bar's one named button does to all the rows chosen.
+const DONE: &str = "Mark as Done";
+const NOT_DONE: &str = "Mark as Not Done";
+/// What a computer's list says where what it shows leaves none of its
+/// projects, and the way back to all of them.
+pub(super) const SHOW_ALL: &str = "Show All";
+
+/// The texts the list has to know the width of, of what is tidy's own.
+pub(super) const TEXTS: [(Style, &str); 4] = [(Style::Message, Filter::NeedsYou.nothing()), (Style::Message, Filter::Working.nothing()), (Style::Message, Filter::MineToday.nothing()), (Style::Tab, SHOW_ALL)];
+
+impl Filter {
+    /// What a computer's list says where this leaves none of its projects.
+    pub(super) const fn nothing(self) -> &'static str {
+        match self {
+            Filter::All => "",
+            Filter::NeedsYou => "Nothing matches Needs You.",
+            Filter::Working => "Nothing matches Working.",
+            Filter::MineToday => "Nothing matches Mine Today.",
+        }
+    }
+}
+
 impl Bar {
     /// While rows are chosen, a bar at the list's foot says how many and
-    /// does to them all what a row's buttons do: its card first, then its
-    /// buttons from the right, Let Go last.
+    /// does to them all what a row's menu does: Mark as Done by its name,
+    /// Snooze and Archive in its "…", and × lets go of them. Its card
+    /// first, then its buttons over it from the right.
     pub(super) fn chosen_bar(&self) -> Vec<(Rect, Action)> {
         let picked = &self.list.picked;
         if picked.is_empty() || !self.listed() {
@@ -697,64 +720,98 @@ impl Bar {
         let side = self.side();
         let card = Rect { x: self.px(10.), y: self.list_bottom() + self.px(4.), width: side - self.px(20.), height: self.px(CHOSEN - 8.) };
         let square = self.px(30.);
-        let mut x = card.x + card.width - self.px(5.);
-        let mut next = || {
-            x -= square;
-            let r = Rect { x, y: card.y + (card.height - square) / 2, width: square, height: square };
-            x -= self.px(2.);
-            r
-        };
+        let at = |x: i32, width: i32, height: i32| Rect { x, y: card.y + (card.height - height) / 2, width, height };
+        let let_go = at(card.x + card.width - self.px(5.) - square, square, square);
+        let more = at(let_go.x - self.px(2.) - square, square, square);
         let rows = picked.clone();
-        let put = |how: How| Action::Put { rows: rows.clone(), how };
-        let mut bar = vec![(next(), Action::LetGo)];
-        if rows.iter().all(|(_, row)| matches!(row, Row::Workspace(_))) {
-            bar.push((next(), put(How::Archive)));
-        }
-        bar.push((next(), put(How::SnoozeMenu)));
-        let done = rows.iter().all(|(computer, row)| self.mark_of(computer, row).is_some_and(|mark| mark.put == Put::Done));
-        bar.push((next(), put(if done { How::Back } else { How::Done })));
-        // The card is pressed for nothing: it only keeps a press off the
-        // rows under it.
-        bar.push((card, Action::Chosen));
-        bar
+        let done = self.chosen_done();
+        let wide = self.chosen_button_wide(if done { NOT_DONE } else { DONE });
+        let button = at(more.x - self.px(4.) - wide, wide, self.px(24.));
+        vec![
+            // The card is pressed for nothing: it only keeps a press off the
+            // rows under it.
+            (card, Action::BlocksPresses),
+            (let_go, Action::LetGo),
+            (more, Action::ChosenMenu),
+            (button, Action::Put { rows, how: if done { How::Back } else { How::Done } }),
+        ]
+    }
+
+    /// Whether every row chosen is Done: the bar's button brings them
+    /// back.
+    fn chosen_done(&self) -> bool {
+        self.list.picked.iter().all(|(computer, row)| self.mark_of(computer, row).is_some_and(|mark| mark.put == Put::Done))
+    }
+
+    /// How wide the bar's button is with its words.
+    fn chosen_button_wide(&self, words: &str) -> i32 {
+        (Style::Quiet.wide(words) * self.scale).ceil() as i32 + self.px(18.)
+    }
+
+    /// Where the menu of the bar's "…" opens from: the "…" across, the
+    /// whole bar high, so that it stands over the bar from the "…"'s left
+    /// edge and covers none of it.
+    pub fn chosen_more(&self) -> Option<Rect> {
+        let bar = self.chosen_bar();
+        let at = |which: Action| bar.iter().find(|(_, action)| *action == which).map(|&(r, _)| r);
+        let (card, more) = (at(Action::BlocksPresses)?, at(Action::ChosenMenu)?);
+        Some(Rect { x: more.x, width: more.width, ..card })
     }
 
     /// Draws a piece of the bar of the rows chosen: whether it was one.
     pub(super) fn chosen_marks(&self, r: Rect, action: &Action, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) -> bool {
         let c = &theme.chrome;
-        let icon = match action {
-            Action::Chosen => {
+        let state = crate::app::look::State::hover(over);
+        match action {
+            Action::BlocksPresses => {
                 p.fill(r, 10., tint(theme.accent(), 0x26));
+                // The count's words give way to the buttons: "3 chosen", or
+                // the number alone, or nothing.
+                let button = self.chosen_bar().into_iter().find_map(|(b, action)| matches!(action, Action::Put { .. }).then_some(b));
+                let x = r.x + self.px(14.);
+                let room = button.map_or(r.x + r.width, |b| b.x) - self.px(8.) - x;
                 let count = self.list.picked.len();
-                let words = if count == 1 { "1 chosen".to_owned() } else { format!("{count} chosen") };
-                p.text(Rect { x: r.x + self.px(14.), width: r.width - self.px(150.), ..r }, &words, Style::Title, Align::Start, c.label);
-                return true;
+                let words = [format!("{count} chosen"), count.to_string()].into_iter().find(|words| (Style::Title.wide(words) * self.scale).ceil() as i32 <= room);
+                if let Some(words) = words {
+                    p.text(Rect { x, width: room, ..r }, &words, Style::Title, Align::Start, c.label);
+                }
             }
-            Action::LetGo => Icon::Close,
-            Action::Put { how: How::Done, .. } => Icon::Check,
-            Action::Put { how: How::Back, .. } => Icon::Check,
-            Action::Put { how: How::SnoozeMenu, .. } => Icon::Clock,
-            Action::Put { how: How::Archive, .. } => Icon::Archive,
+            Action::LetGo => crate::app::look::cross(p, r, over, theme),
+            Action::ChosenMenu => {
+                crate::app::look::button(p, r, "", None, crate::app::look::Kind::Quiet, state, theme);
+                p.sized(r, Icon::More, 16., if over { c.label } else { c.secondary });
+            }
+            Action::Put { how: How::Done | How::Back, .. } => {
+                let words = if matches!(action, Action::Put { how: How::Back, .. }) { NOT_DONE } else { DONE };
+                crate::app::look::button(p, r, words, None, crate::app::look::Kind::Plain, state, theme);
+            }
             _ => return false,
-        };
-        if over {
-            p.fill(r, 8., c.hover);
         }
-        let lit = matches!(action, Action::Put { how: How::Back, .. });
-        p.icon(r, icon, if lit { theme.accent() } else if over { c.label } else { c.secondary });
         true
     }
 
-    /// What a button of the bar of the rows chosen does, for its tooltip and
-    /// the window's tests.
-    pub(super) fn chosen_words(action: &Action) -> Option<(&'static str, &'static str)> {
+    /// What a piece of the bar of the rows chosen is called in the
+    /// window's tests, and what it says there.
+    pub(super) fn chosen_words(&self, action: &Action) -> Option<(&'static str, String)> {
         Some(match action {
-            Action::Chosen => ("list-chosen", ""),
-            Action::LetGo => ("list-chosen-let-go", "Let go (Esc)"),
-            Action::Put { how: How::Done, .. } => ("list-chosen-done", "Mark all as Done"),
-            Action::Put { how: How::Back, .. } => ("list-chosen-back", "Mark all as Not Done"),
-            Action::Put { how: How::SnoozeMenu, .. } => ("list-chosen-snooze", "Snooze all"),
-            Action::Put { how: How::Archive, .. } => ("list-chosen-archive", "Archive all (deletes nothing)"),
+            Action::BlocksPresses => ("list-chosen", self.list.picked.len().to_string()),
+            Action::LetGo => ("list-chosen-let-go", String::new()),
+            Action::ChosenMenu => ("list-chosen-more", String::new()),
+            Action::Put { how: How::Done, .. } => ("list-chosen-done", DONE.to_owned()),
+            Action::Put { how: How::Back, .. } => ("list-chosen-back", NOT_DONE.to_owned()),
+            _ => return None,
+        })
+    }
+
+    /// What the pointer resting on a piece of the bar says: the key where
+    /// a button says its name, what a button with no name does.
+    pub(super) fn chosen_tip(action: &Action) -> Option<String> {
+        use crate::app::{menus::Command, shortcuts::hint};
+        Some(match action {
+            Action::LetGo => "Let go (Esc)".to_owned(),
+            Action::ChosenMenu => "More".to_owned(),
+            Action::Put { how: How::Done, .. } => hint(DONE, Command::MarkDone),
+            Action::Put { how: How::Back, .. } => hint(NOT_DONE, Command::MarkDone),
             _ => return None,
         })
     }

@@ -2157,7 +2157,7 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
         app.new_tab();
         app.scene().contains("\npicker-open-as chat ")
     });
-    assert_eq!(app.new_tab(), ["Terminal", "Resume a conversation…", "Codex"]);
+    assert_eq!(app.new_tab(), ["Terminal", "Resume a Conversation…", "Codex"]);
     app.click("picker-open-as chat");
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     app.pick("Codex");

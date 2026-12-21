@@ -125,7 +125,8 @@ impl Viewer {
                 }
             }
             Action::Bell => self.toggle_bell(view),
-            Action::Chosen => {}
+            Action::BlocksPresses => {}
+            Action::ChosenMenu => self.chosen_menu(view),
             Action::LetGo => {
                 if let Some(bar) = &mut self.bar {
                     bar.let_go();
@@ -305,6 +306,27 @@ impl Viewer {
         menu.rule();
         menu.add("Until a Time…", Offer::List(Action::Put { rows, how: How::SnoozeUntil }));
         self.offer_at(view, menu, None);
+    }
+
+    /// The menu of the "…" of the bar of the rows chosen: what else is done
+    /// to them all, as a row's menu does it. Over the bar, which stands at
+    /// the list's foot.
+    fn chosen_menu(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let (rows, more) = (bar.picks().to_vec(), bar.chosen_more());
+        if rows.is_empty() {
+            return;
+        }
+        let put = |how: How| Offer::List(Action::Put { rows: rows.clone(), how });
+        let mut menu = Menu::new();
+        menu.add("Snooze…", put(How::SnoozeMenu));
+        if rows.iter().all(|(_, row)| matches!(row, Row::Workspace(_))) {
+            menu.add("Archive", put(How::Archive));
+        }
+        self.offer_at(view, menu, more);
+        if let Some(more) = more {
+            self.menu_over(more);
+        }
     }
 
     /// What the list shows: a filter of four, and two switches.
@@ -604,10 +626,7 @@ impl Viewer {
             view.request_frame();
         }
         if let Some(bar) = &mut self.bar {
-            let (revision, unread) = bar.notices();
-            if bar.foot.tell_unread(unread) {
-                view.request_frame();
-            }
+            let (revision, _) = bar.notices();
             self.tidying.notices.tend(&self.connection, revision, &view.waker());
         }
         self.ring_woken(view);

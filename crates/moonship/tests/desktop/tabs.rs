@@ -130,7 +130,7 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     until(|| app.row("studio.Orbit").is_some() && panes(&mut app) == ["1"]);
     // Codex can be a chat there, too; it starts as everybody does, in a
     // Terminal.
-    until(|| app.new_tab() == ["Terminal", "Resume a conversation…", "Codex"] && app.scene().contains("\npicker-open-as chat "));
+    until(|| app.new_tab() == ["Terminal", "Resume a Conversation…", "Codex"] && app.scene().contains("\npicker-open-as chat "));
     app.pick("Codex");
 
     until(|| panes(&mut app) == ["2"]);
@@ -146,7 +146,7 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     app.click("workspace local.Orbit");
     see(&mut app, "active-computer local ");
     // Claude Code can be a chat here: the form agents open in is under it.
-    until(|| app.new_tab() == ["Terminal", "Resume a conversation…", "Claude Code"] && app.scene().contains("\npicker-open-as chat "));
+    until(|| app.new_tab() == ["Terminal", "Resume a Conversation…", "Claude Code"] && app.scene().contains("\npicker-open-as chat "));
 }
 
 #[test]

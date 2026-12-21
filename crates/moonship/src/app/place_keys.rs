@@ -348,7 +348,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "list",
         name: "The list",
-        source: Source::Copied("app/window/tidying.rs:572, app/window.rs:2055, app/tidy.rs:414, app/tidy.rs:647"),
+        source: Source::Copied("app/window/tidying.rs:590, app/window.rs:2055, app/tidy.rs:414, app/tidy.rs:647"),
         rows: &[
             row(&[ESC], "Let go of the rows chosen").when("with rows chosen"),
             row(&[ESC], "Stop a drag").when("while dragging"),
@@ -559,7 +559,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "agent-picker",
         name: "The agent picker",
-        source: Source::Copied("app/agent_picker.rs:1892"),
+        source: Source::Copied("app/agent_picker.rs:1975"),
         rows: &[
             row(&ARROWS, "Go through the agents and their models"),
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go from the agents to their models, and back"),

@@ -93,11 +93,11 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
     let (orbit, atlas, codex) = made_up(&host);
     let mut app = window(&host);
     // Before the agents, Antigravity among them; how they open at the foot.
-    until(|| app.new_tab().iter().any(|row| row == "Resume a conversation…"));
+    until(|| app.new_tab().iter().any(|row| row == "Resume a Conversation…"));
     let rows = app.new_tab();
-    assert_eq!(rows[..5], ["Terminal", "Resume a conversation…", "Claude Code", "Codex", "Antigravity"], "{rows:?}");
+    assert_eq!(rows[..5], ["Terminal", "Resume a Conversation…", "Claude Code", "Codex", "Antigravity"], "{rows:?}");
     see(&mut app, "\npicker-open-as chat ");
-    app.pick("Resume a conversation…");
+    app.pick("Resume a Conversation…");
     let rows = [
         "*Flaky bridge test | Claude Code | 12m",
         "Rename the socket | Codex | 3h",
@@ -298,7 +298,7 @@ fn another_computer_lists_and_resumes_its_own_and_an_earlier_one_says_to_update(
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     until(|| app.new_tab().iter().any(|row| row == "Codex"));
     let rows = app.new_tab();
-    assert!(rows.contains(&"Codex".to_owned()) && !rows.contains(&"Resume a conversation…".to_owned()), "{rows:?}");
+    assert!(rows.contains(&"Codex".to_owned()) && !rows.contains(&"Resume a Conversation…".to_owned()), "{rows:?}");
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     app.ask("command 83");

@@ -1071,7 +1071,7 @@ fn the_pickers_agents_opens_the_page_on_its_account_and_add_an_account_the_form_
     assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents page "));
-    // New profile… opens the form for the agent of the profile "+" opened
+    // New Profile… opens the form for the agent of the profile "+" opened
     // on, Claude Code, though Codex is highlighted when it is pressed; its
     // name typed next.
     app.new_tab();

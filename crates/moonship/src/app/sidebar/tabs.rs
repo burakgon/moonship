@@ -41,9 +41,8 @@ const FEW: usize = 3;
 const MOST: f64 = 220.0;
 const AROUND: f64 = 62.0;
 const GAP: f64 = 4.0;
-/// What the tabs keep before the conversation's two forms are named in
-/// words; with less room an icon leads to the other.
-const NAMED: f64 = 320.0;
+/// How the button with the tabs there is no room for counts them: "+3".
+const MORE_STYLE: Style = Style::Pill;
 const FORMS: [(bool, &str); 2] = [(true, "Chat"), (false, "Terminal")];
 /// The room around the segments of Chat | Terminal, inside its control,
 /// and their names: smaller than a tab's, as a segmented control's are.
@@ -134,14 +133,9 @@ impl Bar {
         end -= side;
         strip.actions.push((Button::Panel, square(end)));
         end -= px(GAP);
-        if let Some(chat) = self.form {
-            if end - x >= self.forms_wide() + px(140.) {
-                end = self.place_forms(&mut strip, end, y);
-            } else if end - x >= side + px(GAP + 120.) {
-                end -= side;
-                strip.actions.push((Button::Form(!chat), square(end)));
-            }
-            end -= px(GAP);
+        // Chat | Terminal by their names, or not at all.
+        if self.form.is_some() && end - x >= self.forms_wide() + px(140.) {
+            end = self.place_forms(&mut strip, end, y) - px(GAP);
         }
         let width = (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(end - x).max(side);
         strip.new = Some(Rect { x, y, width, height: side });
@@ -203,20 +197,22 @@ impl Bar {
             strip.actions.push((Button::Panel, Rect { width, ..square(end) }));
             end -= px(GAP);
         }
-        if panes {
-            end = self.place_actions(&mut strip, x, end, y);
-        }
         let mut tabs: Vec<_> = tabs.into_iter().map(Tab::Panes).collect();
         tabs.extend(self.documents.iter().map(|document| Tab::File(document.key)));
-        // The two forms of the conversation in front, the one shown lit.
-        if let Some(chat) = self.form {
-            if end - x >= self.forms_wide() + px(NAMED) {
-                end = self.place_forms(&mut strip, end, y) - px(GAP);
-            } else if end - x >= px(230.) {
-                end -= side;
-                strip.actions.push((Button::Form(!chat), square(end)));
-                end -= px(GAP);
-            }
+        // The two forms of the conversation in front, the one shown lit, by
+        // their names: the last to go. They stay while one tab, the button
+        // with the others and "+" keep their room beside them and the
+        // actions folded into one "…"; the actions fold first.
+        let more = self.more_wide(tabs.len() + done.len());
+        let one_tab = px(LEAST + GAP) + more + px(GAP) + side;
+        let folded = if panes { self.folded_room() } else { 0 };
+        let forms = self.form.is_some() && end - x - folded - self.forms_wide() - px(GAP) >= one_tab;
+        if panes {
+            let keep = if forms { self.forms_wide() + px(GAP) } else { 0 };
+            end = self.place_actions(&mut strip, x + keep, end, y);
+        }
+        if forms {
+            end = self.place_forms(&mut strip, end, y) - px(GAP);
         }
         // A page in front alone has its menu in the strip.
         if let Some(key) = self.browsers.selection().filter(|&key| self.browsers.host(key).is_none())
@@ -244,7 +240,7 @@ impl Bar {
             at(READS).max(at(LEAST).min(FEW))
         };
         let all = |space: i32| ideal.iter().sum::<i32>() <= space || tabs.len() <= fits(space);
-        let space = if all(room) && done.is_empty() { room } else { room - side - px(GAP) };
+        let space = if all(room) && done.is_empty() { room } else { room - more - px(GAP) };
         let count = if all(space) { tabs.len() } else { fits(space) };
         let front = tabs.iter().rposition(|tab| self.tab_in_front(tab)).unwrap_or(0);
         let skip = (front + 1).saturating_sub(count);
@@ -260,8 +256,9 @@ impl Bar {
         }
         strip.more.extend(done.into_iter().map(|id| Tab::Panes(vec![id])));
         if !strip.more.is_empty() {
-            strip.actions.push((Button::More, square(x)));
-            x += side + px(GAP);
+            let width = self.more_wide(strip.more.len());
+            strip.actions.push((Button::More, Rect { width, ..square(x) }));
+            x += width + px(GAP);
         }
         // Nothing opens beside nothing: an empty window has its own buttons.
         if panes {
@@ -270,9 +267,50 @@ impl Bar {
         self.tabs = strip;
     }
 
+    /// How wide the button with the tabs there is no room for is, counting
+    /// so many: "+3" and its chevron.
+    fn more_wide(&self, count: usize) -> i32 {
+        self.px(7.) + self.wide(MORE_STYLE, &format!("+{count}")) + self.px(3. + 10. + 7.)
+    }
+
+    /// That button: how many tabs it holds, and its chevron.
+    fn more_marks(&self, r: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let c = &theme.chrome;
+        let over = self.lit.get() == Some(Button::More) || self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let mut p = Paint { marks, scale: self.scale };
+        if over {
+            p.fill(r, 7., c.tab);
+        }
+        let ink = if over { c.label } else { c.secondary };
+        let words = format!("+{}", self.tabs.more.len());
+        let x = r.x + p.px(7.);
+        let wide = self.wide(MORE_STYLE, &words);
+        p.text(Rect { x, width: wide + 1, ..r }, &words, MORE_STYLE, Align::Start, ink);
+        p.sized(Rect { x: x + wide + p.px(3.), width: p.px(10.), ..r }, Icon::Down, 10., ink);
+    }
+
     /// The tabs a menu offers: those there is no room for, with their names.
     pub fn more_tabs(&self) -> Vec<(Tab, String)> {
         self.tabs.more.iter().map(|tab| (tab.clone(), self.tab_title(tab).into_owned())).collect()
+    }
+
+    /// The icon a tab shows before its name, as that menu shows it too: a
+    /// file's, a page's, or how the Terminal that speaks for the others
+    /// stands.
+    pub fn tab_icon(&self, tab: &Tab, theme: &Theme) -> Icon {
+        match tab {
+            Tab::File(key) => match self.document(*key) {
+                Some(document) if document.review => Icon::Branch,
+                Some(document) if document.pull => Icon::PullRequest,
+                _ => Icon::File,
+            },
+            Tab::Panes(ids) if ids.iter().all(|&id| self.browsers.page(id).is_some()) => Icon::Browser,
+            Tab::Panes(ids) => {
+                let terminals = ids.iter().filter(|&&id| self.browsers.page(id).is_none());
+                let speaks = terminals.max_by_key(|&&id| (self.state(id), self.agent(id).is_some(), std::cmp::Reverse(id)));
+                speaks.map_or(Icon::Prompt, |&id| self.icon(id, theme).0)
+            }
+        }
     }
 
     fn tab_title<'a>(&'a self, tab: &Tab) -> Cow<'a, str> {
@@ -289,15 +327,17 @@ impl Bar {
     }
 
     pub(super) fn tab_texts(&self) -> Vec<(Style, String)> {
-        let (tabs, _) = self.workspace_tabs();
+        let (tabs, done) = self.workspace_tabs();
+        // What the button with the tabs there is no room for can count.
+        let counts = (1..=tabs.len() + done.len() + self.documents.len()).map(|count| (MORE_STYLE, format!("+{count}")));
         let files = self.documents.iter().map(|document| Tab::File(document.key));
         let titles = tabs.into_iter().map(Tab::Panes).chain(files).map(|tab| (Style::Tab, self.tab_title(&tab).into_owned()));
         // A page's agents after its title, and the titles over pages.
         let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
-        let forms = FORMS.map(|(_, name)| (Style::Tab, name.to_owned()));
+        let forms = FORMS.map(|(_, name)| (FORM_STYLE, name.to_owned()));
         let temp = self.temp_words().into_iter().map(|said| (Style::Note, said));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(temp).collect()
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(temp).chain(counts).collect()
     }
 
     /// What the strip says at its end of a temp project in front: its name,
@@ -556,6 +596,10 @@ impl Bar {
                 self.pill_marks(r, theme, marks);
                 continue;
             }
+            if button == Button::More {
+                self.more_marks(r, theme, marks);
+                continue;
+            }
             if matches!(button, Button::Run | Button::Actions | Button::OpenIn | Button::Editors | Button::Folded) {
                 self.action_marks(button, r, theme, marks);
                 continue;
@@ -618,6 +662,7 @@ impl Bar {
                     Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
                     Button::Run | Button::OpenIn | Button::Folded => self.action_words(*button),
+                    Button::More => format!(" +{}", self.tabs.more.len()),
                     _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };
@@ -688,6 +733,81 @@ mod tests {
         bar.look_at(4);
         assert_eq!(bar.workspace_tabs().0, [vec![4]]);
         drop(waiting);
+    }
+
+    /// The rectangle of the first line of the scene that begins so.
+    fn place(bar: &Bar, start: &str) -> Option<Rect> {
+        let scene = bar.describe();
+        let line = scene.lines().find_map(|line| line.strip_prefix(start))?;
+        let n: Vec<i32> = line.split(' ').map_while(|n| n.parse().ok()).take(4).collect();
+        Some(Rect { x: n[0], y: n[1], width: n[2], height: n[3] })
+    }
+
+    #[test]
+    fn as_the_strip_narrows_its_actions_fold_into_one_button_first_and_chat_and_terminal_go_last() {
+        let mut bar = orbit();
+        let body = r#"{"list":[{"id":"dev","name":"Dev Server","command":"npm run dev","icon":"play","key":1,"source":"own","on":true}],"last":"dev"}"#;
+        let actions = crate::app::actions::Actions::read(body, &crate::json::parse(body).unwrap()).unwrap();
+        bar.projects.actions = Some(std::collections::HashMap::from([("/code/orbit".to_owned(), actions)]));
+        bar.set_editor(Some("VS Code"));
+        bar.show_form(Some(true));
+        let mut glyphs = Glyphs::new(desktop::font::Font::monospaced(13.0).expect("monospaced font"), 1.0);
+        let mut seen = Vec::new();
+        for width in (560..1800).rev().step_by(10) {
+            bar.lay_out((width, 800), 1.0);
+            bar.measure(&mut glyphs);
+            let scene = bar.describe();
+            let has = |start: &str| scene.lines().any(|line| line.starts_with(start));
+            let named = has("button actions.run ") && has("button actions.open-in ");
+            let (folded, forms) = (has("button actions.folded "), has("forms strip "));
+            // By their names or folded into one "…": never their icons
+            // alone, nor the first letters of the action's name.
+            assert!(named != folded, "{width}: {scene}");
+            for start in ["button actions.run ", "button actions.open-in "] {
+                assert!(place(&bar, start).is_none_or(|r| r.width > r.height + 40), "{start}in {width}: {scene}");
+            }
+            // The actions fold first: while they say their names, Chat |
+            // Terminal does too. It goes last, and is never an icon.
+            assert!(!named || forms, "{width}: {scene}");
+            assert!(forms || !has("button show-chat ") && !has("button show-terminal "), "{width}: {scene}");
+            // As wide as the strip is, to the panel's button at its end:
+            // the panel beside the work goes in a narrower window, and the
+            // strip has its room.
+            seen.push((place(&bar, "button panel ").map_or(0, |r| r.x), named, forms));
+        }
+        seen.sort_by_key(|&(end, ..)| std::cmp::Reverse(end));
+        let mut order: Vec<_> = seen.into_iter().map(|(_, named, forms)| (named, forms)).collect();
+        order.dedup();
+        assert_eq!(order, [(true, true), (false, true), (false, false)]);
+    }
+
+    #[test]
+    fn the_action_says_how_it_stands_by_a_mark_only_while_it_runs_failed_or_did_its_work() {
+        let mut bar = orbit();
+        let body = r#"{"list":[{"id":"dev","name":"Dev Server","command":"npm run dev","icon":"play","key":1,"source":"own","on":true}],"last":"dev"}"#;
+        let actions = crate::app::actions::Actions::read(body, &crate::json::parse(body).unwrap()).unwrap();
+        bar.projects.actions = Some(std::collections::HashMap::from([("/code/orbit".to_owned(), actions)]));
+        bar.set_editor(Some("VS Code"));
+        bar.lay_out((1800, 800), 1.0);
+        let theme = Theme::named("dark").unwrap();
+        let icons = |bar: &Bar| -> Vec<Icon> {
+            let run = place(bar, "button actions.run ").unwrap();
+            let open = place(bar, "button actions.open-in ").unwrap();
+            bar.marks(&theme).iter().filter_map(|mark| match mark {
+                Mark::Icon { icon, x, .. } if (run.x..open.x + open.width).contains(x) => Some(*icon),
+                _ => None,
+            }).filter(|icon| *icon != Icon::Down).collect()
+        };
+        // Waiting to be run: its name alone, and Open In's.
+        assert_eq!(icons(&bar), []);
+        // Ended well: the tick in its ring, as a row that did its work.
+        bar.facts.insert(5, Facts { id: 5, program: "action:dev".into(), exited: Some(0), ..Facts::default() });
+        bar.projects.workspaces[0].terminals.push(5);
+        bar.lay_out((1800, 800), 1.0);
+        assert_eq!(icons(&bar), [Icon::Complete]);
+        bar.facts.get_mut(&5).unwrap().exited = Some(256);
+        bar.lay_out((1800, 800), 1.0);
+        assert_eq!(icons(&bar), [Icon::Problem]);
     }
 
     #[test]
