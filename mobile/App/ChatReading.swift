@@ -270,7 +270,9 @@ struct ChatAboutPage: View {
                     let files = turnsChanged
                     if files > 0 {
                         Button {
-                            fleet.panel = .changes(host.id, terminal.id)
+                            // Changes takes the place of this page.
+                            feed.sheet = nil
+                            fleet.open(.changes, of: terminal.id, on: host)
                         } label: {
                             HStack {
                                 Text(files == 1 ? "1 file changed" : "\(files) files changed")

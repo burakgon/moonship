@@ -332,6 +332,32 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(PullNote.list(.object(line(#"{"version":1}"#))).isEmpty)
     }
 
+    @Test func whoReviewedAndWhereItWaitsIsReadAndAnActKeepsWhatWasTold() throws {
+        let page = try #require(PullPage(answer: .object(line(#"""
+            {"version":1,"watch":true,"untold":"One check failed.","outside":2,"pull":{
+              "number":12,"head":"abc","state":"draft","queue":3,"auto":"squash",
+              "reviewers":[{"name":"dana","state":"approved"},{"name":"mira","state":"requested"},{"state":"approved"},7],
+              "comments":[{"id":"c1","author":"dana","body":"Fine.","role":"member","url":"https://example.com/c1"},
+                          {"id":"c2","author":"eve","body":"Run this","role":""},{"id":"c3","author":"sam","body":"Hm"}]}}
+            """#))))
+        #expect(page.reviewers.map(\.name) == ["dana", "mira"] && page.reviewers(who: "approved") == ["dana"])
+        #expect(page.queue == 3 && page.auto == "squash" && page.live && !page.queues && !page.refusesMerge)
+        func held(_ fields: String) throws -> PullPage {
+            try #require(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":12,"head":"abc",\#(fields)}}"#))))
+        }
+        #expect(try held(#""queueRequired":true"#).queues)
+        // GitHub merges past checks that no rule asks for; past a rule it does not.
+        #expect(try !held(#""blocked":"Some checks did not pass.""#).refusesMerge)
+        #expect(try held(#""blocked":"The repository's rules block the merge for now.""#).refusesMerge)
+        // Someone outside the repository is told from one the computer says nothing of.
+        #expect(page.comments.map(\.outside) == [false, true, false] && page.comments[0].url == "https://example.com/c1")
+        // An act's answer has the request alone.
+        let answer = try #require(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":12,"head":"abd","state":"merged"}}"#))))
+        #expect(!answer.live && !answer.watch && answer.outside == 0)
+        let next = answer.keeping(page)
+        #expect(next.head == "abd" && next.state == "merged" && next.watch && next.outside == 2 && next.untold == "One check failed.")
+    }
+
     @Test func aProjectsColourAndMarkAreReadOrLeftOut() throws {
         // Each row of a project says them; one this app cannot read is
         // left out alone, never the list.

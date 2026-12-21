@@ -472,12 +472,33 @@ private let sharedFolder = #"""
     #expect(!account.matches(route))
 }
 
+@Test func aFileWithoutLinesIsToldByWhatHappenedToIt() throws {
+    func said(_ status: String, from: String? = nil, staged: Bool) -> String {
+        Change(path: "icon.png", status: status, from: from).withoutLines(staged: staged)
+    }
+    #expect(said(" M", staged: false) == "Binary files differ" && said("??", staged: false) == "Binary files differ")
+    #expect(said("D ", staged: true) == "deleted file mode 100644\nBinary files differ")
+    #expect(said("RM", from: "old.png", staged: true) == "rename from old.png\nBinary files differ")
+    #expect(said("RM", from: "old.png", staged: false) == "Binary files differ")
+    #expect(said("C ", from: "old.png", staged: true) == "copy from old.png\nBinary files differ")
+    // The computer's words say whether it is no text, or too much of it.
+    let call = try GitReview(3, folder: "/folder", greeting: Greeting(hello))
+    for (words, why) in [
+        ("Use Git to review this file type.", NoLines.notText), ("This patch is too large to preview.", .tooLarge),
+    ] {
+        var refusal = Writer()
+        refusal.tag(0)
+        refusal.string(words)
+        #expect(throws: why) { try call.response(refusal.data, 2) }
+    }
+}
+
 @Test func newFilePatchesMatchExactLinesAndValidateBothPaths() throws {
     #expect(try Repository.newFilePatch(Data()) == "")
     #expect(try Repository.newFilePatch(Data("a\r\n\r\nb\n".utf8)) == "+a\r\n+\r\n+b\n")
     #expect(try Repository.newFilePatch(Data("a\nİstanbul".utf8)) == "+a\n+İstanbul")
-    #expect(throws: BridgeFailure.self) { try Repository.newFilePatch(Data([0, 1, 2])) }
-    #expect(throws: BridgeFailure.self) { try Repository.newFilePatch(Data([255])) }
+    #expect(throws: NoLines.self) { try Repository.newFilePatch(Data([0, 1, 2])) }
+    #expect(throws: NoLines.self) { try Repository.newFilePatch(Data([255])) }
     for source in ["/wrong", "../outside", "a/../file"] {
         let output = Data("R  current\0\(source)\0".utf8)
         #expect(throws: BridgeFailure.malformed) { try Repository.parse(output, root: "/tmp") }

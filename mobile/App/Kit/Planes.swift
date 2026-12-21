@@ -10,6 +10,8 @@ import SwiftUI
 /// from their own ground. A light ground takes a smaller share, as the
 /// system's greys do on white. With Increase Contrast the step is larger.
 /// The theme comes from `\.theme`, which the window sets from `Preferences`.
+/// On a page of rows, which stands on the system's black or white, they are
+/// mixed into that (`onSystemGround`).
 enum Plane: ShapeStyle {
     /// The screen's ground: what a foot fades into (`FootGround`).
     case ground
@@ -31,8 +33,15 @@ enum Plane: ShapeStyle {
     }
 
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-        environment.theme.planeResolved(self, contrast: environment.colorSchemeContrast)
+        environment.theme.planeResolved(
+            self, contrast: environment.colorSchemeContrast,
+            ground: environment.onSystemGround ? (environment.colorScheme == .dark ? 0 : 0xffffff) : nil)
     }
+}
+
+extension EnvironmentValues {
+    /// The page stands on the system's own ground, not on the theme's.
+    @Entry var onSystemGround = false
 }
 
 extension Theme {
@@ -42,12 +51,15 @@ extension Theme {
         Color(planeResolved(plane, contrast: contrast))
     }
 
-    fileprivate func planeResolved(_ plane: Plane, contrast: ColorSchemeContrast) -> Color.Resolved {
+    fileprivate func planeResolved(
+        _ plane: Plane, contrast: ColorSchemeContrast, ground: UInt32? = nil
+    ) -> Color.Resolved {
+        let ground = ground ?? background
         let share = Float(min(1, plane.share(dark: isDark) * (contrast == .increased ? 1.5 : 1)))
         func channel(_ shift: UInt32) -> Float {
-            let ground = Float((background >> shift) & 255) / 255
+            let from = Float((ground >> shift) & 255) / 255
             let ink = Float((foreground >> shift) & 255) / 255
-            return ground + (ink - ground) * share
+            return from + (ink - from) * share
         }
         return Color.Resolved(colorSpace: .sRGB, red: channel(16), green: channel(8), blue: channel(0))
     }

@@ -65,7 +65,13 @@ struct WideWorkspace: View {
         .animation(.snappy, value: fleet.taskDraft.open)
         .onAppear { fleet.formInColumn = !book }
         .onChange(of: book) { _, book in fleet.formInColumn = !book }
-        .onDisappear { fleet.formInColumn = false }
+        .onChange(of: room && host.profile.mode == .moonship, initial: true) { _, column in
+            fleet.pagesInColumn = column
+        }
+        .onDisappear {
+            fleet.formInColumn = false
+            fleet.pagesInColumn = false
+        }
     }
 }
 
@@ -95,10 +101,8 @@ struct WidePanel: View {
             .scrollIndicators(.hidden)
             .frame(height: 44)
             switch shown {
-            case .changes: ChangesView(host: host, terminal: terminal, inPanel: true).id(terminal.id)
-            case .pull:
-                NavigationStack { PullRequestPage(host: host, terminal: terminal) }
-                    .environment(\.asTab, true).id(terminal.id)
+            case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
+            case .pull: ColumnStack { PullRequestPage(host: host, terminal: terminal) }.id(terminal.id)
             case .about: WideAbout(host: host, terminal: terminal).id(terminal.id)
             case .files: ProjectPicker(host: host, terminal: terminal, inInspector: true).id(terminal.id)
             }
@@ -126,6 +130,17 @@ struct WidePanel: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("panel-" + tool.rawValue)
+    }
+}
+
+/// Changes or the pull request in the column, with a stack of its own: what
+/// their rows open stays there, beside the work.
+private struct ColumnStack<Page: View>: View {
+    @ViewBuilder let page: Page
+    @State private var open = ColumnPages()
+
+    var body: some View {
+        NavigationStack(path: $open.pages) { page.opensWorkPages() }.environment(\.columnPages, open)
     }
 }
 

@@ -9,6 +9,7 @@ struct MainAction: View {
     let title: Text
     var busy = false
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     init(_ title: Text, busy: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -24,13 +25,15 @@ struct MainAction: View {
         Button(action: action) {
             HStack(spacing: Measure.gap) {
                 if busy { ProgressView().controlSize(.small).tint(.white) }
-                title.lineLimit(2).multilineTextAlignment(.center)
+                title.lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 360, minHeight: 34)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
         .font(.subheadline.weight(.semibold))
         .disabled(busy)
+        // Off, it lets through what scrolls under it: the ground stands behind it.
+        .background { if busy || !enabled { Capsule().fill(Plane.ground) } }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, Measure.margin).padding(.top, 6).padding(.bottom, -9)
     }
@@ -57,9 +60,10 @@ struct FootGround: View {
     var fade: CGFloat = 18
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.onSystemGround) private var system
 
     var body: some View {
-        let ground = theme.plane(.ground, contrast: contrast)
+        let ground = system ? Color(uiColor: .systemBackground) : theme.plane(.ground, contrast: contrast)
         VStack(spacing: 0) {
             LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
                 .frame(height: fade)

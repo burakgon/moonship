@@ -1,9 +1,8 @@
-import CryptoKit
 import Foundation
 import MoonshipBridge
 
-/// Keep the exact reviewed bytes for the second check before changing
-/// the index. Display and draft excerpts are projections of the same text.
+/// A diff as it came, read into the lines it shows: what is drawn, what is
+/// quoted to an agent and what a note stands on are read from the same text.
 struct ReviewPatch: Sendable {
     enum Kind: Sendable { case header, range, context, addition, deletion, note }
     struct Line: Identifiable, Sendable {
@@ -16,29 +15,27 @@ struct ReviewPatch: Sendable {
     }
 
     let original: String
-    let fingerprint: Data
     private(set) var lines = [Line]()
     private(set) var ranges = [Int]()
     private(set) var additions = 0
     private(set) var deletions = 0
     private(set) var numberWidth = 1
     private(set) var firstChange: Int?
-    // Keep mode changes, renames and other meaningful metadata visible.
-    // Only the mechanical preamble of a text hunk can be collapsed.
-    var collapsibleHeader: Int {
-        guard let first = ranges.first, (1...4).contains(first) else { return 0 }
-        let prefixes = ["diff --git ", "index ", "--- ", "+++ "]
-        guard
-            lines.prefix(first).allSatisfy({ row in
-                row.kind == .header && prefixes.contains(where: row.text.hasPrefix)
-            })
-        else { return 0 }
-        return first
+    /// What Git says of the file over its lines, where it is more than that
+    /// some of them changed.
+    enum About: Hashable, Sendable {
+        case renamed(from: String)
+        case copied(from: String)
+        case new, deleted
+        /// It can be run as a program now, or no longer.
+        case runs(Bool)
+        /// Not text: it has no lines to show.
+        case binary
     }
+    private(set) var about = [About]()
 
     init(_ text: String, untracked: Bool) throws {
         original = text
-        fingerprint = Data(SHA256.hash(data: Data(text.utf8)))
         var old = 0
         var new = 1
         var inside = untracked
@@ -63,7 +60,9 @@ struct ReviewPatch: Sendable {
                 inside = true
                 ranges.append(id)
                 kind = .range
-            } else if inside {
+            } else if !inside {
+                if let word = Self.about(body) { about.append(word) }
+            } else {
                 switch body.first {
                 case "+":
                     kind = .addition
@@ -92,6 +91,18 @@ struct ReviewPatch: Sendable {
         if untracked && !lines.isEmpty { ranges = [0] }
     }
 
+    private static func about(_ body: String) -> About? {
+        func rest(_ word: String) -> String? {
+            body.hasPrefix(word) ? ReviewSource.unquoted(String(body.dropFirst(word.count))) : nil
+        }
+        if let from = rest("rename from ") { return .renamed(from: from) }
+        if let from = rest("copy from ") { return .copied(from: from) }
+        if body.hasPrefix("new file mode ") { return .new }
+        if body.hasPrefix("deleted file mode ") { return .deleted }
+        if let mode = rest("new mode ") { return .runs(mode.hasSuffix("755")) }
+        return body.hasPrefix("Binary files ") || body == "GIT binary patch" ? .binary : nil
+    }
+
     private static func header(_ body: String) -> (Int, Int)? {
         guard body.hasPrefix("@@ ") else { return nil }
         let parts = body.split(separator: " ", maxSplits: 4)
@@ -106,10 +117,6 @@ struct ReviewPatch: Sendable {
             let before = offset(parts[1], prefix: "-"), let after = offset(parts[2], prefix: "+")
         else { return nil }
         return (before, after)
-    }
-
-    func matches(_ candidate: String) -> Bool {
-        original.utf8.elementsEqual(candidate.utf8)
     }
 
     @concurrent func matches(in query: String) async throws -> [Int] {
@@ -162,6 +169,105 @@ struct ReviewPatch: Sendable {
             message += "\n    " + row.text
         }
         return message
+    }
+}
+
+/// The lines something was written about, as they read then, with what stood
+/// around them: by these they are found again in a diff read later.
+struct ReviewAnchor: Equatable, Sendable {
+    struct Row: Equatable, Sendable {
+        let text: String
+        let kind: ReviewPatch.Kind
+        let number: Int
+    }
+    let rows: [Row]
+    /// The nearest lines that say something, up to three on each side.
+    let above, below: [String]
+    /// No other line of the diff read the same.
+    let alone: Bool
+}
+
+extension ReviewPatch.Line {
+    /// The line itself, without the sign that says what happened to it.
+    var content: Substring {
+        switch kind {
+        case .addition, .deletion, .context: text.dropFirst()
+        default: text[...]
+        }
+    }
+}
+
+extension ReviewPatch {
+    private static let around = 3
+
+    /// Blank lines and lone brackets stand anywhere: they place nothing.
+    private static func says(_ text: Substring) -> Bool { text.contains { $0.isLetter || $0.isNumber } }
+
+    /// The nearest telling lines from `start` on, up to three within eight.
+    private func telling(from start: Int, by step: Int) -> [String] {
+        var told = [String]()
+        var at = start
+        while lines.indices.contains(at), abs(at - start) < 8, told.count < Self.around, lines[at].number != nil {
+            if Self.says(lines[at].content) { told.append(String(lines[at].content)) }
+            at += step
+        }
+        return told
+    }
+
+    func anchor(_ range: ClosedRange<Int>) -> ReviewAnchor {
+        let rows = lines[range].map {
+            ReviewAnchor.Row(text: String($0.content), kind: $0.kind, number: $0.number ?? 0)
+        }
+        let first = rows.first?.text ?? ""
+        return ReviewAnchor(
+            rows: rows, above: telling(from: range.lowerBound - 1, by: -1),
+            below: telling(from: range.upperBound + 1, by: 1),
+            alone: lines.count { $0.number != nil && $0.content == first } == 1)
+    }
+
+    /// Where the lines of `anchor` stand in this diff: those that read the
+    /// same among the same neighbours, the nearest where several do. Nil
+    /// where they are gone, or where nothing tells them from another's.
+    func place(of anchor: ReviewAnchor) -> ClosedRange<Int>? {
+        guard let first = anchor.rows.first else { return nil }
+        let around = anchor.above + anchor.below
+        var best: (range: ClosedRange<Int>, near: Int, kinds: Int, far: Int)?
+        var found = 0
+        for start in lines.indices where lines[start].number != nil && lines[start].content == first.text {
+            let end = start + anchor.rows.count - 1
+            guard end < lines.endIndex else { break }
+            let same = zip(lines[start...end], anchor.rows)
+            guard same.allSatisfy({ $0.number != nil && $0.content == $1.text }) else { continue }
+            found += 1
+            let above = Set(telling(from: start - 1, by: -1))
+            let below = Set(telling(from: end + 1, by: 1))
+            let near = anchor.above.count(where: above.contains) + anchor.below.count(where: below.contains)
+            let kinds = same.count { $0.kind == $1.kind }
+            let far = abs((lines[start].number ?? 0) - first.number)
+            if let best, (best.near, best.kinds, -best.far) >= (near, kinds, -far) { continue }
+            best = (start...end, near, kinds, far)
+        }
+        guard let best else { return nil }
+        // Its neighbours are still there, or it is the only line that reads so.
+        let known = around.isEmpty ? found == 1 : best.near * 2 >= around.count
+        return known || anchor.alone && found == 1 && Self.says(first.text[...]) ? best.range : nil
+    }
+
+    /// What stands at a line GitHub names by its number, with the row before
+    /// it and the one after of the same change. GitHub's number may be the
+    /// file's before or after, and the computer does not say which: where the
+    /// change put one line in the other's place, both are shown.
+    func rows(about number: Int) -> ClosedRange<Int>? {
+        let now = lines.firstIndex { $0.after == number }
+        let was = lines.firstIndex { $0.kind == .deletion && $0.before == number }
+        guard let at = now ?? was ?? lines.firstIndex(where: { $0.before == number }) else { return nil }
+        var (first, last) = (at, at)
+        if let now, let was, abs(now - was) <= Self.around, lines[min(now, was)...max(now, was)].allSatisfy({ $0.number != nil }) {
+            (first, last) = (min(now, was), max(now, was))
+        }
+        if first > 0, lines[first - 1].number != nil { first -= 1 }
+        if last + 1 < lines.count, lines[last + 1].number != nil { last += 1 }
+        return first...last
     }
 }
 

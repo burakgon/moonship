@@ -1,0 +1,177 @@
+import MoonshipBridge
+import SwiftUI
+
+/// A page of the work, pushed over the session it was opened from: what the
+/// workspace changed, its branch's pull request, and what each of them opens.
+enum WorkPage: Hashable {
+    /// What the workspace changed, and what comes next for it.
+    case changes
+    /// The branches to switch to.
+    case branches
+    /// The files of one commit.
+    case commit(ReviewRevision)
+    /// One file's changes: as the folder is now, or in a commit.
+    case diff(String, of: ReviewRevision?)
+    /// The notes written on the changes, to send to the agent.
+    case notes
+    /// What a hook printed that refused a commit.
+    case refusal
+    /// The branch's pull request, and what its rows open.
+    case pull
+    case pullFiles
+    case pullFile(String, line: Int?)
+    case pullCommits
+    case pullChecks
+    case pullCheck(String)
+    case pullThread(String)
+
+    /// The tool of a wide screen's column that shows the same.
+    var tool: InspectorTool? {
+        switch self {
+        case .changes: .changes
+        case .pull: .pull
+        default: nil
+        }
+    }
+}
+
+/// A page and the Terminal it is about, so that it never turns to another's.
+struct WorkRoute: Hashable {
+    let computer: UUID
+    let terminal: TerminalID
+    let page: WorkPage
+
+    @MainActor init(_ page: WorkPage, _ terminal: Terminal, on host: Computer) {
+        self.init(page, terminal.id, on: host)
+    }
+
+    @MainActor init(_ page: WorkPage, _ terminal: TerminalID, on host: Computer) {
+        computer = host.id
+        self.terminal = terminal
+        self.page = page
+    }
+}
+
+extension Fleet {
+    /// The pages open over the session in front; none of another session's.
+    /// They stand in the window's state, so that folding the device or
+    /// turning it leaves them open.
+    var openPages: [WorkRoute] {
+        get {
+            guard let first = pages.first, first.computer == focused, first.terminal == current?.selected else {
+                return []
+            }
+            return pages
+        }
+        set { pages = newValue }
+    }
+
+    /// Opens a page over its session, with that session in front. Where a
+    /// wide screen's column can show it, it stands there instead.
+    func open(_ page: WorkPage, of terminal: TerminalID, on host: Computer) {
+        if current !== host || host.selected != terminal || !showsDetail { select(host, terminal) }
+        guard host.selected == terminal else { return }
+        if pagesInColumn, let tool = page.tool {
+            host.inspectorTool = tool
+            UserDefaults.standard.set(true, forKey: "wide-panel")
+        } else {
+            pages = [WorkRoute(page, terminal, on: host)]
+        }
+    }
+
+    /// Puts the pages away: the session is in front again.
+    func closePages() { if !pages.isEmpty { pages = [] } }
+}
+
+/// The pages open in the column of a wide screen, over what it shows.
+@MainActor @Observable
+final class ColumnPages {
+    var pages = [WorkRoute]()
+}
+
+extension EnvironmentValues {
+    /// The column a page stands in; none for one that stands over its session.
+    @Entry var columnPages: ColumnPages?
+}
+
+/// The stack a page stands in: opens another over it, or puts them all away.
+@MainActor @propertyWrapper
+struct PageStack: DynamicProperty {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.columnPages) private var column
+
+    nonisolated init() {}
+
+    var wrappedValue: PageStack { self }
+
+    func open(_ route: WorkRoute) {
+        if let column { column.pages.append(route) } else { fleet.openPages.append(route) }
+    }
+
+    /// Leaves the page in front, once.
+    func back(from route: WorkRoute) {
+        if let column {
+            if column.pages.last == route { column.pages.removeLast() }
+        } else if fleet.openPages.last == route {
+            fleet.pages.removeLast()
+        }
+    }
+
+    /// Puts another page in the place of the one in front.
+    func replace(_ route: WorkRoute, with next: WorkRoute) {
+        if let column {
+            if column.pages.last == route { column.pages[column.pages.count - 1] = next }
+        } else if fleet.openPages.last == route {
+            fleet.pages[fleet.pages.count - 1] = next
+        }
+    }
+
+    /// The session is in front again. The column stands beside it: there
+    /// what is open stays.
+    func close() {
+        if column == nil { fleet.closePages() }
+    }
+}
+
+/// What a route opens, or what to say where its session has gone.
+struct WorkPageView: View {
+    let route: WorkRoute
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        Group {
+            if let host = fleet.computers.first(where: { $0.id == route.computer }),
+                let terminal = host.terminals[route.terminal]
+            {
+                switch route.page {
+                case .changes: ChangesView(host: host, terminal: terminal)
+                case .branches: BranchesPage(host: host, terminal: terminal)
+                case .commit(let commit): CommitPage(host: host, terminal: terminal, commit: commit)
+                case .diff(let path, let commit):
+                    PatchView(host: host, terminal: terminal, path: path, version: commit)
+                case .notes: ReviewNotes(host: host, terminal: terminal)
+                case .refusal: HookRefusalPage(host: host, terminal: terminal)
+                case .pull: PullRequestPage(host: host, terminal: terminal)
+                case .pullFiles: PullFilesPage(host: host, terminal: terminal)
+                case .pullFile(let path, let line):
+                    PullFileView(host: host, terminal: terminal, path: path, line: line).id(path)
+                case .pullCommits: PullCommitsPage(host: host, terminal: terminal)
+                case .pullChecks: PullChecksPage(host: host, terminal: terminal)
+                case .pullCheck(let check): PullCheckPage(host: host, terminal: terminal, check: check)
+                case .pullThread(let thread): PullThreadPage(host: host, terminal: terminal, thread: thread)
+                }
+            } else {
+                ContentUnavailableView("This session is no longer available", systemImage: "terminal")
+            }
+        }
+        .environment(\.onSystemGround, true)
+        .hidesPlaces()
+    }
+}
+
+extension View {
+    /// The pages a stack can push over what it shows.
+    func opensWorkPages() -> some View {
+        navigationDestination(for: WorkRoute.self) { WorkPageView(route: $0) }
+    }
+}

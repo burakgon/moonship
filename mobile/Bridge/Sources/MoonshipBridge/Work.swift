@@ -88,8 +88,21 @@ public struct PullPage: Equatable, Sendable {
     }
 
     public struct Comment: Equatable, Sendable, Identifiable {
-        public let id, author, body, kind: String
+        public let id, author, body, kind, url: String
         public let at: Double
+        /// owner, member or collaborator of the repository, empty for
+        /// anyone else; nil from a computer that does not say.
+        public let role: String?
+        /// Someone outside the repository wrote it: a person reads it
+        /// before an agent does.
+        public var outside: Bool { role == "" }
+    }
+
+    /// Who was asked to review it, or did.
+    public struct Reviewer: Equatable, Sendable {
+        public let name: String
+        /// approved, changes, commented, dismissed or requested.
+        public let state: String
     }
 
     public struct Thread: Equatable, Sendable, Identifiable {
@@ -118,11 +131,19 @@ public struct PullPage: Equatable, Sendable {
     public let viewer: String
     public let host: String
     /// What the watcher did not tell the agent yet (0.29's repair), in words.
-    public let untold: String
+    public private(set) var untold: String
     /// Comments by people outside the repository that were not handed to
     /// the agent yet: a person reads them first.
-    public let outside: Int
-    public let watch: Bool
+    public private(set) var outside: Int
+    public private(set) var watch: Bool
+    public let reviewers: [Reviewer]
+    /// Its place in the merge queue; 0 where it is in none.
+    public let queue: Int
+    /// The method it merges itself with once its checks pass; empty where
+    /// it does not.
+    public let auto: String
+    /// Its base takes merges from the merge queue alone.
+    public let queues: Bool
 
     /// The page of an answer; nil where the workspace has none.
     public init?(answer: ChatValue) {
@@ -160,7 +181,8 @@ public struct PullPage: Equatable, Sendable {
                 guard let id = comment["id"]?.string else { return nil }
                 return Comment(
                     id: id, author: comment["author"]?.string ?? "", body: String((comment["body"]?.string ?? "").prefix(20000)),
-                    kind: comment["kind"]?.string ?? "comment", at: comment["at"]?.number ?? 0)
+                    kind: comment["kind"]?.string ?? "comment", url: String((comment["url"]?.string ?? "").prefix(2000)),
+                    at: comment["at"]?.number ?? 0, role: comment["role"]?.string)
             }
         }
         threads = (page["threads"]?.array ?? []).prefix(200).compactMap { thread in
@@ -175,10 +197,31 @@ public struct PullPage: Equatable, Sendable {
         untold = String((answer["untold"]?.string ?? page["untold"]?.string ?? "").prefix(4000))
         watch = answer["watch"]?.bool ?? false
         outside = max(0, min(answer["outside"]?.int ?? 0, 10000))
+        reviewers = (page["reviewers"]?.array ?? []).prefix(100).compactMap { reviewer in
+            guard let name = reviewer["name"]?.string, !name.isEmpty else { return nil }
+            return Reviewer(name: String(name.prefix(100)), state: reviewer["state"]?.string ?? "")
+        }
+        queue = max(0, page["queue"]?.int ?? 0)
+        auto = text("auto", 20)
+        queues = page["queueRequired"]?.bool ?? false
     }
 
     public var openThreads: [Thread] { threads.filter { !$0.resolved } }
+    /// The page as an act answered it, which has only the request itself:
+    /// what the watcher said of it stays as `page` had it.
+    public func keeping(_ page: PullPage) -> PullPage {
+        var next = self
+        (next.untold, next.outside, next.watch) = (page.untold, page.outside, page.watch)
+        return next
+    }
+    /// It can still be merged or closed.
+    public var live: Bool { state == "open" || state == "draft" }
+    /// Those whose review says `state`, by name.
+    public func reviewers(who state: String) -> [String] { reviewers.filter { $0.state == state }.map(\.name) }
     public var failing: [Check] { checks.filter(\.failed) }
+    /// GitHub refuses a merge now, for the reason in `blocked`. Checks that
+    /// did not pass and that no rule asks for hold none back.
+    public var refusesMerge: Bool { !blocked.isEmpty && blocked != "Some checks did not pass." }
     public var page: URL? { url.hasPrefix("https://") || url.hasPrefix("http://") ? URL(string: url) : nil }
 }
 

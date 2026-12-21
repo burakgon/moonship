@@ -1544,30 +1544,6 @@ final class Flows: XCTestCase {
         capture("Device key")
     }
 
-    private func reviewPatchInDraft() throws {
-        XCTAssertTrue(openChanges(), app.debugDescription)
-        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
-            .firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
-        file.tap()
-        let addition = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS 'Moonship Duo'")
-        ).firstMatch
-        XCTAssertTrue(addition.waitForExistence(timeout: 6), app.debugDescription)
-        capture("Numbered diff")
-        addition.tap()
-        let draft = button("draft-patch")
-        XCTAssertEqual(draft.label, "Add line to draft")
-        capture("Selected line")
-        draft.tap()
-        let field = app.descendants(matching: .any)["agent-message"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        let contents = try XCTUnwrap(field.value as? String)
-        XCTAssertTrue(contents.contains("Window.swift") && contents.contains("Moonship Duo"))
-        XCTAssertFalse(contents.contains("-let title"))
-        capture("Unsent code review")
-    }
-
     func testExportRemoteFile() throws {
         try start()
         sessionMenu().tap()
@@ -2055,27 +2031,6 @@ final class Flows: XCTestCase {
         XCTAssertTrue(
             app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(source.value as? String, edited)
-    }
-
-    func testWorkingSourceFromPatch() throws {
-        try start()
-        XCTAssertTrue(openChanges(), app.debugDescription)
-        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
-            .firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
-        file.tap()
-        let addition = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS 'Moonship Duo'")
-        ).firstMatch
-        XCTAssertTrue(addition.waitForExistence(timeout: 6), app.debugDescription)
-        addition.tap()
-        let open = button("patch-open-file")
-        XCTAssertTrue(open.isHittable, app.debugDescription)
-        capture("Open from a change")
-        open.tap()
-        let source = app.textViews["source-editor"].firstMatch
-        XCTAssertTrue(source.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(source.value as? String, "let title = \"Moonship Duo\"\n")
     }
 
     func testEditRemoteFile() throws {
@@ -3523,12 +3478,6 @@ final class Flows: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         XCTAssertTrue(button("keyboard").isEnabled)
         endTestTerminal(grid, immediately: true)
-    }
-
-    func testReviewPatchInDraft() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives agent-message.")
-        try start()
-        try reviewPatchInDraft()
     }
 
     func testReturnToDraftInSelectedTerminal() throws {
@@ -5779,24 +5728,228 @@ final class Flows: XCTestCase {
         button("chat-send").tap()
     }
 
-    func testChangesNamesTheNextStepAndCommitsWhatIsStaged() throws {
-        try startProjectFixture()
+    // MARK: Changes, a diff and the pull request
+
+    /// orbit's shell in the window's scene, with its repository made anew:
+    /// `main` with one commit, then what `commands` do to it.
+    private func startChanges(_ commands: String) throws {
+        _ = try startScene()
+        openPlayed("sh", chat: false)
+        run(
+            "PS1='$ '; git merge --abort 2>/dev/null; git config user.name Test; git config user.email fixture@example.invalid; "
+                + "rm -f .git/hooks/pre-commit; mkdir -p .git/info; echo .moonship/ > .git/info/exclude; "
+                + "git checkout -qfB main; git reset -q --hard; git clean -qfd; "
+                + "for i in 1 2 3 4 5 6 7 8 9; do echo \"row $i\"; done > rows.txt; echo one > other.txt; "
+                + "git add rows.txt other.txt; git commit -qm 'Draw the rows' --allow-empty; " + commands)
+    }
+
+    /// Types a command into the Terminal in front, and waits until it ran.
+    private func run(_ command: String) {
+        if !app.keyboards.firstMatch.exists {
+            // In a Duo cover's side controls, else in the key bar's menu.
+            let more = app.buttons["key-bar-more"].firstMatch
+            XCTAssertTrue(more.waitForExistence(timeout: 10), app.debugDescription)
+            let key = app.buttons["bar-keyboard"].firstMatch
+            if key.exists, key.isHittable {
+                key.tap()
+            } else {
+                more.tap()
+                menuButton("Show Keyboard").tap()
+            }
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        let done = "done-" + String(UUID().uuidString.prefix(6))
+        app.typeText("clear; \(command); echo \"\(done.prefix(5))\"\"\(done.dropFirst(5))\"\n")
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-' AND value CONTAINS %@", done)).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 25), app.debugDescription)
+    }
+
+    /// A line of the diff in front that holds these words.
+    private func diffLine(_ words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS %@", words)).firstMatch
+    }
+
+    /// The words of a field, without its prompt.
+    private func words(of field: XCUIElement) -> String {
+        let value = field.value as? String ?? ""
+        return value == field.placeholderValue ? "" : value
+    }
+
+    /// The step names what the ticks say, the message is written in its
+    /// place, and what is typed outlives the page. Only the ticked file goes.
+    func testChangesCommitsWhatIsTickedAndKeepsItsMessage() throws {
+        try startChanges("echo ten >> rows.txt; echo two > other.txt")
         XCTAssertTrue(openChanges(), app.debugDescription)
         let next = button("next-step")
-        XCTAssertTrue(next.label.hasPrefix("Commit"), next.label)
-        XCTAssertTrue(element("changes-file-Window.swift").waitForExistence(timeout: 5), app.debugDescription)
-        capture("Changes", fold: false)
-        next.tap()
+        XCTAssertEqual(next.label, "Commit 2 Files…")
+        button("changes-unstage-other.txt").tap()
+        XCTAssertTrue(
+            app.buttons["changes-stage-other.txt"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(button("next-step").label, "Commit 1 File…")
+        capture("Changes, one of two files", fold: false)
+        button("next-step").tap()
         let message = element("commit-message")
         XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
-        // Window.swift is partly staged: the staged part is proposed alone.
-        let confirm = button("commit-confirm")
-        XCTAssertTrue(confirm.label.contains("1 file"), confirm.label)
-        message.tap()
-        message.typeText("Name the window after the Duo")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        message.typeText("Add a tenth row")
         capture("Commit", fold: false)
+        leavePages()
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(words(of: message), "Add a tenth row")
+        // Put away, the message waits, and the page has its main action again.
+        button("commit-cancel").tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(button("next-step").label, "Commit 1 File…")
+        button("next-step").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        message.typeText(" to the list")
+        XCTAssertEqual(words(of: message), "Add a tenth row to the list")
+        let confirm = button("commit-confirm")
+        XCTAssertEqual(confirm.label, "Commit 1 File")
         confirm.tap()
-        XCTAssertTrue(element("changes-result").waitForExistence(timeout: 20), app.debugDescription)
+        let result = element("changes-result")
+        XCTAssertTrue(result.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(result.label.contains("Committed on main"), result.label)
+        XCTAssertFalse(message.exists)
+        XCTAssertTrue(element("changes-file-other.txt").exists, app.debugDescription)
+        XCTAssertFalse(element("changes-file-rows.txt").exists, app.debugDescription)
+        XCTAssertTrue(
+            element("changes-commit-Add a tenth row to the list").waitForExistence(timeout: 8), app.debugDescription)
+        leavePages()
+    }
+
+    /// A note stays with its line while the file goes on changing, and goes
+    /// to the agent from the diff.
+    func testANoteFollowsItsLine() throws {
+        try startChanges("echo ten >> rows.txt")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        element("changes-file-rows.txt").tap()
+        XCTAssertTrue(diffLine("ten").waitForExistence(timeout: 8), app.debugDescription)
+        diffLine("ten").tap()
+        let field = element("review-message")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(field.placeholderValue, "Note on line 10")
+        field.typeText("Why a tenth?")
+        button("review-save").tap()
+        let note = app.buttons["review-note"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5) && note.label.contains("Why a tenth?"), app.debugDescription)
+        capture("A note on a line", fold: false)
+        leavePages()
+        run("{ echo row 0; cat rows.txt; } > new && mv new rows.txt")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        element("changes-file-rows.txt").tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 8), app.debugDescription)
+        note.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(words(of: field), "Why a tenth?")
+        // An empty field says whose line it is.
+        XCTAssertGreaterThan(note.exists ? note.frame.minY : field.frame.minY, diffLine("ten").frame.minY)
+        button("review-save").tap()
+        XCTAssertEqual(button("review-draft").label, "Send 1 Note to the Agent")
+        leavePages()
+    }
+
+    /// A line's field opened by mistake goes again, from a pressed line and
+    /// with its keyboard; the file of a change opens from the diff's "…".
+    func testWorkingSourceFromPatch() throws {
+        try startChanges("echo ten >> rows.txt")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        element("changes-file-rows.txt").tap()
+        XCTAssertTrue(diffLine("ten").waitForExistence(timeout: 8), app.debugDescription)
+        diffLine("ten").tap()
+        XCTAssertTrue(element("review-message").waitForExistence(timeout: 5), app.debugDescription)
+        diffLine("ten").tap()
+        XCTAssertTrue(element("review-message").waitForNonExistence(timeout: 5), app.debugDescription)
+        pageMenu().tap()
+        menuButton("Open File").tap()
+        let source = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue((source.value as? String ?? "").hasSuffix("row 9\nten\n"), app.debugDescription)
+    }
+
+    /// A merge in conflict is settled on its rows; then Continue Merge is the
+    /// one main action, and ends it.
+    func testAConflictIsSettledAndTheMergeGoesOn() throws {
+        try startChanges(
+            "git branch -D topic 2>/dev/null; git checkout -qb topic; sed -i '' 's/row 5/row five/' rows.txt; "
+                + "git commit -qam 'Say five'; git checkout -q main; sed -i '' 's/row 5/row V/' rows.txt; "
+                + "git commit -qam 'Say V'; git merge -q topic >/dev/null 2>&1")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        XCTAssertTrue(element("changes-paused").waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(element("changes-paused").label.contains("1 file is in conflict"), app.debugDescription)
+        capture("A merge in conflict", fold: false)
+        let keep = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'conflict-ours-'")).firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 5), app.debugDescription)
+        keep.tap()
+        let next = app.buttons["next-step"].firstMatch
+        XCTAssertTrue(next.wait(for: \.label, toEqual: "Continue Merge", timeout: 12), app.debugDescription)
+        capture("A merge settled", fold: false)
+        next.tap()
+        XCTAssertTrue(element("changes-paused").waitForNonExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(next.exists && next.label == "Continue Merge", app.debugDescription)
+        leavePages()
+    }
+
+    /// Moves the pull request's list until `row`, which is further down
+    /// (`below`) or up, stands between its title and its foot.
+    private func bring(_ row: XCUIElement, clearOf foot: XCUIElement, below: Bool) {
+        let list = element("pull-page")
+        for _ in 0..<6 {
+            let shown = row.waitForExistence(timeout: 2)
+            if shown, row.frame.maxY <= foot.frame.minY, row.frame.minY >= 90 { return }
+            if shown ? row.frame.maxY > foot.frame.minY : below {
+                list.swipeUp(velocity: .slow)
+            } else {
+                list.swipeDown(velocity: .slow)
+            }
+        }
+        XCTFail("The row never stood in sight: \(app.debugDescription)")
+    }
+
+    /// The pull request's thread is a page: a reply being written outlives
+    /// it, and a line's field without words is put away with its Cancel.
+    func testThePullRequestKeepsAReplyAndPutsAwayAnEmptyComment() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_GH"] == "lab" else {
+            throw XCTSkip("Use the scene with the lab's GitHub (MS_TEST_GH=lab).")
+        }
+        _ = try startScene()
+        openPlayed("Draw less", chat: false)
+        XCTAssertTrue(openPullRequest(), app.debugDescription)
+        let main = app.buttons.matching(NSPredicate(format: "identifier IN {'pull-main', 'pull-merge'}")).firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 10), app.debugDescription)
+        let thread = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pull-thread-'")).firstMatch
+        bring(thread, clearOf: main, below: true)
+        thread.tap()
+        let reply = element("pull-reply-field")
+        XCTAssertTrue(reply.waitForExistence(timeout: 5), app.debugDescription)
+        reply.tap()
+        reply.typeText("In the next commit")
+        back()
+        thread.tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(words(of: reply), "In the next commit")
+        back()
+        let files = element("pull-files")
+        bring(files, clearOf: main, below: false)
+        files.tap()
+        let file = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pull-file-'")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        file.tap()
+        let line = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND value BEGINSWITH 'Line '")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
+        line.tap()
+        let field = element("pull-line-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let cancel = button("pull-line-cancel")
+        XCTAssertTrue(cancel.isEnabled && cancel.isHittable, app.debugDescription)
+        cancel.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), app.debugDescription)
+        leavePages()
     }
 
     func testComputersAndSettingsAreOneScreenEach() throws {
@@ -6259,7 +6412,7 @@ final class Flows: XCTestCase {
         if openChanges() {
             sleep(3)
             capture("11 Changes", fold: false)
-            if !element("panel-changes").exists { putAway() }
+            leavePages()
         }
 
         sessionMenu().tap()
@@ -6380,7 +6533,12 @@ final class Flows: XCTestCase {
             // From the list: its row, else the workspace it was opened in.
             let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
                 .containing(NSPredicate(format: "label == %@", name)).firstMatch
-            if row.waitForExistence(timeout: 6) {
+            // A long list makes only the rows in sight.
+            if !row.waitForExistence(timeout: 6) {
+                for _ in 0..<5 where !row.exists { app.swipeUp() }
+                if !row.exists { for _ in 0..<5 { app.swipeDown(velocity: .fast) } }
+            }
+            if row.exists {
                 row.tap()
             } else {
                 for workspace in ["workspace-row-orbit", "workspace-row-Projects"] {
@@ -6709,103 +6867,79 @@ final class Flows: XCTestCase {
         }
     }
 
-    /// The pull request of shop's branch (0.31): Conversation with a reply,
-    /// Review opened, the merge dimmed with why, Files with Viewed and a
-    /// comment under a line.
+    /// The pull request of shop's branch: its page, the reviewer's thread with
+    /// a reply, the other steps, its files and a comment under a line.
     private func pullRequestPictures() {
         backToList()
         openPlayed("Draw less", chat: false)
-        // The pull request from the "…" (0.33), else from Changes.
-        sessionMenu().tap()
-        let pull = app.cells.buttons["Pull Request"].firstMatch
-        if pull.waitForExistence(timeout: 8) { pull.tap() } else { putAway() }
-        if !element("pull-page").waitForExistence(timeout: 8) {
-            guard openChanges() else { return XCTFail(app.debugDescription) }
-            let line = app.buttons["changes-pull-request"].firstMatch
-            guard line.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
-            line.tap()
+        guard openPullRequest() else { return XCTFail(app.debugDescription) }
+        sleep(3)
+        capture("The pull request", fold: false)
+        let thread = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pull-thread-'")).firstMatch
+        if thread.waitForExistence(timeout: 5) {
+            thread.tap()
+            let reply = element("pull-reply-field")
+            if reply.waitForExistence(timeout: 5) {
+                reply.tap()
+                reply.typeText("One pass now; see the next commit.")
+                sleep(1)
+                capture("The pull request, a thread and its reply", fold: false)
+            }
+            back()
         }
-        let page = element("pull-page")
-        XCTAssertTrue(page.waitForExistence(timeout: 15), app.debugDescription)
-        sleep(4)
-        capture("The pull request, Conversation", fold: false)
-        let reply = element("pull-reply-field")
-        if reply.waitForExistence(timeout: 5) {
-            reply.tap()
-            reply.typeText("One pass now; see the next commit.")
-            sleep(1)
-            capture("The pull request, a reply", fold: false)
-            let heading = app.navigationBars.staticTexts.firstMatch
-            if heading.exists { heading.tap() }
-        }
-        for _ in 0..<3 where !app.buttons["pull-review"].firstMatch.isHittable { page.swipeUp() }
-        let review = app.buttons["pull-review"].firstMatch
-        if review.waitForExistence(timeout: 4) {
-            review.tap()
-            sleep(1)
-            capture("The pull request, Review", fold: false)
-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
-            sleep(1)
-        }
-        for _ in 0..<3 { page.swipeDown() }
-        let files = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Files'")).firstMatch
+        pageMenu().tap()
+        sleep(1)
+        capture("The pull request, its other steps", fold: false)
+        dismissMenu()
+        let files = element("pull-files")
         if files.waitForExistence(timeout: 5) {
             files.tap()
-            sleep(3)
-            capture("The pull request, Files", fold: false)
-            let file = app.buttons.matching(NSPredicate(format: "label CONTAINS 'draw.rs'")).firstMatch
+            sleep(2)
+            capture("The pull request, its files", fold: false)
+            let file = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pull-file-'")).firstMatch
             if file.waitForExistence(timeout: 5) {
                 file.tap()
-                let line = app.buttons.matching(NSPredicate(format: "label CONTAINS '+ two'")).firstMatch
+                let line = app.descendants(matching: .any).matching(
+                    NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS 'two'")).firstMatch
                 if line.waitForExistence(timeout: 10) {
                     line.tap()
                     let field = element("pull-line-field")
-                    if field.waitForExistence(timeout: 5) {
-                        field.tap()
-                        field.typeText("Name this check, it reads twice")
-                    }
+                    if field.waitForExistence(timeout: 5) { field.typeText("Name this check, it reads twice") }
                     sleep(1)
                     capture("The pull request, a comment under a line", fold: false)
-                } else {
-                    capture("The pull request, a file", fold: false)
                 }
             }
         }
-        putAway()
+        leavePages()
     }
 
-    /// Changes' Amend Last Commit and Switch Branch sheets (0.31).
+    /// Changes' other steps, an amend and the branches.
     private func gitPictures() {
         backToList()
         openPlayed("Draw less", chat: false)
         guard openChanges() else { return XCTFail(app.debugDescription) }
         sleep(3)
         capture("Changes, Staged and Changes", fold: false)
-        let steps = app.buttons["next-steps"].firstMatch
-        if steps.waitForExistence(timeout: 6) {
-            steps.tap()
-            let amend = app.buttons["changes-amend"].firstMatch
-            if amend.waitForExistence(timeout: 4) {
-                amend.tap()
-                sleep(3)
-                capture("Amend Last Commit", fold: false)
-                let cancel = app.buttons["Cancel"].firstMatch
-                if cancel.waitForExistence(timeout: 3) { cancel.tap() }
-                sleep(1)
-            } else {
-                capture("Changes, its steps", fold: false)
-                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
-            }
+        pageMenu().tap()
+        sleep(1)
+        capture("Changes, its steps", fold: false)
+        let amend = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Amend Last Commit'")).firstMatch
+        if amend.waitForExistence(timeout: 4) {
+            amend.tap()
+            sleep(3)
+            capture("Amend Last Commit", fold: false)
+        } else {
+            dismissMenu()
         }
-        let switching = app.buttons["Switch Branch…"].firstMatch
+        leavePages()
+        guard openChanges() else { return XCTFail(app.debugDescription) }
+        let switching = element("changes-switch")
         if switching.waitForExistence(timeout: 5) {
             switching.tap()
             sleep(3)
             capture("Switch Branch", fold: false)
-            let cancel = app.buttons["Cancel"].firstMatch
-            if cancel.waitForExistence(timeout: 3) { cancel.tap() }
         }
-        putAway()
+        leavePages()
     }
 
     /// An iPad on its side (0.31): the third column, Changes and then the
@@ -6906,8 +7040,7 @@ final class Flows: XCTestCase {
         if openChanges() {
             sleep(3)
             capture("Changes" + said, fold: false)
-            if element("changes-file-").exists == false { putAway() }
-            if app.buttons["Close"].firstMatch.exists { putAway() }
+            leavePages()
         }
         // A plan that ran out: a card, not a failure.
         backToList()
@@ -6958,7 +7091,7 @@ final class Flows: XCTestCase {
         if element("issues-page").exists { putAway() }
     }
 
-    /// The pull request of shop's branch from its Changes (2b): a check that
+    /// The pull request of shop's branch from its Changes: a check that
     /// failed and a reviewer's question.
     private func pullPictures(_ said: String) {
         backToList()
@@ -6976,7 +7109,7 @@ final class Flows: XCTestCase {
         for _ in 0..<2 { page.swipeUp() }
         sleep(1)
         capture("The pull request page, further" + said, fold: false)
-        putAway()
+        leavePages()
     }
 
     /// A turn a message sent into it cut short (2b): its fold says so.
@@ -7010,7 +7143,48 @@ final class Flows: XCTestCase {
             sleep(1)
             capture("Changes, no remote", fold: false)
         }
-        putAway()
+        leavePages()
+    }
+
+    /// The "…" of the page in front: the system's own menu, at the bar's end
+    /// or in a Duo cover's side controls.
+    private func pageMenu() -> XCUIElement {
+        let more = app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"]))
+        _ = more.firstMatch.waitForExistence(timeout: 4)
+        return more.allElementsBoundByIndex.last(where: \.isHittable) ?? more.firstMatch
+    }
+
+    /// Puts an open menu away with a tap beside it.
+    private func dismissMenu() {
+        let beside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if beside.exists { beside.tap() }
+        sleep(1)
+    }
+
+    /// Back, one page: in the bar or in a Duo cover's side controls.
+    private func back() {
+        let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+        guard let back else { return XCTFail(app.debugDescription) }
+        back.tap()
+        sleep(1)
+    }
+
+    /// Leaves the pages pushed over a session, until it is in front again.
+    private func leavePages() {
+        // A page puts the session's own controls away.
+        let newTab = app.buttons["workspace-new-tab"].firstMatch
+        for _ in 0..<5 where !(newTab.exists && newTab.isHittable) { back() }
+        XCTAssertTrue(newTab.exists && newTab.isHittable, app.debugDescription)
+    }
+
+    /// The pull request's page, from Changes of the workspace in front.
+    @discardableResult private func openPullRequest() -> Bool {
+        guard openChanges() else { return false }
+        let line = app.buttons["changes-pull-request"].firstMatch
+        guard line.waitForExistence(timeout: 20) else { return false }
+        line.tap()
+        return element("pull-page").waitForExistence(timeout: 15)
     }
 
     /// Changes of the workspace in front, from the session's "…" (0.33).
@@ -7447,7 +7621,7 @@ final class Flows: XCTestCase {
         if openChanges() {
             sleep(3)
             capture("Changes", fold: false)
-            putAway()
+            leavePages()
         }
         showList()
         button("new-workspace").tap()

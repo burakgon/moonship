@@ -14,9 +14,7 @@ enum Panel: Identifiable {
     case pairingCode
     case login(UUID)
     case files(UUID, TerminalID)
-    case patch(UUID, TerminalID, InspectorPatch)
     case droppedFile(UUID, TerminalID, StagedDocument)
-    case changes(UUID, TerminalID)
     case newWorkspace(UUID, ProjectWorkspace?)
     case delete(UUID, ProjectWorkspace)
     case addProject(UUID)
@@ -33,8 +31,6 @@ enum Panel: Identifiable {
     /// The workspace's project files, to open one in a tab.
     case project(UUID, TerminalID)
     case keyBar
-    /// A workspace's pull request (0.29).
-    case pull(UUID, TerminalID)
     /// Every connected computer's scheduled tasks (0.29).
     case tasks
     /// A project's issues (0.29): of the computer and folder given, else
@@ -58,7 +54,7 @@ enum Panel: Identifiable {
 
     var ownsNavigation: Bool {
         switch self {
-        case .live, .changes: true
+        case .live: true
         default: false
         }
     }
@@ -67,9 +63,7 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .changes, .sessions, .resume, .addProject, .project, .computer, .discover, .keyBar,
-            .login:
-            true
+        case .connections, .sessions, .resume, .addProject, .project, .computer, .discover, .keyBar, .login: true
         default: false
         }
     }
@@ -126,6 +120,23 @@ final class Fleet {
             if panel != nil && pendingClose != nil { cancelClose() }
         }
     }
+
+    /// The pages open over a session, such as its changes: the path of the
+    /// stack the work stands in. It is the window's, so that they stay open
+    /// while the device folds, opens or turns. Read it as `openPages`.
+    var pages = [WorkRoute]() {
+        didSet {
+            guard !pages.isEmpty else { return }
+            if oldValue.isEmpty {
+                currentTerminal?.endKeyPresses()
+                currentTerminal?.keyboard = false
+            }
+            if pendingClose != nil { cancelClose() }
+        }
+    }
+    /// The column of a wide screen shows Changes and the pull request beside
+    /// the work: they open there rather than over it.
+    var pagesInColumn = false
 
     func cancelCloseConfirmation() {
         guard case .close = panel else { return }

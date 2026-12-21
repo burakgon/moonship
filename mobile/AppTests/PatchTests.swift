@@ -42,14 +42,12 @@ struct PatchTests {
         }
     }
 
-    @Test func exactReviewAndLargePatches() throws {
+    @Test func largePatchesAndNewFiles() throws {
         let source = "+café\r\n+\r\n+~~~"
         let patch = try ReviewPatch(source, untracked: true)
         #expect(patch.additions == 3)
         #expect(patch.lines[1].number == 2 && patch.lines[1].text == "+")
-        #expect(patch.matches(source))
-        #expect(!patch.matches("+cafe\u{0301}\r\n+\r\n+~~~"))
-        #expect(!patch.matches("+café\n+\n+~~~"))
+        #expect(patch.original == source)
         #expect(try ReviewPatch("", untracked: true).lines.isEmpty)
         let badNumber = try ReviewPatch("@@ -9223372036854775807 +1 @@\n+text", untracked: false)
         #expect(badNumber.ranges.isEmpty && badNumber.firstChange == nil)
@@ -102,39 +100,87 @@ extension PatchTests {
         #expect(throws: BridgeFailure.self) { try patch.selection(1, through: 5) }
         #expect(throws: BridgeFailure.self) { try patch.selection(-1, through: 2) }
         #expect(throws: BridgeFailure.self) { try patch.selection(3, through: 4) }
-        let changed = try ReviewPatch(body + "\n+one", untracked: false)
-        #expect(changed.fingerprint != patch.fingerprint)
     }
 
-    @Test @MainActor func notesFollowOneTerminalFolderAndDraftAtomically() throws {
+    @Test @MainActor func notesAreKeptByFileUntilTheyAreHandedOver() throws {
         let book = ReviewBook()
-        let folder = "/app/Café"
-        let source = ReviewSource("A", staged: false, version: nil)
-        let stamp = Data(repeating: 4, count: 32)
-        var first = ReviewComment(source: source, fingerprint: stamp, range: 4...5, quote: "A\n\n    +title")
+        let anchor = ReviewAnchor(rows: [], above: [], below: [], alone: true)
+        var first = ReviewComment(
+            source: ReviewSource("Café", staged: false, version: nil), range: 4...5, anchor: anchor,
+            quote: "A\n\n    +title")
         first.text = "Explain this name"
         let second = ReviewComment(
-            source: ReviewSource("B", staged: true, version: nil), fingerprint: stamp,
-            range: 7...7, quote: "B\n\n    -line", text: "Why remove this?")
-        try book.save(first, in: folder)
-        try book.save(second, in: folder)
-        #expect(book.notes(in: "/app/Cafe\u{301}").isEmpty && ReviewBook().notes(in: folder).isEmpty)
-        #expect(first.source != ReviewSource("A", staged: true, version: nil))
-        #expect(first.source != ReviewSource("A", staged: false, version: Data([3])))
+            source: ReviewSource("B", staged: true, version: nil), range: 7...7, anchor: anchor,
+            quote: "B\n\n    -line", text: "Why remove this?")
+        try book.save(first)
+        try book.save(second)
+        // A file's page shows both halves of it, and no other file's: names
+        // are compared as the computer has them.
+        #expect(book.notes(on: ReviewSource("Café", staged: true, version: nil)) == [first])
+        #expect(book.notes(on: ReviewSource("Cafe\u{301}", staged: false, version: nil)).isEmpty)
+        #expect(book.notes(on: ReviewSource("Café", staged: false, version: Data([3]))).isEmpty)
         first.text = "Explain this title"
-        try book.save(first, in: folder)
-        book.remove(first, in: folder)
-        #expect(book.notes(in: folder) == [second] && book.canUndo(in: folder))
-        book.restore(in: folder)
-        let draft = AgentDraft()
-        draft.text = String(repeating: "0", count: 16_380)
-        let previous = draft.body
-        #expect(throws: BridgeFailure.self) { try book.transfer(in: folder, to: draft) }
-        #expect(draft.body == previous && book.notes(in: folder) == [first, second])
-        draft.text = "Already here"
-        try book.transfer(in: folder, to: draft)
-        #expect(draft.body == "Already here\n\n" + first.message + "\n\n" + second.message)
-        #expect(book.notes(in: folder).isEmpty && !book.canUndo(in: folder))
-        #expect(!draft.sending && !draft.editing && draft.last == nil)
+        try book.save(first)
+        #expect(book.notes == [first, second])
+        book.remove(first)
+        #expect(book.notes == [second] && book.canUndo)
+        book.restore()
+        #expect(book.notes == [first, second] && !book.canUndo)
+        #expect(ReviewBook.message(book.notes) == first.message + "\n\n" + second.message)
+        // More than an agent's field takes is refused, and nothing is lost.
+        var long = second
+        long.text = String(repeating: "0", count: 16_380)
+        #expect(throws: BridgeFailure.self) { try book.save(long) }
+        #expect(book.notes == [first, second])
+        // What was handed over goes, also where its lines moved meanwhile;
+        // a note that says something else by then stays.
+        let given = book.notes
+        var moved = first
+        moved.range = 9...9
+        book.place([moved])
+        var changed = second
+        changed.text = "Why remove this line?"
+        try book.save(changed)
+        book.handed(given)
+        #expect(book.notes == [changed] && !book.canUndo)
+    }
+
+    @Test func aNotesLinesAreShownFromTheirFirstLetter() throws {
+        let patch = try ReviewPatch(
+            "@@ -9,3 +9,4 @@\n         one {\n-            two\n+            three\n+\n         }", untracked: false)
+        func snippet(_ range: ClosedRange<Int>) throws -> String {
+            let quote = try patch.excerpt(
+                at: range.lowerBound, file: "a.rs", staged: false, wholeChange: false, through: range.upperBound)
+            return ReviewComment(
+                source: ReviewSource("a.rs", staged: false, version: nil), range: range, anchor: patch.anchor(range),
+                quote: quote
+            ).snippet
+        }
+        #expect(try snippet(1...1) == "one {")
+        #expect(try snippet(1...5) == "  one {\n-     two\n+     three\n+ \n  }")
+        #expect(try snippet(4...4) == "+ ")
+    }
+
+    @Test @MainActor func theFieldKeepsItsWordsWhileItsPageIsAway() throws {
+        let book = ReviewBook()
+        let page = ReviewSource("A", staged: false, version: nil)
+        let anchor = ReviewAnchor(rows: [], above: [], below: [], alone: true)
+        func note(_ row: Int) -> ReviewComment {
+            ReviewComment(source: page, range: row...row, anchor: anchor, quote: "A")
+        }
+        let first = note(4)
+        try book.open(first)
+        book.type("Why this", on: page)
+        #expect(book.draft(on: ReviewSource("A", staged: true, version: nil))?.text == "Why this")
+        #expect(book.draft(on: ReviewSource("B", staged: false, version: nil)) == nil)
+        // Another line is pressed: what was typed stands as the first one's note.
+        try book.open(note(9))
+        #expect(book.notes.map(\.text) == ["Why this"] && book.notes[0].id == first.id)
+        #expect(book.draft(on: page)?.range == 9...9 && book.draft(on: page)?.text == "")
+        // Nothing was typed for it: nothing is kept of it.
+        try book.open(note(12))
+        #expect(book.notes.count == 1)
+        book.close(on: page)
+        #expect(book.draft(on: page) == nil)
     }
 }

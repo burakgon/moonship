@@ -1,0 +1,57 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+// The pages open over a session: whose they are, and where they stand.
+@MainActor struct WorkPagesTests {
+    /// A window with one computer and two sessions, the first in front.
+    private func window() throws -> (Fleet, Computer, [TerminalID]) {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(
+            Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
+        host.state = .online
+        for _ in 0..<2 { _ = host.shells.add(.init(program: nil, session: "")) }
+        host.syncShells()
+        fleet.show(host)
+        let ids = host.terminals.keys.sorted()
+        try #require(ids.count == 2)
+        fleet.select(host, ids[0])
+        return (fleet, host, ids)
+    }
+
+    @Test func pagesStayWithTheirSession() throws {
+        let (fleet, host, ids) = try window()
+        defer { fleet.shutdown() }
+        fleet.open(.changes, of: ids[0], on: host)
+        fleet.openPages.append(WorkRoute(.notes, ids[0], on: host))
+        #expect(fleet.openPages.map(\.page) == [.changes, .notes])
+        // Another session in front has none of them, and they wait for theirs.
+        fleet.select(host, ids[1])
+        #expect(fleet.openPages.isEmpty)
+        fleet.select(host, ids[0])
+        #expect(fleet.openPages.map(\.page) == [.changes, .notes])
+        // Opened for another session, a page brings that one to the front.
+        fleet.open(.pull, of: ids[1], on: host)
+        #expect(host.selected == ids[1] && fleet.openPages.map(\.page) == [.pull])
+        fleet.closePages()
+        #expect(fleet.openPages.isEmpty && host.selected == ids[1])
+    }
+
+    @Test func aWideColumnShowsWhatItCanAndTheRestStandsOverTheSession() throws {
+        let (fleet, host, ids) = try window()
+        let shown = UserDefaults.standard.object(forKey: "wide-panel")
+        defer {
+            UserDefaults.standard.set(shown, forKey: "wide-panel")
+            fleet.shutdown()
+        }
+        fleet.pagesInColumn = true
+        fleet.open(.pull, of: ids[0], on: host)
+        #expect(fleet.openPages.isEmpty && host.inspectorTool == .pull && UserDefaults.standard.bool(forKey: "wide-panel"))
+        fleet.open(.notes, of: ids[0], on: host)
+        #expect(fleet.openPages.map(\.page) == [.notes] && host.inspectorTool == .pull)
+    }
+}

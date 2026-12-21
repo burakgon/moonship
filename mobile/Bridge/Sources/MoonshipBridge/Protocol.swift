@@ -762,20 +762,21 @@ extension Request {
         return Self.longVerbs.contains(verb)
     }
 
-    /// The Git steps the Core lets run 200 seconds (`projects/mod.rs`).
+    /// The steps the Core lets run for minutes (`projects/mod.rs`): Git's own,
+    /// which may run the repository's hooks, and a folder made or taken away.
     public var waitsForGit: Bool {
         guard case .projects(let call) = self, let verb = call.args.first else { return false }
         return Self.gitVerbs.contains(verb)
     }
 
     static let gitVerbs: Set<String> = [
-        "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches",
-        "refused",
+        "commit", "push", "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve",
+        "fetch", "branches", "refused", "create", "delete",
     ]
 
     static let longVerbs: Set<String> = [
         "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
-        "write-stop", "replace", "replace-undo", "ship", "pr", "pr-choices", "bases", "commits", "delete", "upload-part",
+        "write-stop", "replace", "replace-undo", "ship", "pr", "pr-choices", "bases", "commits", "upload-part",
         "conversations", "resume", "find", "tasks", "issues",
     ]
 }

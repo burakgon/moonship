@@ -8,6 +8,30 @@ public struct Change: Identifiable, Sendable, Hashable {
     public var staged: Bool { status.first != " " && !untracked }
     public var modified: Bool { status.last != " " }
     public var untracked: Bool { status == "??" }
+
+    /// What Git says over a file's lines, of one that has none to show.
+    public func withoutLines(staged: Bool) -> String {
+        let letter = staged ? status.first : status.last
+        var said = [String]()
+        if let from, letter == "R" || letter == "C" { said.append((letter == "R" ? "rename from " : "copy from ") + from) }
+        if letter == "D" { said.append("deleted file mode 100644") }
+        return (said + ["Binary files differ"]).joined(separator: "\n")
+    }
+}
+
+/// Why the changes of a file are not shown line by line.
+public enum NoLines: LocalizedError {
+    /// It is not text, as a picture is not.
+    case notText
+    /// There is more of it than a computer sends.
+    case tooLarge
+
+    public var errorDescription: String? {
+        switch self {
+        case .notText: String(localized: "Use Git to review this file type.")
+        case .tooLarge: String(localized: "This patch is too large to preview.")
+        }
+    }
 }
 
 public struct Repository: Sendable {
@@ -47,9 +71,7 @@ public struct Repository: Sendable {
     }
 
     static func newFilePatch(_ bytes: Data) throws -> String {
-        guard !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil else {
-            throw BridgeFailure.remote(String(localized: "Binary file"))
-        }
+        guard !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil else { throw NoLines.notText }
         // Preserve CRLF, interior blank lines and a missing final newline.
         // A terminating LF never introduces an extra added line.
         var output = Data(capacity: bytes.count)
@@ -78,6 +100,14 @@ extension SSHSession {
     }
 
     public func patch(_ file: Change, in repo: Repository, staged: Bool) async throws -> String {
+        do {
+            return try await text(file, in: repo, staged: staged)
+        } catch BridgeFailure.overflow {
+            throw NoLines.tooLarge
+        }
+    }
+
+    private func text(_ file: Change, in repo: Repository, staged: Bool) async throws -> String {
         if file.untracked {
             let data = try await download(repo.root + "/" + file.path, limit: 2 << 20)
             return try Repository.newFilePatch(data)
@@ -87,9 +117,7 @@ extension SSHSession {
         let bytes = try await run(
             Repository.git(repo.root) + " diff --no-color --no-textconv --no-ext-diff" + options + " -- " + paths,
             limit: 2 << 20)
-        guard let text = String(data: bytes, encoding: .utf8) else {
-            throw BridgeFailure.remote(String(localized: "Binary file"))
-        }
+        guard let text = String(data: bytes, encoding: .utf8) else { throw NoLines.notText }
         return text
     }
 

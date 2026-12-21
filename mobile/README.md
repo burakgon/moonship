@@ -104,18 +104,22 @@ typed. On a computer without tasks the field names the workspace.
 
 ## Review and ship
 
-The pill "+42 −7" at the top of a workspace opens **Changes**: the branch
-and its base, the pull request with its checks, one button that names the
-next step, the changed files, and the branch's commits. The button's menu
-holds the other steps. Tap a file or a commit for its diff; a line's menu
-sends it to the agent or adds a note.
+**Changes**, in the **…** of a session, opens over it: the branch and its
+base, the pull request, the changed files, and the branch's commits. One
+button at the foot names the next step; the others are in the page's own
+**…**. Tap a file for its diff, or a commit for its files. Tap a line of a
+diff to write a note on it; **Send 2 Notes to the Agent** hands them over.
 
-- **Commit 4 files…** asks for the message, with the computer's proposal
-  selected, and lists the files with checkmarks. When some files are
-  staged and others are not, the staged ones are proposed.
-- **Push 2 commits** pushes at once; it asks first only when hooks run.
-- **Open pull request…** asks for title, text and draft, into main.
-- **Delete workspace…** says first what would be lost for good, then what
+- **Commit 4 Files…** opens the message at the foot, with the computer's
+  proposal selected. The marks beside the files say which ones it takes.
+  A message you leave half written is there when you come back.
+- **Push 2 Commits** pushes at once; it asks first only when hooks run.
+- **Open Pull Request…** asks for title, text and draft, into main. The
+  pull request is a page of its own: its checks, the comments that wait
+  for an answer, its files and commits, and **Merge…** once it can be.
+- **Continue Merge** comes once no file is in conflict. Settle each on its
+  row, or hand them all to an agent.
+- **Delete Workspace…** says first what would be lost for good, then what
   still works there, then what goes and what stays.
 
 ## Browser and Screens
@@ -135,8 +139,9 @@ browser pages and its simulators, each shown live over Direct.
 
 ## Wide screens and keyboards
 
-On an iPad or an open foldable, the list stays at the left, tabs and
-terminal sit in one card, and **Changes | Files** stands at the right. In
+On an iPad or an open foldable, the list stays at the left, and tabs and
+terminal sit in one card. On a wide iPad **Changes | Files** stands at the
+right; elsewhere they open in the terminal's place, beside the list. In
 book posture each half keeps to its side of the fold. With a keyboard: ⌘N new workspace, ⌘T new tab, ⌘W close
 tab, ⌘P search, ⌘J next waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs,
 ⌥⌘G Changes, ⇧⌘C copy mode.

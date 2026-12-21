@@ -716,7 +716,7 @@ struct ChatComposer<Over: View>: View {
             } else {
                 feed.problemWithSend = String(localized: "Available after the first answer.")
             }
-        case .changes: fleet.panel = .changes(host.id, terminal.id)
+        case .changes: fleet.open(.changes, of: terminal.id, on: host)
         case .computerOnly: break
         }
         text = ""

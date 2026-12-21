@@ -48,7 +48,9 @@ struct WindowRoot: View {
     }
 
     /// A pane in sight fills the whole screen, the clock's and the home bar's part too.
-    private var immersive: Bool { fleet.showsDetail && fleet.current?.immersive == true }
+    private var immersive: Bool {
+        fleet.showsDetail && fleet.openPages.isEmpty && fleet.current?.immersive == true
+    }
 
     private var expectingWorkspace: Bool {
         guard opening, fleet.panel == nil, let host = fleet.current, host.state == .dialing else { return false }
@@ -59,6 +61,10 @@ struct WindowRoot: View {
     @State private var hinge: CGFloat?
     @State private var fold: CGFloat = 0
     @State private var hiddenForSpace = false
+    /// The place whose list is in sight.
+    @State private var listed: HomeTab?
+    /// A page over the session was left, and it is not seen yet for what.
+    @State private var leaving = false
 
     init(fleet: Fleet = Fleet()) { _fleet = State(initialValue: fleet) }
     @State private var preferences = Preferences.shared
@@ -153,14 +159,35 @@ struct WindowRoot: View {
     private func work<List: View>(in place: HomeTab, @ViewBuilder list: () -> List) -> some View {
         let column = Binding(
             get: { fleet.homeTab == place ? fleet.compactColumn : .sidebar },
-            set: { if fleet.homeTab == place { fleet.compactColumn = $0 } })
+            set: { next in
+                guard fleet.homeTab == place else { return }
+                // As the last page over the session is left, the system says
+                // that the list is in front, though it is the session. The
+                // list is where it appears too, gone to from the page itself.
+                if next == .sidebar, !fleet.openPages.isEmpty, fleet.expanded || listed != place {
+                    leaving = !fleet.expanded
+                } else {
+                    fleet.compactColumn = next
+                }
+            })
+        let pages = Binding(get: { fleet.openPages }, set: { fleet.openPages = $0 })
         // The session stands alone on a narrow screen, as `hidesPlaces` says of it.
         let alone = horizontal == .compact && column.wrappedValue == .detail
         return PlaceSplit(visibility: $fleet.visibility, column: column, hinge: listToHinge) {
             list()
+                .onAppear {
+                    listed = place
+                    guard leaving, fleet.homeTab == place else { return }
+                    leaving = false
+                    if !fleet.expanded { fleet.compactColumn = .sidebar }
+                }
+                .onDisappear { if listed == place { listed = nil } }
         } detail: {
-            // The session's own pages, as a chat's About, push over it.
-            if fleet.homeTab == place { NavigationStack { detail } }
+            // The session's own pages, as its changes and a chat's About,
+            // push over it.
+            if fleet.homeTab == place {
+                NavigationStack(path: pages) { detail.onAppear { leaving = false }.opensWorkPages() }
+            }
         }
         // Said of the whole place too: beside a list a session's own word for
         // its pane on the whole screen is not heard.
@@ -283,7 +310,12 @@ struct WindowRoot: View {
         }
         // A new tab in front, or a close undone, leaves the focus where the
         // tap was: the workspace's keys come back to this window.
-        .onChange(of: fleet.current?.selected) { fleet.panelDismissed?() }
+        .onChange(of: fleet.current?.selected) {
+            // Another session came in front: the pages were not about it.
+            if fleet.openPages.isEmpty { fleet.closePages() }
+            fleet.panelDismissed?()
+        }
+        .onChange(of: fleet.openPages.isEmpty) { _, away in if away { fleet.panelDismissed?() } }
         .onChange(of: fleet.pendingClose == nil) { fleet.panelDismissed?() }
         .onChange(of: roomForPanes, initial: true) { _, room in fleet.roomForPanes = room }
         .onChange(of: spaceRequest, initial: true) { _, request in
@@ -400,16 +432,6 @@ struct PanelContent: View {
             } else {
                 unavailable
             }
-        case .patch(let h, let id, let target):
-            if let c = host(h), let t = c.terminals[id], c.connectionID == target.connection {
-                PatchView(
-                    host: c, terminal: t, repo: target.repo, file: target.file, staged: target.staged,
-                    folder: target.folder, version: nil, refresh: {}
-                )
-                .toolbar { closeInspectorDetail }
-            } else {
-                unavailable
-            }
         case .files(let h, let id):
             if let c = host(h), let t = c.terminals[id] { FilesView(host: c, terminal: t) } else { unavailable }
         case .newWorkspace(let h, let item):
@@ -424,27 +446,13 @@ struct PanelContent: View {
             if let c = host(h) { AddProject(host: c) } else { unavailable }
         case .resume(let h):
             if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
-        case .changes(let h, let id):
-            if let c = host(h), let t = c.terminals[id] { ChangesView(host: c, terminal: t) } else { unavailable }
         case .tasks: ScheduledTasksPage()
         case .issues(let h, let root): IssuesPage(computer: h, root: root)
-        case .pull(let h, let id):
-            if let c = host(h), let t = c.terminals[id] {
-                PullRequestPage(host: c, terminal: t)
-            } else {
-                unavailable
-            }
         case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }
         case .browser(let h):
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }
         case .send(let h, let id):
             if let c = host(h), let t = c.terminals[id] { SendToAgent(host: c, terminal: t) } else { unavailable }
-        }
-    }
-
-    private var closeInspectorDetail: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) {
-            Button("Close", systemImage: "xmark") { fleet.panel = nil }.keyboardShortcut(.cancelAction)
         }
     }
 

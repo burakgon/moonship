@@ -342,10 +342,7 @@ private struct PullsList: View {
             ForEach(pulls, id: \.1.workspace) { host, note in
                 let row = host.projects.rows.first { $0.workspace?.id.word == note.workspace }
                 Button {
-                    if let row, let id = host.projects.preferred(in: row) {
-                        fleet.select(host, id)
-                        fleet.panel = .pull(host.id, id)
-                    }
+                    if let row, let id = host.projects.preferred(in: row) { fleet.open(.pull, of: id, on: host) }
                 } label: {
                     HStack(spacing: 12) {
                         PullMark(note: note, size: 16)

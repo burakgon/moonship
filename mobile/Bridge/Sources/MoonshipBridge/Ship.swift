@@ -28,6 +28,9 @@ public struct ShipStatus: ProjectResponse, Equatable {
             let key: String
             public let subject: String
             public let time: Int
+            /// Whether the branch's remote has it already; nil from a computer
+            /// that does not say.
+            public let pushed: Bool?
             public var revision: ReviewRevision? { ReviewRevision(key: key, name: subject) }
 
             /// One of a `log` answer's commits (0.31).
@@ -36,6 +39,7 @@ public struct ShipStatus: ProjectResponse, Equatable {
                 self.key = key
                 subject = String((value["subject"]?.string ?? "").prefix(400))
                 time = max(0, value["time"]?.int ?? 0)
+                pushed = value["pushed"]?.bool
             }
         }
         let key: String
@@ -56,16 +60,33 @@ public struct ShipStatus: ProjectResponse, Equatable {
         }
     }
 
+    /// What of the repository's own runs programs, such as its hooks: only
+    /// Moonship's window on a computer allows them.
+    public struct Programs: Equatable, Sendable {
+        public let allowed: Bool
+        /// Hooks alone, and no setting that names a program.
+        public let hooks: Bool
+        public let names: [String]
+    }
+
     let version: Int
     let workspace: String
+    /// The folder is a Git repository.
+    public let git: Bool
     public let changes: [File]?
-    public let commits: Commits?
-    public let branch, head, base: String
-    public let files, added, removed, ahead: Int
-    public let linesComplete, published, refresh, checked: Bool
-    public let remote, target, repo, reason: String
-    public let pr: PullRequest?
-    public let next: Next
+    public private(set) var commits: Commits?
+    /// The newest commits of a branch with none of its own, as on the base itself.
+    public let recent: [Commits.Commit]
+    public private(set) var base: String
+    public let branch, head: String
+    public let files, added, removed: Int
+    public private(set) var ahead: Int
+    public private(set) var published, checked: Bool
+    public let linesComplete, refresh: Bool
+    public let remote, target, repo: String
+    public private(set) var reason: String
+    public private(set) var pr: PullRequest?
+    public private(set) var next: Next
 
     /// The base the branch's commits are counted from, as the computer
     /// names it; none where it is the branch itself, or there is none, as
@@ -94,9 +115,9 @@ public struct ShipStatus: ProjectResponse, Equatable {
 
     /// The step of 0.29, which also knows pull, update, replace and
     /// continue; "" from a computer of before, whose `next` stands.
-    public let step: String
+    public private(set) var step: String
     /// What the step is about, or why there is none.
-    public let why: String
+    public private(set) var why: String
     /// Commits on the branch's remote it lacks, and new on its base.
     public let behind, baseNew: Int
     public let baseFrom: String
@@ -108,11 +129,13 @@ public struct ShipStatus: ProjectResponse, Equatable {
     /// The repository has no remote at all (0.29): no step pushes, and
     /// none counts commits to push.
     public let remoteless: Bool
+    /// There only where the repository runs programs of its own.
+    public let programs: Programs?
 
     private enum Key: String, CodingKey {
-        case version, workspace, branch, head, base, files, added, removed, ahead, linesComplete, published, refresh
-        case checked, remote, target, repo, reason, pr, next, changes, commits
-        case step, why, behind, baseNew, baseFrom, rewritten, paused, kept, remoteless
+        case version, workspace, git, branch, head, base, files, added, removed, ahead, linesComplete, published, refresh
+        case checked, remote, target, repo, reason, pr, next, changes, commits, recent
+        case step, why, behind, baseNew, baseFrom, rewritten, paused, kept, remoteless, programs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -122,6 +145,7 @@ public struct ShipStatus: ProjectResponse, Equatable {
         func flag(_ key: Key) throws -> Bool { try c.decodeIfPresent(Bool.self, forKey: key) ?? false }
         version = try c.decode(Int.self, forKey: .version)
         workspace = try text(.workspace)
+        git = try c.decodeIfPresent(Bool.self, forKey: .git) ?? true
         branch = try text(.branch)
         head = try text(.head)
         base = try text(.base)
@@ -143,6 +167,7 @@ public struct ShipStatus: ProjectResponse, Equatable {
         next = Next(rawValue: try text(.next)) ?? .none
         changes = try? c.decodeIfPresent([File].self, forKey: .changes)
         commits = try? c.decodeIfPresent(Commits.self, forKey: .commits)
+        recent = Array((((try? c.decodeIfPresent(Lossy<Commits.Commit>.self, forKey: .recent)) ?? nil)?.items ?? []).prefix(200))
         // What 0.29 adds is read as it can be: a member that cannot is none.
         let known = ["commit", "push", "open", "view", "delete", "pull", "update", "replace", "continue", "none"]
         let said = (try? c.decodeIfPresent(String.self, forKey: .step)) ?? nil
@@ -156,11 +181,92 @@ public struct ShipStatus: ProjectResponse, Equatable {
         keptStash = ((try? c.decodeIfPresent(KeptWire.self, forKey: .kept)) ?? nil)?.stash
         // Absent: a remote, or a computer of before it said so.
         remoteless = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteless)) ?? nil) ?? false
+        programs = ((try? c.decodeIfPresent(ProgramsWire.self, forKey: .programs)) ?? nil)?.programs
     }
 
     func validate() throws {
         guard files >= 0, added >= 0, removed >= 0, ahead >= 0, branch.utf8.count <= 4096, reason.utf8.count <= 4096
         else { throw BridgeFailure.malformed }
+    }
+}
+
+extension ShipStatus {
+    /// What GitHub said last of a workspace, and how far its commits had got
+    /// as its computer knew it just before.
+    public struct Seen: Sendable {
+        let status: ShipStatus
+        let place: Place
+
+        /// Nil where the look did not reach GitHub.
+        public init?(_ status: ShipStatus, after local: ShipStatus) {
+            guard status.checked else { return nil }
+            self.status = status
+            place = local.place
+        }
+    }
+
+    /// Where a branch's commits go and how far they got.
+    struct Place: Equatable, Sendable {
+        let branch, head, remote, target, repo: String
+        let ahead: Int
+        let published: Bool
+    }
+
+    var place: Place {
+        Place(branch: branch, head: head, remote: remote, target: target, repo: repo, ahead: ahead, published: published)
+    }
+
+    /// What there is to say of the next step: what it is about, or why there
+    /// is none. What kept GitHub from being asked goes before what the
+    /// computer alone can tell, as in the window.
+    public var about: String {
+        let nothing = step == "none" || step.isEmpty && next == .none
+        return why.isEmpty || nothing && !reason.isEmpty ? reason : why
+    }
+
+    /// This answer with why GitHub could not be asked, where it says nothing
+    /// of that itself: the computer's own look never does.
+    public func missing(_ words: String?) -> ShipStatus {
+        guard let words, reason.isEmpty, !checked else { return self }
+        var state = self
+        state.reason = words
+        return state
+    }
+
+    /// This answer with what GitHub said last. The computer's own look says
+    /// nothing of GitHub, and a pull request must not go from the screen each
+    /// time a file changes: it stays until GitHub is asked again. The window
+    /// joins the two the same way.
+    public func with(_ seen: Seen?) -> ShipStatus {
+        guard let seen, !checked, branch == seen.status.branch,
+            [remote, target, repo] == [seen.status.remote, seen.status.target, seen.status.repo]
+        else { return self }
+        let there = seen.status
+        var state = self
+        state.checked = true
+        state.pr = there.pr
+        if seen.place == place {
+            state.ahead = there.ahead
+            state.published = there.published
+            state.base = there.base
+            state.commits = there.commits
+            // With files to commit it said nothing of what comes after them.
+            if there.next != .commit, files == 0, reason.isEmpty, paused == nil {
+                state.next = there.next
+                state.step = there.step
+                state.reason = there.reason
+                state.why = there.why
+                return state
+            }
+        }
+        // An open pull request is what comes next, before an update.
+        let nothing = step == "update" || step == "none" || step.isEmpty && next == .none
+        if nothing, files == 0, reason.isEmpty, paused == nil, let pr = state.pr, pr.state == .open || pr.state == .draft {
+            state.next = .view
+            if !step.isEmpty { state.step = "view" }
+            state.why = ""
+        }
+        return state
     }
 }
 
@@ -361,4 +467,27 @@ private struct PausedWire: Decodable {
 
 private struct KeptWire: Decodable {
     let stash: String
+}
+
+/// The repository's own programs as the computer lists them.
+private struct ProgramsWire: Decodable {
+    let programs: ShipStatus.Programs?
+
+    private struct Entry: Decodable {
+        let key: String
+        let hook: Bool?
+    }
+    private enum Key: String, CodingKey { case allowed, list }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        let list = (((try? c.decodeIfPresent(Lossy<Entry>.self, forKey: .list)) ?? nil)?.items ?? []).prefix(200)
+        guard !list.isEmpty else {
+            programs = nil
+            return
+        }
+        programs = ShipStatus.Programs(
+            allowed: ((try? c.decodeIfPresent(Bool.self, forKey: .allowed)) ?? nil) ?? false,
+            hooks: list.allSatisfy { $0.hook == true }, names: list.map(\.key))
+    }
 }

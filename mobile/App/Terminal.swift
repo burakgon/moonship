@@ -228,7 +228,6 @@ final class Terminal: Identifiable {
             host.select(id)
         }
     }
-    let review = ReviewBook()
     let browser = Browser()
     var keyboard = false
     // The old viewer stays mounted while the new terminal is opening.

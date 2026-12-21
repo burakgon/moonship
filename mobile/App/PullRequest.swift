@@ -1,910 +1,788 @@
 import MoonshipBridge
 import SwiftUI
 
-/// What a pull request holds beyond its page (0.31's `pull-more`): the
-/// reader's own, the files with what was viewed, the commits.
-struct PullMore: Equatable {
-    struct File: Equatable, Identifiable {
-        let path: String
-        let added, removed: Int
-        /// changed, added, removed, renamed: GitHub's word.
-        let change: String
-        /// viewed, unviewed, changed.
-        var viewed: String
-        var id: String { path }
-    }
-    struct Commit: Equatable, Identifiable {
-        let oid, title, author, ci: String
-        let at: Double
-        var id: String { oid }
-    }
-    let files: [File]
-    let commits: [Commit]
-    let pending: Int
-
-    init(_ answer: ChatValue) {
-        files = (answer["files"]?.array ?? []).prefix(3000).compactMap { file in
-            guard let path = file["path"]?.string, !path.isEmpty else { return nil }
-            return File(
-                path: String(path.prefix(4096)), added: max(0, file["added"]?.int ?? 0),
-                removed: max(0, file["removed"]?.int ?? 0), change: file["change"]?.string ?? "changed",
-                viewed: file["viewed"]?.string ?? "unviewed")
-        }
-        commits = (answer["commits"]?.array ?? []).prefix(250).compactMap { commit in
-            guard let oid = commit["oid"]?.string, !oid.isEmpty else { return nil }
-            return Commit(
-                oid: String(oid.prefix(64)), title: String((commit["title"]?.string ?? "").prefix(400)),
-                author: String((commit["author"]?.string ?? "").prefix(100)), ci: commit["ci"]?.string ?? "none",
-                at: commit["at"]?.number ?? 0)
-        }
-        pending = (answer["pending"]?["comments"]?.int).map { max(0, $0) } ?? 0
-    }
-}
-
-/// A workspace's pull request (0.31), as T3 Code's on a phone: the merge at
-/// its head, then Conversation, Files, Checks and Commits; every comment
-/// answered where it stands, and a review of the whole.
+/// A workspace's pull request as one list, pushed over the session: what it
+/// is, its files and commits, where its checks and its review stand, what
+/// waits for an answer, and what was said of the whole. One main action at
+/// the foot follows where it stands; everything else is in "…".
 struct PullRequestPage: View {
     let host: Computer
     let terminal: Terminal
-    @Environment(\.dismiss) private var dismiss
+    @PageStack private var stack
     @Environment(\.openURL) private var openURL
-    @Environment(Fleet.self) private var fleet
-    @State private var page: PullPage?
-    @State private var more: PullMore?
-    /// The computer is older than 0.31: no files, commits or reviews here.
-    @State private var older = false
-    /// The page has been asked for some seconds.
-    @State private var slow = false
-    @State private var problem: String?
-    @State private var none = false
-    @State private var busy = false
-    @State private var merging: String?
-    @State private var log: (check: PullPage.Check, text: String)?
-    @State private var handed: String?
-    @State private var watching: Bool?
-    @State private var part = Part.conversation
-    @State private var replies = [String: String]()
-    @State private var comment = ""
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var handing: HandedWords?
+    /// The request as it stood when merging it was asked about.
+    @State private var merging: PullPage?
     @State private var asking = false
     @State private var reviewer = ""
-    @State private var editing = false
-    @State private var title = ""
-    @State private var body_ = ""
-    @State private var closing = false
-    @AppStorage("pull-hide-viewed") private var hideViewed = false
+    @State private var question: Question?
+    /// The comments shown whole.
+    @State private var whole = Set<String>()
+    @State private var resolved = false
+    @FocusState private var typing: Bool
 
-    enum Part: String, CaseIterable, Identifiable {
-        case conversation, files, checks, commits
+    /// What is asked before it is done.
+    private enum Question: Identifiable {
+        case approve, close, send
         var id: Self { self }
     }
 
-    private var id: String? { host.projects.row(for: terminal.id)?.workspace?.id.word }
-    private var number: Int? {
-        host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.ships[$0.id.key]?.pr?.number }
-    }
-    /// The agent of the workspace's chat, by name: "Claude Code".
-    private var agent: String {
-        let chat = host.projects.row(for: terminal.id)?.terminals.compactMap { host.terminals[$0] }.first { $0.chatID != nil }
-        return chat.map { AgentName.title($0.facts) } ?? String(localized: "the agent")
-    }
-
     var body: some View {
+        let book = host.projects.pull(of: terminal, on: host)
         List {
-            if let problem {
+            if let page = book.page {
                 Section {
-                    Text(verbatim: ChatWords.local(problem)).foregroundStyle(Ink.failed)
-                    Button("Try Again") { Task { await read() } }
+                    heading(page)
+                    untold(book)
+                    facts(page, book)
                 }
-            }
-            if let page {
-                head(page)
-                Section {
-                    Picker("Part", selection: $part) {
-                        Text("Conversation").tag(Part.conversation)
-                        Text(more.map { "Files \($0.files.count)" } ?? "Files \(page.files)").tag(Part.files)
-                        Text(page.failing.isEmpty ? "Checks" : "Checks \(page.failing.count)").tag(Part.checks)
-                        Text(more.map { "Commits \($0.commits.count)" } ?? "Commits").tag(Part.commits)
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                    .accessibilityIdentifier("pull-parts")
-                }
-                switch part {
-                case .conversation:
-                    merge(page)
-                    threads(page)
-                    said(page)
-                    whole(page)
-                case .files: files(page)
-                case .checks: checks(page)
-                case .commits: commits(page)
-                }
-            } else if none {
-                Text("This workspace has no open pull request.").foregroundStyle(Ink.secondary)
-            } else if problem == nil {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    slow ? Text("Still reading from GitHub…").foregroundStyle(Ink.secondary)
-                        : Text("Asking \(host.profile.name)…").foregroundStyle(Ink.secondary)
-                }
-                .task {
-                    try? await Task.sleep(for: .seconds(4))
-                    if !Task.isCancelled { slow = true }
-                }
+                .listRowInsets(ChangesRow.insets)
+                checks(page)
+                threads(page)
+                said(page)
             }
         }
-        .sheetTitle(LocalizedStringKey(number.map { String(localized: "Pull Request #\($0)") } ?? String(localized: "Pull Request")))
-        .toolbar {
-            if let page {
-                ToolbarItem(placement: .primaryAction) { menu(page) }
-            }
+        .listStyle(.plain)
+        // The list alone: over the foot it would take the button's own name.
+        .accessibilityIdentifier("pull-page")
+        .scrollDismissesKeyboard(.interactively)
+        .overlay { if book.page == nil { PullWaiting(host: host, book: book) } }
+        .pageFoot { foot(book) }
+        .navigationTitle("Pull Request").navigationBarTitleDisplayMode(.inline)
+        .toolbar { PageMenu { if let page = book.page { menu(page, book) } } }
+        .refreshable {
+            book.refresh()
+            await book.settled()
         }
-        .task { await read() }
-        .refreshable { await read() }
-        .alert(
-            Text(merging.map(PullWords.method) ?? ""),
-            isPresented: Binding(get: { merging != nil }, set: { if !$0 { merging = nil } }), presenting: merging
-        ) { method in
-            Button(PullWords.method(method), role: .destructive) { act(["merge", method, page?.head ?? ""]) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            if let page {
-                Text(
-                    "#\(page.number) goes into \(page.base) on \(page.host) as it stands now: \(page.files) files, +\(page.added) −\(page.removed). This cannot be undone from here."
-                )
-            }
-        }
-        .alert("Request review", isPresented: $asking) {
+        .modifier(PullIssue(book: book))
+        .alert("Request Review", isPresented: $asking) {
             TextField("Their GitHub login", text: $reviewer).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Request") {
                 let login = reviewer.trimmingCharacters(in: .whitespaces)
-                if !login.isEmpty { act(["request", login]) }
+                if !login.isEmpty { book.request(login) }
                 reviewer = ""
             }
             Button("Cancel", role: .cancel) { reviewer = "" }
         } message: {
             Text("GitHub asks them to review it.")
         }
-        .alert("Close Pull Request?", isPresented: $closing) {
-            Button("Close Pull Request", role: .destructive) { act(["close"]) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("It stays on GitHub, closed; it can be opened again there.")
+        .onAppear {
+            book.refresh()
         }
-        .sheet(isPresented: $editing) {
-            NavigationStack {
-                Form {
-                    Section("Title") { TextField("Title", text: $title) }
-                    Section("Description") { TextField("Description", text: $body_, axis: .vertical).lineLimit(6...20) }
+        // The agent's turns push to it; a computer reached anew reads it again.
+        .onChange(of: ShipWatch(host: host, terminal: terminal.id)) { book.refresh() }
+    }
+
+    private func route(_ page: WorkPage) -> WorkRoute { WorkRoute(page, terminal, on: host) }
+
+    // MARK: What it is
+
+    private func heading(_ page: PullPage) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: page.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(spacing: 4) {
+                    Image(systemName: PullLook.symbol(page.state)).accessibilityHidden(true)
+                    Text(verbatim: PullWords.state(page.state))
                 }
-                .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") {
-                            editing = false
-                            act(["edit", title, body_])
-                        }
-                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                .foregroundStyle(PullLook.ink(page.state)).fixedSize()
+                Text(verbatim: "#\(page.number) · \(page.branch) → \(page.base)").foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+        }
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// What the agent was not told, and the way to hand it over. What people
+    /// outside the repository wrote is read by a person first.
+    @ViewBuilder private func untold(_ book: PullBook) -> some View {
+        if let news = book.news {
+            let layout = size.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            layout {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !news.untold.isEmpty {
+                        Text(verbatim: ChatWords.sentences(news.untold)).foregroundStyle(.secondary)
                     }
-                }
-            }
-        }
-        .sheet(
-            isPresented: Binding(get: { log != nil }, set: { if !$0 { log = nil } })
-        ) {
-            if let log {
-                NavigationStack {
-                    ScrollView([.vertical, .horizontal]) {
-                        Text(verbatim: log.text).font(.caption.monospaced()).textSelection(.enabled).padding()
-                    }
-                    .defaultScrollAnchor(.bottom)
-                    .sheetTitle(LocalizedStringKey(log.check.name))
-                }
-            }
-        }
-        .accessibilityIdentifier("pull-page")
-    }
-
-    // MARK: Asking
-
-    private func read() async {
-        guard let id else {
-            problem = String(localized: "This tab is in no workspace of a project.")
-            return
-        }
-        var words = ["pull-page", id]
-        if let number { words.append(String(number)) }
-        switch await host.projectAnswer(words) {
-        case .success(let answer):
-            page = PullPage(answer: answer)
-            none = page == nil
-            problem = nil
-        case .failure(let why): problem = why.words
-        }
-        guard let page, !older else { return }
-        switch await host.projectAnswer(["pull-more", id, String(page.number)]) {
-        case .success(let answer): more = PullMore(answer)
-        case .failure(let why): older = why.words == "Unknown Projects command."
-        }
-    }
-
-    private func act(_ words: [String], then: @escaping () -> Void = {}) {
-        guard let id, let page else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            switch await host.projectAnswer(["pull-do", id, String(page.number)] + words) {
-            case .success(let answer):
-                self.page = PullPage(answer: answer) ?? self.page
-                problem = nil
-                then()
-            case .failure(let why):
-                problem = why.words == "Unknown Projects command."
-                    ? String(localized: "Update Moonship on that computer to do this here.") : why.words
-            }
-        }
-    }
-
-    private func watch(_ on: Bool) {
-        guard let id else { return }
-        watching = on
-        Task {
-            switch await host.projectAnswer(["pull-watch", id, on ? "on" : "off"]) {
-            case .success:
-                await read()
-                watching = nil
-            case .failure(let why):
-                watching = nil
-                problem = why.words
-            }
-        }
-    }
-
-    /// "Ask Claude Code to …": what the computer writes for the agent, into
-    /// the field of the workspace's chat, to be read and sent; else copied.
-    private func hand(_ what: [String]) {
-        guard let id, let page else { return }
-        Task {
-            switch await host.projectAnswer(["pull-ask", id, String(page.number)] + what) {
-            case .success(let answer):
-                let text = answer["text"]?.string ?? ""
-                let chats = host.projects.row(for: terminal.id)?.terminals.compactMap { host.terminals[$0] }
-                    .filter { $0.chatID != nil } ?? []
-                if let chat = chats.first {
-                    if !text.isEmpty {
-                        let feed = chat.chatFeed()
-                        feed.draft = feed.draft.isEmpty ? text : feed.draft + "\n\n" + text
-                        feed.typed()
-                    }
-                    dismiss()
-                    fleet.panel = nil
-                    fleet.select(host, chat.id)
-                } else if text.isEmpty {
-                    handed = String(localized: "Handed to the agent.")
-                } else {
-                    UIPasteboard.general.string = text
-                    handed = String(localized: "Copied: this workspace has no chat to put it in.")
-                }
-            case .failure(let why): problem = why.words
-            }
-        }
-    }
-
-    // MARK: Parts
-
-    @ViewBuilder private func head(_ page: PullPage) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: page.title).font(.headline)
-                Text(verbatim: "\(PullWords.state(page.state)) · \(page.branch) → \(page.base)")
-                    .font(.subheadline).foregroundStyle(Ink.secondary)
-            }
-            .padding(.vertical, 4)
-            .accessibilityElement(children: .combine)
-            if !page.untold.isEmpty || page.outside > 0 {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !page.untold.isEmpty { Text(verbatim: page.untold).font(.subheadline) }
-                    if page.outside > 0 {
+                    if news.outside > 0 {
                         Text(
-                            page.outside == 1
+                            news.outside == 1
                                 ? "1 comment is from outside the repository: read it before your agent does."
-                                : "\(page.outside) comments are from outside the repository: read them before your agent does."
+                                : "\(news.outside) comments are from outside the repository: read them before your agent does."
                         )
-                        .font(.subheadline).foregroundStyle(Ink.waitingText)
-                    }
-                    Button("Ask \(agent) to answer") { hand(["news"]) }.fontWeight(.semibold)
-                        .accessibilityIdentifier("pull-hand-news")
-                }
-            }
-            if let handed { Text(verbatim: handed).font(.footnote).foregroundStyle(Ink.secondary) }
-        }
-    }
-
-    /// The merge at the head: the button, dimmed with why where it cannot
-    /// merge, and what would let it.
-    @ViewBuilder private func merge(_ page: PullPage) -> some View {
-        if page.state == "open" || page.state == "draft" {
-            Section {
-                let why = mergeWhy(page)
-                if let why { Text(verbatim: why).foregroundStyle(Ink.secondary) }
-                HStack(spacing: 12) {
-                    if !page.failing.isEmpty {
-                        Button("Ask \(agent) to fix the check") { hand(["checks"]) }.fontWeight(.semibold)
-                            .buttonStyle(.borderless).accessibilityIdentifier("pull-hand-checks")
-                    } else if page.mergeable == "no" {
-                        Button("Ask \(agent) to resolve the conflicts") { hand(["conflicts"]) }.fontWeight(.semibold)
-                            .buttonStyle(.borderless)
-                    }
-                    Spacer(minLength: 0)
-                    Menu {
-                        ForEach(page.methods, id: \.self) { method in
-                            Button(PullWords.method(method)) { merging = method }
-                                .accessibilityIdentifier("pull-merge-" + method)
-                        }
-                    } label: {
-                        Text("Merge").fontWeight(.semibold).padding(.horizontal, 16).frame(minHeight: 36)
-                            .foregroundStyle(why == nil ? Ink.buttonLabel : Ink.secondary)
-                            .background(why == nil ? Ink.button : Ink.chip, in: .capsule)
-                    }
-                    .disabled(why != nil || busy || page.methods.isEmpty)
-                    .accessibilityIdentifier("pull-merge")
-                }
-            }
-        }
-    }
-
-    /// Why it cannot merge now, in the drawing's words; nil where it can.
-    private func mergeWhy(_ page: PullPage) -> String? {
-        if !page.write { return String(localized: "Only someone who can write to the repository merges it.") }
-        if page.state == "draft" { return String(localized: "A draft. Mark it Ready for Review to merge it.") }
-        if page.mergeable == "no" { return String(localized: "It conflicts with \(page.base).") }
-        if !page.failing.isEmpty { return String(localized: "Checks fail. Merge is possible once they pass.") }
-        if page.checksState == "running" { return String(localized: "Checks run. Merge is possible once they pass.") }
-        if !page.blocked.isEmpty { return page.blocked }
-        return nil
-    }
-
-    /// Each comment on a line, open ones first: its words, a field to answer
-    /// in, Reply, Resolve and Ask the agent to answer.
-    @ViewBuilder private func threads(_ page: PullPage) -> some View {
-        let threads = page.openThreads + page.threads.filter(\.resolved)
-        ForEach(threads) { thread in
-            Section {
-                ForEach(thread.comments) { comment in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: author(comment.author, page)).font(.subheadline.weight(.semibold))
-                        Text(verbatim: comment.body).font(.subheadline).lineLimit(12)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                if !thread.resolved {
-                    TextField("Reply…", text: Binding(get: { replies[thread.id] ?? "" }, set: { replies[thread.id] = $0 }), axis: .vertical)
-                        .lineLimit(1...6).accessibilityIdentifier("pull-reply-field")
-                    HStack(spacing: 16) {
-                        Button("Reply") {
-                            let text = replies[thread.id] ?? ""
-                            act(["reply", thread.id, text]) { replies[thread.id] = nil }
-                        }
-                        .disabled(busy || (replies[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        if page.write { Button("Resolve") { act(["resolve", thread.id]) }.disabled(busy) }
-                        Button("Ask \(agent) to answer") { hand(["thread", thread.id]) }
-                    }
-                    .buttonStyle(.borderless).font(.subheadline.weight(.medium))
-                } else if page.write {
-                    Button("Unresolve") { act(["unresolve", thread.id]) }.buttonStyle(.borderless).font(.subheadline)
-                        .disabled(busy)
-                }
-            } header: {
-                let asked = thread.comments.first.map { author($0.author, page) } ?? ""
-                Text(verbatim: thread.path.split(separator: "/").last.map(String.init).map { name in
-                    name + (thread.line > 0 ? " · " + String(localized: "line \(thread.line)") : "")
-                        + (asked.isEmpty ? "" : " · " + asked) + (thread.resolved ? " · " + String(localized: "Resolved") : "")
-                } ?? "")
-            }
-        }
-    }
-
-    private func author(_ name: String, _ page: PullPage) -> String {
-        name == page.viewer && !page.viewer.isEmpty ? String(localized: "\(name) (you)") : name
-    }
-
-    /// What was said of the whole.
-    @ViewBuilder private func said(_ page: PullPage) -> some View {
-        let said = page.comments.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.kind != "comment" }
-        if !said.isEmpty {
-            Section("On the whole") {
-                ForEach(said.suffix(30)) { comment in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            Text(verbatim: author(comment.author, page)).font(.subheadline.weight(.semibold))
-                            if let (word, ink) = Self.kind(comment.kind) {
-                                Text(word).font(.caption.weight(.medium)).foregroundStyle(ink)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(ink.opacity(0.14), in: .rect(cornerRadius: 5))
-                            }
-                        }
-                        if !comment.body.isEmpty {
-                            Text(verbatim: comment.body).font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(8)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-        }
-    }
-
-    /// A comment on the whole request, the review's three ways, and a
-    /// reviewer to ask.
-    @ViewBuilder private func whole(_ page: PullPage) -> some View {
-        Section {
-            TextField("Comment on the pull request…", text: $comment, axis: .vertical).lineLimit(1...8)
-                .accessibilityIdentifier("pull-comment-field")
-            HStack(spacing: 14) {
-                Button("Comment") { act(["comment", comment]) { comment = "" } }
-                    .disabled(busy || comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Menu {
-                    Button("Approve") { act(["review", "approve", comment]) { comment = "" } }
-                    Button("Comment") { act(["review", "comment", comment]) { comment = "" } }
-                        .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (more?.pending ?? 0) == 0)
-                    Button("Request Changes") { act(["review", "request-changes", comment]) { comment = "" } }
-                        .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("Review")
-                        Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                        .foregroundStyle(Ink.waitingText)
                     }
                 }
-                .disabled(busy || older)
-                .accessibilityIdentifier("pull-review")
-                Button("Request review") { asking = true }.disabled(busy)
-                    .accessibilityIdentifier("pull-request-review")
-            }
-            .buttonStyle(.borderless).font(.subheadline.weight(.medium))
-            if let pending = more?.pending, pending > 0 {
-                Text(pending == 1 ? "1 comment waits in your review." : "\(pending) comments wait in your review.")
-                    .font(.footnote).foregroundStyle(Ink.secondary)
-            }
-            if older {
-                Text("Update Moonship on that computer to review here.").font(.footnote).foregroundStyle(Ink.secondary)
-            }
-            if page.state == "open" || page.state == "draft" {
-                Toggle(isOn: Binding(get: { watching ?? page.watch }, set: watch)) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Tell \(agent)")
-                        Text("When a check fails or a comment comes, the agent hears of it without a press.")
-                            .font(.footnote).foregroundStyle(Ink.secondary)
-                    }
-                }
-                .toggleStyle(GreenSwitch())
-                .disabled(watching != nil)
-                .accessibilityIdentifier("pull-watch")
-            }
-        }
-    }
-
-    /// "…": Ready for Review or back to a draft, Edit, Close, the web.
-    private func menu(_ page: PullPage) -> some View {
-        Menu {
-            if page.write && page.state == "draft" { Button("Ready for Review") { act(["ready"]) } }
-            if page.write && page.state == "open" { Button("Convert to Draft") { act(["draft"]) } }
-            if page.write && (page.state == "open" || page.state == "draft") {
-                // No Edit here: the page does not carry the description, and
-                // an edit sends title and description whole (0.31's wire).
-                Button("Close Pull Request…", role: .destructive) { closing = true }
-            }
-            if let url = page.page { Button("Open on the Web", systemImage: "safari") { openURL(url) } }
-        } label: {
-            Label("More", systemImage: "ellipsis")
-        }
-        .accessibilityIdentifier("pull-menu")
-    }
-
-    @ViewBuilder private func files(_ page: PullPage) -> some View {
-        if let more {
-            let viewed = more.files.filter { $0.viewed == "viewed" }.count
-            Section {
-                Toggle(isOn: $hideViewed) {
-                    Text("\(viewed) of \(more.files.count) viewed")
-                }
-                .accessibilityIdentifier("pull-hide-viewed")
-            } footer: {
-                Text("Hide viewed")
-            }
-            Section {
-                let shown = more.files.filter { !hideViewed || $0.viewed != "viewed" }
-                ForEach(shown) { file in
-                    HStack(spacing: 10) {
-                        Button {
-                            act(["viewed", file.path, file.viewed == "viewed" ? "off" : "on"]) { Task { await read() } }
-                        } label: {
-                            Image(systemName: file.viewed == "viewed" ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(file.viewed == "viewed" ? Color.primary : Ink.secondary)
-                                .frame(width: 30, height: 30).contentShape(.rect)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(Text("Viewed"))
-                        .accessibilityValue(file.viewed == "viewed" ? Text("On") : Text("Off"))
-                        NavigationLink {
-                            PullFileView(
-                                host: host, terminal: terminal, number: page.number, files: shown, at: file.path,
-                                reload: { Task { await read() } })
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: (file.path as NSString).lastPathComponent).lineLimit(1)
-                                HStack(spacing: 6) {
-                                    Text(PullFileView.change(file.change))
-                                    if file.viewed == "changed" { Text("Changed since you viewed it").foregroundStyle(Ink.waitingText) }
-                                    Text(verbatim: "+\(file.added)").foregroundStyle(Ink.added)
-                                    Text(verbatim: "−\(file.removed)").foregroundStyle(Ink.removed)
-                                }
-                                .font(.caption).foregroundStyle(Ink.secondary).monospacedDigit()
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Section {
-                Text(older ? "Update Moonship on that computer to see the files here." : slow ? "Still reading from GitHub…" : "Reading…")
-                    .task {
-                        try? await Task.sleep(for: .seconds(4))
-                        if !Task.isCancelled { slow = true }
-                    }
-                    .foregroundStyle(Ink.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder private func checks(_ page: PullPage) -> some View {
-        Section {
-            if page.checks.isEmpty { Text("No checks ran.").foregroundStyle(Ink.secondary) }
-            ForEach(page.checks) { check in
+                if !size.isAccessibilitySize { Spacer(minLength: 0) }
                 Button {
-                    guard check.failed, !check.job.isEmpty, let id else { return }
-                    Task {
-                        switch await host.projectAnswer(["pull-log", id, check.job]) {
-                        case .success(let answer):
-                            let step = answer["step"]?.string ?? ""
-                            let text = answer["log"]?.string ?? ""
-                            log = (check, (step.isEmpty ? "" : step + "\n\n") + String(text.suffix(200_000)))
-                        case .failure(let why): problem = why.words
-                        }
-                    }
+                    hand(["news"], book)
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: Self.symbol(check.state)).foregroundStyle(Self.ink(check.state)).frame(width: 20)
-                        Text(verbatim: check.name).lineLimit(2)
-                        Spacer(minLength: 6)
-                        if check.required { Text("Required").font(.caption).foregroundStyle(Ink.tertiary) }
-                        if check.failed && !check.job.isEmpty {
-                            Image(systemName: "doc.text.magnifyingglass").foregroundStyle(Ink.secondary)
-                        }
+                    Text("Hand to the Agent").font(.subheadline.weight(.medium)).padding(.horizontal, 12)
+                        .frame(minHeight: 34).background(Plane.field, in: .capsule)
+                }
+                .buttonStyle(.plain).disabled(!book.free).fixedSize()
+                .accessibilityIdentifier("pull-hand-news")
+            }
+            .font(.subheadline)
+        }
+    }
+
+    /// One row each for what it changes and where it stands.
+    @ViewBuilder private func facts(_ page: PullPage, _ book: PullBook) -> some View {
+        NavigationLink(value: route(.pullFiles)) {
+            PullFact(link: true) {
+                Text(page.files == 1 ? "1 file" : "\(page.files) files")
+                LineCounts(added: page.added, removed: page.removed)
+            }
+        }
+        .navigationLinkIndicatorVisibility(.hidden).accessibilityIdentifier("pull-files")
+        NavigationLink(value: route(.pullCommits)) {
+            PullFact(link: true) {
+                switch book.more?.commits.count {
+                case nil: Text("Commits")
+                case 1: Text("1 commit")
+                case PullMore.most: Text("The last \(PullMore.most) commits")
+                case let count?: Text("\(count) commits")
+                }
+            }
+        }
+        .navigationLinkIndicatorVisibility(.hidden).accessibilityIdentifier("pull-commits")
+        if page.live, page.queue > 0 {
+            PullFact(.working) { Text("In the merge queue, place \(page.queue)") }
+        } else if page.live, !page.auto.isEmpty {
+            PullFact(.working) { Text("Merges itself once its checks pass") }
+        }
+        if page.live, page.mergeable == "no" { PullFact(.failed) { Text("Conflicts with \(page.base)") } }
+        if !PullLook.open(page).isEmpty {
+            // Each stands in a section of its own.
+        } else if page.checks.isEmpty {
+            if page.live { PullFact { Text("No checks ran") } }
+        } else {
+            let passed = page.checks.count { $0.state == "passing" }
+            NavigationLink(value: route(.pullChecks)) {
+                PullFact(passed > 0 ? .done : nil, link: true) {
+                    Text(passed == 0 ? "No checks ran" : passed == 1 ? "1 check passed" : "\(passed) checks passed")
+                }
+            }
+            .navigationLinkIndicatorVisibility(.hidden).accessibilityIdentifier("pull-checks")
+        }
+        review(page)
+    }
+
+    /// Who approved it, who asks for changes, and who was asked.
+    @ViewBuilder private func review(_ page: PullPage) -> some View {
+        let changes = page.reviewers(who: "changes")
+        let approved = page.reviewers(who: "approved")
+        let waiting = page.reviewers(who: "requested")
+        if !changes.isEmpty {
+            PullFact(.question) { Text("Changes asked for by \(changes.formatted(.list(type: .and)))") }
+        } else if page.live, page.review == "changes" {
+            PullFact(.question) { Text("Changes asked for") }
+        }
+        if !approved.isEmpty { PullFact(.done) { Text("Approved by \(approved.formatted(.list(type: .and)))") } }
+        if page.live, !waiting.isEmpty {
+            PullFact { Text("Waiting for a review from \(waiting.formatted(.list(type: .and)))") }
+        } else if page.live, page.review == "required" {
+            PullFact { Text("Waiting for a review") }
+        }
+    }
+
+    /// The checks by name while one of them did not pass. Of many, the
+    /// others are one row.
+    @ViewBuilder private func checks(_ page: PullPage) -> some View {
+        let open = PullLook.open(page)
+        if !open.isEmpty {
+            let ranked = PullSteps.ranked(page.checks)
+            let shown = ranked.count <= 6 ? ranked : open
+            Section {
+                TitleRow("Checks")
+                ForEach(shown) { CheckRow(check: $0, route: route(.pullCheck($0.id))) }
+                    .listRowInsets(ChangesRow.insets)
+                if shown.count < ranked.count {
+                    NavigationLink(value: route(.pullChecks)) {
+                        PullFact(link: true) { Text("All \(ranked.count) checks") }
+                    }
+                    .navigationLinkIndicatorVisibility(.hidden).accessibilityIdentifier("pull-checks")
+                    .listRowInsets(ChangesRow.insets)
+                }
+            }
+        }
+    }
+
+    // MARK: What was said
+
+    @ViewBuilder private func threads(_ page: PullPage) -> some View {
+        let open = page.openThreads
+        if !open.isEmpty {
+            Section {
+                TitleRow(Text("Waiting for an answer · \(open.count)"))
+                ForEach(open) { thread($0, page) }.listRowInsets(ChangesRow.insets)
+            }
+        }
+        let done = page.threads.filter(\.resolved)
+        if !done.isEmpty {
+            Section {
+                Button {
+                    withAnimation(.snappy) { resolved.toggle() }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(done.count == 1 ? "1 resolved" : "\(done.count) resolved").foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(resolved ? 180 : 0)).accessibilityHidden(true)
                     }
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(check.failed ? Text("Shows its log") : Text(""))
+                .accessibilityValue(resolved ? Text("Expanded") : Text("Collapsed"))
+                .accessibilityIdentifier("pull-resolved")
+                if resolved { ForEach(done) { thread($0, page) } }
             }
-            if !page.failing.isEmpty {
-                Button("Ask \(agent) to fix the check") { hand(["checks"]) }
-                if page.write {
-                    Button("Run failed checks again") { act(["rerun", "failed"]) }.disabled(busy)
-                        .accessibilityIdentifier("pull-rerun")
-                }
-            }
-        } header: {
-            Text(verbatim: PullWords.checks(page.checksState))
+            .listRowInsets(ChangesRow.insets)
         }
     }
 
-    @ViewBuilder private func commits(_ page: PullPage) -> some View {
-        Section {
-            if let more {
-                if more.commits.isEmpty { Text("No commits.").foregroundStyle(Ink.secondary) }
-                ForEach(more.commits) { commit in
-                    HStack(spacing: 10) {
-                        Image(systemName: Self.symbol(commit.ci)).foregroundStyle(Self.ink(commit.ci)).frame(width: 20)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: commit.title).lineLimit(2)
-                            Text(verbatim: String(commit.oid.prefix(7)) + " · " + commit.author)
-                                .font(.caption.monospaced()).foregroundStyle(Ink.secondary)
-                        }
+    private func thread(_ thread: PullPage.Thread, _ page: PullPage) -> some View {
+        let first = thread.comments.first
+        return NavigationLink(value: route(.pullThread(thread.id))) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    CommentHead(comment: first, page: page) {
+                        Text(verbatim: PullLook.place(thread)).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
                     }
-                    .accessibilityElement(children: .combine)
+                    Text(verbatim: PullLook.preview(first?.body ?? "")).lineLimit(2)
                 }
-            } else {
-                Text(older ? "Update Moonship on that computer to see the commits here." : "Reading…")
-                    .foregroundStyle(Ink.secondary)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+            .accessibilityElement(children: .combine)
+        }
+        .navigationLinkIndicatorVisibility(.hidden)
+        .accessibilityIdentifier("pull-thread-" + thread.id)
+    }
+
+    /// What was said of the whole, in the order it was said. A long one is
+    /// shown to its eighth line, and whole after a press.
+    @ViewBuilder private func said(_ page: PullPage) -> some View {
+        let said = page.comments.filter {
+            !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || PullLook.kind($0.kind) != nil
+        }
+        if !said.isEmpty {
+            Section {
+                TitleRow("On the whole")
+                ForEach(said.suffix(30)) { comment in
+                    WholeComment(comment: comment, page: page, open: whole.contains(comment.id)) {
+                        withAnimation(.snappy) { if whole.remove(comment.id) == nil { whole.insert(comment.id) } }
+                    } read: {
+                        host.projects.pull(of: terminal, on: host).shown([comment])
+                    }
+                }
+                .listRowInsets(ChangesRow.insets)
             }
         }
     }
 
-    static func kind(_ kind: String) -> (LocalizedStringKey, Color)? {
-        switch kind {
-        case "approved": ("Approved", Ink.done)
-        case "changes": ("Asks for Changes", Ink.failed)
-        case "dismissed": ("Dismissed", Ink.tertiary)
-        default: nil
+    // MARK: The foot
+
+    /// What "…" and a row above ask and hand over is taken here, whatever
+    /// stands at the foot meanwhile.
+    private func foot(_ book: PullBook) -> some View {
+        VStack(spacing: 0) {
+            HostLine(host: host)
+            if let page = book.page {
+                if let writing = book.writing {
+                    if writing == .changes, let words = pending(book) { FootLine(text: words) }
+                    field(writing, book)
+                } else {
+                    if host.canInteract { line(page, book) }
+                    if let main = PullSteps.main(page) { action(main.step, main.ready, page, book) }
+                }
+            }
+        }
+        .askBeside(Text(title(question)), item: $question, message: message(question, book)) { question in
+            switch question {
+            case .approve: Button("Approve") { book.approve() }
+            case .send: Button("Send Review") { book.sendReview() }
+            case .close: Button("Close Pull Request", role: .destructive) { book.close() }
+            }
+        }
+        .handsWords($handing, host: host, terminal: terminal) { book.say($0) }
+    }
+
+    /// What was done last or is being done, else why the main action waits.
+    @ViewBuilder private func line(_ page: PullPage, _ book: PullBook) -> some View {
+        if let words = PullLook.doing(book.acting) {
+            FootLine(text: Text(words), id: "pull-result")
+        } else if let result = book.result {
+            FootLine(text: Text(verbatim: ChatWords.sentences(result)), id: "pull-result")
+        } else if let failure = book.failure {
+            FootLine(text: Text(verbatim: ChatWords.sentences(failure)), id: "pull-result")
+        } else if let why = PullSteps.why(page) {
+            FootLine(text: Text(verbatim: ChatWords.sentences(why)), id: "pull-result")
         }
     }
 
-    static func symbol(_ state: String) -> String {
-        switch state {
-        case "passing": "checkmark.circle.fill"
-        case "failing": "xmark.circle.fill"
-        case "running", "waiting": "circle.dotted"
-        case "approval": "hand.raised.circle"
-        default: "minus.circle"
+    private func action(_ step: PullSteps.Main, _ ready: Bool, _ page: PullPage, _ book: PullBook) -> some View {
+        let busy: Bool =
+            switch (book.acting, step) {
+            case (.merge, .merge), (.ready, .ready), (.asking, .checks), (.asking, .conflicts), (.asking, .review): true
+            default: false
+            }
+        let title = busy && step == .merge ? String(localized: "Merging…") : PullSteps.title(step, page)
+        let asked = merging ?? page
+        return MainAction(Text(verbatim: title), busy: busy) {
+            switch step {
+            case .merge: merging = page
+            case .ready: book.markReady()
+            case .checks: hand(["checks"], book)
+            case .conflicts: hand(["conflicts"], book)
+            case .review: hand(["review"], book)
+            }
+        }
+        .disabled(!ready || !book.ready || book.acting != nil)
+        .accessibilityIdentifier(step == .merge ? "pull-merge" : "pull-main")
+        .askBeside(
+            Text("Merge #\(asked.number)?"), item: $merging,
+            message: Text(
+                "#\(asked.number) goes into \(asked.base) on \(asked.host) as it stands now: \(asked.files) files, +\(asked.added) −\(asked.removed). This cannot be undone from here."
+            )
+        ) { page in
+            ForEach(page.methods, id: \.self) { method in
+                Button(PullWords.method(method)) { book.merge(method, at: page.head) }
+                    .accessibilityIdentifier("pull-merge-" + method)
+            }
         }
     }
 
-    static func ink(_ state: String) -> Color {
-        switch state {
-        case "passing": Ink.done
-        case "failing": Ink.failed
-        case "running", "waiting", "approval": Ink.waitingText
-        default: Ink.tertiary
+    private func hand(_ what: [String], _ book: PullBook) { book.ask(what) { handing = $0 } }
+
+    /// A comment on the whole, or what a review that asks for changes says.
+    private func field(_ writing: PullBook.Writing, _ book: PullBook) -> some View {
+        @Bindable var book = book
+        let comments = writing == .comment
+        return FootField(
+            comments ? Text("Comment on the pull request") : Text("What should change?"),
+            text: comments ? $book.comment : $book.changes, focused: $typing, symbol: "arrow.up",
+            name: comments ? Text("Comment") : Text("Request Changes"), ready: book.free,
+            busy: book.acting == (comments ? .comment : .askChanges), fieldID: "pull-comment-field",
+            confirmID: "pull-comment-send"
+        ) {
+            typing = false
+            book.send()
+        }
+        .onAppear { typing = true }
+        .onChange(of: book.focusRequests) { typing = true }
+        // An empty field goes with its keyboard.
+        .onChange(of: typing) {
+            let text = comments ? book.comment : book.changes
+            if !typing, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { book.stopWriting() }
+        }
+        .accessibilityAction(.escape) { book.stopWriting() }
+    }
+
+    // MARK: Questions
+
+    private func title(_ question: Question?) -> LocalizedStringKey {
+        switch question {
+        case .approve: "Approve It?"
+        case .send: "Send Your Review?"
+        case .close, nil: "Close Pull Request?"
+        }
+    }
+
+    /// The comments that wait in the reader's review become public with
+    /// whatever review is sent; until they are read, that some may.
+    private func pending(_ book: PullBook) -> Text? {
+        switch book.more?.pending {
+        case nil: Text("Comments that wait in your review go with it.")
+        case 0: nil
+        case 1: Text("1 comment waits in your review and goes with it.")
+        case let count?: Text("\(count) comments wait in your review and go with it.")
+        }
+    }
+
+    private func message(_ question: Question?, _ book: PullBook) -> Text? {
+        switch question {
+        case .approve: pending(book) ?? Text("Your approval stands on GitHub in your name.")
+        case .send: pending(book)
+        case .close, nil: Text("It stays on GitHub, closed; it can be opened again there.")
+        }
+    }
+
+    // MARK: The menu
+
+    /// Its other steps, in groups: who hears of it, what a person says of
+    /// it, what is done with it, and closing it.
+    @ViewBuilder private func menu(_ page: PullPage, _ book: PullBook) -> some View {
+        if page.live {
+            Section {
+                Toggle("Tell the Agent of Changes", systemImage: "bell", isOn: Binding(get: { book.watches }, set: book.watch))
+                    .disabled(!book.ready || book.watching != nil)
+                    .accessibilityIdentifier("pull-watch")
+            }
+        }
+        Section {
+            Button("Write a Comment…", systemImage: "text.bubble") { book.write(.comment) }
+            if page.live, !book.older {
+                Menu("Review", systemImage: "eye") {
+                    Button("Approve…", systemImage: "checkmark.circle") { question = .approve }
+                    if (book.more?.pending ?? 0) > 0 {
+                        Button("Send Review…", systemImage: "text.bubble") { question = .send }
+                    }
+                    Button("Request Changes…", systemImage: "exclamationmark.circle") { book.write(.changes) }
+                }
+                .accessibilityIdentifier("pull-review")
+            }
+            if page.live {
+                Button("Request Review…", systemImage: "person.badge.plus") { asking = true }
+                    .accessibilityIdentifier("pull-request-review")
+            }
+        }
+        .disabled(!book.free)
+        Section {
+            // Those that were cancelled run again with those that failed.
+            if page.write, page.live, page.checks.contains(where: { $0.failed || $0.state == "cancelled" }) {
+                Button("Run Failed Checks Again", systemImage: "arrow.clockwise") { book.rerun() }.disabled(!book.free)
+                    .accessibilityIdentifier("pull-rerun")
+            }
+            if page.write, page.state == "open" {
+                Button("Convert to Draft", systemImage: "pencil.line") { book.makeDraft() }.disabled(!book.free)
+            }
+            if let url = page.page { Button("Open in Browser", systemImage: "safari") { openURL(url) } }
+        }
+        if page.write, page.live {
+            Section {
+                Button("Close Pull Request…", systemImage: "xmark.circle", role: .destructive) { question = .close }
+                    .disabled(!book.free)
+            }
         }
     }
 }
 
-/// One file of a pull request: its diff as the branch has it against its
-/// base, a comment opened under the line pressed ("Add to review" or
-/// "Comment now"), Viewed and the next file.
-struct PullFileView: View {
+/// What stands in the middle of a request's page until it is read: that it is
+/// being read, that there is none, or why it could not be.
+struct PullWaiting: View {
     let host: Computer
-    let terminal: Terminal
-    let number: Int
-    let files: [PullMore.File]
-    let at: String
-    let reload: () -> Void
-    @State private var path = ""
-    @State private var lines: [Line]?
-    @State private var problem: String?
-    @State private var open: Line.ID?
-    @State private var words = ""
-    @State private var busy = false
-    @State private var said: String?
-    @State private var viewed: [String: Bool] = [:]
-    /// Its diff has been asked for some seconds: GitHub answers through the computer.
+    let book: PullBook
+    /// It has been asked for some seconds: GitHub answers through the computer.
     @State private var slow = false
 
-    struct Line: Identifiable, Equatable {
-        let id: Int
-        /// " ", "+", "-", or "@" for a hunk's head.
-        let kind: Character
-        let text: String
-        let old, new: Int?
-    }
-
-    static func change(_ word: String) -> LocalizedStringKey {
-        switch word {
-        case "added": "New"
-        case "removed", "deleted": "Deleted"
-        case "renamed": "Renamed"
-        default: "Changed"
-        }
-    }
-
-    /// A unified diff's lines with their numbers on each side.
-    static func lines(_ diff: String) -> [Line] {
-        var result = [Line]()
-        var old = 0
-        var new = 0
-        var inHunk = false
-        for raw in diff.split(separator: "\n", omittingEmptySubsequences: false).prefix(20000) {
-            let line = String(raw)
-            if line.hasPrefix("@@") {
-                // @@ -a,b +c,d @@
-                let parts = line.split(separator: " ")
-                if parts.count >= 3 {
-                    old = Int(parts[1].dropFirst().split(separator: ",").first ?? "") ?? 0
-                    new = Int(parts[2].dropFirst().split(separator: ",").first ?? "") ?? 0
+    var body: some View {
+        if let failure = book.failure {
+            RetryNotice(error: ChatWords.sentences(failure)) { book.refresh() }
+        } else if book.none {
+            ContentUnavailableView("This workspace has no open pull request.", systemImage: "arrow.triangle.pull")
+        } else {
+            VStack(spacing: 10) {
+                ProgressView()
+                Group {
+                    if slow { Text("Still reading from GitHub…") } else { Text("Asking \(host.profile.name)…") }
                 }
-                inHunk = true
-                result.append(Line(id: result.count, kind: "@", text: line, old: nil, new: nil))
-                continue
+                .font(.subheadline).foregroundStyle(.secondary)
             }
-            guard inHunk, let first = line.first else { continue }
-            switch first {
-            case "+":
-                result.append(Line(id: result.count, kind: "+", text: String(line.dropFirst()), old: nil, new: new))
-                new += 1
-            case "-":
-                result.append(Line(id: result.count, kind: "-", text: String(line.dropFirst()), old: old, new: nil))
-                old += 1
-            case " ":
-                result.append(Line(id: result.count, kind: " ", text: String(line.dropFirst()), old: old, new: new))
-                old += 1
-                new += 1
-            default: continue
+            .task {
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { slow = true }
             }
         }
-        return result
     }
+}
 
-    private var file: PullMore.File? { files.first { $0.path == path } }
-    private var next: PullMore.File? {
-        guard let index = files.firstIndex(where: { $0.path == path }), index + 1 < files.count else { return nil }
-        return files[index + 1]
+/// What a step was refused with.
+struct PullIssue: ViewModifier {
+    @Bindable var book: PullBook
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Pull Request", isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: ChatWords.sentences(book.issue ?? ""))
+        }
+    }
+}
+
+/// One thing a request says of itself: its sign, its words, and an arrow
+/// where a press opens more.
+struct PullFact<Words: View>: View {
+    let sign: StatusGlyph.State?
+    let link: Bool
+    let words: Words
+
+    init(_ sign: StatusGlyph.State? = nil, link: Bool = false, @ViewBuilder words: () -> Words) {
+        self.sign = sign
+        self.link = link
+        self.words = words()
     }
 
     var body: some View {
-        ScrollView([.vertical]) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let problem {
-                    Text(verbatim: ChatWords.local(problem)).foregroundStyle(Ink.failed).padding()
-                } else if let lines {
-                    if lines.isEmpty { Text("Nothing to show in this file.").foregroundStyle(Ink.secondary).padding() }
-                    ForEach(lines) { line in
-                        row(line)
-                        if open == line.id { commentField(line) }
-                    }
-                } else {
-                    VStack(spacing: 10) {
-                        ProgressView()
-                        if slow { Text("Still reading from GitHub…").font(.subheadline).foregroundStyle(Ink.secondary) }
-                    }
-                    .frame(maxWidth: .infinity).padding(.top, 40)
-                    .task(id: path) {
-                        slow = false
-                        try? await Task.sleep(for: .seconds(4))
-                        if !Task.isCancelled { slow = true }
-                    }
-                }
-                if let said { Text(verbatim: said).font(.footnote).foregroundStyle(Ink.secondary).padding() }
+        HStack(spacing: 12) {
+            if let sign { StatusGlyph(state: sign, size: 18).accessibilityHidden(true) }
+            words
+            Spacer(minLength: 8)
+            if link {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
-        .navigationTitle(Text(verbatim: (path as NSString).lastPathComponent)).navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            HStack {
-                let on = viewed[path] ?? (file?.viewed == "viewed")
-                Button {
-                    viewed[path] = !on
-                    act(["viewed", path, on ? "off" : "on"])
-                } label: {
-                    Label("Viewed", systemImage: on ? "eye.fill" : "eye")
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    }
+}
+
+/// A check by its name: how it stands, whether a merge needs it, and how
+/// long it took. A press opens its log, or the page of whoever runs it.
+struct CheckRow: View {
+    let check: PullPage.Check
+    let route: WorkRoute
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        Group {
+            if !check.job.isEmpty {
+                NavigationLink(value: route) { row("chevron.right") }.navigationLinkIndicatorVisibility(.hidden)
+            } else if let url = PullLook.link(check.url) {
+                Button { openURL(url) } label: { row("arrow.up.right") }.buttonStyle(.plain)
+            } else {
+                row(nil)
+            }
+        }
+        .accessibilityIdentifier("pull-check-" + check.name)
+    }
+
+    private func row(_ symbol: String?) -> some View {
+        HStack(spacing: 12) {
+            StatusGlyph(state: PullLook.sign(check.state), size: 18).frame(width: ChangesRow.sign).accessibilityHidden(true)
+            let layout = size.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Text(verbatim: check.name).font(.subheadline.monospaced()).lineLimit(size.isAccessibilitySize ? 3 : 1)
+                    .truncationMode(.middle)
+                if check.required {
+                    Text("required").font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
-                .accessibilityValue(on ? Text("On") : Text("Off"))
-                Spacer()
-                if let next {
-                    Button {
-                        path = next.path
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Next file")
-                            Image(systemName: "chevron.right")
+                if !size.isAccessibilitySize { Spacer(minLength: 4) }
+                Text(verbatim: PullLook.detail(check)).font(.subheadline)
+                    .foregroundStyle(check.failed ? AnyShapeStyle(Ink.failed) : AnyShapeStyle(.secondary))
+                    .lineLimit(1).fixedSize()
+            }
+            if size.isAccessibilitySize { Spacer(minLength: 4) }
+            if let symbol {
+                Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Who wrote a comment, and what stands beside the name; under it where the
+/// line is too short, so that a writer from outside is always told.
+struct CommentHead<Beside: View>: View {
+    let comment: PullPage.Comment?
+    let page: PullPage
+    @ViewBuilder let beside: Beside
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                name
+                beside
+                outside
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    name
+                    beside
+                }
+                outside
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                beside
+                outside
+            }
+        }
+    }
+
+    private var name: some View {
+        Text(verbatim: PullLook.author(comment?.author ?? "", page)).font(.subheadline.weight(.semibold)).lineLimit(1)
+    }
+
+    @ViewBuilder private var outside: some View {
+        if comment?.outside == true {
+            Text("outside the repository").font(.caption).foregroundStyle(Ink.waitingText)
+        }
+    }
+}
+
+/// What a comment says, with what its Markdown means.
+struct CommentWords: View {
+    let words: String
+
+    var body: some View {
+        ChatMarkdownView(blocks: ChatMarkdown.blocks(PullLook.plain(words))).textSelection(.enabled)
+    }
+}
+
+/// What someone wrote of the request as a whole. A long one is shown to its
+/// eighth line, and whole after a press. Once it stands there whole, a person
+/// has read it.
+private struct WholeComment: View {
+    let comment: PullPage.Comment
+    let page: PullPage
+    let open: Bool
+    let press: () -> Void
+    let read: () -> Void
+
+    var body: some View {
+        let long = PullLook.long(comment.body)
+        VStack(alignment: .leading, spacing: 3) {
+            if long {
+                Button(action: press) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        head
+                        if !open {
+                            Text(verbatim: PullLook.preview(comment.body)).lineLimit(8)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .accessibilityIdentifier("pull-next-file")
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    .accessibilityElement(children: .combine)
                 }
+                .buttonStyle(.plain)
+                .accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
+                .accessibilityIdentifier("pull-said-" + comment.id)
+            } else {
+                head.accessibilityElement(children: .combine)
             }
-            .font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 48).background(.bar)
-        }
-        .onAppear { if path.isEmpty { path = at } }
-        .task(id: path) { await load() }
-    }
-
-    private func row(_ line: Line) -> some View {
-        Button {
-            guard line.kind != "@" else { return }
-            open = open == line.id ? nil : line.id
-            words = ""
-        } label: {
-            HStack(alignment: .top, spacing: 6) {
-                Text(verbatim: line.new.map(String.init) ?? line.old.map(String.init) ?? "")
-                    .foregroundStyle(Ink.tertiary).frame(width: 40, alignment: .trailing)
-                Text(verbatim: line.kind == "@" ? line.text : String(line.kind) + " " + line.text)
-                    .foregroundStyle(line.kind == "@" ? Ink.secondary : .primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .font(.caption.monospaced()).padding(.vertical, 2).padding(.trailing, 8)
-            .background(line.kind == "+" ? Ink.added.opacity(0.12) : line.kind == "-" ? Ink.removed.opacity(0.12) : .clear)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(line.kind == "@" ? Text("") : Text("Opens a comment on this line"))
-    }
-
-    private func commentField(_ line: Line) -> some View {
-        let number = line.new ?? line.old ?? 0
-        return VStack(alignment: .leading, spacing: 8) {
-            Label("Comment on line \(number)", systemImage: "text.bubble").font(.subheadline.weight(.medium))
-            TextField("Comment…", text: $words, axis: .vertical).lineLimit(1...8)
-                .textFieldStyle(.roundedBorder).accessibilityIdentifier("pull-line-field")
-            HStack(spacing: 16) {
-                Button("Add to review") { comment(line, now: false) }
-                Button("Comment now") { comment(line, now: true) }.fontWeight(.semibold)
-                Spacer()
-                Button("Cancel") { open = nil }
-            }
-            .font(.subheadline).disabled(busy || words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(12).background(Ink.chip.opacity(0.5), in: .rect(cornerRadius: 10)).padding(.horizontal, 8)
-    }
-
-    private func comment(_ line: Line, now: Bool) {
-        let side = line.new != nil ? "right" : "left"
-        let number = line.new ?? line.old ?? 0
-        act(["line", path, String(number), side, now ? "now" : "add", words]) {
-            open = nil
-            words = ""
-            said = now ? String(localized: "Sent.") : String(localized: "Added to your review.")
+            if open || !long { CommentWords(words: comment.body).onAppear(perform: read) }
         }
     }
 
-    private func act(_ words: [String], then: @escaping () -> Void = {}) {
-        guard let id = host.projects.row(for: terminal.id)?.workspace?.id.word else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            switch await host.projectAnswer(["pull-do", id, String(number)] + words) {
-            case .success:
-                then()
-                reload()
-            case .failure(let why):
-                said = why.words == "Unknown Projects command."
-                    ? String(localized: "Update Moonship on that computer to do this here.") : why.words
+    private var head: some View {
+        CommentHead(comment: comment, page: page) {
+            if let kind = PullLook.kind(comment.kind) {
+                Text(kind.words).font(.subheadline).foregroundStyle(kind.ink)
             }
         }
     }
+}
 
-    /// The diff of one file of a whole unified diff: from its `diff --git`
-    /// line to the next.
-    static func section(_ diff: String, path: String) -> String? {
-        var found: [Substring] = []
-        var inside = false
-        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix("diff --git ") {
-                if inside { break }
-                inside = line.hasSuffix(" b/" + path) || line == "diff --git a/\(path) b/\(path)"
-            }
-            if inside { found.append(line) }
-        }
-        return found.isEmpty ? nil : found.joined(separator: "\n")
+/// How a request's states, checks and comments look and read.
+enum PullLook {
+    static func symbol(_ state: String) -> String {
+        state == "merged" ? "arrow.triangle.merge" : state == "closed" ? "xmark.circle" : "arrow.triangle.pull"
     }
 
-    /// The file's diff: the pull request's own, as GitHub gives it (0.31's
-    /// `pull-diff`); on a computer of before, the branch here against its
-    /// base, as Changes reads a commit's.
-    private func load() async {
-        lines = nil
-        problem = nil
-        if let id = host.projects.row(for: terminal.id)?.workspace?.id.word {
-            switch await host.projectAnswer(["pull-diff", id, String(number)]) {
-            case .success(let answer):
-                guard let diff = answer["diff"]?.string, let part = Self.section(diff, path: path) else {
-                    problem = String(localized: "This file is not among the branch's changes here.")
-                    return
-                }
-                lines = Self.lines(part)
-                return
-            case .failure(let why) where why.words != "Unknown Projects command.":
-                problem = why.words
-                return
-            case .failure: break
-            }
+    static func ink(_ state: String) -> Color {
+        switch state {
+        case "merged": .purple
+        case "closed": Ink.failed
+        case "draft": Ink.secondary
+        default: Ink.done
         }
-        do {
-            guard let bridge = host.bridge, let item = host.projects.row(for: terminal.id)?.workspace,
-                let revision = host.projects.ships[item.id.key]?.commits?.revision
-            else {
-                problem = String(localized: "This branch's commits are not here yet. Pull it in Changes first.")
-                return
-            }
-            let folder = terminal.facts.folder.isEmpty ? terminal.workspaceFolder : terminal.facts.folder
-            let repo = try await bridge.compare(revision, terminal: terminal.id, in: folder)
-            guard let change = repo.changes.first(where: { $0.path == path }) else {
-                problem = String(localized: "This file is not among the branch's changes here.")
-                return
-            }
-            let preview = try await bridge.preview(change, in: repo)
-            lines = Self.lines(preview.text)
-        } catch {
-            problem = error.localizedDescription
+    }
+
+    static func sign(_ state: String) -> StatusGlyph.State {
+        switch state {
+        case "passing": .done
+        case "failing": .failed
+        case "running", "waiting": .working
+        case "approval": .question
+        default: .idle
+        }
+    }
+
+    /// The checks that are told by name: they failed, still run or wait;
+    /// where none does, those called off. One skipped says nothing.
+    static func open(_ page: PullPage) -> [PullPage.Check] {
+        let ranked = PullSteps.ranked(page.checks)
+        let open = ranked.filter { !["passing", "skipped", "neutral", "cancelled"].contains($0.state) }
+        return open.isEmpty ? ranked.filter { $0.state == "cancelled" } : open
+    }
+
+    /// How long it took, or how it stands where that says more.
+    static func detail(_ check: PullPage.Check) -> String {
+        switch check.state {
+        case "failing": return String(localized: "Failed")
+        case "running": return String(localized: "Running")
+        case "waiting": return String(localized: "Waiting")
+        case "approval": return String(localized: "Waits for approval")
+        case "skipped": return String(localized: "Skipped")
+        case "cancelled": return String(localized: "Cancelled")
+        default: return ChatTime.duration(Int(min(max(check.seconds, 0), 1e7) * 1000)) ?? ""
+        }
+    }
+
+    /// "mod.rs:128".
+    static func place(_ thread: PullPage.Thread) -> String {
+        let name = ReviewSource.visible((thread.path as NSString).lastPathComponent)
+        return thread.line > 0 ? "\(name):\(thread.line)" : name
+    }
+
+    static func author(_ name: String, _ page: PullPage) -> String {
+        if name.isEmpty { return String(localized: "Someone") }
+        return name == page.viewer ? String(localized: "\(name) (you)") : name
+    }
+
+    static func kind(_ kind: String) -> (words: LocalizedStringKey, ink: Color)? {
+        switch kind {
+        case "approved": ("approved it", Ink.done)
+        case "changes": ("asks for changes", Ink.waitingText)
+        case "dismissed": ("was dismissed", Ink.tertiary)
+        default: nil
+        }
+    }
+
+    static func age(_ at: Double) -> String {
+        at > 0 && at < 1e11 ? ConversationAge.words(seconds: Int(Date().timeIntervalSince1970 - at)) : ""
+    }
+
+    static func link(_ url: String) -> URL? {
+        url.hasPrefix("https://") || url.hasPrefix("http://") ? URL(string: url) : nil
+    }
+
+    /// Without what a person does not see on GitHub either: the notes
+    /// programs leave for themselves in a comment.
+    static func plain(_ body: String) -> String {
+        body.replacing(/(?s)<!--.*?-->/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Its first lines, where only a few are shown: without the blank ones
+    /// between its paragraphs and the marks around its code.
+    static func preview(_ body: String) -> String {
+        plain(body).split(whereSeparator: \.isNewline)
+            .filter { !$0.allSatisfy(\.isWhitespace) && !$0.hasPrefix("```") }.joined(separator: "\n")
+    }
+
+    /// It takes more than about eight lines of a phone.
+    static func long(_ body: String) -> Bool {
+        let words = plain(body)
+        return words.count > 400 || words.count(where: \.isNewline) > 8
+    }
+
+    /// What is being done, where the main action does not say it.
+    static func doing(_ act: PullBook.Act?) -> LocalizedStringKey? {
+        switch act {
+        case .draft: "Converting to a draft…"
+        case .close: "Closing…"
+        case .rerun: "Running the failed checks again…"
+        case .request: "Asking for a review…"
+        case .approve, .askChanges, .review: "Sending your review…"
+        case .comment: "Commenting…"
+        default: nil
         }
     }
 }

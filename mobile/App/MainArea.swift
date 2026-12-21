@@ -60,10 +60,11 @@ struct MainArea: View {
         fleet.waitingAgents.contains { !($0.0 === host && $0.1 == host.selected) }
     }
 
-    /// Changes: the panel beside the card on a wide screen, else a sheet.
+    /// Changes: the column beside the card on a wide screen, else a page
+    /// over the session.
     private func openChanges() {
         guard let terminal = host.selectedTerminal else { return }
-        if wide {
+        if wide, fleet.pagesInColumn {
             // Changes opens the column, and closes it where it shows Changes (0.31).
             if panel.wrappedValue && host.inspectorTool == .changes {
                 panel.wrappedValue = false
@@ -72,7 +73,7 @@ struct MainArea: View {
                 panel.wrappedValue = true
             }
         } else {
-            fleet.panel = .changes(host.id, terminal.id)
+            fleet.open(.changes, of: terminal.id, on: host)
         }
     }
 
@@ -212,7 +213,7 @@ struct MainArea: View {
             guard let folder = host.selectedTerminal?.workspaceFolder else { return }
             await work.read(host, folder: folder)
         }
-        .task(id: ShipWatch(host: host)) {
+        .task(id: ShipWatch(host: host, terminal: host.selected)) {
             guard let item = host.projects.row(for: host.selected)?.workspace else { return }
             try? await Task.sleep(for: .milliseconds(400))
             // While the person looks at it, GitHub is asked too (contract).
@@ -318,13 +319,13 @@ private struct NextWaiting: View {
 }
 
 /// Read again what comes next when the workspace or its agents change.
-private struct ShipWatch: Equatable {
+struct ShipWatch: Equatable {
     let workspace: Data?
     let connection: UUID
     let states: [String]
 
-    @MainActor init(host: Computer) {
-        let row = host.projects.row(for: host.selected)
+    @MainActor init(host: Computer, terminal: TerminalID?) {
+        let row = host.projects.row(for: terminal)
         workspace = row?.workspace?.id.key
         connection = host.connectionID
         states = row?.terminals.map { host.facts[$0]?.attentionStatus ?? "" } ?? []
@@ -360,7 +361,9 @@ struct SessionMenu: View, Equatable {
             }
             .accessibilityIdentifier("workspace-files")
             if pull != nil, host.readsPulls {
-                Button("Pull Request", systemImage: "arrow.triangle.pull") { fleet.panel = .pull(host.id, terminal.id) }
+                Button("Pull Request", systemImage: "arrow.triangle.pull") {
+                    fleet.open(.pull, of: terminal.id, on: host)
+                }
                     .accessibilityIdentifier("workspace-pull")
             }
         }

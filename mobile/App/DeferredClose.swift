@@ -115,7 +115,7 @@ extension Fleet {
     /// tells the close, else the window's top does.
     var closesInSession: Bool {
         guard let close = pendingClose else { return false }
-        return showsDetail && current === close.host
+        return showsDetail && current === close.host && openPages.isEmpty
     }
 }
 

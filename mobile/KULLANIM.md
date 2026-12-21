@@ -102,20 +102,25 @@ olmayan bir bilgisayarda alan çalışma alanının adını alır.
 
 ## İncele ve gönder
 
-Çalışma alanının üstündeki “+42 −7” hapı **Değişiklikler**’i açar: dal ve
-başlangıcı, denetimleriyle çekme isteği, sıradaki adımı söyleyen tek bir
-düğme, değişen dosyalar ve dalın commit’leri. Diğer adımlar düğmenin
-menüsündedir. Farkını görmek için bir dosyaya veya commit’e dokun; bir
-satırın menüsü onu ajana gönderir veya not ekler.
+**Değişiklikler**, oturumun **…** menüsünden onun üzerine açılır: dal ve
+başlangıcı, pull request, değişen dosyalar ve dalın commit’leri. Alttaki
+tek düğme sıradaki adımı söyler; diğer adımlar sayfanın kendi **…**
+menüsündedir. Farkını görmek için bir dosyaya, dosyalarını görmek için bir
+commit’e dokun. Farkta bir satıra dokunup not yaz; **2 Notu Ajana Gönder**
+notları ajana verir.
 
-- **4 dosyayı commit et…** önerilen mesaj seçili olarak mesajı ve onay
-  işaretli dosyaları gösterir. Bazı dosyalar hazırlanmış, diğerleri
-  değilse yalnızca hazırlananlar önerilir.
-- **2 commit’i gönder** hemen gönderir; yalnızca kancalar çalışacaksa önce
+- **4 Dosyayı Commit Et…** mesajı altta açar; bilgisayarın önerdiği mesaj
+  seçili gelir. Dosyaların yanındaki işaretler hangilerini alacağını
+  söyler. Yarım bıraktığın mesaj, döndüğünde yerindedir.
+- **2 Commit’i Gönder** hemen gönderir; yalnızca kancalar çalışacaksa önce
   sorar.
-- **Çekme isteği aç…** başlık, metin ve taslak seçeneğini sorar ve hangi
-  dala gideceğini gösterir. **Görüntüle: #12** onu açar.
-- **Çalışma alanını sil…** önce neyin kalıcı olarak kaybolacağını, sonra
+- **Pull Request Aç…** başlık, metin ve taslak seçeneğini sorar ve hangi
+  dala gideceğini gösterir. Pull request’in kendi sayfası vardır:
+  denetimleri, yanıt bekleyen yorumlar, dosyaları, commit’leri ve
+  birleştirilebildiğinde **Birleştir…**
+- **Birleştirmeyi Sürdür** çakışan dosya kalmayınca gelir. Her birini kendi
+  satırında çöz ya da hepsini bir ajana ver.
+- **Çalışma Alanını Sil…** önce neyin kalıcı olarak kaybolacağını, sonra
   orada hâlâ neyin çalıştığını, sonra neyin gidip neyin kaldığını söyler.
 
 ## Tarayıcı ve Ekranlar
@@ -137,9 +142,10 @@ tarayıcı sayfalarını ve simülatörlerini listeler; her biri Direct
 ## Geniş ekranlar ve klavye
 
 iPad’de veya açık bir katlanır telefonda liste solda kalır, sekmeler ve
-terminal tek bir kartta durur, **Değişiklikler | Dosyalar** sağdadır ve
-panel düğmesiyle gizlenir. Kitap duruşunda her yarı menteşenin kendi
-tarafında kalır. Klavyeyle: ⌘N yeni çalışma alanı, ⌘T yeni sekme, ⌘W sekmeyi
+terminal tek bir kartta durur. Geniş bir iPad’de **Değişiklikler |
+Dosyalar** sağdadır ve panel düğmesiyle gizlenir; diğerlerinde listenin
+yanında, terminalin yerine açılır. Kitap duruşunda her yarı menteşenin
+kendi tarafında kalır. Klavyeyle: ⌘N yeni çalışma alanı, ⌘T yeni sekme, ⌘W sekmeyi
 kapat, ⌘P ara, ⌘J sıradaki bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘]
 sekmeler, ⌥⌘G Değişiklikler, ⇧⌘C kopyalama modu.
 

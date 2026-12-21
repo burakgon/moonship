@@ -46,6 +46,21 @@ final class Projects {
     /// What comes next for each workspace, as last read in this connection.
     private(set) var ships = [Data: ShipStatus]()
     @ObservationIgnored private var shipping = [Data: Task<Void, Never>]()
+    /// The looks at the computer alone that are under way.
+    @ObservationIgnored private var looks = [Data: Task<ShipStatus?, Never>]()
+    /// What GitHub said last of each, for the looks at the computer alone.
+    @ObservationIgnored private var seen = [Data: ShipStatus.Seen]()
+    /// Why GitHub could not be asked of each, until it answers.
+    @ObservationIgnored private var missed = [Data: String]()
+    /// The workspaces GitHub is being asked about now, each by its look.
+    private var asking = [Data: UUID]()
+    /// What is done with each workspace's changes: the step at work, the
+    /// commit being written. It outlives the page and the connection.
+    @ObservationIgnored private var books = [Data: ChangesBook]()
+    /// The same of each workspace's pull request.
+    @ObservationIgnored private var pulls = [Data: PullBook]()
+    /// The workspace each Terminal was seen in last.
+    @ObservationIgnored private var homes = [TerminalID: Data]()
     /// Workspaces on their way, shown last in their project until listed.
     var starts = [Starting]()
     @ObservationIgnored private var read: Task<Void, Never>?
@@ -57,8 +72,13 @@ final class Projects {
         read?.cancel()
         read = nil
         for task in shipping.values { task.cancel() }
+        for task in looks.values { task.cancel() }
         shipping = [:]
+        looks = [:]
         ships = [:]
+        seen = [:]
+        missed = [:]
+        asking = [:]
         last = [:]
         catalog = nil
         failure = nil
@@ -129,16 +149,77 @@ final class Projects {
     func ship(_ item: ProjectWorkspace, on host: Computer, refresh: Bool = false) {
         guard host.canInteract, let bridge = host.bridge, catalog != nil else { return }
         let key = item.id.key
+        // A look at the computer alone must not end the question GitHub is
+        // being asked: it is asked again with this one.
+        let refresh = refresh || asking[key] != nil
+        let look = UUID()
         shipping[key]?.cancel()
-        shipping[key] = Task { [weak self, weak host] in
+        looks[key]?.cancel()
+        if refresh { asking[key] = look }
+        let local = Task { [weak self, weak host] () -> ShipStatus? in
             let local = try? await bridge.ship(item.id)
-            guard let self, let host, !Task.isCancelled, host.bridge === bridge, let local else { return }
-            ships[key] = local
-            guard refresh, local.refresh else { return }
-            let checked = try? await bridge.ship(item.id, refresh: true)
-            guard !Task.isCancelled, host.bridge === bridge, let checked else { return }
-            ships[key] = checked
+            guard let self, let host, !Task.isCancelled else { return nil }
+            looks[key] = nil
+            guard host.bridge === bridge, let local else { return nil }
+            store(local.with(seen[key]).missing(missed[key]), for: key)
+            return local
         }
+        looks[key] = local
+        shipping[key] = Task { [weak self, weak host] in
+            defer { if self?.asking[key] == look { self?.asking[key] = nil } }
+            guard refresh, let local = await local.value, local.refresh, !Task.isCancelled else { return }
+            let checked = try? await bridge.ship(item.id, refresh: true)
+            guard let self, let host, !Task.isCancelled, host.bridge === bridge, let checked else { return }
+            if let said = ShipStatus.Seen(checked, after: local) { seen[key] = said }
+            missed[key] = checked.checked ? nil : checked.reason.nilIfEmpty
+            store(checked.with(seen[key]).missing(missed[key]), for: key)
+        }
+    }
+
+    private func store(_ status: ShipStatus, for key: Data) {
+        ships[key] = status
+        books[key]?.last = status
+    }
+
+    /// Returns once the computer's newest look at the workspace is there.
+    func looked(_ key: Data) async {
+        while let look = looks[key] { _ = await look.value }
+    }
+
+    /// GitHub is being asked about this workspace now.
+    func asksGitHub(_ key: Data) -> Bool { asking[key] != nil }
+
+    /// The changes of the workspace `terminal` works in; of its folder where
+    /// the computer names no workspace.
+    func changes(of terminal: Terminal, on host: Computer) -> ChangesBook {
+        let folder = Data(terminal.changesFolder.utf8)
+        let key = home(of: terminal) ?? folder
+        if let book = books[key] { return book }
+        // Opened before the computer had named the workspace: the page goes
+        // on with what it read, and the notes written on it stay.
+        let book = books.removeValue(forKey: folder) ?? ChangesBook(key: key, host: host)
+        book.moves(to: key)
+        books[key] = book
+        return book
+    }
+
+    /// The pull request of the workspace `terminal` works in.
+    func pull(of terminal: Terminal, on host: Computer) -> PullBook {
+        let key = home(of: terminal) ?? Data()
+        let book = pulls[key] ?? PullBook(key: key, host: host)
+        pulls[key] = book
+        return book
+    }
+
+    /// The workspace a Terminal is in. A computer reached anew has no list
+    /// for a moment: until it comes, a page and the words in it stay with the
+    /// workspace they were about.
+    private func home(of terminal: Terminal) -> Data? {
+        if let key = row(for: terminal.id)?.workspace?.id.key {
+            homes[terminal.id] = key
+            return key
+        }
+        return catalog == nil ? homes[terminal.id] : nil
     }
 
     func receivedFolder(on host: Computer) {

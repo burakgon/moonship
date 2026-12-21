@@ -2,8 +2,9 @@ import Foundation
 import MoonshipBridge
 import SwiftUI
 
-/// Keep the original reviewed excerpt even after the file is rewritten.
-struct ReviewSource: Equatable, Sendable {
+/// What a note is written on: a file's changes that are staged, or those
+/// that are not, or its changes in a commit.
+struct ReviewSource: Hashable, Sendable {
     let file: Data
     let staged: Bool
     let version: Data?
@@ -14,231 +15,258 @@ struct ReviewSource: Equatable, Sendable {
         self.version = version
     }
 
+    /// The file and where its changes are, staged or not: one page.
+    var page: ReviewSource { ReviewSource(path, staged: false, version: version) }
+    var path: String { String(decoding: file, as: UTF8.self) }
+
     static func visible(_ text: String) -> String {
         let controls = CharacterSet.controlCharacters
         return String(String.UnicodeScalarView(text.unicodeScalars.map { controls.contains($0) ? "�" : $0 }))
     }
+
+    /// A name as Git writes it in a diff: in quotes, with escapes, where it
+    /// holds more than plain letters.
+    static func unquoted(_ name: String) -> String {
+        guard name.count >= 2, name.hasPrefix("\""), name.hasSuffix("\"") else { return name }
+        var bytes = [UInt8]()
+        var left = Array(name.utf8.dropFirst().dropLast())[...]
+        while let byte = left.popFirst() {
+            guard byte == UInt8(ascii: "\\"), let next = left.first else {
+                bytes.append(byte)
+                continue
+            }
+            let digits = left.prefix(3)
+            if digits.count == 3, digits.allSatisfy({ (48...55).contains($0) }) {
+                bytes.append(digits.reduce(UInt8(0)) { $0 &* 8 &+ ($1 - 48) })
+                left = left.dropFirst(3)
+            } else {
+                left = left.dropFirst()
+                bytes.append(["n": 10, "t": 9, "r": 13, "a": 7, "b": 8, "f": 12, "v": 11][Character(Unicode.Scalar(next))] ?? next)
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
 }
 
+/// A note on some lines of a diff, for the agent. It keeps the lines as they
+/// were read, so that it says what it is about after the file is rewritten,
+/// and finds them again in a diff read later.
 struct ReviewComment: Identifiable, Equatable, Sendable {
-    let id = UUID()
-    let source: ReviewSource
-    let fingerprint: Data
-    let range: ClosedRange<Int>
-    let quote: String
+    let id: UUID
+    var source: ReviewSource
+    /// The commit it was read in; none for the folder as it is.
+    let commit: ReviewRevision?
+    var range: ClosedRange<Int>
+    var anchor: ReviewAnchor
+    var quote: String
     var text = ""
+    /// Its lines are in the diff as it was last read.
+    var placed = true
 
+    init(
+        id: UUID = UUID(), source: ReviewSource, commit: ReviewRevision? = nil, range: ClosedRange<Int>,
+        anchor: ReviewAnchor, quote: String, text: String = ""
+    ) {
+        self.id = id
+        self.source = source
+        self.commit = commit
+        self.range = range
+        self.anchor = anchor
+        self.quote = quote
+        self.text = text
+    }
+
+    var written: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var message: String { quote + "\n\n" + text }
     var title: String { String(quote.prefix { $0 != "\n" }) }
-    var snippet: String { String(quote.dropFirst(title.count + 2)) }
+    /// The lines it quotes, without the room that all of them have before
+    /// their first letter: a small screen needs it.
+    var snippet: String {
+        let rows = quote.dropFirst(title.count + 2).split(separator: "\n", omittingEmptySubsequences: false).map { $0.dropFirst(4) }
+        let room = rows.map { $0.dropFirst() }.filter { !$0.allSatisfy(\.isWhitespace) }
+            .map { $0.prefix { $0 == " " || $0 == "\t" }.count }.min() ?? 0
+        let signs = rows.contains { $0.first != " " && !$0.isEmpty }
+        return rows.map { (signs ? $0.prefix(1) + " " : "") + $0.dropFirst(1 + room) }.joined(separator: "\n")
+    }
+    /// The file's changes it is on.
+    var page: WorkPage { .diff(source.path, of: commit) }
 }
 
+/// The notes written on a workspace's changes, until they are handed to an
+/// agent, and the one being written on each file.
 @MainActor @Observable
 final class ReviewBook {
-    private struct Collection {
-        var notes: [ReviewComment] = []
-        var removed: (Int, ReviewComment)?
-    }
-    private var folders = [Data: Collection]()
-    func notes(in folder: String) -> [ReviewComment] { folders[Data(folder.utf8)]?.notes ?? [] }
-    func canUndo(in folder: String) -> Bool { folders[Data(folder.utf8)]?.removed != nil }
+    private(set) var notes = [ReviewComment]()
+    private var removed: (at: Int, note: ReviewComment)?
+    /// What is in the field of each file's page, kept while the page is away.
+    private var drafts = [ReviewSource: ReviewComment]()
+    var canUndo: Bool { removed != nil }
 
-    func save(_ note: ReviewComment, in folder: String) throws {
+    func notes(on page: ReviewSource) -> [ReviewComment] { notes.filter { $0.source.page == page.page } }
+
+    /// The note in the field of a file's page.
+    func draft(on page: ReviewSource) -> ReviewComment? { drafts[page.page] }
+
+    /// Opens the field for `note`. What was typed in it for other lines is
+    /// kept as their note.
+    func open(_ note: ReviewComment) throws {
+        if let draft = drafts[note.source.page], draft.id != note.id, draft.written { try save(draft) }
+        drafts[note.source.page] = note
+    }
+
+    func type(_ text: String, on page: ReviewSource) { drafts[page.page]?.text = text }
+    func close(on page: ReviewSource) { drafts[page.page] = nil }
+
+    func save(_ note: ReviewComment) throws {
         var value = note
         value.text = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.text.isEmpty else { throw BridgeFailure.malformed }
-        let key = Data(folder.utf8)
-        var group = folders[key] ?? Collection()
-        if let index = group.notes.firstIndex(where: { $0.id == value.id }) {
-            group.notes[index] = value
-        } else {
-            group.notes.append(value)
-        }
-        guard group.notes.map(\.message).joined(separator: "\n\n").utf8.count <= 16_384 else {
+        var next = notes
+        if let index = next.firstIndex(where: { $0.id == value.id }) { next[index] = value } else { next.append(value) }
+        guard Self.message(next).utf8.count <= 16_384 else {
             throw BridgeFailure.remote(
                 String(localized: "These notes won’t fit in one draft. Shorten them or start a second review."))
         }
-        group.removed = nil
-        folders[key] = group
+        notes = next
+        removed = nil
+        if drafts[note.source.page]?.id == note.id { drafts[note.source.page] = nil }
     }
 
-    func remove(_ note: ReviewComment, in folder: String) {
-        let key = Data(folder.utf8)
-        guard var group = folders[key], let index = group.notes.firstIndex(where: { $0.id == note.id }) else { return }
-        group.removed = (index, group.notes.remove(at: index))
-        folders[key] = group
+    func remove(_ note: ReviewComment) {
+        guard let index = notes.firstIndex(where: { $0.id == note.id }) else { return }
+        removed = (index, notes.remove(at: index))
     }
 
-    func restore(in folder: String) {
-        let key = Data(folder.utf8)
-        guard var group = folders[key], let (index, note) = group.removed else { return }
-        group.notes.insert(note, at: min(index, group.notes.count))
-        group.removed = nil
-        folders[key] = group
+    func restore() {
+        guard let (index, note) = removed else { return }
+        notes.insert(note, at: min(index, notes.count))
+        removed = nil
     }
 
-    func transfer(in folder: String, to draft: AgentDraft) throws {
-        let notes = notes(in: folder)
-        guard !notes.isEmpty else { throw BridgeFailure.malformed }
-        try draft.appendReview(notes.map(\.message).joined(separator: "\n\n"))
-        folders.removeValue(forKey: Data(folder.utf8))
-    }
-}
-
-struct ReviewEditor: View {
-    let book: ReviewBook
-    let folder: String
-    let comment: ReviewComment
-    @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused: Bool
-    @State private var text: String
-    @State private var failure: String?
-    @State private var discard = false
-    @State private var expanded = false
-
-    init(_ comment: ReviewComment, book: ReviewBook, folder: String) {
-        self.book = book
-        self.folder = folder
-        self.comment = comment
-        _text = State(initialValue: comment.text)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    DisclosureGroup(isExpanded: $expanded) {
-                        Text(verbatim: comment.snippet)
-                            .font(.footnote.monospaced()).textSelection(.enabled)
-                    } label: {
-                        Text(verbatim: comment.title)
-                            .font(.subheadline.weight(.medium)).lineLimit(3).truncationMode(.middle)
-                    }
-                }
-                Section {
-                    TextField("Add a comment", text: $text, axis: .vertical)
-                        .lineLimit(3...12).focused($focused).accessibilityIdentifier("review-message")
-                } footer: {
-                    if let failure { Text(verbatim: failure).foregroundStyle(StatusInk.error.color) }
-                }
+    /// The notes of a file as they stand in the diff that was read now.
+    func place(_ placed: [ReviewComment]) {
+        for note in placed {
+            if let index = notes.firstIndex(where: { $0.id == note.id }) {
+                var note = note
+                note.text = notes[index].text
+                notes[index] = note
             }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(comment.text.isEmpty ? "Add note" : "Edit note")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") {
-                        if text == comment.text { dismiss() } else { discard = true }
-                    }
-                    .confirmationDialog("Discard this edit?", isPresented: $discard) {
-                        Button("Discard", role: .destructive) { dismiss() }
-                        Button("Cancel", role: .cancel) {}
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", systemImage: "checkmark") {
-                        var note = comment
-                        note.text = text
-                        do {
-                            try book.save(note, in: folder)
-                            dismiss()
-                        } catch { failure = error.localizedDescription }
-                    }
-                    .tint(Color.commandAccent)
-                    .accessibilityIdentifier("review-save").keyboardShortcut(.return, modifiers: .command)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+            if var draft = drafts[note.source.page], draft.id == note.id {
+                let words = draft.text
+                draft = note
+                draft.text = words
+                drafts[note.source.page] = draft
             }
-            .interactiveDismissDisabled(text != comment.text)
-            .onAppear { focused = true }
         }
     }
-}
 
-struct ReviewNotesLink: View {
-    let host: Computer
-    let terminal: Terminal
-    let folder: String
-
-    var body: some View {
-        let book = terminal.review
-        let count = book.notes(in: folder).count
-        if count > 0 || book.canUndo(in: folder) {
-            NavigationLink {
-                ReviewNotes(host: host, terminal: terminal, folder: folder)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "text.bubble")
-                    Text(count, format: .number).monospacedDigit()
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Review notes").accessibilityValue(Text(count, format: .number))
-            }
-            .accessibilityIdentifier("review-notes")
-        }
+    /// Those that stand in the agent's field now go; what was written
+    /// meanwhile stays.
+    func handed(_ given: [ReviewComment]) {
+        notes.removeAll { note in given.contains { $0.id == note.id && $0.text == note.text } }
+        removed = nil
     }
+
+    static func message(_ notes: [ReviewComment]) -> String { notes.map(\.message).joined(separator: "\n\n") }
 }
 
-private struct ReviewNotes: View {
+/// The notes of a workspace together, before they go: each with the lines it
+/// is about. A press opens it where it stands; a swipe removes it.
+struct ReviewNotes: View {
     let host: Computer
     let terminal: Terminal
-    let folder: String
-    @Environment(Fleet.self) private var fleet
-    @State private var editing: ReviewComment?
-    @State private var failure: String?
-    private var book: ReviewBook { terminal.review }
+    @PageStack private var stack
+    @State private var issue: String?
 
     var body: some View {
+        let book = host.projects.changes(of: terminal, on: host)
+        let notes = book.notes
         List {
-            if book.canUndo(in: folder) {
-                Button("Undo removal", systemImage: "arrow.uturn.backward") {
-                    book.restore(in: folder)
+            ForEach(notes.notes) { note in
+                Button {
+                    edit(note, in: notes)
+                } label: {
+                    row(note)
                 }
-                .accessibilityIdentifier("review-restore")
-            }
-            ForEach(book.notes(in: folder)) { note in
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(verbatim: note.title).font(.subheadline.weight(.semibold))
-                        Text(verbatim: note.snippet).font(.footnote.monospaced()).foregroundStyle(.primary)
-                            .lineLimit(6).fixedSize(horizontal: false, vertical: true)
-                            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.primary.opacity(0.07), in: .rect(cornerRadius: 8))
-                        Text(verbatim: note.text)
-                    }.textSelection(.enabled).padding(.vertical, 4)
-                    HStack {
-                        Button("Edit note", systemImage: "pencil") { editing = note }
-                        Spacer()
-                        Button("Remove", systemImage: "trash", role: .destructive) {
-                            book.remove(note, in: folder)
-                        }.labelStyle(.iconOnly)
-                    }.buttonStyle(.borderless).frame(minHeight: 38)
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 12, leading: Measure.margin, bottom: 12, trailing: Measure.margin))
+                .listRowSeparator(note.id == notes.notes.first?.id ? .hidden : .automatic, edges: .top)
+                .swipeActions {
+                    Button("Remove", systemImage: "trash", role: .destructive) { notes.remove(note) }
                 }
+                .contextMenu {
+                    Button("Edit Note", systemImage: "pencil") { edit(note, in: notes) }
+                    Button("Remove Note", systemImage: "trash", role: .destructive) { notes.remove(note) }
+                }
+                .accessibilityIdentifier("review-note")
             }
         }
-        .navigationTitle("Review notes").navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $editing) { item in ReviewEditor(item, book: book, folder: folder) }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !book.notes(in: folder).isEmpty {
-                VStack(spacing: 6) {
-                    if let failure { Text(verbatim: failure).font(.footnote).foregroundStyle(StatusInk.error.color) }
-                    Button {
-                        do {
-                            guard host.terminals[terminal.id] === terminal, host.profile.mode == .moonship,
-                                folder.utf8.elementsEqual(terminal.facts.folder.utf8)
-                            else {
-                                throw BridgeFailure.remote(
-                                    String(localized: "Terminal folder changed. Reopen Changes from the terminal."))
-                            }
-                            try book.transfer(in: folder, to: terminal.agent)
-                            fleet.panel = .send(host.id, terminal.id)
-                        } catch { failure = error.localizedDescription }
-                    } label: {
-                        Label("Add to draft", systemImage: "square.and.pencil").frame(maxWidth: .infinity)
-                    }
-                    .prominentAction().controlSize(.large)
-                    .accessibilityIdentifier("review-draft").disabled(terminal.agent.sending)
-                }.padding(12).background(.bar)
+        .listStyle(.plain)
+        .overlay {
+            if notes.notes.isEmpty {
+                ContentUnavailableView(
+                    "No notes", systemImage: "text.bubble", description: Text("Tap a line of a diff to write one."))
+            }
+        }
+        .pageFoot {
+            VStack(spacing: 0) {
+                if notes.canUndo {
+                    FootLine(text: Text("The note was removed."), undoID: "review-restore", undo: notes.restore)
+                }
+                SendNotes(host: host, terminal: terminal, book: book)
+            }
+        }
+        .navigationTitle("Review Notes").navigationBarTitleDisplayMode(.inline)
+        .alert("Changes", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: issue ?? "")
+        }
+    }
+
+    private func edit(_ note: ReviewComment, in notes: ReviewBook) {
+        do {
+            try notes.open(note)
+            stack.open(WorkRoute(note.page, terminal, on: host))
+        } catch { issue = error.localizedDescription }
+    }
+
+    private func row(_ note: ReviewComment) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: note.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                .truncationMode(.middle)
+            Text(verbatim: note.snippet).font(.caption.monospaced()).lineLimit(6)
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Plane.field, in: .rect(cornerRadius: 10))
+            Text(verbatim: note.text)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The main action once notes are written: they go to the agent together,
+/// into its field, to be read there and sent.
+struct SendNotes: View {
+    let host: Computer
+    let terminal: Terminal
+    let book: ChangesBook
+    @State private var handing: HandedWords?
+
+    var body: some View {
+        let notes = book.notes.notes
+        if !notes.isEmpty {
+            VStack(spacing: 0) {
+                HostLine(host: host)
+                if let result = book.result { FootLine(text: Text(verbatim: ChatWords.sentences(result))) }
+                MainAction(
+                    Text(notes.count == 1 ? "Send 1 Note to the Agent" : "Send \(notes.count) Notes to the Agent")
+                ) {
+                    handing = HandedWords(ReviewBook.message(notes)) { book.notes.handed(notes) }
+                }
+                .disabled(!host.canInteract)
+                .handsWords($handing, host: host, terminal: terminal) { book.say($0) }
+                .accessibilityIdentifier("review-draft")
             }
         }
     }

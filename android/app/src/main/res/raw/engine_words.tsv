@@ -724,6 +724,145 @@ What is said here does not go there.	Burada söylenenler oraya gitmez.
 It said: %s	Şunu söyledi: %s
 Here it is as it is now.	Şimdiki hâli bu.
 Discarded %s.	%s silindi.
+Aborting the merge would throw away these files, which are not saved anywhere: %s. Unstage them first, in Terminal (git restore --staged with their names): Git keeps what is not staged when it aborts.	Birleştirmeyi iptal etmek, hiçbir yerde kayıtlı olmayan şu dosyaları siler: %s. Önce onları Terminal’de hazırdan çıkarın (git restore --staged ve adları): Git, iptal ederken hazırlanmamış olanı korur.
+Aborting the %1$s would throw away these files, which are not saved anywhere: %2$s. Unstage them first, in Terminal (git restore --staged with their names): Git keeps what is not staged when it aborts.	İşlemi (%1$s) iptal etmek, hiçbir yerde kayıtlı olmayan şu dosyaları siler: %2$s. Önce onları Terminal’de hazırdan çıkarın (git restore --staged ve adları): Git, iptal ederken hazırlanmamış olanı korur.
+Aborting the rebase would throw away these files, which are not saved anywhere: %s. Stash them first, in Terminal (git stash push --include-untracked), then Abort: git stash pop brings them back after.	Rebase’i iptal etmek, hiçbir yerde kayıtlı olmayan şu dosyaları siler: %s. Önce onları Terminal’de stash edin (git stash push --include-untracked), sonra iptal edin: git stash pop onları geri getirir.
+Aborting the rebase would throw away these files, which are not saved anywhere: %s. Git keeps no stash while a file is in conflict: settle each conflict here first, then stash them in Terminal (git stash push --include-untracked) and Abort. git stash pop brings them back after.	Rebase’i iptal etmek, hiçbir yerde kayıtlı olmayan şu dosyaları siler: %s. Bir dosya çakışırken Git stash yapmaz: önce burada her çakışmayı çözün, sonra dosyaları Terminal’de stash edin (git stash push --include-untracked) ve iptal edin. Ardından git stash pop onları geri getirir.
+This file is marked assume-unchanged in Git, and it has changed, so Git would write over it: %1$s. Undo the mark in Terminal with git update-index --no-assume-unchanged -- “%2$s”, then try again.	Bu dosya Git’te assume-unchanged olarak işaretli ve değişti; Git onun üzerine yazardı: %1$s. İşareti Terminal’de git update-index --no-assume-unchanged -- “%2$s” ile kaldırın, sonra tekrar deneyin.
+These files are marked assume-unchanged in Git, and they have changed, so Git would write over them: %1$s. Undo the mark in Terminal with git update-index --no-assume-unchanged -- “%2$s” and the same for each, then try again.	Bu dosyalar Git’te assume-unchanged olarak işaretli ve değişti; Git onların üzerine yazardı: %1$s. İşareti Terminal’de her biri için git update-index --no-assume-unchanged -- “%2$s” gibi bir komutla kaldırın, sonra tekrar deneyin.
+Git was stopped while it kept the files in its stash, after it had put them there: they are in the entry “%1$s” (%2$s).	Git, dosyaları stash içine koyduktan sonra, saklama bitmeden durduruldu: “%1$s” kaydındalar (%2$s).
+Look at the folder in Terminal: git stash apply %s brings back what is not there.	Klasöre Terminal’de bakın: git stash apply %s orada olmayanı geri getirir.
+The rebase stopped at another conflict.	Rebase başka bir çakışmada durdu.
+The rebase stopped at a conflict in 1 file.	Rebase 1 dosyadaki bir çakışmada durdu.
+The rebase stopped at conflicts in %s files.	Rebase %s dosyadaki çakışmalarda durdu.
+The rebase stopped before it ended. Continue or abort it.	Rebase bitmeden durdu. Sürdürün ya da iptal edin.
+Aborted the rebase.	Rebase iptal edildi.
+Aborted the cherry-pick.	Cherry-pick iptal edildi.
+Aborted the revert.	Revert iptal edildi.
+Cannot inspect this checkout. Refresh Changes or check Git in Terminal.	Bu klasör incelenemiyor. Değişiklikler’i yenileyin ya da Git’e Terminal’de bakın.
+Git changed since the preview. Refresh Changes and review again.	Git önizlemeden beri değişti. Değişiklikler’i yenileyin ve yeniden bakın.
+Finish the current Git operation in Terminal first.	Önce sürmekte olan Git işlemini Terminal’de bitirin.
+Check out a branch in Terminal first.	Önce Terminal’de bir dala geçin.
+Git cannot show this name safely. Use Terminal instead.	Git bu adı güvenle gösteremiyor. Bunun yerine Terminal’i kullanın.
+Resolve conflicts before committing.	Commit etmeden önce çakışmaları çözün.
+Set your Git name and email before committing.	Commit etmeden önce Git adınızı ve e-postanızı ayarlayın.
+Git did not confirm a commit. Check hooks, identity, signing and history in Terminal.	Git bir commit’i doğrulamadı. Kancalara, kimliğe, imzaya ve geçmişe Terminal’de bakın.
+A hook of this repository refused the commit. Read what it said, or hand it to the agent.	Bu deponun bir kancası commit’i reddetti. Ne dediğini okuyun ya da ajana verin.
+Git was stopped while it kept the files in its stash, after it had put them there. They are its newest entry: look at the folder and at git stash list in Terminal.	Git, dosyaları stash içine koyduktan sonra, saklama bitmeden durduruldu. Dosyalar stash’in en yeni kaydında: Terminal’de klasöre ve git stash list’e bakın.
+A file Git was told to take as unchanged (assume-unchanged) has changed, and Git would write over it. Undo the mark in Terminal with git update-index --no-assume-unchanged and the file, then try again.	Git’e değişmemiş sayması söylenen (assume-unchanged) bir dosya değişti ve Git onun üzerine yazardı. İşareti Terminal’de git update-index --no-assume-unchanged ve dosyanın adıyla kaldırın, sonra tekrar deneyin.
+Stage at least one change before committing.	Commit etmeden önce en az bir değişikliği hazırlayın.
+Enter a commit message of up to 64 KB.	En fazla 64 KB’lık bir commit mesajı yazın.
+Committed on %s.	%s dalına commit edildi.
+Amended the last commit on %s.	%s dalındaki son commit düzeltildi.
+Too many changes to display. Narrow the change in Git.	Gösterilemeyecek kadar çok değişiklik var. Onları Git’te azaltın.
+This patch is too large to preview.	Bu değişiklik önizleme için çok büyük.
+The change has moved on. Refresh to review it again.	Değişiklik artık başka. Yeniden bakmak için yenileyin.
+Could not read changes. Check Git and folder access.	Değişiklikler okunamadı. Git’i ve klasöre erişimi denetleyin.
+Use Git to review this file type.	Bu dosya türünü incelemek için Git’i kullanın.
+Git took too long. Refresh to check the current state.	Git çok uzun sürdü. Şimdiki durumu görmek için yenileyin.
+No Git repository in this terminal’s folder.	Bu terminalin klasöründe Git deposu yok.
+Could not update the index. Refresh and check the change.	Index güncellenemedi. Yenileyin ve değişikliğe bakın.
+Resolve the merge conflict before staging this file.	Dosyayı hazırlamadan önce birleştirme çakışmasını çözün.
+Nothing changed in this workspace since the last commit.	Bu çalışma alanında son commit’ten beri hiçbir şey değişmedi.
+The chosen files have no changes any more. Review them again.	Seçilen dosyalarda artık değişiklik yok. Listeye yeniden bakın.
+A chosen file is not among the changes any more. Review them again.	Seçilen bir dosya artık değişikliklerin arasında değil. Listeye yeniden bakın.
+A chosen file became a folder. Commit it in Terminal.	Seçilen bir dosya klasöre dönüştü. Onu Terminal’de commit edin.
+Git will not go on while files have changes that are not staged. Stage or stash them, then Continue.	Hazırlanmamış değişiklikler varken Git devam etmez. Onları hazırlayın ya da stash edin, sonra sürdürün.
+Git will not go on while these files have changes that are not staged: %s. Stage or stash them, then Continue.	Şu dosyalarda hazırlanmamış değişiklikler varken Git devam etmez: %s. Onları hazırlayın ya da stash edin, sonra sürdürün.
+Aborting would throw away files that are not saved anywhere. Look at the panel again: it names them.	İptal etmek, hiçbir yerde kayıtlı olmayan dosyaları siler. Değişiklikler’e yeniden bakın: onların adları orada.
+Git was stopped at its time limit as it went on, and the commit it was on may not be applied: a Continue here could leave it out. Go on in Terminal (git status, git log), or Abort.	Git devam ederken süre sınırında durduruldu ve sıradaki commit uygulanmamış olabilir: buradan sürdürmek onu dışarıda bırakabilir. Terminal’de devam edin (git status, git log) ya da iptal edin.
+Git did not abort, or was stopped in the middle of it, so some files may be set back and others not. Look at the folder in Terminal: git status says where it is.	Git iptal etmedi ya da iptal ederken durduruldu; bazı dosyalar geri dönmüş, bazıları dönmemiş olabilir. Klasöre Terminal’de bakın: git status nerede kaldığını söyler.
+Files have changes that are not committed where the rebase stopped. Commit them (git commit, or git commit --amend to add them to the last commit) or stash them, then Continue.	Rebase’in durduğu yerde commit edilmemiş değişiklikler var. Onları commit edin (git commit, son commit’e eklemek için git commit --amend) ya da stash edin, sonra sürdürün.
+The rebase stopped at “%s”, and files have changes that are not committed. Commit them (git commit, or git commit --amend to add them to the last commit) or stash them, then Continue.	Rebase “%s” adımında durdu ve commit edilmemiş değişiklikler var. Onları commit edin (git commit, son commit’e eklemek için git commit --amend) ya da stash edin, sonra sürdürün.
+The rebase stopped where its command “%s” failed. What it changed is kept: commit it (git commit, or git commit --amend to add it to the last commit) or stash it, then Continue.	Rebase, “%s” komutu başarısız olunca durdu. Komutun değiştirdikleri duruyor: onları commit edin (git commit, son commit’e eklemek için git commit --amend) ya da stash edin, sonra sürdürün.
+The rebase stopped where its command “%s” failed. Nothing it changed is left to commit: Continue goes on with the next step.	Rebase, “%s” komutu başarısız olunca durdu. Commit edilecek bir şey kalmadı: sürdürünce sonraki adıma geçilir.
+Git was stopped after two minutes in the middle of the merge. The commit it was on may not be applied: look at the folder in Terminal (git status, git log) and go on there.	Git birleştirirken iki dakika sonra durduruldu. Sıradaki commit uygulanmamış olabilir: klasöre Terminal’de bakın (git status, git log) ve orada devam edin.
+Git was stopped after two minutes in the middle of the rebase, at “%s”. The commit it was on may not be applied: look at the folder in Terminal (git status, git log) and go on there.	Git rebase ederken “%s” adımında, iki dakika sonra durduruldu. Sıradaki commit uygulanmamış olabilir: klasöre Terminal’de bakın (git status, git log) ve orada devam edin.
+Git was stopped after two minutes in the middle of the %s. The commit it was on may not be applied: look at the folder in Terminal (git status, git log) and go on there.	Git, işlem (%s) sürerken iki dakika sonra durduruldu. Sıradaki commit uygulanmamış olabilir: klasöre Terminal’de bakın (git status, git log) ve orada devam edin.
+This rebase still runs a command between its commits, which can take longer than Moonship waits for Git. Go on in Terminal, in the project’s folder: git rebase --continue	Bu rebase commit’lerinin arasında hâlâ bir komut çalıştırıyor; bu, Moonship’in Git’i beklediğinden uzun sürebilir. Terminal’de, projenin klasöründe devam edin: git rebase --continue
+This rebase still runs %s commands between its commits, which can take longer than Moonship waits for Git. Go on in Terminal, in the project’s folder: git rebase --continue	Bu rebase commit’lerinin arasında hâlâ %s komut çalıştırıyor; bu, Moonship’in Git’i beklediğinden uzun sürebilir. Terminal’de, projenin klasöründe devam edin: git rebase --continue
+This repository’s Git settings are longer than Moonship reads (2 MB), so it runs no Git there. Look at them in Terminal.	Bu deponun Git ayarları Moonship’in okuduğundan uzun (2 MB), bu yüzden orada Git çalıştırmıyor. Onlara Terminal’de bakın.
+Git took longer than 8 seconds to list this repository’s settings, so Moonship runs no Git there for now. Refresh to try again.	Git bu deponun ayarlarını 8 saniyede listeleyemedi, bu yüzden Moonship şimdilik orada Git çalıştırmıyor. Yeniden denemek için yenileyin.
+This repository’s Git folder or one of its settings has a name that is not plain text, so Moonship runs no Git there. Look at it in Terminal.	Bu deponun Git klasörünün ya da ayarlarından birinin adı düz metin değil, bu yüzden Moonship orada Git çalıştırmıyor. Ona Terminal’de bakın.
+Moonship could not read this repository’s Git settings, so it runs no Git there. Look at them in Terminal.	Moonship bu deponun Git ayarlarını okuyamadı, bu yüzden orada Git çalıştırmıyor. Onlara Terminal’de bakın.
+This repository’s settings put its files in another folder (core.worktree), so Moonship runs no Git here.	Bu deponun ayarları dosyalarını başka bir klasöre koyuyor (core.worktree), bu yüzden Moonship burada Git çalıştırmıyor.
+This repository’s settings (core.worktree) put its files in %1$s, and this project’s folder %2$s is not in it, so Moonship runs no Git here. Look at it in Terminal.	Bu deponun ayarları (core.worktree) dosyalarını %1$s klasörüne koyuyor ve bu projenin klasörü %2$s onun içinde değil, bu yüzden Moonship burada Git çalıştırmıyor. Ona Terminal’de bakın.
+This repository’s own setting core.gitProxy runs a program for each remote, and Git cannot be told to leave it out: Moonship reaches no remote here until you allow it in the Moonship window.	Bu deponun kendi core.gitProxy ayarı her uzak depo için bir program çalıştırıyor ve Git’e onu atlaması söylenemiyor: siz Moonship penceresinde izin verene kadar Moonship burada hiçbir uzak depoya bağlanmaz.
+The remote’s folder has Git settings of its own that run programs. Push to it in Terminal.	Uzak deponun klasöründe program çalıştıran kendi Git ayarları var. Oraya Terminal’de gönderin.
+Choose one remote branch and push destination in Git first.	Önce Git’te tek bir uzak dal ve gönderme hedefi seçin.
+Add a Git remote named origin or set the upstream in Terminal.	Terminal’de origin adlı bir uzak depo ekleyin ya da upstream’i ayarlayın.
+Use one HTTPS, SSH or local bare Git remote without embedded credentials.	Adresinde giriş bilgisi olmayan tek bir HTTPS, SSH ya da yerel bare uzak depo kullanın.
+Check push access, hooks and passwordless Git sign-in in a Terminal on this computer.	Gönderme iznini, kancaları ve parolasız Git girişini bu bilgisayardaki bir Terminal’de denetleyin.
+Pushed. Set the upstream branch in Terminal.	Gönderildi. Upstream dalını Terminal’de ayarlayın.
+Make a commit before pushing this branch.	Bu dalı göndermeden önce bir commit yapın.
+Replaced %s.	%s dalının üzerine yazıldı.
+This change moved on. Look at the diff again.	Bu değişiklik artık başka. Farka yeniden bakın.
+Git did not change the index. Look at the file in Terminal.	Git index’i değiştirmedi. Dosyaya Terminal’de bakın.
+That file has no change any more. Look at the list again.	O dosyada artık değişiklik yok. Listeye yeniden bakın.
+That is a repository of its own inside this folder: stage its changes in it, in Terminal.	O, bu klasörün içinde ayrı bir depo: değişikliklerini onun içinde, Terminal’de hazırlayın.
+Commit or stash your changes first.	Önce değişikliklerinizi commit edin ya da stash edin.
+Finish what Git is in the middle of first.	Önce Git’in yarım kalan işini bitirin.
+That branch is not here any more.	O dal artık burada yok.
+Git does not take that as a branch name. Try another.	Git bunu dal adı olarak kabul etmiyor. Başka bir ad deneyin.
+A branch of that name is here already. Choose another.	Bu adda bir dal zaten var. Başka bir ad seçin.
+The remote could not be reached.	Uzak depoya ulaşılamadı.
+Pulled 1 commit from %s.	%s kaynağından 1 commit çekildi.
+Pulled %1$s commits from %2$s.	%2$s kaynağından %1$s commit çekildi.
+Pulled 1 commit from %s and rebased onto them.	%s kaynağından 1 commit çekildi ve üzerine rebase edildi.
+Pulled %1$s commits from %2$s and rebased onto them.	%2$s kaynağından %1$s commit çekildi ve üzerlerine rebase edildi.
+Pulled 1 commit from %s and merged them.	%s kaynağından 1 commit çekildi ve birleştirildi.
+Pulled %1$s commits from %2$s and merged them.	%2$s kaynağından %1$s commit çekildi ve birleştirildi.
+Brought in 1 commit from %s.	%s kaynağından 1 commit alındı.
+Brought in %1$s commits from %2$s.	%2$s kaynağından %1$s commit alındı.
+This branch was rewritten: it takes the place of the 1 commit on %s.	Bu dal yeniden yazıldı: %s üzerindeki 1 commit’in yerine geçer.
+This branch was rewritten: it takes the place of the %1$s commits on %2$s.	Bu dal yeniden yazıldı: %2$s üzerindeki %1$s commit’in yerine geçer.
+%s has 1 commit new: update first.	%s üzerinde 1 yeni commit var: önce güncelleyin.
+%1$s has %2$s commits new: update first.	%1$s üzerinde %2$s yeni commit var: önce güncelleyin.
+%s has 1 commit new.	%s üzerinde 1 yeni commit var.
+%1$s has %2$s commits new.	%1$s üzerinde %2$s yeni commit var.
+They are merged with your 1 commit.	Sizin 1 commit’inizle birleştirilir.
+They are merged with your %s commits.	Sizin %s commit’inizle birleştirilir.
+Discarded 1 file. They are in Git’s stash as “%s”.	1 dosya silindi. Stash içinde “%s” adıyla duruyor.
+Discarded %1$s files. They are in Git’s stash as “%2$s”.	%1$s dosya silindi. Stash içinde “%2$s” adıyla duruyorlar.
+The merge stopped at another conflict.	Birleştirme başka bir çakışmada durdu.
+The merge stopped at a conflict in 1 file.	Birleştirme 1 dosyadaki bir çakışmada durdu.
+The merge stopped at conflicts in %s files.	Birleştirme %s dosyadaki çakışmalarda durdu.
+The merge stopped before it ended. Continue or abort it.	Birleştirme bitmeden durdu. Sürdürün ya da iptal edin.
+Aborted the merge.	Birleştirme iptal edildi.
+These branches have no shared history. Choose another base.	Bu dalların ortak geçmişi yok. Başka bir taban seçin.
+The branch or commit moved. Open History and choose it again.	Dal ya da commit değişti. Geçmiş’i açın ve yeniden seçin.
+This diff is too large to show.	Bu fark gösterilemeyecek kadar büyük.
+This commit is no longer on the branch.	Bu commit artık dalda değil.
+This workspace is no longer there.	Bu çalışma alanı artık yok.
+The computer did not answer in time.	Bilgisayar zamanında yanıt vermedi.
+This workspace or its folder is gone. Refresh Changes.	Bu çalışma alanı ya da klasörü artık yok. Değişiklikler’i yenileyin.
+Another review is loading. Try again in a moment.	Başka bir inceleme yükleniyor. Birazdan yeniden deneyin.
+Another operation is in progress. Try again shortly.	Başka bir işlem sürüyor. Birazdan yeniden deneyin.
+Git returned too much data to display.	Git gösterilemeyecek kadar çok veri verdi.
+The workspace or Git changed since the preview. Review it again.	Çalışma alanı ya da Git önizlemeden beri değişti. Yeniden bakın.
+%s changed while you were asked: look again.	Siz yanıtlarken %s değişti: yeniden bakın.
+Commit a smaller group of files.	Daha az dosyayı bir arada commit edin.
+Push this branch to GitHub before opening a pull request.	Pull request açmadan önce bu dalı GitHub’a gönderin.
+Publish the starting branch on GitHub or choose a different base in Terminal.	Başlangıç dalını GitHub’a gönderin ya da Terminal’de başka bir taban seçin.
+Publish the starting branch on GitHub before opening a pull request.	Pull request açmadan önce başlangıç dalını GitHub’a gönderin.
+Check for a pull request already opening on this branch, then refresh.	Bu dalda açılmakta olan bir pull request var mı bakın, sonra yenileyin.
+Open this pull request on GitHub to use the full repository template.	Deponun şablonunu eksiksiz kullanmak için bu pull request’i GitHub’da açın.
+This branch does not go to GitHub.	Bu dal GitHub’a gitmiyor.
+Use a one-line title up to 512 bytes and a description up to 24 KB.	En fazla 512 baytlık tek satır bir başlık ve en fazla 24 KB’lık bir açıklama yazın.
+Open this pull request on your Git server in a browser.	Bu pull request’i Git sunucunuzda, tarayıcıda açın.
+Open the pull request on your Git server in a browser.	Pull request’i Git sunucunuzda, tarayıcıda açın.
+Sign in to GitHub with an account that has push access to this repository.	Bu depoya gönderme izni olan bir GitHub hesabıyla giriş yapın.
+Make a commit on this branch before opening a pull request.	Pull request açmadan önce bu dalda bir commit yapın.
+Check the GitHub connection and repository access on this computer, then refresh.	Bu bilgisayarın GitHub bağlantısını ve depoya erişimini denetleyin, sonra yenileyin.
+Check the repository and refresh to verify the pull request.	Depoya bakın ve pull request’i doğrulamak için yenileyin.
+Refresh this branch on GitHub to check whether the pull request opened.	Pull request açıldı mı görmek için bu dalı GitHub’da yenileyin.
+Open a Git checkout or initialize this folder with git init.	Bir Git deposu açın ya da bu klasörü git init ile depo yapın.
+Bring this branch up to date with its remote in Terminal.	Bu dalı Terminal’de uzak deposuyla güncel hâle getirin.
+Ask for push access to this repository or sign in with a different account.	Bu depoya gönderme izni isteyin ya da başka bir hesapla giriş yapın.
+Choose a GitHub repository for this branch.	Bu dal için bir GitHub deposu seçin.
+GitHub did not give its changes: they may be too large to show here. Open it on GitHub.	GitHub değişikliklerini vermedi: burada gösterilemeyecek kadar büyük olabilirler. Onu GitHub’da açın.
+Its changes are not text GitHub could print.	Değişiklikleri GitHub’ın yazabileceği bir metin değil.
+Say what changes are needed: up to 24 KB.	Hangi değişikliklerin gerektiğini yazın: en fazla 24 KB.
 They are in Git’s stash as “%s”.	Stash içinde “%s” adıyla duruyorlar.
 %s needs your approval	%s onayınızı bekliyor
 %s asks you	%s size soruyor
@@ -757,13 +896,6 @@ The files are put back as they were, but for %1$s that stay as the going back le
 Took %1$s as %2$s has it.	%1$s, %2$s tarafındaki gibi alındı.
 Switched to %1$s. The changed files are in Git’s stash as “%2$s”.	%1$s dalına geçildi. Değişen dosyalar stash içinde “%2$s” adıyla duruyor.
 The %1$s stopped at conflicts in %2$s files.	%1$s, %2$s dosyadaki çakışmalarda durdu.
-Pulled %1$s from %2$s.	%1$s, %2$s kaynağından çekildi.
-Pulled %1$s from %2$s and rebased onto them.	%1$s, %2$s kaynağından çekildi ve üzerlerine rebase edildi.
-Pulled %1$s from %2$s and merged them.	%1$s, %2$s kaynağından çekildi ve birleştirildi.
-Brought in %1$s from %2$s.	%1$s, %2$s kaynağından alındı.
-This branch was rewritten: it takes the place of the %1$s on %2$s.	Bu dal yeniden yazıldı: %2$s üzerindeki %1$s yerine geçer.
-%1$s has %2$s new: update first.	%1$s üzerinde %2$s yeni: önce güncelleyin.
-Discarded %1$s. They are in Git’s stash as “%2$s”.	%1$s silindi. Stash içinde “%2$s” adıyla duruyorlar.
 %1$s ran in Terminal %2$s, which this computer no longer tells of.	%1$s, Terminal %2$s içinde çalıştı; bu bilgisayar artık o Terminal’den söz etmiyor.
 %1$s ended with %2$s.	%1$s, %2$s ile bitti.
 %1$s could not start: %2$s	%1$s başlayamadı: %2$s

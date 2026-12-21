@@ -70,11 +70,16 @@ extension Fleet {
         }
         bind("New workspace", "n") { self.startWorkspace() }
         bind("Next waiting agent", "j") { self.nextWaitingAgent() }
-        guard let host = current, let terminal = host.selectedTerminal, showsDetail else { return keys }
+        // A page over the session has the keys: none of them is the Terminal's.
+        guard let host = current, let terminal = host.selectedTerminal, showsDetail, openPages.isEmpty else {
+            return keys
+        }
         bind("New tab", "t") { self.newTerminal(on: host) }
         bind("Close tab", "w") { self.closeTab(host, id: terminal.id) }
         bind("Find", "f") { if terminal.isFinding { terminal.endFind() } else { terminal.isFinding = true } }
-        bind("Changes", "g", [.command, .alternate]) { self.panel = .changes(host.id, terminal.id) }
+        bind("Changes", "g", [.command, .alternate]) {
+            self.open(.changes, of: terminal.id, on: host)
+        }
         bind("Copy mode", "c", [.command, .shift]) { self.panel = .copyMode(host.id, terminal.id) }
         // The history, as the keys of a terminal on the computer read it.
         if !terminal.showingChat && (!terminal.raw || terminal.visible != nil) {

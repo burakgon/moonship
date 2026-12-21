@@ -250,10 +250,10 @@
             case "page":
                 guard let id = host.selected else { return "no Terminal in front" }
                 switch value {
-                case "changes": panel = .changes(host.id, id)
+                case "changes": open(.changes, of: id, on: host)
                 case "files": panel = .files(host.id, id)
                 case "project": panel = .project(host.id, id)
-                case "pull": panel = .pull(host.id, id)
+                case "pull": open(.pull, of: id, on: host)
                 case "sessions": panel = .sessions(host.id, id, nil)
                 case "compose":
                     // The field over the keys, in their place.

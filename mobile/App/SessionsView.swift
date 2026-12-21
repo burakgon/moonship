@@ -249,7 +249,8 @@ struct SessionsView: View {
                             Label(n, systemImage: "rectangle.stack")
                             Spacer()
                             if host.shells.duplicate(.init(program: tool, session: n)) != nil {
-                                Text("Open").font(.caption).foregroundStyle(.secondary)
+                                Text(String(localized: "conversation.open", defaultValue: "Open"))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }

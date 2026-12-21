@@ -922,7 +922,7 @@ struct WorkspaceList: View {
             .padding(.horizontal, size.inside).frame(minHeight: size.short).contentShape(.rect)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
-        .accessibilityValue(open ? Text("Open") : Text("Folded"))
+        .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
         .accessibilityIdentifier(kind == .done ? "list-done-line" : "list-snoozed-line")
     }
 
@@ -1504,7 +1504,7 @@ private struct SessionsAsking: Equatable {
 
 /// Names the search field in the bar over the list, so the tests can find
 /// it by name as they find every other control.
-private struct SearchFieldName: UIViewRepresentable {
+struct SearchFieldName: UIViewRepresentable {
     let id: String
 
     func makeUIView(context: Context) -> Probe { Probe(id: id) }

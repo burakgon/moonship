@@ -1,14 +1,14 @@
 import MoonshipBridge
 import SwiftUI
 
-/// The steps of 0.29 that take a branch the rest of the way, as the window's
+/// The steps that take a branch the rest of the way, as the window's
 /// Changes names them: pull, update from the base, go on with or abort an
 /// operation Git paused, settle a file in conflict with Undo, and discard
 /// with Undo. Each is asked of the computer with the key of the preview it
 /// was built from; "changed while you were asked" shows the fresh state.
 enum OnwardStep: Hashable {
     case pull, update, `continue`, abort, discard, fetch, restore, replace
-    /// "Rebase onto main…" (0.31): the update, by rebasing.
+    /// "Rebase onto main…": the update, by rebasing.
     case rebase
 
     var words: String {
@@ -26,54 +26,97 @@ enum OnwardStep: Hashable {
     }
 }
 
-/// What the person is asked before a step changes the files, and the
-/// request a yes sends: with the key of the preview it was built from.
-struct OnwardQuestion: Identifiable {
-    let step: OnwardStep
-    let words: [String]
-    let title: String
-    let message: String
-    let button: String
-    var id: String { words.joined(separator: " ") }
-}
-
 enum Onward {
-    /// The step's button, beside the steps of before.
-    static func label(_ step: String, _ ship: ShipStatus) -> String? {
-        switch step {
-        case "pull":
-            ship.behind == 1 ? String(localized: "Pull 1 commit") : String(localized: "Pull \(ship.behind) commits")
-        case "update": String(localized: "Update from \(plain(ship.baseFrom.isEmpty ? ship.base : ship.baseFrom))")
-        case "continue":
-            String(localized: "Continue \(ship.paused.map { operationWord($0.operation) } ?? String(localized: "merge"))")
-        case "replace": String(localized: "Push (Replaces the Remote Branch)…")
-        default: nil
-        }
-    }
-
+    /// A branch as a person calls it.
     static func plain(_ name: String) -> String {
-        name.hasPrefix("refs/heads/") ? String(name.dropFirst(11)) : name
+        for start in ["refs/heads/", "origin/"] where name.hasPrefix(start) { return String(name.dropFirst(start.count)) }
+        return name
     }
 
-    static func operationWord(_ operation: String) -> String {
+    /// The branch this one started from.
+    static func base(_ ship: ShipStatus?) -> String {
+        guard let ship else { return "" }
+        return plain(ship.baseFrom.isEmpty ? ship.base : ship.baseFrom)
+    }
+
+    /// The main action that ends an operation Git paused.
+    static func goOn(_ operation: String) -> String {
         switch operation {
-        case "rebase": String(localized: "rebase")
-        case "cherry-pick": String(localized: "cherry-pick")
-        case "revert": String(localized: "revert")
-        default: String(localized: "merge")
+        case "rebase": String(localized: "Continue Rebase")
+        case "cherry-pick": String(localized: "Continue Cherry-Pick")
+        case "revert": String(localized: "Continue Revert")
+        default: String(localized: "Continue Merge")
         }
     }
 
-    /// "Merging origin/main into cover-lines", as the window says what Git does.
-    static func doing(_ paused: ShipStatus.Paused, branch: String) -> String {
-        let branch = plain(paused.branch.isEmpty ? branch : paused.branch)
-        let onto = plain(paused.onto)
-        switch paused.operation {
-        case "rebase": return onto.isEmpty ? String(localized: "Rebasing \(branch)") : String(localized: "Rebasing \(branch) onto \(onto)")
-        case "cherry-pick": return String(localized: "Picking a commit onto \(branch)")
-        case "revert": return String(localized: "Reverting a commit on \(branch)")
-        default: return onto.isEmpty ? String(localized: "Merging into \(branch)") : String(localized: "Merging \(onto)")
+    static func continueQuestion(_ operation: String) -> String {
+        switch operation {
+        case "rebase": String(localized: "Continue the rebase?")
+        case "cherry-pick": String(localized: "Continue the cherry-pick?")
+        case "revert": String(localized: "Continue the revert?")
+        default: String(localized: "Continue the merge?")
         }
+    }
+
+    /// The step that gives the operation up, in the menu; a question follows.
+    static func abortStep(_ operation: String) -> String {
+        switch operation {
+        case "rebase": String(localized: "Abort Rebase…")
+        case "cherry-pick": String(localized: "Abort Cherry-Pick…")
+        case "revert": String(localized: "Abort Revert…")
+        default: String(localized: "Abort Merge…")
+        }
+    }
+
+    static func abortQuestion(_ operation: String) -> String {
+        switch operation {
+        case "rebase": String(localized: "Abort the rebase?")
+        case "cherry-pick": String(localized: "Abort the cherry-pick?")
+        case "revert": String(localized: "Abort the revert?")
+        default: String(localized: "Abort the merge?")
+        }
+    }
+
+    static func abort(_ operation: String) -> String {
+        switch operation {
+        case "rebase": String(localized: "Abort Rebase")
+        case "cherry-pick": String(localized: "Abort Cherry-Pick")
+        case "revert": String(localized: "Abort Revert")
+        default: String(localized: "Abort Merge")
+        }
+    }
+
+    /// What the operation brings in: a branch as a person calls it, or a
+    /// commit's subject. The branch's own copy on the remote keeps its whole
+    /// name, or both sides would have one.
+    private static func other(_ paused: ShipStatus.Paused) -> String {
+        let name = plain(paused.onto)
+        return name == plain(paused.branch) ? paused.onto : name
+    }
+
+    /// "Merging main", "Rebasing onto main (2 of 5)", as the window says
+    /// what Git does to the branch.
+    static func doing(_ paused: ShipStatus.Paused) -> String {
+        let onto = other(paused)
+        let counted = paused.of > 1 && paused.at > 0
+        switch paused.operation {
+        case "rebase" where onto.isEmpty: return String(localized: "Rebasing")
+        case "rebase":
+            return counted
+                ? String(localized: "Rebasing onto \(onto) (\(paused.at) of \(paused.of))")
+                : String(localized: "Rebasing onto \(onto)")
+        case "cherry-pick":
+            return onto.isEmpty ? String(localized: "Cherry-picking") : String(localized: "Cherry-picking “\(onto)”")
+        case "revert": return onto.isEmpty ? String(localized: "Reverting") : String(localized: "Reverting “\(onto)”")
+        default: return onto.isEmpty ? String(localized: "Merging") : String(localized: "Merging \(onto)")
+        }
+    }
+
+    /// The files that were in conflict since Git stopped. One that is settled
+    /// is told apart by Git, and keeps its place here.
+    static func files(_ paused: ShipStatus.Paused) -> [String] {
+        Set(paused.conflicts + paused.unresolved + paused.settled.map(\.path))
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
     }
 
     /// The two sides by Git's names: a rebase puts the branch's commits on
@@ -82,33 +125,38 @@ enum Onward {
         let branch = plain(paused.branch.isEmpty ? branch : paused.branch).nilIfEmpty ?? "HEAD"
         let onto: String =
             switch paused.operation {
-            case "merge", "rebase": plain(paused.onto).nilIfEmpty ?? String(localized: "Incoming")
+            case "merge", "rebase": other(paused).nilIfEmpty ?? String(localized: "Incoming")
             case "cherry-pick": String(localized: "Picked")
             default: String(localized: "Revert")
             }
         return paused.operation == "rebase" ? (onto, branch) : (branch, onto)
     }
 
-    /// The ways a file's row settles it: each side's whole file where both
-    /// have one, else the deletion and the file.
+    /// The ways a file's row settles it, the branch's own side first: each
+    /// side's whole file where both have one, else the file and its deletion.
     static func takes(_ paused: ShipStatus.Paused, path: String, branch: String) -> [(String, String)] {
         let kind = paused.kinds[path] ?? "both-changed"
         let sides = sides(paused, branch: branch)
-        let ours = !["deleted-by-us", "added-by-them", "both-deleted"].contains(kind)
-        let theirs = !["deleted-by-them", "added-by-us", "both-deleted"].contains(kind)
-        if ours && theirs {
-            return [(String(localized: "Use \(sides.ours)"), "ours"), (String(localized: "Use \(sides.theirs)"), "theirs")]
+        if both(kind) {
+            let ours = (String(localized: "Take \(sides.ours)"), "ours")
+            let theirs = (String(localized: "Take \(sides.theirs)"), "theirs")
+            return paused.operation == "rebase" ? [theirs, ours] : [ours, theirs]
         }
-        var takes = [(String(localized: "Keep Deleted"), "delete")]
-        if kind != "both-deleted" { takes.append((String(localized: "Keep the File"), "keep")) }
-        return takes
+        let gone = (String(localized: "Delete It"), "delete")
+        return kind == "both-deleted" ? [gone] : [(String(localized: "Keep the File"), "keep"), gone]
+    }
+
+    /// Both sides have the file.
+    private static func both(_ kind: String) -> Bool {
+        !["deleted-by-us", "added-by-them", "deleted-by-them", "added-by-us", "both-deleted"].contains(kind)
     }
 
     static func took(_ settled: ShipStatus.Paused.Settled, _ paused: ShipStatus.Paused, branch: String) -> String {
         let sides = sides(paused, branch: branch)
         switch settled.took {
-        case "deleted": return String(localized: "Kept deleted")
+        case "deleted": return String(localized: "Deleted")
         case "edited": return String(localized: "Resolved")
+        case _ where !both(settled.kind): return String(localized: "Kept the file")
         case "ours": return String(localized: "Took \(sides.ours)")
         default: return String(localized: "Took \(sides.theirs)")
         }
@@ -117,7 +165,7 @@ enum Onward {
     /// The message handed to the workspace's agent, in the window's words.
     static func conflictWords(_ paused: ShipStatus.Paused, branch: String) -> String {
         let branch = plain(paused.branch.isEmpty ? branch : paused.branch)
-        let onto = plain(paused.onto)
+        let onto = other(paused)
         let what: String =
             switch paused.operation {
             case "merge": onto.isEmpty ? "a merge into \(branch)" : "merging \(onto) into \(branch)"
@@ -140,71 +188,79 @@ enum Onward {
     }
 }
 
-/// The part of Changes for an operation Git paused: what it does, each file
-/// in conflict with the side to use, those settled with Undo, and Hand to
-/// the Agent, Continue and Abort.
-struct PausedSection: View {
+/// A file both sides changed: which side stays, by the branches' names, or
+/// what was chosen, with Undo.
+struct ConflictRow: View {
+    let path: String
     let paused: ShipStatus.Paused
     let branch: String
-    let busy: Bool
-    let settle: (String, String) -> Void
-    let hand: () -> Void
-    let take: (OnwardStep) -> Void
+    /// It is being settled now, or waits its turn.
+    var settling = false
+    var enabled = true
+    let settle: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var size
+
+    private var settled: ShipStatus.Paused.Settled? {
+        paused.unresolved.contains(path) ? nil : paused.settled.first { $0.path == path }
+    }
 
     var body: some View {
-        let open = paused.unresolved
+        let open = paused.unresolved.contains(path)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.failed)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: Onward.doing(paused, branch: branch)).font(.subheadline.weight(.semibold))
-                    Text(
-                        open.isEmpty
-                            ? String(localized: "Nothing is in conflict any more.")
-                            : open.count == 1
-                                ? String(localized: "1 file in conflict")
-                                : String(localized: "\(open.count) files in conflict")
-                    )
-                    .font(.footnote).foregroundStyle(Ink.secondary)
+            HStack(spacing: 12) {
+                StatusGlyph(state: open ? .failed : .done, size: 18).frame(width: 24)
+                    .accessibilityLabel(open ? Text("In conflict") : Text("Resolved"))
+                if size.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        PathName(path: path)
+                        outcome.lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                } else {
+                    PathName(path: path)
+                    Spacer(minLength: 8)
+                    outcome.lineLimit(1)
                 }
             }
-            ForEach(open, id: \.self) { path in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: path).font(.subheadline).lineLimit(2).truncationMode(.head)
-                    HStack(spacing: 8) {
-                        ForEach(Onward.takes(paused, path: path, branch: branch), id: \.1) { take in
-                            Button(take.0) { settle(path, take.1) }
-                                .buttonStyle(.bordered).controlSize(.small).disabled(busy)
-                                .accessibilityIdentifier("conflict-\(take.1)-" + path)
-                        }
+            if open {
+                SideButtons {
+                    ForEach(Onward.takes(paused, path: path, branch: branch), id: \.1) { take in
+                        Button { settle(take.1) } label: { Text(verbatim: take.0) }
+                            .accessibilityIdentifier("conflict-\(take.1)-" + path)
                     }
                 }
-                .padding(.vertical, 4)
-            }
-            ForEach(paused.settled, id: \.path) { settled in
-                HStack(spacing: 8) {
-                    Text(verbatim: settled.path).font(.subheadline).lineLimit(1).truncationMode(.head)
-                    Spacer(minLength: 4)
-                    Text(verbatim: Onward.took(settled, paused, branch: branch)).font(.footnote)
-                        .foregroundStyle(Ink.secondary)
-                    if settled.undo {
-                        Button("Undo") { settle(settled.path, "undo") }.font(.footnote.weight(.semibold))
-                            .disabled(busy)
-                    }
+                .disabled(settling || !enabled)
+            } else if settled?.undo == true {
+                SideButtons {
+                    Button("Undo") { settle("undo") }.accessibilityIdentifier("conflict-undo-" + path)
                 }
+                .disabled(settling || !enabled)
             }
-            HStack(spacing: 10) {
-                Button("Hand to the Agent", action: hand).buttonStyle(.bordered)
-                    .accessibilityIdentifier("conflict-hand")
-                Spacer(minLength: 0)
-                Button("Abort", role: .destructive) { take(.abort) }.buttonStyle(.bordered).disabled(busy)
-                Button("Continue") { take(.continue) }.buttonStyle(.borderedProminent).disabled(busy || !open.isEmpty)
-            }
-            .controlSize(.small).padding(.top, 4)
         }
-        .padding(12)
-        .background(Ink.failed.opacity(0.08), in: .rect(cornerRadius: 12))
-        .padding(.horizontal, 4).padding(.bottom, 8)
-        .accessibilityIdentifier("changes-paused")
+    }
+
+    /// Which side was taken, or that it is on its way.
+    @ViewBuilder private var outcome: some View {
+        if settling {
+            ProgressView().controlSize(.small)
+        } else if let settled {
+            Text(verbatim: Onward.took(settled, paused, branch: branch)).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A row's small ways to answer it, on a line of their own where they fit,
+/// one under another, on two lines at most, where a branch's name is long.
+private struct SideButtons<Buttons: View>: View {
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons.fixedSize() }.lineLimit(1)
+            VStack(alignment: .leading, spacing: 8) { buttons }.lineLimit(2)
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+        .font(.subheadline.weight(.medium)).tint(.primary).truncationMode(.middle)
+        .padding(.leading, 36)
     }
 }

@@ -285,7 +285,7 @@ struct ChatRowView: View {
                             open: open, ink: plan ? Ink.waitingText : Ink.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityValue(open ? Text("Open") : Text("Folded"))
+                    .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
                     if !pictures.isEmpty {
                         ChatStrip(pictures: pictures, feed: feed) { feed.openPictures(of: item.id) }
                             .padding(.top, 4).padding(.bottom, 6)
@@ -307,7 +307,7 @@ struct ChatRowView: View {
                         ChatFold(words: ChatTime.summary(folded), open: open, among: true)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityValue(open ? Text("Open") : Text("Folded"))
+                    .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
                     let pictures = open ? [] : folded.flatMap(ChatPicture.of)
                     if !pictures.isEmpty {
                         ChatStrip(pictures: pictures, feed: feed, inset: mark + ChatType.gap) { toggle("fold-" + id) }
@@ -552,7 +552,7 @@ private struct ChatAnswerFoot: View {
 
     private func changes(chevron: Bool) -> some View {
         Button {
-            fleet.panel = .changes(host.id, terminal.id)
+            fleet.open(.changes, of: terminal.id, on: host)
         } label: {
             HStack(spacing: 6) {
                 files == 1 ? Text("1 file") : Text("\(files) files")
@@ -1006,7 +1006,7 @@ struct ChatDiff: View {
                 ScrollView(.horizontal, showsIndicators: false) { shown.fixedSize(horizontal: true, vertical: false) }
             }
             if lines.count > 12 {
-                Button(ChatAsk.moreLines(lines.count - 12)) { fleet.panel = .changes(host.id, terminal.id) }
+                Button(ChatAsk.moreLines(lines.count - 12)) { fleet.open(.changes, of: terminal.id, on: host) }
                     .chatFont(size: 13).padding(.top, 6)
             }
         }

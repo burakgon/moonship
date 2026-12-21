@@ -206,7 +206,7 @@ enum PullWords {
         case "draft": String(localized: "Draft")
         case "merged": String(localized: "Merged")
         case "closed": String(localized: "Closed")
-        default: String(localized: "Open")
+        default: String(localized: "pull.state.open", defaultValue: "Open")
         }
     }
 

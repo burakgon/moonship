@@ -55,7 +55,8 @@ class EngineWordsTest {
     @Test fun aRowOfTwoPlacesTakesEachInItsOrder() {
         assertEquals("Git dosya ağacında olması gereken 12 dosyanın yalnızca 9 tanesi vardı, bu yüzden tutulmadı.",
             words.say("Git's tree of the files held 9 of the 12 it should, so it was not kept."))
-        assertEquals("3 commits, origin/main kaynağından çekildi.", words.say("Pulled 3 commits from origin/main."))
+        assertEquals("origin/main kaynağından 3 commit çekildi.", words.say("Pulled 3 commits from origin/main."))
+        assertEquals("origin/main kaynağından 1 commit çekildi ve birleştirildi.", words.say("Pulled 1 commit from origin/main and merged them."))
         // The first place takes the least it can, the last the rest: a colon in what an agent said stays its own.
         assertEquals("Codex başlamadı: exit 2: not found", words.say("Codex did not start: exit 2: not found"))
         // A whole sentence goes before one with places.
