@@ -1050,7 +1050,7 @@ impl ProjectsPage {
                             section.programs.insert(root.clone(), Vec::new());
                         }
                         if in_front && self.root() == Some(root.as_str()) {
-                            self.note = Some(("Moonship asks again before it runs this repository’s own Git hooks: allow them again in the Changes panel.".into(), Ink::Done));
+                            self.note = Some(("Moonship asks again before it runs this repository’s own Git hooks: press Allow in its Changes panel to allow them again.".into(), Ink::Done));
                         }
                         let own = self.sections.get(at).and_then(|section| section.listed(&root)).map(|listed| listed.workspace.clone()).unwrap_or_default();
                         if !own.is_empty() {

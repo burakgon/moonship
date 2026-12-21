@@ -29,8 +29,7 @@ pub enum Action {
     Commit,
     /// A push whose hooks are told: do it.
     Push,
-    /// The box before a file, and its row.
-    Turn(usize),
+    /// A changed file's row: its diff.
     File(usize),
     /// All commits of the branch, and one of them.
     Own,
@@ -59,18 +58,12 @@ pub enum Action {
     /// their file is shown where the system shows files.
     Allow,
     Disallow,
-    /// Since 0.31, the panel that does the day's Git. A row of the Staged
-    /// group, by its file's place in the list; the buttons a row shows
-    /// under the pointer.
-    Staged(usize),
-    OpenFile(usize),
-    DiscardFile(usize),
+    /// Since 0.31, the panel that does the day's Git. A file's tick, by
+    /// its place in the list: all of it goes into the commit, or none.
     Stage(usize),
     Unstage(usize),
     StageAll,
     UnstageAll,
-    /// The "…" of the Changes group.
-    Group,
     /// "Make a branch first", on the default branch.
     BranchFirst,
     /// A commit's "…", its row in the list the panel shows.
@@ -334,7 +327,7 @@ impl Shipping {
         if !state.git {
             // No dead end: what it is, and the way on.
             let words = "This folder is not a Git repository yet.";
-            let then = (d.away.is_none() && work.doing().is_none()).then_some(("Make it a Git repository", Action::Init));
+            let then = (d.away.is_none() && work.doing().is_none()).then_some(("Make It a Git Repository", Action::Init));
             middle(&mut d, area, Icon::Folder, words, false, then);
             if let Some(doing) = work.doing() {
                 let row = Rect { y: area.y + area.height / 2 + d.px(40.), height: d.px(BUTTON), x: area.x + d.px(12.), width: area.width - d.px(24.) };
@@ -368,10 +361,10 @@ impl Shipping {
             pulled(&mut d, row, pull, look.step);
             y = row.y + row.height + d.px(8.);
         }
-        // A repository's own programs that were not allowed: one line over
-        // the changes, which stay in sight (0.31; the wall of 0.29 is gone).
+        // A repository's own programs that were not allowed: one notice over
+        // the changes, which stay in sight, with Allow and Details….
         if let Some(programs) = &state.programs {
-            y = banner(&mut d, Rect { y, ..area }, programs);
+            y = programs_notice(&mut d, Rect { y, ..area }, programs);
         }
         let paused = state.paused.is_some();
         if let Some(held_by) = &state.paused {
@@ -380,16 +373,12 @@ impl Shipping {
             (y, scene.caret) = compose(&mut d, Rect { y, height: area.y + area.height - y, ..area }, work, state, self.keys, look.step);
         }
         let list = Rect { y, height: (area.y + area.height - y).max(0), ..area };
-        // The groups: what is staged, and what is not. A file staged in
-        // part is in both. While Git waits, one list with the conflicts.
-        let staged: Vec<usize> = if paused { Vec::new() } else { (0..state.files.len()).filter(|&at| state.files[at].staged && state.files[at].status != 'U').collect() };
-        let changed: Vec<usize> = if paused { (0..state.files.len()).collect() } else { (0..state.files.len()).filter(|&at| state.files[at].unstaged || state.files[at].status == 'U').collect() };
+        // One list, each file once: its tick says what of it goes into the
+        // commit. While Git waits, the files with their conflicts.
+        let files = state.files.len();
         let shown_commits = work.commits_shown();
         let commits = (!shown_commits.is_empty()).then_some(&shown_commits);
-        if staged.is_empty() && changed.is_empty() && commits.is_none() {
-            if list.height > d.px(40.) && !state.files.is_empty() {
-                return scene;
-            }
+        if files == 0 && commits.is_none() {
             if list.height > d.px(40.) {
                 middle(&mut d, list, Icon::Check, "No changes since the last commit.", false, None);
             }
@@ -397,8 +386,10 @@ impl Shipping {
         }
         let (row, head) = (d.px(ROW), d.px(HEAD - 6.));
         let more = work.more_left() && !paused;
-        let full = if staged.is_empty() { 0 } else { head + row * staged.len() as i32 }
-            + if changed.is_empty() { 0 } else { head + row * changed.len() as i32 }
+        // A little room between the changes and the commits.
+        let between = if files > 0 && commits.is_some() { d.px(4.) } else { 0 };
+        let full = if files == 0 { 0 } else { head + row * files as i32 }
+            + between
             + commits.map_or(0, |list| head + row * list.len() as i32 + if more { row } else { 0 })
             + d.px(8.);
         let most = f64::from(full - list.height).max(0.);
@@ -407,38 +398,33 @@ impl Shipping {
         d.clip = Some(list);
         let mut y = top;
         let seen = |y: i32, height: i32| y + height > list.y && y < list.y + list.height;
-        if !staged.is_empty() {
+        if files > 0 {
             if seen(y, head) {
-                group_head(&mut d, Rect { y, height: head, ..area }, "Staged", staged.len(), &[("Unstage all", Action::UnstageAll)], false);
-            }
-            y += head;
-            for (place, &at) in staged.iter().enumerate() {
-                let rect = Rect { y: y + place as i32 * row, height: row, ..area };
-                if seen(rect.y, row) {
-                    grouped(&mut d, rect, work, state, at, true, look.front.as_ref());
+                let rect = Rect { y, height: head, ..area };
+                if paused {
+                    group_head(&mut d, rect, "Files", files, &[]);
+                } else {
+                    // Stage All while anything is left out of the commit;
+                    // with every file in it whole, Unstage All.
+                    let left_out = state.files.iter().any(|row| !row.staged || row.unstaged);
+                    let button = if left_out { ("Stage All", Action::StageAll) } else { ("Unstage All", Action::UnstageAll) };
+                    group_head(&mut d, rect, "Changes", files, &[button]);
                 }
             }
-            y += row * staged.len() as i32;
-        }
-        if !changed.is_empty() {
-            if seen(y, head) {
-                let title = if paused { "Files" } else { "Changes" };
-                let buttons: &[(&str, Action)] = if paused { &[] } else { &[("Stage all", Action::StageAll)] };
-                group_head(&mut d, Rect { y, height: head, ..area }, title, changed.len(), buttons, !paused);
-            }
             y += head;
-            for (place, &at) in changed.iter().enumerate() {
-                let rect = Rect { y: y + place as i32 * row, height: row, ..area };
+            for at in 0..files {
+                let rect = Rect { y: y + at as i32 * row, height: row, ..area };
                 if seen(rect.y, row) {
                     if paused {
                         file(&mut d, rect, work, state, at, look.front.as_ref());
                     } else {
-                        grouped(&mut d, rect, work, state, at, false, look.front.as_ref());
+                        listed(&mut d, rect, state, at, look.front.as_ref());
                     }
                 }
             }
-            y += row * changed.len() as i32;
+            y += row * files as i32;
         }
+        y += between;
         if let Some(list_of) = commits {
             let heading = Rect { y, height: head, ..area };
             if seen(y, head) {
@@ -448,8 +434,8 @@ impl Shipping {
                 };
                 let count = state.commits.as_ref().filter(|own| !own.list.is_empty()).map_or(list_of.len(), |own| own.list.len() + work.paged.len());
                 let open = state.commits.as_ref().is_some_and(|own| !own.list.is_empty());
-                let buttons: &[(&str, Action)] = if open { &[("Open diff", Action::Own)] } else { &[] };
-                group_head(&mut d, heading, &title, count, buttons, false);
+                let buttons: &[(&str, Action)] = if open { &[("Open Diff", Action::Own)] } else { &[] };
+                group_head(&mut d, heading, &title, count, buttons);
             }
             y += head;
             for (at, commit) in list_of.iter().enumerate() {
@@ -462,12 +448,12 @@ impl Shipping {
             if more {
                 let rect = Rect { y, height: row, ..area };
                 if seen(rect.y, row) {
-                    let link = Rect { x: rect.x + d.px(14.), width: d.wide(Style::Note, "Show more") + d.px(8.), ..rect };
+                    let link = Rect { x: rect.x + d.px(14.), width: d.wide(Style::Note, "Show More") + d.px(8.), ..rect };
                     if d.over(Action::ShowMore) {
                         d.p.fill(Rect { y: rect.y + d.px(4.), height: rect.height - d.px(8.), ..link }, 5., d.theme.chrome.hover);
                     }
-                    d.p.text(link, "Show more", Style::Note, Align::Center, d.theme.accent());
-                    d.say(format_args!("ship show-more"), link, "Show more");
+                    d.p.text(link, "Show More", Style::Note, Align::Center, d.theme.accent());
+                    d.say(format_args!("ship show-more"), link, "Show More");
                     d.hit(Action::ShowMore, link);
                 }
             }
@@ -658,9 +644,9 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
     let mut y = area.y;
     let title = paused.title();
     let open = paused.unresolved.len();
-    let line = Rect { x: area.x + d.px(SIDE), y: y + d.px(4.), width: area.width - d.px(2. * SIDE), height: d.px(20.) };
+    let line = Rect { x: area.x + d.px(SIDE), y: y + d.px(6.), width: area.width - d.px(2. * SIDE), height: d.px(20.) };
     let warn = if open > 0 { c.status[4] } else { c.status[3] };
-    d.p.sized(Rect { width: d.px(16.), ..line }, if open > 0 { Icon::Warn } else { Icon::Complete }, 16., warn);
+    d.p.sized(Rect { width: d.px(16.), ..line }, if open > 0 { Icon::Problem } else { Icon::Complete }, 16., warn);
     let text = Rect { x: line.x + d.px(22.), width: line.width - d.px(22.), ..line };
     let shown = cut(Style::Heading, &title, f64::from(text.width) / d.p.scale).into_owned();
     d.p.text(text, &shown, Style::Heading, Align::Start, c.label);
@@ -678,89 +664,63 @@ fn held(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, paused: &Paus
     let words = match (open, paused.conflicts.len()) {
         (0, _) if stopped => state.why.clone(),
         (_, _) if let Some((left, files)) = blocks.filter(|(left, _)| *left > 0) => format!(
-            "{left} {} left in {files} {}. Resolve {} here, or hand {} to the agent.",
+            "{left} {} left in {files} {}",
             if left == 1 { "conflict" } else { "conflicts" },
             if files == 1 { "file" } else { "files" },
-            if left == 1 { "it" } else { "them" },
-            if left == 1 { "it" } else { "them" },
         ),
-        (0, _) => format!("Nothing is in conflict. Continue to finish the {}.", paused.operation.word()),
-        (1, _) => "1 file is in conflict. Resolve it here, or hand it to the agent.".into(),
-        (open, _) => format!("{open} files are in conflict. Resolve them here, or hand them to the agent."),
+        (0, _) => "Nothing is in conflict".into(),
+        (1, _) => "1 file is in conflict".into(),
+        (open, _) => format!("{open} files are in conflict"),
     };
     let top = y;
     y = d.sentence(area, y - d.px(4.), &words, c.secondary);
     d.say(format_args!("ship conflicts"), Rect { y: top, height: y - top, ..area }, &words);
-    let row = Rect { x: area.x + d.px(8.), y: y + d.px(10.), width: area.width - d.px(16.), height: d.px(SMALL) };
+    let row = Rect { x: area.x + d.px(12.), y: y + d.px(12.), width: area.width - d.px(24.), height: d.px(30.) };
     if let Some(doing) = work.doing() {
-        let ink = d.raised(row, 9., false);
+        let ink = d.raised(row, 8., false);
         turning(d, row, doing.says(), step, ink);
         d.say(format_args!("ship busy"), row, doing.says());
         return lines(d, area, row.y + row.height, work, state, false);
     }
+    use crate::app::look::{self, Kind};
     let away = d.away.is_some();
-    // The agent first while something is in conflict; Continue once not.
+    // The agent first while something is in conflict, as the one blue;
+    // Continue is the blue once nothing is, and Return's.
     let gap = d.px(8.);
-    let go_on = format!("Continue {}", paused.operation.word());
+    let go_on = paused.operation.continues();
     let abort = "Abort";
-    let abort_width = d.wide(Style::Tab, abort) + d.px(24.);
+    let abort_width = look::button_wide(abort, false, d.p.scale) + d.px(8.);
+    let mut next = row;
     if open > 0 {
-        let rect = Rect { height: d.px(BUTTON), ..row };
-        let ink = if away { c.tertiary } else { d.face(rect, 10., if d.over(Action::Hand) { 0xdd } else { 0xff }) };
-        if away {
-            d.p.fill(rect, 10., tint(c.label, 0x12));
-        }
-        let ask = format!("Ask {} to resolve the conflicts", d.writer.map(|writer| writer.by.as_str()).or(d.agent).unwrap_or("the agent"));
-        d.p.text(rect, &ask, Style::Heading, Align::Center, ink);
-        d.say(format_args!("ship hand"), rect, &ask);
+        let by = d.writer.map(|writer| writer.by.as_str()).or(d.agent);
+        let ask = by.map_or_else(|| "Ask an Agent to Resolve the Conflicts".to_owned(), |by| format!("Ask {by} to Resolve the Conflicts"));
+        let lit = look::State::hover(!away && d.over(Action::Hand)).off(away);
+        look::button(&mut d.p, row, &ask, None, if away { Kind::Plain } else { Kind::Main }, lit, d.theme);
+        d.say(format_args!("ship hand"), row, &ask);
         if !away {
-            d.hit(Action::Hand, rect);
+            d.hit(Action::Hand, row);
         }
-        let next = Rect { y: rect.y + rect.height + gap, ..row };
-        let cont = Rect { width: next.width - abort_width - gap, ..next };
-        d.p.fill(cont, 9., tint(c.label, 0x0c));
-        d.p.text(cont, &go_on, Style::Tab, Align::Center, c.tertiary);
-        d.say(format_args!("ship continue"), cont, &format!("{go_on} off"));
-        let stop = Rect { x: cont.x + cont.width + gap, width: abort_width, ..next };
-        let ink = d.raised(stop, 9., d.over(Action::Abort));
-        d.p.text(stop, abort, Style::Tab, Align::Center, if away { c.tertiary } else { ink });
-        d.say(format_args!("ship abort"), stop, &format!("Abort {}", paused.operation.word()));
-        if !away {
-            d.hit(Action::Abort, stop);
-        }
-        y = next.y + next.height;
-    } else if stopped {
-        let cont = Rect { width: row.width - abort_width - gap, height: d.px(BUTTON), ..row };
-        d.p.fill(cont, 10., tint(c.label, 0x0c));
-        d.p.text(cont, &go_on, Style::Heading, Align::Center, c.tertiary);
-        d.say(format_args!("ship continue"), cont, &format!("{go_on} off"));
-        let stop = Rect { x: cont.x + cont.width + gap, width: abort_width, ..cont };
-        let ink = d.raised(stop, 10., d.over(Action::Abort));
-        d.p.text(stop, abort, Style::Tab, Align::Center, if away { c.tertiary } else { ink });
-        d.say(format_args!("ship abort"), stop, &format!("Abort {}", paused.operation.word()));
-        if !away {
-            d.hit(Action::Abort, stop);
-        }
-        y = cont.y + cont.height;
-    } else {
-        let cont = Rect { width: row.width - abort_width - gap, height: d.px(BUTTON), ..row };
-        let ink = if away { c.tertiary } else { d.face(cont, 10., if d.over(Action::Continue) { 0xdd } else { 0xff }) };
-        if away {
-            d.p.fill(cont, 10., tint(c.label, 0x12));
-        }
-        d.p.text(cont, &go_on, Style::Heading, Align::Center, ink);
-        d.say(format_args!("ship continue"), cont, &go_on);
-        let stop = Rect { x: cont.x + cont.width + gap, width: abort_width, ..cont };
-        let ink = d.raised(stop, 10., d.over(Action::Abort));
-        d.p.text(stop, abort, Style::Tab, Align::Center, if away { c.tertiary } else { ink });
-        d.say(format_args!("ship abort"), stop, &format!("Abort {}", paused.operation.word()));
-        if !away {
-            d.hit(Action::Continue, cont);
-            d.hit(Action::Abort, stop);
-        }
-        y = cont.y + cont.height;
+        next = Rect { y: row.y + row.height + gap, ..row };
     }
-    lines(d, area, y + d.px(2.), work, state, false)
+    // Where Git cannot go on yet, Continue is there, dim.
+    let ready = open == 0 && !stopped && !away;
+    let cont = Rect { width: next.width - abort_width - gap, ..next };
+    let lit = look::State::hover(ready && d.over(Action::Continue)).off(!ready);
+    // Named in the step's weight, dim or not, as the step button is.
+    look::split_keyed(&mut d.p, cont, 0, &go_on, "", if ready { Kind::Main } else { Kind::Plain }, lit, d.theme);
+    d.say(format_args!("ship continue"), cont, &format!("{go_on}{}", if ready { "" } else { " off" }));
+    let stop = Rect { x: cont.x + cont.width + gap, width: abort_width, ..next };
+    let lit = look::State::hover(!away && d.over(Action::Abort)).off(away);
+    look::button(&mut d.p, stop, abort, None, Kind::Plain, lit, d.theme);
+    d.say(format_args!("ship abort"), stop, &format!("Abort {}", super::state::titled(paused.operation.word())));
+    if ready {
+        d.hit(Action::Continue, cont);
+    }
+    if !away {
+        d.hit(Action::Abort, stop);
+    }
+    y = next.y + next.height;
+    lines(d, area, y + d.px(4.), work, state, false)
 }
 
 /// The two sides of a file in conflict, as names: the side of the branch
@@ -793,12 +753,13 @@ fn side(state: &State, paused: &Paused, theirs: bool) -> String {
 pub fn takes(state: &State, paused: &Paused, path: &str) -> Vec<(String, &'static str)> {
     let kind = paused.kind(path);
     if kind.has(false) && kind.has(true) {
-        return sides(state, paused).into_iter().map(|(name, theirs)| (format!("Use {}", cut(Style::Note, &name, 120.)), if theirs { "theirs" } else { "ours" })).collect();
+        return sides(state, paused).into_iter().map(|(name, theirs)| (format!("Take {}", cut(Style::Note, &name, 120.)), if theirs { "theirs" } else { "ours" })).collect();
     }
-    let mut takes = vec![("Keep deleted".to_owned(), "delete")];
+    let mut takes = Vec::new();
     if kind != Conflict::BothDeleted {
-        takes.push(("Keep the file".to_owned(), "keep"));
+        takes.push(("Keep the File".to_owned(), "keep"));
     }
+    takes.push(("Delete It".to_owned(), "delete"));
     takes
 }
 
@@ -806,7 +767,7 @@ pub fn takes(state: &State, paused: &Paused, path: &str) -> Vec<(String, &'stati
 pub fn took(state: &State, paused: &Paused, settled: &Settled) -> String {
     let both = settled.kind.has(false) && settled.kind.has(true);
     match settled.took {
-        Took::Deleted => "Kept deleted".into(),
+        Took::Deleted => "Deleted".into(),
         Took::Edited => "Resolved".into(),
         Took::Ours | Took::Theirs if !both => "Kept the file".into(),
         took => format!("Took {}", side(state, paused, took == Took::Theirs)),
@@ -884,7 +845,8 @@ fn mix(a: Rgb, b: Rgb) -> Rgb {
 fn well(theme: &Theme) -> Rgb {
     match theme.chrome.window {
         _ if !theme.is_dark() => theme.chrome.card,
-        [0, 0, 0] => [0x1a, 0x1a, 0x1c],
+        // On black, the first plane over it.
+        [0, 0, 0] => theme.plane(1),
         // As dark as the panel: its edge alone shows it.
         window => window,
     }
@@ -903,25 +865,12 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
     let c = d.theme.chrome;
     let file = &state.files[at];
     let shown = matches!(front, Some(Shown::File(path)) if *path == file.path);
-    let over = d.over(Action::File(at)) || d.over(Action::Turn(at));
+    let over = d.over(Action::File(at));
     if shown || over {
-        d.p.fill(row, 8., if shown { c.focus } else { c.hover });
+        d.p.fill(Rect { x: row.x + d.px(4.), width: row.width - d.px(8.), ..row }, 6., if shown { c.focus } else { c.hover });
     }
-    let mut x = row.x + d.px(SIDE);
-    let mut mark = None;
-    if let Some(form) = &work.form {
-        let chosen = form.chosen(file);
-        let side = d.px(15.);
-        let square = Rect { x, y: row.y + (row.height - side) / 2, width: side, height: side };
-        if chosen {
-            d.p.fill(square, 4.5, tint(c.status[1], 255));
-            d.p.sized(square, Icon::Check, 11., [255; 3]);
-        } else {
-            d.p.sized(square, Icon::Unchecked, 17., c.tertiary);
-        }
-        mark = Some((chosen, Rect { x: row.x, width: square.x + side + d.px(4.) - row.x, ..row }));
-        x += side + d.px(8.);
-    }
+    // Where a listed row has its tick and its letter.
+    let mut x = row.x + d.px(SIDE + 2.);
     // A file in conflict whose markers are gone is resolved: it goes in
     // with Continue.
     let resolved = file.status == 'U' && state.paused.as_ref().is_some_and(|paused| !paused.unresolved.contains(&file.path));
@@ -939,24 +888,27 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
     } else {
         d.p.text(Rect { x, width: d.px(12.), ..row }, &letter, Style::Letter, Align::Start, ink);
     }
-    x += d.px(18.);
+    x += d.px(20.);
     let paused = state.paused.as_ref().filter(|_| work.form.is_none());
     let sided = file.status == 'U' && paused.is_some();
     let settled = paused.and_then(|paused| paused.settled(&file.path));
     // A file in conflict shows the ways to settle it where others show
     // their counts; a settled one how it was settled, and the way back.
-    let (mut end, mut counts) = if sided || settled.is_some() { (row.x + row.width - d.px(SIDE), String::new()) } else { d.lines(row, Style::Count, file.lines) };
+    let (mut end, mut counts) = if sided || settled.is_some() { (row.x + row.width - d.px(SIDE + 2.), String::new()) } else { d.lines(row, Style::Count, file.lines) };
     let mut chips = Vec::new();
     if let (true, Some(paused)) = (sided, paused) {
         let takes = takes(state, paused, &file.path);
-        let gap = d.px(4.);
-        let widths: Vec<i32> = takes.iter().map(|(words, _)| d.wide(Style::Note, words) + d.px(12.)).collect();
+        let gap = d.px(5.);
+        // A chip's words, its room each side and its edges.
+        let widths: Vec<i32> = takes.iter().map(|(words, _)| d.wide(Style::Note, words) + d.px(18.)).collect();
         let all = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1).max(0);
         // Where they would leave the name too little room they fold into
         // one menu that holds the same.
         let fold = end - all - x < d.px(56.);
+        // Folded, the chip has its chevron: it opens a menu.
+        let chevron = d.px(7. + 11.);
         let shown: Vec<(String, Action, i32)> = if fold {
-            vec![("Resolve".to_owned(), Action::Resolve(at), d.wide(Style::Note, "Resolve") + d.px(12.))]
+            vec![("Resolve".to_owned(), Action::Resolve(at), d.wide(Style::Note, "Resolve") + d.px(18.) + chevron)]
         } else {
             takes.iter().zip(widths).map(|((words, how), width)| (words.clone(), Action::Take(at, how), width)).collect()
         };
@@ -964,8 +916,17 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
         let mut said = Vec::new();
         for (words, action, width) in shown.into_iter().rev() {
             let chip = Rect { x: right - width, y: row.y + (row.height - d.px(22.)) / 2, width, height: d.px(22.) };
-            let ink = d.raised(chip, 6., d.over(action));
-            d.p.text(chip, &words, Style::Note, Align::Center, ink);
+            // Each way is a small plain button: its face and its edge.
+            let lit = crate::app::look::State::hover(d.over(action));
+            crate::app::look::button(&mut d.p, chip, "", None, crate::app::look::Kind::Plain, lit, d.theme);
+            let ink = c.label;
+            if fold {
+                let label = Rect { x: chip.x + d.px(9.), width: d.wide(Style::Note, &words), ..chip };
+                d.p.text(label, &words, Style::Note, Align::Start, ink);
+                d.p.sized(Rect { x: label.x + label.width + d.px(7.), width: d.px(11.), ..chip }, Icon::Down, 11., ink);
+            } else {
+                d.p.text(chip, &words, Style::Note, Align::Center, ink);
+            }
             let name = match action {
                 Action::Take(_, how) => how,
                 _ => "resolve",
@@ -984,23 +945,26 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
     if let (Some(settled), Some(paused)) = (settled, paused) {
         // Where Undo would lose what someone wrote, there is none.
         let link = if settled.undo { "Undo" } else { "" };
-        let width = if settled.undo { d.wide(Style::Note, link) + d.px(8.) } else { 0 };
-        let undo = Rect { x: end - width, y: row.y + (row.height - d.px(22.)) / 2, width, height: d.px(22.) };
+        let width = if settled.undo { d.wide(Style::Title, link) + d.px(8.) } else { 0 };
+        // Its words end where the row's do; its room round them is for the hover.
+        let undo = Rect { x: end - width + d.px(4.).min(width), y: row.y + (row.height - d.px(22.)) / 2, width, height: d.px(22.) };
         let action = Action::Unsettle(at);
         if settled.undo {
             if d.over(action) {
                 d.p.fill(undo, 5., c.hover);
             }
-            d.p.text(undo, link, Style::Note, Align::Center, c.status[1]);
+            d.p.text(undo, link, Style::Title, Align::Center, crate::app::look::link_ink(d.theme));
             d.say(format_args!("ship-unsettle {at}"), undo, link);
             chips.push((action, undo));
         }
         let words = took(state, paused, settled);
-        let room = undo.x - d.px(8.) - x - d.px(60.);
+        // Where there is no Undo, the words end where the row's do.
+        let till = if settled.undo { undo.x - d.px(12.) } else { end };
+        let room = till - d.px(2.) - x - d.px(60.);
         let shown = cut(Style::Note, &words, f64::from(room.max(0)) / d.p.scale).into_owned();
         let width = d.wide(Style::Note, &shown);
-        d.p.text(Rect { x: undo.x - d.px(6.) - width, width, ..row }, &shown, Style::Note, Align::Start, c.tertiary);
-        (end, counts) = (undo.x - d.px(6.) - width - d.px(2.), words);
+        d.p.text(Rect { x: till - width, width, ..row }, &shown, Style::Note, Align::Start, c.tertiary);
+        (end, counts) = (till - width - d.px(2.), words);
     }
     let path = visible(&file.path);
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
@@ -1018,10 +982,6 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
     d.hit(Action::File(at), row);
     for (action, chip) in chips {
         d.hit(action, chip);
-    }
-    if let Some((chosen, rect)) = mark {
-        d.say(format_args!("ship-box {at}"), rect, if chosen { "on" } else { "off" });
-        d.hit(Action::Turn(at), rect);
     }
 }
 
@@ -1086,8 +1046,8 @@ fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize
 }
 
 /// A group's head: its name in small capitals, how many, and its buttons
-/// as words at the right; "…" after them where `more`.
-fn group_head(d: &mut Draft<'_>, row: Rect, title: &str, count: usize, buttons: &[(&str, Action)], more: bool) {
+/// as words at the right.
+fn group_head(d: &mut Draft<'_>, row: Rect, title: &str, count: usize, buttons: &[(&str, Action)]) {
     let c = d.theme.chrome;
     let text = Rect { y: row.y + d.px(12.), height: d.px(18.), ..row };
     let x = row.x + d.px(SIDE + 2.);
@@ -1099,23 +1059,13 @@ fn group_head(d: &mut Draft<'_>, row: Rect, title: &str, count: usize, buttons: 
     d.p.text(Rect { x: after, width: d.wide(Style::Note, &number), ..text }, &number, Style::Note, Align::Start, c.tertiary);
     let mut right = row.x + row.width - d.px(SIDE);
     let mut words = vec![format!("{upper} {count}")];
-    if more {
-        let dots = Rect { x: right - d.px(22.), y: text.y - d.px(1.), width: d.px(22.), height: d.px(20.) };
-        if d.over(Action::Group) {
-            d.p.fill(dots, 5., tint(c.label, 0x20));
-        }
-        d.p.sized(dots, Icon::More, 14., c.secondary);
-        d.say(format_args!("ship group-more"), dots, "More");
-        d.hit(Action::Group, dots);
-        right = dots.x - d.px(6.);
-    }
     for &(label, action) in buttons.iter().rev() {
-        let width = d.wide(Style::Note, label) + d.px(10.);
+        let width = d.wide(Style::Message, label) + d.px(10.);
         let rect = Rect { x: right - width, y: text.y - d.px(1.), width, height: d.px(20.) };
         if d.over(action) {
             d.p.fill(rect, 5., c.hover);
         }
-        d.p.text(rect, label, Style::Note, Align::Center, d.theme.accent());
+        d.p.text(rect, label, Style::Message, Align::Center, crate::app::look::link_ink(d.theme));
         let name = match action {
             Action::StageAll => "stage-all",
             Action::UnstageAll => "unstage-all",
@@ -1130,56 +1080,67 @@ fn group_head(d: &mut Draft<'_>, row: Rect, title: &str, count: usize, buttons: 
     d.say(format_args!("ship group"), row, &words.join(" | "));
 }
 
-/// A file in a group: its letter, name and folder, its lines, and under
-/// the pointer, at its right, Open File, Discard Changes… and Stage, or in
-/// the Staged group Open File and Unstage, each with its tooltip.
-fn grouped(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, staged: bool, front: Option<&Shown>) {
+/// What of a changed file goes into the commit, as its tick says it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tick {
+    /// All of it: ✓.
+    On,
+    /// A part of it, staged down to its lines: a dash.
+    Part,
+    Off,
+}
+
+impl Tick {
+    fn of(file: &super::state::Row) -> Tick {
+        match (file.staged, file.unstaged) {
+            (true, false) => Tick::On,
+            (true, true) => Tick::Part,
+            _ => Tick::Off,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Tick::On => "on",
+            Tick::Part => "part",
+            Tick::Off => "off",
+        }
+    }
+}
+
+/// A changed file: its tick, its letter, name and folder, and its lines.
+/// A press on the tick stages the file whole, or where all of it is staged
+/// takes it out; a press on the row opens its diff, and its menu holds the
+/// rest (Open File, Discard Changes…).
+fn listed(d: &mut Draft<'_>, row: Rect, state: &State, at: usize, front: Option<&Shown>) {
     let c = d.theme.chrome;
     let file = &state.files[at];
-    let main = if staged { Action::Staged(at) } else { Action::File(at) };
-    let buttons: Vec<(Action, Icon, &str)> = if staged {
-        vec![(Action::OpenFile(at), Icon::File, "open"), (Action::Unstage(at), Icon::Plus, "unstage")]
-    } else {
-        vec![(Action::OpenFile(at), Icon::File, "open"), (Action::DiscardFile(at), Icon::Undo, "discard"), (Action::Stage(at), Icon::Plus, "stage")]
-    };
-    let over = d.over(main) || buttons.iter().any(|&(action, _, _)| d.over(action));
-    let shown = matches!(front, Some(Shown::File(path)) if *path == file.path) && !staged;
+    let tick = Tick::of(file);
+    let turn = if tick == Tick::On { Action::Unstage(at) } else { Action::Stage(at) };
+    let over = d.over(Action::File(at)) || d.over(turn);
+    let shown = matches!(front, Some(Shown::File(path)) if *path == file.path);
     if shown || over {
         d.p.fill(Rect { x: row.x + d.px(4.), width: row.width - d.px(8.), ..row }, 6., if shown { c.focus } else { c.hover });
     }
-    let x = row.x + d.px(SIDE + 2.);
+    let side = d.px(16.);
+    let square = Rect { x: row.x + d.px(SIDE + 2.), y: row.y + (row.height - side) / 2, width: side, height: side };
+    let state_of = crate::app::look::State::hover(d.over(turn));
+    match tick {
+        Tick::Part => crate::app::look::check_part(&mut d.p, square, state_of, d.theme),
+        _ => crate::app::look::check(&mut d.p, square, tick == Tick::On, state_of, d.theme),
+    }
+    let x = square.x + side + d.px(7.);
     let ink = match file.status {
         'A' | '?' => c.status[3],
-        'D' => c.status[4],
+        'D' | 'U' => c.status[4],
         'R' => c.secondary,
         _ => c.status[2],
     };
     let letter = if file.status == '?' { "A".to_owned() } else { file.status.to_string() };
     d.p.text(Rect { x, width: d.px(12.), ..row }, &letter, Style::Letter, Align::Start, ink);
     let x = x + d.px(20.);
-    let mut end = row.x + row.width - d.px(SIDE);
-    let mut hits = Vec::new();
-    if over && work.doing().is_none() && d.away.is_none() {
-        for &(action, icon, name) in buttons.iter().rev() {
-            let rect = Rect { x: end - d.px(22.), y: row.y + (row.height - d.px(20.)) / 2, width: d.px(22.), height: d.px(20.) };
-            if d.over(action) {
-                d.p.fill(rect, 5., tint(c.label, 0x26));
-            }
-            if matches!(action, Action::Unstage(_)) {
-                // A minus: the plus's bar alone.
-                let bar = Rect { x: rect.x + (rect.width - d.px(10.)) / 2, y: rect.y + rect.height / 2 - d.px(0.75).max(1), width: d.px(10.), height: d.px(1.5).max(1) };
-                d.p.fill(bar, 0.5, tint(c.label, 255));
-            } else {
-                d.p.sized(rect, icon, 13., c.label);
-            }
-            d.say(format_args!("ship-{name} {at}"), rect, name);
-            hits.push((action, rect));
-            end = rect.x - d.px(2.);
-        }
-        end -= d.px(4.);
-    }
-    // Its own half's lines: what is staged, or what is not.
-    let (end, counts) = if over { (end, String::new()) } else { d.lines(row, Style::Count, file.lines_in(staged)) };
+    // The whole file's lines, staged or not.
+    let (end, counts) = d.lines(row, Style::Count, file.lines);
     let path = visible(&file.path);
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
     let room = end - d.px(5.) - x;
@@ -1191,12 +1152,13 @@ fn grouped(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, 
         let folder = tail(Style::Note, folder, f64::from(rest) / d.p.scale).into_owned();
         d.p.text(Rect { x: x + width + d.px(8.), width: rest, ..row }, &folder, Style::Note, Align::Start, c.tertiary);
     }
-    let group = if staged { "staged" } else { "changes" };
-    d.say(format_args!("ship-file {at}"), row, &format!("{group} {letter} {path}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
-    d.hit(main, row);
-    for (action, rect) in hits {
-        d.hit(action, rect);
-    }
+    let from = if file.from.is_empty() { String::new() } else { format!(" from {}", visible(&file.from)) };
+    d.say(format_args!("ship-file {at}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
+    d.hit(Action::File(at), row);
+    // Over the row: a press finds the last that was hit first.
+    let mark = Rect { x: row.x, width: square.x + side + d.px(5.) - row.x, ..row };
+    d.say(format_args!("ship-box {at}"), mark, tick.word());
+    d.hit(turn, mark);
 }
 
 /// What a person knows a repository's own program by, and when Git runs it:
@@ -1256,43 +1218,36 @@ pub fn banner_names(programs: &Programs) -> (bool, Vec<String>) {
     (hooks, out)
 }
 
-/// The one line over the changes where a repository's own programs wait
-/// for the Allow, with Allow and Details…: where it ends.
-fn banner(d: &mut Draft<'_>, area: Rect, programs: &Programs) -> i32 {
-    let (hooks, names) = banner_names(programs);
-    let named = if names.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
-    let words = if hooks {
-        format!("This project runs its own Git hooks{named} when you commit.")
-    } else {
-        format!("This project runs its own Git programs{named}.")
-    };
-    let box_x = area.x + d.px(12.);
-    let box_width = area.width - d.px(24.);
-    let room = f64::from(box_width) / d.p.scale - 40.;
-    let lines = wrap(&words, room.max(40.), |text| wide(Style::Note, text));
-    let text_height = d.px(LINE) * lines.len() as i32;
-    let height = d.px(14.) + text_height + d.px(8.) + d.px(24.) + d.px(10.);
-    let rect = Rect { x: box_x, y: area.y + d.px(6.), width: box_width, height };
-    let warn = d.theme.status_label("blocked");
-    d.p.fill(rect, 8., tint(warn, 0x16));
-    d.p.sized(Rect { x: rect.x + d.px(9.), y: rect.y + d.px(8.), width: d.px(15.), height: d.px(16.) }, Icon::Problem, 13., warn);
-    let mut y = rect.y + d.px(8.);
-    for line in &lines {
-        let row = Rect { x: rect.x + d.px(31.), y, width: rect.width - d.px(40.), height: d.px(LINE) };
-        d.p.text(row, words[line.clone()].trim_end(), Style::Note, Align::Start, d.theme.chrome.label);
-        y += d.px(LINE);
-    }
-    d.say(format_args!("ship banner"), rect, &words);
-    let mut x = rect.x + d.px(31.);
-    let top = y + d.px(6.);
-    for (label, action, kind) in [("Allow", Action::Allow, crate::app::look::Kind::Plain), ("Details…", Action::Details, crate::app::look::Kind::Quiet)] {
-        let width = crate::app::look::button_wide(label, false, d.p.scale);
-        let button = Rect { x, y: top, width, height: d.px(24.) };
-        let state = crate::app::look::State::hover(d.over(action));
-        crate::app::look::button(&mut d.p, button, label, None, kind, state, d.theme);
-        d.say(format_args!("ship {}", if action == Action::Allow { "allow" } else { "details" }), button, label);
-        d.hit(action, button);
-        x += width + d.px(6.);
+/// What the notice over the changes says while a repository's own programs
+/// wait for the Allow: few words, to be read whole beside Allow and
+/// Details…, which says each of them whole, as a commit's question names
+/// them.
+fn programs_words(programs: &Programs) -> &'static str {
+    if banner_names(programs).0 { "Own Git hooks" } else { "Own programs" }
+}
+
+/// The one notice over the changes where a repository's own programs wait
+/// for the Allow: one line in its box, with Allow and Details…, which says
+/// each of them whole. Where it ends.
+fn programs_notice(d: &mut Draft<'_>, area: Rect, programs: &Programs) -> i32 {
+    use crate::app::page::{self, Notice, Part, Tone};
+    let words = programs_words(programs);
+    const BUTTONS: [&str; 2] = ["Allow", "Details…"];
+    let notice = Notice { tone: Tone::Warn, icon: None, words, buttons: &BUTTONS, boxed: true };
+    let rect = Rect { x: area.x + d.px(12.), y: area.y + d.px(6.), width: area.width - d.px(24.), height: d.px(page::NOTICE) };
+    let laid = page::notice_at(rect, &notice, d.p.scale);
+    let actions = [Action::Allow, Action::Details];
+    let hover = actions.iter().position(|&action| d.over(action)).map(Part::NoticeButton);
+    let lit = page::Lit { hover, ..page::Lit::default() };
+    let mut said = Vec::new();
+    page::notice(&mut d.p, &laid, &notice, lit, d.theme, &mut |part, at, _| said.push((part, at)));
+    // As it reads: cut with "…" where the panel is too narrow.
+    d.say(format_args!("ship banner"), rect, &laid.shown);
+    for (part, at) in said {
+        if let Part::NoticeButton(i) = part {
+            d.say(format_args!("ship {}", if i == 0 { "allow" } else { "details" }), at, BUTTONS[i]);
+            d.hit(actions[i], at);
+        }
     }
     rect.y + rect.height + d.px(4.)
 }
@@ -1372,80 +1327,24 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         }
     }
     let rect = Rect { x: area.x + d.px(12.), y: y + d.px(10.), width: area.width - d.px(24.), height: d.px(30.) };
+    // While the last commit is amended, the button says so: Return amends.
+    let amending = work.form.as_ref().is_some_and(|form| form.amend);
     if let Some(words) = busy {
         let ink = d.raised(rect, 8., false);
         turning(d, rect, words, step, ink);
         d.say(format_args!("ship busy"), rect, words);
         y = rect.y + rect.height;
-    } else if let Some(next) = next {
+    } else if let Some(next) = next.filter(|_| !amending) {
         let ready = d.away.is_none() && work.plan.is_none() && (next != Step::Commit || state.staged() > 0);
-        let label = if branch_first { "Commit on new branch".to_owned() } else { state.says(next) };
-        let others = !state.others(work.leaves).is_empty() && d.away.is_none();
-        let more = Rect { x: rect.x + rect.width - d.px(30.), width: d.px(30.), ..rect };
-        let face = if others { Rect { width: rect.width - d.px(30.), ..rect } } else { rect };
-        let blue = d.theme.accent();
-        let (fill, ink) = if ready { (tint(blue, if d.over(Action::Next) { 0xe0 } else { 0xff }), [255; 3]) } else { (tint(c.label, 0x10), c.tertiary) };
-        d.p.fill(rect, 8., fill);
-        let key = (next == Step::Commit && ready).then_some(if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" });
-        let fits = key.filter(|key| d.wide(Style::Heading, &label) + d.wide(Style::Title, key) + d.px(24.) <= face.width);
-        let beside = fits.map_or(0, |key| d.wide(Style::Title, key) + d.px(8.));
-        let width = d.wide(Style::Heading, &label).min(face.width - d.px(12.));
-        let x = face.x + (face.width - width - beside) / 2;
-        d.p.text(Rect { x, width, ..face }, &label, Style::Heading, Align::Start, ink);
-        if let Some(key) = fits {
-            d.p.text(Rect { x: x + width + d.px(8.), width: beside, ..face }, key, Style::Title, Align::Start, tint_rgb(ink, 0xbf));
-        }
-        // Its computer out of reach: the step is there, and none is taken.
-        if d.away.is_some() {
-            d.say(format_args!("ship off"), rect, &label);
-        } else {
-            d.say(format_args!("ship next"), rect, &format!("{label}{}", if ready { "" } else { " off" }));
-        }
-        if ready {
-            d.hit(Action::Next, face);
-        }
-        if others {
-            if d.over(Action::More) {
-                d.p.fill(more, 8., tint(if ready { [0, 0, 0] } else { c.label }, 0x22));
-            }
-            d.p.fill(Rect { width: d.px(0.5).max(1), ..more }, 0., tint(if ready { [255; 3] } else { c.label }, 0x40));
-            d.p.sized(more, Icon::Down, 13., if ready { [255; 3] } else { c.label });
-            d.say(format_args!("ship more"), more, "Other steps");
-            d.hit(Action::More, more);
-        }
-        y = rect.y + rect.height;
-        // Nothing staged: the dim Commit says why, with the way on.
-        if next == Step::Commit && state.staged() == 0 && d.away.is_none() {
-            let line = Rect { x: area.x + d.px(12.), y: y + d.px(6.), width: area.width - d.px(24.), height: d.px(LINE) };
-            let first = "Stage at least one file, or ";
-            let link = "Stage all";
-            let w1 = d.wide(Style::Note, first);
-            d.p.text(Rect { width: w1, ..line }, first, Style::Note, Align::Start, c.secondary);
-            let link_rect = Rect { x: line.x + w1, width: d.wide(Style::Note, link), ..line };
-            d.p.text(link_rect, link, Style::Note, Align::Start, d.theme.accent());
-            d.p.text(Rect { x: link_rect.x + link_rect.width, width: d.px(8.), ..line }, ".", Style::Note, Align::Start, c.secondary);
-            d.say(format_args!("ship reason"), line, "Stage at least one file, or Stage all.");
-            d.hit(Action::StageAll, link_rect);
-            y = line.y + line.height;
-        }
+        let label = if branch_first { "Commit on New Branch".to_owned() } else { state.says(next) };
+        let key = (next == Step::Commit && ready).then_some(crate::app::look::COMMAND_RETURN_KEY);
+        y = step_button(d, rect, &label, key, ready, work, state);
+    } else if amending {
+        let ready = d.away.is_none() && work.plan.is_none();
+        y = step_button(d, rect, "Amend Last Commit", ready.then_some(crate::app::look::COMMAND_RETURN_KEY), ready, work, state);
     } else if state.onward {
         let label = state.idle();
-        let others = !state.others(work.leaves).is_empty() && d.away.is_none();
-        d.p.fill(rect, 8., tint(c.label, 0x0c));
-        let face = if others { Rect { width: rect.width - d.px(30.), ..rect } } else { rect };
-        d.p.text(face, &label, Style::Heading, Align::Center, c.tertiary);
-        d.say(format_args!("ship next"), rect, &format!("{label} off"));
-        if others {
-            let more = Rect { x: rect.x + rect.width - d.px(30.), width: d.px(30.), ..rect };
-            if d.over(Action::More) {
-                d.p.fill(more, 8., tint(c.label, 0x1c));
-            }
-            d.p.fill(Rect { width: d.px(0.5).max(1), ..more }, 0., tint(c.label, 0x2e));
-            d.p.sized(more, Icon::Down, 13., c.label);
-            d.say(format_args!("ship more"), more, "Other steps");
-            d.hit(Action::More, more);
-        }
-        y = rect.y + rect.height;
+        y = step_button(d, rect, &label, None, false, work, state);
     }
     if let Some(away) = d.away.clone() {
         let top = y;
@@ -1481,13 +1380,46 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     (y + d.px(4.), caret.filter(|_| keys && !committing))
 }
 
+/// The next step's button, the panel's one blue: its name, its keys where
+/// Return takes it, and where other steps are, the chevron that opens them
+/// in a face of its own. Dim, with no blue, where it cannot be taken now.
+/// Where it ends.
+fn step_button(d: &mut Draft<'_>, rect: Rect, label: &str, key: Option<&str>, ready: bool, work: &Work, state: &State) -> i32 {
+    use crate::app::look::{self, Kind};
+    let others = !state.others(work.leaves).is_empty() && d.away.is_none();
+    let more = if others { d.px(30.) } else { 0 };
+    let face = Rect { width: rect.width - more, ..rect };
+    let kind = if ready { Kind::Main } else { Kind::Plain };
+    let lit = look::State::hover(ready && d.over(Action::Next)).off(!ready);
+    look::split_keyed(&mut d.p, rect, more, label, key.unwrap_or(""), kind, lit, d.theme);
+    // Its computer out of reach: the step is there, and none is taken.
+    if d.away.is_some() {
+        d.say(format_args!("ship off"), rect, label);
+    } else {
+        d.say(format_args!("ship next"), rect, &format!("{label}{}", if ready { "" } else { " off" }));
+    }
+    if ready {
+        d.hit(Action::Next, face);
+    }
+    if others {
+        let chevron = Rect { x: face.x + face.width, width: more, ..rect };
+        if d.over(Action::More) {
+            let c = d.theme.chrome;
+            d.p.fill(chevron, 8., tint(if ready { [0, 0, 0] } else { c.label }, 0x22));
+        }
+        d.say(format_args!("ship more"), chevron, "Other steps");
+        d.hit(Action::More, chevron);
+    }
+    rect.y + rect.height
+}
+
 /// A hook stopped the commit: the agent is asked to fix it, or what the
 /// hook printed is shown.
 fn fixes(d: &mut Draft<'_>, area: Rect, y: i32, by: Option<&str>) -> i32 {
-    let ask = format!("Ask {} to fix it", by.unwrap_or("the agent"));
+    let ask = format!("Ask {} to Fix It", by.unwrap_or("the Agent"));
     let top = y + d.px(8.);
     let mut x = area.x + d.px(12.);
-    for (label, action, what) in [(ask.as_str(), Action::Hand, "hand"), ("Show output", Action::Output, "output")] {
+    for (label, action, what) in [(ask.as_str(), Action::Hand, "hand"), ("Show Output", Action::Output, "output")] {
         let width = crate::app::look::button_wide(label, false, d.p.scale);
         let rect = Rect { x, y: top, width, height: d.px(crate::app::theme::scale::CONTROL_HIGH) };
         let state = crate::app::look::State::hover(d.over(action));
@@ -1499,10 +1431,6 @@ fn fixes(d: &mut Draft<'_>, area: Rect, y: i32, by: Option<&str>) -> i32 {
     top + d.px(crate::app::theme::scale::CONTROL_HIGH)
 }
 
-fn tint_rgb(ink: Rgb, alpha: u8) -> Rgb {
-    std::array::from_fn(|i| ((u16::from(ink[i]) * u16::from(alpha)) / 255) as u8)
-}
-
 /// What the pointer rests on says in full.
 pub fn tip(work: &Work, action: Action) -> Option<String> {
     let state = work.state.as_ref()?;
@@ -1510,7 +1438,7 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
         Action::Next if state.next == Some(Step::Push) => format!("to {}/{}", state.remote, state.target),
         Action::Pull => visible(&state.pull.as_ref()?.title),
         Action::More => "Other steps".into(),
-        Action::File(at) | Action::Turn(at) => {
+        Action::File(at) => {
             let file = state.files.get(at)?;
             if file.from.is_empty() { visible(&file.path) } else { format!("{} → {}", visible(&file.from), visible(&file.path)) }
         }
@@ -1523,8 +1451,7 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
         Action::Hand => "The agent of this workspace gets it as a message: you send it".into(),
         Action::Undo => "Bring the discarded files back from Git’s stash".into(),
         Action::Restore => "Bring back the changes kept when you switched branches".into(),
-        Action::OpenFile(_) => "Open File".into(),
-        Action::DiscardFile(_) => "Discard Changes…".into(),
+        Action::Stage(at) if state.files.get(at)?.staged => "Stage all of it".into(),
         Action::Stage(_) => "Stage".into(),
         Action::Unstage(_) => "Unstage".into(),
         Action::StageAll => "Stage every changed file".into(),

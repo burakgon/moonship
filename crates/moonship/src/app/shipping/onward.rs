@@ -4,7 +4,6 @@
 //! computer for a preview and confirms with the key of it, as a commit
 //! does, so that nothing is done to a branch that moved meanwhile. And the
 //! words an agent gets for a conflict or a refused commit.
-use super::scene::capital;
 use super::state::{Operation, Paused, State, count, flag};
 use super::{Asked, Asking, Done, UPDATE, made};
 use crate::app::{connection::Connection, projects::{array, read, request, text}, text_field::visible};
@@ -146,7 +145,7 @@ pub fn go_on(connection: &Connection, id: &str) -> Done {
         title: format!("Continue the {verb}?"),
         lines,
         block,
-        accept: format!("Continue {}", capital(&verb)),
+        accept: super::state::continues(&verb),
         check: None,
         key,
     }))

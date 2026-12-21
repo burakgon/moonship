@@ -171,7 +171,7 @@ pub(crate) fn checkout(root: &str, hash: &str) -> Result<String> {
     let mut git = command(root)?;
     git.args(["checkout", "--quiet", "--detach", hash]);
     update(&mut git, None, 120, FAILED)?;
-    Ok(format!("Checked out {}. You are on no branch now: Switch branch goes back to one.", &hash[..7]))
+    Ok(format!("Checked out {}. You are on no branch now: Switch Branch goes back to one.", &hash[..7]))
 }
 
 /// One entry of the stash.
@@ -338,7 +338,7 @@ pub(crate) fn publish(root: &str, name: &str, private: bool) -> Result<String> {
     let shown = url.trim_start_matches("https://github.com/").to_owned();
     match super::push_preview(root).and_then(super::push) {
         Ok(_) => Ok(format!("Published to GitHub as {shown}.")),
-        Err(reason) => Ok(format!("Made {shown} on GitHub. The push did not go ({reason}) Push branch tries again.")),
+        Err(reason) => Ok(format!("Made {shown} on GitHub. The push did not go ({reason}) Push Branch tries again.")),
     }
 }
 

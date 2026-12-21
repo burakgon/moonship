@@ -506,8 +506,13 @@ impl Viewer {
                 (changes::Offer::NextChange, _, Some((key, held))) => menu.command("Next Change", offer, key, held),
                 (changes::Offer::PreviousChange, _, Some((key, held))) => menu.command("Previous Change", offer, key, held),
                 (changes::Offer::Find, _, Some((key, held))) => menu.command("Find in All Files", offer, key, held),
+                (changes::Offer::NextConflict, _, Some((key, held))) => menu.command("Next Conflict", offer, key, held),
+                (changes::Offer::PreviousConflict, _, Some((key, held))) => menu.command("Previous Conflict", offer, key, held),
                 (_, Some(on), _) => menu.choose(offered.title, on, offer),
                 _ => menu.add(offered.title, offer),
+            }
+            if offered.off {
+                menu.off();
             }
         }
         let _ = modifiers::OPTION;

@@ -400,7 +400,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "changes",
         name: "Changes and a diff",
-        source: Source::Copied("app/changes/input.rs:249 (key), app/changes/input.rs:334 (move_by)"),
+        source: Source::Copied("app/changes/input.rs:250 (key), app/changes/input.rs:335 (move_by)"),
         rows: &[
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the file before, or after"),
             row(&ARROWS, "Go a line up, or down"),
@@ -421,7 +421,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "commit",
         name: "The commit message",
-        source: Source::Copied("app/shipping.rs:1540, app/shipping.rs:1569 (meant)"),
+        source: Source::Copied("app/shipping.rs:2286, app/shipping.rs:2378 (meant)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Commit").ctrl(),
             row(&[RET], "Begin a new line"),

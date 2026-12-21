@@ -116,7 +116,7 @@ impl Switcher {
         let b = &self.branches;
         let (face, name, aside): (Face, Cow<'_, str>, Cow<'_, str>) = match self.rows.get(at) {
             Some(Row::Head(words)) => (Face::None, Cow::Borrowed(*words), Cow::Borrowed("")),
-            Some(Row::New(name)) => (Face::Icon(Icon::Plus), Cow::Owned(format!("New branch “{}”", visible(name))), Cow::Owned(format!("from {}", visible(&b.current)))),
+            Some(Row::New(name)) => (Face::Icon(Icon::Plus), Cow::Owned(format!("New Branch “{}”", visible(name))), Cow::Owned(format!("from {}", visible(&b.current)))),
             Some(Row::Local(at)) => {
                 let name = b.local.get(*at).map_or("", String::as_str);
                 (Face::Icon(Icon::Branch), Cow::Borrowed(name), Cow::Borrowed(if !name.is_empty() && name == self.base { "base" } else { "" }))

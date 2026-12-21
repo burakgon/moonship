@@ -73,14 +73,14 @@ fn the_button_says_the_next_step_of_every_answer() {
     let two = files_of(&[file("a", 'M', false, true), file("b", 'A', false, true)]);
     let one = files_of(&[file("a", 'M', false, true)]);
     for (changes, label) in [
-        // Nothing staged: Commit, dim, with the way on under it.
+        // Nothing staged: Commit, dim.
         (vec![("next", "\"commit\""), ("files", "2"), ("changes", &two)], "Commit"),
-        (vec![("next", "\"commit\""), ("files", "1"), ("changes", &one.replace(r#""staged":false"#, r#""staged":true"#))], "Commit 1 file"),
-        (vec![("next", "\"push\""), ("ahead", "2")], "Push branch"),
-        (vec![("next", "\"push\""), ("ahead", "0")], "Push branch"),
-        (vec![("next", "\"open\""), ("checked", "true")], "Open pull request…"),
+        (vec![("next", "\"commit\""), ("files", "1"), ("changes", &one.replace(r#""staged":false"#, r#""staged":true"#))], "Commit 1 File"),
+        (vec![("next", "\"push\""), ("ahead", "2")], "Push Branch"),
+        (vec![("next", "\"push\""), ("ahead", "0")], "Push Branch"),
+        (vec![("next", "\"open\""), ("checked", "true")], "Open Pull Request…"),
         (vec![("next", "\"view\""), ("checked", "true"), ("pr", PR)], "View #128"),
-        (vec![("next", "\"delete\""), ("checked", "true"), ("pr", PR)], "Delete workspace…"),
+        (vec![("next", "\"delete\""), ("checked", "true"), ("pr", PR)], "Delete Workspace…"),
         (vec![("next", "\"none\"")], ""),
         // A step that a newer computer knows is none to offer here.
         (vec![("next", "\"celebrate\"")], ""),
@@ -114,7 +114,7 @@ fn what_github_told_stays_while_the_branch_is_where_it_was() {
     assert_eq!((says(&work).as_str(), work.pull().map(|pull| pull.number)), ("Commit", Some(128)));
     // A commit of the agent: the pull request is there, the step is another.
     work.take(Look::Here, answer(state(&[("head", "\"1111111111\""), ("ahead", "1"), ("next", "\"push\"")])));
-    assert_eq!((says(&work).as_str(), work.pull().map(|pull| pull.number)), ("Push branch", Some(128)));
+    assert_eq!((says(&work).as_str(), work.pull().map(|pull| pull.number)), ("Push Branch", Some(128)));
     // It pushes that itself. GitHub has not been asked again yet.
     work.take(Look::Here, answer(state(&[("head", "\"1111111111\"")])));
     assert_eq!(says(&work), "View #128");
@@ -335,7 +335,7 @@ fn a_command_that_ended_in_a_shell_is_a_reason_and_typing_is_none() {
 
 fn form(rows: &[String]) -> (Form, Vec<Row>) {
     let rows = state(&[("changes", &files_of(rows))]).files;
-    (Form::open(&rows, None), rows)
+    (Form::open(None), rows)
 }
 
 #[test]
@@ -361,12 +361,12 @@ fn a_proposal_never_takes_the_place_of_what_was_typed() {
     // Nothing of it is the user's, so nothing of it is kept.
     assert!(fresh.draft().is_none());
 
-    let (mut typed, rows) = form(&[file("a", 'M', false, true)]);
+    let (mut typed, _) = form(&[file("a", 'M', false, true)]);
     typed.text.insert("M");
     typed.edited();
     typed.take(preview("Skip idle frames"));
     assert_eq!(typed.text.field.value, "M");
-    let again = Form::open(&rows, typed.draft());
+    let again = Form::open(typed.draft());
     assert_eq!(again.text.field.value, "M");
 }
 
@@ -431,7 +431,7 @@ fn every() -> Vec<(&'static str, Work)> {
     all.push(("hooks", hooks));
     for (name, rows) in [("writing", &long), ("writing much", &many)] {
         let mut writing = work(state(&[("next", "\"commit\""), ("changes", rows)]), None);
-        let mut form = Form::open(&writing.state.as_ref().unwrap().files, None);
+        let mut form = Form::open(None);
         form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: true, signed: true, on: String::new() });
         writing.form = Some(form);
         all.push((name, writing));
@@ -578,7 +578,10 @@ fn a_repositorys_own_programs_are_one_line_over_the_changes_and_details_says_eac
         // The changes stay in sight under the line, with Allow and Details.
         assert!(scene.place(Action::Allow).is_some() && scene.place(Action::Details).is_some(), "{}", scene.words);
         assert!(scene.words.contains("ship next") && scene.place(Action::File(0)).is_some(), "{}", scene.words);
-        assert!(scene.words.contains("This project runs its own Git "), "{}", scene.words);
+        // Whole where there is room; cut with "…" where there is less, to
+        // nothing where there is none.
+        let words = seam(&scene.words, "ship banner").unwrap();
+        assert!(if width >= 520 { words == "Own Git hooks" } else { "Own Git hooks".starts_with(words.trim_end_matches('…')) }, "{words:?}");
     }
     // Details: each setting whole, what changed since it was allowed, and
     // what is no longer set: nothing allowed is hidden.
@@ -610,11 +613,158 @@ fn a_step_the_repositorys_own_programs_stopped_leaves_no_red_line_that_outlives_
     assert!(!scene.words.contains("run programs") && !scene.words.contains("ship banner"), "{}", scene.words);
 }
 
+/// What a seam of the panel says: the words after its place.
+fn seam<'a>(words: &'a str, what: &str) -> Option<&'a str> {
+    words.lines().find_map(|line| line.strip_prefix(what)?.strip_prefix(' ')?.splitn(5, ' ').nth(4))
+}
+
 #[test]
-fn a_row_of_a_file_staged_in_part_says_its_own_halfs_lines() {
-    let part = r#"{"path":"draw.rs","from":"","status":"M","staged":true,"unstaged":true,"added":2,"removed":2,"stagedLines":[1,1],"unstagedLines":[1,0]}"#;
-    let row = state(&[("changes", &format!("[{part}]"))]).files.remove(0);
-    assert_eq!((row.lines_in(true), row.lines_in(false), row.lines), (Some((1, 1)), Some((1, 0)), Some((2, 2))));
+fn each_file_is_one_row_whose_tick_says_what_of_it_goes_into_the_commit() {
+    let part = r#"{"path":"src/render/draw.rs","from":"","status":"M","staged":true,"unstaged":true,"added":2,"removed":2,"stagedLines":[1,1],"unstagedLines":[1,0]}"#;
+    let changes = format!("[{},{part},{}]", file("README.md", 'M', true, false), file("src/render/idle.rs", 'M', false, true));
+    let (scene, _) = shown(work(state(&[("next", "\"commit\""), ("changes", &changes)]), None), 316, &OLED);
+    let words = &scene.words;
+    // One list, each file once, with its whole lines; no group of what is
+    // staged, no "…" of a group, no buttons that come under the pointer.
+    assert_eq!(seam(words, "ship group"), Some("CHANGES 3 | Stage All"), "{words}");
+    assert_eq!(words.matches("ship group ").count(), 2, "the changes and the commits: {words}");
+    assert_eq!(seam(words, "ship-file 1"), Some("M src/render/draw.rs +2 −2"), "{words}");
+    assert!(!words.contains("group-more") && !words.contains("ship-stage ") && !words.contains("ship-open "), "{words}");
+    // The tick: all of it, a part of it, none of it.
+    let ticks: Vec<_> = (0..3).map(|at| seam(words, &format!("ship-box {at}"))).collect();
+    assert_eq!(ticks, [Some("on"), Some("part"), Some("off")], "{words}");
+    // A tick all of whose file is staged takes it out; the others stage it
+    // whole, a part too.
+    let box_of = |at: usize| scene.place(Action::Unstage(at)).or(scene.place(Action::Stage(at)));
+    assert!(scene.place(Action::Unstage(0)).is_some() && scene.place(Action::Stage(1)).is_some() && scene.place(Action::Stage(2)).is_some());
+    for at in 0..3 {
+        let (tick, row) = (box_of(at).unwrap(), scene.place(Action::File(at)).unwrap());
+        assert!(tick.x == row.x && tick.width < row.width / 4, "the tick is at the row's start: {tick} {row}");
+        assert!(scene.at(f64::from(tick.x + 2), f64::from(tick.y + tick.height / 2)) != Some(Action::File(at)), "a press on the tick is the tick's");
+        assert_eq!(scene.at(f64::from(row.x + row.width / 2), f64::from(row.y + row.height / 2)), Some(Action::File(at)), "a press on the row opens its diff");
+    }
+    // With two files staged, two files are committed.
+    assert_eq!(seam(words, "ship next"), Some("Commit 2 Files"), "{words}");
+    // Everything staged whole: the head takes it all out.
+    let all = format!("[{},{}]", file("README.md", 'M', true, false), file("src/render/idle.rs", 'A', true, false));
+    let (scene, _) = shown(work(state(&[("next", "\"commit\""), ("changes", &all)]), None), 316, &OLED);
+    assert_eq!(seam(&scene.words, "ship group"), Some("CHANGES 2 | Unstage All"), "{}", scene.words);
+    assert!(scene.place(Action::UnstageAll).is_some() && scene.place(Action::StageAll).is_none());
+}
+
+#[test]
+fn with_nothing_staged_commit_is_dim_and_says_nothing_more() {
+    let files = files_of(&[file("a", 'M', false, true)]);
+    let (scene, _) = shown(work(state(&[("next", "\"commit\""), ("changes", &files)]), None), 316, &OLED);
+    assert_eq!(seam(&scene.words, "ship next"), Some("Commit off"), "{}", scene.words);
+    assert!(scene.place(Action::Next).is_none() && scene.place(Action::More).is_some(), "{}", scene.words);
+    assert!(seam(&scene.words, "ship reason").is_none(), "no sentence under it: {}", scene.words);
+    // Staged, it is the blue step with its keys.
+    let files = files_of(&[file("a", 'M', true, false)]);
+    let (scene, _) = shown(work(state(&[("next", "\"commit\""), ("changes", &files)]), None), 316, &OLED);
+    assert_eq!(seam(&scene.words, "ship next"), Some("Commit 1 File"), "{}", scene.words);
+    assert!(scene.place(Action::Next).is_some());
+    let keys = scene.marks.iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text.as_ref() == crate::app::look::COMMAND_RETURN_KEY));
+    assert!(keys, "⌘⏎ is on it");
+}
+
+#[test]
+fn while_the_last_commit_is_amended_the_button_says_so_and_takes_it() {
+    // Pushed and clean: no step of its own; Amend from the menu.
+    let mut work = work(state(&[("next", "\"none\"")]), None);
+    work.form = Some(Form::amending());
+    let (scene, _) = shown(work, 316, &OLED);
+    assert_eq!(seam(&scene.words, "ship next"), Some("Amend Last Commit"), "{}", scene.words);
+    assert!(scene.place(Action::Next).is_some(), "{}", scene.words);
+}
+
+#[test]
+fn the_repositorys_own_programs_wait_in_one_notice_line_with_allow() {
+    let files = files_of(&[file("a", 'M', false, true)]);
+    for (width, theme) in [(240, &OLED), (316, &DARK), (520, &LIGHT)] {
+        let (scene, _) = shown(work(state(&[("next", "\"commit\""), ("changes", &files), ("programs", &programs_of(false))]), None), width, theme);
+        let line = scene.words.lines().find(|line| line.starts_with("ship banner ")).unwrap();
+        let place: Vec<i32> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        // One line, 34 points high at twice the size, its few words whole
+        // where the panel is as wide as it is made; Allow named on it, and
+        // Details….
+        assert_eq!(place[3], 68, "{line}");
+        assert!(width < 520 || line.ends_with(" Own Git hooks"), "{line}");
+        assert_eq!((seam(&scene.words, "ship allow"), seam(&scene.words, "ship details")), (Some("Allow"), Some("Details…")));
+        let allow = scene.place(Action::Allow).unwrap();
+        assert!(allow.y >= place[1] && allow.y + allow.height <= place[1] + place[3], "Allow is on the line");
+    }
+    // A program that is no hook: the words say programs.
+    let filter = format!(r#"{{"version":1,"hash":"{}","allowed":false,"file":"/orbit/.git/config","list":[{{"key":"filter.strip.clean","value":"cat","file":".git/config","moves":false,"was":null}}],"gone":[]}}"#, "cd".repeat(32));
+    let (scene, _) = shown(work(state(&[("next", "\"commit\""), ("changes", &files), ("programs", &filter)]), None), 520, &DARK);
+    assert_eq!(seam(&scene.words, "ship banner"), Some("Own programs"), "{}", scene.words);
+}
+
+#[test]
+fn a_step_the_repositorys_own_programs_stopped_says_nothing_of_them_once_they_change() {
+    // Words a computer says of them that the panel does not know as its
+    // own, as the proxy's: said in red until they are allowed or gone.
+    let proxy = "This repository’s own setting core.gitProxy runs a program for each remote, and Git cannot be told to leave it out: Moonship reaches no remote here until you allow it in the Moonship window.";
+    let answer = |state| Ok(Answer { state, older: false });
+    let mut work = work(state(&[("next", "\"push\""), ("ahead", "1"), ("programs", &programs_of(false))]), None);
+    work.fail(proxy.into());
+    assert!(work.trouble.is_some());
+    // Read again as it was: still said.
+    work.take(Look::Here, answer(state(&[("next", "\"push\""), ("ahead", "1"), ("programs", &programs_of(false))])));
+    assert!(work.trouble.is_some());
+    // Allowed: no longer.
+    let allowed = programs_of(false).replace(r#""allowed":false"#, r#""allowed":true"#);
+    work.take(Look::Here, answer(state(&[("next", "\"push\""), ("ahead", "1"), ("programs", &allowed)])));
+    assert!(work.trouble.is_none());
+}
+
+/// A merge that stopped at conflicts, as its computer tells it: README.md
+/// deleted on the other side, draw.rs changed on both, orbit.rs settled.
+fn paused(done: bool) -> State {
+    let files = if done {
+        files_of(&[file("README.md", 'M', true, false), file("src/orbit.rs", 'M', true, false), file("src/render/draw.rs", 'M', true, false)])
+    } else {
+        files_of(&[file("README.md", 'U', false, true), file("src/orbit.rs", 'M', true, false), file("src/render/draw.rs", 'U', false, true)])
+    };
+    let (conflicts, kinds) = if done { ("[]", "[]") } else { (r#"["README.md","src/render/draw.rs"]"#, r#"["deleted-by-them","both-modified"]"#) };
+    let held = format!(r#"{{"operation":"merge","onto":"origin/main","branch":"ms/retry-backoff","conflicts":{conflicts},"unresolved":{conflicts},"kinds":{kinds},"settled":[{{"path":"src/orbit.rs","took":"theirs","kind":"both-modified"}}]}}"#);
+    let next = if done { "\"continue\"" } else { "\"none\"" };
+    state(&[("next", next), ("branch", "\"ms/retry-backoff\""), ("changes", &files), ("paused", &held)])
+}
+
+#[test]
+fn a_paused_merge_says_how_much_is_left_and_hands_it_to_the_agent_in_blue() {
+    let (scene, _) = shown(work(paused(false), None), 316, &OLED);
+    let words = &scene.words;
+    assert_eq!(seam(words, "ship paused"), Some("Merging origin/main"), "{words}");
+    assert_eq!(seam(words, "ship conflicts"), Some("2 files are in conflict"), "{words}");
+    assert_eq!(seam(words, "ship hand"), Some("Ask an Agent to Resolve the Conflicts"), "{words}");
+    // Continue is there, dim, beside Abort.
+    assert_eq!((seam(words, "ship continue"), seam(words, "ship abort")), (Some("Continue Merge off"), Some("Abort Merge")), "{words}");
+    assert!(scene.place(Action::Continue).is_none() && scene.place(Action::Hand).is_some() && scene.place(Action::Abort).is_some());
+    // The rows: the ways to settle each, a settled one with Undo.
+    assert_eq!((seam(words, "ship-take 0 keep"), seam(words, "ship-take 0 delete")), (Some("Keep the File"), Some("Delete It")), "{words}");
+    assert_eq!(seam(words, "ship-file 1"), Some("M src/orbit.rs Took origin/main"), "{words}");
+    assert_eq!(seam(words, "ship-unsettle 1"), Some("Undo"), "{words}");
+    // Where the sides' names leave the name no room, one menu holds them.
+    assert_eq!(seam(words, "ship-take 2 resolve"), Some("Resolve"), "{words}");
+    // Beside the conflict view, its count of blocks.
+    let shipping = Shipping { works: vec![work(paused(false), None)], front: true, ..Shipping::default() };
+    let area = Rect { x: 2000, y: 92, width: 632, height: 1000 };
+    let counted = vec![("README.md".to_owned(), 1, 1), ("src/render/draw.rs".to_owned(), 4, 5)];
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: None, older: None, writer: None, conflicts: Some(counted), agent: Some("Claude Code".into()) };
+    let words = shipping.scene(&look, &OLED).words;
+    assert_eq!(seam(&words, "ship conflicts"), Some("5 conflicts left in 2 files"), "{words}");
+    assert_eq!(seam(&words, "ship hand"), Some("Ask Claude Code to Resolve the Conflicts"), "{words}");
+}
+
+#[test]
+fn once_nothing_is_in_conflict_continue_is_the_blue_and_return() {
+    let (scene, _) = shown(work(paused(true), None), 316, &OLED);
+    let words = &scene.words;
+    assert_eq!(seam(words, "ship conflicts"), Some("Nothing is in conflict"), "{words}");
+    assert_eq!(seam(words, "ship continue"), Some("Continue Merge"), "{words}");
+    assert!(scene.place(Action::Continue).is_some() && scene.place(Action::Hand).is_none(), "{words}");
 }
 
 #[test]

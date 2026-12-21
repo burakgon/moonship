@@ -116,6 +116,7 @@ impl Changes {
                 super::conflicts::Done::Step(step) => Outcome::Merge(step),
                 super::conflicts::Done::Ask(words) => Outcome::Ask(words, false),
                 super::conflicts::Done::File(path) => Outcome::File(path, 1),
+                super::conflicts::Done::Menu(under) => Outcome::Menu(under),
             };
         }
         let g = self.laid(area, scale);

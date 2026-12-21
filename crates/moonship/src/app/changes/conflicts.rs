@@ -1,6 +1,6 @@
 //! The conflict view of a paused merge, rebase, cherry-pick or revert: each
-//! file in conflict with its blocks, each block with Take ours, Take theirs,
-//! Take both, or lines typed in and marked resolved; a block resolved folds
+//! file in conflict with its blocks, each block with Take Ours, Take Theirs,
+//! Take Both, or lines typed in and marked resolved; a block resolved folds
 //! to a line that says what was done, with Undo. A file is resolved once no
 //! block is left in it. Its text is read and written through the Core of
 //! the computer it is on, each write only over the text that was read.
@@ -149,6 +149,14 @@ fn blocks(text: &str) -> Vec<Segment> {
     segments
 }
 
+/// Words of the panel's for a file, as a line goes on after a name: their
+/// first letter small ("kept the file", "took origin/main"), a branch's
+/// name as it is.
+fn lower(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map(|first| first.to_lowercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// The file's text with each block as it is resolved, or as Git wrote it.
 pub(super) fn render(segments: &[Segment]) -> String {
     segments.iter().map(|segment| match segment {
@@ -176,6 +184,8 @@ pub struct ToldFile {
     /// Settled already: how, in the panel's words, and whether Undo can put
     /// it back.
     pub settled: Option<(String, bool)>,
+    /// Settled by its own lines, block by block, rather than a whole side.
+    pub by_lines: bool,
 }
 
 /// The paused operation as the panel tells it.
@@ -185,7 +195,7 @@ pub struct Told {
     pub doing: String,
     /// What the tab is called: "Merge of origin/main".
     pub title: String,
-    /// The step that ends it: "Continue merge".
+    /// The step that ends it: "Continue Merge".
     pub continues: String,
     pub ours: String,
     pub theirs: String,
@@ -209,6 +219,9 @@ pub(super) enum Done {
     Step(Step),
     Ask(String),
     File(String),
+    /// The head's "…", under the button: the window builds it from
+    /// `offers`.
+    Menu(Rect),
 }
 
 enum Read {
@@ -224,6 +237,9 @@ struct Conflicted {
     /// A write on its way, and what the text will be.
     writing: bool,
     problem: Option<&'static str>,
+    /// The most blocks it was read with: a block written and read again
+    /// is no block any more, and still one of all there were.
+    most: usize,
 }
 
 impl Conflicted {
@@ -238,14 +254,38 @@ impl Conflicted {
         })
     }
 
+    /// Blocks resolved here, block by block.
+    fn resolved_here(&self) -> usize {
+        self.blocks().filter(|block| block.resolved.is_some()).count()
+    }
+
+    /// Blocks resolved one by one: those here, and once Git has the file
+    /// settled by its own lines, every block it was read with.
+    fn resolved_count(&self) -> usize {
+        if self.told.settled.is_some() && self.told.by_lines { self.resolved_here().max(self.most) } else { self.resolved_here() }
+    }
+
+    /// In conflict again, as after Undo or at a rebase's next stop: read
+    /// anew, and its blocks counted afresh.
+    fn anew(&mut self) {
+        self.read = Read::Waiting;
+        self.most = 0;
+    }
+
+    /// What was read of it.
+    fn was_read(&mut self, read: Read) {
+        self.read = read;
+        self.most = self.most.max(self.blocks().count());
+    }
+
     /// Blocks left, of how many.
     fn left(&self) -> (usize, usize) {
+        let all = self.blocks().count().max(self.most);
         if self.told.settled.is_some() {
-            let all = self.blocks().count().max(1);
-            return (0, all);
+            return (0, all.max(1));
         }
         match &self.read {
-            Read::Text { .. } => (self.blocks().filter(|block| block.resolved.is_none()).count(), self.blocks().count()),
+            Read::Text { .. } => (self.blocks().filter(|block| block.resolved.is_none()).count(), all),
             _ => (1, 1),
         }
     }
@@ -259,10 +299,12 @@ enum Came {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-    Previous,
-    Next,
     AskAgent,
     Continue,
+    /// The head's "…".
+    More,
+    /// The lines typed in are put away, as Esc does.
+    Cancel,
     File(usize),
     Open(usize),
     /// A block: its file, and which block of it.
@@ -283,9 +325,19 @@ enum Action {
 /// Sizes, in points.
 const BAR: f64 = 40.;
 const LIST: f64 = 220.;
-const LINE: f64 = 18.;
-const HEAD: f64 = 34.;
+/// A line of code, on a side or in the field.
+const LINE: f64 = 20.;
+/// A file's head and a settled block, each with its edges.
+const HEAD: f64 = 36.;
 const DONE: f64 = 34.;
+/// An open block's head, with its three ways.
+const OPEN: f64 = 36.;
+/// A side's label, and the room above and under the side's lines.
+const TAG: f64 = 20.;
+const ABOVE: f64 = 3.;
+const BELOW: f64 = 5.;
+/// Between the cards of the body.
+const GAP: f64 = 8.;
 const ROW: f64 = 26.;
 
 pub struct Merge {
@@ -311,12 +363,14 @@ pub struct Merge {
     shown: std::cell::RefCell<Vec<(Action, Rect, u64)>>,
     /// The identity of the block whose lines are typed in.
     typed: u64,
+    /// The head had no room for the agent's button: its "…" offers it.
+    folded: std::cell::Cell<bool>,
 }
 
 impl Merge {
     pub fn new(told: Told) -> Self {
-        let files = told.files.iter().cloned().map(|told| Conflicted { told, read: Read::Waiting, writing: false, problem: None }).collect();
-        Merge { told, files, at: (0, 0), editing: None, rx: None, tx: None, clean: None, top: 0., hovering: None, pressed: None, heights: Default::default(), pending: Vec::new(), shown: Default::default(), typed: 0 }
+        let files = told.files.iter().cloned().map(|told| Conflicted { told, read: Read::Waiting, writing: false, problem: None, most: 0 }).collect();
+        Merge { told, files, at: (0, 0), editing: None, rx: None, tx: None, clean: None, top: 0., hovering: None, pressed: None, heights: Default::default(), pending: Vec::new(), shown: Default::default(), typed: 0, folded: Default::default() }
     }
 
     pub fn title(&self) -> String {
@@ -344,9 +398,12 @@ impl Merge {
 
     fn count_clean(&self, view: View, connection: &Connection, home: &Home) {
         let (Some(tx), connection, call, wake) = (self.sender(), connection.clone(), home.call.clone(), view.waker()) else { return };
+        // A file that was in conflict and is settled is no longer 'U', and
+        // still did not merge without one.
+        let conflicted: Vec<String> = self.files.iter().map(|file| file.told.path.clone()).collect();
         let _ = std::thread::Builder::new().name("conflicts-clean".into()).spawn(move || {
             if let Ok(Answer::Files(list)) = ask(&connection, call) {
-                let clean = list.files.iter().filter(|file| file.status != 'U').count();
+                let clean = list.files.iter().filter(|file| file.status != 'U' && !conflicted.contains(&file.path)).count();
                 if tx.send(Came::Clean(clean)).is_ok() {
                     wake.wake();
                 }
@@ -404,11 +461,11 @@ impl Merge {
                     let unsettled = file.told.settled.is_some() && one.settled.is_none();
                     file.told = one.clone();
                     if unsettled {
-                        file.read = Read::Waiting;
+                        file.anew();
                     }
                     files.push(file);
                 }
-                None => files.push(Conflicted { told: one.clone(), read: Read::Waiting, writing: false, problem: None }),
+                None => files.push(Conflicted { told: one.clone(), read: Read::Waiting, writing: false, problem: None, most: 0 }),
             }
         }
         // Where the keys were, and the block typed in, by what they are.
@@ -457,10 +514,10 @@ impl Merge {
                 Came::Clean(count) => self.clean = Some(count),
                 Came::Read(path, text) => {
                     let Some(file) = self.files.iter_mut().find(|file| file.told.path == path) else { continue };
-                    file.read = match text {
+                    file.was_read(match text {
                         Ok(text) => Read::Text { segments: parse_ends(&text.text, text.open_ends), revision: text.revision },
                         Err(reason) => Read::Not(words(reason)),
-                    };
+                    });
                 }
                 Came::Wrote(path, wrote) => {
                     let Some(at) = self.files.iter().position(|file| file.told.path == path) else { continue };
@@ -711,7 +768,7 @@ impl Merge {
                 // Undo is of a block resolved, the others of one that is not.
                 self.files.get(at).and_then(|file| file.blocks().nth(which)).map(|block| block.resolved.is_some()).hash(&mut hasher);
             }
-            Action::Previous | Action::Next | Action::AskAgent | Action::Continue | Action::Body => {}
+            Action::AskAgent | Action::Continue | Action::More | Action::Cancel | Action::Body => {}
         }
         hasher.finish()
     }
@@ -746,47 +803,92 @@ impl Merge {
         scene
     }
 
+    /// The head, as every page's: what is done and how much is left; the
+    /// agent's button while anything is, the blue Continue once nothing is;
+    /// "…" with the way from one conflict to the next.
     fn bar(&self, d: &mut Draw<'_>, bar: Rect) {
-        let c = d.theme.chrome;
+        use crate::app::page::{self as shared, Button, Head, Lit, Main, Part};
         d.p.fill(bar, 0., tint(d.theme.background, 255));
-        d.p.fill(Rect { y: bottom(bar) - d.px(1.).max(1), height: d.px(1.).max(1), ..bar }, 0., d.theme.edge());
-        let mid = bar.y + bar.height / 2;
-        let high = d.px(26.);
-        let at = |x: i32, width: i32| Rect { x, y: mid - high / 2, width, height: high };
         let (left, all) = self.left();
-        let mut x = bar.x + d.px(12.);
-        let width = d.wide(Style::Strong, &self.told.doing);
-        d.p.text(Rect { x, width, ..bar }, &self.told.doing, Style::Strong, Align::Start, c.label);
-        x += width + d.px(10.);
-        let (pill, ink, face) = if left == 0 && all > 0 {
-            (format!("All {all} resolved"), c.status[3], tint(c.status[3], 0x24))
-        } else {
-            (format!("{left} of {all} left"), [0xf5, 0xb9, 0x61], tint([0xf0, 0xa0, 0x30], 0x24))
+        let done = left == 0 && all > 0;
+        let tag = if done { format!("All {all} resolved") } else { format!("{left} of {all} left") };
+        let ink = d.theme.status_label(if done { "done" } else { "blocked" });
+        let ask = self.ask_label();
+        let plain = [Button::words(&ask)];
+        let head = Head {
+            name: &self.told.doing,
+            tag: Some((&tag, ink)),
+            plain: if done { &[] } else { &plain },
+            main: done.then(|| Main::new(&self.told.continues)),
+            more: true,
+            rule: true,
+            ..Head::default()
         };
-        let pw = d.wide(Style::Count, &pill) + d.px(18.);
-        let pill_rect = Rect { x, y: mid - d.px(11.), width: pw, height: d.px(22.) };
-        d.p.fill(pill_rect, 11., face);
-        d.p.text(pill_rect, &pill, Style::Count, Align::Center, ink);
-        d.say(format_args!("merge left"), pill_rect, &pill);
-        let mut right = end(bar) - d.px(10.);
-        if left == 0 && all > 0 {
-            let width = look::button_wide(&self.told.continues, false, d.p.scale);
-            right -= width;
-            d.button(Action::Continue, "continue", at(right, width), &self.told.continues, None, None, Look::Primary);
-            return;
-        }
-        let ask = match self.told.agent.as_deref() {
-            Some(agent) => format!("Ask {agent} to resolve the rest"),
-            None => "Ask an agent to resolve the rest".to_owned(),
+        let laid = shared::head_at(bar, &head, d.p.scale);
+        self.folded.set(laid.folded.contains(&Part::Plain(0)));
+        let part_of = |action: Option<Action>| match action? {
+            Action::AskAgent => Some(Part::Plain(0)),
+            Action::Continue => Some(Part::Main),
+            Action::More => Some(Part::More),
+            _ => None,
         };
-        let width = look::button_wide(&ask, true, d.p.scale);
-        right -= width;
-        d.button(Action::AskAgent, "ask", at(right, width), &ask, Some(Icon::Agent), None, Look::Plain);
-        for (action, what, label, key, icon) in [(Action::Next, "next", "Next", "⌥↓", Icon::Down), (Action::Previous, "previous", "Previous", "⌥↑", Icon::Up)] {
-            let width = look::button_wide(label, true, d.p.scale) + look::caps_wide(&[key], look::Cap::Small, d.p.scale) + d.px(6.);
-            right -= width + d.px(6.);
-            d.button(action, what, at(right, width), label, Some(icon), Some(key), Look::Plain);
+        let lit = Lit { hover: part_of(d.hover), ..Lit::default() };
+        let mut said = Vec::new();
+        shared::head(&mut d.p, &laid, &head, lit, d.theme, &mut |part, r, words| said.push((part, r, words.to_owned())));
+        for (part, r, words) in said {
+            match part {
+                Part::Name => d.say(format_args!("merge doing"), r, &words),
+                Part::Tag => d.say(format_args!("merge left"), r, &words),
+                Part::Plain(_) => {
+                    d.say(format_args!("merge ask"), r, &words);
+                    d.hit(Action::AskAgent, r);
+                }
+                Part::Main => {
+                    d.say(format_args!("merge continue"), r, &words);
+                    d.hit(Action::Continue, r);
+                }
+                Part::More => {
+                    d.say(format_args!("merge more"), r, "More");
+                    d.hit(Action::More, r);
+                }
+                _ => {}
+            }
         }
+    }
+
+    /// The agent's button: who resolves the conflicts left.
+    fn ask_label(&self) -> String {
+        match self.told.agent.as_deref() {
+            Some(agent) => format!("Ask {agent} to Resolve the Conflicts"),
+            None => "Ask an Agent to Resolve the Conflicts".to_owned(),
+        }
+    }
+
+    /// What the head's "…" offers: the agent's button where the head had no
+    /// room for it, and the way from one conflict left to the next, with
+    /// its keys; dim once none is left.
+    pub(super) fn offers(&self) -> Vec<super::Offered> {
+        use super::{Offer, Offered};
+        let option = desktop::window::modifiers::OPTION;
+        let none = self.left().0 == 0;
+        let mut offers = Vec::new();
+        if self.folded.get() && !none {
+            offers.push(Offered { title: self.ask_label(), offer: Offer::AskAgent, ticked: None, key: None, rule: false, heading: None, off: false });
+        }
+        offers.push(Offered { title: "Next Conflict".into(), offer: Offer::NextConflict, ticked: None, key: Some(("\u{f701}", option)), rule: !offers.is_empty(), heading: None, off: none });
+        offers.push(Offered { title: "Previous Conflict".into(), offer: Offer::PreviousConflict, ticked: None, key: Some(("\u{f700}", option)), rule: false, heading: None, off: none });
+        offers
+    }
+
+    /// The words for the agent, as the head's button gives them.
+    pub(super) fn asked(&self) -> String {
+        self.ask_words()
+    }
+
+    /// The conflict after the one the keys are at, or the one before, as
+    /// ⌥↓ and ⌥↑ go.
+    pub(super) fn go_to(&mut self, back: bool) {
+        self.step(back);
     }
 
     fn list(&self, d: &mut Draw<'_>, list: Rect) {
@@ -795,9 +897,18 @@ impl Merge {
         d.p.fill(Rect { x: end(list) - d.px(1.).max(1), width: d.px(1.).max(1), ..list }, 0., d.theme.edge());
         let mut y = list.y + d.px(10.);
         let groups: [(&str, bool); 2] = [("In conflict", false), ("Resolved", true)];
+        let mut first = true;
         for (title, resolved) in groups {
             let rows: Vec<usize> = (0..self.files.len()).filter(|&at| (self.files[at].left().0 == 0) == resolved).collect();
-            let head = Rect { x: list.x + d.px(12.), y, width: list.width - d.px(24.), height: d.px(22.) };
+            // A group with no file in it is not there.
+            if rows.is_empty() {
+                continue;
+            }
+            if !first {
+                y += d.px(14.);
+            }
+            first = false;
+            let head = Rect { x: list.x + d.px(12.), y, width: list.width - d.px(24.), height: d.px(18.) };
             let tw = d.wide(Style::Strong, title);
             d.p.text(Rect { width: tw, ..head }, title, Style::Strong, Align::Start, c.label);
             d.p.text(Rect { x: head.x + tw + d.px(6.), width: d.px(40.), ..head }, &rows.len().to_string(), Style::Message, Align::Start, c.tertiary);
@@ -814,7 +925,13 @@ impl Merge {
                 d.p.text(Rect { x: row.x + d.px(6.), width: d.px(12.), ..row }, mark, Style::Letter, Align::Center, ink);
                 let (left, all) = file.left();
                 let end_words = if resolved {
-                    file.told.settled.as_ref().map(|(how, _)| how.to_lowercase()).unwrap_or_else(|| "resolved".into())
+                    match (file.resolved_count(), &file.told.settled) {
+                        // Resolved block by block here: how many.
+                        (1, _) => "1 block".to_owned(),
+                        (count @ 2.., _) => format!("{count} blocks"),
+                        (_, Some((how, _))) => lower(how),
+                        (_, None) => "resolved".into(),
+                    }
                 } else if all > 1 {
                     format!("{left} of {all} left")
                 } else {
@@ -830,11 +947,10 @@ impl Merge {
                 d.hit(Action::File(at), row);
                 y += d.px(ROW);
             }
-            y += d.px(10.);
         }
         if let Some(clean) = self.clean.filter(|clean| *clean > 0) {
-            let words = if clean == 1 { "Merged without a conflict: 1 file.".to_owned() } else { format!("Merged without a conflict: {clean} files.") };
-            let rect = Rect { x: list.x + d.px(12.), y: y + d.px(4.), width: list.width - d.px(24.), height: d.px(18.) };
+            let words = if clean == 1 { "1 file merged without a conflict".to_owned() } else { format!("{clean} files merged without a conflict") };
+            let rect = Rect { x: list.x + d.px(12.), y: y + d.px(13.), width: list.width - d.px(24.), height: d.px(18.) };
             d.p.text(rect, &words, Style::Message, Align::Start, c.tertiary);
             d.say(format_args!("merge clean"), rect, &words);
         }
@@ -847,20 +963,9 @@ impl Merge {
         let mut y = body.y + d.px(10.) - (self.top * d.p.scale).round() as i32;
         let mut caret = None;
         let mut heights = Vec::new();
-        let (left, all) = self.left();
-        if left == 0 && all > 0 {
-            let rect = Rect { x: body.x, y, width: body.width, height: d.px(44.) };
-            d.p.fill(rect, 8., tint(c.status[3], 0x14));
-            look::edge(&mut d.p, rect, 8., tint(c.status[3], 0x40));
-            let operation = self.told.continues.strip_prefix("Continue ").unwrap_or("operation");
-            let words = format!("Every conflict has a result. Continue the {operation} to commit it.");
-            d.p.text(Rect { x: rect.x + d.px(14.), width: rect.width - d.px(28.), ..rect }, &words, Style::Message, Align::Start, c.label);
-            d.say(format_args!("merge done"), rect, &words);
-            y += d.px(54.);
-        }
         for (at, file) in self.files.iter().enumerate() {
             let top = y;
-            let head = Rect { x: body.x, y, width: body.width, height: d.px(HEAD) - d.px(4.) };
+            let head = Rect { x: body.x, y, width: body.width, height: d.px(HEAD) };
             d.p.fill(head, 7., tint(d.theme.plane(1), 0xff));
             look::edge(&mut d.p, head, 7., d.theme.edge());
             let (left, blocks) = file.left();
@@ -869,11 +974,12 @@ impl Merge {
             d.p.text(Rect { x, width: d.px(12.), ..head }, mark, Style::Letter, Align::Center, ink);
             x += d.px(20.);
             let path = crate::app::text_field::visible(&file.told.path);
-            let pw = d.wide(Style::Code, &path).min(head.width / 2);
-            d.p.text(Rect { x, width: pw, ..head }, &path, Style::Code, Align::Start, c.label);
+            let pw = d.wide(Style::Mono, &path).min(head.width / 2);
+            d.p.text(Rect { x, width: pw, ..head }, &path, Style::Mono, Align::Start, c.label);
             x += pw + d.px(10.);
             let state = match (&file.told.settled, file.told.kind, &file.read) {
-                (Some((how, _)), _, _) => how.clone(),
+                (Some(_), _, Read::Text { .. }) if file.resolved_count() > 1 => format!("all {} resolved", file.resolved_count()),
+                (Some((how, _)), _, _) => lower(how),
                 (_, Kind::DeletedThere, _) => format!("deleted on {}", self.told.theirs),
                 (_, Kind::DeletedHere, _) => format!("deleted on {}", self.told.ours),
                 (_, Kind::BothDeleted, _) => "deleted on both sides".into(),
@@ -892,28 +998,30 @@ impl Merge {
                 (Some((_, true)), _, _) => buttons.push((Action::UndoFile(at), format!("undo-file {at}"), "Undo".into())),
                 (Some(_), _, _) => {}
                 (None, Kind::DeletedThere | Kind::DeletedHere, _) => {
-                    buttons.push((Action::Delete(at), format!("delete {at}"), "Delete it".into()));
-                    buttons.push((Action::Keep(at), format!("keep {at}"), "Keep the file".into()));
+                    buttons.push((Action::Delete(at), format!("delete {at}"), "Delete It".into()));
+                    buttons.push((Action::Keep(at), format!("keep {at}"), "Keep the File".into()));
                 }
-                (None, Kind::BothDeleted, _) => buttons.push((Action::Delete(at), format!("delete {at}"), "Keep it deleted".into())),
+                (None, Kind::BothDeleted, _) => buttons.push((Action::Delete(at), format!("delete {at}"), "Delete It".into())),
                 (None, _, Read::Not(_)) => {
-                    buttons.push((Action::WholeTheirs(at), format!("whole-theirs {at}"), format!("Take whole file from {}", cut(Style::Quiet, &self.told.theirs, 140.))));
-                    buttons.push((Action::WholeOurs(at), format!("whole-ours {at}"), format!("Take whole file from {}", cut(Style::Quiet, &self.told.ours, 140.))));
+                    buttons.push((Action::WholeTheirs(at), format!("whole-theirs {at}"), format!("Take {}", cut(Style::Quiet, &self.told.theirs, 140.))));
+                    buttons.push((Action::WholeOurs(at), format!("whole-ours {at}"), format!("Take {}", cut(Style::Quiet, &self.told.ours, 140.))));
                 }
                 _ => {}
             }
             if file.told.kind != Kind::DeletedHere && file.told.kind != Kind::BothDeleted {
-                buttons.push((Action::Open(at), format!("open-file {at}"), "Open file".into()));
+                buttons.push((Action::Open(at), format!("open-file {at}"), "Open File".into()));
             }
             for (action, what, label) in buttons.iter().rev().rev() {
                 let width = look::button_wide(label, false, d.p.scale) - d.px(6.);
                 right -= width;
-                let kind = if matches!(action, Action::Open(_)) { Look::Quiet } else { Look::Plain };
+                // What opens or takes back is bare; what settles has a face.
+                let kind = if matches!(action, Action::Open(_) | Action::UndoFile(_)) { Look::Quiet } else { Look::Plain };
                 d.button(*action, what, small(right, width), label, None, None, kind);
                 right -= d.px(6.);
             }
             d.say(format_args!("merge head {at}"), head, &format!("{} {state}", file.told.path));
-            y += d.px(HEAD);
+            // One gap between every card: a file's head, its blocks, the next file.
+            y += d.px(HEAD + GAP);
             if let Some(problem) = file.problem {
                 let rect = Rect { x: body.x + d.px(10.), y, width: body.width - d.px(20.), height: d.px(22.) };
                 d.p.text(rect, problem, Style::Message, Align::Start, d.theme.status_label("error"));
@@ -936,7 +1044,7 @@ impl Merge {
                     let place = if from == to { format!("line {from}") } else { format!("lines {from}–{to}") };
                     match &block.resolved {
                         Some(how) => {
-                            let row = Rect { x: body.x, y, width: body.width, height: d.px(DONE) - d.px(6.) };
+                            let row = Rect { x: body.x, y, width: body.width, height: d.px(DONE) };
                             look::edge(&mut d.p, row, 7., d.theme.edge());
                             d.p.sized(Rect { x: row.x + d.px(10.), width: d.px(14.), ..row }, Icon::Check, 12., c.status[3]);
                             let words = format!("Conflict {} · {place} · {}", which + 1, how.words());
@@ -946,7 +1054,7 @@ impl Merge {
                             d.button(Action::Undo(at, which), &format!("undo {at} {which}"), undo, "Undo", None, None, Look::Quiet);
                             d.say(format_args!("merge done-block {at} {which}"), row, &words);
                             heights.push((at, Some(which), f64::from(y - body.y) / d.p.scale + self.top));
-                            y += d.px(DONE);
+                            y += d.px(DONE + GAP);
                         }
                         None => {
                             heights.push((at, Some(which), f64::from(y - body.y) / d.p.scale + self.top));
@@ -954,13 +1062,12 @@ impl Merge {
                             if at_caret.is_some() {
                                 caret = at_caret;
                             }
-                            y += height + d.px(8.);
+                            y += height + d.px(GAP);
                         }
                     }
                 }
             }
             heights.push((at, None, f64::from(top - body.y) / d.p.scale + self.top));
-            y += d.px(10.);
         }
         heights.push((usize::MAX, None, f64::from(y - body.y) / d.p.scale + self.top));
         *self.heights.borrow_mut() = heights;
@@ -968,8 +1075,9 @@ impl Merge {
         caret
     }
 
-    /// An open block: its head with the three ways, the two sides, and the
-    /// foot with Mark resolved. Gives back its height, and the caret.
+    /// An open block: its head with the three ways and the two sides, each
+    /// with Edit; while its lines are typed in, the field with Cancel and
+    /// Mark Resolved. Gives back its height, and the caret.
     #[allow(clippy::too_many_arguments)]
     fn block(&self, d: &mut Draw<'_>, body: Rect, y: i32, at: usize, which: usize, block: &Block, place: &str, keys: bool) -> (i32, Option<Rect>) {
         let c = d.theme.chrome;
@@ -979,17 +1087,20 @@ impl Merge {
         let theirs = Self::lines(&block.theirs);
         let line = d.px(LINE);
         let label = d.px(24.);
-        let field_height = editing.map(|(_, _, editor)| editor.height(body.width - d.px(60.), d.p.scale).clamp(line * 2, line * 14));
+        let field_height = editing.map(|(_, _, editor)| editor.height(body.width - d.px(60.), d.p.scale).clamp(line, line * 14));
+        // Writing: the field, and under it Cancel and Mark Resolved.
+        let answers = d.px(10. + 24. + 10.);
         let sides_height = match field_height {
-            Some(height) => label + height + d.px(8.),
-            None => 2 * label + line * (ours.len().max(1) + theirs.len().max(1)) as i32,
+            Some(height) => label + height + answers,
+            None => 2 * d.px(ABOVE + TAG + BELOW) + line * (ours.len().max(1) + theirs.len().max(1)) as i32,
         };
-        let height = d.px(32.) + sides_height + d.px(34.);
+        // Its edges are round what it holds.
+        let height = d.px(OPEN + 2.) + sides_height;
         let card = Rect { x: body.x, y, width: body.width, height };
         d.p.fill(card, 8., tint(d.theme.plane(1), 0xff));
         look::edge(&mut d.p, card, 8., if current { tint(d.theme.accent(), 0xa0) } else { d.theme.strong_edge() });
         // Its head.
-        let head = Rect { height: d.px(32.), ..card };
+        let head = Rect { y: card.y + d.px(1.), height: d.px(OPEN), ..card };
         let title = format!("Conflict {}", which + 1);
         let tw = d.wide(Style::Strong, &title);
         d.p.text(Rect { x: head.x + d.px(10.), width: tw, ..head }, &title, Style::Strong, Align::Start, c.label);
@@ -997,7 +1108,7 @@ impl Merge {
         let mut right = end(head) - d.px(8.);
         let (bh, by) = (d.px(22.), head.y + (head.height - d.px(22.)) / 2);
         let small = move |x: i32, width: i32| Rect { x, y: by, width, height: bh };
-        for (action, what, label) in [(Action::Both(at, which), "both", "Take both"), (Action::Theirs(at, which), "theirs", "Take theirs"), (Action::Ours(at, which), "ours", "Take ours")] {
+        for (action, what, label) in [(Action::Both(at, which), "both", "Take Both"), (Action::Theirs(at, which), "theirs", "Take Theirs"), (Action::Ours(at, which), "ours", "Take Ours")] {
             let width = look::button_wide(label, false, d.p.scale) - d.px(6.);
             right -= width;
             d.button(action, &format!("{what} {at} {which}"), small(right, width), label, None, None, Look::Plain);
@@ -1014,47 +1125,59 @@ impl Merge {
             y += label;
             let field = Rect { x: card.x + d.px(10.), y, width: card.width - d.px(20.), height: field_height.unwrap_or(line * 2) };
             d.p.fill(field, 6., tint(d.theme.plane(0), 0xff));
+            look::ring(&mut d.p, field, 6., d.theme);
             look::edge(&mut d.p, field, 6., tint(d.theme.accent(), 0xff));
             let inner = Rect { x: field.x + d.px(6.), width: field.width - d.px(12.), ..field };
             let at_caret = editor.draw_focused(&mut d.p, inner, d.theme, "Write the lines this block becomes", keys);
             caret = keys.then_some(at_caret);
             d.say(format_args!("merge field {at} {which}"), field, &crate::app::text_field::visible(&editor.field.value.replace('\n', "⏎")));
             d.hit(Action::Body, field);
-            y += field.height + d.px(8.);
+            // Mark Resolved, the one blue while the lines are typed; Cancel
+            // puts the block back, as Esc does.
+            let row_y = bottom(field) + d.px(10.);
+            let mut right = end(card) - d.px(10.);
+            for (action, what, label, kind) in [(Action::Mark(at, which), "mark", "Mark Resolved", Look::Main), (Action::Cancel, "cancel", "Cancel", Look::Plain)] {
+                let width = look::button_wide(label, false, d.p.scale) - d.px(6.);
+                right -= width;
+                let rect = Rect { x: right, y: row_y, width, height: d.px(24.) };
+                d.button(action, &format!("{what} {at} {which}"), rect, label, None, None, kind);
+                right -= d.px(8.);
+            }
         } else {
             for (theirs, lines, name, ink) in [(false, &ours, &self.told.ours, blue), (true, &theirs, &self.told.theirs, teal)] {
                 let count = lines.len().max(1) as i32;
-                let side = Rect { x: card.x + d.px(1.), y, width: card.width - d.px(2.), height: label + line * count };
+                let side = Rect { x: card.x + d.px(1.), y, width: card.width - d.px(2.), height: d.px(ABOVE + TAG + BELOW) + line * count };
+                let (tag, first) = (Rect { y: side.y + d.px(ABOVE), height: d.px(TAG), ..side }, side.y + d.px(ABOVE + TAG));
                 d.p.fill(side, 0., tint(ink, 0x1a));
                 d.p.fill(Rect { width: d.px(3.), ..side }, 0., tint(ink, 0xff));
                 let words = format!("{} · {}", if theirs { "Theirs" } else { "Ours" }, crate::app::text_field::visible(name));
-                d.p.text(Rect { x: side.x + d.px(12.), height: label, ..side }, &words, Style::Message, Align::Start, ink);
+                // On a dark look the label is lighter than its edge, as a
+                // link is, so it reads on the side's tint.
+                let named = match (d.theme.is_dark(), theirs) {
+                    (false, _) => ink,
+                    (true, false) => look::link_ink(d.theme),
+                    (true, true) => [0x57, 0xd3, 0xb4],
+                };
+                d.p.text(Rect { x: side.x + d.px(12.), ..tag }, &words, Style::Message, Align::Start, named);
                 for (n, text) in lines.iter().enumerate() {
-                    let row = Rect { x: side.x + d.px(12.), y: side.y + label + n as i32 * line, width: side.width - d.px(24.), height: line };
+                    let row = Rect { x: side.x + d.px(12.), y: first + n as i32 * line, width: side.width - d.px(24.), height: line };
                     crate::app::files::syntax::draw(&mut d.p, d.theme, row, text, crate::app::files::syntax::language(&self.files[at].told.path));
                 }
                 if lines.is_empty() {
-                    let row = Rect { x: side.x + d.px(12.), y: side.y + label, width: side.width - d.px(24.), height: line };
+                    let row = Rect { x: side.x + d.px(12.), y: first, width: side.width - d.px(24.), height: line };
                     d.p.text(row, "(no lines)", Style::Message, Align::Start, c.tertiary);
                 }
-                d.say(format_args!("merge side {at} {which} {}", if theirs { "theirs" } else { "ours" }), side, &format!("{words} | {}", lines.join("⏎")));
+                let which_side = if theirs { "theirs" } else { "ours" };
+                d.say(format_args!("merge side {at} {which} {which_side}"), side, &format!("{words} | {}", lines.join("⏎")));
+                // The whole side is pressed to write its lines; Edit says so.
                 d.hit(Action::Edit(at, which, theirs), side);
+                let edit_w = d.wide(Style::Message, "Edit") + d.px(10.);
+                let edit = Rect { x: end(side) - edit_w - d.px(6.), width: edit_w, ..tag };
+                let over = d.hover == Some(Action::Edit(at, which, theirs));
+                d.p.text(edit, "Edit", Style::Message, Align::Center, if over { c.label } else { c.secondary });
+                d.say(format_args!("merge edit {at} {which} {which_side}"), edit, "Edit");
                 y += side.height;
             }
-        }
-        // Its foot.
-        let foot = Rect { x: card.x, y, width: card.width, height: d.px(34.) };
-        d.p.fill(Rect { height: d.px(1.).max(1), ..foot }, 0., d.theme.edge());
-        let words = if editing.is_some() { "Esc puts the block back as it was." } else { "The lines can be typed in: write your own, then mark it." };
-        let label = "Mark resolved";
-        let width = look::button_wide(label, false, d.p.scale);
-        let mark = Rect { x: end(foot) - width - d.px(8.), y: foot.y + (foot.height - d.px(24.)) / 2, width, height: d.px(24.) };
-        d.p.text(Rect { x: foot.x + d.px(10.), width: mark.x - foot.x - d.px(20.), ..foot }, words, Style::Message, Align::Start, c.tertiary);
-        let ready = editing.is_some();
-        look::button(&mut d.p, mark, label, None, if ready { Look::Primary } else { Look::Plain }, State { hover: d.hover == Some(Action::Mark(at, which)), off: !ready, ..State::REST }, d.theme);
-        d.say(format_args!("merge {} {at} {which}", if ready { "mark" } else { "mark-off" }), mark, label);
-        if ready {
-            d.hit(Action::Mark(at, which), mark);
         }
         (height, caret)
     }
@@ -1126,6 +1249,14 @@ impl Merge {
                         Done::Stay
                     }
                     MouseKind::Down if mouse.button == 0 => {
+                        // The head's "…" opens on the press, as every menu.
+                        if hit == Some(Action::More)
+                            && let Some(&(_, under)) = scene.hits.iter().find(|(action, _)| *action == Action::More)
+                        {
+                            self.pressed = None;
+                            view.request_frame();
+                            return Done::Menu(under);
+                        }
                         self.pressed = hit;
                         if let (Some(Action::Body), Some((_, _, editor))) = (hit, &mut self.editing)
                             && let Some(&(_, field)) = scene.hits.iter().find(|(action, _)| *action == Action::Body)
@@ -1140,7 +1271,7 @@ impl Merge {
                         // What was shown under the press has gone or changed
                         // since it was drawn: nothing is done, and the view
                         // shows the files as they are now.
-                        let acts = !matches!(hit, Some(Action::Previous | Action::Next | Action::AskAgent | Action::File(_) | Action::Open(_) | Action::Body));
+                        let acts = !matches!(hit, Some(Action::AskAgent | Action::More | Action::Cancel | Action::File(_) | Action::Open(_) | Action::Body));
                         if acts && !self.reaches(hit, mouse.x, mouse.y) {
                             return Done::Stay;
                         }
@@ -1183,9 +1314,10 @@ impl Merge {
     fn act(&mut self, view: View, action: Action, connection: &Connection, home: &Home) -> Done {
         let path = |me: &Self, at: usize| me.files.get(at).map(|file| file.told.path.clone()).unwrap_or_default();
         match action {
-            Action::Previous | Action::Next => self.step(action == Action::Previous),
             Action::AskAgent => return Done::Ask(self.ask_words()),
             Action::Continue => return Done::Step(Step::Continue),
+            Action::More => {}
+            Action::Cancel => self.editing = None,
             Action::File(at) => {
                 self.at = (at, 0);
                 let y = self.heights.borrow().iter().find(|&&(f, b, _)| f == at && b.is_none()).map(|&(_, _, y)| y);
@@ -1199,7 +1331,7 @@ impl Merge {
             Action::Both(at, which) => self.resolve(view, connection, home, at, which, Some(How::Both)),
             Action::Edit(at, which, theirs) => {
                 let text = self.files.get(at).and_then(|file| file.blocks().nth(which)).map(|block| if theirs { block.theirs.clone() } else { block.ours.clone() }).unwrap_or_default();
-                self.editing = Some((at, which, multiline::Editor::new(text.strip_suffix('\n').unwrap_or(&text).to_owned())));
+                self.editing = Some((at, which, multiline::Editor::code(text.strip_suffix('\n').unwrap_or(&text).to_owned())));
                 self.typed = self.identity(Action::Mark(at, which));
                 self.at = (at, which);
             }
@@ -1314,10 +1446,10 @@ mod tests {
         let told = |paths: &[&str]| Told {
             doing: "Merging main".into(),
             title: "Merge of main".into(),
-            continues: "Continue merge".into(),
+            continues: "Continue Merge".into(),
             ours: "topic".into(),
             theirs: "main".into(),
-            files: paths.iter().map(|path| ToldFile { path: (*path).into(), kind: Kind::BothChanged, settled: None }).collect(),
+            files: paths.iter().map(|path| ToldFile { path: (*path).into(), kind: Kind::BothChanged, settled: None, by_lines: false }).collect(),
             agent: None,
         };
         let text = |side: &str| format!("one\n<<<<<<< HEAD\n{side} ours\n=======\n{side} theirs\n>>>>>>> main\n");
@@ -1348,6 +1480,111 @@ mod tests {
             *segments = parse(&text("b changed"));
         }
         assert!(!merge.reaches(now, x, y));
+    }
+
+    /// The head says what is merged and how many conflicts are left, with
+    /// the agent's button and "…", which goes from one conflict to the next
+    /// by ⌥↓ and ⌥↑; once none is left Continue Merge is its one blue, and
+    /// those rows are dim. Each side has its Edit, and lines being written
+    /// have Cancel and Mark Resolved, with no sentence under the block.
+    #[test]
+    fn the_head_says_how_many_are_left_and_continue_is_its_blue_once_none_is() {
+        let told = Told {
+            doing: "Merging origin/main".into(),
+            title: "Merge of origin/main".into(),
+            continues: "Continue Merge".into(),
+            ours: "ms/retry-backoff".into(),
+            theirs: "origin/main".into(),
+            files: vec![ToldFile { path: "src/draw.rs".into(), kind: Kind::BothChanged, settled: None, by_lines: false }],
+            agent: None,
+        };
+        let text = "one\n<<<<<<< HEAD\nours a\n=======\ntheirs a\n>>>>>>> origin/main\ntwo\n<<<<<<< HEAD\nours b\n=======\ntheirs b\n>>>>>>> origin/main\n";
+        let mut merge = Merge::new(told);
+        merge.files[0].read = Read::Text { segments: parse(text), revision: [0; 32] };
+        let area = Rect { x: 0, y: 0, width: 2400, height: 1600 };
+        let theme = crate::app::theme::OLED;
+        let said = |words: &str, what: &str| words.lines().find_map(|line| Some(line.strip_prefix(what)?.strip_prefix(' ')?.splitn(5, ' ').nth(4)?.to_owned()));
+        let words = merge.describe(area, 2., &theme);
+        assert_eq!(said(&words, "merge doing").as_deref(), Some("Merging origin/main"), "{words}");
+        assert_eq!(said(&words, "merge left").as_deref(), Some("2 of 2 left"), "{words}");
+        assert_eq!(said(&words, "merge ask").as_deref(), Some("Ask an Agent to Resolve the Conflicts"), "{words}");
+        assert_eq!(said(&words, "merge more").as_deref(), Some("More"), "{words}");
+        assert!(said(&words, "merge continue").is_none() && !words.contains("merge next ") && !words.contains("merge previous "), "{words}");
+        for side in ["ours", "theirs"] {
+            assert_eq!(said(&words, &format!("merge edit 0 1 {side}")).as_deref(), Some("Edit"), "{words}");
+        }
+        assert!(!words.contains("merge foot") && !words.contains("Mark resolved"), "{words}");
+        let option = desktop::window::modifiers::OPTION;
+        let rows = |merge: &Merge| merge.offers().into_iter().map(|offered| (offered.title, offered.key, offered.off)).collect::<Vec<_>>();
+        assert_eq!(rows(&merge), [("Next Conflict".to_owned(), Some(("\u{f701}", option)), false), ("Previous Conflict".to_owned(), Some(("\u{f700}", option)), false)]);
+        // Lines written for the second block: Cancel and Mark Resolved.
+        merge.editing = Some((0, 1, multiline::Editor::code("ours b".into())));
+        merge.typed = merge.identity(Action::Mark(0, 1));
+        let words = merge.describe(area, 2., &theme);
+        assert_eq!(said(&words, "merge field 0 1").as_deref(), Some("ours b"), "{words}");
+        assert_eq!((said(&words, "merge cancel 0 1").as_deref(), said(&words, "merge mark 0 1").as_deref()), (Some("Cancel"), Some("Mark Resolved")), "{words}");
+        // None left: the tag says so, and Continue Merge takes the agent's place.
+        merge.editing = None;
+        if let Read::Text { segments, .. } = &mut merge.files[0].read {
+            for segment in segments.iter_mut() {
+                if let Segment::Block(block) = segment {
+                    block.resolved = Some(How::Ours);
+                }
+            }
+        }
+        let words = merge.describe(area, 2., &theme);
+        assert_eq!(said(&words, "merge left").as_deref(), Some("All 2 resolved"), "{words}");
+        assert_eq!(said(&words, "merge continue").as_deref(), Some("Continue Merge"), "{words}");
+        assert!(said(&words, "merge ask").is_none(), "{words}");
+        assert!(rows(&merge).iter().all(|(_, _, off)| *off), "{:?}", rows(&merge));
+    }
+
+    #[test]
+    fn a_block_written_and_read_again_is_still_one_of_all_there_were() {
+        let told = Told {
+            doing: "Merging origin/main".into(),
+            title: "Merge of origin/main".into(),
+            continues: "Continue Merge".into(),
+            ours: "ms/retry-backoff".into(),
+            theirs: "origin/main".into(),
+            files: vec![ToldFile { path: "src/draw.rs".into(), kind: Kind::BothChanged, settled: None, by_lines: false }],
+            agent: None,
+        };
+        let mut merge = Merge::new(told);
+        let area = Rect { x: 0, y: 0, width: 2400, height: 1600 };
+        let theme = crate::app::theme::OLED;
+        let said = |merge: &Merge, what: &str| {
+            let words = merge.describe(area, 2., &theme);
+            words.lines().find_map(|line| Some(line.strip_prefix(what)?.strip_prefix(' ')?.splitn(5, ' ').nth(4)?.to_owned())).unwrap_or_else(|| panic!("no {what} in {words}"))
+        };
+        let two = "one\n<<<<<<< HEAD\nours a\n=======\ntheirs a\n>>>>>>> origin/main\ntwo\n<<<<<<< HEAD\nours b\n=======\ntheirs b\n>>>>>>> origin/main\n";
+        merge.files[0].was_read(Read::Text { segments: parse(two), revision: [0; 32] });
+        assert_eq!(said(&merge, "merge left"), "2 of 2 left");
+        // The first block was taken and written; read again, the file has
+        // one block, of the two there were.
+        let one = "one\nours a\ntwo\n<<<<<<< HEAD\nours b\n=======\ntheirs b\n>>>>>>> origin/main\n";
+        merge.files[0].was_read(Read::Text { segments: parse(one), revision: [1; 32] });
+        assert_eq!(said(&merge, "merge left"), "1 of 2 left");
+        assert_eq!(said(&merge, "merge head 0"), "src/draw.rs 1 of 2 left");
+        // Git has it settled, and it is read again with none.
+        merge.files[0].told.settled = Some(("Resolved".into(), true));
+        merge.files[0].told.by_lines = true;
+        merge.files[0].was_read(Read::Text { segments: parse("one\nours a\ntwo\nours b\n"), revision: [2; 32] });
+        assert_eq!(said(&merge, "merge left"), "All 2 resolved");
+        assert_eq!(said(&merge, "merge head 0"), "src/draw.rs all 2 resolved");
+        assert_eq!(said(&merge, "merge file 0"), "✓ src/draw.rs | 2 blocks");
+        // A whole side taken says so, however many blocks it had.
+        merge.files[0].told = ToldFile { path: "src/draw.rs".into(), kind: Kind::BothChanged, settled: Some(("Took origin/main".into(), true)), by_lines: false };
+        assert_eq!(said(&merge, "merge head 0"), "src/draw.rs took origin/main");
+        assert_eq!(said(&merge, "merge left"), "All 2 resolved");
+        // In conflict again, as at a rebase's next stop, with one block:
+        // the two of before are not counted.
+        merge.files[0].told.settled = None;
+        merge.files[0].anew();
+        let again = "two\n<<<<<<< HEAD\nours c\n=======\ntheirs c\n>>>>>>> origin/main\n";
+        merge.files[0].was_read(Read::Text { segments: parse(again), revision: [3; 32] });
+        assert_eq!(said(&merge, "merge left"), "1 of 1 left");
+        assert_eq!(said(&merge, "merge head 0"), "src/draw.rs 1 left");
     }
 
     #[test]

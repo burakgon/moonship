@@ -56,6 +56,11 @@ impl Operation {
         }
     }
 
+    /// The name of the step that ends it: "Continue Merge".
+    pub fn continues(self) -> String {
+        continues(self.word())
+    }
+
     /// What it does while it waits, in a word.
     pub fn doing(self) -> &'static str {
         match self {
@@ -228,21 +233,11 @@ pub struct Row {
     pub status: char,
     pub staged: bool,
     pub unstaged: bool,
+    /// The whole file's lines, staged or not: its one row says them.
     pub lines: Option<(usize, usize)>,
-    /// Of a file staged in part (0.31): the lines of what is staged, and of
-    /// what is not. An older computer tells none.
-    pub halves: Option<((usize, usize), (usize, usize))>,
 }
 
 impl Row {
-    /// The lines a row of a group says: its own half's, where it is told.
-    pub fn lines_in(&self, staged: bool) -> Option<(usize, usize)> {
-        match self.halves {
-            Some((index, folder)) => Some(if staged { index } else { folder }),
-            None => self.lines,
-        }
-    }
-
     /// Both names of a renamed file: a commit needs the one that goes too.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         [self.from.as_str(), self.path.as_str()].into_iter().filter(|path| !path.is_empty())
@@ -481,13 +476,6 @@ impl State {
                 staged: flag(body, value, "staged")?,
                 unstaged: flag(body, value, "unstaged")?,
                 lines: pair(value),
-                halves: {
-                    let half = |key: &str| {
-                        let list = array(value, key)?;
-                        Some((number(body, list.first()?)? as usize, number(body, list.get(1)?)? as usize))
-                    };
-                    half("stagedLines").zip(half("unstagedLines"))
-                },
             })
         };
         let commit = |value: &Value| Commit::read(body, value);
@@ -523,7 +511,7 @@ impl State {
         // still listed: its row says how it was settled, with a way back.
         for settled in paused.iter().flat_map(|paused| &paused.settled) {
             if !files.iter().any(|row| row.path == settled.path) {
-                files.push(Row { path: settled.path.clone(), from: String::new(), status: '=', staged: true, unstaged: false, lines: Some((0, 0)), halves: None });
+                files.push(Row { path: settled.path.clone(), from: String::new(), status: '=', staged: true, unstaged: false, lines: Some((0, 0)) });
             }
         }
         Some(Self {
@@ -602,7 +590,6 @@ impl State {
                 staged,
                 unstaged: !staged,
                 lines: None,
-                halves: None,
             });
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -676,34 +663,36 @@ impl State {
         (!self.base.is_empty() && self.base != self.branch).then_some(&self.base)
     }
 
-    /// What the button says for a step: in sentence case, as every step's
-    /// button since 0.31.
+    /// What the button says for a step, in title case as every button and
+    /// menu row says it: "…" where a question comes first. Update from the
+    /// base asks nothing, so it has none.
     pub fn says(&self, step: Step) -> String {
+        let operation = self.paused.as_ref().map_or("", |paused| paused.operation.word());
         match step {
             Step::Commit if self.staged() == 0 => "Commit".into(),
-            Step::Commit => format!("Commit {}", files(self.staged())),
-            Step::Push => "Push branch".into(),
-            Step::Open => "Open pull request…".into(),
+            Step::Commit => format!("Commit {}", files_titled(self.staged())),
+            Step::Push => "Push Branch".into(),
+            Step::Open => "Open Pull Request…".into(),
             Step::View => format!("View #{}", self.pull.as_ref().map_or(0, |pull| pull.number)),
-            Step::Delete => "Delete workspace…".into(),
-            Step::Pull if self.behind == 1 => "Pull 1 commit".into(),
-            Step::Pull if self.behind > 1 => format!("Pull {} commits", self.behind),
+            Step::Delete => "Delete Workspace…".into(),
+            Step::Pull if self.behind == 1 => "Pull 1 Commit".into(),
+            Step::Pull if self.behind > 1 => format!("Pull {} Commits", self.behind),
             Step::Pull => "Pull".into(),
-            Step::Update => format!("Update from {}…", visible(self.base_name())),
-            Step::Replace => "Push and replace remote branch…".into(),
-            Step::Continue => format!("Continue {}", self.paused.as_ref().map_or("", |paused| paused.operation.word())).trim_end().into(),
-            Step::CommitPush => "Commit and push".into(),
-            Step::CommitPushOpen => "Commit, push and open pull request…".into(),
+            Step::Update => format!("Update from {}", visible(self.base_name())),
+            Step::Replace => "Push and Replace Remote Branch…".into(),
+            Step::Continue => continues(operation).trim_end().into(),
+            Step::CommitPush => "Commit and Push".into(),
+            Step::CommitPushOpen => "Commit, Push and Open Pull Request…".into(),
             Step::Rebase => format!("Rebase onto {}…", visible(self.base_name())),
-            Step::Amend => "Amend last commit…".into(),
-            Step::Abort => format!("Abort {}…", self.paused.as_ref().map_or("", |paused| paused.operation.word())),
-            Step::Discard => "Discard all changes…".into(),
-            Step::Switch => "Switch branch…".into(),
+            Step::Amend => "Amend Last Commit…".into(),
+            Step::Abort => format!("Abort {}…", titled(operation)).replace(" …", "…"),
+            Step::Discard => "Discard All Changes…".into(),
+            Step::Switch => "Switch Branch…".into(),
             Step::Fetch => "Fetch".into(),
-            Step::Stash => "Stash changes…".into(),
-            Step::Stashes => "Show stashes".into(),
+            Step::Stash => "Stash Changes…".into(),
+            Step::Stashes => "Show Stashes".into(),
             Step::Publish => "Publish to GitHub…".into(),
-            Step::Init => "Make it a Git repository".into(),
+            Step::Init => "Make It a Git Repository".into(),
         }
     }
 
@@ -740,13 +729,13 @@ impl State {
     /// and the line under it says why that cannot be now.
     pub fn idle(&self) -> String {
         match &self.paused {
-            Some(paused) => format!("Continue {}", paused.operation.word()),
+            Some(paused) => paused.operation.continues(),
             None if !self.files.is_empty() => self.says(Step::Commit),
             // Nowhere to push: no count of commits to push.
             None if self.ahead > 0 && !self.remoteless => self.says(Step::Push),
             // Pushed, with commits of its own and no pull request yet: one
             // is what would come, where this computer can open one.
-            None if self.published && self.has_commits() && self.pull.is_none() => "Open pull request".into(),
+            None if self.published && self.has_commits() && self.pull.is_none() => "Open Pull Request".into(),
             None => "Commit".into(),
         }
     }
@@ -809,6 +798,30 @@ impl State {
 
 pub fn files(count: usize) -> String {
     if count == 1 { "1 file".into() } else { format!("{count} files") }
+}
+
+/// The same in a button's name: "Commit 2 Files".
+pub fn files_titled(count: usize) -> String {
+    if count == 1 { "1 File".into() } else { format!("{count} Files") }
+}
+
+/// A word of Git's in a button's name, each part of it capital:
+/// "Cherry-Pick".
+pub fn titled(word: &str) -> String {
+    word.split('-')
+        .map(|part| {
+            let mut chars = part.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// The name of the step that ends a paused operation, of its word as Git
+/// calls it ("merge", "cherry-pick"): "Continue Merge". The panel's button
+/// and menu, the conflict view's head and the question before it say it so.
+pub fn continues(word: &str) -> String {
+    format!("Continue {}", titled(word))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

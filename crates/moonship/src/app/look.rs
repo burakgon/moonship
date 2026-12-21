@@ -229,6 +229,43 @@ pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind,
     p.sized(chevron, Icon::Down, 14., ink);
 }
 
+/// `split` with keys after its words ("Commit 2 Files ⌘⏎"), in their ink a
+/// quarter faded into the face as `keyed` draws them; the keys go first
+/// where the first face has no room for them. Where `more` is nought it is
+/// one face. Its words keep the heading's weight while it is off.
+#[allow(clippy::too_many_arguments)]
+pub fn split_keyed(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, key: &str, kind: Kind, state: State, theme: &Theme) {
+    if more > 0 {
+        split(p, r, more, "", kind, state, theme);
+    } else {
+        button(p, r, "", None, kind, state, theme);
+    }
+    let c = &theme.chrome;
+    let main = Rect { width: r.width - more, ..r };
+    let (ink, under) = match kind {
+        Kind::Primary => (theme.plane(0), c.label),
+        Kind::Main => (ON_FILL, theme.accent()),
+        Kind::DangerMain => (ON_FILL, danger_fill(theme)),
+        Kind::Danger => (theme.danger(), theme.plane(2)),
+        Kind::Plain => (c.label, theme.plane(2)),
+        Kind::Quiet => (c.secondary, theme.plane(1)),
+    };
+    // A step is named in the heading's weight, dim or not: the one that
+    // waits reads as the same step.
+    let (ink, _) = words_ink(ink, kind, state, theme);
+    let style = Style::Heading;
+    let key = if keyed_wide(words, false, key, p.scale) <= main.width { key } else { "" };
+    let keys = key_wide(key, p.scale);
+    let words_wide = ((style.wide(words) * p.scale).ceil() as i32).min(main.width - keys - p.px(12.)).max(0);
+    let x = main.x + (main.width - words_wide - keys) / 2;
+    p.text(Rect { x, width: words_wide + 1, ..main }, words, style, Align::Start, ink);
+    if !key.is_empty() {
+        let faded: Rgb = std::array::from_fn(|i| ((u16::from(ink[i]) * 3 + u16::from(under[i])) / 4) as u8);
+        let gap = p.px(7.);
+        p.text(Rect { x: x + words_wide + gap, width: keys - gap + 1, ..main }, key, Style::Message, Align::Start, faded);
+    }
+}
+
 /// A control's face and edge: the second plane, lit under the pointer
 /// and more when pressed; the ink's edge and ring while the keys are on it.
 fn face(p: &mut Paint<'_, '_>, r: Rect, radius: f64, ground: Rgb, state: State, theme: &Theme) {
@@ -627,6 +664,18 @@ pub fn check(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &The
             edge(p, r, 4., theme.strong_edge());
         }
     }
+}
+
+/// A check box of the drawing's size whose thing is in it in part: the
+/// ink's fill and a white dash, as a list's tick for a file staged down to
+/// some of its lines.
+pub fn check_part(p: &mut Paint<'_, '_>, r: Rect, state: State, theme: &Theme) {
+    if state.focus {
+        ring(p, r, 4., theme);
+    }
+    p.fill(r, 4., tint(theme.accent(), if state.off { 0x66 } else { 0xff }));
+    let (wide, high) = (p.px(8.), p.px(1.5).max(1));
+    p.fill(Rect { x: r.x + (r.width - wide) / 2, y: r.y + (r.height - high) / 2, width: wide, height: high }, 1., tint(ON_FILL, 0xff));
 }
 
 /// A tooltip under or over `anchor`: the name, and its key in a cap.

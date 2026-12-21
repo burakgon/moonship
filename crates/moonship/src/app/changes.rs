@@ -241,6 +241,11 @@ pub enum Offer {
     /// Every file open, or folded to its head.
     ExpandAll,
     CollapseAll,
+    /// The conflict view's: the agent asked to resolve what is left, and
+    /// the next conflict left, or the one before.
+    AskAgent,
+    NextConflict,
+    PreviousConflict,
 }
 
 /// A line of the menu: what it says, what it does, whether it is ticked,
@@ -254,6 +259,8 @@ pub struct Offered {
     /// A rule goes above it.
     pub rule: bool,
     pub heading: Option<&'static str>,
+    /// Shown, not to be chosen now.
+    pub off: bool,
 }
 
 /// The workspace a review is of, and how its computer is asked: 0.17 knows
@@ -1011,9 +1018,13 @@ impl Changes {
     /// apply, the notes deleted all at once or brought back. The notes
     /// themselves are in the head's Notes.
     pub fn offers(&self) -> Vec<Offered> {
+        // The conflict view has its own.
+        if let Some(merge) = &self.merge {
+            return merge.offers();
+        }
         let mut offers = Vec::new();
         let mut add = |title: &str, offer: Offer, ticked: Option<bool>, key: Option<(&'static str, usize)>, rule: bool| {
-            offers.push(Offered { title: title.into(), offer, ticked, key, rule, heading: None });
+            offers.push(Offered { title: title.into(), offer, ticked, key, rule, heading: None, off: false });
         };
         let shape = SHAPE.load(Relaxed);
         let shaped = !self.plain && self.home.call.clone().shaped(review::HIDE_SPACE).shape() != 0 && self.given.is_none();
@@ -1047,6 +1058,12 @@ impl Changes {
 
     pub fn take_offer(&mut self, view: View, offer: Offer) -> Outcome {
         match offer {
+            Offer::AskAgent => return self.merge.as_ref().map_or(Outcome::Stay, |merge| Outcome::Ask(merge.asked(), false)),
+            Offer::NextConflict | Offer::PreviousConflict => {
+                if let Some(merge) = &mut self.merge {
+                    merge.go_to(offer == Offer::PreviousConflict);
+                }
+            }
             Offer::Copy => return self.activate(view, Action::Copy),
             Offer::CopyPath => {
                 let path = self.front_file().map(|file| format!("{}/{}", self.home.folder.trim_end_matches('/'), file.path));

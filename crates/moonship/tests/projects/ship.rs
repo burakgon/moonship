@@ -1044,7 +1044,7 @@ fn a_repositorys_own_programs_are_listed_and_only_the_window_allows_them() {
     assert!(status.contains(r#""programs":{"version":1,"hash":""#) && status.contains(r#""key":"filter.x.clean""#), "{status}");
     assert_eq!(integer(&status, "files"), 1);
     let said = host.fails(&["projects", "discard", &id]);
-    assert!(said.contains("filter.x.clean") && said.contains("Allow, in the Changes panel"), "{said}");
+    assert!(said.contains("filter.x.clean") && said.contains("press Allow in the project’s Changes panel"), "{said}");
     let listed = host.ok(&["projects", "programs", &id]);
     let hash = field(&listed, "hash").to_owned();
     assert!(!mark.exists());

@@ -213,12 +213,10 @@ impl Viewer {
                 if asking.what == ShipAsked::Output
                     && let Some(writer) = self.commit_writer()
                 {
-                    asking.accept = format!("Ask {} to fix it", writer.by);
+                    asking.accept = format!("Ask {} to Fix It", writer.by);
                 }
                 self.ask_step(view, asking)
             }
-            Pressed::OpenFile(path) => self.open_changed_file(view, path),
-            Pressed::Group(under) => self.group_menu(view, under),
             Pressed::Commit(commit, web, under) => self.commit_menu(view, commit, web, under),
             Pressed::Hand(text) => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
@@ -270,7 +268,7 @@ impl Viewer {
             && let Some(under) = under
         {
             let mut menu = menu::Menu::new();
-            menu.caption("Cherry-pick onto");
+            menu.caption("Cherry-Pick onto");
             if branches.is_empty() {
                 menu.add("No other branch here", menu::Offer::Ship(Pick::Stash));
                 menu.off();
@@ -283,16 +281,6 @@ impl Viewer {
         if self.shipping.take_opening() {
             self.open_pull_request(view);
         }
-    }
-
-    /// The "…" of the Changes group.
-    fn group_menu(&mut self, view: View, under: Rect) {
-        let mut menu = menu::Menu::new();
-        menu.add("Stash changes…", menu::Offer::Ship(Pick::Stash));
-        menu.rule();
-        menu.add("Discard all changes…", menu::Offer::Step(Some(Step::Discard)));
-        menu.danger();
-        self.offer_at(view, menu, Some(under));
     }
 
     /// A commit's "…": copy its hash or message, open it on GitHub, its
@@ -310,11 +298,11 @@ impl Viewer {
         menu.add("Show Changes", menu::Offer::Ship(Pick::Show { key: commit.key, subject: commit.subject.clone() }));
         menu.rule();
         menu.add("Revert…", menu::Offer::Ship(Pick::Revert { hash: commit.hash.clone(), subject: commit.subject.clone() }));
-        menu.add("Cherry-pick onto…", menu::Offer::Ship(Pick::ChooseOnto { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+        menu.add("Cherry-Pick onto…", menu::Offer::Ship(Pick::ChooseOnto { hash: commit.hash.clone(), subject: commit.subject.clone() }));
         menu.add("Check Out This Commit…", menu::Offer::Ship(Pick::CheckOut { hash: commit.hash.clone(), subject: commit.subject.clone() }));
         if let Some(writer) = self.commit_writer() {
             menu.rule();
-            menu.add(format!("Ask {} to explain it", writer.by), menu::Offer::Ship(Pick::Explain { hash: commit.hash.clone(), subject: commit.subject.clone() }));
+            menu.add(format!("Ask {} to Explain It", writer.by), menu::Offer::Ship(Pick::Explain { hash: commit.hash.clone(), subject: commit.subject.clone() }));
         }
         self.offer_at(view, menu, Some(under));
     }

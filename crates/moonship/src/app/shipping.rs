@@ -461,6 +461,16 @@ impl Work {
         if self.trouble.as_ref().is_some_and(|(_, place)| *place != here.place()) {
             (self.trouble, self.refused) = (None, None);
         }
+        // The repository's own programs were allowed, asked for again, or
+        // changed: what a step said of them before no longer holds, and the
+        // notice over the changes says what does.
+        let programs = |state: &State| (state.programs.as_ref().map(|programs| programs.hash.clone()), state.programs_allowed);
+        if self.state.as_ref().is_some_and(|before| programs(before) != programs(&state)) {
+            (self.trouble, self.refused) = (None, None);
+            if let Some(form) = &mut self.form {
+                (form.problem, form.refused) = (None, None);
+            }
+        }
         match &mut self.notice {
             Some((_, place @ None)) => *place = Some(here.place()),
             Some((_, Some(place))) if *place != here.place() => self.notice = None,
@@ -481,7 +491,7 @@ impl Work {
         // The message is always open where there is something to commit
         // (0.31), but not while Git waits in the middle of something.
         if !state.files.is_empty() && state.paused.is_none() && self.form.is_none() && !self.older {
-            self.form = Some(Form::open(&state.files, self.draft.take()));
+            self.form = Some(Form::open(self.draft.take()));
             // Its preview proposes a first commit's words: asked at the
             // next look, with the window at hand.
             self.preview_due = true;
@@ -869,7 +879,7 @@ fn details(work: &Work, programs: &state::Programs) -> Asking {
         title: "Git hooks and helpers of this project".into(),
         lines,
         block,
-        accept: "Allow for this project".into(),
+        accept: "Allow for This Project".into(),
         check: None,
         key: String::new(),
     }
@@ -1002,10 +1012,7 @@ pub enum Outcome {
     Ask(Asking),
     /// Words for the agent of the workspace.
     Hand(String),
-    /// Since 0.31: a changed file itself, opened; the menu of the Changes
-    /// group; a commit's menu with the repository's address on GitHub.
-    OpenFile(String),
-    Group(Rect),
+    /// Since 0.31: a commit's menu with the repository's address on GitHub.
     Commit(state::Commit, Option<String>, Rect),
 }
 
@@ -1543,7 +1550,7 @@ impl Shipping {
                     let what = if hooks { "hooks" } else { "programs" };
                     let named = if names.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
                     let lines = vec![(false, format!("Committing here runs this repository’s own {what}{named}. They can run any program."))];
-                    let mut asked = asking(Asked::AllowCommit { hash: programs.hash.clone(), push, open }, format!("Run this repository’s {what} for this commit?"), lines, "Allow and commit");
+                    let mut asked = asking(Asked::AllowCommit { hash: programs.hash.clone(), push, open }, format!("Run this repository’s {what} for this commit?"), lines, "Allow and Commit");
                     asked.lines.push((false, "Allowed, they run at each commit of this project until you stop it in the panel.".into()));
                     return Outcome::Ask(asked);
                 }
@@ -1557,7 +1564,7 @@ impl Shipping {
                 if draft.is_some() {
                     work.draft = draft;
                 }
-                (work.form, work.plan) = (Some(Form::amending(&state.files)), None);
+                (work.form, work.plan) = (Some(Form::amending()), None);
                 work.scroll = 0.;
                 work.preview(view, true);
                 self.keys = true;
@@ -1647,7 +1654,7 @@ impl Shipping {
                 let verb = paused.operation.word();
                 let lines = vec![(false, format!("The branch and its files go back to how they were before the {verb} began, and so do changes made since it stopped to the files it brought."))];
                 let lost = paused.unresolved.len() < paused.conflicts.len() || paused.conflicts.is_empty() || !paused.settled.is_empty();
-                let asking = asking(Asked::Abort, format!("Abort the {verb}?"), lines, &format!("Abort {}", capital(verb)));
+                let asking = asking(Asked::Abort, format!("Abort the {verb}?"), lines, &format!("Abort {}", state::titled(verb)));
                 // What an agent resolved since the panel was read is lost too:
                 // the preview tells, and the yes is to it.
                 work.run(view, Some(Doing::Reading), move |connection, id| {
@@ -1722,9 +1729,9 @@ impl Shipping {
         let work = self.work().filter(|work| !work.offline() && work.doing().is_none())?;
         let state = work.state.as_ref().filter(|state| state.onward && state.paused.is_none())?;
         let row = state.files.iter().find(|row| row.path == path)?;
-        if let Some(form) = work.form.as_ref().filter(|form| form.chosen(row) && form.count(&state.files) > 1) {
-            let chosen: Vec<String> = state.files.iter().filter(|row| form.chosen(row)).flat_map(state::Row::paths).map(str::to_owned).collect();
-            return Some((format!("Discard Changes to {} Chosen Files…", form.count(&state.files)), chosen));
+        // Ticked, with others ticked: all of them, as they go into the commit.
+        if let Some(form) = work.form.as_ref().filter(|form| row.staged && row.status != 'U' && form.count(&state.files) > 1) {
+            return Some((format!("Discard Changes to {} Chosen Files…", form.count(&state.files)), form.named(&state.files)));
         }
         // A deleted file comes back, as VS Code and Orca say it.
         let title = if row.status == 'D' { "Restore File…" } else { "Discard Changes…" };
@@ -1747,7 +1754,7 @@ impl Shipping {
         let kind = paused.kind(path);
         let mut offers = scene::takes(state, paused, path);
         if kind.has(false) && kind.has(true) {
-            offers.push(("Mark as Resolved".into(), "keep"));
+            offers.push(("Mark Resolved".into(), "keep"));
             for (name, theirs) in scene::sides(state, paused) {
                 offers.push((format!("Show What {name} Changed"), if theirs { "see-theirs" } else { "see-ours" }));
             }
@@ -1794,7 +1801,7 @@ impl Shipping {
         let (title, lines, accept) = (
             format!("“{file}” still has Git’s markers. Mark it as resolved?"),
             vec![(true, "The markers are committed as they are.".to_owned())],
-            "Mark as Resolved".to_owned(),
+            "Mark Resolved".to_owned(),
         );
         let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Settle { path, how }, title, lines, block: Vec::new(), accept, check: None, key: String::new() };
         work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "resolve", asking, |asking, _| Ok(asking)));
@@ -1858,7 +1865,7 @@ impl Shipping {
             Operation::CherryPick => format!("Cherry-pick of “{onto}”"),
             Operation::Revert => format!("Revert of “{onto}”"),
         };
-        let continues = format!("Continue {}", paused.operation.word());
+        let continues = paused.operation.continues();
         let mut paths: Vec<&String> = paused.conflicts.iter().collect();
         for settled in &paused.settled {
             if !paths.contains(&&settled.path) {
@@ -1877,8 +1884,9 @@ impl Shipping {
                     Conflict::BothDeleted => ConflictKind::BothDeleted,
                     _ => ConflictKind::BothChanged,
                 };
+                let by_lines = settled.is_some_and(|settled| settled.took == state::Took::Edited);
                 let settled = settled.map(|settled| (scene::took(state, paused, settled), settled.undo));
-                ToldFile { path: path.clone(), kind, settled }
+                ToldFile { path: path.clone(), kind, settled, by_lines }
             })
             .collect();
         Some(MergeTold { doing: paused.title(), title, continues, ours, theirs, files, agent })
@@ -2018,7 +2026,7 @@ impl Shipping {
             Pick::CheckOut { hash, subject } => Outcome::Ask(asking(
                 Asked::Checkout { hash },
                 "Check out this commit?".into(),
-                vec![(false, format!("The folder shows the files as “{}” left them, on no branch. Switch branch goes back to one.", visible(&subject)))],
+                vec![(false, format!("The folder shows the files as “{}” left them, on no branch. Switch Branch goes back to one.", visible(&subject)))],
                 "Check Out",
             )),
             Pick::ChooseOnto { hash, subject } => {
@@ -2030,7 +2038,7 @@ impl Shipping {
                 Asked::Pick { hash, branch: onto.clone() },
                 format!("Cherry-pick onto {}?", visible(&onto)),
                 vec![(false, format!("“{}” is made again on top of {}. {branch} stays as it is.", visible(&subject), visible(&onto)))],
-                "Cherry-pick",
+                "Cherry-Pick",
             )),
             Pick::Show { key, subject } => Outcome::Show(Shown::Commit(key), subject),
             Pick::Explain { hash, subject } => Outcome::Hand(format!("Explain what commit {} (“{}”) on {branch} does and why, from its diff (git show {hash}). Change nothing.", &hash[..7.min(hash.len())], subject)),
@@ -2050,7 +2058,7 @@ impl Shipping {
                 Outcome::Ask(asking(
                     Asked::Stash { message: message.clone() },
                     "Stash your changes?".into(),
-                    vec![(false, format!("{} go to Git’s stash as “{}”, new ones too, and the folder is as the last commit left it. Show stashes brings them back.", capital(&state::files(count)), visible(&message)))],
+                    vec![(false, format!("{} go to Git’s stash as “{}”, new ones too, and the folder is as the last commit left it. Show Stashes brings them back.", capital(&state::files(count)), visible(&message)))],
                     "Stash",
                 ))
             }
@@ -2156,12 +2164,6 @@ impl Shipping {
                 let under = scene.place(Action::Next).or_else(|| scene.place(Action::More));
                 return under.map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
             }
-            Action::Staged(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::Show(Shown::File(row.path.clone()), String::new())),
-            Action::OpenFile(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::OpenFile(row.path.clone())),
-            Action::DiscardFile(at) => {
-                let files: Vec<String> = state.files.get(at).map(|row| row.paths().map(str::to_owned).collect()).unwrap_or_default();
-                return self.discard(view, files);
-            }
             Action::Stage(at) | Action::Unstage(at) => {
                 let Some(row) = state.files.get(at) else { return Outcome::Stay };
                 let paths: Vec<String> = row.paths().map(str::to_owned).collect();
@@ -2170,7 +2172,6 @@ impl Shipping {
             }
             Action::StageAll => return self.pick(view, Pick::Stage(Vec::new())),
             Action::UnstageAll => return self.pick(view, Pick::Unstage(Vec::new())),
-            Action::Group => return scene.place(Action::Group).map_or(Outcome::Stay, Outcome::Group),
             Action::BranchFirst => {
                 let now = work.branch_first();
                 work.branch_first = Some(!now);
@@ -2202,7 +2203,7 @@ impl Shipping {
                     title: "What the hook printed".into(),
                     lines: Vec::new(),
                     block: lines,
-                    accept: "Ask the agent to fix it".into(),
+                    accept: "Ask the Agent to Fix It".into(),
                     check: None,
                     key: String::new(),
                 });
@@ -2216,11 +2217,6 @@ impl Shipping {
             Action::Push => {
                 if let Some(plan) = work.plan.take() {
                     work.run(view, Some(Doing::Push), |connection, id| push(connection, id, Some(plan.key)));
-                }
-            }
-            Action::Turn(at) => {
-                if let (Some(form), Some(row)) = (&mut work.form, state.files.get(at)) {
-                    form.turn(row);
                 }
             }
             Action::File(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::Show(Shown::File(row.path.clone()), String::new())),
@@ -2441,7 +2437,7 @@ impl Shipping {
                 }
                 let row = match at {
                     Some(
-                        Action::File(at) | Action::Turn(at) | Action::Take(at, _) | Action::Resolve(at) | Action::Unsettle(at) | Action::Staged(at) | Action::OpenFile(at) | Action::DiscardFile(at) | Action::Stage(at) | Action::Unstage(at),
+                        Action::File(at) | Action::Take(at, _) | Action::Resolve(at) | Action::Unsettle(at) | Action::Stage(at) | Action::Unstage(at),
                     ) => self.work()?.state.as_ref()?.files.get(at),
                     _ => None,
                 };
@@ -2451,7 +2447,7 @@ impl Shipping {
                 self.held = at;
                 view.request_frame();
                 // A menu opens on the press, as everywhere.
-                if let Some(action @ (Action::More | Action::Resolve(_) | Action::CommitMenu(_) | Action::Group)) = at {
+                if let Some(action @ (Action::More | Action::Resolve(_) | Action::CommitMenu(_))) = at {
                     self.held = None;
                     return Some(self.press(view, action, &scene));
                 }
@@ -2461,8 +2457,8 @@ impl Shipping {
                 let held = self.held.take()?;
                 view.request_frame();
                 // The second click of a double click does nothing more but
-                // to turn a box back.
-                let counts = mouse.clicks <= 1 || matches!(held, Action::Turn(_));
+                // to turn a tick back.
+                let counts = mouse.clicks <= 1 || matches!(held, Action::Stage(_) | Action::Unstage(_));
                 Some(if at == Some(held) && counts { self.press(view, held, &scene) } else { Outcome::Stay })
             }
             _ => inside.then_some(Outcome::Stay),
