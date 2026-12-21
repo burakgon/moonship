@@ -678,7 +678,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "scheduled-tasks",
         name: "Scheduled Tasks",
-        source: Source::Copied("app/tasks_page.rs:1741 (input)"),
+        source: Source::Copied("app/tasks_page.rs:2228 (input)"),
         rows: &[
             row(&TABS, "Go to the next control, or the one before"),
             row(&ARROWS, "Go from task to task").when("with no form open"),

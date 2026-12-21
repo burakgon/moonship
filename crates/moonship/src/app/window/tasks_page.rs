@@ -2,6 +2,7 @@
 //! where what is chosen on it goes.
 use super::*;
 use super::menu::{Menu, Offer};
+use crate::app::page::Tone;
 use crate::app::tasks_page::{Outcome, Repeat, S, Section, TasksPage};
 
 impl Viewer {
@@ -57,6 +58,7 @@ impl Viewer {
     pub(super) fn close_tasks_page(&mut self, view: View) {
         self.tasks_page = None;
         native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
         view.request_frame();
     }
 
@@ -124,10 +126,27 @@ impl Viewer {
             }
             _ => return false,
         }
+        // A tip of the page goes when the pointer leaves it.
+        if page.tipped && (matches!(event, Event::Mouse(_)) && !mine || matches!(event, Event::Left)) {
+            page.tipped = false;
+            view.tool_tip(None);
+        }
         if !mine {
             return false;
         }
-        match page.input(view, event, room, self.glyphs.scale) {
+        let outcome = page.input(view, event, room, self.glyphs.scale);
+        // The tip of the icon under the pointer: "…", ×, and the keys of
+        // what has them.
+        if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseKind::Moved
+        {
+            let tip = page.tip(room, self.glyphs.scale, mouse.x, mouse.y);
+            if tip.is_some() || page.tipped {
+                view.tool_tip(tip.as_deref());
+            }
+            page.tipped = tip.is_some();
+        }
+        match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_tasks_page(view),
             Outcome::Menu(which, under) => {
@@ -164,9 +183,9 @@ impl Viewer {
                     self.close_tasks_page(view);
                     self.visit_terminal(view, &route, terminal);
                 } else if session.is_empty() {
-                    page.say("Its Terminal is closed, and its agent kept no conversation to go on with.");
+                    page.say("Its Terminal is closed, and its agent kept no conversation to go on with.", Tone::Warn);
                 } else if !route.same(&self.connection) {
-                    page.say("Its Terminal is closed: bring that computer in front to go on with its conversation.");
+                    page.say("Its Terminal is closed: bring that computer in front to go on with its conversation.", Tone::Warn);
                 } else {
                     self.close_tasks_page(view);
                     let conversation = crate::app::conversations::Conversation {

@@ -55,6 +55,9 @@ pub enum Part {
     Lead,
     /// A control the page draws itself in room the head keeps for it.
     Slot(usize),
+    /// A control the page draws itself at the start of the state's line
+    /// (a task's switch).
+    Ahead,
     Search,
     Plain(usize),
     Main,
@@ -90,6 +93,7 @@ impl Part {
             Part::End => "end".into(),
             Part::Lead => "lead".into(),
             Part::Slot(n) => format!("slot-{n}"),
+            Part::Ahead => "ahead".into(),
             Part::Search => "search".into(),
             Part::Plain(n) => format!("button-{n}"),
             Part::Main => "main".into(),
@@ -289,6 +293,9 @@ pub struct Button<'a> {
     /// Its keys, said in the tip's cap.
     pub key: &'a str,
     pub off: bool,
+    /// Bare words, no face until the pointer is on it: a form's Cancel
+    /// beside its blue Save.
+    pub quiet: bool,
 }
 
 impl<'a> Button<'a> {
@@ -362,6 +369,9 @@ pub struct Head<'a> {
     pub state: &'a [Bit<'a>],
     /// The state on a second line, under the name.
     pub second: bool,
+    /// Room in points at the start of the state's line for a control the
+    /// page draws itself (`Part::Ahead`).
+    pub ahead: f64,
     /// Room in points for controls the page draws itself, before the
     /// search field.
     pub slots: &'a [f64],
@@ -486,7 +496,7 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     let named = h.lead.map_or_else(|| wide(Style::Headline, h.name, scale_), |lead| look::select_wide(lead, scale_));
     let tagged = h.number.map_or(0, |n| wide(Style::Task, n, scale_) + px(10.)) + h.tag.map_or(0, |(t, _)| wide(Style::Count, t, scale_) + px(16. + 10.));
     let mut floor = left + if h.tile.is_some() { px(28. + 10.) } else { 0 } + named.min(px(200.)) + tagged;
-    if !h.second && (!h.state.is_empty() || h.question.is_some()) {
+    if h.question.is_some() || !h.second && !h.state.is_empty() {
         floor += px(10. + 60.);
     }
     if let Some(q) = &h.question {
@@ -613,7 +623,7 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     }
     let number_w = h.number.map_or(0, |n| wide(Style::Task, n, scale_) + px(10.));
     let tag_w = h.tag.map_or(0, |(t, _)| wide(Style::Count, t, scale_) + px(16. + 10.));
-    let after = if h.second || h.state.is_empty() && h.question.is_none() { 0 } else { px(10. + 60.) };
+    let after = if h.question.is_some() || !h.second && !h.state.is_empty() { px(10. + 60.) } else { 0 };
     let room = (limit - x - number_w - tag_w - after).max(px(40.)).min((limit - x).max(0));
     if !h.name.is_empty() && room >= px(24.) {
         let w = wide(Style::Headline, h.name, scale_).min(room);
@@ -634,12 +644,28 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
         laid.words.push((Part::Tag, t.into()));
         x += tag_w;
     }
-    let (state_line, style) = match line2 {
+    let (mut state_line, style) = match line2 {
         Some(line) => (line, Style::Message),
         None => (Rect { x, ..line1 }, Style::Quiet),
     };
+    // A question in a head of two lines stands before its answers, in
+    // their line, after the name; the state stays under the name, as it
+    // still holds until the question is answered.
+    let mut limit = limit;
+    if let Some(q) = h.question.as_ref().filter(|_| h.second) {
+        let w = wide(Style::Quiet, q.words, scale_).min((limit - x).max(0));
+        laid.spots.put(Part::Words, Rect { x: limit - w, width: w, ..at(0, 0) });
+        laid.words.push((Part::Words, cut(Style::Quiet, q.words, w, scale_)));
+        // The state under the name stops before them.
+        limit -= w + gap;
+    }
+    if h.ahead > 0. && limit - state_line.x >= px(h.ahead) {
+        let high = px(20.);
+        laid.spots.put(Part::Ahead, Rect { x: state_line.x, y: state_line.y + (state_line.height - high) / 2, width: px(h.ahead), height: high });
+        state_line.x += px(h.ahead + GAP);
+    }
     let room = limit - state_line.x;
-    if let Some(q) = &h.question {
+    if let Some(q) = h.question.as_ref().filter(|_| !h.second) {
         let w = wide(Style::Quiet, q.words, scale_).min(room.max(0));
         laid.spots.put(Part::Words, Rect { width: w, ..state_line });
         laid.words.push((Part::Words, cut(Style::Quiet, q.words, w, scale_)));
@@ -706,11 +732,15 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
             }
             Part::Words => {
                 if let Some(q) = &h.question {
-                    p.text(Rect { width: at.width + 1, ..at }, shown(part), Style::Quiet, Align::Start, if q.danger { theme.danger() } else { c.label });
+                    // Red where it stands in for the state; beside the
+                    // name, the red answer says it, and the words are the
+                    // state's ink.
+                    let ink = if h.second { c.secondary } else if q.danger { theme.danger() } else { c.label };
+                    p.text(Rect { width: at.width + 1, ..at }, shown(part), Style::Quiet, Align::Start, ink);
                     say(part, at, q.words);
                 }
             }
-            Part::Slot(_) => say(part, at, ""),
+            Part::Slot(_) | Part::Ahead => say(part, at, ""),
             Part::Search => {
                 if let Some(s) = &h.search {
                     look::search(p, at, s.hint, s.typed, s.key, lit.state(part), theme);
@@ -726,17 +756,23 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                         p.sized(at, icon, 15., if state.hover { c.label } else { c.secondary });
                     }
                 } else {
-                    look::button(p, at, b.words, b.icon, Kind::Plain, state, theme);
+                    look::button(p, at, b.words, b.icon, if b.quiet { Kind::Quiet } else { Kind::Plain }, state, theme);
                 }
                 say(part, at, if b.words.is_empty() { b.tip } else { b.words });
             }
             Part::Main => {
                 let Some(m) = &h.main else { continue };
-                let kind = if m.danger { Kind::DangerMain } else { Kind::Primary };
+                let kind = if m.danger { Kind::DangerMain } else { Kind::Main };
                 let over = lit.hover == Some(Part::Main) || lit.hover == Some(Part::MainArrow);
                 let state = State { hover: over, ..lit.state(part) }.off(m.off);
                 match laid.spots.rect(Part::MainArrow) {
                     Some(arrow) => look::split(p, Rect { width: arrow.x + arrow.width - at.x, ..at }, arrow.width, m.words, kind, state, theme),
+                    // Cut to its room: the icon goes first, then the words'
+                    // end, so they never run past the face.
+                    None if look::button_wide(m.words, m.icon.is_some(), p.scale) > at.width => {
+                        let words = cut(Style::Heading, m.words, at.width - p.px(22.), p.scale);
+                        look::button(p, at, &words, None, kind, state, theme);
+                    }
                     None => look::button(p, at, m.words, m.icon, kind, state, theme),
                 }
                 say(part, at, m.words);
@@ -749,14 +785,15 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                 say(part, at, "");
             }
             Part::Close => {
-                look::close(p, at, lit.hover == Some(part), theme);
+                look::cross(p, at, lit.hover == Some(part), theme);
                 say(part, at, "");
             }
             Part::Cancel | Part::Go => {
                 let Some(q) = &h.question else { continue };
                 let (words, kind) = match part {
-                    Part::Cancel => (q.cancel, Kind::Plain),
-                    _ => (q.go, if q.danger { Kind::DangerMain } else { Kind::Primary }),
+                    // Bare: the answer beside it is the one filled.
+                    Part::Cancel => (q.cancel, Kind::Quiet),
+                    _ => (q.go, if q.danger { Kind::DangerMain } else { Kind::Main }),
                 };
                 look::button(p, at, words, None, kind, lit.state(part), theme);
                 say(part, at, words);
@@ -1073,9 +1110,13 @@ mod tests {
         Bit { words: "by dev · updated 6h ago", icon: None, tone: Tone::Plain, mono: false, tail: true, short: false },
     ];
     const PLAIN: [Button<'static>; 2] = [
-        Button { words: "Refresh", icon: None, tip: "", key: "", off: false },
-        Button { words: "", icon: Some(Icon::Browser), tip: "Open on GitHub", key: "", off: false },
+        Button { words: "Refresh", icon: None, tip: "", key: "", off: false, quiet: false },
+        Button { words: "", icon: Some(Icon::Browser), tip: "Open on GitHub", key: "", off: false, quiet: false },
     ];
+
+    const TASK_STATE: [Bit<'static>; 1] = [Bit { words: "On · next Tomorrow 09:00, in 14 hours", icon: None, tone: Tone::Plain, mono: false, tail: false, short: false }];
+    const TASK_PLAIN: [Button<'static>; 2] = [Button { words: "Run Now", icon: Some(Icon::Play), tip: "", key: "", off: false, quiet: false }, Button { words: "Edit", icon: None, tip: "", key: "", off: false, quiet: false }];
+    const DELETE: Question<'static> = Question { words: "Delete “Nightly review”? Its history goes; the workspaces its runs made stay.", cancel: "Cancel", go: "Delete", danger: true };
 
     /// Every head the pages will have, as full as they come.
     fn heads() -> Vec<Head<'static>> {
@@ -1086,6 +1127,8 @@ mod tests {
             Head { lead: Some("This Branch"), state: &STATE[..2], slots: &[120., 236.], main: Some(Main::new("Commit and Push")), more: true, ..Head::default() },
             Head { name: "Issues", state: &STATE[3..], main: Some(Main::new("New Issue")), close: true, ..Head::default() },
             Head { name: "Close #128?", question: Some(Question { words: "It closes without merging; its branch stays.", cancel: "Cancel", go: "Close Pull Request", danger: true }), close: true, ..Head::default() },
+            Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., plain: &TASK_PLAIN, more: true, ..Head::default() },
+            Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., question: Some(DELETE), ..Head::default() },
         ]
     }
 
@@ -1153,6 +1196,26 @@ mod tests {
     }
 
     #[test]
+    fn a_question_in_a_head_of_two_lines_stands_beside_the_name_and_the_state_stays_under_it() {
+        let h = Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., question: Some(DELETE), ..Head::default() };
+        let laid = head_at(Rect { x: 0, y: 0, width: px(1100.), height: px(HEAD_TWO) }, &h, SCALE);
+        let (name, words, ahead, state, cancel) = (laid.spots.rect(Part::Name).unwrap(), laid.spots.rect(Part::Words).unwrap(), laid.spots.rect(Part::Ahead).unwrap(), laid.spots.rect(Part::Bit(0)).unwrap(), laid.spots.rect(Part::Cancel).unwrap());
+        assert_eq!(laid.shown(Part::Words), Some(DELETE.words), "it is all said where there is room");
+        assert!(words.y == cancel.y && words.height == cancel.height && words.x > name.x + name.width && words.x + words.width <= cancel.x, "{name} {words} {cancel}");
+        // The switch first on the line under the name, then the state.
+        assert!(ahead.y > name.y + name.height / 2 && ahead.x == name.x && state.x >= ahead.x + ahead.width && laid.shown(Part::Bit(0)) == Some(TASK_STATE[0].words), "{ahead} {state}");
+        assert!(laid.spots.at(ahead.x + 1, ahead.y + 1) == Some(Part::Ahead), "the page's control there is pressed");
+        // Narrow, the question is cut, never the name to nothing.
+        let narrow = head_at(Rect { x: 0, y: 0, width: px(620.), height: px(HEAD_TWO) }, &h, SCALE);
+        assert!(narrow.shown(Part::Words).is_some_and(|w| w.ends_with('…')) && narrow.shown(Part::Name).is_some(), "{:?}", narrow.words);
+        // The words are the state's ink beside the name; the answer is red.
+        let mut marks = Vec::new();
+        head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, &h, Lit::default(), &DARK, &mut quiet);
+        assert!(marks.iter().any(|m| matches!(m, Mark::Label { text, color, .. } if text == DELETE.words && *color == DARK.chrome.secondary)));
+        assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == laid.spots.rect(Part::Go).unwrap().x && color[..3] != DARK.accent())));
+    }
+
+    #[test]
     fn plain_buttons_fold_into_more_before_the_main_action_moves() {
         let h = &heads()[0];
         let wide_laid = head_at(Rect { x: 0, y: 0, width: px(1736.), height: px(HEAD_TWO) }, h, SCALE);
@@ -1170,16 +1233,17 @@ mod tests {
     fn every_icon_only_part_has_a_tip() {
         let rows = [Tab { words: "Needs You", count: Some(3), bad: false }, Tab { words: "Open", count: Some(8), bad: false }, Tab { words: "Review Requested", count: Some(2), bad: false }, Tab { words: "Closed", count: None, bad: false }];
         let row_ = Row { tabs: &rows, chosen: Some(1), ..Row::default() };
-        let mut all: Vec<Spots> = Vec::new();
+        // Each with its head's buttons, to know which are icons alone.
+        let mut all: Vec<(Spots, &[Button<'_>])> = Vec::new();
         for h in heads() {
             for width in [300., 900., 1736.] {
-                all.push(head_at(Rect { x: 0, y: 0, width: px(width), height: px(h.high()) }, &h, SCALE).spots);
+                all.push((head_at(Rect { x: 0, y: 0, width: px(width), height: px(h.high()) }, &h, SCALE).spots, h.plain));
             }
         }
-        all.push(row_at(Rect { x: 0, y: 0, width: px(260.), height: px(TAB_ROW) }, &row_, SCALE).spots);
-        for spots in &all {
+        all.push((row_at(Rect { x: 0, y: 0, width: px(260.), height: px(TAB_ROW) }, &row_, SCALE).spots, &[]));
+        for (spots, plain) in &all {
             for (part, r) in &spots.parts {
-                let icon_only = matches!(part, Part::More | Part::Close | Part::MainArrow | Part::MoreTabs) || matches!(part, Part::Plain(i) if PLAIN.get(*i).is_some_and(|b| b.words.is_empty()));
+                let icon_only = matches!(part, Part::More | Part::Close | Part::MainArrow | Part::MoreTabs) || matches!(part, Part::Plain(i) if plain.get(*i).is_some_and(|b| b.words.is_empty()));
                 if icon_only {
                     let tip = spots.tip(r.x + 1, r.y + 1);
                     assert!(tip.as_deref().is_some_and(|tip| !tip.is_empty()), "{part:?} has no tip");

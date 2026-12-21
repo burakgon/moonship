@@ -70,10 +70,46 @@ fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
     app.ask("commit Weekly notes");
     see(&mut app, "Weekly notes\n");
     app.click("tasks row Nightly review");
-    see(&mut app, "What you wrote for the new task is kept: New task brings it back.");
+    see(&mut app, "What you wrote for the new task is kept: New Task brings it back.");
     app.ask("command 401");
     see(&mut app, "What you wrote before is back, as you left it.");
     assert!(app.scene().contains(" Weekly notes\n"), "{}", app.scene());
+}
+
+#[test]
+fn a_task_is_switched_from_its_head_and_deleted_by_the_question_asked_there() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 401");
+    see(&mut app, "\ntasks field Name ");
+    app.ask("commit Nightly review");
+    see(&mut app, "Nightly review\n");
+    app.click("tasks field Words");
+    app.ask("commit Review the commits since yesterday.");
+    see(&mut app, "Review the commits since yesterday.");
+    app.click("tasks button Save");
+    see(&mut app, "\ntasks row Nightly review ");
+    // Its switch is in its head, under its name; its row has none.
+    see(&mut app, "\ntasks switch Nightly review ");
+    assert!(app.scene().lines().any(|line| line.starts_with("tasks says ") && line.ends_with(" Off")), "{}", app.scene());
+    // The press reaches its Core, which switches the task on; where the
+    // window is a program in a Terminal to it (tests run in one on a
+    // developer's computer), it refuses, and the refusal is the notice,
+    // in trouble's tone.
+    app.click("tasks switch Nightly review");
+    until(|| {
+        host.ok(&["tasks", "list"]).contains(r#""on":true"#)
+            || app.scene().lines().any(|line| line.starts_with("tasks notice Bad ") && line.contains("cannot switch a task on"))
+    });
+    // Delete… asks in the head, in place of its buttons.
+    app.click("tasks button More");
+    app.choose("Delete…");
+    see(&mut app, "Its history goes; the workspaces its runs made stay.");
+    assert!(!app.scene().contains("\ntasks button Run Now "), "{}", app.scene());
+    app.click("tasks button Delete");
+    until(|| !host.ok(&["tasks", "list"]).contains(r#""id":"#));
 }
 
 #[test]
@@ -171,10 +207,10 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     app.choose("Repeat This…");
     see(&mut app, "\ntasks field Words ");
     assert!(app.scene().lines().any(|line| line.starts_with("tasks field Words ") && line.ends_with(" Review the commits since yesterday.")), "{}", app.scene());
-    see(&mut app, " One conversation, a new message each run\n");
+    see(&mut app, " One Conversation, a New Message Each Run\n");
     see(&mut app, " Nightly review · Claude Code\n");
     // Its profile is the form's too, where each run is a new workspace.
     app.click("tasks select Where");
-    app.choose("A new workspace each run");
+    app.choose("A New Workspace Each Run");
     until(|| app.scene().lines().any(|line| line.starts_with("tasks select Agent ") && line.ends_with(" Claude Code")));
 }

@@ -4,7 +4,6 @@
 //! and the form a task is made and changed in. A computer answers for its
 //! own tasks, in its own clock's words: the page asks, off the main thread,
 //! and shows what it heard.
-use super::agents::Look;
 use super::card::{self, Paint, tint};
 use super::connection::Connection;
 use super::glyphs::Style;
@@ -12,6 +11,7 @@ use super::icons::Icon;
 use super::look::{self as the, State as Face_};
 use super::multiline::Editor;
 use super::new_tab::Profile;
+use super::page::{self, Bit, Button, Head, HeadLaid, Lit, Main, Notice, NoticeLaid, Question, Row, RowLaid, Search, Tab, Tone};
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::text_field::TextField;
@@ -23,13 +23,18 @@ use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, mod
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const HEAD: f64 = 56.;
-const LIST: f64 = 244.;
+const LIST: f64 = 300.;
 const ROW: f64 = 50.;
 const PAD: f64 = 22.;
 const LINE: f64 = 19.;
 /// Said where a new task's form went aside.
-const KEPT: &str = "What you wrote for the new task is kept: New task brings it back.";
+const KEPT: &str = "What you wrote for the new task is kept: New Task brings it back.";
+/// The page's main action, in its head.
+const NEW: &str = "New Task";
+/// The room a task's switch has in its head, in points.
+const SWITCH: f64 = 30.;
+/// How long a notice of the page stays.
+const NOTICE_FOR: Duration = Duration::from_secs(8);
 /// How often the page asks again while it is open: the next run and the
 /// last result change by themselves.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -38,12 +43,12 @@ const AGAIN: Duration = Duration::from_secs(5);
 const LIMITS: [u32; 8] = [0, 10, 30, 60, 120, 240, 480, 1440];
 const KINDS: [(&str, &str); 7] = [
     ("once", "Once"),
-    ("every", "Every few minutes or hours"),
-    ("daily", "Every day"),
+    ("every", "Every Few Minutes or Hours"),
+    ("daily", "Every Day"),
     ("weekdays", "Weekdays"),
-    ("weekly", "Weekly, on chosen days"),
+    ("weekly", "Weekly, on Chosen Days"),
     ("monthly", "Monthly"),
-    ("cron", "As a cron line says"),
+    ("cron", "As a Cron Line Says"),
 ];
 const SHORT_DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -93,18 +98,21 @@ pub enum Spot {
     RunNow,
     Stop,
     Edit,
-    /// The "…" of the task chosen: Duplicate, Delete….
+    /// The "…" of the task chosen: what its head has no room for,
+    /// Duplicate, Delete….
     Actions,
+    /// The "…" of the page's head, where it has no room for its New Task
+    /// or its search.
+    PageMore,
     DeleteYes,
     DeleteNo,
     /// The list's search, and its filters; the filters of the runs.
     Search,
     Shown(Shown),
     RunsShown(RunsShown),
-    /// A run opened or closed; its conversation; the task again.
+    /// A run opened or closed; its conversation.
     Unfold(usize),
     OpenRun(usize),
-    RunAgain,
     /// One to start from, on the empty page.
     Template(usize),
     /// The form's fold of the rest.
@@ -116,7 +124,6 @@ pub enum Spot {
     Select(S),
     Day(u8),
     CatchUp,
-    May(May),
     Save,
     Cancel,
 }
@@ -147,8 +154,12 @@ pub enum S {
     Kind,
     Limit,
     Overlap,
+    /// What its agent may do.
+    May,
     /// The "…" of the task chosen.
     Actions,
+    /// The "…" of the page's head.
+    Page,
 }
 
 /// What the window is to do for the page.
@@ -465,8 +476,9 @@ pub struct TasksPage {
     answers: mpsc::Receiver<Answer>,
     tell: mpsc::Sender<Answer>,
     asked: Option<Instant>,
-    /// What a press did not do, said in the foot of the detail.
-    notice: Option<(String, Instant)>,
+    /// What a press did or did not do, said in the notice line for a
+    /// while, in the tone given where it was said.
+    notice: Option<(String, Tone, Instant)>,
     deleting: bool,
     list_scroll: i32,
     detail_scroll: i32,
@@ -481,38 +493,139 @@ pub struct TasksPage {
     runs_shown: RunsShown,
     /// The run opened to all it said, by its id.
     opened: Option<String>,
+    /// What a head had no room for when its "…" was pressed: its menu
+    /// offers them first.
+    folded: Vec<Spot>,
+    /// Whether the window shows a tip of this page, to take it away once
+    /// the pointer leaves the page.
+    pub tipped: bool,
 }
 
 /// What the page lays out: its parts, each where it is.
 struct Layout {
     sheet: Rect,
-    title: Rect,
-    new: Rect,
-    close: Rect,
+    /// The page's head; the row of its tabs, where there is a list.
+    top: Top,
+    head: HeadLaid,
+    tabs: Option<RowLaid>,
     list: Rect,
+    /// The right of the list, and where its content shows: under the
+    /// form's head, which stays.
+    pane: Rect,
     detail: Rect,
+    /// The head of the task chosen or of the form.
+    inner: Option<(HeadLaid, Inner)>,
+    notice: Option<(NoticeLaid, Tone, String)>,
     rows: Vec<(Spot, Rect)>,
     parts: Vec<(Part, Rect)>,
     scale: f64,
 }
 
+/// The page's head as it is now: its search where there is a list, and
+/// New Task its blue action unless the form's Save is.
+#[derive(Clone, Copy)]
+struct Top {
+    search: bool,
+    typed: bool,
+    plain_new: bool,
+    /// The search has the keys or holds words in a head too narrow for
+    /// it beside the name: the name gives way.
+    nameless: bool,
+}
+
+impl Top {
+    fn with<R>(self, f: impl FnOnce(&Head<'_>) -> R) -> R {
+        let key = super::shortcuts::label(super::menus::Command::NewScheduledTask);
+        let new = [Button { words: NEW, icon: Some(Icon::Plus), key: &key, ..Button::default() }];
+        f(&Head {
+            name: if self.nameless { "" } else { PAGE_TITLE },
+            search: self.search.then_some(Search { hint: "Search tasks", typed: self.typed, key: "", wide: 240., least: if self.nameless { 96. } else { 120. } }),
+            plain: if self.plain_new { &new } else { &[] },
+            main: (!self.plain_new).then(|| Main { icon: Some(Icon::Plus), key: &key, ..Main::new(NEW) }),
+            close: true,
+            rule: true,
+            ..Head::default()
+        })
+    }
+
+    fn spot(part: page::Part) -> Option<Spot> {
+        match part {
+            page::Part::Main | page::Part::Plain(0) => Some(Spot::New),
+            page::Part::Close => Some(Spot::Close),
+            page::Part::Search => Some(Spot::Search),
+            page::Part::More => Some(Spot::PageMore),
+            _ => None,
+        }
+    }
+}
+
+/// The head in the detail: of the task chosen, its switch and when it
+/// runs next under its name, and the delete question where it is asked;
+/// or of the form.
+enum Inner {
+    Task { at: usize, id: String, name: String, state: String, on: bool, running: bool, asking: Option<String> },
+    Form { editing: bool, saved: bool, sending: bool },
+}
+
+impl Inner {
+    fn with<R>(&self, f: impl FnOnce(&Head<'_>) -> R) -> R {
+        match self {
+            Inner::Task { name, state, running, asking, .. } => {
+                let bits = [Bit::new(state)];
+                let run = if *running { Button::words("Stop Run") } else { Button { icon: Some(Icon::Play), ..Button::words("Run Now") } };
+                let plain = [run, Button::words("Edit")];
+                let question = asking.as_deref().map(|words| Question { words, cancel: "Cancel", go: "Delete", danger: true });
+                f(&Head { name, state: &bits, second: true, ahead: SWITCH, plain: &plain, more: true, question, ..Head::default() })
+            }
+            // A task being changed is saved as it changes: Done leaves.
+            Inner::Form { editing: true, saved, .. } => {
+                let bits = [Bit::new("Saved").icon(Icon::Complete, Tone::Good)];
+                f(&Head { name: "Edit Task", state: if *saved { &bits } else { &[] }, main: Some(Main::new("Done")), ..Head::default() })
+            }
+            Inner::Form { sending, .. } => {
+                let plain = [Button { quiet: true, ..Button::words("Cancel") }];
+                let main = Main { off: *sending, key: "⌘↩", ..Main::new(if *sending { "Saving…" } else { "Save" }) };
+                f(&Head { name: "New Task", plain: &plain, main: Some(main), ..Head::default() })
+            }
+        }
+    }
+
+    fn spot(&self, part: page::Part) -> Option<Spot> {
+        use page::Part as P;
+        match (self, part) {
+            (Inner::Task { at, id, .. }, P::Ahead) => Some(Spot::Switch(*at, id.clone())),
+            (Inner::Task { running: true, .. }, P::Plain(0)) => Some(Spot::Stop),
+            (Inner::Task { .. }, P::Plain(0)) => Some(Spot::RunNow),
+            (Inner::Task { .. }, P::Plain(1)) => Some(Spot::Edit),
+            (Inner::Task { .. }, P::More) => Some(Spot::Actions),
+            (Inner::Task { .. }, P::Cancel) => Some(Spot::DeleteNo),
+            (Inner::Task { .. }, P::Go) => Some(Spot::DeleteYes),
+            (Inner::Form { editing: true, .. }, P::Main) => Some(Spot::Cancel),
+            (Inner::Form { .. }, P::Plain(0)) => Some(Spot::Cancel),
+            (Inner::Form { .. }, P::Main) => Some(Spot::Save),
+            _ => None,
+        }
+    }
+}
+
+fn tab_spot(part: page::Part) -> Option<Spot> {
+    match part {
+        page::Part::Tab(n) => Shown::ALL.get(n).map(|shown| Spot::Shown(*shown)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Part {
-    /// What the head says after its title.
-    HeadLine(String),
     Heading(String),
     Row { section: usize, id: String },
-    Search,
     Chip(Spot, String, bool),
-    Title(String),
     Words(String, Ink, Style),
     Caption(String),
-    Button(Spot, String, Look),
-    /// A run's button: Open, Run again.
+    /// Words pressed as a link: Add Files….
+    Link(Spot, String),
+    /// A run's button: Open.
     Small(Spot, String),
-    Switch(Spot, bool),
-    /// The ground of the task's facts.
-    FactsBox,
     /// A run: its lines, all of them where it is opened.
     RunRow { n: usize, lines: Vec<String>, open: bool },
     Template(usize),
@@ -524,13 +637,8 @@ enum Part {
     Select(S, String),
     Day(u8, bool),
     Check(Spot, bool, String),
-    Choice(May, bool),
     /// A fact of the task: its name, its lines.
     Pair(String, Vec<String>, Ink),
-    /// A change was kept: a tick and Saved.
-    Saved,
-    #[allow(dead_code)]
-    Rule,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -649,6 +757,8 @@ impl TasksPage {
             shown: Shown::All,
             runs_shown: RunsShown::All,
             opened: None,
+            folded: Vec::new(),
+            tipped: false,
         }
     }
 
@@ -745,10 +855,10 @@ impl TasksPage {
                                 self.chosen = Some((*at, id));
                             }
                             if verb == "run" {
-                                self.notice = Some(("It starts in a moment.".into(), Instant::now()));
+                                self.say("It starts in a moment.", Tone::Good);
                             }
                         }
-                        Err(why) => self.notice = Some((why, Instant::now())),
+                        Err(why) => self.say(&why, Tone::Bad),
                     }
                     self.ask(&waker);
                 }
@@ -990,6 +1100,37 @@ impl TasksPage {
         self.send(waker, section.connection.clone(), vec!["conversations".into()], move |result| Answer::Conversations(at, result));
     }
 
+    /// What the page's head folded, as its "…" offers it.
+    fn page_folded(layout: &Layout) -> Vec<Spot> {
+        layout.head.folded.iter().filter_map(|part| Top::spot(*part)).collect()
+    }
+
+    /// Switches a task on or off.
+    fn switch(&mut self, waker: &Waker, at: usize, id: String) {
+        let on = self.sections.get(at).and_then(|s| s.task(&id)).is_some_and(|t| t.flag("on"));
+        if let Some(section) = self.sections.get_mut(at)
+            && let Some(task) = section.tasks.iter_mut().find(|t| t.str("id") == Some(id.as_str()))
+        {
+            task.set("on", !on);
+        }
+        if let Some(section) = self.sections.get(at) {
+            let verb = if on { "pause" } else { "resume" };
+            self.send(waker, section.connection.clone(), vec!["tasks".into(), verb.into(), id], move |result| Answer::Did(verb.into(), result));
+        }
+    }
+
+    /// The form of the task chosen.
+    fn edit(&mut self, waker: &Waker) {
+        if let Some((at, task)) = self.chosen_task() {
+            let form = Form::of(at, task, &today());
+            if self.set_aside() {
+                self.say(KEPT, Tone::Plain);
+            }
+            self.form = Some(form);
+            self.ask_conversations(at, waker);
+        }
+    }
+
     fn chosen_task(&self) -> Option<(usize, &J)> {
         let (at, id) = self.chosen.as_ref()?;
         Some((*at, self.sections.get(*at)?.task(id)?))
@@ -1044,10 +1185,20 @@ impl TasksPage {
 
     /// What a menu of the form chose, as `kind:value`.
     pub fn pick(&mut self, waker: &Waker, which: S, value: &str) {
-        if which == S::Actions {
+        if matches!(which, S::Actions | S::Page) {
             match value {
                 "duplicate" => self.act(waker, "duplicate"),
                 "delete" => self.deleting = true,
+                "run" => self.act(waker, "run"),
+                "stop" => self.act(waker, "stop"),
+                "edit" => self.edit(waker),
+                "switch" => {
+                    if let Some(Spot::Switch(at, id)) = self.folded.iter().find(|spot| matches!(spot, Spot::Switch(..))).cloned() {
+                        self.switch(waker, at, id);
+                    }
+                }
+                "new" => self.new_task(waker, None),
+                "search" => self.focus = Some(Spot::Search),
                 _ => {}
             }
             return;
@@ -1091,7 +1242,8 @@ impl TasksPage {
             }
             S::Limit => form.limit = value.parse().unwrap_or(form.limit),
             S::Overlap => form.overlap = Overlap::named(value).unwrap_or(form.overlap),
-            S::Actions => {}
+            S::May => form.may = May::named(value).unwrap_or(form.may),
+            S::Actions | S::Page => {}
         }
         self.changed(waker);
     }
@@ -1105,8 +1257,25 @@ impl TasksPage {
 
     /// The choices a menu of the form offers: words, value, whether it holds.
     pub fn choices(&self, which: S) -> Vec<(String, String, bool)> {
-        if which == S::Actions {
-            return vec![("Duplicate".into(), "duplicate".into(), false), ("Delete…".into(), "delete".into(), false)];
+        // What the head folded first, by its words and what it does.
+        let on = self.chosen_task().is_some_and(|(_, task)| task.flag("on"));
+        let folded = self.folded.iter().filter_map(|spot| {
+            let (words, value) = match spot {
+                Spot::Switch(..) if on => ("Turn Off", "switch"),
+                Spot::Switch(..) => ("Turn On", "switch"),
+                Spot::RunNow => ("Run Now", "run"),
+                Spot::Stop => ("Stop Run", "stop"),
+                Spot::Edit => ("Edit", "edit"),
+                Spot::New => (NEW, "new"),
+                Spot::Search => ("Search Tasks", "search"),
+                _ => return None,
+            };
+            Some((words.to_owned(), value.to_owned(), false))
+        });
+        match which {
+            S::Actions => return folded.chain([("Duplicate".into(), "duplicate".into(), false), ("Delete…".into(), "delete".into(), false)]).collect(),
+            S::Page => return folded.collect(),
+            _ => {}
         }
         let Some(form) = &self.form else { return Vec::new() };
         let section = self.sections.get(form.section);
@@ -1124,8 +1293,8 @@ impl TasksPage {
                 choices.into_iter().map(|c| (c.name, c.value, c.holds)).collect()
             }
             S::Where => vec![
-                (if plain_folder(section, &form.project) { "In the folder itself, each run" } else { "A new workspace each run" }.into(), "new".into(), form.new_workspace),
-                ("One conversation, a new message each run".into(), "conversation".into(), !form.new_workspace),
+                (if plain_folder(section, &form.project) { IN_FOLDER } else { NEW_WORKSPACE }.into(), "new".into(), form.new_workspace),
+                (IN_CONVERSATION.into(), "conversation".into(), !form.new_workspace),
             ],
             S::Project => section.map(|s| s.projects.iter().map(|(root, name, _)| (name.clone(), root.clone(), *root == form.project)).collect()).unwrap_or_default(),
             S::Conversation => section
@@ -1145,7 +1314,9 @@ impl TasksPage {
             S::Kind => KINDS.iter().map(|(k, words)| ((*words).to_owned(), (*k).to_owned(), *k == form.kind)).collect(),
             S::Limit => LIMITS.iter().map(|m| (limit_words(*m), m.to_string(), *m == form.limit)).collect(),
             S::Overlap => Overlap::ALL.iter().map(|o| (format!("{}: {}", o.title(), o.about()), o.word().to_owned(), *o == form.overlap)).collect(),
-            S::Actions => Vec::new(),
+            // As the choices stood in the form before: what each lets it do.
+            S::May => [May::Plan, May::Ask, May::Edits, May::Auto, May::Full].iter().map(|m| (format!("{}: {}", m.title(), m.about()), m.word().to_owned(), *m == form.may)).collect(),
+            S::Actions | S::Page => Vec::new(),
         }
     }
 
@@ -1168,9 +1339,10 @@ impl TasksPage {
         }
     }
 
-    /// Says a word in the detail's foot for a while.
-    pub fn say(&mut self, words: &str) {
-        self.notice = Some((words.to_owned(), Instant::now()));
+    /// Says a word in the page's notice line for a while, in the tone of
+    /// what it says.
+    pub fn say(&mut self, words: &str, tone: Tone) {
+        self.notice = Some((words.to_owned(), tone, Instant::now()));
     }
 
     pub fn turns(&self) -> bool {
@@ -1209,7 +1381,11 @@ fn profile_words(section: &Section, task: &J) -> String {
 }
 
 /// The page's title, as its named row says it.
-const PAGE_TITLE: &str = "Scheduled tasks";
+const PAGE_TITLE: &str = "Scheduled Tasks";
+/// Where each run goes, as the form's choice says it.
+const NEW_WORKSPACE: &str = "A New Workspace Each Run";
+const IN_FOLDER: &str = "In the Folder Itself, Each Run";
+const IN_CONVERSATION: &str = "One Conversation, a New Message Each Run";
 /// How wide a fact's name is, and a run's time, in points.
 const LABEL: f64 = 132.;
 const RUN_WHEN: f64 = 112.;
@@ -1330,7 +1506,7 @@ fn row_words(section: &Section, task: &J) -> String {
         return format!("{project} · Running now");
     }
     if let Some(by) = task.str("by").filter(|b| !b.is_empty() && !task.flag("on")) {
-        return format!("Made by {} · off until you switch it on", crate::tasks::made_by(by));
+        return format!("Made by {} · Off", crate::tasks::made_by(by));
     }
     if let Some(last) = last.filter(|l| matches!(l.str("end"), Some("failed" | "paused"))) {
         let when = last.str("short").or_else(|| last.str("when")).unwrap_or_default();
@@ -1354,20 +1530,14 @@ fn limit_fact(minutes: u32) -> String {
     }
 }
 
-/// The task in plain words, a fact a row: When, Where and who,
-/// Permission, Runs only if, Time limit, Missed while asleep; then what
-/// holds it back, in the caution colour.
+/// The task in plain words, a fact a row: When, Where and Who and
+/// Permission; then those not as a new task has them: Runs Only If, Time
+/// Limit, Missed While Asleep; then what holds it back, in the caution
+/// colour. When it runs next is said under its name.
 fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String, Ink)> {
     let mut facts: Vec<(String, String, Ink)> = Vec::new();
     let mut fact = |label: &str, value: String, ink: Ink| facts.push((label.to_owned(), value, ink));
-    let when = task.str("whenWords").unwrap_or_default();
-    let next = task.str("nextWords").unwrap_or_default();
-    let when = match next {
-        _ if !task.flag("on") => format!("{when} · off"),
-        "No more runs" | "" => format!("{when} · no more runs"),
-        next => format!("{when} · next {}", moment_words(next)),
-    };
-    fact("When", when, Ink::Label);
+    fact("When", task.str("whenWords").unwrap_or_default().to_owned(), Ink::Label);
     let conversation = task.get("place").and_then(|p| p.str("kind")) == Some("conversation");
     let project = project_name(section, task);
     let place = if conversation {
@@ -1379,7 +1549,7 @@ fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String
         let from = task.get("place").and_then(|p| p.str("branch")).filter(|b| !b.is_empty()).map_or_else(String::new, |b| format!(" from {b}"));
         format!("{project} · a new workspace each run{from} · {}", profile_words(section, task))
     };
-    fact("Where and who", place, Ink::Label);
+    fact("Where and Who", place, Ink::Label);
     if conversation {
         fact("Permission", now.0, now.1);
     } else {
@@ -1388,18 +1558,22 @@ fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String
         let about = about.get(..1).map_or_else(String::new, |first| first.to_lowercase() + about.get(1..).unwrap_or_default());
         fact("Permission", format!("{}: {}", sentence(may.title()), about.trim_end_matches('.')), Ink::Label);
     }
-    match task.str("check").filter(|c| !c.is_empty()) {
-        Some(check) => fact("Runs only if", format!("{check} succeeds"), Ink::Label),
-        None => fact("Runs only if", "Always: no command is asked first".into(), Ink::Secondary),
+    if let Some(check) = task.str("check").filter(|c| !c.is_empty()) {
+        fact("Runs Only If", format!("{check} succeeds"), Ink::Label);
     }
-    let limit = limit_fact(task.num("limit").map_or(30, |n| n as u32));
-    let overlap = match task.str("overlap").and_then(Overlap::named).unwrap_or(Overlap::Skip) {
-        Overlap::Skip => "skipped if the last run still goes",
-        Overlap::Queue => "waits for the last run to end",
-        Overlap::Stop => "stops the last run if it still goes",
-    };
-    fact("Time limit", format!("{limit} · {overlap}"), Ink::Label);
-    fact("Missed while asleep", if task.flag("catchUp") { "Runs once when the computer wakes".into() } else { "Noted, not run".into() }, Ink::Label);
+    let minutes = task.num("limit").map_or(30, |n| n as u32);
+    let overlap = task.str("overlap").and_then(Overlap::named).unwrap_or(Overlap::Skip);
+    if minutes != 30 || overlap != Overlap::Skip {
+        let overlap = match overlap {
+            Overlap::Skip => "skipped if the last run still goes",
+            Overlap::Queue => "waits for the last run to end",
+            Overlap::Stop => "stops the last run if it still goes",
+        };
+        fact("Time Limit", format!("{} · {overlap}", limit_fact(minutes)), Ink::Label);
+    }
+    if task.flag("catchUp") {
+        fact("Missed While Asleep", "Runs once when the computer wakes".into(), Ink::Label);
+    }
     if !conversation {
         if let Some(why) = task.str("barred") {
             fact("", format!("{why} Its runs fail until then."), Ink::Blocked);
@@ -1413,9 +1587,21 @@ fn facts(section: &Section, task: &J, now: (String, Ink)) -> Vec<(String, String
         fact("", NOT_IN_GIT.into(), Ink::Blocked);
     }
     if let Some(by) = task.str("by").filter(|b| !b.is_empty() && task.flag("on")) {
-        fact("Made by", format!("{}: its agent asks first at most", capital(&crate::tasks::made_by(by))), Ink::Secondary);
+        fact("Made By", format!("{}: its agent asks first at most", capital(&crate::tasks::made_by(by))), Ink::Secondary);
     }
     facts
+}
+
+/// What a task's head says under its name, after its switch: on or off,
+/// and when it runs next.
+fn state_words(task: &J) -> String {
+    if !task.flag("on") {
+        return "Off".into();
+    }
+    match task.str("nextWords").unwrap_or_default() {
+        "No more runs" | "" => "On · no more runs".into(),
+        next => format!("On · next {}", moment_words(next)),
+    }
 }
 
 /// A moment as the computer says it, "On Monday at 09:00 (in 1 day)",
@@ -1504,51 +1690,82 @@ impl TasksPage {
         counts
     }
 
+    /// What the notice line says now, and its tone: a form's Esc to
+    /// leave, or why it did not save, or that it was left before and is
+    /// back; else what the page said last, for a while.
+    fn note(&self) -> Option<(Tone, String)> {
+        if let Some(form) = &self.form {
+            if form.leaving {
+                return Some((Tone::Warn, "Press Esc again to leave this task unmade: what you wrote goes.".into()));
+            }
+            if let Some(why) = &form.refused {
+                return Some((Tone::Bad, why.clone()));
+            }
+        }
+        if self.form.as_ref().is_some_and(|form| form.back) {
+            return Some((Tone::Plain, "What you wrote before is back, as you left it. Cancel lets it go.".into()));
+        }
+        self.notice.as_ref().filter(|(.., at)| at.elapsed() < NOTICE_FOR).map(|(words, tone, _)| (*tone, words.clone()))
+    }
+
+    /// The row of tabs: which tasks the list shows, with how many each
+    /// holds.
+    fn with_tabs<R>(&self, f: impl FnOnce(&Row<'_>) -> R) -> R {
+        let counts = self.counts();
+        let tabs: [Tab<'_>; 4] = std::array::from_fn(|n| Tab { words: Shown::ALL[n].title(), count: Some(counts[n] as u32), bad: false });
+        f(&Row { tabs: &tabs, chosen: Shown::ALL.iter().position(|shown| *shown == self.shown), ..Row::default() })
+    }
+
+    /// Which part of a head or row the pointer is over, which is held
+    /// down and which has the keys, by the spots they are.
+    fn lit(&self, spots: &page::Spots, spot_of: impl Fn(page::Part) -> Option<Spot>) -> Lit {
+        let find = |want: &Option<Spot>| want.as_ref().and_then(|want| spots.parts.iter().map(|(part, _)| *part).find(|part| spot_of(*part).as_ref() == Some(want)));
+        Lit { hover: find(&self.hover), pressed: find(&self.pressed), keys: find(&self.focus) }
+    }
+
     fn lay_out(&self, room: Rect, scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
         // The page stands in the window's middle, in its room (0.31).
         let sheet = room;
-        let head = Rect { height: p(HEAD), ..sheet };
-        let title = Rect { x: sheet.x + p(18.), y: head.y, width: wide(Style::Heading, PAGE_TITLE, scale), height: head.height };
-        // Esc in a cap last, New task before it.
-        let close_w = the::close_wide(scale);
-        let close = Rect { x: sheet.x + sheet.width - p(14.) - close_w, y: head.y + (head.height - p(24.)) / 2, width: close_w, height: p(24.) };
-        let new_w = the::button_wide("New task", true, scale);
-        let new = Rect { x: close.x - p(10.) - new_w, y: head.y + (head.height - p(28.)) / 2, width: new_w, height: p(28.) };
-        let body_y = head.y + head.height;
-        let list_w = ((sheet.width as f64 * 0.3) as i32).clamp(p(200.), p(LIST));
-        let list = Rect { x: sheet.x, y: body_y, width: list_w, height: sheet.y + sheet.height - body_y };
-        let detail = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height: list.height };
+        let none = self.sections.iter().all(|s| s.state != State::Asking && s.tasks.is_empty());
+        // No task anywhere: the templates take the whole body, and there
+        // is nothing to search or count.
+        let empty = none && self.form.is_none();
+        let mut top = Top { search: !empty, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), plain_new: self.form.is_some(), nameless: false };
+        let mut head = top.with(|h| page::head_at(Rect { height: p(page::HEAD), ..sheet }, h, scale));
+        if head.folded.contains(&page::Part::Search) {
+            let searching = Top { nameless: true, typed: true, ..top };
+            if searching.with(|h| page::head_at(head.rect, h, scale)).spots.rect(page::Part::Search).is_none() {
+                // No room for it even without the name: no "…" that
+                // offers nothing.
+                top.search = false;
+            } else if top.typed || self.focus == Some(Spot::Search) {
+                top.nameless = true;
+            }
+            head = top.with(|h| page::head_at(Rect { height: p(page::HEAD), ..sheet }, h, scale));
+        }
+        let mut body_y = sheet.y + p(page::HEAD);
+        let tabs = if empty {
+            None
+        } else {
+            let r = Rect { y: body_y, height: p(page::TAB_ROW), ..sheet };
+            body_y += r.height;
+            Some(self.with_tabs(|row| page::row_at(r, row, scale)))
+        };
+        let height = (sheet.y + sheet.height - body_y).max(0);
+        let list_w = if empty { 0 } else { ((sheet.width as f64 * 0.3) as i32).clamp(p(200.), p(LIST)) };
+        let list = Rect { x: sheet.x, y: body_y, width: list_w, height };
+        let mut pane = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height };
+        // The notice stands at the foot of the right, under what scrolls.
+        let notice = self.note().map(|(tone, words)| {
+            pane.height = (pane.height - p(page::NOTICE)).max(0);
+            let r = Rect { y: pane.y + pane.height, height: p(page::NOTICE), ..pane };
+            (page::notice_at(r, &Notice { tone, words: &words, ..Notice::default() }, scale), tone, words)
+        });
         let mut rows = Vec::new();
         let mut parts = Vec::new();
-        // What the head says after its title: where the clock runs.
-        let line_x = title.x + title.width + p(10.);
-        let line = Rect { x: line_x, y: head.y, width: (new.x - p(10.) - line_x).max(0), height: head.height };
-        let computers = if self.sections.len() > 1 { "each computer".to_owned() } else { self.sections.first().map_or_else(|| "this computer".to_owned(), |s| s.title.clone()) };
-        parts.push((Part::HeadLine(fit(&format!("Runs on a clock on {computers}. Events are not yet a trigger."), Style::Message, line.width, scale)), line));
-        let none = self.sections.iter().all(|s| s.state != State::Asking && s.tasks.is_empty());
-        let layout_list = |rows: &mut Vec<(Spot, Rect)>, parts: &mut Vec<(Part, Rect)>| {
-            // The search and the filters stay on top of the list.
-            let mut y = list.y + p(10.);
-            let search = Rect { x: list.x + p(10.), y, width: list.width - p(20.), height: p(28.) };
-            rows.push((Spot::Search, search));
-            parts.push((Part::Search, search));
-            y += p(36.);
-            let counts = self.counts();
-            let mut x = list.x + p(10.);
-            for (n, shown) in Shown::ALL.iter().enumerate() {
-                let words = format!("{} {}", shown.title(), counts.get(n).copied().unwrap_or(0));
-                let w = wide(Style::Pill, &words, scale) + p(16.);
-                let r = Rect { x, y, width: w, height: p(22.) };
-                if x + w <= list.x + list.width - p(6.) {
-                    rows.push((Spot::Shown(*shown), r));
-                    parts.push((Part::Chip(Spot::Shown(*shown), words, self.shown == *shown), r));
-                }
-                x += w + p(5.);
-            }
-            y += p(32.);
-            let top = y;
-            let mut y = y - self.list_scroll;
+        if !empty {
+            let mut y = list.y + p(8.) - self.list_scroll;
             let many = self.sections.len() > 1;
             for (at, section) in self.sections.iter().enumerate() {
                 if many {
@@ -1561,10 +1778,8 @@ impl TasksPage {
                         for task in section.tasks.iter().filter(|task| self.visible(section, task)) {
                             let id = task.str("id").unwrap_or_default().to_owned();
                             let r = Rect { x: list.x + p(8.), y, width: list.width - p(16.), height: p(ROW) };
-                            if r.y + r.height > top && r.y < list.y + list.height {
+                            if r.y + r.height > list.y && r.y < list.y + list.height {
                                 rows.push((Spot::Row(at, id.clone()), r));
-                                let switch = Rect { x: r.x + r.width - p(40.), y: r.y + p(9.), width: p(30.), height: p(17.) };
-                                rows.push((Spot::Switch(at, id.clone()), switch));
                                 parts.push((Part::Row { section: at, id }, r));
                             }
                             y += p(ROW + 2.);
@@ -1579,7 +1794,7 @@ impl TasksPage {
                         }
                     }
                     State::Asking => {
-                        parts.push((Part::Words("Asking…".into(), Ink::Tertiary, Style::Message), Rect { x: list.x + p(18.), y, width: list.width - p(36.), height: p(22.) }));
+                        parts.push((Part::Words("Reading…".into(), Ink::Tertiary, Style::Message), Rect { x: list.x + p(18.), y, width: list.width - p(36.), height: p(22.) }));
                         y += p(26.);
                     }
                     State::Older => {
@@ -1596,20 +1811,21 @@ impl TasksPage {
                     }
                 }
             }
-        };
-        // No task anywhere: the templates take the whole body.
-        let empty = none && self.form.is_none();
-        let (list, detail) = if empty { (Rect { width: 0, ..list }, Rect { x: sheet.x, width: sheet.width, ..detail }) } else { (list, detail) };
-        if !empty {
-            layout_list(&mut rows, &mut parts);
         }
-        let mut layout = Layout { sheet, title, new, close, list, detail, rows, parts, scale };
+        let mut layout = Layout { sheet, top, head, tabs, list, pane, detail: pane, inner: None, notice, rows, parts, scale };
         match &self.form {
             Some(form) => self.lay_out_form(form, &mut layout),
             None if empty => self.lay_out_empty(&mut layout),
             None => self.lay_out_detail(&mut layout),
         }
         layout
+    }
+
+    /// A head in the detail, its left at the detail's words: as wide as
+    /// they are, its controls ending where they end.
+    fn inner_rect(l: &Layout, y: i32, height: f64) -> Rect {
+        let p = |n: f64| px(n, l.scale);
+        Rect { x: l.pane.x + p(PAD - 18.), y, width: l.pane.width - 2 * p(PAD) + p(18. + 14.), height: p(height) }
     }
 
     /// No task yet: three to start from, each opening the form filled.
@@ -1627,21 +1843,14 @@ impl TasksPage {
             y += p(12.);
         }
         l.parts.push((Part::Words("Run an agent on a schedule.".into(), Ink::Label, Style::Heading), Rect { x, y, width: room, height: p(22.) }));
-        y += p(24.);
-        l.parts.push((Part::Words("Start from one of these, or write your own. A new task starts off until you switch it on.".into(), Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
-        y += p(LINE + 14.);
+        y += p(22. + 12.);
         let gap = p(10.);
         let card_w = (room - 2 * gap) / 3;
-        let card_h = p(112.);
+        let card_h = p(110.);
         for n in 0..TEMPLATES.len() {
             let r = Rect { x: x + (card_w + gap) * n as i32, y, width: card_w, height: card_h };
             l.parts.push((Part::Template(n), r));
         }
-        y += card_h + p(16.);
-        let w = the::button_wide("New task", true, scale);
-        l.parts.push((Part::Button(Spot::New, "New task".into(), Look::Primary), Rect { x, y, width: w, height: p(28.) }));
-        let said = "Runs on a clock. A pull request or a failed check is not yet a trigger.";
-        l.parts.push((Part::Words(fit(said, Style::Message, room - w - p(12.), scale), Ink::Tertiary, Style::Message), Rect { x: x + w + p(12.), y, width: room - w - p(12.), height: p(28.) }));
     }
 
     fn lay_out_detail(&self, l: &mut Layout) {
@@ -1658,44 +1867,26 @@ impl TasksPage {
                 }
                 y += p(10.);
             }
-            let words = if self.sections.iter().any(|s| s.state == State::Asking) { "Asking…" } else { "Choose a task to see its runs." };
+            let words = if self.sections.iter().any(|s| s.state == State::Asking) { "Reading…" } else { "Choose a task to see its runs." };
             l.parts.push((Part::Words(words.into(), Ink::Tertiary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
             return;
         };
         let Some(section) = self.sections.get(at) else { return };
         let name = task.str("name").unwrap_or_default();
-        let id = task.str("id").unwrap_or_default().to_owned();
         let on = task.flag("on");
-        // The buttons at the right of its name: Run now or Stop, Edit, and
-        // the rest under "…".
-        let running = task.flag("running");
-        let mut buttons: Vec<(Spot, &str, Look)> = vec![if running { (Spot::Stop, "Stop run", Look::Danger) } else { (Spot::RunNow, "Run now", Look::Plain) }, (Spot::Edit, "Edit", Look::Plain)];
-        if self.deleting {
-            buttons.clear();
-        }
-        let mut bx = x + room;
-        let more = Rect { x: bx - p(30.), y, width: p(30.), height: p(28.) };
-        if !self.deleting {
-            l.parts.push((Part::Button(Spot::Actions, String::new(), Look::Plain), more));
-            bx = more.x - p(6.);
-        }
-        for (spot, words, look) in buttons.into_iter().rev() {
-            let w = the::button_wide(words, matches!(spot, Spot::RunNow), scale);
-            bx -= w;
-            l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(28.) }));
-            bx -= p(6.);
-        }
-        let name_w = wide(Style::Dialog, name, scale).min(bx - x - p(90.)).max(p(40.));
-        l.parts.push((Part::Title(fit(name, Style::Dialog, name_w, scale)), Rect { x, y, width: name_w, height: p(28.) }));
-        l.parts.push((Part::Switch(Spot::Switch(at, id), on), Rect { x: x + name_w + p(12.), y: y + p(6.), width: p(30.), height: p(17.) }));
-        l.parts.push((Part::Words(if on { "On".into() } else { "Off".into() }, Ink::Secondary, Style::Message), Rect { x: x + name_w + p(48.), y, width: p(40.), height: p(28.) }));
-        y += p(32.);
+        // Its head: its name, its switch and when it runs next; Run Now or
+        // Stop Run, Edit and the rest under "…"; or the delete question.
+        let asking = self.deleting.then(|| format!("Delete “{}”? Its history goes; the workspaces its runs made stay.", fit(name, Style::Quiet, p(200.), scale)));
+        let inner = Inner::Task { at, id: task.str("id").unwrap_or_default().to_owned(), name: name.to_owned(), state: state_words(task), on, running: task.flag("running"), asking };
+        let r = Self::inner_rect(l, y, page::HEAD_TWO);
+        l.inner = Some((inner.with(|h| page::head_at(r, h, scale)), inner));
+        y += p(page::HEAD_TWO + 8.);
         let words = task.str("words").unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
         for said in lines_of(&format!("“{words}”"), Style::Message, room, 2, scale) {
-            l.parts.push((Part::Words(said, Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+            l.parts.push((Part::Words(said, Ink::Label, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
             y += p(LINE);
         }
-        y += p(10.);
+        y += p(14.);
         // Where its computer runs no task, that comes first.
         if let Some(warning) = &section.warning {
             for said in lines_of(warning, Style::Message, room, 4, scale) {
@@ -1711,48 +1902,24 @@ impl TasksPage {
             }
             y += p(8.);
         }
-        if self.deleting {
-            let words = format!("Delete “{}”? Its history goes; the workspaces its runs made stay.", fit(name, Style::Quiet, p(200.), scale));
-            for said in lines_of(&words, Style::Quiet, room, 2, scale) {
-                l.parts.push((Part::Words(said, Ink::Label, Style::Quiet), Rect { x, y, width: room, height: p(LINE) }));
-                y += p(LINE);
-            }
-            y += p(6.);
-            let mut bx = x;
-            for (spot, words, look) in [(Spot::DeleteNo, "Cancel", Look::Plain), (Spot::DeleteYes, "Delete", Look::Danger)] {
-                let w = the::button_wide(words, false, scale);
-                l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(28.) }));
-                bx += w + p(8.);
-            }
-            y += p(38.);
-        }
-        // What it is, in plain words, a fact a row, in a box of its own.
+        // What it is, in plain words, a fact a row.
         let label_w = p(LABEL);
-        let facts = facts(section, task, self.now_line(self.now_wanted()));
-        let box_top = y;
-        let box_at = l.parts.len();
-        y += p(8.);
-        for (label, value, tone) in facts {
-            let said = lines_of(&value, Style::Message, room - label_w - p(20.), 3, scale);
+        for (label, value, tone) in facts(section, task, self.now_line(self.now_wanted())) {
+            let said = lines_of(&value, Style::Message, room - label_w, 3, scale);
             let h = p(LINE) * said.len().max(1) as i32;
-            l.parts.push((Part::Pair(label, said, tone), Rect { x: x + p(10.), y, width: room - p(20.), height: h }));
-            y += h + p(3.);
+            l.parts.push((Part::Pair(label, said, tone), Rect { x, y, width: room, height: h }));
+            y += h + p(8.);
         }
-        y += p(5.);
-        // The box is drawn under its facts.
-        l.parts.insert(box_at, (Part::FactsBox, Rect { x, y: box_top, width: room, height: y - box_top }));
-        y += p(8.);
-        if let Some((notice, _)) = self.notice.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(8)) {
-            for said in lines_of(notice, Style::Message, room, 3, scale) {
-                l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
-                y += p(LINE);
-            }
-            y += p(6.);
-        }
-        y += p(8.);
+        y += p(12.);
         // Its runs, newest first, with the filters of their outcome.
-        l.parts.push((Part::Heading("Runs".into()), Rect { x, y, width: p(60.), height: p(22.) }));
-        let mut cx = x + room;
+        l.parts.push((Part::Words("Runs".into(), Ink::Label, Style::Heading), Rect { x, y, width: p(60.), height: p(22.) }));
+        // The filters stand at the end of the heading's line; where they do
+        // not fit beside it, on a line of their own under it.
+        let chips_w: i32 = RunsShown::ALL.iter().map(|shown| wide(Style::Pill, shown.title(), scale) + p(21.)).sum();
+        if chips_w + p(70.) > room {
+            y += p(30.);
+        }
+        let mut cx = x + room.max(chips_w);
         for shown in RunsShown::ALL.iter().rev() {
             let words = shown.title();
             let w = wide(Style::Pill, words, scale) + p(16.);
@@ -1764,7 +1931,7 @@ impl TasksPage {
         let runs = self.history();
         let shown: Vec<usize> = runs.iter().enumerate().filter(|(_, run)| self.runs_shown.holds(run)).map(|(n, _)| n).collect();
         if runs.is_empty() {
-            l.parts.push((Part::Words("No runs yet. Run now starts one.".into(), Ink::Tertiary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+            l.parts.push((Part::Words("No runs yet.".into(), Ink::Tertiary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
         } else if shown.is_empty() {
             l.parts.push((Part::Words("No run of these.".into(), Ink::Tertiary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
         }
@@ -1773,22 +1940,15 @@ impl TasksPage {
             let open = self.opened.as_deref() == run.str("run");
             let text_w = room - p(RUN_WHEN) - p(4.);
             let lines = if open { lines_of(&run_answer(run, true), Style::Message, text_w, 14, scale) } else { vec![fit(&run_answer(run, false), Style::Message, text_w, scale)] };
-            let h = p(28.) + p(LINE) * lines.len().max(1) as i32 + p(8.);
+            let h = p(28.) + p(LINE) * lines.len().max(1) as i32 + p(10.);
             let r = Rect { x: x - p(8.), y, width: room + p(16.), height: h };
             l.parts.push((Part::RunRow { n, lines, open }, r));
-            // Open its conversation, and Run again where it did not end well.
-            let end = run.str("end").unwrap_or_default();
-            let mut bx = x + room;
-            let again = !matches!(end, "done" | "quiet" | "running" | "asking");
+            // Its conversation, where there is one; Run Now in the head
+            // runs the task again.
             let opens = run.num("terminal").is_some_and(|t| t >= 1.0) || run.str("session").is_some_and(|s| !s.is_empty());
-            for (spot, words, show) in [(Spot::RunAgain, "Run again", again), (Spot::OpenRun(n), "Open", opens)] {
-                if !show {
-                    continue;
-                }
-                let w = the::button_wide(words, false, scale) - p(4.);
-                bx -= w;
-                l.parts.push((Part::Small(spot, words.into()), Rect { x: bx, y: y + p(4.), width: w, height: p(22.) }));
-                bx -= p(6.);
+            if opens {
+                let w = the::button_wide("Open", false, scale) - p(4.);
+                l.parts.push((Part::Small(Spot::OpenRun(n), "Open".into()), Rect { x: x + room - w, y: y + p(6.), width: w, height: p(22.) }));
             }
             y += h + p(2.);
         }
@@ -1799,73 +1959,75 @@ impl TasksPage {
         let p = |n: f64| px(n, scale);
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
-        // Its head stays in sight: its title, Saved, and Save or Done.
-        let top = l.detail.y + p(14.);
-        let title = if form.editing.is_some() { "Edit task" } else { "New task" };
-        l.parts.push((Part::Title(title.into()), Rect { x, y: top, width: room, height: p(28.) }));
-        if form.saved.is_some_and(|at| at.elapsed() < card::SAVED_FOR) {
-            let w = wide(Style::Dialog, title, scale) + p(14.);
-            l.parts.push((Part::Saved, Rect { x: x + w, y: top, width: card::saved_wide(scale), height: p(28.) }));
-        }
-        let buttons: Vec<(Spot, &str, Look)> = if form.editing.is_some() { vec![(Spot::Cancel, "Done", Look::Primary)] } else { vec![(Spot::Cancel, "Cancel", Look::Plain), (Spot::Save, if form.sending { "Saving…" } else { "Save" }, Look::Primary)] };
-        let mut bx = x + room;
-        for (spot, words, look) in buttons.into_iter().rev() {
-            let w = the::button_wide(words, false, scale);
-            bx -= w;
-            l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y: top, width: w, height: p(28.) }));
-            bx -= p(8.);
-        }
-        let head_end = top + p(40.);
+        // Its head stays in sight: its name, Saved, and Cancel and Save, or
+        // Done.
+        let top = l.detail.y + p(8.);
+        let inner = Inner::Form { editing: form.editing.is_some(), saved: form.saved.is_some_and(|at| at.elapsed() < card::SAVED_FOR), sending: form.sending };
+        let r = Self::inner_rect(l, top, page::HEAD);
+        l.inner = Some((inner.with(|h| page::head_at(r, h, scale)), inner));
+        let head_end = top + p(page::HEAD + 6.);
         // The rest scrolls under it.
         l.detail = Rect { y: head_end, height: (l.detail.y + l.detail.height - head_end).max(0), ..l.detail };
         let mut y = head_end + p(4.) - form.scroll;
-        let line = |said: &str, ink: Ink, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
-            for said in lines_of(said, Style::Message, room, 3, scale) {
-                parts.push((Part::Words(said, ink, Style::Message), Rect { x, y: *y, width: room, height: p(LINE) }));
-                *y += p(LINE);
-            }
-        };
-        if let Some(why) = &form.refused {
-            line(why, Ink::Error, &mut y, &mut l.parts);
-            y += p(8.);
-        }
-        if form.leaving {
-            line("Press Esc again to leave this task unmade: what you wrote goes.", Ink::Blocked, &mut y, &mut l.parts);
-            y += p(6.);
-        } else if form.back {
-            line("What you wrote before is back, as you left it. Cancel lets it go.", Ink::Tertiary, &mut y, &mut l.parts);
-            y += p(6.);
-        }
         let section = self.sections.get(form.section);
-        if let Some(warning) = section.and_then(|s| s.warning.as_ref()) {
-            line(warning, Ink::Blocked, &mut y, &mut l.parts);
-            y += p(8.);
-        }
         // A field a row: its name at the left, as the drawing has it.
         let label_w = p(LABEL);
         let fx = x + label_w;
         let fw = room - label_w;
+        // Fields of words are no wider than a line is read.
+        let text_w = fw.min(p(628.));
         let control = p(30.);
-        let label = |words: &str, y: i32, parts: &mut Vec<(Part, Rect)>| parts.push((Part::Caption(words.into()), Rect { x, y: y + p(6.), width: label_w - p(8.), height: p(18.) }));
+        let line = |said: &str, ink: Ink, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
+            for said in lines_of(said, Style::Message, fw, 3, scale) {
+                parts.push((Part::Words(said, ink, Style::Message), Rect { x: fx, y: *y, width: fw, height: p(LINE) }));
+                *y += p(LINE);
+            }
+        };
+        if let Some(warning) = section.and_then(|s| s.warning.as_ref()) {
+            for said in lines_of(warning, Style::Message, room, 3, scale) {
+                l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+                y += p(LINE);
+            }
+            y += p(8.);
+        }
+        let label = |words: &str, y: i32, parts: &mut Vec<(Part, Rect)>| {
+            for (n, said) in lines_of(words, Style::Message, label_w - p(8.), 2, scale).into_iter().enumerate() {
+                parts.push((Part::Caption(said), Rect { x, y: y + p(6.) + p(LINE) * n as i32, width: label_w - p(8.), height: p(18.) }));
+            }
+        };
+        // Controls in a row that goes on under itself where it has no room.
+        let flow = |widths: &mut i32, w: i32, y: &mut i32| -> i32 {
+            if *widths > fx && *widths + w > fx + fw {
+                *y += control + p(8.);
+                *widths = fx;
+            }
+            let at = *widths;
+            *widths += w + p(8.);
+            at
+        };
         // 1. Name.
         label("Name", y, &mut l.parts);
-        l.parts.push((Part::Field(F::Name, "Weekly dependency report"), Rect { x: fx, y, width: fw.min(p(420.)), height: control }));
+        l.parts.push((Part::Field(F::Name, "Weekly dependency report"), Rect { x: fx, y, width: text_w, height: control }));
         y += control + p(12.);
         // 2. When: its kind and time, and the next runs in words.
         label("When", y, &mut l.parts);
         let kind = KINDS.iter().find(|(k, _)| *k == form.kind).map_or("", |(_, w)| *w);
-        let kind_w = p(200.).min(fw);
+        let kind_w = the::select_wide(kind, scale).min(fw);
         l.parts.push((Part::Select(S::Kind, kind.into()), Rect { x: fx, y, width: kind_w, height: control }));
         let small = p(90.);
         let mut cx = fx + kind_w + p(8.);
         let mut row_y = y;
         let field = |f: F, hint: &'static str, width: i32, parts: &mut Vec<(Part, Rect)>, cx: &mut i32, row_y: &mut i32| {
-            if *cx + width > fx + fw {
-                *row_y += control + p(8.);
-                *cx = fx;
+            // A time is said "at" one.
+            if f == F::At {
+                let at_w = wide(Style::Quiet, "at", scale) + p(2.);
+                let ax = flow(cx, at_w + p(8.) + width, row_y);
+                parts.push((Part::Words("at".into(), Ink::Secondary, Style::Quiet), Rect { x: ax, y: *row_y, width: at_w, height: control }));
+                parts.push((Part::Field(f, hint), Rect { x: ax + at_w + p(8.), y: *row_y, width, height: control }));
+                return;
             }
-            parts.push((Part::Field(f, hint), Rect { x: *cx, y: *row_y, width, height: control }));
-            *cx += width + p(8.);
+            let fx_ = flow(cx, width, row_y);
+            parts.push((Part::Field(f, hint), Rect { x: fx_, y: *row_y, width, height: control }));
         };
         match form.kind {
             "once" => {
@@ -1902,144 +2064,136 @@ impl TasksPage {
             Some((_, Err(why))) => (why.clone(), Ink::Error),
             None => (String::new(), Ink::Tertiary),
         };
-        for said in lines_of(&next.0, Style::Message, fw, 2, scale) {
-            l.parts.push((Part::Words(said, next.1, Style::Message), Rect { x: fx, y, width: fw, height: p(LINE) }));
-            y += p(LINE);
-        }
-        y += p(10.);
+        line(&next.0, next.1, &mut y, &mut l.parts);
+        y += p(12.);
         // 3. What to say, with its files.
-        label("What to say", y, &mut l.parts);
-        let words_h = form.words.height(fw - p(20.), scale).clamp(p(60.), p(160.));
-        l.parts.push((Part::Words_, Rect { x: fx, y, width: fw, height: words_h + p(16.) }));
+        label("What to Say", y, &mut l.parts);
+        let words_h = form.words.height(text_w - p(20.), scale).clamp(p(60.), p(160.));
+        l.parts.push((Part::Words_, Rect { x: fx, y, width: text_w, height: words_h + p(16.) }));
         y += words_h + p(22.);
         let files_n = form.kept.len() + form.added.len();
         let files_h = p(28.) * files_n as i32;
-        l.parts.push((Part::Files, Rect { x: fx, y, width: fw, height: files_h }));
+        l.parts.push((Part::Files, Rect { x: fx, y, width: text_w, height: files_h }));
         y += files_h;
-        let w = the::button_wide("Add files…", false, scale);
-        l.parts.push((Part::Button(Spot::AddFiles, "Add files…".into(), Look::Plain), Rect { x: fx, y, width: w, height: p(26.) }));
-        y += p(26. + 14.);
-        // 4. Where and who.
-        label("Where and who", y, &mut l.parts);
+        let w = wide(Style::Message, "Add Files…", scale) + p(4.);
+        l.parts.push((Part::Link(Spot::AddFiles, "Add Files…".into()), Rect { x: fx, y, width: w, height: p(22.) }));
+        y += p(22. + 16.);
+        // 4. Where and who: its computer, where each run goes, and the
+        // project and agent, or the conversation.
+        label("Where and Who", y, &mut l.parts);
+        let mut cx = fx;
+        let mut choose = |s: S, words: String, most: i32, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
+            let w = the::select_wide(&words, scale).min(most).min(fw);
+            let at = flow(&mut cx, w, y);
+            parts.push((Part::Select(s, words), Rect { x: at, y: *y, width: w, height: control }));
+        };
         if self.sections.len() > 1 && form.editing.is_none() {
-            let words = section.map_or(String::new(), |s| s.title.clone());
-            l.parts.push((Part::Select(S::Computer, words), Rect { x: fx, y, width: fw.min(p(260.)), height: control }));
-            y += control + p(8.);
+            choose(S::Computer, section.map_or(String::new(), |s| s.title.clone()), p(260.), &mut y, &mut l.parts);
         }
         let plain = form.new_workspace && plain_folder(section, &form.project);
         let where_words = if plain {
-            "In the folder itself, each run"
+            IN_FOLDER
         } else if form.new_workspace {
-            "A new workspace each run"
+            NEW_WORKSPACE
         } else {
-            "One conversation, a new message each run"
+            IN_CONVERSATION
         };
-        l.parts.push((Part::Select(S::Where, where_words.into()), Rect { x: fx, y, width: fw.min(p(320.)), height: control }));
-        y += control + p(8.);
+        choose(S::Where, where_words.into(), p(340.), &mut y, &mut l.parts);
         if form.new_workspace {
-            let project = section.and_then(|s| s.projects.iter().find(|(root, ..)| *root == form.project)).map_or_else(|| if form.project.is_empty() { "Choose a project".to_owned() } else { form.project.clone() }, |(_, name, _)| name.clone());
-            let half = ((fw - p(8.)) / 2).min(p(220.));
-            l.parts.push((Part::Select(S::Project, project), Rect { x: fx, y, width: half, height: control }));
+            let project = section.and_then(|s| s.projects.iter().find(|(root, ..)| *root == form.project)).map_or_else(|| if form.project.is_empty() { "Choose a Project".to_owned() } else { form.project.clone() }, |(_, name, _)| name.clone());
+            choose(S::Project, project, p(220.), &mut y, &mut l.parts);
             let agent = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile)).map_or_else(|| form.profile.clone(), |p| p.title.clone());
-            l.parts.push((Part::Select(S::Agent, agent), Rect { x: fx + half + p(8.), y, width: half, height: control }));
+            choose(S::Agent, agent, p(220.), &mut y, &mut l.parts);
             y += control + p(6.);
             if plain {
-                for said in lines_of(NOT_IN_GIT, Style::Message, fw, 2, scale) {
-                    l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x: fx, y, width: fw, height: p(LINE) }));
-                    y += p(LINE);
-                }
+                line(NOT_IN_GIT, Ink::Blocked, &mut y, &mut l.parts);
             }
         } else {
-            let words = form.conversation.as_ref().map_or_else(|| "Choose a conversation".to_owned(), |(agent, id, title)| {
+            let words = form.conversation.as_ref().map_or_else(|| "Choose a Conversation".to_owned(), |(agent, id, title)| {
                 let title = if title.is_empty() { section.and_then(|s| s.conversations.iter().find(|c| c.str("id") == Some(id))).and_then(|c| c.str("title")).unwrap_or("A conversation").to_owned() } else { title.clone() };
                 format!("{title} · {}", Agent::named(agent).map_or("", Agent::title))
             });
-            l.parts.push((Part::Select(S::Conversation, words), Rect { x: fx, y, width: fw.min(p(440.)), height: control }));
+            choose(S::Conversation, words, p(440.), &mut y, &mut l.parts);
             y += control + p(6.);
             if form.conversation.is_some() {
                 let (said, ink) = self.now_line(self.now_wanted());
-                for said in lines_of(&said, Style::Message, fw, 3, scale) {
-                    l.parts.push((Part::Words(said, ink, Style::Message), Rect { x: fx, y, width: fw, height: p(LINE) }));
-                    y += p(LINE);
-                }
+                line(&said, ink, &mut y, &mut l.parts);
             }
         }
-        y += p(14.);
-        // 5. The rest, folded.
-        let fold = "More options: permission, run only if a command succeeds, time limit, missed while asleep";
-        l.parts.push((Part::Fold(fit(fold, Style::Message, room - p(20.), scale), form.more), Rect { x, y, width: room, height: p(26.) }));
-        y += p(32.);
-        if !form.more {
-            return;
-        }
-        let caption = |words: &str, about: &str, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
-            parts.push((Part::Caption(words.into()), Rect { x, y: *y, width: room, height: p(18.) }));
-            *y += p(19.);
-            for said in lines_of(about, Style::Note, room, 2, scale) {
-                parts.push((Part::Words(said, Ink::Tertiary, Style::Note), Rect { x, y: *y, width: room, height: p(16.) }));
-                *y += p(16.);
-            }
-            *y += p(6.);
-        };
+        y += p(8.);
+        // 5. What its agent may do, in sight: it runs on its own when its
+        // time comes.
+        let profile = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile));
         if form.new_workspace {
-            caption("Permission", "Its agent starts in it before it reads a word. Where its agent offers less, it runs with less, never more.", &mut y, &mut l.parts);
-            for may in [May::Plan, May::Ask, May::Edits, May::Auto, May::Full] {
-                let h = p(46.);
-                l.parts.push((Part::Choice(may, form.may == may), Rect { x, y, width: room, height: h }));
-                y += h + p(3.);
-            }
-            let profile = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile));
+            label("Permission", y, &mut l.parts);
+            let words = form.may.title();
+            l.parts.push((Part::Select(S::May, words.into()), Rect { x: fx, y, width: the::select_wide(words, scale).min(fw), height: control }));
+            y += control + p(6.);
             if let Some(why) = profile.and_then(|profile| barred(profile, form.may)) {
                 line(&why, Ink::Blocked, &mut y, &mut l.parts);
             }
             if let Some(own) = own_settings(profile) {
                 line(&own, Ink::Blocked, &mut y, &mut l.parts);
             }
-            line(SETTINGS_APPLY, Ink::Secondary, &mut y, &mut l.parts);
-            y += p(14.);
-            caption("Model and branch", "The agent's model and effort, and the branch each new workspace starts from: the project's usual one where none is named.", &mut y, &mut l.parts);
-            let third = p(180.).min((room - p(16.)) / 3);
-            let model = if form.model.is_empty() { "Default model".to_owned() } else { form.model.clone() };
-            l.parts.push((Part::Select(S::Model, model), Rect { x, y, width: third, height: control }));
-            let mut cx = x + third + p(8.);
+            y += p(8.);
+        }
+        // 6. The rest, folded.
+        let w = wide(Style::Message, "More Options", scale) + p(26.);
+        l.parts.push((Part::Fold("More Options".into(), form.more), Rect { x: fx - p(4.), y, width: w, height: p(26.) }));
+        y += p(34.);
+        if !form.more {
+            return;
+        }
+        if form.new_workspace {
+            label("Model and Branch", y, &mut l.parts);
+            let third = p(180.).min((fw - p(16.)) / 3);
+            let model = if form.model.is_empty() { "Default Model".to_owned() } else { form.model.clone() };
+            l.parts.push((Part::Select(S::Model, model), Rect { x: fx, y, width: third, height: control }));
+            let mut cx = fx + third + p(8.);
             if !form.model.is_empty() {
-                let effort = if form.effort.is_empty() { "Default effort".to_owned() } else { crate::models::effort_label(&form.effort) };
+                let effort = if form.effort.is_empty() { "Default Effort".to_owned() } else { crate::models::effort_label(&form.effort) };
                 l.parts.push((Part::Select(S::Effort, effort), Rect { x: cx, y, width: third, height: control }));
                 cx += third + p(8.);
             }
             if !plain {
                 l.parts.push((Part::Field(F::Branch, "Branch, else the usual one"), Rect { x: cx, y, width: third, height: control }));
             }
-            y += control + p(18.);
+            y += control + p(12.);
         }
-        caption("Runs only if this command succeeds", "Run in the project's folder before each scheduled run, for at most a minute. Run now skips it.", &mut y, &mut l.parts);
-        l.parts.push((Part::Field(F::Check, "None: every run goes"), Rect { x, y, width: room, height: control }));
-        y += control + p(18.);
-        caption("Time limit", "Its turn is stopped once it worked this long; time it waits for your answer does not count.", &mut y, &mut l.parts);
-        l.parts.push((Part::Select(S::Limit, limit_words(form.limit)), Rect { x, y, width: room.min(p(200.)), height: control }));
-        y += control + p(18.);
-        caption("If the last run still goes", form.overlap.about(), &mut y, &mut l.parts);
-        l.parts.push((Part::Select(S::Overlap, form.overlap.title().into()), Rect { x, y, width: room.min(p(260.)), height: control }));
+        label("Runs Only If", y, &mut l.parts);
+        l.parts.push((Part::Field(F::Check, "None: every run goes"), Rect { x: fx, y, width: text_w, height: control }));
+        y += control + p(12.);
+        label("Time Limit", y, &mut l.parts);
+        l.parts.push((Part::Select(S::Limit, limit_words(form.limit)), Rect { x: fx, y, width: fw.min(p(200.)), height: control }));
+        y += control + p(12.);
+        label("If the Last Run Still Goes", y, &mut l.parts);
+        l.parts.push((Part::Select(S::Overlap, form.overlap.title().into()), Rect { x: fx, y, width: fw.min(p(260.)), height: control }));
         y += control + p(14.);
-        l.parts.push((Part::Check(Spot::CatchUp, form.catch_up, "Run a time missed while asleep once at wake".into()), Rect { x, y, width: room, height: p(44.) }));
-        y += p(52.);
-        let _ = y;
+        l.parts.push((Part::Check(Spot::CatchUp, form.catch_up, "Run a time missed while asleep once at wake".into()), Rect { x: fx, y, width: fw, height: p(22.) }));
     }
 
     fn at(&self, layout: &Layout, x: f64, y: f64) -> Option<Spot> {
-        if layout.close.contains(x, y) {
-            return Some(Spot::Close);
+        let (xi, yi) = (x as i32, y as i32);
+        if let Some(part) = layout.head.spots.at(xi, yi) {
+            return Top::spot(part);
         }
-        if layout.new.contains(x, y) {
-            return Some(Spot::New);
+        if let Some(part) = layout.tabs.as_ref().and_then(|tabs| tabs.spots.at(xi, yi)) {
+            return tab_spot(part);
         }
         if layout.list.width > 0 && layout.list.contains(x, y) {
-            // The switch first: it lies in its row.
             return layout.rows.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(spot, _)| spot.clone());
         }
-        // The form's head stays where the detail's top is.
-        let head = Rect { x: layout.detail.x, y: layout.sheet.y + px(HEAD, layout.scale), width: layout.detail.width, height: layout.detail.y + layout.detail.height - layout.sheet.y - px(HEAD, layout.scale) };
-        if !head.contains(x, y) {
+        if !layout.pane.contains(x, y) {
+            return None;
+        }
+        // The task's head scrolls with the rest; the form's stays.
+        if let Some((laid, inner)) = &layout.inner
+            && (matches!(inner, Inner::Form { .. }) || layout.detail.contains(x, y))
+            && let Some(part) = laid.spots.at(xi, yi)
+        {
+            return inner.spot(part);
+        }
+        if !layout.detail.contains(x, y) {
             return None;
         }
         for (part, r) in layout.parts.iter().rev() {
@@ -2047,7 +2201,7 @@ impl TasksPage {
                 continue;
             }
             let spot = match part {
-                Part::Button(spot, ..) | Part::Switch(spot, _) | Part::Check(spot, ..) | Part::Small(spot, _) | Part::Chip(spot, ..) => spot.clone(),
+                Part::Link(spot, _) | Part::Check(spot, ..) | Part::Small(spot, _) | Part::Chip(spot, ..) => spot.clone(),
                 Part::RunRow { n, .. } => Spot::Unfold(*n),
                 Part::Template(n) => Spot::Template(*n),
                 Part::Fold(..) => Spot::MoreOptions,
@@ -2055,7 +2209,6 @@ impl TasksPage {
                 Part::Words_ => Spot::Words,
                 Part::Select(s, _) => Spot::Select(*s),
                 Part::Day(d, _) => Spot::Day(*d),
-                Part::Choice(may, _) => Spot::May(*may),
                 Part::Files => {
                     let n = ((y - f64::from(r.y)) / (28. * layout.scale)).floor().max(0.) as usize;
                     Spot::Unfile(n)
@@ -2067,22 +2220,39 @@ impl TasksPage {
         None
     }
 
-    /// The controls Tab goes through, in order.
+    /// What the part under the pointer says in a tip: the heads' and the
+    /// row's icons, and their keys.
+    pub fn tip(&self, room: Rect, scale: f64, x: f64, y: f64) -> Option<String> {
+        let layout = self.lay_out(room, scale);
+        let (xi, yi) = (x as i32, y as i32);
+        if let Some(Spot::Unfile(_)) = self.at(&layout, x, y) {
+            return Some("Remove".into());
+        }
+        page::tip_at(&layout.head.spots, xi, yi)
+            .or_else(|| layout.tabs.as_ref().and_then(|tabs| page::tip_at(&tabs.spots, xi, yi)))
+            .or_else(|| layout.inner.as_ref().filter(|(_, inner)| matches!(inner, Inner::Form { .. }) || layout.detail.contains(x, y)).and_then(|(laid, _)| page::tip_at(&laid.spots, xi, yi)))
+    }
+
+    /// The controls Tab goes through, in order: the detail's head, left
+    /// to right, then the rest.
     fn controls(&self, layout: &Layout) -> Vec<Spot> {
-        layout
-            .parts
-            .iter()
-            .filter_map(|(part, _)| match part {
+        let mut head: Vec<(Rect, Spot)> = layout.inner.iter().flat_map(|(laid, inner)| laid.spots.parts.iter().filter_map(|(part, r)| inner.spot(*part).map(|spot| (*r, spot)))).collect();
+        head.sort_by_key(|(r, _)| (r.x, r.y));
+        // On the empty page, the head's New Task first, as the button under
+        // the templates was before.
+        let new = (layout.tabs.is_none() && self.form.is_none()).then_some(Spot::New);
+        new.into_iter()
+            .chain(head.into_iter().map(|(_, spot)| spot))
+            .chain(layout.parts.iter().filter_map(|(part, _)| match part {
                 Part::Field(f, _) => Some(Spot::Field(*f)),
                 Part::Words_ => Some(Spot::Words),
                 Part::Select(s, _) => Some(Spot::Select(*s)),
-                Part::Button(spot, ..) | Part::Check(spot, ..) | Part::Switch(spot, _) | Part::Small(spot, _) => Some(spot.clone()),
+                Part::Link(spot, _) | Part::Check(spot, ..) | Part::Small(spot, _) => Some(spot.clone()),
                 Part::Template(n) => Some(Spot::Template(*n)),
                 Part::Fold(..) => Some(Spot::MoreOptions),
                 Part::Day(d, _) => Some(Spot::Day(*d)),
-                Part::Choice(may, _) => Some(Spot::May(*may)),
                 _ => None,
-            })
+            }))
             .collect()
     }
 
@@ -2125,9 +2295,8 @@ impl TasksPage {
                                 self.blur(&waker);
                             }
                             self.focus = Some(Spot::Search);
-                            if let Some((_, r)) = layout.parts.iter().find(|(part, _)| matches!(part, Part::Search)) {
-                                let inner = Rect { x: r.x + px(30., scale), width: r.width - px(36., scale), ..*r };
-                                self.search.locate_in(Style::Quiet, m.x, inner, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                            if let Some(r) = layout.head.spots.rect(page::Part::Search) {
+                                self.search.locate_in(Style::Quiet, m.x, page::search_inner(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
                             }
                             return Outcome::Stay;
                         }
@@ -2362,9 +2531,8 @@ impl TasksPage {
             (Part::Field(f, _), Spot::Field(g)) => f == g,
             (Part::Words_, Spot::Words) => true,
             (Part::Select(s, _), Spot::Select(t)) => s == t,
-            (Part::Button(spot, ..) | Part::Check(spot, ..), focus) => spot == focus,
+            (Part::Link(spot, _) | Part::Check(spot, ..), focus) => spot == focus,
             (Part::Day(d, _), Spot::Day(e)) => d == e,
-            (Part::Choice(may, _), Spot::May(other)) => may == other,
             _ => false,
         }).map(|(_, r)| *r) else { return };
         let margin = px(16., layout.scale);
@@ -2406,30 +2574,30 @@ impl TasksPage {
             Spot::New => self.new_task(&waker, None),
             Spot::Row(at, id) => {
                 if self.set_aside() {
-                    self.say(KEPT);
+                    self.say(KEPT, Tone::Plain);
                 }
                 self.deleting = false;
                 self.chosen = Some((at, id));
                 self.detail_scroll = 0;
                 self.ask_history(&waker);
             }
-            Spot::Switch(at, id) => {
-                let on = self.sections.get(at).and_then(|s| s.task(&id)).is_some_and(|t| t.flag("on"));
-                if let Some(section) = self.sections.get_mut(at)
-                    && let Some(task) = section.tasks.iter_mut().find(|t| t.str("id") == Some(id.as_str()))
-                {
-                    task.set("on", !on);
-                }
-                if let Some(section) = self.sections.get(at) {
-                    let verb = if on { "pause" } else { "resume" };
-                    self.send(&waker, section.connection.clone(), vec!["tasks".into(), verb.into(), id], move |result| Answer::Did(verb.into(), result));
-                }
-            }
-            Spot::RunNow | Spot::RunAgain => self.act(&waker, "run"),
+            Spot::Switch(at, id) => self.switch(&waker, at, id),
+            Spot::RunNow => self.act(&waker, "run"),
             Spot::Stop => self.act(&waker, "stop"),
             Spot::Actions => {
-                let r = layout.parts.iter().find(|(p, _)| matches!(p, Part::Button(Spot::Actions, ..))).map_or(Rect::default(), |(_, r)| *r);
-                return Outcome::Menu(S::Actions, r);
+                let Some((laid, inner)) = &layout.inner else { return Outcome::Stay };
+                self.folded = laid.folded.iter().filter_map(|part| inner.spot(*part)).collect();
+                // Where the head has no room for the switch, its menu has.
+                if let Inner::Task { at, id, asking: None, .. } = inner
+                    && laid.spots.rect(page::Part::Ahead).is_none()
+                {
+                    self.folded.insert(0, Spot::Switch(*at, id.clone()));
+                }
+                return Outcome::Menu(S::Actions, laid.spots.rect(page::Part::More).unwrap_or_default());
+            }
+            Spot::PageMore => {
+                self.folded = Self::page_folded(layout);
+                return Outcome::Menu(S::Page, layout.head.spots.rect(page::Part::More).unwrap_or_default());
             }
             Spot::Search => self.focus = Some(Spot::Search),
             Spot::Shown(shown) => {
@@ -2443,7 +2611,7 @@ impl TasksPage {
             }
             Spot::Template(n) => {
                 if self.set_aside() {
-                    self.say(KEPT);
+                    self.say(KEPT, Tone::Plain);
                 }
                 let at = self.chosen.as_ref().map_or(0, |(at, _)| *at).min(self.sections.len().saturating_sub(1));
                 let mut form = Form::template(at, &today(), n);
@@ -2466,16 +2634,7 @@ impl TasksPage {
                 self.act(&waker, "remove");
                 self.chosen = None;
             }
-            Spot::Edit => {
-                if let Some((at, task)) = self.chosen_task() {
-                    let form = Form::of(at, task, &today());
-                    if self.set_aside() {
-                        self.say(KEPT);
-                    }
-                    self.form = Some(form);
-                    self.ask_conversations(at, &waker);
-                }
-            }
+            Spot::Edit => self.edit(&waker),
             Spot::OpenRun(n) => {
                 let Some(run) = self.history().get(n) else { return Outcome::Stay };
                 let terminal = run.num("terminal").filter(|t| *t >= 1.0 && *t <= f64::from(u32::MAX)).map_or(0, |t| t as u32);
@@ -2519,12 +2678,6 @@ impl TasksPage {
                 }
                 self.changed(&waker);
             }
-            Spot::May(may) => {
-                if let Some(form) = &mut self.form {
-                    form.may = may;
-                }
-                self.changed(&waker);
-            }
             Spot::Save => self.save(&waker),
             Spot::Cancel => {
                 self.form = None;
@@ -2549,8 +2702,6 @@ fn plain_folder(section: Option<&Section>, root: &str) -> bool {
     section.and_then(|s| s.projects.iter().find(|(r, ..)| r == root)).is_some_and(|(.., git)| !git)
 }
 
-/// What a mode leaves as it is, said beside what a task may do.
-const SETTINGS_APPLY: &str = "The agent's own settings and the repository's settings for it still apply: what they allow, it does without asking.";
 
 /// Where the words of the multi-line field go in its box.
 fn words_rect(r: Rect, scale: f64) -> Rect {
@@ -2586,46 +2737,32 @@ impl TasksPage {
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
-        p.text(layout.title, PAGE_TITLE, Style::Heading, Align::Start, c.label);
-        if layout.list.width > 0 || self.form.is_some() {
-            the::button(&mut p, layout.new, "New task", Some(Icon::Plus), the::Kind::Primary, Face_::hover(lit(&Spot::New)).focused(focused(&Spot::New)), theme);
+        let mut caret = None;
+        // The page's head, with what is typed in its search; its tabs.
+        layout.top.with(|h| page::head(&mut p, &layout.head, h, self.lit(&layout.head.spots, Top::spot), theme, &mut page::quiet));
+        if let Some(r) = layout.head.spots.rect(page::Part::Search) {
+            let has = focused(&Spot::Search);
+            if (has || !self.search.value.is_empty() || !self.search.composing.is_empty())
+                && let Some(at) = self.search.paint_in(Style::Quiet, &mut p, theme, page::search_inner(r, scale), has, "")
+            {
+                caret = Some(at);
+            }
         }
-        the::close(&mut p, layout.close, lit(&Spot::Close), theme);
+        if let Some(tabs) = &layout.tabs {
+            self.with_tabs(|row| page::row(&mut p, tabs, row, self.lit(&tabs.spots, tab_spot), theme, &mut page::quiet));
+        }
         let hair = p.px(1.).max(1);
-        p.fill(Rect { x: layout.sheet.x, y: layout.sheet.y + p.px(HEAD), width: layout.sheet.width, height: hair }, 0., theme.edge());
         if layout.list.width > 0 {
             p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.list.y, width: hair, height: layout.list.height }, 0., theme.edge());
         }
-        let mut caret = None;
-        let body = Rect { x: layout.sheet.x, y: layout.sheet.y + p.px(HEAD) + hair, width: layout.sheet.width, height: (layout.sheet.height - p.px(HEAD) - hair).max(0) };
-        // The list scrolls under its search and filters.
-        let list_view = Rect { y: layout.list.y + p.px(78.), height: (layout.list.height - p.px(78.)).max(0), ..layout.list };
-        let detail_view = Rect { x: layout.detail.x, y: body.y, width: layout.detail.width, height: body.height };
         for (part, r) in layout.parts.iter() {
             let r = *r;
             let in_list = layout.list.width > 0 && r.x < layout.list.x + layout.list.width;
             // The form's head stays above what scrolls in it.
-            let clip = match part {
-                Part::HeadLine(_) => layout.sheet,
-                Part::Search | Part::Chip(Spot::Shown(_), ..) => layout.list,
-                _ if in_list => list_view,
-                _ if self.form.is_some() && r.y < layout.detail.y => detail_view,
-                _ if self.form.is_some() => layout.detail,
-                _ => detail_view,
-            };
+            let clip = if in_list { layout.list } else { layout.detail };
             p.marks.push(Mark::Clip(Some(clip)));
             match part {
-                Part::HeadLine(words) => p.text(r, words, Style::Message, Align::Start, c.tertiary),
                 Part::Heading(words) => p.text(r, words, Style::Caption, Align::Start, c.tertiary),
-                Part::Search => {
-                    let has = focused(&Spot::Search);
-                    let inner = the::search(&mut p, r, "Search tasks", !self.search.value.is_empty() || !self.search.composing.is_empty(), "", Face_::REST.focused(has), theme);
-                    if (has || !self.search.value.is_empty())
-                        && let Some(at) = self.search.paint_in(Style::Quiet, &mut p, theme, inner, has, "")
-                    {
-                        caret = Some(at);
-                    }
-                }
                 Part::Chip(spot, words, on) => chip(&mut p, r, words, *on, lit(spot), focused(spot), theme),
                 Part::Row { section, id } => {
                     let Some(section_) = self.sections.get(*section) else { continue };
@@ -2647,72 +2784,59 @@ impl TasksPage {
                     } else {
                         p.fill(dot, 3.5, c.rule);
                     }
+                    // On or off is said in its words: its switch is in its
+                    // head.
                     let tx = r.x + p.px(24.);
-                    let room = r.width - p.px(24. + 48.);
+                    let room = r.width - p.px(24. + 10.);
                     let on = task.flag("on");
                     p.text(Rect { x: tx, y: r.y + p.px(6.), width: room, height: p.px(20.) }, &fit(task.str("name").unwrap_or_default(), Style::Quiet, room, scale), Style::Quiet, Align::Start, if on { c.label } else { c.secondary });
                     let second = row_words(section_, task);
                     let failed = matches!(last, "failed" | "paused") && !task.flag("running");
                     let tone = if failed { ink(Ink::Error, theme) } else { c.tertiary };
-                    p.text(Rect { x: tx, y: r.y + p.px(26.), width: r.width - p.px(34.), height: p.px(18.) }, &fit(&second, Style::Note, r.width - p.px(34.), scale), Style::Note, Align::Start, tone);
-                    let knob = Rect { x: r.x + r.width - p.px(40.), y: r.y + p.px(9.), width: p.px(30.), height: p.px(17.) };
-                    switch(&mut p, knob, on, lit(&Spot::Switch(*section, id.clone())), theme);
+                    p.text(Rect { x: tx, y: r.y + p.px(26.), width: room, height: p.px(18.) }, &fit(&second, Style::Note, room, scale), Style::Note, Align::Start, tone);
                 }
-                Part::Title(words) => p.text(r, words, Style::Dialog, Align::Start, c.label),
                 Part::Words(words, tone, style) => p.text(r, words, *style, Align::Start, ink(*tone, theme)),
                 Part::Caption(words) => p.text(r, words, Style::Message, Align::Start, c.secondary),
-                Part::Button(Spot::Actions, ..) => {
-                    the::button(&mut p, r, "", Some(Icon::More), the::Kind::Plain, Face_::hover(lit(&Spot::Actions)).focused(focused(&Spot::Actions)), theme);
-                }
-                Part::Button(spot, words, look) => {
-                    let busy = matches!(spot, Spot::Save) && self.form.as_ref().is_some_and(|f| f.sending);
-                    let icon = match spot {
-                        Spot::RunNow => Some(Icon::Play),
-                        Spot::New => Some(Icon::Plus),
-                        _ => None,
-                    };
-                    let kind = match if busy { Look::Plain } else { *look } {
-                        Look::Primary => the::Kind::Primary,
-                        Look::Danger => the::Kind::Danger,
-                        Look::Quiet => the::Kind::Quiet,
-                        Look::Plain => the::Kind::Plain,
-                    };
-                    the::button(&mut p, r, words, icon, kind, Face_::hover(lit(spot)).focused(focused(spot)), theme);
+                Part::Link(spot, words) => {
+                    if focused(spot) {
+                        the::ring(&mut p, r, the_scale::CONTROL, theme);
+                    }
+                    p.text(r, words, Style::Message, Align::Start, if lit(spot) { c.label } else { c.secondary });
                 }
                 Part::Small(spot, words) => {
-                    let icon = matches!(spot, Spot::RunAgain).then_some(Icon::Refresh);
-                    the::button(&mut p, r, words, icon, the::Kind::Plain, Face_::hover(lit(spot)).focused(focused(spot)), theme);
-                }
-                Part::Switch(spot, on) => switch(&mut p, r, *on, lit(spot), theme),
-                Part::FactsBox => {
-                    p.fill(r, the_scale::HIGHLIGHT, theme.over());
+                    the::button(&mut p, r, words, None, the::Kind::Plain, Face_::hover(lit(spot)).focused(focused(spot)), theme);
                 }
                 Part::RunRow { n, lines, open } => {
                     let Some(run) = self.history().get(*n) else { continue };
                     let spot = Spot::Unfold(*n);
+                    // A line between runs.
+                    p.fill(Rect { x: r.x + p.px(8.), y: r.y, width: r.width - p.px(16.), height: hair }, 0., theme.edge());
                     if *open || lit(&spot) {
-                        p.fill(r, the_scale::HIGHLIGHT, theme.over());
+                        p.fill(Rect { y: r.y + hair, height: r.height - hair, ..r }, the_scale::HIGHLIGHT, theme.over());
                     }
                     if focused(&spot) {
                         the::ring(&mut p, r, the_scale::HIGHLIGHT, theme);
                     }
                     let x = r.x + p.px(8.);
                     let when = run.str("short").or_else(|| run.str("when")).unwrap_or_default();
-                    p.text(Rect { x, y: r.y + p.px(4.), width: p.px(RUN_WHEN - 6.), height: p.px(22.) }, &fit(when, Style::Message, p.px(RUN_WHEN - 6.), scale), Style::Message, Align::Start, c.secondary);
+                    p.text(Rect { x, y: r.y + p.px(6.), width: p.px(RUN_WHEN - 6.), height: p.px(22.) }, &fit(when, Style::Message, p.px(RUN_WHEN - 6.), scale), Style::Message, Align::Start, c.secondary);
                     let (words, tone) = run_chip(run);
                     let cx = x + p.px(RUN_WHEN);
                     let w = wide(Style::Pill, &words, scale) + p.px(14.);
-                    let pill = Rect { x: cx, y: r.y + p.px(6.), width: w, height: p.px(19.) };
+                    let pill = Rect { x: cx, y: r.y + p.px(8.), width: w, height: p.px(19.) };
                     let tone = ink(tone, theme);
                     p.fill(pill, 5., tint(tone, if theme.is_dark() { 0x2a } else { 0x22 }));
                     p.text(pill, &words, Style::Pill, Align::Center, tone);
                     let files = files_words(run);
                     if !files.is_empty() {
-                        p.text(Rect { x: pill.x + pill.width + p.px(8.), y: pill.y, width: p.px(140.), height: pill.height }, &files, Style::Note, Align::Start, c.tertiary);
+                        // Cut before the run's Open at its end.
+                        let at = pill.x + pill.width + p.px(8.);
+                        let room = p.px(140.).min(r.x + r.width - p.px(68.) - at);
+                        p.text(Rect { x: at, y: pill.y, width: room.max(0), height: pill.height }, &fit(&files, Style::Note, room.max(0), scale), Style::Note, Align::Start, c.tertiary);
                     }
                     let tone = if run.str("answer").is_some_and(|a| !a.is_empty()) || matches!(run.str("end"), Some("failed" | "stopped")) { c.label } else { c.tertiary };
                     for (k, said) in lines.iter().enumerate() {
-                        p.text(Rect { x: cx, y: r.y + p.px(28.) + p.px(LINE) * k as i32, width: r.width - p.px(RUN_WHEN + 12.), height: p.px(LINE) }, said, Style::Message, Align::Start, tone);
+                        p.text(Rect { x: cx, y: r.y + p.px(30.) + p.px(LINE) * k as i32, width: r.width - p.px(RUN_WHEN + 12.), height: p.px(LINE) }, said, Style::Message, Align::Start, tone);
                     }
                 }
                 Part::Template(n) => {
@@ -2735,14 +2859,12 @@ impl TasksPage {
                 }
                 Part::Fold(words, open) => {
                     let spot = Spot::MoreOptions;
-                    if lit(&spot) {
-                        p.fill(r, the_scale::HIGHLIGHT, theme.over());
-                    }
                     if focused(&spot) {
-                        the::ring(&mut p, r, the_scale::HIGHLIGHT, theme);
+                        the::ring(&mut p, r, the_scale::CONTROL, theme);
                     }
-                    p.sized(Rect { x: r.x + p.px(4.), width: p.px(14.), ..r }, if *open { Icon::Down } else { Icon::Right }, 11., c.secondary);
-                    p.text(Rect { x: r.x + p.px(22.), width: r.width - p.px(26.), ..r }, words, Style::Message, Align::Start, c.secondary);
+                    let ink_ = if lit(&spot) { c.label } else { c.secondary };
+                    p.sized(Rect { x: r.x + p.px(2.), width: p.px(14.), ..r }, if *open { Icon::Down } else { Icon::Right }, 11., ink_);
+                    p.text(Rect { x: r.x + p.px(20.), width: r.width - p.px(20.), ..r }, words, Style::Message, Align::Start, ink_);
                 }
                 Part::Field(f, hint) => {
                     let Some(form) = &self.form else { continue };
@@ -2807,95 +2929,100 @@ impl TasksPage {
                     the::check(&mut p, mark, *on, Face_::hover(lit(spot)).focused(focused(spot)), theme);
                     let x = r.x + p.px(28.);
                     p.text(Rect { x, y: r.y, width: r.width - p.px(28.), height: p.px(22.) }, words, Style::Quiet, Align::Start, c.label);
-                    p.text(Rect { x, y: r.y + p.px(22.), width: r.width - p.px(28.), height: p.px(18.) }, "A time missed while this computer slept or was off runs once when it wakes.", Style::Note, Align::Start, c.tertiary);
-                }
-                Part::Choice(may, on) => {
-                    let spot = Spot::May(*may);
-                    if *on || lit(&spot) {
-                        p.fill(r, the_scale::HIGHLIGHT, theme.over());
-                    }
-                    if focused(&spot) {
-                        the::ring(&mut p, r, the_scale::HIGHLIGHT, theme);
-                    }
-                    let mark = Rect { x: r.x + p.px(10.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
-                    p.fill(mark, 8., tint(if *on { theme.accent() } else { c.tertiary }, 0xff));
-                    let edge = p.px(1.5);
-                    let inside = Rect { x: mark.x + edge, y: mark.y + edge, width: mark.width - 2 * edge, height: mark.height - 2 * edge };
-                    p.fill(inside, 6.5, tint(c.card, 0xff));
-                    if *on {
-                        p.fill(Rect { x: mark.x + p.px(4.), y: mark.y + p.px(4.), width: p.px(8.), height: p.px(8.) }, 4., tint(theme.accent(), 0xff));
-                    }
-                    let x = r.x + p.px(36.);
-                    let w = r.width - p.px(46.);
-                    p.text(Rect { x, y: r.y + p.px(5.), width: w, height: p.px(20.) }, &sentence(may.title()), Style::Quiet, Align::Start, c.label);
-                    let tone = if *may == May::Full { theme.status_label("blocked") } else { c.secondary };
-                    p.text(Rect { x, y: r.y + p.px(25.), width: w, height: p.px(16.) }, &fit(may.about(), Style::Note, w, scale), Style::Note, Align::Start, tone);
                 }
                 Part::Pair(label, lines, tone) => {
                     let label_w = p.px(LABEL);
-                    p.text(Rect { x: r.x, y: r.y, width: label_w, height: p.px(LINE) }, label, Style::Message, Align::Start, c.tertiary);
+                    p.text(Rect { x: r.x, y: r.y, width: label_w, height: p.px(LINE) }, label, Style::Message, Align::Start, c.secondary);
                     for (n, said) in lines.iter().enumerate() {
                         let row = Rect { x: r.x + label_w, y: r.y + p.px(LINE) * n as i32, width: r.width - label_w, height: p.px(LINE) };
                         p.text(row, said, Style::Message, Align::Start, ink(*tone, theme));
                     }
                 }
-                Part::Saved => p.saved(r, theme),
-                Part::Rule => p.fill(r, 0., theme.edge()),
+            }
+        }
+        // The detail's head: the task's scrolls with what is under it, the
+        // form's stays; the task's switch in the room it keeps for it.
+        if let Some((laid, inner)) = &layout.inner {
+            p.marks.push(Mark::Clip(Some(if matches!(inner, Inner::Form { .. }) { layout.pane } else { layout.detail })));
+            inner.with(|h| page::head(&mut p, laid, h, self.lit(&laid.spots, |part| inner.spot(part)), theme, &mut page::quiet));
+            if let (Some(r), Inner::Task { at, id, on, .. }) = (laid.spots.rect(page::Part::Ahead), inner) {
+                let spot = Spot::Switch(*at, id.clone());
+                let knob = Rect { x: r.x, y: r.y + (r.height - p.px(17.)) / 2, width: p.px(SWITCH), height: p.px(17.) };
+                the::switch(&mut p, knob, *on, Face_::hover(lit(&spot)).focused(focused(&spot)), theme);
             }
         }
         p.marks.push(Mark::Clip(None));
+        if let Some((laid, tone, words)) = &layout.notice {
+            page::notice(&mut p, laid, &Notice { tone: *tone, words, ..Notice::default() }, Lit::default(), theme, &mut page::quiet);
+        }
         caret
     }
 
     /// The page in lines, for the window's seam: each thing a press can
-    /// reach first by its name, then where it is.
+    /// reach first by its name, then where it is. The heads, the tabs and
+    /// the notice say themselves as they are drawn.
     pub fn describe(&self, room: Rect, scale: f64) -> String {
         use std::fmt::Write as _;
         let layout = self.lay_out(room, scale);
         let mut out = String::new();
         let _ = writeln!(out, "tasks page {}", layout.sheet);
-        if layout.list.width > 0 || self.form.is_some() {
-            let _ = writeln!(out, "tasks button New task {}", layout.new);
+        let mut marks = Vec::new();
+        let mut p = Paint { marks: &mut marks, scale };
+        let theme = &super::theme::DARK;
+        layout.top.with(|h| {
+            page::head(&mut p, &layout.head, h, Lit::default(), theme, &mut |part, r, words| {
+                let _ = match part {
+                    page::Part::Name => writeln!(out, "tasks title {words} {r}"),
+                    page::Part::Search => writeln!(out, "tasks search {r} {}", self.search.value),
+                    page::Part::Main | page::Part::Plain(_) => writeln!(out, "tasks button {words} {r}"),
+                    page::Part::Close => writeln!(out, "tasks button Close {r}"),
+                    page::Part::More => writeln!(out, "tasks button More {r}"),
+                    _ => Ok(()),
+                };
+            });
+        });
+        if let Some(tabs) = &layout.tabs {
+            self.with_tabs(|row| {
+                page::row(&mut p, tabs, row, Lit::default(), theme, &mut |part, r, words| {
+                    if let page::Part::Tab(_) = part {
+                        let (words, chosen) = words.strip_suffix(" chosen").map_or((words, ""), |w| (w, " chosen"));
+                        let _ = writeln!(out, "tasks filter {words} {r}{chosen}");
+                    }
+                });
+            });
         }
         for (spot, r) in layout.rows.iter().filter(|(_, r)| r.y >= layout.list.y && r.y + r.height <= layout.list.y + layout.list.height) {
-            match spot {
-                Spot::Row(at, id) => {
-                    let Some(section) = self.sections.get(*at) else { continue };
-                    let task = section.task(id);
-                    let name = task.and_then(|t| t.str("name")).unwrap_or_default();
-                    let says = task.map(|t| row_words(section, t)).unwrap_or_default();
-                    let chosen = if self.chosen.as_ref().is_some_and(|(s, i)| s == at && i == id) { " chosen" } else { "" };
-                    let _ = writeln!(out, "tasks row {name} {r}{chosen} · {says}");
-                }
-                Spot::Switch(at, id) => {
-                    let task = self.sections.get(*at).and_then(|s| s.task(id));
-                    let name = task.and_then(|t| t.str("name")).unwrap_or_default();
-                    let on = if task.is_some_and(|t| t.flag("on")) { "on" } else { "off" };
-                    let _ = writeln!(out, "tasks switch {name} {r} {on}");
-                }
-                Spot::Search => {
-                    let _ = writeln!(out, "tasks search {r} {}", self.search.value);
-                }
-                _ => {}
+            if let Spot::Row(at, id) = spot {
+                let Some(section) = self.sections.get(*at) else { continue };
+                let task = section.task(id);
+                let name = task.and_then(|t| t.str("name")).unwrap_or_default();
+                let says = task.map(|t| row_words(section, t)).unwrap_or_default();
+                let chosen = if self.chosen.as_ref().is_some_and(|(s, i)| s == at && i == id) { " chosen" } else { "" };
+                let _ = writeln!(out, "tasks row {name} {r}{chosen} · {says}");
             }
+        }
+        if let Some((laid, inner)) = &layout.inner {
+            inner.with(|h| {
+                page::head(&mut p, laid, h, Lit::default(), theme, &mut |part, r, words| {
+                    let _ = match (part, inner) {
+                        (page::Part::Name, _) => writeln!(out, "tasks title {words} {r}"),
+                        (page::Part::Bit(_), Inner::Form { .. }) => writeln!(out, "tasks saved {r}"),
+                        (page::Part::Bit(_) | page::Part::Words, _) => writeln!(out, "tasks says {r} {words}"),
+                        (page::Part::Ahead, Inner::Task { name, on, .. }) => writeln!(out, "tasks switch {name} {r} {}", if *on { "on" } else { "off" }),
+                        (page::Part::Plain(_) | page::Part::Main | page::Part::Cancel | page::Part::Go, _) => writeln!(out, "tasks button {words} {r}"),
+                        (page::Part::More, _) => writeln!(out, "tasks button More {r}"),
+                        _ => Ok(()),
+                    };
+                });
+            });
         }
         for (part, r) in &layout.parts {
             match part {
-                Part::HeadLine(words) => {
-                    let _ = writeln!(out, "tasks head {r} {words}");
+                Part::Chip(_, words, on) => {
+                    let _ = writeln!(out, "tasks runs-filter {words} {r}{}", if *on { " chosen" } else { "" });
                 }
-                Part::Chip(spot, words, on) => {
-                    let which = if matches!(spot, Spot::Shown(_)) { "filter" } else { "runs-filter" };
-                    let _ = writeln!(out, "tasks {which} {words} {r}{}", if *on { " chosen" } else { "" });
-                }
-                Part::Button(Spot::Actions, ..) => {
-                    let _ = writeln!(out, "tasks button More {r}");
-                }
-                Part::Button(_, words, _) | Part::Small(_, words) => {
+                Part::Link(_, words) | Part::Small(_, words) => {
                     let _ = writeln!(out, "tasks button {words} {r}");
-                }
-                Part::Title(words) => {
-                    let _ = writeln!(out, "tasks title {words} {r}");
                 }
                 Part::Words(words, ..) => {
                     let _ = writeln!(out, "tasks says {r} {words}");
@@ -2916,18 +3043,12 @@ impl TasksPage {
                     let focus = if self.focus == Some(Spot::Field(*f)) { " focused" } else { "" };
                     let _ = writeln!(out, "tasks field {f:?} {r}{focus} {value}");
                 }
-                Part::Saved => {
-                    let _ = writeln!(out, "tasks saved {r}");
-                }
                 Part::Words_ => {
                     let value = self.form.as_ref().map(|form| form.words.field.value.replace('\n', "\\n")).unwrap_or_default();
                     let _ = writeln!(out, "tasks field Words {r} {value}");
                 }
                 Part::Select(s, words) => {
                     let _ = writeln!(out, "tasks select {s:?} {r} {words}");
-                }
-                Part::Choice(may, on) => {
-                    let _ = writeln!(out, "tasks may {} {r}{}", may.title(), if *on { " chosen" } else { "" });
                 }
                 Part::Day(d, on) => {
                     let _ = writeln!(out, "tasks day {} {r}{}", SHORT_DAYS.get(usize::from(*d)).copied().unwrap_or_default(), if *on { " on" } else { "" });
@@ -2942,6 +3063,13 @@ impl TasksPage {
                 }
                 _ => {}
             }
+        }
+        if let Some((laid, tone, words)) = &layout.notice {
+            page::notice(&mut p, laid, &Notice { tone: *tone, words, ..Notice::default() }, Lit::default(), theme, &mut |part, r, words| {
+                if part == page::Part::Words {
+                    let _ = writeln!(out, "tasks notice {tone:?} {r} {words}");
+                }
+            });
         }
         out
     }
@@ -2962,7 +3090,225 @@ fn chip(p: &mut Paint<'_, '_>, r: Rect, words: &str, on: bool, lit: bool, focuse
     p.text(r, words, Style::Pill, Align::Center, if on { c.label } else { c.secondary });
 }
 
-/// An on and off switch: the window's.
-fn switch(p: &mut Paint<'_, '_>, r: Rect, on: bool, lit: bool, theme: &Theme) {
-    the::switch(p, r, on, Face_::hover(lit), theme);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::theme::DARK;
+
+    const SCALE: f64 = 2.;
+    const TASKS: &str = r#"{"tasks":[
+        {"id":"t1","name":"Nightly review","on":true,"words":"Read yesterday's commits and list what needs tests.","whenWords":"Weekdays at 09:00","nextWords":"On Tomorrow at 09:00 (in 14 hours)","nextShort":"Tomorrow 09:00","place":{"kind":"new","folder":"/p/orbit"},"may":"ask","last":{"end":"done","short":"Today 09:00"}},
+        {"id":"t2","name":"Dependency report","on":true,"whenWords":"Mondays at 08:00","nextWords":"On Monday at 08:00 (in 3 days)","nextShort":"Mon 08:00","place":{"kind":"new","folder":"/p/atlas"},"check":"test -f Cargo.lock","limit":60,"catchUp":true},
+        {"id":"t3","name":"Release checklist","on":true,"whenWords":"Every day at 18:00","nextShort":"Today 18:00","place":{"kind":"new","folder":"/p/orbit"},"last":{"end":"failed","short":"Yesterday 18:00"}},
+        {"id":"t4","name":"Triage new issues","on":false,"whenWords":"Weekdays at 09:30","place":{"kind":"new","folder":"/p/orbit"},"by":"Claude Code"}]}"#;
+
+    fn room() -> Rect {
+        Rect { x: 0, y: 0, width: 2916, height: 2000 }
+    }
+
+    fn page(tasks: &str) -> TasksPage {
+        let mut section = Section::new("local".into(), "This Mac".into(), Connection::new(None, false), Vec::new(), vec![("/p/orbit".into(), "orbit".into(), true), ("/p/atlas".into(), "atlas".into(), true)]);
+        section.state = State::Ready;
+        section.tasks = J::parse(tasks).unwrap().arr("tasks").to_vec();
+        let mut page = TasksPage::new(vec![section]);
+        page.chosen = page.sections[0].tasks.first().and_then(|t| t.str("id")).map(|id| (0, id.to_owned()));
+        page
+    }
+
+    fn line<'a>(said: &'a str, start: &str) -> Option<&'a str> {
+        said.lines().find(|line| line.starts_with(start))
+    }
+
+    fn center(r: Rect) -> (f64, f64) {
+        (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2))
+    }
+
+    #[test]
+    fn the_page_has_one_head_one_row_of_tabs_and_a_list_300_points_wide_with_no_switch_in_its_rows() {
+        let page = page(TASKS);
+        let layout = page.lay_out(room(), SCALE);
+        assert_eq!(layout.head.rect.height, px(page::HEAD, SCALE));
+        assert_eq!(layout.tabs.as_ref().map(|tabs| (tabs.rect.y, tabs.rect.height)), Some((px(page::HEAD, SCALE), px(page::TAB_ROW, SCALE))));
+        assert_eq!((layout.list.y, layout.list.width), (px(page::HEAD + page::TAB_ROW, SCALE), px(300., SCALE)));
+        // New Task is the head's one blue action; × closes the page.
+        let main = layout.head.spots.rect(page::Part::Main).unwrap();
+        assert_eq!(page.at(&layout, center(main).0, center(main).1), Some(Spot::New));
+        let close = layout.head.spots.rect(page::Part::Close).unwrap();
+        assert!(close.x > main.x && page.at(&layout, center(close).0, center(close).1) == Some(Spot::Close));
+        let said = page.describe(room(), SCALE);
+        for start in ["tasks title Scheduled Tasks ", "tasks search ", "tasks button New Task ", "tasks button Close ", "tasks filter All 4 ", "tasks filter On 3 ", "tasks filter Off 1 ", "tasks filter Failed 1 "] {
+            assert!(line(&said, start).is_some(), "{start} in {said}");
+        }
+        assert!(line(&said, "tasks filter All 4 ").unwrap().ends_with(" chosen"), "{said}");
+        assert!(line(&said, "tasks row Triage new issues ").unwrap().ends_with(" · Made by Claude Code · Off"), "{said}");
+        // One switch: the chosen task's, in its head.
+        assert_eq!(said.lines().filter(|l| l.starts_with("tasks switch ")).count(), 1, "{said}");
+        assert!(line(&said, "tasks switch Nightly review ").is_some_and(|l| l.ends_with(" on")), "{said}");
+        // A tab is pressed where it is drawn.
+        let off = layout.tabs.as_ref().unwrap().spots.rect(page::Part::Tab(2)).unwrap();
+        assert_eq!(page.at(&layout, center(off).0, center(off).1), Some(Spot::Shown(Shown::Off)));
+    }
+
+    #[test]
+    fn a_chosen_task_says_its_switch_and_next_run_under_its_name_and_only_the_facts_not_at_their_default() {
+        let mut page = page(TASKS);
+        let said = page.describe(room(), SCALE);
+        let state = line(&said, "tasks says ").unwrap();
+        assert!(state.ends_with(" On · next Tomorrow 09:00, in 14 hours"), "{said}");
+        for fact in ["When", "Where and Who", "Permission"] {
+            assert!(line(&said, &format!("tasks fact {fact} ")).is_some(), "{fact} in {said}");
+        }
+        assert!(line(&said, "tasks fact When ").unwrap().ends_with(" Weekdays at 09:00"), "{said}");
+        for fact in ["Runs Only If", "Time Limit", "Missed While Asleep"] {
+            assert!(line(&said, &format!("tasks fact {fact} ")).is_none(), "{fact} in {said}");
+        }
+        assert!(!said.contains("Run again") && !said.contains("Run now"), "{said}");
+        // Its head: the switch, Run Now, Edit and "…", in that order, also
+        // for Tab.
+        let layout = page.lay_out(room(), SCALE);
+        assert_eq!(page.controls(&layout)[..4], [Spot::Switch(0, "t1".into()), Spot::RunNow, Spot::Edit, Spot::Actions]);
+        let (laid, _) = layout.inner.as_ref().unwrap();
+        assert_eq!(page::head_tip(laid, center(laid.spots.rect(page::Part::More).unwrap()).0 as i32, center(laid.spots.rect(page::Part::More).unwrap()).1 as i32).as_deref(), Some("More"));
+        // Those changed from a new task's are said.
+        page.chosen = Some((0, "t2".into()));
+        let said = page.describe(room(), SCALE);
+        assert!(line(&said, "tasks fact Runs Only If ").is_some_and(|l| l.ends_with(" test -f Cargo.lock succeeds")), "{said}");
+        assert!(line(&said, "tasks fact Time Limit ").is_some_and(|l| l.ends_with(" 1 hour · skipped if the last run still goes")), "{said}");
+        assert!(line(&said, "tasks fact Missed While Asleep ").is_some(), "{said}");
+        page.chosen = Some((0, "t4".into()));
+        assert!(line(&page.describe(room(), SCALE), "tasks says ").is_some_and(|l| l.ends_with(" Off")));
+    }
+
+    #[test]
+    fn the_delete_question_is_asked_in_the_head_in_place_of_its_buttons() {
+        let mut page = page(TASKS);
+        page.deleting = true;
+        let said = page.describe(room(), SCALE);
+        assert!(said.contains(" Delete “Nightly review”? Its history goes; the workspaces its runs made stay.\n"), "{said}");
+        assert!(!said.contains("tasks button Run Now") && !said.contains("tasks button Edit"), "{said}");
+        // The state stays under the name while it is asked.
+        assert!(said.contains(" On · next Tomorrow 09:00, in 14 hours\n"), "{said}");
+        let layout = page.lay_out(room(), SCALE);
+        let (laid, _) = layout.inner.as_ref().unwrap();
+        let (go, cancel, words) = (laid.spots.rect(page::Part::Go).unwrap(), laid.spots.rect(page::Part::Cancel).unwrap(), laid.spots.rect(page::Part::Words).unwrap());
+        assert!(words.x + words.width <= cancel.x && cancel.x < go.x, "{words} {cancel} {go}");
+        assert_eq!(page.at(&layout, center(go).0, center(go).1), Some(Spot::DeleteYes));
+        assert_eq!(page.at(&layout, center(cancel).0, center(cancel).1), Some(Spot::DeleteNo));
+    }
+
+    #[test]
+    fn the_forms_buttons_stand_in_its_head_and_new_task_is_plain_while_it_is_open() {
+        let mut page = page(TASKS);
+        page.form = Some(Form::new(0, "2026-12-21"));
+        let layout = page.lay_out(room(), SCALE);
+        assert!(layout.head.spots.rect(page::Part::Main).is_none(), "Save is the blue one");
+        let new = layout.head.spots.rect(page::Part::Plain(0)).unwrap();
+        assert_eq!(page.at(&layout, center(new).0, center(new).1), Some(Spot::New));
+        let (laid, _) = layout.inner.as_ref().unwrap();
+        let (save, cancel) = (laid.spots.rect(page::Part::Main).unwrap(), laid.spots.rect(page::Part::Plain(0)).unwrap());
+        assert!(cancel.x < save.x);
+        assert_eq!(page.at(&layout, center(save).0, center(save).1), Some(Spot::Save));
+        assert_eq!(page.at(&layout, center(cancel).0, center(cancel).1), Some(Spot::Cancel));
+        let said = page.describe(room(), SCALE);
+        for start in ["tasks title New Task ", "tasks button Cancel ", "tasks button Save ", "tasks select May ", "tasks select Where ", "tasks button Add Files… "] {
+            assert!(line(&said, start).is_some(), "{start} in {said}");
+        }
+        assert!(line(&said, "tasks select May ").unwrap().ends_with(" Ask Before Edits") && line(&said, "tasks select Where ").unwrap().ends_with(" A New Workspace Each Run"), "{said}");
+        // Permission stands before the fold; the rest is behind it.
+        assert!(line(&said, "tasks fold ").is_some_and(|l| l.ends_with(" More Options") && !l.contains(" open")), "{said}");
+        assert!(line(&said, "tasks field Check ").is_none() && line(&said, "tasks select Limit ").is_none(), "{said}");
+        page.form.as_mut().unwrap().more = true;
+        let said = page.describe(room(), SCALE);
+        assert!(line(&said, "tasks field Check ").is_some() && line(&said, "tasks select Limit ").is_some() && line(&said, "tasks check ").is_some(), "{said}");
+        // A task being changed has Done, the blue one, and no Cancel.
+        let task = page.sections[0].tasks[0].clone();
+        page.form = Some(Form::of(0, &task, "2026-12-21"));
+        let said = page.describe(room(), SCALE);
+        assert!(line(&said, "tasks title Edit Task ").is_some() && line(&said, "tasks button Done ").is_some() && line(&said, "tasks button Cancel ").is_none(), "{said}");
+    }
+
+    #[test]
+    fn an_empty_page_draws_the_new_task_it_can_press_and_has_no_search_or_tabs() {
+        let page = page(r#"{"tasks":[]}"#);
+        let layout = page.lay_out(room(), SCALE);
+        assert!(layout.tabs.is_none() && layout.head.spots.rect(page::Part::Search).is_none());
+        let main = layout.head.spots.rect(page::Part::Main).unwrap();
+        assert_eq!(page.at(&layout, center(main).0, center(main).1), Some(Spot::New));
+        let mut marks = Vec::new();
+        page.draw(room(), SCALE, &DARK, &mut marks);
+        assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == main.x && color[..3] == DARK.accent())), "New Task is drawn, blue, where it is pressed");
+        let said = page.describe(room(), SCALE);
+        assert_eq!(said.lines().filter(|l| l.starts_with("tasks template ")).count(), 3, "{said}");
+        assert_eq!(said.lines().filter(|l| l.starts_with("tasks says ")).count(), 1, "one line over the templates: {said}");
+    }
+
+    #[test]
+    fn what_a_narrow_head_folds_its_more_offers_and_nothing_is_lost() {
+        let mut page = page(TASKS);
+        let narrow = Rect { width: px(500., SCALE), ..room() };
+        let layout = page.lay_out(narrow, SCALE);
+        let (laid, inner) = layout.inner.as_ref().unwrap();
+        assert!(laid.folded.contains(&page::Part::Plain(0)), "{:?}", laid.folded);
+        page.folded = laid.folded.iter().filter_map(|part| inner.spot(*part)).collect();
+        let words: Vec<String> = page.choices(S::Actions).into_iter().map(|(words, ..)| words).collect();
+        assert_eq!(words.first().map(String::as_str), Some("Run Now"), "{words:?}");
+        assert!(words.ends_with(&["Duplicate".to_owned(), "Delete…".to_owned()]), "{words:?}");
+        let more = laid.spots.rect(page::Part::More).unwrap();
+        assert_eq!(page.at(&layout, center(more).0, center(more).1), Some(Spot::Actions));
+        // The page's head: with the form open, New Task is plain and folds
+        // first; its "…" offers it.
+        page.form = Some(Form::new(0, "2026-12-21"));
+        let layout = page.lay_out(narrow, SCALE);
+        assert!(layout.head.folded.contains(&page::Part::Plain(0)), "{:?}", layout.head.folded);
+        let more = layout.head.spots.rect(page::Part::More).unwrap();
+        assert_eq!(page.at(&layout, center(more).0, center(more).1), Some(Spot::PageMore));
+        page.folded = TasksPage::page_folded(&layout);
+        assert_eq!(page.choices(S::Page).first().map(|(words, ..)| words.as_str()), Some(NEW));
+        assert!(page.tip(narrow, SCALE, center(more).0, center(more).1).as_deref() == Some("More"));
+        // Narrower still, the search folds; once it has the keys or holds
+        // words, the name gives way to it.
+        page.form = None;
+        let narrower = Rect { width: px(360., SCALE), ..room() };
+        let layout = page.lay_out(narrower, SCALE);
+        assert!(layout.head.folded.contains(&page::Part::Search) && layout.head.spots.rect(page::Part::Name).is_some(), "{:?}", layout.head.folded);
+        page.folded = TasksPage::page_folded(&layout);
+        assert!(page.choices(S::Page).iter().any(|(words, value, _)| words == "Search Tasks" && value == "search"));
+        page.focus = Some(Spot::Search);
+        let layout = page.lay_out(narrower, SCALE);
+        assert!(layout.head.spots.rect(page::Part::Search).is_some() && layout.head.spots.rect(page::Part::Name).is_none(), "{:?} {:?}", layout.head.spots.parts, layout.head.folded);
+        page.focus = None;
+        page.search.value = "night".into();
+        let layout = page.lay_out(narrower, SCALE);
+        assert!(layout.head.spots.rect(page::Part::Search).is_some(), "typed words are not hidden while there is room for them");
+        // Where not even that has room, there is no search, and no "…"
+        // that would offer nothing.
+        page.search.value.clear();
+        let narrowest = Rect { width: px(300., SCALE), ..room() };
+        let layout = page.lay_out(narrowest, SCALE);
+        assert!(layout.head.folded.is_empty() && layout.head.spots.rect(page::Part::More).is_none(), "{:?}", layout.head.folded);
+        // The task's head with no room for its switch: its "…" offers it.
+        page.search.value.clear();
+        let layout = page.lay_out(narrowest, SCALE);
+        let (laid, _) = layout.inner.as_ref().unwrap();
+        assert!(laid.spots.rect(page::Part::Ahead).is_none());
+        let more = laid.spots.rect(page::Part::More).unwrap();
+        assert_eq!(page.at(&layout, center(more).0, center(more).1), Some(Spot::Actions));
+    }
+
+    #[test]
+    fn a_notice_is_one_line_in_the_tone_it_was_said_in() {
+        let mut page = page(TASKS);
+        page.say("It starts in a moment.", Tone::Good);
+        assert!(page.describe(room(), SCALE).contains("tasks notice Good "));
+        page.say("Its Terminal is closed: bring that computer in front to go on with its conversation.", Tone::Warn);
+        let layout = page.lay_out(room(), SCALE);
+        let (laid, tone, _) = layout.notice.as_ref().unwrap();
+        assert_eq!((*tone, laid.rect.height), (Tone::Warn, px(page::NOTICE, SCALE)));
+        // It stands under the detail, which ends over it.
+        assert_eq!(layout.detail.y + layout.detail.height, laid.rect.y);
+        // A form's refusal is its notice, in red's tone.
+        page.form = Some(Form::new(0, "2026-12-21"));
+        page.form.as_mut().unwrap().refused = Some("A task needs a name.".into());
+        assert!(page.describe(room(), SCALE).contains("tasks notice Bad "));
+    }
 }

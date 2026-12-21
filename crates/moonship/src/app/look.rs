@@ -108,18 +108,30 @@ pub fn middle(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
     p.fill(r, 12., tint(theme.background, 0xff));
 }
 
-/// How wide the close of a page is: a square of a control's height.
+/// How wide the close of a page is: its Esc key in a cap.
 pub fn close_wide(scale_: f64) -> i32 {
-    (scale::CONTROL_HIGH * scale_).round() as i32
+    caps_wide(&["Esc"], Cap::Small, scale_) + (8. * scale_).round() as i32
 }
 
-/// What the close of a page says under the pointer: its name, and Esc,
+/// A page's close, as Settings has it: Esc in a cap, at the right of `r`,
+/// lit under the pointer.
+pub fn close(p: &mut Paint<'_, '_>, r: Rect, hover: bool, theme: &Theme) {
+    if hover {
+        p.fill(r, scale::CONTROL, theme.over());
+    }
+    let end = r.x + r.width - p.px(4.);
+    caps(p, end, r.y + r.height / 2, &["Esc"], theme);
+}
+
+/// What the cross of a page says under the pointer: its name, and Esc,
 /// which still closes it, in the tip's cap.
 pub const CLOSE_TIP: &str = "Close (Esc)";
 
-/// A page's close, the same everywhere (0.32): a quiet ×, in the middle
-/// of `r`, lit under the pointer. Esc is said in its tip, not drawn.
-pub fn close(p: &mut Paint<'_, '_>, r: Rect, hover: bool, theme: &Theme) {
+/// The close of a page built on the shared head (`page.rs`): a quiet ×
+/// a control's height square, in the middle of `r`, lit under the
+/// pointer. Esc is said in its tip, not drawn. Pages move to it one by
+/// one; the others keep their Esc cap until then.
+pub fn cross(p: &mut Paint<'_, '_>, r: Rect, hover: bool, theme: &Theme) {
     let c = &theme.chrome;
     let side = p.px(scale::CONTROL_HIGH).min(r.width).min(r.height);
     let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
@@ -184,7 +196,7 @@ fn ink_of(ink: Rgb, state: State, theme: &Theme) -> Rgb {
 
 /// The ink and style of a button's words.
 fn words_ink(ink: Rgb, kind: Kind, state: State, theme: &Theme) -> (Rgb, Style) {
-    if kind.filled() { (ink, Style::Heading) } else { (ink_of(ink, state, theme), Style::Quiet) }
+    if kind == Kind::Primary || kind.filled() { (ink, Style::Heading) } else { (ink_of(ink, state, theme), Style::Quiet) }
 }
 
 /// The white of the words on a filled button, in every look.
@@ -203,7 +215,8 @@ pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind,
     button(p, r, "", None, kind, state, theme);
     let c = &theme.chrome;
     let ink = match kind {
-        Kind::Primary | Kind::DangerMain => ON_FILL,
+        Kind::Primary => theme.plane(0),
+        Kind::Main | Kind::DangerMain => ON_FILL,
         Kind::Danger => theme.danger(),
         Kind::Plain | Kind::Quiet => c.label,
     };
@@ -238,9 +251,13 @@ fn face(p: &mut Paint<'_, '_>, r: Rect, radius: f64, ground: Rgb, state: State, 
 pub enum Kind {
     /// An edge and the control's face.
     Plain,
-    /// The one a region is for, its one main action: the accent's blue,
-    /// white words.
+    /// The one a surface is for: in the label's ink, its words in the
+    /// ground's.
     Primary,
+    /// The one main action of a page built on the shared head (`page.rs`):
+    /// the accent's blue, white words. Pages move to it one by one, each
+    /// with no other blue beside it.
+    Main,
     /// What destroys: red words on a plain face.
     Danger,
     /// The main action of a question that destroys or overrides ("Close
@@ -253,7 +270,7 @@ pub enum Kind {
 impl Kind {
     /// Whether it is filled with a colour and has white words.
     pub fn filled(self) -> bool {
-        matches!(self, Kind::Primary | Kind::DangerMain)
+        matches!(self, Kind::Main | Kind::DangerMain)
     }
 }
 
@@ -270,14 +287,19 @@ pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, k
     let radius = scale::CONTROL;
     let ink = match kind {
         Kind::Plain => c.label,
-        Kind::Primary | Kind::DangerMain => ON_FILL,
+        Kind::Primary => theme.plane(0),
+        Kind::Main | Kind::DangerMain => ON_FILL,
         Kind::Danger => theme.danger(),
         Kind::Quiet => if state.hover { c.label } else { c.secondary },
     };
     match kind {
         Kind::Plain | Kind::Danger => face(p, r, radius, theme.plane(2), state, theme),
-        Kind::Primary | Kind::DangerMain => {
-            let fill = if kind == Kind::Primary { theme.accent() } else { danger_fill(theme) };
+        Kind::Primary | Kind::Main | Kind::DangerMain => {
+            let fill = match kind {
+                Kind::Main => theme.accent(),
+                Kind::DangerMain => danger_fill(theme),
+                _ => c.label,
+            };
             let lit = if state.pressed { 0xc8 } else if state.hover && !state.off { 0xe6 } else { 0xff };
             p.fill(r, radius, tint(fill, if state.off { 0x66 } else { lit }));
             if state.focus {
@@ -725,13 +747,18 @@ mod tests {
     #[test]
     fn the_main_action_is_the_accent_with_white_words_in_every_look_and_what_destroys_is_red() {
         for theme in [DARK, LIGHT, OLED] {
-            let (fills, words) = drawn(Kind::Primary, State::REST, &theme);
+            let (fills, words) = drawn(Kind::Main, State::REST, &theme);
             assert_eq!(fills, vec![tint(theme.accent(), 0xff)], "{}", theme.name);
             assert_eq!(words, vec![[0xff; 3]], "{}", theme.name);
             // Under the pointer, pressed and off, the same blue less or more.
             for (state, alpha) in [(State::hover(true), 0xe6), (State { pressed: true, ..State::REST }, 0xc8), (State::REST.off(true), 0x66)] {
-                assert_eq!(drawn(Kind::Primary, state, &theme).0, vec![tint(theme.accent(), alpha)], "{} {state:?}", theme.name);
+                assert_eq!(drawn(Kind::Main, state, &theme).0, vec![tint(theme.accent(), alpha)], "{} {state:?}", theme.name);
             }
+            // The pages not yet moved keep their answer in the label's ink,
+            // its words in the ground's: no second blue beside a main one.
+            let (fills, words) = drawn(Kind::Primary, State::REST, &theme);
+            assert_eq!(fills, vec![tint(theme.chrome.label, 0xff)], "{}", theme.name);
+            assert_eq!(words, vec![theme.plane(0)], "{}", theme.name);
             let (fills, words) = drawn(Kind::DangerMain, State::REST, &theme);
             assert_eq!(fills, vec![tint(danger_fill(&theme), 0xff)], "{}", theme.name);
             assert_eq!(words, vec![[0xff; 3]], "{}", theme.name);
@@ -742,10 +769,9 @@ mod tests {
 
     #[test]
     fn a_page_closes_with_a_quiet_cross_that_says_esc_in_its_tip() {
-        assert_eq!(close_wide(2.), 56);
         let mut marks = Vec::new();
         let mut p = Paint { marks: &mut marks, scale: 2. };
-        close(&mut p, Rect { x: 0, y: 0, width: close_wide(2.), height: 48 }, false, &DARK);
+        cross(&mut p, Rect { x: 0, y: 0, width: 56, height: 48 }, false, &DARK);
         assert!(matches!(marks.as_slice(), [Mark::Icon { icon: Icon::Close, color, .. }] if color[..3] == DARK.chrome.secondary), "{marks:?}");
         assert!(CLOSE_TIP.starts_with("Close") && CLOSE_TIP.ends_with("(Esc)"));
     }

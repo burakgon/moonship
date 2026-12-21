@@ -149,12 +149,6 @@ impl TaskRows {
         &self.rows
     }
 
-    /// The row a workspace a run made stands under, by the workspace's id.
-    #[allow(dead_code)]
-    pub fn of_workspace(&self, workspace: &str) -> Option<&TaskRow> {
-        self.rows.iter().find(|row| row.workspaces.iter().any(|w| w == workspace))
-    }
-
     /// Asks the computer in front, where it is time: at once where it is
     /// another computer than the rows are of, or `now` says so (the window
     /// became the key window); else every half a minute. Never twice at

@@ -300,12 +300,12 @@ fn controls(p: &mut Paint<'_, '_>, area: Rect, size: (usize, usize), theme: &The
         x += w + px(10.);
     }
     y += step;
-    label(p, y, "Primary and red");
+    label(p, y, "Primary, main and red");
     let mut x = area.x + label_w;
     for (words, icon, kind, state) in [
         ("Add a Computer…", None, Kind::Primary, State::REST),
-        ("Add a Computer…", None, Kind::Primary, State::hover(true)),
-        ("Add a Computer…", None, Kind::Primary, State::REST.off(true)),
+        ("New Task", None, Kind::Main, State::REST),
+        ("New Task", None, Kind::Main, State::REST.off(true)),
         ("Close Pull Request", None, Kind::DangerMain, State::REST),
         ("Delete…", Some(Icon::Trash), Kind::Danger, State::REST),
         ("Cancel", None, Kind::Quiet, State::hover(true)),
