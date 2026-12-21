@@ -243,6 +243,40 @@ final class ChatFeed {
         return items[start...]
     }
 
+    /// A press on the pictures folded away with a finished turn.
+    func openPictures(of turn: String) {
+        opened = Self.atPictures(of: turn, items, state: state, opened: opened, shows: shows, over: over)
+    }
+
+    /// What is open after that: the turn, each folded row of its steps that
+    /// holds a picture, and the steps one stands inside of, so that a single
+    /// press shows them all.
+    static func atPictures(
+        of turn: String, _ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide,
+        over: Bool = false
+    ) -> Set<String> {
+        var opened = opened
+        // With everything shown, it is what was folded that is kept there.
+        guard shows != .everything else {
+            opened.remove(turn)
+            return opened
+        }
+        opened.insert(turn)
+        var within = [String: String]()
+        for item in all { within[item.id] = item["in"]?.string }
+        let seen = all.filter { $0.turn == turn && !ChatPicture.of($0).isEmpty }
+        for step in seen {
+            var at = step.id
+            while let over = within[at], opened.insert(over).inserted { at = over }
+        }
+        let steps = Set(seen.map(\.id))
+        for case .steps(let id, let folded, _, _) in rows(all, state: state, opened: opened, shows: shows, over: over)
+        where folded.contains(where: { steps.contains($0.id) }) {
+            opened.insert("fold-" + id)
+        }
+        return opened
+    }
+
     static func rows(
         _ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide, over: Bool = false
     ) -> [Row] {

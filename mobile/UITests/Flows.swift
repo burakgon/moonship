@@ -4005,8 +4005,14 @@ final class Flows: XCTestCase {
         XCTAssertEqual(fold.exists, small < 7)
         if small < 7 { XCTAssertEqual(fold.label, "\(7 - small) more pictures") }
         capture("Pictures of folded work", fold: false)
-        // Opened, each stands under its step.
-        (small < 7 ? fold : app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked'")).firstMatch).tap()
+        // Opened by one press on them, each stands under its step; from the
+        // turn's head the line of its steps is opened too.
+        if small < 7 {
+            fold.tap()
+        } else {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked'")).firstMatch.tap()
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read 7'")).firstMatch.tap()
+        }
         XCTAssertTrue(said("shot.png").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(pictures.element(boundBy: 0).label, "Picture, shot.png")
         all(pictures.count)

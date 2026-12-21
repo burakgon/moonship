@@ -290,7 +290,7 @@ struct ChatRowView: View {
                     .buttonStyle(.plain)
                     .accessibilityValue(open ? Text("Open") : Text("Folded"))
                     if !pictures.isEmpty {
-                        ChatStrip(pictures: pictures, feed: feed) { toggle(item.id) }
+                        ChatStrip(pictures: pictures, feed: feed) { feed.openPictures(of: item.id) }
                             .padding(.top, 4).padding(.bottom, 6)
                     }
                 }

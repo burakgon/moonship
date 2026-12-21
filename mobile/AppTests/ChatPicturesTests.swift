@@ -79,6 +79,30 @@ import UIKit
         #expect(pictures(["t1"]) == [])
     }
 
+    @Test func onePressOnThePicturesOfAFoldedTurnShowsThemAll() {
+        let all = [
+            item(["id": "t1", "kind": "turn", "at": 2, "ms": 72000, "end": "done"]),
+            looked("a", [(8, 8)]), looked("b", [(8, 8)]), looked("c", [(8, 8)], more: ["in": "b"]), looked("f", []),
+            item(["id": "m", "kind": "text", "at": 4, "turn": "t1", "text": "Now the rest"]),
+            looked("d", [], more: ["at": 5]), looked("e", [], more: ["at": 6]),
+            item(["id": "w", "kind": "text", "at": 7, "turn": "t1", "text": "Last"]),
+        ]
+        func shown(_ opened: Set<String>, _ shows: ChatShows = .hide) -> [String] {
+            ChatFeed.rows(all, state: nil, opened: opened, shows: shows).flatMap { row -> [String] in
+                if case .steps(_, _, let shown, _) = row { shown.map(\.id) } else { [] }
+            }
+        }
+        #expect(shown([]) == [])
+        // The turn alone leaves its steps in one folded line.
+        #expect(shown(["t1"]) == [])
+        // The press opens the lines that hold pictures, one inside a sub-agent's work too; the others stay folded.
+        let opened = ChatFeed.atPictures(of: "t1", all, state: nil, opened: [])
+        #expect(opened == ["t1", "b", "fold-a"])
+        #expect(shown(opened) == ["a", "b", "c", "f"])
+        // Where everything shows, a folded turn opens as it was.
+        #expect(ChatFeed.atPictures(of: "t1", all, state: nil, opened: ["t1"], shows: .everything) == [])
+    }
+
     private static let png: Data = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48), format: {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
