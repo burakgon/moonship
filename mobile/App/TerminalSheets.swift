@@ -46,12 +46,14 @@ struct TabQuestions: ViewModifier {
                 // The field starts with the name given, empty where the tab follows its program.
                 if let asked { name = host(asked.host)?.facts[asked.id]?.name ?? "" }
             }
-            .confirmationDialog(
+            // An alert: a dialog's arrow would point at whatever stands in the
+            // middle, another tab's row in the list.
+            .alert(
                 asked.map { Text("Close “\($0.name)”?") } ?? Text(verbatim: ""),
                 isPresented: Binding(
                     get: { asked != nil },
                     set: { if !$0 { fleet.cancelCloseConfirmation() } }),
-                titleVisibility: .visible, presenting: asked
+                presenting: asked
             ) { closing in
                 Button("Close tab", role: .destructive) { close(closing, helpers: []) }
                     .accessibilityIdentifier("confirm-close")

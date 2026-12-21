@@ -436,7 +436,7 @@
 "Remove computer" = "Bilgisayarı kaldır";
 "Remove null characters before saving." = "Kaydetmeden önce NUL karakterlerini kaldırın.";
 "Remove this computer and its saved login?" = "Bilgisayar ve kayıtlı giriş bilgileri kaldırılsın mı?";
-"Rename" = "Adı değiştir";
+"Rename" = "Adlandır";
 "Rename…" = "Yeniden adlandır…";
 "Reorder keys" = "Tuşları sırala";
 "Repeat count" = "Tekrar sayısı";

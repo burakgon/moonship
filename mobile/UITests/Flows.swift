@@ -3770,11 +3770,9 @@ final class Flows: XCTestCase {
         capture("An agent's menu", fold: false)
         // Renamed from there, the row is called so.
         app.buttons["Rename Tab…"].tap()
-        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Tab name'")).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        field.tap()
-        field.typeText("Frames on resize")
-        button("Save").tap()
+        XCTAssertTrue(element("confirm-rename").waitForExistence(timeout: 5), app.debugDescription)
+        app.textFields.firstMatch.typeText("Frames on resize")
+        button("confirm-rename").tap()
         let renamed = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Frames on resize'")).firstMatch
         XCTAssertTrue(renamed.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(renamed.identifier, restingID)
