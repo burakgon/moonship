@@ -160,6 +160,7 @@ struct MorePage: View {
     @State private var pulls = [UUID: [String: PullNote]]()
     @State private var versions = [UUID: String]()
     @State private var removing: Computer?
+    @State private var usageOf: Computer?
 
     private var hosts: [Computer] { fleet.computers.filter { $0.online && $0.profile.mode == .moonship } }
 
@@ -211,18 +212,25 @@ struct MorePage: View {
             }
             if !usage.isEmpty {
                 Section("Usage") {
+                    // Each row opens its computer's Usage sheet: every window
+                    // of every plan, how old the readings are, and Refresh.
                     ForEach(usage, id: \.1.id) { host, profile in
-                        LabeledContent {
-                            Text(verbatim: PlanWords.row(host.plans[profile.id])?.words ?? "")
-                                .foregroundStyle(Ink.secondary).monospacedDigit()
+                        Button {
+                            usageOf = host
                         } label: {
-                            Label {
-                                Text(verbatim: profile.account.isEmpty ? profile.title : profile.account)
-                            } icon: {
-                                PlanRing(left: host.planLeft(profile), size: 16)
+                            LabeledContent {
+                                Text(verbatim: PlanWords.row(host.plans[profile.id])?.words ?? "")
+                                    .foregroundStyle(Ink.secondary).monospacedDigit()
+                            } label: {
+                                Label {
+                                    Text(verbatim: profile.account.isEmpty ? profile.title : profile.account)
+                                } icon: {
+                                    PlanRing(left: host.planLeft(profile), size: 16)
+                                }
                             }
                         }
                         .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("more-usage-" + profile.id)
                     }
                 }
             }
@@ -244,6 +252,9 @@ struct MorePage: View {
                 }
                 if versions[host.id] == nil, let version = await host.coreVersion() { versions[host.id] = version }
             }
+        }
+        .sheet(item: $usageOf) { host in
+            UsageSheet(host: host, name: fleet.computerName(host))
         }
         .confirmationDialog(
             removing.map { "Remove \($0.profile.name)?" } ?? "", isPresented: Binding(
