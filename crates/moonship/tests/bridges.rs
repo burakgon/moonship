@@ -1881,6 +1881,10 @@ impl App {
         assert!(Command::new("kill").args([signal, &self.child.id().to_string()]).status().unwrap().success());
     }
     fn right_click(&mut self, what: &str) {
+        // The card takes no press just as its rows move.
+        if what.starts_with("pick ") {
+            self.settling();
+        }
         let (x, y) = self.center_of(what);
         self.ask(&format!("mouse down 1 {x} {y}"));
         self.ask(&format!("mouse up 1 {x} {y}"));

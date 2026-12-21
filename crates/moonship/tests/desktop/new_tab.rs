@@ -112,9 +112,15 @@ fn press_value(app: &mut App, name: &str, value: &str) {
 /// Widens the picker on the row of that name, as a right press does.
 #[track_caller]
 fn widen_on(app: &mut App, name: &str) {
-    let at = at_of(app, name);
-    app.right_click(&format!("pick {at}"));
-    see(app, "\nagent-picker open wide ");
+    // The card takes no press just as its rows move, and they stand
+    // elsewhere after it: again then.
+    let mut at = at_of(app, name);
+    until(|| {
+        app.settling();
+        at = at_of(app, name);
+        app.right_click(&format!("pick {at}"));
+        app.scene().contains("\nagent-picker open wide ")
+    });
     until(|| line(app, &format!("pick {at} ")).contains(" chosen "));
 }
 
