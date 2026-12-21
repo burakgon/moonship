@@ -822,9 +822,22 @@ fn the_sign_in_reads_its_sentence_over_two_buttons_side_by_side_and_its_folder_u
     see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     holds(&mut app, "agents-says local.claude@work ", "/claude-work");
-    // The sentence still has room for who is signed in, and the buttons
-    // stay side by side under it.
-    holds(&mut app, "agents-says local.claude@work ", " | Signs in separately · work@example.com");
+    // The sentence still says who is signed in, on as many lines as its
+    // letters need (Linux's are wider), and the buttons stay side by side
+    // under it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let said: Vec<String> = lines(&mut app, "agents-says local.claude@work ")
+            .iter()
+            .filter_map(|line| line.split_once(" | ").map(|(_, words)| words.to_owned()))
+            .collect();
+        let said = said.join(" ");
+        if said.contains("Signs in separately") && said.contains("work@example.com") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "never says who is signed in: {said:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
     let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
     assert!(again[1] == back[1] && again[0] + again[2] < back[0], "{again:?} {back:?}");
