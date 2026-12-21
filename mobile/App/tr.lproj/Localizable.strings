@@ -138,7 +138,6 @@
 "Copy" = "Kopyala";
 "Copy code" = "Kodu kopyala";
 "Copy command" = "Komutu kopyala";
-"Conversation length" = "Konuşmanın doluluğu";
 "Copy folder path" = "Klasör yolunu kopyala";
 "Copy line" = "Satırı kopyala";
 "Copy link" = "Bağlantıyı kopyala";
@@ -1017,7 +1016,6 @@
 "edited 1 file" = "1 dosya düzenledi";
 "fetched %lld pages" = "%lld sayfa getirdi";
 "fetched 1 page" = "1 sayfa getirdi";
-"for %@" = "%@ boyunca";
 "ran %lld agents" = "%lld ajan çalıştırdı";
 "ran %lld commands" = "%lld komut çalıştırdı";
 "ran 1 agent" = "1 ajan çalıştırdı";
@@ -1128,6 +1126,8 @@
 
 /* A chat's mode in one word, where its whole words do not fit (0.27). */
 "Ask" = "Sor";
+"Asks" = "Sorar";
+"Edits" = "Düzenler";
 "Edit" = "Düzenle";
 "Auto" = "Otomatik";
 "Bypass" = "Atla";
@@ -1311,7 +1311,6 @@
 "%@ out" = "%@ çıktı";
 "Conversation compacted · %@ → %@ tokens" = "Konuşma özetlendi · %1$@ → %2$@ token";
 "Conversation compacted" = "Konuşma özetlendi";
-"Running for %@" = "Çalışma süresi: %@";
 "1 agent" = "1 ajan";
 "1 shell" = "1 kabuk";
 "%lld shells" = "%lld kabuk";

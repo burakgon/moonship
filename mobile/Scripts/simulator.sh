@@ -350,6 +350,10 @@ PULL
     python3 -I "$round_chat" cut "$MS_TEST_DIR/cut.jsonl"
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/cut.jsonl")
     fixture rename "$played" "Cover notes"
+    # Everything a conversation has to read, at rest.
+    python3 -I "$round_chat" reading "$MS_TEST_DIR/reading.jsonl"
+    played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/reading.jsonl")
+    fixture rename "$played" "Draw one row"
     # MS_TEST_TASKS=1 (2b): scheduled tasks of orbit and atlas, none due
     # while the lab lives; one's history as its runs left it, a run its
     # plan stopped among them, in the Core's own words.

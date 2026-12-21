@@ -48,10 +48,7 @@ extension Computer {
     /// the error a reader of before shows, which is no failure.
     func waitsForPlan(_ id: TerminalID) -> Bool { [.plan, .planNeedsYou].contains(state(of: id)) }
 
-    /// A Terminal's sign and how it goes, as a tab and a menu say it.
-    func glyph(of id: TerminalID) -> String {
-        waitsForPlan(id) ? "clock" : (facts[id] ?? Facts(id: id)).glyph
-    }
+    /// How a Terminal goes, as a tab and a menu say it.
     func subtitle(of id: TerminalID) -> String {
         waitsForPlan(id) ? says(id) : (facts[id] ?? Facts(id: id)).subtitle
     }

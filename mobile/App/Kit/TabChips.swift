@@ -1,5 +1,26 @@
 import SwiftUI
 
+/// A tab's sign, the same in the strip and at the head of its pane: how it
+/// goes; where nothing is to be told the agent's mark, or a terminal's symbol.
+struct TabSign: View {
+    var sign: StatusGlyph.State = .idle
+    var agent: String?
+    var shell = false
+    var symbol: String?
+
+    var body: some View {
+        if let symbol {
+            Image(systemName: symbol).font(.caption).accessibilityHidden(true)
+        } else if shell {
+            Image(systemName: "apple.terminal").font(.caption).accessibilityHidden(true)
+        } else if sign != .idle {
+            StatusGlyph(state: sign, size: 13)
+        } else if let agent {
+            ListMark(program: agent, size: 13)
+        }
+    }
+}
+
 /// The workspace's tabs as one slim strip, for the bar's row (or the cover's
 /// first row): each tab its sign and its name, the open one on a field plane
 /// of its own. It scrolls; the tab it cuts at the end fades out, and the open
@@ -13,6 +34,8 @@ struct TabChips<ID: Hashable>: View {
         /// The tab's name as the person sees it.
         var title: String
         var sign: StatusGlyph.State = .idle
+        /// The agent there, whose mark stands where nothing is to be told.
+        var agent: String?
         /// A terminal without an agent: a terminal's symbol instead of a sign.
         var shell = false
         /// The accessibility identifier the tests find it by ("workspace-tab-<id>").
@@ -29,6 +52,13 @@ struct TabChips<ID: Hashable>: View {
     var close: ((ID) -> Void)?
     /// What a long press offers where a tab has more than Rename and Close.
     var menu: ((ID) -> AnyView)?
+    /// Whether tabs stand past the strip's two ends, out of sight.
+    @State private var past = Past()
+
+    private struct Past: Equatable {
+        var start = false
+        var end = false
+    }
 
     init(
         tabs: [Item], selected: Binding<ID>, rename: ((ID) -> Void)? = nil, close: ((ID) -> Void)? = nil,
@@ -68,17 +98,28 @@ struct TabChips<ID: Hashable>: View {
             }
         }
         .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: Past.self) { view in
+            Past(
+                start: view.contentOffset.x > 1,
+                end: view.contentOffset.x + view.containerSize.width < view.contentSize.width - 1)
+        } action: { _, now in
+            withAnimation(.easeOut(duration: 0.15)) { past = now }
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The tab it cuts fades out instead of ending at an edge.
         .mask {
             HStack(spacing: 0) {
+                fade(from: past.start ? .clear : .black, to: .black)
                 Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 20)
+                fade(from: .black, to: past.end ? .clear : .black)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Tabs"))
+    }
+
+    private func fade(from: Color, to: Color) -> some View {
+        LinearGradient(colors: [from, to], startPoint: .leading, endPoint: .trailing).frame(width: 20)
     }
 
     private func chip(_ tab: Item) -> some View {
@@ -87,13 +128,7 @@ struct TabChips<ID: Hashable>: View {
             selected = tab.id
         } label: {
             HStack(spacing: 5) {
-                if let symbol = tab.symbol {
-                    Image(systemName: symbol).font(.caption).accessibilityHidden(true)
-                } else if tab.shell {
-                    Image(systemName: "apple.terminal").font(.caption).accessibilityHidden(true)
-                } else {
-                    StatusGlyph(state: tab.sign, size: 13)
-                }
+                TabSign(sign: tab.sign, agent: tab.agent, shell: tab.shell, symbol: tab.symbol)
                 Text(verbatim: tab.title)
                     .font(.footnote.weight(on ? .semibold : .regular))
                     .lineLimit(1)

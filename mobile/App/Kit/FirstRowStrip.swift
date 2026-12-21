@@ -37,7 +37,9 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
                             startPoint: .top, endPoint: .bottom
                         )
                         .frame(height: clear)
-                        Rectangle()
+                        // A page's foot stands lower than the page, in the
+                        // room the system keeps at the screen's edge.
+                        Rectangle().padding(.bottom, -60)
                     }
                 }
                 .ignoresSafeArea(.container, edges: .top)

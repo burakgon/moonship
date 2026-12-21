@@ -24,14 +24,15 @@ enum ChatVisible {
 }
 
 /// A chat's mode in its short word, for where its whole words do not fit
-/// beside the model's chip: "Ask" for "Ask before edits", as the drawing
-/// has it. None where the mode is the agent's own or short already.
+/// beside the agent's mark: "Asks" for "Ask before edits". None where the
+/// mode is the agent's own or short already.
 enum ChatModeWord {
     static func short(_ english: String, bundle: Bundle = .main) -> String? {
         switch english {
-        case "Ask before edits": String(localized: "Ask", bundle: bundle, comment: "A chat's mode in one word")
+        case "Ask before edits":
+            String(localized: "Asks", bundle: bundle, comment: "What an agent does before it edits, in one word")
         case "Edit automatically", "Edit without asking", "Accept edits":
-            String(localized: "Edit", bundle: bundle, comment: "A chat's mode in one word")
+            String(localized: "Edits", bundle: bundle, comment: "What an agent does without asking, in one word")
         case "Plan first", "Plan mode": String(localized: "Plan", bundle: bundle, comment: "A chat's mode in one word")
         case "Auto mode": String(localized: "Auto", bundle: bundle, comment: "A chat's mode in one word")
         case "Bypass permissions": String(localized: "Bypass", bundle: bundle, comment: "A chat's mode in one word")
@@ -194,8 +195,11 @@ struct ChatApprovalCard: View {
     var folded = false
     var unfold: (() -> Void)?
     /// How tall what is asked may stand before it scrolls: some seven lines
-    /// of the change at the standard size, whatever else the screen holds.
-    @ScaledMetric(relativeTo: .caption) private var room: CGFloat = 132
+    /// of the change at the standard size, and never more than a third of the
+    /// chat, for its answers stand under it.
+    @ScaledMetric(relativeTo: .caption) private var sevenLines: CGFloat = 132
+    @Environment(\.chatHeight) private var chat
+    private var room: CGFloat { min(sevenLines, max(96, chat / 3)) }
     @State private var position = ScrollPosition(idType: String.self)
     @State private var shown: Set<String> = []
     @State private var known = ChatAllowState()
@@ -553,7 +557,7 @@ struct ProminentWhen: PrimitiveButtonStyle {
                 .buttonStyle(.borderedProminent).tint(Brand.blue)
         } else {
             Button(role: configuration.role, action: configuration.trigger) { configuration.label }
-                .buttonStyle(.bordered)
+                .buttonStyle(PlainAnswer())
         }
     }
 }
@@ -570,8 +574,11 @@ struct ChatQuestionCard: View {
     var live = true
     var folded = false
     var unfold: (() -> Void)?
-    /// How tall its choices may stand before they scroll.
-    @ScaledMetric(relativeTo: .body) private var room: CGFloat = 200
+    /// How tall its choices may stand before they scroll: four or five of
+    /// them at the standard size, and never more than a third of the chat.
+    @ScaledMetric(relativeTo: .body) private var fiveRows: CGFloat = 200
+    @Environment(\.chatHeight) private var chat
+    private var room: CGFloat { min(fiveRows, max(96, chat / 3)) }
     @State private var ready = false
     @State private var index = 0
     @State private var chosen: [String: [String]] = [:]
@@ -695,13 +702,14 @@ struct ChatQuestionCard: View {
                         Button {
                             toggle(id, choiceID, many: many)
                         } label: {
-                            HStack(spacing: 10) {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Image(
                                     systemName: many
                                         ? (on ? "checkmark.square.fill" : "square")
                                         : (on ? "largecircle.fill.circle" : "circle")
                                 )
                                 .font(.title3).foregroundStyle(on ? Brand.blue : Color.secondary)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .frame(width: 24)
                                 VStack(alignment: .leading, spacing: 2) {
                                     // The agent's own words: no table knows them.
@@ -755,7 +763,7 @@ struct ChatQuestionCard: View {
                 } label: {
                     Text("Show Terminal").frame(maxWidth: .infinity, minHeight: 30)
                 }
-                .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
+                .buttonStyle(PlainAnswer()).font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("ask-terminal")
             }
         }

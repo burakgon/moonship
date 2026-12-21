@@ -36,14 +36,21 @@ struct Workspace: View {
             let gap = fold.map { $0.secondStart - $0.firstEnd } ?? 9
             let space = show ? preview + gap : 0
             let offset = leading ? 0 : max(0, length - preview)
+            let several = node.ids.count > 1
+            // Panes with no keys under them go down into the room the system
+            // keeps at the screen's edge, so far that a chat's field in one
+            // stands where it stands alone.
+            let deeper =
+                several && (!show || horizontal || leading)
+                ? Measure.gap - Measure.foot(below: proxy.safeAreaInsets.bottom, column: fleet.sideBar) : 0
             ZStack(alignment: .topLeading) {
-                PaneGroup(node: node, host: host, multiple: node.ids.count > 1)
-                    .padding(.horizontal, node.ids.count > 1 ? 5 : 0)
+                PaneGroup(node: node, host: host, multiple: several)
+                    .padding(.horizontal, several ? 5 : 0)
                     .frame(
                         width: max(1, size.width - (horizontal ? space : 0)),
-                        height: max(1, size.height - (horizontal ? 0 : space))
+                        height: max(1, size.height - (horizontal ? 0 : space) + deeper)
                     )
-                    .clipped()
+                    .clipShape(PaneEdge(open: !show || horizontal || leading))
                     .offset(x: horizontal && leading ? space : 0, y: !horizontal && leading ? space : 0)
                 if show {
                     BrowserView(host: host, embedded: true)

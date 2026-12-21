@@ -54,6 +54,8 @@ private struct GlassCircleFace: View {
 
     var body: some View {
         Image(systemName: symbol).font(.body).imageScale(.large)
+            // The circle keeps its size: past xxxLarge the sign would stand out of it.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: Measure.target, height: Measure.target)
             .contentShape(.circle)
             .glassEffect(.regular.interactive(), in: .circle)

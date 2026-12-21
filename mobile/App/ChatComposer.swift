@@ -157,6 +157,9 @@ struct ChatComposer<Over: View>: View {
     @State private var paths: [String]?
     /// Full Access, asked once before it is given.
     @State private var askingFull: ChatAccess.Choice?
+    /// The field is in a narrow pane.
+    @State private var narrow = false
+    @Environment(\.dynamicTypeSize) private var size
     /// Where the words are written: the arrow pad moves it.
     @State private var selection: TextSelection?
     /// The four arrow keys, opened from the pad.
@@ -349,18 +352,32 @@ struct ChatComposer<Over: View>: View {
                 }
                 .padding(.top, 8)
             }
-            HStack(alignment: .bottom, spacing: 2) {
+            ChatFieldRow(sparing: fleet.sideBar) {
                 plus
                 field
-                // While the words are written on a narrow screen, the arrow
-                // pad moves where they are written.
-                if !fleet.sideBar && focused.wrappedValue && !arrows { direction }
-                who
-                action
+                HStack(spacing: 2) {
+                    // While the words are written on a narrow screen, the arrow
+                    // pad moves where they are written.
+                    if !fleet.sideBar && focused.wrappedValue && !arrows { direction }
+                    who
+                    action
+                }
+                // The words once more, all of them, and as many lines as the
+                // field shows at most: unseen, what the row is measured by.
+                ForEach([text + "\u{200B}", String(repeating: "\n", count: 4)], id: \.self) { words in
+                    Text(verbatim: words).chatFont(size: ChatType.text)
+                        .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
+                        .hidden().accessibilityHidden(true)
+                }
             }
         }
         .padding(.horizontal, 4)
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .onGeometryChange(for: Bool.self) {
+            $0.size.width < 280
+        } action: {
+            narrow = $0
+        }
     }
 
     private var field: some View {
@@ -375,7 +392,7 @@ struct ChatComposer<Over: View>: View {
                     feed.typed()
                 }), selection: $selection, axis: .vertical
         )
-        .chatFont(size: 16).lineLimit(1...5).focused(focused)
+        .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("chat-field")
@@ -454,6 +471,7 @@ struct ChatComposer<Over: View>: View {
             }
         } label: {
             Image(systemName: "plus").font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 40, height: Measure.target).contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -484,11 +502,11 @@ struct ChatComposer<Over: View>: View {
     }
 
     /// Who answers and how: the agent's mark and the mode's word; while the
-    /// words are written, the mark alone. Its menu holds the mode, the model,
-    /// and what the agent may do.
+    /// words are written, in a narrow pane and in the largest type, the mark
+    /// alone. Its menu holds the mode, the model, and what the agent may do.
     private var who: some View {
         let word = modeWord
-        let shownWord = focused.wrappedValue ? nil : word
+        let shownWord = focused.wrappedValue || narrow || size.isAccessibilitySize ? nil : word
         let model = ChatStart.option(feed.state, "model")
         let shownModel = model.flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
         let profile = host.agentProfiles?.first { $0.id == account }
@@ -498,8 +516,8 @@ struct ChatComposer<Over: View>: View {
             HStack(spacing: 5) {
                 AgentTile(agent: agent, size: 22, bare: true)
                 if let shownWord {
-                    Text(verbatim: shownWord).font(.footnote.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
-                        .fixedSize()
+                    Text(verbatim: shownWord).font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
+                        .lineLimit(1).fixedSize()
                 }
             }
             .padding(.horizontal, shownWord == nil ? 0 : 10)

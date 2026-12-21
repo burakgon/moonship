@@ -196,15 +196,16 @@ final class ChatFeed {
         case turn(ChatItem, open: Bool, pictures: [ChatPicture], steps: Int)
         case text(ChatItem)
         case thought(ChatItem)
-        /// Steps in a row: those folded into one line, "Read 3 files, ran 2
-        /// commands ›", then the ones shown. What is inside one, a
-        /// sub-agent's work, comes after it and names it as `in`.
-        case steps(id: String, folded: [ChatItem], shown: [ChatItem])
+        /// Steps in a row: those folded into one line, "› Read 3 files, ran 2
+        /// commands", then the ones shown; `open`, the line stays over all of
+        /// them, to fold them again. What is inside one, a sub-agent's work,
+        /// comes after it and names it as `in`.
+        case steps(id: String, folded: [ChatItem], shown: [ChatItem], open: Bool = false)
         case note(ChatItem)
         case ask(ChatItem)
-        /// Under a finished turn: "4 files +42 −7", and the button that
-        /// copies its last words.
-        case foot(ChatItem, words: ChatItem?)
+        /// Under a finished turn: "4 files +42 −7", and the buttons that copy
+        /// its last words and go on from them. `newest`: the last of these.
+        case foot(ChatItem, words: ChatItem?, newest: Bool = false)
         /// Where the conversation was compacted: a quiet break.
         case compacted(ChatItem)
         /// The end, while it compacts.
@@ -215,8 +216,8 @@ final class ChatFeed {
             case .user(let item), .text(let item), .thought(let item), .note(let item), .ask(let item):
                 item.id
             case .turn(let item, _, _, _): "turn-" + item.id
-            case .steps(let id, _, _): "steps-" + id
-            case .foot(let item, _): "foot-" + item.id
+            case .steps(let id, _, _, _): "steps-" + id
+            case .foot(let item, _, _): "foot-" + item.id
             case .compacted(let item): item.id
             case .compacting: "compacting"
             }
@@ -311,12 +312,17 @@ final class ChatFeed {
             case .hide:
                 // What went well folds into one line; what failed, what still
                 // runs and what was stopped stay in sight.
-                let well = steps.filter { $0.state == "done" && !opened.contains($0.id) }
-                if well.count >= 2 && !opened.contains("fold-" + id) {
+                let done = steps.filter { $0.state == "done" }
+                let well = done.filter { !opened.contains($0.id) }
+                let early = !open && steps.count > 3 ? Array(steps.dropLast(3)) : []
+                if opened.contains("fold-" + id), done.count >= 2 || !early.isEmpty {
+                    rows.append(
+                        .steps(id: id, folded: done.count >= 2 ? done : early, shown: steps.flatMap(lines), open: true))
+                } else if well.count >= 2 {
                     let rest = steps.filter { !($0.state == "done" && !opened.contains($0.id)) }
                     rows.append(.steps(id: id, folded: well, shown: rest.flatMap(lines)))
-                } else if !open && steps.count > 3 && !opened.contains("fold-" + id) {
-                    rows.append(.steps(id: id, folded: Array(steps.dropLast(3)), shown: steps.suffix(3).flatMap(lines)))
+                } else if !early.isEmpty {
+                    rows.append(.steps(id: id, folded: early, shown: steps.suffix(3).flatMap(lines)))
                 } else {
                     rows.append(.steps(id: id, folded: [], shown: steps.flatMap(lines)))
                 }
@@ -393,6 +399,11 @@ final class ChatFeed {
         }
         flushSteps(open: state?.phase == "working")
         if state?.phase == "compacting" { rows.append(.compacting) }
+        for at in rows.indices.reversed() {
+            guard case .foot(let turn, let words, _) = rows[at] else { continue }
+            rows[at] = .foot(turn, words: words, newest: true)
+            break
+        }
         return rows
     }
 

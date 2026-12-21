@@ -178,11 +178,11 @@ import Testing
     }
 
     @Test func aChatsModeHasAShortWordWhereItIsTheEnginesOwn() throws {
-        #expect(ChatModeWord.short("Ask before edits", bundle: english) == "Ask")
-        #expect(ChatModeWord.short("Edit without asking", bundle: english) == "Edit")
+        #expect(ChatModeWord.short("Ask before edits", bundle: english) == "Asks")
+        #expect(ChatModeWord.short("Edit without asking", bundle: english) == "Edits")
         #expect(ChatModeWord.short("Plan first", bundle: english) == "Plan")
         #expect(ChatModeWord.short("Bypass permissions", bundle: try turkish) == "Atla")
-        #expect(ChatModeWord.short("Ask before edits", bundle: try turkish) == "Sor")
+        #expect(ChatModeWord.short("Ask before edits", bundle: try turkish) == "Sorar")
         // An agent's own words, or short already: none.
         #expect(ChatModeWord.short("Full access", bundle: english) == nil)
         #expect(ChatModeWord.short("Default", bundle: english) == nil)

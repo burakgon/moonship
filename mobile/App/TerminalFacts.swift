@@ -85,10 +85,8 @@ struct PaneOptions: View, Equatable {
         Menu {
             TerminalMenu(host: host, id: terminal.id)
         } label: {
-            Image(systemName: "ellipsis").dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(
-                width: 44, height: 44
-            )
-            .accessibilityLabel("Pane options")
+            Image(systemName: "ellipsis").frame(width: 40, height: 36).contentShape(.rect)
+                .accessibilityLabel("Pane options")
         }
         .accessibilityIdentifier("pane-options-\(terminal.id)")
     }

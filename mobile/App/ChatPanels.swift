@@ -156,7 +156,7 @@ struct ChatPanelLook: View {
             }
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: ChatFullness.words(used: used, of: of)).monospacedDigit()
+                    Text(verbatim: ChatCount.fullness(used: used, of: of)).monospacedDigit()
                     ChatMeter(
                         parts: kinds.filter { $0["later"]?.bool != true }.map { ($0["tokens"]?.number ?? 0) / of })
                     if let at = told["compacts"]?.number {

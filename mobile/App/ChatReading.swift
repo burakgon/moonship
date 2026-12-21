@@ -24,6 +24,11 @@ enum ChatCount {
     static func cost(_ dollars: Double) -> String {
         dollars.formatted(.currency(code: "USD").precision(.fractionLength(2)))
     }
+
+    /// How full a conversation is: "84K of 1M tokens · 8%".
+    static func fullness(used: Double, of: Double) -> String {
+        String(localized: "\(tokens(used)) of \(tokens(of)) tokens · \(Int((used / of * 100).rounded()))%")
+    }
 }
 
 /// Where the conversation was compacted: a quiet break with the sizes it
@@ -42,7 +47,7 @@ struct ChatCompacted: View {
     var body: some View {
         HStack(spacing: 10) {
             Rectangle().fill(Ink.rule).frame(height: 1)
-            Text(verbatim: words).chatFont(size: 13.5, digits: true).foregroundStyle(Ink.secondary)
+            Text(verbatim: words).chatFont(size: ChatType.small, digits: true).foregroundStyle(Ink.secondary)
                 .lineLimit(2).multilineTextAlignment(.center).layoutPriority(1)
             Rectangle().fill(Ink.rule).frame(height: 1)
         }
@@ -52,12 +57,9 @@ struct ChatCompacted: View {
     }
 }
 
-/// The last five lines of a command that runs, as they come, with how long
-/// it has run.
+/// The last five lines of a command that runs, as they come.
 struct ChatLiveTail: View {
     let out: String
-    let since: Double?
-    @Environment(\.theme) private var theme
 
     static func tail(_ out: String, lines: Int = 5) -> [String] {
         let all = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -66,22 +68,15 @@ struct ChatLiveTail: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(Self.tail(out).enumerated()), id: \.offset) { _, line in
-                Text(verbatim: line.isEmpty ? " " : line).chatFont(size: 12, design: .monospaced)
+                Text(verbatim: line.isEmpty ? " " : line).chatFont(size: ChatType.output, design: .monospaced)
                     .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.tail)
-            }
-            if let since {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let ms = context.date.timeIntervalSince1970 * 1000 - since
-                    if ms >= 0, ms < 24 * 3600 * 1000, let time = ChatTime.duration(Int(ms)) {
-                        Text("Running for \(time)").chatFont(size: 12, digits: true).foregroundStyle(Ink.tertiary)
-                    }
-                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10).background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 10))
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Plane.raised, in: .rect(cornerRadius: 12))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat-live-output")
     }
@@ -91,8 +86,6 @@ struct ChatLiveTail: View {
 struct ChatStopStep: View {
     let item: ChatItem
     let feed: ChatFeed
-    /// As a round control, as in About's list of what runs.
-    var round = false
     @State private var asked = false
 
     var body: some View {
@@ -107,18 +100,14 @@ struct ChatStopStep: View {
                 } catch { asked = false }
             }
         } label: {
-            if round {
-                Image(systemName: "stop.fill").font(.caption2)
-                    .frame(width: 28, height: 28).background(Plane.field, in: .circle)
-                    .frame(width: 44, height: 44).contentShape(.rect)
-            } else {
-                Text("Stop").chatFont(size: 13.5, weight: .semibold)
-                    .padding(.horizontal, 12).frame(minHeight: 30)
-                    .background(Ink.failed.opacity(0.14), in: .capsule)
-                    .foregroundStyle(Ink.failed)
-            }
+            Image(systemName: "stop.fill").font(.caption2)
+                .frame(width: 28, height: 28).background(Plane.field, in: .circle)
+                .frame(width: 44, height: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        // The round stands at the line's end; what a finger reaches goes past it.
+        .padding(.vertical, -8).padding(.trailing, -8)
         .accessibilityLabel(Text("Stop"))
         .disabled(asked)
         .accessibilityIdentifier("chat-stop-step-" + item.id)
@@ -172,10 +161,7 @@ struct ChatStepLine: View {
         let words = current.flatMap { steps[$0]["text"]?.string } ?? String(localized: "Working")
         let count = steps.isEmpty ? nil : Text(verbatim: "\((current ?? steps.count - 1) + 1)/\(steps.count)")
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let time = since.flatMap { began -> String? in
-                let ms = context.date.timeIntervalSince1970 * 1000 - began
-                return ms >= 0 && ms < 24 * 3600 * 1000 ? ChatTime.duration(Int(ms)) : nil
-            }
+            let time = since.flatMap { ChatTime.since($0, at: context.date) }
             let detail = (running + [time].compactMap { $0 }).joined(separator: " · ")
             StepLine(
                 step: Text(verbatim: words), count: count,
@@ -433,7 +419,7 @@ struct ChatAboutPage: View {
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed, round: true) }
+            if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed) }
         }
     }
 

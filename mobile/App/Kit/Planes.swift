@@ -3,11 +3,12 @@ import SwiftUI
 /// The few grounds the rebuilt screens draw that the system does not: the
 /// screen's own ground, a card raised on it, a field, and a hairline.
 ///
-/// Each is the theme's text colour mixed into the screen's ground
-/// (`Theme.backdropRGB`), so it follows the colours the person chose: on OLED
-/// black the shares give whites of 0.085, 0.115 and 0.19, on Daylight
-/// a grey a little darker than the page, on Midnight and an imported theme the
-/// same step from their own ground. With Increase Contrast the step is larger.
+/// Each is the theme's text colour mixed into its own ground
+/// (`Theme.background`), on which a conversation and a Terminal stand, so it
+/// follows the colours the person chose: on OLED black the shares give whites
+/// of 0.085, 0.115 and 0.19, on Midnight and an imported theme the same step
+/// from their own ground. A light ground takes a smaller share, as the
+/// system's greys do on white. With Increase Contrast the step is larger.
 /// The theme comes from `\.theme`, which the window sets from `Preferences`.
 enum Plane: ShapeStyle {
     /// The screen's ground: what a foot fades into (`FootGround`).
@@ -20,12 +21,12 @@ enum Plane: ShapeStyle {
     case line
 
     /// How much of the text colour goes into the ground.
-    fileprivate var share: Double {
+    fileprivate func share(dark: Bool) -> Double {
         switch self {
         case .ground: 0
-        case .raised: 0.094
-        case .field: 0.127
-        case .line: 0.21
+        case .raised: dark ? 0.094 : 0.055
+        case .field: dark ? 0.127 : 0.1
+        case .line: dark ? 0.21 : 0.16
         }
     }
 
@@ -42,9 +43,9 @@ extension Theme {
     }
 
     fileprivate func planeResolved(_ plane: Plane, contrast: ColorSchemeContrast) -> Color.Resolved {
-        let share = Float(min(1, plane.share * (contrast == .increased ? 1.5 : 1)))
+        let share = Float(min(1, plane.share(dark: isDark) * (contrast == .increased ? 1.5 : 1)))
         func channel(_ shift: UInt32) -> Float {
-            let ground = Float((backdropRGB >> shift) & 255) / 255
+            let ground = Float((background >> shift) & 255) / 255
             let ink = Float((foreground >> shift) & 255) / 255
             return ground + (ink - ground) * share
         }

@@ -306,12 +306,11 @@ struct ChatStrip: View {
     var share: CGFloat = 1
     /// Opens what they are folded away in.
     var unfold: (() -> Void)?
-    @Environment(\.theme) private var theme
     @Environment(\.chatWidth) private var width
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
-        let room = (min(measure, width > 0 ? width : 375) - 36) * share - inset
+        let room = (min(measure, width > 0 ? width : 375) - 2 * Measure.margin) * share - inset
         let tiles = ChatTiles(pictures, room: room, folded: unfold != nil)
         HStack(alignment: .top, spacing: ChatTiles.gap) {
             if tiles.more > 0, let unfold { more(tiles, action: unfold) }
@@ -322,10 +321,10 @@ struct ChatStrip: View {
 
     private func more(_ tiles: ChatTiles, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(verbatim: "+\(tiles.more)").chatFont(size: 14.5, weight: .medium, digits: true)
+            Text(verbatim: "+\(tiles.more)").chatFont(size: ChatType.line, weight: .medium, digits: true)
                 .foregroundStyle(Ink.secondary).minimumScaleFactor(0.6).lineLimit(1).padding(.horizontal, 4)
                 .frame(width: ChatTiles.rest(folded: unfold != nil), height: tiles.height)
-                .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 8))
+                .background(Plane.raised, in: .rect(cornerRadius: 8))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -379,15 +378,14 @@ private struct ChatTileView: View {
 /// A file sent with a message that is no picture: its name.
 struct ChatFileChip: View {
     let name: String
-    @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "doc").chatFont(size: 13).foregroundStyle(Ink.secondary)
-            Text(verbatim: name).chatFont(size: 14.5).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: name).chatFont(size: ChatType.line).lineLimit(1).truncationMode(.middle)
         }
         .padding(.horizontal, 12).frame(minHeight: 36)
-        .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 10))
+        .background(Plane.field, in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .combine)
     }
 }

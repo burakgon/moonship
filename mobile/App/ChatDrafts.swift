@@ -267,7 +267,7 @@ struct ChatQueue: View {
 
     /// Words that wait, in a dashed outline where the message will stand.
     private func outline(_ words: Text) -> some View {
-        words.chatFont(size: 16).foregroundStyle(.secondary)
+        words.chatFont(size: ChatType.text).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .overlay {

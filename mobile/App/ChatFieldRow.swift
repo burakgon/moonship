@@ -1,0 +1,85 @@
+import SwiftUI
+
+/// The row of a chat's field, of three parts: what is put in front ("+"),
+/// the words, and what stands at the end (the arrow pad, who answers, send).
+/// They stand side by side while the words fit there on one line. Words that
+/// would wrap take the field's whole width instead, and the two stand under
+/// them; where height is dear (`sparing`, a Duo) only when that takes no
+/// more of it, or when beside them not all the words are in sight. The parts
+/// stay the same views, so the field keeps its focus.
+///
+/// Two more parts are never seen: the same words as plain text, for the
+/// field itself answers for the width it has, not for one it is asked about;
+/// and as many lines as the field shows before it scrolls.
+struct ChatFieldRow: Layout {
+    var sparing = false
+    /// Between the parts side by side.
+    var gap: CGFloat = 2
+    /// The words' own margin over the controls, where they have the width.
+    var inset: CGFloat = 12
+    /// The controls' row comes this far into the room under the words.
+    var lift: CGFloat = 8
+
+    private struct Plan {
+        var under: Bool
+        var front, words, end, whole: CGSize
+    }
+
+    private func plan(_ width: CGFloat, _ parts: Subviews) -> Plan {
+        let front = parts[0].sizeThatFits(.unspecified)
+        let end = parts[2].sizeThatFits(.unspecified)
+        let controls = max(front.height, end.height)
+        let beside = max(40, width - front.width - end.width - 2 * gap)
+        let most = parts[4].sizeThatFits(.unspecified).height
+        let narrow = parts[3].sizeThatFits(ProposedViewSize(width: beside, height: nil)).height
+        let wide = parts[3].sizeThatFits(ProposedViewSize(width: max(40, width - 2 * inset), height: nil)).height
+        let under = min(wide, most) - lift + controls
+        if Self.goesUnder(beside: narrow, across: wide, under: under, most: most, sparing: sparing) {
+            return Plan(
+                under: true, front: front, words: CGSize(width: width - 2 * inset, height: min(wide, most)), end: end,
+                whole: CGSize(width: width, height: under))
+        }
+        return Plan(
+            under: false, front: front, words: CGSize(width: beside, height: min(narrow, most)), end: end,
+            whole: CGSize(width: width, height: max(controls, min(narrow, most))))
+    }
+
+    /// Whether the controls go under the words: `beside`, `across`, the
+    /// words' whole height at the two widths; `under`, that of the row then;
+    /// `most`, how much of the words the field shows.
+    static func goesUnder(
+        beside: CGFloat, across: CGFloat, under: CGFloat, most: CGFloat, sparing: Bool
+    ) -> Bool {
+        guard across < beside - 1 else { return false }
+        return !sparing || under <= beside || beside > most + 1
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        plan(proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 44)).width, subviews).whole
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let plan = plan(bounds.width, subviews)
+        // At the largest text one line is taller than its controls: they stand
+        // beside its middle, as they do beside a smaller one's.
+        // A third of the five lines' height is more than one, less than two.
+        let middle = !plan.under && plan.words.height < subviews[4].sizeThatFits(.unspecified).height / 3
+        let foot = middle ? bounds.midY : bounds.maxY
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: foot), anchor: middle ? .leading : .bottomLeading,
+            proposal: ProposedViewSize(plan.front))
+        subviews[2].place(
+            at: CGPoint(x: bounds.maxX, y: foot), anchor: middle ? .trailing : .bottomTrailing,
+            proposal: ProposedViewSize(plan.end))
+        let words =
+            plan.under
+            ? CGPoint(x: bounds.minX + inset, y: bounds.minY)
+            : CGPoint(
+                x: bounds.minX + plan.front.width + gap,
+                // One line in the middle of its controls; more, down to their foot.
+                y: bounds.maxY - max(plan.words.height, (plan.whole.height + plan.words.height) / 2))
+        for part in [1, 3, 4] {
+            subviews[part].place(at: words, anchor: .topLeading, proposal: ProposedViewSize(plan.words))
+        }
+    }
+}

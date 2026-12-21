@@ -9,9 +9,11 @@ struct ChatMarkdownView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ChatType.between) {
             ForEach(blocks.indices, id: \.self) { index in
                 ChatBlockView(block: blocks[index], said: index == 0 ? said : nil)
+                    // A heading stands nearer to what it heads than to what is over it.
+                    .padding(.top, index > 0 && blocks[index].isHeading ? 6 : 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -46,11 +48,27 @@ extension View {
     }
 }
 
-/// The fonts of a chat on a phone: text 16/24, code 13, at the standard size.
+/// The type of a chat on a phone, at the standard text size: words 17 on 22,
+/// as the system sets them; a line of work two points smaller; its times and
+/// counts, and commands, smaller again.
 enum ChatType {
-    static let text: CGFloat = 16
-    static let leading: CGFloat = 8
+    static let text: CGFloat = 17
+    /// Between the lines of words, over the font's own.
+    static let leading: CGFloat = 2
+    /// A line of work, a note, what a turn folds to.
+    static let line: CGFloat = 15
+    /// A time, a count, and what a step acted on.
+    static let small: CGFloat = 13
     static let code: CGFloat = 13
+    /// The last lines of a command that runs.
+    static let output: CGFloat = 12
+    /// Between two paragraphs.
+    static let between: CGFloat = 10
+    /// The height of a line of work: a step, a thought, what a row of them folds to.
+    static let row: CGFloat = 34
+    /// The mark at a line of work's start, and from it to the line's words.
+    static let mark: CGFloat = 20
+    static let gap: CGFloat = 8
     /// The reading column at the standard text size: lines of about seventy
     /// characters, centred on a wide screen. It grows with the text.
     static let measure: CGFloat = 600
@@ -75,7 +93,7 @@ struct ChatBlockView: View {
             Text(
                 ChatSpans.attributed(
                     spans, theme: theme,
-                    size: [22, 19, 17, 16, 16, 16][min(5, max(0, level - 1))] * text / ChatType.text,
+                    size: [22, 20, 18, 17, 17, 17][min(5, max(0, level - 1))] * text / ChatType.text,
                     weight: .semibold)
             )
             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -115,7 +133,7 @@ struct ChatBlockView: View {
     @ViewBuilder
     private func marker(ordered: Bool, number: Int, of last: Int, check: Bool?) -> some View {
         if let check {
-            Image(systemName: check ? "checkmark.square.fill" : "square").chatFont(size: 15)
+            Image(systemName: check ? "checkmark.square.fill" : "square").chatFont(size: ChatType.line)
                 .foregroundStyle(check ? Color.primary : Ink.secondary)
                 .accessibilityLabel(check ? Text("Done") : Text("Not done"))
         } else if ordered {
@@ -174,7 +192,6 @@ struct ChatCode: View {
     let lang: String
     let text: String
     var said: String?
-    @Environment(\.theme) private var theme
 
     static func name(_ lang: String) -> String {
         let names: [String: String] = [
@@ -201,12 +218,12 @@ struct ChatCode: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)
-                    .lineSpacing(6).fixedSize().textSelection(.enabled)
+                    .lineSpacing(4).fixedSize().textSelection(.enabled)
                     .modifier(SaidBy(name: lang.isEmpty ? said : nil, words: text))
             }
         }
         .padding(12)
-        .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
+        .background(Plane.raised, in: .rect(cornerRadius: 12))
     }
 }
 
@@ -245,6 +262,8 @@ struct ChatTable: View {
                         Text(words)
                             .modifier(SaidBy(name: column == 0 ? said : nil, words: String(words.characters)))
                             .frame(minWidth: widths[column], alignment: alignment(column))
+                            // The whole column stands on its side: a figure under its head's end.
+                            .gridColumnAlignment(alignment(column).horizontal)
                     }
                 }
                 Divider()
@@ -260,6 +279,12 @@ struct ChatTable: View {
             .textSelection(.enabled)
             .padding(.vertical, 4)
         }
+    }
+}
+
+extension MarkdownBlock {
+    var isHeading: Bool {
+        if case .heading = self { true } else { false }
     }
 }
 

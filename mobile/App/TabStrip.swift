@@ -17,6 +17,15 @@ extension Computer {
     /// order. A wide screen keeps a Split's panes together under one tab.
     var tabOrder: [TerminalID] { projects.row(for: selected)?.terminals ?? layout.ordered }
 
+    /// A Terminal's sign, in the strip and at the head of its pane.
+    func sign(of terminal: Terminal) -> TabSign {
+        let facts = terminal.facts
+        let state = state(of: terminal.id)
+        // A Terminal with no agent in it: its own symbol, as on the desktop.
+        let shell = state == .quiet && layout.chats[terminal.id] == nil && facts.status.isEmpty && !facts.conversation
+        return TabSign(sign: StatusGlyph.State(state), agent: AgentName.maker(facts)?.program, shell: shell)
+    }
+
     /// Opens an agent as a new tab in the workspace of the tab in front.
     func openAgent(_ program: String) { openAgent(words: [program]) }
 
@@ -83,14 +92,10 @@ struct TabStrip: View {
     private var chips: [TabChips<Chip>.Item] {
         let terminals = tabs.compactMap { tab -> TabChips<Chip>.Item? in
             guard let terminal = host.terminals[tab.target] else { return nil }
-            let facts = terminal.facts
-            let state = host.state(of: tab.target)
-            // A Terminal with no agent in it: its own symbol, as on the desktop.
-            let shell =
-                state == .quiet && host.layout.chats[tab.target] == nil && facts.status.isEmpty && !facts.conversation
+            let sign = host.sign(of: terminal)
             return TabChips<Chip>.Item(
-                id: .terminal(tab.id), title: title(tab, terminal), sign: StatusGlyph.State(state), shell: shell,
-                testID: "workspace-tab-\(tab.id)", value: host.subtitle(of: tab.target))
+                id: .terminal(tab.id), title: title(tab, terminal), sign: sign.sign, agent: sign.agent,
+                shell: sign.shell, testID: "workspace-tab-\(tab.id)", value: host.subtitle(of: tab.target))
         }
         return terminals
             + files.map { file in

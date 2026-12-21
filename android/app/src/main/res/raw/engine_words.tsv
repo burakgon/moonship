@@ -92,6 +92,7 @@ Low	Düşük
 Medium	Orta
 High	Yüksek
 Extra High	Çok Yüksek
+Minimal	En Düşük
 XHigh	Çok Yüksek
 Max	En Yüksek
 Default	Varsayılan
@@ -142,6 +143,7 @@ Asking a sub-agent: %s	Alt ajana soruyor: %s
 Calling %s	Çağırıyor: %s
 Using %s	Kullanıyor: %s
 Show Terminal	Terminali Göster
+Undo	Geri Al
 Send these answers?	Bu yanıtlar gönderilsin mi?
 Submit Answers	Yanıtları Gönder
 Cancel	Vazgeç
@@ -467,6 +469,8 @@ It gave up trying again.	Tekrar denemekten vazgeçti.
 An extension of Pi's failed: %s	Bir Pi eklentisi başarısız oldu: %s
 Pi asks you to confirm.	Pi onaylamanızı istiyor.
 Yes, for the rest of this chat	Evet, bu sohbetin geri kalanında
+Yes	Evet
+No	Hayır
 Pi asks you to choose.	Pi seçmenizi istiyor.
 Pi asks you to write something.	Pi bir şey yazmanızı istiyor.
 Pi ended unexpectedly (%s).	Pi beklenmedik biçimde sona erdi (%s).
@@ -939,6 +943,9 @@ It refused the request.	İsteği reddetti.
 Nobody had this chat open for a minute while it waited.	Beklerken bir dakika boyunca bu sohbeti kimse açık tutmadı.
 %s was not in front again within ten minutes.	%s on dakika içinde yeniden öne gelmedi.
 Its words stand unsent in %s's prompt.	Sözleri %s istem satırında gönderilmeden duruyor.
+It could not be typed within five seconds.	Beş saniye içinde yazılamadı.
+Pi was not in front.	Pi önde değildi.
+Pi was not in front, and it stands unsent in Pi's prompt.	Pi önde değildi; yazı Pi’nin istem satırında gönderilmeden duruyor.
 %s sent this.	Bunu %s gönderdi.
 Moonship sent this at the plan's reset.	Bunu Moonship, plan sıfırlanınca gönderdi.
 Scheduled task “%s” sent this.	Bunu “%s” zamanlanmış görevi gönderdi.

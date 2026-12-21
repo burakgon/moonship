@@ -67,6 +67,9 @@ struct MainArea: View {
         }
     }
 
+    /// More than one pane is in sight.
+    private var several: Bool { host.activeDocument == nil && (host.group?.ids.count ?? 0) > 1 }
+
     /// The keys' bar belongs to the terminal, not a chat.
     private func showsKeys(_ terminal: Terminal) -> Bool {
         terminal.keepsControls && !terminal.isFinding
@@ -139,7 +142,8 @@ struct MainArea: View {
                 ExitTerminalFullScreen(host: host, terminal: terminal)
             }
         }
-        .background(Color(rgb: theme.background))
+        // Several panes stand on one ground with the tabs over them.
+        .background(several ? theme.backdrop : Color(rgb: theme.background))
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(.primary)
@@ -632,23 +636,7 @@ struct PaneView: View {
     var body: some View {
         VStack(spacing: 0) {
             if multiple {
-                HStack(spacing: 0) {
-                    Button {
-                        host.select(terminal.id)
-                    } label: {
-                        ViewThatFits(in: .horizontal) {
-                            Label(terminal.facts.displayName, systemImage: host.glyph(of: terminal.id)).fixedSize()
-                            Text(verbatim: terminal.facts.displayName).minimumScaleFactor(0.8)
-                        }.lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(.rect)
-                    }.buttonStyle(.plain)
-                        .draggablePane(terminal.id, on: host)
-                    PaneFullScreenButton(terminal: terminal, host: host).buttonStyle(IconAction())
-                    PaneOptions(terminal: terminal, host: host).equatable()
-                }
-                .font(.caption.weight(.semibold)).padding(.leading, 10)
-                .foregroundStyle(active ? theme.tint : theme.muted)
+                head
             }
             if terminal.raw, host.online, let message = terminal.shellIssue {
                 HStack {
@@ -663,7 +651,7 @@ struct PaneView: View {
             }
             // While it is searched, a chat shows its terminal, where the matches light up.
             if terminal.showsChatView && !terminal.isFinding {
-                ChatView(host: host, terminal: terminal, feed: terminal.chatFeed())
+                ChatView(host: host, terminal: terminal, feed: terminal.chatFeed(), alone: !multiple)
                     .id(ObjectIdentifier(terminal))
             } else if terminal.showingChat && terminal.chatID == nil {
                 ConversationTab(host: host, terminal: terminal)
@@ -675,7 +663,7 @@ struct PaneView: View {
         .background(theme.sheet)
         .modifier(PaneDestination(terminal: terminal, host: host))
         .webDestinations($webLink)
-        .clipShape(.rect(cornerRadius: multiple ? 16 : 0))
+        .clipShape(PaneEdge(corner: multiple ? 16 : 0, open: !multiple))
         .onGeometryChange(for: Measured.self) {
             Measured(identity: ObjectIdentifier(terminal), frame: $0.frame(in: .global))
         } action: {
@@ -684,13 +672,46 @@ struct PaneView: View {
         .onChange(of: ObjectIdentifier(terminal)) {
             webLink = nil
         }
+        // The pane in front has the ring; the others an edge, for on black
+        // their ground and the one between them are the same.
         .overlay {
-            if multiple && active {
-                RoundedRectangle(cornerRadius: 16).strokeBorder(theme.tint.opacity(0.65), lineWidth: 1.3)
+            if multiple {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(
+                        active ? AnyShapeStyle(theme.tint.opacity(0.65)) : AnyShapeStyle(Plane.line),
+                        lineWidth: active ? 1.3 : 0.7
+                    )
                     .allowsHitTesting(false)
             }
         }
         .modifier(PasteConfirmation(terminal: terminal, source: .terminal))
+    }
+
+    /// The head of one of several panes, as slim as the strip of tabs: the
+    /// tab's own sign and name, Full Screen, and the tab's menu.
+    private var head: some View {
+        HStack(spacing: 0) {
+            Button {
+                host.select(terminal.id)
+            } label: {
+                HStack(spacing: 6) {
+                    host.sign(of: terminal)
+                    Text(verbatim: TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder))
+                        .font(.footnote.weight(active ? .semibold : .regular)).lineLimit(1)
+                }
+                .foregroundStyle(active ? .primary : .secondary)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .draggablePane(terminal.id, on: host)
+            PaneFullScreenButton(terminal: terminal, host: host).buttonStyle(PaneHeadAction())
+            PaneOptions(terminal: terminal, host: host).equatable()
+        }
+        .font(.footnote).foregroundStyle(.secondary)
+        .padding(.leading, 12).padding(.trailing, 2)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var grid: some View {
@@ -735,6 +756,28 @@ struct PaneView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A sign at the head of a pane: a whole target wide, as tall as the head.
+struct PaneHeadAction: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(width: 40, height: 36).contentShape(.rect)
+            .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+/// What a pane is cut to: beside another one its rounded rectangle; alone its
+/// sides and top only (`open`), for its foot stands in the room the system
+/// keeps at the screen's edge, and the foot's glass throws a shadow there.
+struct PaneEdge: Shape {
+    var corner: CGFloat = 0
+    let open: Bool
+
+    func path(in rect: CGRect) -> Path {
+        open
+            ? Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 60))
+            : Path(roundedRect: rect, cornerRadius: corner)
     }
 }
 

@@ -63,11 +63,11 @@ struct ChatAccess: Equatable {
     var shown: String { Self.words.first { $0.kind == current }?.name ?? "" }
 
     /// What it may do unasked in one word, beside the agent's mark at the
-    /// field: "Ask", "Edit", "Auto", "Full Access".
+    /// field, as something said of it: "Asks", "Edits", "Auto", "Full Access".
     static func word(_ kind: String) -> String {
         switch kind {
-        case "ask": String(localized: "Ask", comment: "A chat's mode in one word")
-        case "edits": String(localized: "Edit", comment: "A chat's mode in one word")
+        case "ask": String(localized: "Asks", comment: "What an agent does before it edits, in one word")
+        case "edits": String(localized: "Edits", comment: "What an agent does without asking, in one word")
         case "auto": String(localized: "Auto", comment: "A chat's mode in one word")
         default: String(localized: "Full Access")
         }

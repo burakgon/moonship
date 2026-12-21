@@ -4751,9 +4751,9 @@ final class Flows: XCTestCase {
 
     /// What a turn came to, a command and code are copied by the button
     /// beside them, which says so; a command stands whole in its opened
-    /// step; and the ring by Send says how full the conversation is
+    /// step; and About says how full the conversation is
     /// (MS_TEST_CHAT_PLAY=copy).
-    func testAnAnswerAndACommandAreCopiedAndTheRingSaysHowFullItIs() throws {
+    func testAnAnswerAndACommandAreCopiedAndAboutSaysHowFullItIs() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "copy" else {
             throw XCTSkip("Play the conversation to copy from in the fixture (MS_TEST_CHAT_PLAY=copy).")
         }
@@ -4762,14 +4762,7 @@ final class Flows: XCTestCase {
         app.launch()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
         openShellWorkspace()
-        let tab = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Copying'")
-        ).firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
-        if tab.frame.maxX > app.windows.firstMatch.frame.maxX - 44 {
-            button("workspace-tab-3").press(forDuration: 0.05, thenDragTo: button("workspace-tab-1"))
-        }
-        tab.tap()
+        openTab("Copying")
         XCTAssertTrue(element("chat-feed").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(said("Idle frames cost nothing now").waitForExistence(timeout: 10), app.debugDescription)
         // One under each answer, as wide as a finger.
@@ -4782,7 +4775,7 @@ final class Flows: XCTestCase {
         wait(for: last, label: "Copied")
         wait(for: last, label: "Copy")
         // The turn opened, and its command.
-        button("Worked for 1 m 12 s").tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked for 1 m 12 s'")).firstMatch.tap()
         let step = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ran'")).firstMatch
         XCTAssertTrue(step.waitForExistence(timeout: 5), app.debugDescription)
         step.tap()
@@ -4805,10 +4798,12 @@ final class Flows: XCTestCase {
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pasted, object: field)], timeout: 5), .completed,
             app.debugDescription)
-        let ring = app.buttons["chat-fullness"]
-        XCTAssertEqual(ring.value as? String, "84K of 1M tokens · 8%")
-        ring.tap()
-        XCTAssertTrue(app.staticTexts["84K of 1M tokens · 8%"].waitForExistence(timeout: 5), app.debugDescription)
+        // How full the conversation is stands on its About page.
+        keyboardDown()
+        guard let about = menuItem("chat-menu-about", "About") else { return XCTFail(app.debugDescription) }
+        about.tap()
+        let full = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '84K / 1M tokens'"))
+        XCTAssertTrue(full.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         capture("How full it is", fold: false)
     }
 
@@ -4833,14 +4828,7 @@ final class Flows: XCTestCase {
         app.launch()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
         openShellWorkspace()
-        let tab = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Claude Code'")
-        ).firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
-        if tab.frame.maxX > app.windows.firstMatch.frame.maxX - 44 {
-            button("workspace-tab-3").press(forDuration: 0.05, thenDragTo: button("workspace-tab-1"))
-        }
-        tab.tap()
+        openTab("Claude Code")
         // A chat at once: written to in its Terminal, so no field here; Stop while it works.
         let feed = element("chat-feed")
         XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
@@ -4904,6 +4892,22 @@ final class Flows: XCTestCase {
         capture("Followed, written to here", fold: false)
     }
 
+    /// Opens the tab whose name holds these words. The last ones may lie past the edge of a narrow
+    /// screen, under "+": the strip is moved until the whole of it is in sight.
+    private func openTab(_ words: String) {
+        let tab = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS %@", words)
+        ).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
+        let strip = element("workspace-tabs")
+        for _ in 0..<4 where tab.frame.maxX > strip.frame.maxX {
+            strip.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: strip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),
+                withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        tab.tap()
+    }
+
     private func openLongChat(arguments: [String]) throws -> XCUIElement {
         guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "1" else {
             throw XCTSkip("Play the long chat in the fixture (MS_TEST_CHAT_PLAY=1).")
@@ -4913,16 +4917,7 @@ final class Flows: XCTestCase {
         app.launch()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
         openShellWorkspace()
-        let tab = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Long chat'")
-        ).firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
-        // The fourth tab may lie past the edge of a narrow screen, under "+":
-        // the strip is dragged by its third tab to where the first is.
-        if tab.frame.maxX > app.windows.firstMatch.frame.maxX - 44 {
-            button("workspace-tab-3").press(forDuration: 0.05, thenDragTo: button("workspace-tab-1"))
-        }
-        tab.tap()
+        openTab("Long chat")
         let feed = element("chat-feed")
         XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(said("Streaming").waitForExistence(timeout: 10), app.debugDescription)
@@ -4971,8 +4966,12 @@ final class Flows: XCTestCase {
                 // Under ten points a finger moves nothing.
                 from.press(
                     forDuration: 0.05, thenDragTo: down(min(distance - 150, screen * 0.4)),
-                    withVelocity: XCUIGestureVelocity(200), thenHoldForDuration: 0.1)
+                    withVelocity: XCUIGestureVelocity(200), thenHoldForDuration: 0.3)
             } else {
+                // The meter tells twice a second: told the same again, the list is at rest there.
+                usleep(600_000)
+                result = measured()
+                guard result["beforeLoading"] as? Double == distance else { continue }
                 // Just past it: the finger is still by the time the page goes in.
                 from.press(
                     forDuration: 0.05, thenDragTo: down(distance + 14), withVelocity: .fast, thenHoldForDuration: 2)

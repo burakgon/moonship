@@ -11,6 +11,10 @@
   cut FILE       a turn a message sent into it cut short: its answer stops
                  where the message came, its fold says so, and the message
                  begins a turn of its own
+  reading FILE   a conversation at rest that has every kind of thing to
+                 read: an answer with headings, lists, a table, code and a
+                 quote; steps with a change, a failure and a sub-agent's own
+                 steps; an answered question; then a short second turn
   transcripts HOME FOLDER
                  three past conversations of a project, as Claude Code writes
                  them under HOME/.claude/projects, for the New Workspace's band
@@ -144,7 +148,7 @@ def waiting():
              "state": "done", "ms": 200},
             {"id": "s7", "kind": "step", "turn": "t2", "verb": "edit", "title": "Edited",
              "what": "App/ChatComposer.swift", "state": "done", "add": 12, "del": 4, "ms": 800},
-            {"id": "b1", "kind": "step", "turn": "t2", "verb": "agent", "title": "Sub-agent",
+            {"id": "b1", "kind": "step", "turn": "t2", "verb": "agent", "title": "Asking a sub-agent",
              "what": "Survey the phone screens", "state": "doing", "background": True, "began": -180000,
              "stop": True},
             {"id": "b2", "kind": "step", "turn": "t2", "verb": "run", "title": "Running",
@@ -238,6 +242,103 @@ def cut():
     ]
 
 
+ROWS_DIFF = """--- a/src/list/rows.rs
++++ b/src/list/rows.rs
+@@ -41,9 +41,13 @@ impl Rows {
+     pub fn redraw(&mut self, at: usize) {
+-        for row in &mut self.rows {
+-            row.draw(&mut self.surface);
+-        }
++        let row = &mut self.rows[at];
++        if row.drawn == row.revision {
++            return;
++        }
++        row.draw(&mut self.surface);
++        row.drawn = row.revision;
+     }
+"""
+
+READING = """## Why it redrew every row
+
+`redraw` walked the whole list on each change, so one new line in a chat cost as much as a **new list**. \
+A row now keeps the revision it was drawn at, and is drawn again only when its own content is newer.
+
+### What changed
+
+- `Rows::redraw` takes the row that changed and returns early when it is already drawn
+- The scroll position is kept by the first row in sight, not by an offset:
+  1. the row's id is remembered before the change
+  2. the list goes back to it after
+- [x] A long chat scrolls without a dropped frame
+
+```rust
+if row.drawn == row.revision {
+    return; // nothing new to draw in this row, however often it is asked
+}
+```
+
+| List | Rows drawn | Frame |
+| :--- | ---: | ---: |
+| 40 rows | 3 | 1.95 ms |
+| 400 rows | 3 | 2.10 ms |
+
+> The first frame after a resize still draws all of them: every height changes then.
+
+See [the drawing notes](docs/drawing.md) for how a row's height is measured."""
+
+
+def reading():
+    """A finished conversation with every kind of thing to read in it."""
+    return [
+        {"agent": "claude", "name": "Claude Code", "session": "d90a3c51-stand-in"},
+        {"after": 0, "state": {
+            "options": [MODEL, MODES],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
+            "context": {"used": 71000, "of": 200000},
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Why does the list draw every row again when one of them changes? Look into it and fix it.",
+             "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -1500000, "ms": 312000, "end": "done", "files": 2, "add": 87, "del": 31},
+            {"id": "h1", "kind": "thought", "turn": "t1", "ms": 9000,
+             "text": "Every change ends in redraw, and redraw has no idea which row it is for."},
+            {"id": "s1", "kind": "step", "turn": "t1", "verb": "read", "title": "Read", "what": "src/list/rows.rs",
+             "state": "done", "ms": 300},
+            {"id": "s2", "kind": "step", "turn": "t1", "verb": "agent", "title": "Asked a sub-agent",
+             "what": "Find every caller of redraw", "state": "done", "ms": 64000},
+            {"id": "s3", "kind": "step", "turn": "t1", "in": "s2", "verb": "search", "title": "Searched",
+             "what": "redraw(", "state": "done", "ms": 700},
+            {"id": "s4", "kind": "step", "turn": "t1", "in": "s2", "verb": "read", "title": "Read",
+             "what": "src/chat/feed.rs", "state": "done", "ms": 200},
+            {"id": "q1", "kind": "ask", "turn": "t1", "of": "choose", "title": "Which list first?", "state": "answered",
+             "questions": [{"id": "q", "title": "Which list first?",
+                            "choices": [{"id": "chat", "name": "The chat"}, {"id": "side", "name": "The Sidebar"}]}],
+             "answer": {"by": "iPhone", "answers": {"q": ["chat"]}}},
+            {"id": "s5", "kind": "step", "turn": "t1", "verb": "edit", "title": "Edited", "what": "src/list/rows.rs",
+             "state": "done", "add": 79, "del": 28, "ms": 900, "diff": ROWS_DIFF},
+            {"id": "s6", "kind": "step", "turn": "t1", "verb": "run", "title": "Ran",
+             "what": "cargo test -p orbit-list --test rows -- --nocapture", "state": "failed", "ms": 38000, "exit": 101,
+             "out": "test rows::keeps_scroll_on_fold ... FAILED\n\nassertion failed: left == right\n  left: 412\n right: 440"},
+            {"id": "s7", "kind": "step", "turn": "t1", "verb": "edit", "title": "Edited", "what": "src/list/mod.rs",
+             "state": "done", "add": 8, "del": 3, "ms": 700},
+            {"id": "s8", "kind": "step", "turn": "t1", "verb": "run", "title": "Ran", "what": "cargo test -p orbit-list",
+             "state": "done", "ms": 41000, "exit": 0, "out": "test result: ok. 24 passed; 0 failed"},
+            {"id": "x1", "kind": "text", "turn": "t1", "text": READING},
+        ]},
+        {"after": 0, "set": [
+            {"id": "u2", "kind": "user", "text": "Does the phone do the same?", "state": "sent", "key": "phone-2"},
+            {"id": "t2", "kind": "turn", "began": -900000, "ms": 47000, "end": "done", "files": 1, "add": 6, "del": 2},
+            {"id": "s9", "kind": "step", "turn": "t2", "verb": "read", "title": "Read", "what": "mobile/App/ChatList.swift",
+             "state": "done", "ms": 300},
+            {"id": "sa", "kind": "step", "turn": "t2", "verb": "edit", "title": "Edited",
+             "what": "mobile/App/ChatList.swift", "state": "done", "add": 6, "del": 2, "ms": 800},
+            {"id": "x2", "kind": "text", "turn": "t2",
+             "text": "It did. The phone keeps each row's height by its id now, so a new line lays out **one** cell instead of all of them."},
+        ]},
+    ]
+
+
 PAST = [
     ("4b1d6a52-0f3e-4c3a-9d6b-1e2f3a4b5c6d", "Fold the field's row on the cover screen", "Cover screen field"),
     ("8e2c7f10-5a6b-4d3c-8e9f-0a1b2c3d4e5f", "Measure how many chat lines the cover shows", "Chat lines on the cover"),
@@ -272,6 +373,6 @@ if __name__ == "__main__":
         transcripts(sys.argv[2], sys.argv[3])
         sys.exit(0)
     which, path = sys.argv[1], sys.argv[2]
-    lines = {"waiting": waiting, "limit": limit, "behind": behind, "cut": cut}[which]()
+    lines = {"waiting": waiting, "limit": limit, "behind": behind, "cut": cut, "reading": reading}[which]()
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(json.dumps(line) for line in lines) + "\n")

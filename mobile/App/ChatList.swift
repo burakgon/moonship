@@ -59,7 +59,7 @@ struct ChatListColumn<Content: View>: View {
 
     var body: some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18).frame(maxWidth: measure).frame(maxWidth: .infinity)
+            .padding(.horizontal, Measure.margin).frame(maxWidth: measure).frame(maxWidth: .infinity)
     }
 }
 
@@ -76,11 +76,11 @@ struct ChatListRow: View {
             if id == ChatRowStore.more {
                 ProgressView().frame(maxWidth: .infinity).frame(height: 28)
             } else if id.hasPrefix(ChatRowStore.running) {
-                VStack(alignment: .leading, spacing: ChatListLayout.spacing) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(store.live) { ChatRowView(host: host, terminal: terminal, feed: feed, row: $0) }
                 }
             } else if id == ChatRowStore.queue {
-                ChatQueue(feed: feed, host: host, terminal: terminal)
+                ChatQueue(feed: feed, host: host, terminal: terminal).padding(.top, ChatType.between)
             } else if let row = store.rows[id] {
                 ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
             }
@@ -116,12 +116,11 @@ final class ChatCollectionView: UICollectionView {
     }
 }
 
-/// Rows one under another, at the heights measured; a row of no height
-/// takes no room between rows either. What is held stays still: when a row
-/// above the first one in sight takes its measured height, the offset moves
-/// by as much in the same pass.
+/// Rows one under another, at the heights measured: each brings its own room
+/// (`ChatFeed.Row.room`), so that one of no height takes none. What is held
+/// stays still: when a row above the first one in sight takes its measured
+/// height, the offset moves by as much in the same pass.
 final class ChatListLayout: UICollectionViewLayout {
-    static let spacing: CGFloat = 14
     static let top: CGFloat = 12
     static let bottom: CGFloat = 12
     var ids: [String] = [] {
@@ -153,14 +152,9 @@ final class ChatListLayout: UICollectionViewLayout {
         let width = view.bounds.width
         frames.removeAll(keepingCapacity: true)
         var y = Self.top
-        var any = false
         let heights = heights
         for i in 0..<count {
             let h = max(0, i < ids.count ? heights[ids[i]] ?? estimate : estimate)
-            if h > 0 {
-                if any { y += Self.spacing }
-                any = true
-            }
             frames.append(CGRect(x: 0, y: y, width: width, height: h))
             y += h
         }
@@ -272,7 +266,7 @@ final class ChatListLayout: UICollectionViewLayout {
 
 /// The view under the chat: the collection, the rows' store, and a cell kept
 /// apart to measure rows before they go in.
-final class ChatListView: UIView, UICollectionViewDelegate {
+final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerDelegate {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
@@ -333,6 +327,7 @@ final class ChatListView: UIView, UICollectionViewDelegate {
         }
         let tap = UITapGestureRecognizer(target: self, action: #selector(tap))
         tap.cancelsTouchesInView = false
+        tap.delegate = self
         collection.addGestureRecognizer(tap)
         collection.laidOut = { [weak self] in self?.laidOut() }
         control.toEnd = { [weak self] animated in self?.goToEnd(animated: animated) }
@@ -353,6 +348,13 @@ final class ChatListView: UIView, UICollectionViewDelegate {
     }
 
     @objc private func tap() { tapped() }
+
+    /// A tap on what opens a menu is that menu's alone: the keyboard going
+    /// would close it at once.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !sequence(first: touch.view, next: { $0?.superview }).prefix { $0 != nil && $0 !== collection }
+            .contains { $0 is UIControl }
+    }
 
     // MARK: Following the feed
 

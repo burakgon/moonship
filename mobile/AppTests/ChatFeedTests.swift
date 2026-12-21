@@ -28,7 +28,7 @@ import Testing
     @Test func whatATurnCameToIsCopiedUnderItsWords() {
         func feet(_ items: [ChatItem]) -> [String] {
             ChatFeed.rows(items, state: nil, opened: []).compactMap { row in
-                guard case .foot(_, let words) = row else { return nil }
+                guard case .foot(_, let words, _) = row else { return nil }
                 return words?.copied ?? "files alone"
             }
         }
@@ -56,16 +56,12 @@ import Testing
     @Test func howFullAConversationIsStandsInWords() {
         // The simulator speaks Turkish or English.
         func says(_ used: Double, _ of: Double, _ english: String, _ turkish: String) {
-            #expect([english, turkish].contains(ChatFullness.words(used: used, of: of)))
+            #expect([english, turkish].contains(ChatCount.fullness(used: used, of: of)))
         }
         says(84_000, 1_000_000, "84K of 1M tokens · 8%", "84K / 1M token · %8")
         says(28_400, 512_000, "28K of 512K tokens · 6%", "28K / 512K token · %6")
         says(999_600, 1_500_000, "1M of 1.5M tokens · 67%", "1M / 1,5M token · %67")
         says(900, 200_000, "900 of 200K tokens · 0%", "900 / 200K token · %0")
-        // Nothing is said where the agent doesn't tell it.
-        #expect(ChatFullness(ChatState(json: ["phase": "quiet"])) == nil)
-        #expect(ChatFullness(ChatState(json: ["context": ["used": 84000]])) == nil)
-        #expect(ChatFullness(ChatState(json: ["context": ["used": 84000, "of": 1_000_000]])) != nil)
     }
 
     @Test func anOpenedTurnShowsEverything() {
@@ -103,7 +99,7 @@ import Testing
         }
         func shown(_ rows: [ChatFeed.Row]) -> [String] {
             rows.flatMap { row -> [String] in
-                guard case .steps(_, _, let steps) = row else { return [row.id] }
+                guard case .steps(_, _, let steps, _) = row else { return [row.id] }
                 return steps.map(\.id)
             }
         }
@@ -135,7 +131,8 @@ import Testing
     }
 
     /// What went well folds into one line, while the turn goes on too;
-    /// what failed stays in sight; opened, every step shows.
+    /// what failed stays in sight; opened, every step shows under the line,
+    /// which folds them again.
     @Test func whatWentWellInARowFoldsIntoOneLine() {
         func steps(failing: Int? = nil) -> [ChatItem] {
             var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
@@ -149,7 +146,7 @@ import Testing
             return items
         }
         let rows = ChatFeed.rows(steps(), state: ChatState(json: ["phase": "asking"]), opened: [])
-        guard case .steps(_, let folded, let shown) = rows.last else {
+        guard case .steps(_, let folded, let shown, _) = rows.last else {
             Issue.record("no row of steps")
             return
         }
@@ -158,14 +155,24 @@ import Testing
         let read = String(localized: "read \(5) files")
         #expect(ChatTime.summary(folded) == read.prefix(1).uppercased() + read.dropFirst())
         let failed = ChatFeed.rows(steps(failing: 3), state: ChatState(json: ["phase": "asking"]), opened: [])
-        guard case .steps(_, let well, let left) = failed.last else {
+        guard case .steps(_, let well, let left, _) = failed.last else {
             Issue.record("no row of steps with one failed")
             return
         }
         #expect(well.map(\.id) == ["s0", "s1", "s2", "s4"] && left.map(\.id) == ["s3"])
         let open = ChatFeed.rows(steps(), state: nil, opened: ["fold-s0"])
-        guard case .steps(_, let none, let all) = open.last else { return }
-        #expect(none.isEmpty && all.count == 5)
+        guard case .steps(_, let line, let all, true) = open.last else {
+            Issue.record("no open row of steps")
+            return
+        }
+        #expect(line.count == 5 && all.count == 5)
+        // One opened by itself stays under the line it was read from.
+        let one = ChatFeed.rows(steps(), state: nil, opened: ["fold-s0", "s2"])
+        guard case .steps(_, let still, _, true) = one.last else {
+            Issue.record("the line went as a step was opened")
+            return
+        }
+        #expect(still.count == 5)
     }
 
     /// What 0.29's last round added: in a folded turn, a step Codex refused
@@ -658,3 +665,20 @@ import Testing
 
 /// Finds the tests' bundle, which carries Android's table of the engine's words.
 private final class EngineWordsMarker {}
+
+struct ChatFieldRowTests {
+    /// Words that would wrap beside the controls take the whole width; on a
+    /// Duo only when that costs no height.
+    @Test func theControlsGoUnderWordsThatWouldWrap() {
+        func under(_ beside: CGFloat, _ across: CGFloat, sparing: Bool) -> Bool {
+            ChatFieldRow.goesUnder(
+                beside: beside, across: across, under: min(across, 132) - 8 + 44, most: 132, sparing: sparing)
+        }
+        // One line stays beside them, and so does a line that ends in a return at either width.
+        #expect(!under(44, 44, sparing: false) && !under(66, 66, sparing: false))
+        #expect(under(66, 44, sparing: false) && under(110, 66, sparing: false))
+        #expect(!under(66, 44, sparing: true) && under(110, 66, sparing: true))
+        // Nor beside them when not all the words are in sight there.
+        #expect(!under(132, 110, sparing: true) && under(154, 110, sparing: true))
+    }
+}

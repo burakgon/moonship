@@ -128,7 +128,7 @@ import Testing
         // In the phone's language by the engine's table, as the bell's entry says it.
         let words = ChatWords(["Goes on at %@": "%@ saatinde sürer"])
         #expect(host.says(2, words: words) == "\(clock(now + 600)) saatinde sürer")
-        #expect(host.glyph(of: 2) == "clock" && host.subtitle(of: 2) == host.says(2))
+        #expect(host.state(of: 2) == .plan && host.subtitle(of: 2) == host.says(2))
         // Once it works again its plan's stop is no more: the Core tells it
         // only beside the error.
         stopped.status = "working"

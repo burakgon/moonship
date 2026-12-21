@@ -42,8 +42,10 @@ struct AskPlane<Content: View>: View {
     }
 
     private var head: some View {
-        HStack(spacing: Measure.gap) {
-            StatusGlyph(state: sign, size: 18).frame(width: 20)
+        HStack(alignment: .firstTextBaseline, spacing: Measure.gap) {
+            // Beside the title's first line, however many it has.
+            Text(verbatim: "X").font(.subheadline.weight(.semibold)).hidden().frame(width: 20)
+                .overlay { StatusGlyph(state: sign, size: 18) }
             title.font(.subheadline.weight(.semibold))
                 .lineLimit(folded ? (size.isAccessibilitySize ? 2 : 1) : (size.isAccessibilitySize ? 6 : 3))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,7 +112,7 @@ struct AnswerPair: View {
 
     private func plainButton(beside: Bool) -> some View {
         Button(role: plainRole, action: onPlain) { label(plain, other: main, beside: beside) }
-            .buttonStyle(.bordered)
+            .buttonStyle(PlainAnswer())
             .identified(plainID)
     }
 
@@ -130,5 +132,21 @@ struct AnswerPair: View {
         }
         .lineLimit(beside ? 1 : 2).multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, minHeight: 30)
+    }
+}
+
+/// The answer that is not the one the screen leads to: a capsule in the
+/// system's own quiet fill, which stands on a plane and on the ground alike,
+/// as tall as the blue one beside it.
+struct PlainAnswer: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.role == .destructive ? AnyShapeStyle(Ink.failed) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(Color(uiColor: .systemFill), in: .capsule)
+            .contentShape(.capsule)
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
     }
 }
