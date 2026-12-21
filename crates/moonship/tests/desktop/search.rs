@@ -262,7 +262,7 @@ fn holding_backspace_in_the_list_of_branches_deletes_nothing_of_the_task() {
     see(&mut app, "new-workspace page ");
     app.ask("commit Keep this task");
     until(|| app.scene().contains(" New branch from main"));
-    // Start from is under Options (0.31).
+    // Start From is in the card of the place's chip (0.32).
     app.click("button new-options");
     app.click("select new-from");
     see(&mut app, "picker card ");

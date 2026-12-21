@@ -1,10 +1,13 @@
-//! The page new work starts on, in the window's main area: a headline with
-//! the project in it, the chat's own composer, one quiet row under it, and
-//! the conversations of the project to go on with. Low, the conversations
-//! give way first; narrow, the row takes a second line; what still does not
-//! fit scrolls. Nothing is cut.
+//! The page new work starts on, in the window's main area: a heading with
+//! the project in it, the chat's own composer with the chip of where the
+//! work goes on its line, and the conversations of the project to go on
+//! with. The chip opens a card of the workspace's place, branch, name and
+//! setup over what is under the composer (0.32). Low, the conversations
+//! give way first; a line under the composer, where something is said
+//! there, takes a second one where it is narrow; what still does not fit
+//! scrolls. Nothing is cut.
 use super::*;
-use crate::app::{conversations::Conversation, talk::composer::Dock};
+use crate::app::{conversations::Conversation, talk::composer::{Dock, Where}};
 use crate::app::look::{self as the};
 use crate::app::theme::scale;
 
@@ -16,35 +19,45 @@ const MARGIN: f64 = 16.;
 /// How far down the middle of the composer stands where there is room, as
 /// it is with nothing written: so much of the main area. What is written
 /// grows down from there: the conversations under it give way, and the
-/// headline rises only once none is left and the page still does not fit.
+/// heading rises only once none is left and the page still does not fit.
 pub(super) const MIDDLE: f64 = 0.40;
-/// The headline's row, and what parts it from the composer.
-const LEAD: f64 = 30.;
-const LEAD_GAP: f64 = 20.;
-/// A line of the row under the composer, and what parts them.
+/// The heading's row, and what parts it from the composer.
+const LEAD: f64 = 32.;
+const LEAD_GAP: f64 = 19.;
+/// A line under the composer, where something is said there, and what
+/// parts it from the composer.
 const ROW: f64 = 26.;
 const ROW_GAP: f64 = 8.;
-/// The conversations: what parts them from the row, their heading, and
-/// each one's row; three at most.
-const RECENT_GAP: f64 = 30.;
-const HEAD: f64 = 16.;
-const HEAD_GAP: f64 = 6.;
-const RECENT: f64 = 36.;
+/// The conversations: what parts them from what is over them, their
+/// heading, and each one's row; three at most.
+const RECENT_GAP: f64 = 24.;
+const HEAD: f64 = 28.;
+const RECENT: f64 = 34.;
 const RECENT_MOST: usize = 3;
-/// What parts the key of a Terminal from the row over it.
+/// The card of where the work goes: what parts it from the composer, and
+/// its widest.
+const CARD_GAP: f64 = 6.;
+const CARD_WIDE: f64 = 548.;
+/// What parts the key of a Terminal from what is over it.
 const SHELL_GAP: f64 = 6.;
 /// What the heading's link says, with the keys of Resume a Conversation.
 fn all() -> String {
-    crate::app::shortcuts::hint("All conversations", crate::app::menus::Command::ResumeConversation).replace(['(', ')'], "")
+    crate::app::shortcuts::hint("All Conversations", crate::app::menus::Command::ResumeConversation).replace(['(', ')'], "")
 }
-/// What the page says under its row where the computer has no project yet:
-/// the key that opens a Terminal, as the menus give it on this computer.
+/// What the page says under its composer where the computer has no project
+/// yet: the key that opens a Terminal, as the menus give it on this
+/// computer.
 fn shell_says() -> String {
     let key = crate::app::shortcuts::label(crate::app::menus::Command::NewTerminal);
     if key.is_empty() { "New Tab opens a Terminal in your home folder".into() } else { format!("{key} opens a Terminal in your home folder") }
 }
+/// What the heading says before the project's chip.
+const HEADING: &str = "New Workspace in";
 /// The corners of the card the Main area shows, as the Sidebar draws it.
 const CORNER: f64 = 12.;
+/// The project's chip: its corners, and the tile of the project in it.
+const CHIP_ROUND: f64 = 9.;
+const TILE: f64 = 22.;
 
 /// Where the page is, in pixels: the window, the main area the page fills,
 /// and its scale.
@@ -61,9 +74,10 @@ pub struct Room {
 pub(super) struct Form {
     pub area: Rect,
     pub column: Rect,
-    /// "What's next in", and the project's chip after it.
+    /// "New Workspace in", and the project's chip after it.
     pub lead: Rect,
-    /// The project's chip, the composer's model chip, and the branch's.
+    /// The project's chip, the composer's model chip, the chip of where the
+    /// work goes, and the selects of its card while it is open.
     pub chips: Vec<(Part, Rect)>,
     pub dock: Dock,
     pub words: Rect,
@@ -76,14 +90,15 @@ pub(super) struct Form {
     pub unfile: Vec<Rect>,
     /// The menu of "@" and its rows, under the composer.
     pub menu: Option<(Rect, Vec<Rect>)>,
-    /// The line that says what will be made, and Options at its end; the
-    /// fold under it while it is open (0.31).
-    pub summary: Rect,
-    pub toggle: Option<Rect>,
+    /// The chip of where the work goes, on the composer's line, where the
+    /// page has a project or reads the folder of one; the card it opens,
+    /// under it over what stands there (0.32).
+    pub place: Option<Rect>,
     pub options: Option<super::options::Opts>,
     /// The profile's own arguments.
     pub args: Option<Rect>,
-    /// What the row says at its end: what went wrong, or what Return does.
+    /// What the line under the composer says at its end: what went wrong,
+    /// or without a project what Return does.
     pub note: Rect,
     pub recent: Option<Recent>,
     /// Where the computer has no project at all: that a Terminal is a key
@@ -93,12 +108,12 @@ pub(super) struct Form {
     pub most: i32,
 }
 
-/// The conversations' heading, its link to all of them, and their rows,
-/// each with its "Resume".
+/// The conversations' heading, its link to all of them, and their rows: a
+/// press on one resumes it.
 pub(super) struct Recent {
     pub heading: Rect,
     pub all: Rect,
-    pub rows: Vec<(Rect, Rect)>,
+    pub rows: Vec<Rect>,
 }
 
 impl NewWorkspace {
@@ -149,8 +164,20 @@ impl NewWorkspace {
         Agent::offered(&self.agent).map(|agent| Who { agent, account: "", left: None })
     }
 
-    /// What the composer shows. The one place it is told so.
-    pub(super) fn shown<'a>(&'a self, options: &'a J, placeholder: &'a str, scale: f64, can_send: bool) -> Shown<'a> {
+    /// The chip of where the work goes, saying `says`: where the page has
+    /// a project, or reads the folder of one, which it only says.
+    fn where_chip<'a>(&self, says: &'a str) -> Option<Where<'a>> {
+        if self.source.is_none() && !self.adding {
+            return None;
+        }
+        let icon = if self.branching() && self.place != Place::Folder { Icon::Branch } else { Icon::Folder };
+        let lit = self.hover == Some(Part::Options) || self.held == Some(Part::Options);
+        Some(Where { says, icon, lit, open: self.options && self.source.is_some(), off: self.source.is_none() })
+    }
+
+    /// What the composer shows, with `place` the words of where the work
+    /// goes. The one place it is told so.
+    pub(super) fn shown<'a>(&'a self, options: &'a J, placeholder: &'a str, place: &'a str, scale: f64, can_send: bool) -> Shown<'a> {
         Shown {
             thumbs: self.thumbs(scale),
             fresh: false,
@@ -163,28 +190,22 @@ impl NewWorkspace {
             placeholder,
             who: self.who(),
             over: 0.,
+            place: self.where_chip(place),
         }
     }
 
-    /// What Return does with nothing written, at the row's end: nothing
-    /// is said there once words are typed or a file is added.
+    /// What Return does, under the composer, where the page has no project
+    /// yet: it asks for the folder to start in, and waits while one is
+    /// read. With a project nothing is said: Return starts.
     pub(super) fn opens_says(&self) -> Option<String> {
-        // Without a project Return asks for its folder, and waits while it
-        // is being read.
-        if self.source.is_none() {
-            return match (self.adding, self.waiting) {
-                (false, _) => Some("Return asks for the folder to start in".into()),
-                (true, true) => Some("It starts once the folder is read".into()),
-                (true, false) => None,
-            };
-        }
-        if !self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty() || self.composer.linked.is_some() {
+        if self.source.is_some() {
             return None;
         }
-        if self.agent.is_empty() {
-            return Some("Return with nothing typed just opens a Terminal".into());
+        match (self.adding, self.waiting) {
+            (false, _) => Some("Return asks for the folder to start in".into()),
+            (true, true) => Some("It starts once the folder is read".into()),
+            (true, false) => None,
         }
-        Some(format!("Return with nothing typed just opens {}", title(&self.agent)))
     }
 
     /// The profile's own arguments, where it has some.
@@ -200,25 +221,19 @@ impl NewWorkspace {
         let column = Rect { x: area.x + (area.width - px(wide)) / 2, y: area.y, width: px(wide), height: area.height };
         let card = self.composer.card_height(wide, scale);
         let empty = Composer::new(None).card_height(wide, scale);
-        // Under it, the line that says what will be made with Options at
-        // its end; then the profile's own arguments and what Return does
-        // or what went wrong, on a line of their own where there is any.
-        // Without a project there is nothing to say yet, but while its
-        // folder is read, which the line says.
-        let placed = self.source.is_some() || self.adding;
+        // Under it, where there is any: the profile's own arguments, and
+        // what went wrong or, without a project, what Return does; on a
+        // line of their own, two where the column is narrow.
         let args = self.arguments().map(|args| Style::Code.wide(&args) + 16.);
         let end = match self.note() {
             Some((says, _)) => Style::Message.wide(&says) + 8.,
             None => self.opens_says().map_or(0., |says| Style::Message.wide(&says) + 8.),
         };
-        let second = args.is_some() || end > 0.;
-        let wraps = second && args.map_or(0., |w| w + 12.) + end > wide - 12.;
-        let lines = |on: bool| if on { ROW } else { 0. };
-        let row = lines(placed) + lines(second) + lines(wraps);
-        let unfolded = self.options && self.source.is_some();
-        let below = if unfolded { 6. + f64::from(self.lay_options(column, 0, scale).1) / scale } else { 0. };
-        let recent = |n: usize| if n == 0 { 0. } else { RECENT_GAP + HEAD + HEAD_GAP + n as f64 * RECENT };
-        let whole = LEAD + LEAD_GAP + card + ROW_GAP + row + below;
+        let said = args.is_some() || end > 0.;
+        let wraps = said && args.map_or(0., |w| w + 12.) + end > wide - 12.;
+        let row = if said { ROW_GAP + ROW + if wraps { ROW } else { 0. } } else { 0. };
+        let recent = |n: usize| if n == 0 { 0. } else { RECENT_GAP + HEAD + n as f64 * RECENT };
+        let whole = LEAD + LEAD_GAP + card + row;
         let anchor = (high * MIDDLE - (LEAD + LEAD_GAP + empty / 2.)).max(MARGIN);
         // Low, the conversations give way first, the last of them first.
         let mut shown = self.recent(bar).len();
@@ -226,74 +241,81 @@ impl NewWorkspace {
             shown -= 1;
         }
         let total = whole + recent(shown);
-        // Lower still, the headline rises as far as the margin.
+        // Lower still, the heading rises as far as the margin.
         let mut top = anchor;
         if top + total > high - MARGIN {
             top = (high - MARGIN - total).max(MARGIN);
         }
-        let most = px((top + total + MARGIN - high).max(0.));
+        // The card of where the work goes stands over what is under the
+        // composer, and moves nothing: the page scrolls as far as its foot
+        // where it goes further.
+        let unfolded = self.options && self.source.is_some();
+        let card_high = if unfolded { f64::from(self.lay_options(Rect::default(), 0, scale).1) / scale } else { 0. };
+        let reach = if unfolded { LEAD + LEAD_GAP + card + CARD_GAP + card_high } else { 0. };
+        let most = px((top + total.max(reach) + MARGIN - high).max(0.));
         let shift = px(self.scrolled).clamp(0, most);
         let y = area.y + px(top) - shift;
-        // The headline, its chip as wide as the name in it, the whole of it
+        // The heading, its chip as wide as the name in it, the whole of it
         // in the middle of the column.
-        let says = Style::Display.wide("What’s next in");
+        let says = Style::Display.wide(HEADING);
         let name = Style::Display.wide(&self.label(Part::Project));
-        let tile = if self.source.is_some() { 6. + 24. + 8. } else { 12. };
-        let chip = (tile + name + 6. + 8. + 10. + 10.).min(wide - says - 9.).max(60.);
-        let lead_width = px(says + 9. + chip).min(column.width);
+        let tile = if self.source.is_some() { 6. + TILE + 9. } else { 12. };
+        let chip = (tile + name + 9. + 13. + 10.).min(wide - says - 10.).max(60.);
+        let lead_width = px(says + 10. + chip).min(column.width);
         let lead = Rect { x: column.x + (column.width - lead_width) / 2, y, width: lead_width, height: px(LEAD) };
         let project = Rect { x: lead.x + lead.width - px(chip), width: px(chip), ..lead };
-        // The composer, as a chat draws it.
+        // The composer, as a chat draws it, with the chip of where the work
+        // goes on its line.
         let options = self.options();
         let hint = self.hint();
+        let place_says = self.place_words();
         let foot = y + px(LEAD + LEAD_GAP + card);
         let mut scratch = Vec::new();
         let mut p = Paint { marks: &mut scratch, scale };
-        let (dock, hits, _) = self.composer.paint(&mut p, &crate::app::theme::DARK, column, foot, &self.shown(&options, &hint, scale, true), None, false);
+        let (dock, hits, _) = self.composer.paint(&mut p, &crate::app::theme::DARK, column, foot, &self.shown(&options, &hint, &place_says, scale, true), None, false);
         let hit = |press: Press| hits.iter().find(|(pressed, _)| *pressed == press).map(|(_, r)| *r).unwrap_or_default();
         let files = if self.composer.files.is_empty() { vec![] } else { attached::tiles(&self.composer.files, dock.card.x + px(12.), dock.card.y + px(13.) + if self.composer.linked.is_some() { px(36.) } else { 0 }, dock.card.width - px(24.), scale) };
         let unfile = (0..self.composer.files.len()).map(|n| hit(Press::Unfile(n))).collect();
+        let place = (dock.place.width > 0).then_some(dock.place);
         let row_y = dock.card.y + dock.card.height + px(ROW_GAP);
-        let line = |y: i32| Rect { x: column.x + px(6.), y, width: column.width - px(12.), height: px(ROW) };
-        let summary = line(row_y);
-        let toggle = self.source.is_some().then(|| {
-            let w = px(Style::Message.wide("Options") + 8. + 12. + 12.);
-            Rect { x: summary.x + summary.width - w, width: w, ..summary }
-        });
-        let second_y = row_y + if placed { px(ROW) } else { 0 };
-        let args = args.map(|w| Rect { x: column.x + px(6.), y: second_y, width: px(w).min(column.width - px(12.)), height: px(ROW) });
+        let args = args.map(|w| Rect { x: column.x + px(6.), y: row_y, width: px(w).min(column.width - px(12.)), height: px(ROW) });
         let note = if wraps {
-            Rect { x: column.x + px(10.), y: second_y + px(ROW), width: column.width - px(20.), height: px(ROW) }
+            Rect { x: column.x + px(10.), y: row_y + px(ROW), width: column.width - px(20.), height: px(ROW) }
         } else {
-            Rect { x: column.x + column.width - px(end + 4.), y: second_y, width: px(end), height: px(ROW) }
+            Rect { x: column.x + column.width - px(end + 4.), y: row_y, width: px(end), height: px(ROW) }
         };
-        let options = unfolded.then(|| self.lay_options(column, row_y + px(row + 6.), scale).0);
+        // The card hangs under its chip, or from the composer's left where
+        // the line had no room for the chip; as wide as it can be up to its
+        // widest, and in the main area.
+        let options = unfolded.then(|| {
+            let width = px(CARD_WIDE).min(area.width - 2 * px(MARGIN)).max(0);
+            let x = place.map_or(dock.card.x, |chip| chip.x).min(area.x + area.width - px(MARGIN) - width).max(area.x + px(MARGIN));
+            self.lay_options(Rect { x, y: 0, width, height: 0 }, dock.card.y + dock.card.height + px(CARD_GAP), scale).0
+        });
         let menu = self.composer.menu.as_ref().map(|menu| {
             let (w, h) = composer::menu_size(menu, column.width, scale);
             let r = Rect { x: column.x, y: dock.card.y + dock.card.height + px(4.), width: w, height: h };
             let rows = (0..menu.items.len()).map(|n| Rect { x: r.x + px(6.), y: r.y + px(6. + 30. * n as f64), width: r.width - px(12.), height: px(30.) }).collect();
             (r, rows)
         });
+        let below = row_y - px(ROW_GAP) + px(row);
         let recent = (shown > 0).then(|| {
-            let heading = Rect { x: column.x + px(8.), y: row_y + px(row + below + RECENT_GAP), width: column.width - px(16.), height: px(HEAD) };
-            let all = px(Style::Message.wide(&all()) + 4.);
+            let heading = Rect { x: column.x + px(6.), y: below + px(RECENT_GAP), width: column.width - px(12.), height: px(HEAD) };
+            let all = px(Style::Message.wide(&all())) + 2;
             let all = Rect { x: heading.x + heading.width - all, width: all, ..heading };
-            let rows = (0..shown)
-                .map(|n| {
-                    let r = Rect { x: column.x, y: heading.y + px(HEAD + HEAD_GAP + RECENT * n as f64), width: column.width, height: px(RECENT) };
-                    let resume = px(11. + Style::Tab.wide("Resume") + 11.);
-                    (r, Rect { x: r.x + r.width - px(6.) - resume, y: r.y + (r.height - px(24.)) / 2, width: resume, height: px(24.) })
-                })
-                .collect();
+            let rows = (0..shown).map(|n| Rect { x: column.x, y: heading.y + px(HEAD + RECENT * n as f64), width: column.width, height: px(RECENT) }).collect();
             Recent { heading, all, rows }
         });
         let mut chips = vec![(Part::Project, project), (Part::Agent, hit(Press::Model))];
+        // The chip opens its card where there is a project: while the
+        // folder of one is read it only says so.
+        chips.extend(place.filter(|_| self.source.is_some()).map(|r| (Part::Options, r)));
         if let Some(opts) = &options {
             chips.extend(opts.goes.map(|r| (Part::Place, r)));
             chips.extend(opts.from.map(|r| (Part::From, r)));
         }
-        // Without a project, under the row, the key of a Terminal.
-        let shell = Rect { x: column.x, y: row_y + px(row + below + SHELL_GAP), width: column.width, height: px(ROW) };
+        // Without a project, under the composer, the key of a Terminal.
+        let shell = Rect { x: column.x, y: below + px(SHELL_GAP), width: column.width, height: px(ROW) };
         let shell = (self.source.is_none() && bar.projects.saved().next().is_none() && shell.y + shell.height + px(MARGIN) <= area.y + area.height).then_some(shell);
         Form {
             area,
@@ -309,8 +331,7 @@ impl NewWorkspace {
             files,
             unfile,
             menu,
-            summary,
-            toggle,
+            place,
             options,
             args,
             note,
@@ -332,46 +353,67 @@ impl NewWorkspace {
         }
     }
 
+    /// Scrolls the page as far as it takes for the card of where the work
+    /// goes to be in sight, as it opens: never so far that its chip goes.
+    pub(super) fn keep_card_in_view(&mut self, bar: &Bar, room: Room) {
+        let form = self.form(bar, room);
+        let Some(opts) = &form.options else { return };
+        // Its chip, or the composer's line where the chip had no room.
+        let line = form.place.map_or(form.start.y, |chip| chip.y);
+        let px = |n: f64| (n * room.scale).round() as i32;
+        let floor = form.area.y + form.area.height - px(MARGIN);
+        let by = (opts.frame.y + opts.frame.height - floor).min(line - form.area.y - px(MARGIN));
+        if by > 0 {
+            self.scrolled = ((self.scrolled * room.scale + f64::from(by)) / room.scale).min(f64::from(form.most) / room.scale);
+        }
+    }
+
     /// The part at a pixel. A chip with nothing to choose only says
     /// something.
     pub(super) fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
         if !form.area.contains(x, y) {
             return None;
         }
+        // The card of where the work goes lies over what is under it.
+        if let Some(opts) = form.options.as_ref().filter(|opts| opts.frame.contains(x, y)) {
+            let chip = form.chips.iter().find(|(part, rect)| matches!(part, Part::Place | Part::From) && rect.contains(x, y)).map(|(part, _)| *part);
+            return chip.or_else(|| {
+                if opts.name.contains(x, y) {
+                    return Some(Part::Name);
+                }
+                if opts.branch.is_some_and(|r| r.contains(x, y)) {
+                    return Some(Part::Branch);
+                }
+                if opts.tick.is_some_and(|r| r.contains(x, y)) {
+                    return Some(Part::Default);
+                }
+                opts.link.filter(|r| r.contains(x, y)).map(|_| Part::Settings)
+            });
+        }
         // The arguments under the composer are the picker's too.
         let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && self.opens(*part)).map(|(part, _)| *part);
         let chip = chip.or_else(|| form.args.filter(|r| r.contains(x, y)).map(|_| Part::Agent));
         let unfile = form.unfile.iter().position(|r| r.contains(x, y)).map(Part::Unfile);
         let linked = form.unlink.filter(|r| r.contains(x, y)).map(|_| Part::Unlink).or_else(|| form.linked.filter(|r| r.contains(x, y)).map(|_| Part::Linked));
-        // The summary line opens Options as their button does.
-        let toggle = form.toggle.filter(|r| r.contains(x, y)).or(self.source.as_ref().map(|_| form.summary).filter(|r| r.contains(x, y))).map(|_| Part::Options);
-        let opts = form.options.as_ref().and_then(|opts| {
-            if opts.name.contains(x, y) {
-                return Some(Part::Name);
-            }
-            if opts.branch.is_some_and(|r| r.contains(x, y)) {
-                return Some(Part::Branch);
-            }
-            if opts.tick.is_some_and(|r| r.contains(x, y)) {
-                return Some(Part::Default);
-            }
-            opts.link.filter(|r| r.contains(x, y)).map(|_| Part::Settings)
-        });
         let recent = form.recent.as_ref().and_then(|recent| {
             if recent.all.contains(x, y) {
                 return Some(Part::All);
             }
-            recent.rows.iter().position(|(row, _)| row.contains(x, y)).map(Part::Resume)
+            recent.rows.iter().position(|row| row.contains(x, y)).map(Part::Resume)
         });
         unfile
             .or(linked)
             .or(chip)
-            .or(toggle)
-            .or(opts)
             .or_else(|| form.start.contains(x, y).then_some(Part::Start))
             .or_else(|| form.plus.contains(x, y).then_some(Part::Plus))
             .or_else(|| form.words.contains(x, y).then_some(Part::Words))
             .or(recent)
+    }
+
+    /// Whether a pixel is beside the card of where the work goes, where it
+    /// is open: neither on it nor on its chip.
+    pub(super) fn beside_card(form: &Form, x: f64, y: f64) -> bool {
+        form.options.as_ref().is_some_and(|opts| !opts.frame.contains(x, y) && !form.place.is_some_and(|chip| chip.contains(x, y)))
     }
 
     /// What the composer lights under the pointer.
@@ -407,20 +449,19 @@ impl NewWorkspace {
         }
         // What scrolls stays in the Main area.
         p.marks.push(Mark::Clip(Some(area)));
-        // The headline and the project's chip in it.
+        // The heading and the project's chip in it.
         let lead = form.lead;
         let chip = form.chips[0].1;
-        p.text(Rect { width: chip.x - lead.x, ..lead }, "What’s next in", Style::Display, Align::Start, c.label);
+        p.text(Rect { width: chip.x - lead.x, ..lead }, HEADING, Style::Display, Align::Start, c.label);
         let lit = self.hover == Some(Part::Project) || self.held == Some(Part::Project);
-        // The window's chip: the control's face and its edge, its ring the
-        // window's.
-        p.fill(chip, scale::CONTROL, theme.over());
+        // The chip: what floats' face and its edge, lit under the pointer.
+        p.fill(chip, CHIP_ROUND, tint(theme.plane(2), 0xff));
         if lit {
-            p.fill(chip, scale::CONTROL, theme.over());
+            p.fill(chip, CHIP_ROUND, theme.over());
         }
-        the::edge(&mut p, chip, scale::CONTROL, theme.edge());
+        the::edge(&mut p, chip, CHIP_ROUND, theme.edge());
         if self.focus == Part::Project {
-            the::ring(&mut p, chip, scale::CONTROL, theme);
+            the::ring(&mut p, chip, CHIP_ROUND, theme);
         }
         let end = chip.x + chip.width - p.px(10.);
         // The project's tile, and its name; or what is to be chosen.
@@ -428,67 +469,33 @@ impl NewWorkspace {
             Some(source) => {
                 let (letters, hue) = bar.tile(&source.root, &source.project);
                 let (ink, under) = theme.hue(hue);
-                let side = p.px(24.);
+                let side = p.px(TILE);
                 let tile = Rect { x: chip.x + p.px(6.), y: chip.y + (chip.height - side) / 2, width: side, height: side };
-                p.fill(tile, 7., under);
+                p.fill(tile, 6., under);
                 p.text(tile, &letters, Style::Caption, Align::Center, ink);
-                tile.x + side + p.px(8.)
+                tile.x + side + p.px(9.)
             }
             None => chip.x + p.px(12.),
         };
-        p.sized(Rect { x: end - p.px(10.), width: p.px(10.), ..chip }, Icon::Down, 11., c.secondary);
-        let name = Rect { x, width: end - p.px(16.) - x, ..chip };
+        p.sized(Rect { x: end - p.px(13.), width: p.px(13.), ..chip }, Icon::Down, 13., c.secondary);
+        // The name as far as the chevron: the gap before it takes what its
+        // pixels round up to.
+        let name = Rect { x, width: end - p.px(13.) - x, ..chip };
         let ink = if self.source.is_some() { c.label } else { c.secondary };
         p.text(name, &self.label(Part::Project), Style::Display, Align::Start, ink);
-        // The composer, as a chat draws it.
+        // The composer, as a chat draws it: while it has the keys, its caret
+        // says so, with no ring round it (0.32).
         let options = self.options();
         let hint = self.hint();
+        let place_says = self.place_words();
         let writing = self.focus == Part::Words && room.keys;
         let foot = form.dock.card.y + form.dock.card.height;
-        // Round the composer while it has the keys, as round a field.
-        if writing {
-            let [r, g, b] = theme.accent();
-            let around = |by: f64| {
-                let by = p.px(by);
-                Rect { x: form.dock.card.x - by, y: form.dock.card.y - by, width: form.dock.card.width + 2 * by, height: form.dock.card.height + 2 * by }
-            };
-            let (glow, line) = (around(3.5), around(1.));
-            p.fill(glow, 21.5, [r, g, b, 0x38]);
-            p.fill(line, 19., [r, g, b, 0xb3]);
-        }
         let pressed = self.pressed();
-        let (_, _, caret) = self.composer.paint(&mut p, theme, form.column, foot, &self.shown(&options, &hint, scale, self.ready()), pressed.as_ref(), writing);
-        for (part, r, radius) in [(Part::Agent, form.chips[1].1, 8.), (Part::Start, form.start, 16.)] {
-            if self.focus == part {
+        let (_, _, caret) = self.composer.paint(&mut p, theme, form.column, foot, &self.shown(&options, &hint, &place_says, scale, self.ready()), pressed.as_ref(), writing);
+        for (part, r, radius) in [(Part::Agent, Some(form.chips[1].1), 8.), (Part::Options, form.place.filter(|_| self.source.is_some()), 8.), (Part::Start, Some(form.start), 16.)] {
+            if let Some(r) = r.filter(|_| self.focus == part && room.keys) {
                 the::ring(&mut p, r, radius, theme);
             }
-        }
-        // The line that says what will be made, and Options at its end.
-        if self.source.is_some() || self.adding {
-            let r = form.summary;
-            let icon = if self.branching() && self.place != Place::Folder { Icon::Branch } else { Icon::Folder };
-            p.sized(Rect { x: r.x + p.px(2.), width: p.px(14.), ..r }, icon, 14., c.secondary);
-            let end = form.toggle.map_or(r.x + r.width, |t| t.x - p.px(8.));
-            let x = r.x + p.px(24.);
-            let says = if self.source.is_none() { "Reading the folder…".to_owned() } else { self.summary() };
-            p.text(Rect { x, width: end - x, ..r }, &says, Style::Message, Align::Start, if self.source.is_none() { c.tertiary } else { c.secondary });
-            if let Some(t) = form.toggle {
-                let lit = self.hover == Some(Part::Options);
-                if lit || self.options {
-                    p.fill(t, scale::CONTROL, theme.over());
-                }
-                if self.focus == Part::Options && room.keys {
-                    the::ring(&mut p, t, scale::CONTROL, theme);
-                }
-                let words = Rect { x: t.x + p.px(10.), width: t.width - p.px(30.), ..t };
-                p.text(words, "Options", Style::Message, Align::Start, if lit || self.options { c.label } else { c.secondary });
-                let chevron = Rect { x: t.x + t.width - p.px(20.), width: p.px(12.), ..t };
-                p.sized(chevron, if self.options { Icon::Up } else { Icon::Down }, 11., c.secondary);
-            }
-        }
-        let mut field = None;
-        if let Some(opts) = &form.options {
-            field = self.draw_options(&mut p, theme, opts, room.keys);
         }
         if let (Some(r), Some(args)) = (form.args, self.arguments()) {
             if self.hover == Some(Part::Agent) {
@@ -505,35 +512,36 @@ impl NewWorkspace {
                 }
             }
         }
-        // The conversations to go on with: the first one and the one under
-        // the pointer can be resumed.
+        // The conversations to go on with: the one under the pointer is
+        // lit, and a press on it resumes it.
         if let Some(recent) = &form.recent {
             // Nothing is in capitals but a key cap.
             let heading = format!("Recent in {}", self.label(Part::Project));
-            p.text(Rect { width: recent.all.x - recent.heading.x, ..recent.heading }, &heading, Style::Caption, Align::Start, c.tertiary);
+            p.text(Rect { width: recent.all.x - recent.heading.x, ..recent.heading }, &heading, Style::Message, Align::Start, c.secondary);
             let ink = if self.hover == Some(Part::All) { c.label } else { c.secondary };
             p.text(recent.all, &all(), Style::Message, Align::End, ink);
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let over = (0..recent.rows.len()).find(|&n| self.hover == Some(Part::Resume(n)));
-            for (n, ((row, resume), conversation)) in recent.rows.iter().zip(self.recent(bar)).enumerate() {
-                let offered = n == 0 || over == Some(n);
-                if offered {
-                    p.fill(*row, scale::HIGHLIGHT, theme.over());
+            for (n, (row, conversation)) in recent.rows.iter().zip(self.recent(bar)).enumerate() {
+                if self.hover == Some(Part::Resume(n)) {
+                    p.fill(*row, 8., theme.over());
                 }
-                p.sized(Rect { x: row.x + p.px(10.), width: p.px(16.), ..*row }, Icon::agent(&conversation.agent), 15., c.secondary);
+                p.sized(Rect { x: row.x + p.px(6.), width: p.px(16.), ..*row }, Icon::agent(&conversation.agent), 15., c.secondary);
                 let when = when(bar, conversation, now);
-                let right = if offered { resume.x - p.px(10.) } else { row.x + row.width - p.px(14.) };
+                let right = row.x + row.width - p.px(6.);
                 let when_width = p.px(Style::Message.wide(&when)) + 2;
                 p.text(Rect { x: right - when_width, width: when_width, ..*row }, &when, Style::Message, Align::End, c.tertiary);
-                let x = row.x + p.px(36.);
+                let x = row.x + p.px(32.);
                 p.text(Rect { x, width: right - when_width - p.px(12.) - x, ..*row }, &visible(&conversation.title), Style::Quiet, Align::Start, c.label);
-                if offered {
-                    the::button(&mut p, *resume, "Resume", None, the::Kind::Plain, the::State::hover(over == Some(n)), theme);
-                }
             }
         }
         if let Some(shell) = form.shell {
             p.text(shell, &shell_says(), Style::Message, Align::Center, c.tertiary);
+        }
+        // The card over what is under the composer; its menu, and the menu
+        // of "@", over it.
+        let mut field = None;
+        if let Some(opts) = &form.options {
+            field = self.draw_options(&mut p, theme, opts, room.keys);
         }
         let places = self.place_laid(&form, room);
         if let (Some(menu), Some((r, _))) = (&self.composer.menu, form.menu) {
@@ -563,13 +571,15 @@ impl NewWorkspace {
         let form = self.form(bar, room);
         let reading = if matches!(self.known, Known::Reading(_)) { " reading" } else { "" };
         let _ = writeln!(out, "new-workspace page {}{reading}", form.area);
-        let _ = writeln!(out, "new-lead page {} What’s next in {}", form.lead, self.label(Part::Project));
+        let _ = writeln!(out, "new-lead page {} {HEADING} {}", form.lead, self.label(Part::Project));
         let words = self.composer.text();
         let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.composer.editor.field.describe(), visible(&words.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
         let _ = writeln!(out, "new-composer page {}", form.dock.card);
-        // The accent round it, and its caret, while it has the keys.
-        let _ = writeln!(out, "new-ring {} {}", if self.focus == Part::Words && room.keys { "accent" } else { "quiet" }, form.dock.card);
+        // Its caret, where it has the keys, as a chat's says.
+        if self.focus == Part::Words && room.keys {
+            let _ = writeln!(out, "new-caret page 0 0 0 0");
+        }
         let _ = writeln!(out, "new-dock plus {}", form.plus);
         if let (Some(menu), Some((r, rows))) = (&self.composer.menu, &form.menu) {
             for (n, ((name, aside, _), row)) in menu.items.iter().zip(rows).enumerate() {
@@ -603,17 +613,15 @@ impl NewWorkspace {
         if let Some(r) = form.unlink {
             let _ = writeln!(out, "button new-unlink {r}");
         }
-        if self.source.is_some() || self.adding {
-            let says = if self.source.is_none() { "Reading the folder…".to_owned() } else { self.summary() };
-            let _ = writeln!(out, "new-summary page {} {says}", form.summary);
-        }
-        // Where the work goes, in the words the seam has used since 0.16:
-        // a press on the line opens Options.
-        if self.source.is_some() || self.adding {
-            let _ = writeln!(out, "chip place {}{} {}", form.summary, if self.focus == Part::Options { " focus" } else { "" }, visible(&self.place_words()));
-        }
-        if let Some(t) = form.toggle {
-            let _ = writeln!(out, "button new-options {t} {} Options", if self.options { "open" } else { "closed" });
+        // Where the work goes, in the words the seam has used since 0.16,
+        // on the composer's line; with a project its chip opens the card,
+        // as Options did (0.32).
+        if let Some(r) = form.place {
+            let words = visible(&self.place_words());
+            let _ = writeln!(out, "chip place {r}{} {words}", if self.focus == Part::Options { " focus" } else { "" });
+            if self.source.is_some() {
+                let _ = writeln!(out, "button new-options {r} {} {words}", if form.options.is_some() { "open" } else { "closed" });
+            }
         }
         if let Some(opts) = &form.options {
             self.describe_options(&mut out, opts);
@@ -638,11 +646,11 @@ impl NewWorkspace {
             let _ = writeln!(out, "new-recent-heading page {} Recent in {}", recent.heading, self.label(Part::Project));
             let _ = writeln!(out, "new-recent-all page {} {}", recent.all, all());
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let over = (0..recent.rows.len()).find(|&n| self.hover == Some(Part::Resume(n)));
-            for (n, ((row, resume), conversation)) in recent.rows.iter().zip(self.recent(bar)).enumerate() {
+            for (n, (row, conversation)) in recent.rows.iter().zip(self.recent(bar)).enumerate() {
                 let _ = writeln!(out, "new-recent {n} {row} {} | {} | {}", conversation.agent, visible(&conversation.title), when(bar, conversation, now));
-                if n == 0 || over == Some(n) {
-                    let _ = writeln!(out, "new-resume {n} {resume}");
+                // The one under the pointer is lit: a press resumes it.
+                if self.hover == Some(Part::Resume(n)) {
+                    let _ = writeln!(out, "new-recent-lit {n} {row}");
                 }
             }
         }
@@ -650,7 +658,7 @@ impl NewWorkspace {
             let _ = writeln!(out, "new-shell page {shell} {}", shell_says());
         }
         if form.most > 0 {
-            let _ = writeln!(out, "new-scroll page {} {} of {}", form.area, (self.scrolled * room.scale).round() as i32, form.most);
+            let _ = writeln!(out, "new-scroll page {} {} of {}", form.area, (self.scrolled * room.scale).round().min(f64::from(form.most)) as i32, form.most);
         }
         if let Some(panel) = bar.panel_area() {
             let says = if bar.panel == sidebar::Panel::Files { "Files show once the workspace is made." } else { "Changes show once the workspace is made." };

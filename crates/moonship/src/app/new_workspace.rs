@@ -153,8 +153,9 @@ pub struct Order {
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
-    /// The workspace's name as written under Options, and its branch's
-    /// whole name: empty and none where its computer names them (0.31).
+    /// The workspace's name as written in the card of where the work
+    /// goes, and its branch's whole name: empty and none where its
+    /// computer names them (0.31).
     pub name: String,
     pub branch: Option<String>,
 }
@@ -164,12 +165,14 @@ pub enum Part {
     Words,
     Project,
     Agent,
-    /// "Goes in", under Options: its menu of where the work goes.
+    /// Goes In, in the card of where the work goes: its menu of where the
+    /// work goes.
     Place,
     Start,
-    /// The fold under the summary line, and what is in it (0.31): Name,
-    /// Branch name, Start from, the tick that makes Goes in the project's
-    /// default, and "Edit in orbit's settings…".
+    /// The chip of where the work goes, on the composer's line, which opens
+    /// its card (0.32); and what is in the card: Start From, Branch Name,
+    /// Name, the tick that makes Goes In the project's default, and "Edit
+    /// in orbit’s Settings…".
     Options,
     Name,
     Branch,
@@ -318,9 +321,9 @@ pub struct NewWorkspace {
     /// once the page has the keys back.
     stale_setup: bool,
     waker: Option<Waker>,
-    /// The Options fold under the summary line is open, and what is
-    /// written in its two fields: empty follows what the page makes of
-    /// the words (0.31).
+    /// The card of where the work goes is open under its chip (0.32), and
+    /// what is written in its two fields: empty follows what the page
+    /// makes of the words (0.31).
     options: bool,
     name: TextField,
     branch_name: TextField,
@@ -421,7 +424,8 @@ impl NewWorkspace {
             signing: false,
             composer: {
                 let mut composer = Composer::new(None);
-                // "Attach" and "Start" in words (0.31).
+                // "Start" in words (0.31), and the chip of where the work
+                // goes (0.32).
                 composer.starts = true;
                 composer.set(&words);
                 composer.files = files.iter().filter_map(|path| File::of(path)).collect();
@@ -786,15 +790,33 @@ impl NewWorkspace {
         self.setups && self.branching() && self.place != Place::Folder
     }
 
-    /// The project's "Setup Command…", or ⌘E: Options open at the setup's
-    /// line, whose link opens the project's page where it is changed.
-    pub fn edit_setup(&mut self) {
+    /// The project's "Setup Command…", or ⌘E: the card of where the work
+    /// goes open at the setup's line, whose link opens the project's page
+    /// where it is changed; the page scrolls as far as the card goes.
+    pub fn edit_setup(&mut self, bar: &Bar, room: Room) {
         if self.source.is_none() || self.branches.is_some() {
             return;
         }
-        self.options = true;
+        self.open_options();
         self.focus = Part::Settings;
+        self.keep_card_in_view(bar, room);
+    }
+
+    /// Opens the card of where the work goes: the menu of "@" gives way.
+    fn open_options(&mut self) {
+        self.options = true;
+        self.composer.menu = None;
         self.read_setup();
+    }
+
+    /// Puts the card of where the work goes away, and its menu: the keys
+    /// that were in it go to its chip.
+    fn close_options(&mut self) {
+        self.options = false;
+        self.place_menu = None;
+        if matches!(self.focus, Part::Name | Part::Branch | Part::From | Part::Place | Part::Default | Part::Settings) {
+            self.focus = Part::Options;
+        }
     }
 
     fn read(&mut self, view: View) {
@@ -1185,7 +1207,8 @@ impl NewWorkspace {
         self.read_setup();
     }
 
-    /// The field of Options that has the keys, where one has.
+    /// The field of the card of where the work goes that has the keys,
+    /// where one has.
     fn field_in_focus(&mut self) -> Option<&mut TextField> {
         match self.focus {
             Part::Name if self.options => Some(&mut self.name),
@@ -1214,15 +1237,24 @@ impl NewWorkspace {
         }
         let before = (self.composer.editor.field.value.len(), self.composer.editor.field.cursor, self.composer.editor.field.value.clone());
         let files = self.composer.files.len();
+        let card = self.options;
         let outcome = self.input_page(view, event, bar, room);
         if files != self.composer.files.len() || before.2 != self.composer.editor.field.value {
             self.keep_in_view(bar, room);
+        }
+        // The card of where the work goes comes into sight as it opens.
+        if self.options && !card {
+            self.keep_card_in_view(bar, room);
         }
         // What is written, or where the cursor went, may name a file.
         if self.focus != Part::Words || !matches!(outcome, Outcome::Stay) {
             self.composer.menu = None;
         } else if before != (self.composer.editor.field.value.len(), self.composer.editor.field.cursor, self.composer.editor.field.value.clone()) {
             self.follow();
+            // The menu of "@" or "#" and the card are never both there.
+            if self.composer.menu.is_some() {
+                self.close_options();
+            }
         }
         outcome
     }
@@ -1311,22 +1343,28 @@ impl NewWorkspace {
                 }
             }
             Event::Mouse(mouse) => {
-                // The two fields of Options: a press puts the caret there.
+                // A press beside the card of where the work goes puts it
+                // away, and goes on to what is there.
+                if mouse.kind == MouseKind::Down && Self::beside_card(&form, mouse.x, mouse.y) {
+                    self.close_options();
+                }
+                // The two fields of the card: a press puts the caret there.
                 if let Some(opts) = &form.options {
                     let fields = [(Part::Name, Some(opts.name)), (Part::Branch, opts.branch.filter(|_| self.branch_editable()))];
                     for (part, rect) in fields {
                         let Some(rect) = rect else { continue };
                         let text = options::inside(rect, scale);
+                        let style = options::style_of(part);
                         let field = if part == Part::Name { &mut self.name } else { &mut self.branch_name };
                         match mouse.kind {
                             MouseKind::Down if mouse.button == 0 && rect.contains(mouse.x, mouse.y) => {
                                 self.focus = part;
-                                field.locate_in(Style::Message, mouse.x, text, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
+                                field.locate_in(style, mouse.x, text, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
                                 field.dragging = true;
                                 return Outcome::Stay;
                             }
                             MouseKind::Dragged if field.dragging => {
-                                field.locate_in(Style::Message, mouse.x, text, scale, true, 1);
+                                field.locate_in(style, mouse.x, text, scale, true, 1);
                                 return Outcome::Stay;
                             }
                             MouseKind::Up => field.dragging = false,
@@ -1355,8 +1393,9 @@ impl NewWorkspace {
                     }
                     MouseKind::Down if mouse.button == 0 => {
                         self.held = part;
-                        // A menu opens on the press, as everywhere.
-                        if let Some(chip) = part.filter(|part| matches!(part, Part::Project | Part::Agent | Part::Place | Part::From)) {
+                        // A menu, or the card of where the work goes, opens
+                        // on the press, as everywhere.
+                        if let Some(chip) = part.filter(|part| matches!(part, Part::Project | Part::Agent | Part::Place | Part::From | Part::Options)) {
                             return self.press(chip, &form);
                         }
                     }
@@ -1367,7 +1406,7 @@ impl NewWorkspace {
                             self.held = None;
                             return Outcome::Resume(conversation);
                         }
-                        if let Some(part) = self.held.take().filter(|part| !matches!(part, Part::Project | Part::Agent | Part::Place | Part::From | Part::Words)) {
+                        if let Some(part) = self.held.take().filter(|part| !matches!(part, Part::Project | Part::Agent | Part::Place | Part::From | Part::Options | Part::Words)) {
                             return self.press(part, &form);
                         }
                     }
@@ -1379,7 +1418,7 @@ impl NewWorkspace {
         Outcome::Stay
     }
 
-    /// A field of Options was written in: it holds from now, and says so.
+    /// A field of the card was written in: it holds from now, and says so.
     fn typed(&mut self) {
         self.says = None;
     }
@@ -1396,12 +1435,13 @@ impl NewWorkspace {
             Part::Words => Outcome::Stay,
             Part::Start if self.ready() => Outcome::Start,
             Part::Start => Outcome::Stay,
+            Part::Options if self.source.is_none() => Outcome::Stay,
             Part::Options => {
-                self.options = !self.options;
+                self.held = None;
                 if self.options {
-                    self.read_setup();
-                } else if matches!(self.focus, Part::Name | Part::Branch | Part::From | Part::Place | Part::Default | Part::Settings) {
-                    self.focus = Part::Options;
+                    self.close_options();
+                } else {
+                    self.open_options();
                 }
                 Outcome::Stay
             }
@@ -1466,11 +1506,12 @@ impl NewWorkspace {
     fn key(&mut self, view: View, key: &Key, form: &page::Form, scale: f64) -> Outcome {
         let held = key.modifiers & (modifiers::SHIFT | modifiers::OPTION);
         let command = key.modifiers & modifiers::COMMAND != 0;
-        // A field of Options has its keys but Esc, Return and Tab.
+        // A field of the card has its keys but Esc, which puts the card
+        // away, Return and Tab.
         if !key.composing && self.field_in_focus().is_some() {
             match key.code {
                 0x35 if !key.repeat => {
-                    self.focus = Part::Words;
+                    self.close_options();
                     return Outcome::Stay;
                 }
                 0x24 | 0x4c => return if key.repeat { Outcome::Stay } else { self.press(Part::Start, form) },
@@ -1519,6 +1560,13 @@ impl NewWorkspace {
         }
         if !key.composing {
             match key.code {
+                // Esc puts the card of where the work goes away first.
+                0x35 if self.options && self.source.is_some() => {
+                    if !key.repeat {
+                        self.close_options();
+                    }
+                    return Outcome::Stay;
+                }
                 0x35 => return if key.repeat { Outcome::Stay } else { Outcome::Close },
                 0x24 | 0x4c if self.focus != Part::Words => return if key.repeat { Outcome::Stay } else { self.press(self.focus, form) },
                 // Shift or Option writes another line.
@@ -1547,24 +1595,26 @@ impl NewWorkspace {
     }
 
     /// The focus goes to the next part, or with Shift to the one before:
-    /// into Options where it is open.
+    /// into the card of where the work goes where it is open, in the order
+    /// of its rows.
     fn tab(&mut self, back: bool) {
-        // Options take the place the branch's chip had: before Start.
+        // The chip of where the work goes stands before Start, on the
+        // composer's line.
         let mut order = vec![Part::Words, Part::Project, Part::Agent];
         if self.source.is_some() {
             order.push(Part::Options);
         }
         if self.options && self.source.is_some() {
-            order.push(Part::Name);
-            if self.branch_editable() {
-                order.push(Part::Branch);
+            if self.branching() {
+                order.extend([Part::Place, Part::Default]);
             }
             if self.branching() && self.place != Place::Folder {
                 order.push(Part::From);
             }
-            if self.branching() {
-                order.extend([Part::Place, Part::Default]);
+            if self.branch_editable() {
+                order.push(Part::Branch);
             }
+            order.push(Part::Name);
             if self.setting_up() {
                 order.push(Part::Settings);
             }
@@ -1666,7 +1716,10 @@ impl NewWorkspace {
             // The whole command, where the line says it short.
             Some(Part::Settings) => return Some(format!("Its setup is changed on {}'s page in Settings", self.label(Part::Project))),
             Some(Part::Plus) => return Some("Attach pictures or files".into()),
-            Some(Part::Options) => return Some(if self.options { "Hide the workspace's name, branch and start" } else { "The workspace's name, its branch, where it starts and goes" }.into()),
+            // The chip of where the work goes says its words, which a
+            // narrow line cuts down to its icon (0.32).
+            Some(Part::Options) if self.options => return Some("Hide the workspace's name, branch and start".into()),
+            Some(Part::Options) => return Some(format!("{} · the workspace's name, its branch, where it starts and goes", self.place_words())),
             Some(Part::Unlink) => return Some("Take the link away".into()),
             Some(Part::Linked) => return self.composer.linked.as_ref().map(|linked| format!("Open #{} on GitHub", linked.number)),
             Some(Part::Default) => return Some("Where a new workspace of this project goes from now: Settings › Projects says it too".into()),
@@ -1855,9 +1908,9 @@ mod tests {
         // On no branch, the commit is said.
         card.known = told(vec![base("HEAD", "Current branch", 3), base("origin/main", DEFAULT, 1)]);
         assert_eq!(card.start_says(), "1f13b37c0");
-        // Nothing committed yet: no branch can start.
+        // Nothing committed yet: no branch can start, which Goes In says.
         card.known = told(vec![]);
-        assert!(card.summary().starts_with("orbit's own folder · no commit"));
+        assert_eq!((card.place_words().as_str(), card.goes_alone().as_str()), ("In the project folder", "orbit's own folder · no commit to start a branch from yet"));
     }
 
     #[test]
@@ -1987,6 +2040,21 @@ mod tests {
         assert_eq!(card.chosen_profile().map(|profile| profile.id.as_str()), Some("claude@work"));
         // A computer that tells no profiles: nothing to follow.
         assert!(!card.follow_profiles(None));
+    }
+
+    #[test]
+    fn what_is_drawn_as_an_icon_alone_says_what_it_is_in_a_tip() {
+        let bar = Bar::new(super::super::sidebar::Shared::default());
+        let mut card = card(true, true);
+        card.composer.starts = true;
+        card.composer.linked = Some(Linked { pull: false, number: 41, title: "Idle panes redraw every frame".into(), url: String::new() });
+        let form = card.form(&bar, room());
+        let tip = |r: Rect| card.tip(f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2), &bar, room());
+        assert_eq!(tip(form.plus).as_deref(), Some("Attach pictures or files"));
+        assert_eq!(tip(form.unlink.unwrap()).as_deref(), Some("Take the link away"));
+        // The place's chip, which a narrow line cuts to its icon: its words
+        // and what its card has.
+        assert_eq!(tip(form.place.unwrap()), Some(format!("{} · the workspace's name, its branch, where it starts and goes", card.place_words())));
     }
 
     #[test]

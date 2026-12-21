@@ -1,17 +1,17 @@
-//! What New workspace says of the workspace itself (0.31): a summary line
-//! under the composer, "New branch ms/… from main · a folder of its own",
-//! over the Options fold with Name, Branch name, Start from, Goes in with
-//! the tick that makes it the project's default, and the setup, which the
-//! project's page in Settings changes. Also what is linked: an issue or a
-//! pull request as a chip over the field, chosen with "#" or brought by
-//! the Issues page, and "Start from" searching branches, remote branches,
-//! open pull requests and commits.
+//! What New workspace says of the workspace itself: since 0.32 a chip on
+//! the composer's line, "New branch from main", whose card has Goes In
+//! with the tick that makes it the project's default, Start From, Branch
+//! Name, Name, and the setup, which the project's page in Settings
+//! changes. Also what is linked: an issue or a pull request as a chip over
+//! the field, chosen with "#" or brought by the Issues page, and Start
+//! From searching branches, remote branches, open pull requests and
+//! commits.
 //!
 //! Orca's composer names a workspace and its branch and starts from a
 //! branch, a remote branch or a commit ("Branch from",
 //! `src/renderer/src/components/new-workspace/*`), and links work from the
 //! name field; T3 Code's base-branch picker searches the branches. Here the
-//! words come first and the names are folded under Options.
+//! words come first and the names wait in the chip's card.
 use super::*;
 use crate::app::look::{self as the};
 
@@ -217,7 +217,7 @@ pub(super) enum Entry<'a> {
     Hash(String),
 }
 
-/// Where the parts of Options are, in pixels.
+/// Where the parts of the card of where the work goes are, in pixels.
 pub(crate) struct Opts {
     pub frame: Rect,
     pub labels: Vec<(Rect, &'static str)>,
@@ -232,17 +232,29 @@ pub(crate) struct Opts {
     pub link: Option<Rect>,
 }
 
-/// A row of Options, the gap between rows, the column of captions and
-/// what is kept round them, in points.
+/// A row of the card, the gap between rows, the column of captions, what
+/// is kept beside the rows and over and under them, in points.
 const ROW: f64 = 30.;
 const GAP: f64 = 9.;
 const LABEL: f64 = 112.;
-const INSET: f64 = 14.;
+const INSET: f64 = 15.;
+const PAD: f64 = 14.;
 
-/// Where what is typed goes in a field of Options.
+/// Where what is typed goes in a field of the card.
 pub(super) fn inside(r: Rect, scale: f64) -> Rect {
     let px = |n: f64| (n * scale).round() as i32;
     Rect { x: r.x + px(10.), width: r.width - px(20.), ..r }
+}
+
+/// How a field of the card writes: a branch's name as code is written.
+pub(super) fn style_of(part: Part) -> Style {
+    if part == Part::Branch { Style::Mono } else { Style::Quiet }
+}
+
+/// How wide a select of the card is that shows `value`: its words, the
+/// chevron, and what is kept round them.
+fn select_wide(value: &str, scale: f64) -> i32 {
+    (Style::Title.wide(value) * scale).ceil() as i32 + (39. * scale).round() as i32
 }
 
 fn ago(now: u64, then: u64) -> String {
@@ -300,7 +312,7 @@ impl NewWorkspace {
         self.naming() && self.branching() && self.place != Place::Folder
     }
 
-    /// The name the workspace gets: as written under Options, else the
+    /// The name the workspace gets: as written in the card, else the
     /// linked issue's title, else what its computer makes of the words.
     pub(super) fn name_shown(&self) -> String {
         let typed = self.name.value.trim();
@@ -362,13 +374,21 @@ impl NewWorkspace {
         (self.branch_editable() && !typed.is_empty()).then(|| crate::projects::settings::branch_name_ok(typed).err()).flatten()
     }
 
-    /// What Goes in says.
+    /// What Goes In says.
     pub(super) fn goes_says(&self) -> String {
         match &self.source {
-            Some(source) if self.place == Place::Folder || !self.branching() => format!("{}'s own folder", visible(&source.project)),
-            Some(_) => "A folder of its own".into(),
+            Some(source) if self.place == Place::Folder || !self.branching() => format!("{}’s Own Folder", visible(&source.project)),
+            Some(_) => "A Folder of Its Own".into(),
             None => String::new(),
         }
+    }
+
+    /// What Goes In says where there is nothing to choose: the project's
+    /// own folder, and why.
+    pub(super) fn goes_alone(&self) -> String {
+        let Some(source) = &self.source else { return String::new() };
+        let project = visible(&source.project);
+        if source.git { format!("{project}'s own folder · no commit to start a branch from yet") } else { format!("{project}'s own folder · not a Git repository") }
     }
 
     /// Where the branch starts, by name.
@@ -400,28 +420,6 @@ impl NewWorkspace {
             (_, base) => base.map_or("", said).to_owned(),
         };
         if from.is_empty() { "New branch".into() } else { format!("New branch from {from}") }
-    }
-
-    /// The one line under the composer that says what will be made.
-    pub(super) fn summary(&self) -> String {
-        let Some(source) = &self.source else { return String::new() };
-        let project = visible(&source.project);
-        if !source.git {
-            return format!("{project}'s own folder · not a Git repository");
-        }
-        if !self.branching() {
-            return format!("{project}'s own folder · no commit to start a branch from yet");
-        }
-        if self.place == Place::Folder {
-            let here = self.here();
-            return if here.is_empty() { format!("No new branch · {project}'s own folder") } else { format!("No new branch · {project}'s own folder, on {here}") };
-        }
-        let from = self.start_says();
-        let from = match &self.place {
-            Place::Commit(hash, _) => format!("commit {}", hash.get(..7).unwrap_or(hash)),
-            _ => from,
-        };
-        format!("New branch {} from {from} · a folder of its own", self.branch_shown())
     }
 
     /// Where the place starts from, as Start from's select says it.
@@ -728,17 +726,19 @@ impl NewWorkspace {
         true
     }
 
-    // The fold.
+    // The card of where the work goes.
 
-    /// Lays Options out under `y`, in `column`: where each part is, and how
-    /// high it all is.
-    pub(super) fn lay_options(&self, column: Rect, y: i32, scale: f64) -> (Opts, i32) {
+    /// Lays the card out at `y`, as wide as `frame` and where it is
+    /// across: where each part is, and how high it all is. Where the work
+    /// goes comes first, then where it starts, the branch, the name and the
+    /// setup.
+    pub(super) fn lay_options(&self, frame: Rect, y: i32, scale: f64) -> (Opts, i32) {
         let px = |n: f64| (n * scale).round() as i32;
-        let x = column.x + px(INSET);
-        let width = column.width - 2 * px(INSET);
+        let x = frame.x + px(INSET);
+        let width = frame.width - 2 * px(INSET);
         let value_x = x + px(LABEL);
         let value_w = (x + width - value_x).max(px(80.));
-        let mut row_y = y + px(INSET);
+        let mut row_y = y + px(PAD);
         let mut opts = Opts { frame: Rect::default(), labels: vec![], name: Rect::default(), branch: None, says: vec![], from: None, goes: None, tick: None, setup: None, link: None };
         let mut row = |opts: &mut Opts, label: &'static str| {
             let r = Rect { x: value_x, y: row_y, width: value_w, height: px(ROW) };
@@ -746,9 +746,26 @@ impl NewWorkspace {
             row_y += px(ROW + GAP);
             r
         };
-        opts.name = row(&mut opts, "Name");
         let branched = self.branching() && self.place != Place::Folder;
-        let r = row(&mut opts, "Branch name");
+        let r = row(&mut opts, "Goes In");
+        if self.branching() {
+            let goes = Rect { width: select_wide(&self.goes_says(), scale).min(value_w), ..r };
+            opts.goes = Some(goes);
+            let tick = Rect { x: goes.x + goes.width + px(12.), width: (r.x + r.width - goes.x - goes.width - px(12.)).max(0), ..r };
+            if tick.width > px(60.) {
+                opts.tick = Some(tick);
+            }
+        } else {
+            opts.says.push((r, self.goes_alone()));
+        }
+        let r = row(&mut opts, "Start From");
+        if branched {
+            opts.from = Some(r);
+        } else {
+            let here = self.here();
+            opts.says.push((r, if here.is_empty() { "What the project's own folder has".into() } else { format!("What the project's own folder has: {here}") }));
+        }
+        let r = row(&mut opts, "Branch Name");
         if self.branch_editable() {
             opts.branch = Some(r);
         } else {
@@ -761,41 +778,24 @@ impl NewWorkspace {
             };
             opts.says.push((r, says));
         }
-        let r = row(&mut opts, "Start from");
-        if branched {
-            opts.from = Some(r);
-        } else {
-            let here = self.here();
-            opts.says.push((r, if here.is_empty() { "What the project's own folder has".into() } else { format!("What the project's own folder has: {here}") }));
-        }
-        let r = row(&mut opts, "Goes in");
-        if self.branching() {
-            let goes = Rect { width: the::select_wide(&self.goes_says(), scale).max(px(170.)).min(value_w), ..r };
-            opts.goes = Some(goes);
-            let tick = Rect { x: goes.x + goes.width + px(12.), width: (r.x + r.width - goes.x - goes.width - px(12.)).max(0), ..r };
-            if tick.width > px(60.) {
-                opts.tick = Some(tick);
-            }
-        } else {
-            opts.says.push((r, self.goes_says()));
-        }
+        opts.name = row(&mut opts, "Name");
         if self.setting_up() {
             let r = row(&mut opts, "Setup");
             let (says, link) = self.setup_says();
-            let says_w = px(Style::Message.wide(&says)) + px(8.);
-            let link_w = px(Style::Message.wide(&link)) + px(4.);
+            let says_w = px(Style::Quiet.wide(&says) + 4.);
+            let link_w = px(Style::Title.wide(&link)) + 2;
             opts.setup = Some(Rect { width: says_w.min(r.width), ..r });
             opts.link = Some(Rect { x: r.x + says_w.min(r.width), width: link_w.min((r.width - says_w).max(0)), ..r });
         }
-        let height = row_y - px(GAP) + px(INSET) - y;
-        opts.frame = Rect { x: column.x, y, width: column.width, height };
+        let height = row_y - px(GAP) + px(PAD) - y;
+        opts.frame = Rect { x: frame.x, y, width: frame.width, height };
         (opts, height)
     }
 
     /// What the setup's line says, and its link.
     fn setup_says(&self) -> (String, String) {
         let project = self.source.as_ref().map(|source| visible(&source.project)).unwrap_or_default();
-        let link = format!("Edit in {project}'s settings…");
+        let link = format!("Edit in {project}’s Settings…");
         let says = match &self.setup {
             Some(setup) if setup.on => format!("{} runs first ·", crate::projects::setup::short(&setup.command)),
             Some(setup) => format!("{} is proposed, not run ·", crate::projects::setup::short(&setup.command)),
@@ -810,14 +810,17 @@ impl NewWorkspace {
         self.source.as_ref().is_some_and(|source| source.always == Some(self.place == Place::Folder))
     }
 
+    /// What the tick says.
+    fn tick_says(&self) -> String {
+        self.source.as_ref().map(|source| format!("Make This the Default for {}", visible(&source.project))).unwrap_or_default()
+    }
+
     pub(super) fn draw_options(&self, p: &mut Paint<'_, '_>, theme: &Theme, opts: &Opts, keys: bool) -> Option<Rect> {
         let c = &theme.chrome;
-        let scale = p.scale;
-        // The fold's own ground and edge, as the composer's.
-        p.fill(opts.frame, 14., tint(composer::face(theme), 0xff));
-        the::edge(p, opts.frame, 14., theme.edge());
+        // What floats, over what is under the composer.
+        the::float(p, opts.frame, the::Float::Popover, theme);
         for (r, label) in &opts.labels {
-            p.text(*r, label, Style::Message, Align::Start, c.secondary);
+            p.text(*r, label, Style::Quiet, Align::Start, c.secondary);
         }
         let mut caret = None;
         let fields = [(Part::Name, Some(opts.name), &self.name, crate::projects::first_line(&self.name_shown())), (Part::Branch, opts.branch, &self.branch_name, self.branch_shown())];
@@ -829,56 +832,60 @@ impl NewWorkspace {
             if refused {
                 the::edge(p, r, crate::app::theme::scale::CONTROL, tint(c.status[2], 0xff));
             }
-            let style = if part == Part::Branch { Style::Code } else { Style::Message };
-            let at = field.paint_in(style, p, theme, inner, focused, &hint);
+            let at = field.paint_in(style_of(part), p, theme, inner, focused, &hint);
             if focused {
                 caret = at;
             }
         }
         for (r, says) in &opts.says {
-            p.text(Rect { x: r.x + p.px(2.), width: r.width - p.px(2.), ..*r }, says, Style::Message, Align::Start, c.secondary);
+            p.text(Rect { x: r.x + p.px(2.), width: r.width - p.px(2.), ..*r }, says, Style::Quiet, Align::Start, c.secondary);
+        }
+        // The two selects: as the fields, each with its chevron.
+        let chevron = |p: &mut Paint<'_, '_>, r: Rect| p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
+        if let Some(r) = opts.goes {
+            let open = self.place_menu.is_some();
+            the::field(p, r, the::State::REST.focused(keys && (self.focus == Part::Place || open)), theme);
+            p.text(Rect { x: r.x + p.px(11.), width: r.width - p.px(11. + 28.), ..r }, &self.goes_says(), Style::Title, Align::Start, c.label);
+            chevron(p, r);
         }
         if let Some(r) = opts.from {
-            let lit = self.hover == Some(Part::From) || self.branches.is_some();
-            the::field(p, r, the::State::hover(lit).focused(self.focus == Part::From || self.branches.is_some()), theme);
+            the::field(p, r, the::State::REST.focused(self.focus == Part::From || self.branches.is_some()), theme);
             let icon = if matches!(self.place, Place::Commit(..)) { Icon::Commit } else { Icon::Branch };
-            p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, icon, 14., c.secondary);
+            p.sized(Rect { x: r.x + p.px(11.), width: p.px(14.), ..r }, icon, 14., c.secondary);
             let (name, aside) = self.start_value();
             let x = r.x + p.px(32.);
-            let name_w = p.px(Style::Message.wide(&name)) + 2;
+            let name_w = p.px(Style::Title.wide(&name)) + 2;
             let end = r.x + r.width - p.px(28.);
-            p.text(Rect { x, width: name_w.min(end - x), ..r }, &name, Style::Message, Align::Start, c.label);
+            p.text(Rect { x, width: name_w.min(end - x), ..r }, &name, Style::Title, Align::Start, c.label);
             if !aside.is_empty() && x + name_w + p.px(8.) < end {
-                p.text(Rect { x: x + name_w + p.px(8.), width: end - x - name_w - p.px(8.), ..r }, &aside, Style::Note, Align::Start, c.tertiary);
+                p.text(Rect { x: x + name_w + p.px(8.), width: end - x - name_w - p.px(8.), ..r }, &aside, Style::Quiet, Align::Start, c.secondary);
             }
-            p.sized(Rect { x: r.x + r.width - p.px(22.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
+            chevron(p, r);
         }
-        if let Some(r) = opts.goes {
-            let lit = self.hover == Some(Part::Place) || self.place_menu.is_some();
-            the::select(p, r, &self.goes_says(), the::State::hover(lit).focused(self.focus == Part::Place), theme);
-        }
-        if let (Some(r), Some(source)) = (opts.tick, &self.source) {
-            let side = p.px(14.);
+        if let Some(r) = opts.tick {
+            let side = p.px(crate::app::theme::scale::CHECK);
             let square = Rect { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
-            the::check(p, square, self.ticked(), the::State::hover(self.hover == Some(Part::Default)).focused(self.focus == Part::Default), theme);
-            let words = format!("Make this the default for {}", visible(&source.project));
-            p.text(Rect { x: square.x + side + p.px(8.), width: r.width - side - p.px(8.), ..r }, &words, Style::Message, Align::Start, c.label);
+            the::check(p, square, self.ticked(), the::State::hover(self.hover == Some(Part::Default)).focused(keys && self.focus == Part::Default), theme);
+            p.text(Rect { x: square.x + side + p.px(8.), width: r.width - side - p.px(8.), ..r }, &self.tick_says(), Style::Entry, Align::Start, c.secondary);
         }
         if let (Some(r), Some(link)) = (opts.setup, opts.link) {
             let (says, words) = self.setup_says();
-            p.text(r, &says, Style::Message, Align::Start, c.secondary);
+            p.text(r, &says, Style::Quiet, Align::Start, c.secondary);
             let lit = self.hover == Some(Part::Settings);
             if self.focus == Part::Settings && keys {
                 the::ring(p, link, crate::app::theme::scale::CONTROL, theme);
             }
-            p.text(link, &words, Style::Message, Align::Start, if lit { c.label } else { theme.accent() });
+            p.text(link, &words, Style::Title, Align::Start, if lit { c.label } else { the::link_ink(theme) });
         }
-        let _ = scale;
         caret
     }
 
     pub(super) fn describe_options(&self, out: &mut String, opts: &Opts) {
         let _ = writeln!(out, "new-options page {}", opts.frame);
+        // The captions of its rows, from the top.
+        for (r, label) in &opts.labels {
+            let _ = writeln!(out, "new-option-label page {r} {label}");
+        }
         let _ = writeln!(out, "new-name field {}{} text {} | {}", opts.name, if self.focus == Part::Name { " focus" } else { "" }, visible(&self.name.value), self.name_shown());
         if let Some(r) = opts.branch {
             let refused = self.branch_refused().map(|why| format!(" refused {why}")).unwrap_or_default();
@@ -889,18 +896,18 @@ impl NewWorkspace {
         }
         if let Some(r) = opts.from {
             let (name, aside) = self.start_value();
-            let _ = writeln!(out, "select new-from {r} {name}{}", if aside.is_empty() { String::new() } else { format!(" | {aside}") });
+            let _ = writeln!(out, "select new-from {r}{} {name}{}", if self.focus == Part::From { " focus" } else { "" }, if aside.is_empty() { String::new() } else { format!(" | {aside}") });
         }
         if let Some(r) = opts.goes {
-            let _ = writeln!(out, "select new-goes {r} {}", self.goes_says());
+            let _ = writeln!(out, "select new-goes {r}{} {}", if self.focus == Part::Place { " focus" } else { "" }, self.goes_says());
         }
-        if let (Some(r), Some(source)) = (opts.tick, &self.source) {
-            let _ = writeln!(out, "check new-default {r} {} Make this the default for {}", if self.ticked() { "on" } else { "off" }, visible(&source.project));
+        if let Some(r) = opts.tick {
+            let _ = writeln!(out, "check new-default {r}{} {} {}", if self.focus == Part::Default { " focus" } else { "" }, if self.ticked() { "on" } else { "off" }, self.tick_says());
         }
         if let (Some(r), Some(link)) = (opts.setup, opts.link) {
             let (says, words) = self.setup_says();
             let _ = writeln!(out, "new-setup page {r} {says}");
-            let _ = writeln!(out, "button new-setup-edit {link} {words}");
+            let _ = writeln!(out, "button new-setup-edit {link}{} {words}", if self.focus == Part::Settings { " focus" } else { "" });
         }
     }
 }

@@ -1,9 +1,9 @@
-//! The menu of where new work goes: the window's own, under the place's
-//! chip, each choice a title and a line of what will happen, so that it
-//! reads the same on every system, shows in a picture and is driven
-//! through the seam. Keys as in the window's other menus: the arrows,
-//! Return, Esc and a choice's first letter; a press on a row chooses it,
-//! one beside it puts the menu away.
+//! The menu of where new work goes: the window's own, under Goes In in
+//! the card of the place's chip, each choice a title and a line of what
+//! will happen, so that it reads the same on every system, shows in a
+//! picture and is driven through the seam. Keys as in the window's other
+//! menus: the arrows, Return, Esc and a choice's first letter; a press on
+//! a row chooses it, one beside it puts the menu away.
 use super::*;
 
 /// A choice of the menu: a word the seam knows it by, its title, what will
@@ -70,7 +70,7 @@ impl NewWorkspace {
             let why = if source.git { "No branch to start from yet" } else { "Not a Git repository" };
             return vec![Some(Way {
                 word: "folder",
-                title: format!("{project}'s own folder"),
+                title: format!("{project}’s Own Folder"),
                 line: format!("{why}: the work happens in the folder itself, {folder}."),
                 holds: true,
                 change: None,
@@ -84,19 +84,23 @@ impl NewWorkspace {
         vec![
             Some(Way {
                 word: "own",
-                title: "A folder of its own".into(),
+                title: "A Folder of Its Own".into(),
                 line: format!("A new branch in a folder of its own. {project}'s own folder stays as it is."),
                 holds: self.place != Place::Folder,
                 change: Some(Change::Place(from)),
             }),
             None,
-            Some(Way { word: "folder", title: format!("{project}'s own folder"), line: format!("No new branch. The work happens in {folder}{on}."), holds: self.place == Place::Folder, change: Some(Change::Place(Place::Folder)) }),
+            Some(Way { word: "folder", title: format!("{project}’s Own Folder"), line: format!("No new branch. The work happens in {folder}{on}."), holds: self.place == Place::Folder, change: Some(Change::Place(Place::Folder)) }),
         ]
     }
 
-    /// Puts the menu away, where it stands.
+    /// Puts the menu away, where it stands, and the card it is on: a press
+    /// beside the page.
     pub fn put_places_away(&mut self) {
         self.place_menu = None;
+        if self.options {
+            self.close_options();
+        }
     }
 
     /// Opens the menu on the choice that holds.
@@ -106,8 +110,11 @@ impl NewWorkspace {
         self.place_menu = lit;
     }
 
-    /// Where the menu is: under the chip, or over it where the page has no
-    /// room under it.
+    /// Where the menu is: under Goes In, or over it where the page has no
+    /// room under it; as wide as its words, in the main area, whose clip it
+    /// is drawn in. It stands right under Goes In where it fits whole
+    /// there; else it moves left as far as it must and keeps 8 points from
+    /// the area's edges.
     pub(super) fn place_laid(&self, form: &page::Form, room: Room) -> Option<Laid> {
         self.place_menu?;
         let chip = form.chips.iter().find(|(part, _)| *part == Part::Place)?.1;
@@ -116,6 +123,7 @@ impl NewWorkspace {
         let px = |n: f64| (n * scale).round() as i32;
         let column = f64::from(form.column.width) / scale;
         let room_for = (column.min(MOST) - 2. * PAD - 2. * INSET - TICK).max(80.);
+        let (left, right) = (form.area.x + px(8.), form.area.x + form.area.width - px(8.));
         let widest = ways.iter().flatten().map(|way| Style::Title.wide(&way.title).max(Style::Message.wide(&way.line))).fold(0., f64::max);
         let inner = widest.ceil().min(room_for);
         let width = px(inner + TICK + 2. * INSET + 2. * PAD);
@@ -137,7 +145,7 @@ impl NewWorkspace {
             }
         }
         let height = px(y + PAD);
-        let x = chip.x.min(form.column.x + form.column.width - width).max(form.column.x);
+        let x = if chip.x + width <= form.area.x + form.area.width { chip.x } else { (right - width).max(left) };
         let under = chip.y + chip.height + px(4.);
         let bottom = form.area.y + form.area.height - px(8.);
         let top = if under + height > bottom && chip.y - px(4.) - height >= form.area.y { chip.y - px(4.) - height } else { under };

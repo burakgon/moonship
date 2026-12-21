@@ -59,7 +59,7 @@ fn work_in_a_folder_of_a_0_15_computer_is_a_tab_of_its_row_and_the_card_says_so(
     let mut app = window(&pair);
     app.click("button new-workspace");
     see(&mut app, "\nnew-workspace page ");
-    // Where the work goes is under Options (0.31).
+    // Where the work goes is in the card of the place's chip (0.32).
     app.click("button new-options");
     app.click("select new-goes");
     see(&mut app, "\nnew-place folder ");

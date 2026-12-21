@@ -132,8 +132,9 @@ pub struct Composer {
     /// A `!` was typed into the empty field: Return runs its line in the
     /// workspace while it is one (0.29, parity).
     pub bang: bool,
-    /// The dock of the New workspace page (0.31): "Attach" in words in
-    /// place of the "+", and "Start" in place of the arrow. A chat's never.
+    /// The dock of the New workspace page (0.31): "Start" in words in
+    /// place of the arrow, and the chip of where the work goes after the
+    /// model's (0.32). A chat's never.
     pub starts: bool,
     /// What the work is linked to, as a chip over the field: an issue or a
     /// pull request, with its ×. The New workspace page's alone.
@@ -714,6 +715,9 @@ pub struct Dock {
     pub folded: bool,
     /// What Send and the button beside it say, where they say it in words.
     pub ways: [Option<&'static str>; 2],
+    /// The New workspace page's chip of where the work goes, where it has
+    /// one (0.32).
+    pub place: Rect,
 }
 
 /// What a press in the dock does.
@@ -783,6 +787,19 @@ pub struct Who<'a> {
     pub left: Option<(f32, crate::app::marks::Tone)>,
 }
 
+/// Where the work of the New workspace page goes, as its chip on the line
+/// under the field says it (0.32): its words and icon; whether it is under
+/// the pointer or its card is open; and whether it only says something,
+/// with nothing to open yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Where<'a> {
+    pub says: &'a str,
+    pub icon: Icon,
+    pub lit: bool,
+    pub open: bool,
+    pub off: bool,
+}
+
 /// Whether a plan has little left: a fifth or less, or none.
 pub fn low(left: Option<(f32, crate::app::marks::Tone)>) -> bool {
     left.is_some_and(|(share, _)| share <= 20.)
@@ -830,6 +847,9 @@ pub struct Shown<'a> {
     /// What the line of the agent's panels takes over the field, in
     /// points: the words said over the field stand above it (0.30).
     pub over: f64,
+    /// The New workspace page's chip of where the work goes, after the
+    /// model's (0.32). A chat has none.
+    pub place: Option<Where<'a>>,
 }
 
 impl Composer {
@@ -858,16 +878,18 @@ impl Composer {
         let top = card.y - px(6.);
         // The field's words: its own, or one's own answer to a question.
         let editor = shown.field.unwrap_or(&self.editor);
-        // The composer's card.
+        // The composer's card; on the New workspace page a little less
+        // round (0.32).
         let dark = t.is_dark();
-        p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
+        let round = if self.starts { PAGE_ROUND } else { 18. };
+        p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(round) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
         let ring = px(0.5).max(1);
         // A line to run is marked as one, as the agent's own shell mode is.
         let runs = super::panels::runs(self, shown.options);
         let ring = if runs { px(1.5).max(2) } else { ring };
         let edge = if runs { tint(t.palette[5], 0xff) } else if dark { c.edge } else { [0, 0, 0, 0x12] };
-        p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18. + f64::from(ring) / scale, edge);
-        p.fill(card, 18., tint(super::view::composer_face(t), 0xff));
+        p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, round + f64::from(ring) / scale, edge);
+        p.fill(card, round, tint(super::view::composer_face(t), 0xff));
         let mut inner_y = card.y + px(13.);
         // The issue or pull request the work is linked to, over the rest.
         if let Some(linked) = &self.linked {
@@ -904,17 +926,12 @@ impl Composer {
         let low = Rect { x: card.x + px(10.), y: card.y + card.height - px(10. + 32.), width: card.width - px(20.), height: px(32.) };
         let chip = Rect { height: px(28.), y: low.y + px(2.), ..low };
         let mut x = low.x - px(6.) + px(6.);
-        let attach = self.starts.then(|| f64::from(crate::app::look::button_wide("Attach", true, scale)) / scale);
-        let plus = Rect { x, width: px(attach.unwrap_or(31.)), ..chip };
-        if attach.is_some() {
-            // The New workspace page names it (0.31): a button with its word.
-            crate::app::look::button(p, plus, "Attach", Some(Icon::Plus), crate::app::look::Kind::Plain, crate::app::look::State::hover(hover == Some(&Press::Plus)), t);
-        } else {
-            if hover == Some(&Press::Plus) {
-                p.fill(plus, crate::app::theme::scale::CONTROL, t.over());
-            }
-            p.sized(plus, Icon::Plus, 15., if hover == Some(&Press::Plus) { c.label } else { c.secondary });
+        // The New workspace page has the chat's own "+" too (0.32).
+        let plus = Rect { x, width: px(31.), ..chip };
+        if hover == Some(&Press::Plus) {
+            p.fill(plus, crate::app::theme::scale::CONTROL, t.over());
         }
+        p.sized(plus, Icon::Plus, 15., if hover == Some(&Press::Plus) { c.label } else { c.secondary });
         hits.push((Press::Plus, plus));
         x += plus.width + px(4.);
         let option = |id: &str| shown.options.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned();
@@ -956,6 +973,11 @@ impl Composer {
             None => send_w,
         };
         let room = room_left(right_w);
+        // The New workspace page's chip of where the work goes stands after
+        // the model's and gives way first, down to its icon and arrow: the
+        // model's keeps that much room for it (0.32).
+        let place = shown.place.filter(|_| self.starts);
+        let room = room - place.map_or(0., |place| PLACE_GAP + where_wide(place, false));
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -999,8 +1021,9 @@ impl Composer {
             }
         }
         // Where even then the model's name is cut, the chips fold into "+"
-        // as on the phones, and "+" offers them.
-        let folded = (has_model || has_mode || access.is_some()) && model_w(false, false) + 4. + mode_icon > room;
+        // as on the phones, and "+" offers them. Not on the New workspace
+        // page, whose "+" only attaches: its chip is cut instead (0.32).
+        let folded = !self.starts && (has_model || has_mode || access.is_some()) && model_w(false, false) + 4. + mode_icon > room;
         let model_room = (room - 4. - if icon_mode { mode_icon } else { mode_full }).max(40.);
         if folded {
             (model, mode, access_r) = (plus, plus, plus);
@@ -1040,6 +1063,29 @@ impl Composer {
             hits.push((Press::Mode, r));
             mode = r;
         }
+        // Where the work goes, on the New workspace page: as wide as its
+        // words where the line has room for them, cut where a few letters
+        // still stand, and else its icon and its arrow alone. Where not
+        // even they fit before Start, it goes: Tab and ⌘E still open its
+        // card.
+        let mut place_r = Rect::default();
+        if let Some(place) = place {
+            let after = [plus, model, mode, access_r].iter().filter(|r| r.width > 0).map(|r| r.x + r.width).max().unwrap_or(x);
+            let x = after + px(PLACE_GAP);
+            let end = card.x + card.width - px(10. + right_w + 8. + full_w + crate::app::voice::room() + parked_w);
+            let (whole, least) = (px(where_wide(place, true)), px(where_wide(place, false)));
+            if end - x >= least {
+                let width = if end - x >= whole {
+                    whole
+                } else if end - x >= least + px(PLACE_WORDS) {
+                    end - x
+                } else {
+                    least
+                };
+                place_r = Rect { x, width, ..chip };
+                paint_where(p, t, place_r, place);
+            }
+        }
         let send = Rect { x: card.x + card.width - px(10. + send_w), y: card.y + card.height - px(10. + 32.), width: px(send_w), height: px(32.) };
         // Where the buttons at the line's end begin: the microphone and
         // what else stands there go left of them.
@@ -1049,7 +1095,7 @@ impl Composer {
         let here = editor.heard.is_some();
         // While one talks the chips stay in sight where the strip has room
         // after them (0.30): it begins where they end.
-        let chips_end = [plus, model, mode, access_r].iter().filter(|r| r.width > 0).map(|r| r.x + r.width).max().unwrap_or(card.x);
+        let chips_end = [plus, model, mode, access_r, place_r].iter().filter(|r| r.width > 0).map(|r| r.x + r.width).max().unwrap_or(card.x);
         let keeps = !folded && send.x - chips_end >= px(260.);
         let strip_from = if keeps { Rect { x: chips_end - px(2.), width: card.x + card.width - chips_end + px(2.), ..card } } else { card };
         // What is said over the field stands above the line of the agent's
@@ -1063,6 +1109,7 @@ impl Composer {
         let covered = crate::app::voice::covers(here);
         if covered && !keeps {
             hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode | Press::Access));
+            place_r = Rect::default();
         }
         let mut right = right - px(6.);
         if let (Some((used, of)), Some(n)) = (full.filter(|_| !covered), percent.as_deref()) {
@@ -1157,7 +1204,7 @@ impl Composer {
             let r = Rect { x: card.x, y: lifted - over_note - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.status[2]);
         }
-        (Dock { card, field, model, mode, access: access_r, folded, ways: said }, hits, focused.then_some(caret))
+        (Dock { card, field, model, mode, access: access_r, folded, ways: said, place: place_r }, hits, focused.then_some(caret))
     }
 
     /// The menu of files or commands floats over what stands there, so it
@@ -1173,14 +1220,53 @@ impl Composer {
     }
 }
 
-/// The composer's face, for what stands beside it in its look (0.31).
-pub fn face(t: &Theme) -> [u8; 3] {
-    super::view::composer_face(t)
-}
-
 /// How wide "Start" is with its arrow, in points.
 fn start_width() -> f64 {
     12. + text::wide(Style::Tab, "Start") + 6. + 14. + 12.
+}
+
+/// How round the composer's card is on the New workspace page, in points.
+const PAGE_ROUND: f64 = 16.;
+
+/// What parts the chip of where the work goes from the chip before it, in
+/// points.
+const PLACE_GAP: f64 = 12.;
+
+/// The least room the chip's words are drawn in, cut, in points: a few
+/// letters and "…". Short of it, the chip is its icon and its arrow.
+const PLACE_WORDS: f64 = 36.;
+
+/// How wide the chip of where the work goes is, in points: with its words,
+/// or at its least, its icon and its arrow.
+fn where_wide(place: Where<'_>, says: bool) -> f64 {
+    let words = if says { 7. + text::wide(Style::Quiet, place.says) } else { 0. };
+    8. + 14. + words + if place.off { 0. } else { 7. + 10. } + 9.
+}
+
+/// The chip of where the work goes in `r`, as the model's beside it: its
+/// icon, its words and its arrow; the chosen ground while its card is open.
+fn paint_where(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, place: Where<'_>) {
+    let c = &t.chrome;
+    let scale = p.scale;
+    let px = |v: f64| (v * scale).round() as i32;
+    let ground = if place.open {
+        tint(c.chosen, 0xff)
+    } else if place.lit && !place.off {
+        tint(c.label, 0x1c)
+    } else {
+        c.tile
+    };
+    p.fill(r, 8., ground);
+    p.sized(Rect { x: r.x + px(8.), width: px(14.), ..r }, place.icon, 13., c.secondary);
+    let x = r.x + px(8. + 14. + 7.);
+    let end = r.x + r.width - px(if place.off { 9. } else { 7. + 10. + 9. });
+    // Its words where the line gave it room past its icon and arrow.
+    if r.width > px(where_wide(place, false)) {
+        p.text(Rect { x, width: end - x + 1, ..r }, place.says, Style::Quiet, Align::Start, if place.off { c.tertiary } else { c.label });
+    }
+    if !place.off {
+        p.sized(Rect { x: r.x + r.width - px(9. + 10.), width: px(10.), ..r }, Icon::Down, 10., c.tertiary);
+    }
 }
 
 /// The keys the two ways are taken by, as their buttons say them.
@@ -1201,28 +1287,32 @@ fn quiet_stop(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool) {
 }
 
 /// The chip of what the work is linked to, from `x` on: an issue's or a
-/// pull request's mark, its number and title, and its ×, in the green of an
-/// open one; where the chip and its × are.
+/// pull request's mark in the green of an open one, its number and title,
+/// and a quiet × (0.32), 8 points apart and 10 in from its edges; where the
+/// chip and its × are.
 fn paint_linked(p: &mut Paint<'_, '_>, t: &Theme, linked: &Linked, x: i32, y: i32, room: i32, hover: Option<&Press>) -> (Rect, Rect) {
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
     let c = &t.chrome;
     let says = linked.says();
     let green = t.palette[2];
-    let width = px(8. + 15. + 6. + text::wide(Style::Tab, &says) + 6. + 16. + 6.).min(room);
+    let width = px(10. + 13. + 8. + text::wide(Style::Tab, &says) + 12. + 11. + 10.).min(room);
     let chip = Rect { x, y, width, height: px(LINKED) };
     let lit = matches!(hover, Some(Press::Linked | Press::Unlink));
     p.fill(chip, 7., tint(green, if lit { 0x30 } else { 0x1f }));
     crate::app::look::edge(p, chip, 7., tint(green, 0x80));
     let icon = if linked.pull { Icon::PullRequest } else { Icon::Issue };
-    p.sized(Rect { x: chip.x + px(8.), width: px(15.), ..chip }, icon, 14., green);
-    let close = Rect { x: chip.x + chip.width - px(6. + 16.), y: chip.y + (chip.height - px(16.)) / 2, width: px(16.), height: px(16.) };
-    let words = Rect { x: chip.x + px(8. + 15. + 6.), width: close.x - px(4.) - (chip.x + px(8. + 15. + 6.)), ..chip };
+    p.sized(Rect { x: chip.x + px(10.), width: px(13.), ..chip }, icon, 13., green);
+    // The × in the middle of the last 11 points but 10, pressed in a
+    // square of 16 around it.
+    let close = Rect { x: chip.x + chip.width - px(10. + 11. + 2.5), y: chip.y + (chip.height - px(16.)) / 2, width: px(16.), height: px(16.) };
+    let words = Rect { x: chip.x + px(10. + 13. + 8.), width: chip.width - px(10. + 13. + 8.) - px(10. + 11. + 10.), ..chip };
     p.text(words, &says, Style::Tab, Align::Start, c.label);
-    if hover == Some(&Press::Unlink) {
-        p.fill(close, 4., tint(green, 0x30));
+    let unlinking = hover == Some(&Press::Unlink);
+    if unlinking {
+        p.fill(close, 4., t.over());
     }
-    p.sized(close, Icon::Close, 10., green);
+    p.sized(close, Icon::Close, 10., if unlinking { c.label } else { c.secondary });
     (chip, close)
 }
 
@@ -1425,7 +1515,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((40., crate::app::marks::Tone::Plain)) };
-            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0., place: None };
             let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
             let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false);
             let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
@@ -1441,5 +1531,39 @@ mod tests {
         let (words, alone) = chip("");
         assert_eq!(words, ["Claude Code"]);
         assert!((alone - named).abs() <= 2, "{alone} {named}");
+    }
+
+    #[test]
+    fn a_narrow_chat_folds_its_chips_into_plus_and_the_new_workspace_page_cuts_its_place_instead() {
+        let options = J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Claude Code")]));
+        let place = Where { says: "New branch from main", icon: Icon::Branch, lit: false, open: false, off: false };
+        // Where the parts of a dock are in a column `width` pixels wide, at
+        // a scale of 2.
+        let dock = |c: &Composer, width: i32, place: Option<Where<'_>>| {
+            let mut marks = Vec::new();
+            let mut p = Paint { marks: &mut marks, scale: 2. };
+            let who = Who { agent: crate::agents::Agent::Claude, account: "", left: None };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0., place };
+            c.paint(&mut p, &crate::app::theme::DARK, Rect { x: 0, y: 0, width, height: 1000 }, 1000, &shown, None, false).0
+        };
+        let px = |points: f64| (points * 2.).round() as i32;
+        // A chat: its model's chip stands where there is room and folds into
+        // "+" where there is none; a place given to it is never drawn.
+        let chat = Composer::new(None);
+        let (wide, narrow) = (dock(&chat, 1280, Some(place)), dock(&chat, 360, None));
+        assert!(!wide.folded && wide.model.width > 0 && wide.place.width == 0, "{wide:?}");
+        assert!(narrow.folded && (narrow.model.x, narrow.model.width) == (narrow.mode.x, narrow.mode.width), "{narrow:?}");
+        // The page never folds: its place's chip stands after the model's,
+        // whole where there is room, and its icon and arrow alone where
+        // there is none.
+        let mut page = Composer::new(None);
+        page.starts = true;
+        let (wide, narrow) = (dock(&page, 1280, Some(place)), dock(&page, 560, Some(place)));
+        assert!(!wide.folded && wide.place.width == px(where_wide(place, true)) && wide.place.x > wide.model.x + wide.model.width, "{wide:?}");
+        assert!(!narrow.folded && narrow.place.width == px(where_wide(place, false)) && narrow.place.x > narrow.model.x + narrow.model.width, "{narrow:?}");
+        // Narrower still it goes rather than cover Start.
+        let least = dock(&page, 400, Some(place));
+        assert!(!least.folded && least.model.width > 0 && least.place.width == 0, "{least:?}");
+        assert_eq!(dock(&page, 1280, None).place.width, 0);
     }
 }

@@ -431,10 +431,12 @@ impl Viewer {
                         (None, Some(card)) => card.select_all(),
                         (None, None) => {}
                     },
-                    // ⌘E opens the field of the project's setup.
+                    // ⌘E opens the card of where the work goes at the
+                    // project's setup.
                     Some(Command::UseSelectionForFind) => {
-                        if let (None, Some(card)) = (&self.starting.folders, &mut self.starting.card) {
-                            card.edit_setup();
+                        let room = self.page_room();
+                        if let (None, Some(card), Some(bar), Some(room)) = (&self.starting.folders, &mut self.starting.card, &self.bar, room) {
+                            card.edit_setup(bar, room);
                         }
                     }
                     // With nothing behind it, the page stays.
@@ -533,7 +535,7 @@ impl Viewer {
                 }
             }
             new_workspace::Outcome::Open(url) => self.open(&url),
-            // "Make this the default for orbit": its computer keeps where
+            // "Make This the Default for orbit": its computer keeps where
             // the project's work goes from now.
             new_workspace::Outcome::Always(folder) => {
                 if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
@@ -711,8 +713,9 @@ impl Viewer {
         if self.starting.card.is_none() {
             self.compose(view, Some(source), false);
         }
-        if let Some(card) = &mut self.starting.card {
-            card.edit_setup();
+        let room = self.page_room();
+        if let (Some(card), Some(bar), Some(room)) = (&mut self.starting.card, &self.bar, room) {
+            card.edit_setup(bar, room);
         }
     }
 

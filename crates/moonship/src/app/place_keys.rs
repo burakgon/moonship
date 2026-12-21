@@ -571,7 +571,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "new-workspace",
         name: "New workspace",
-        source: Source::Copied("app/new_workspace.rs:1491"),
+        source: Source::Copied("app/new_workspace.rs:1506"),
         rows: &[
             row(&[RET], "Start"),
             row(&[k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line"),
@@ -579,8 +579,7 @@ pub static PLACES: [Place; 36] = [
             row(&ARROWS, "Go through the menu of @").when("with the menu of @ open"),
             row(&[RET, k(TAB, 0)], "Take the choice").when("with the menu of @ open"),
             row(&[ESC], "Close the menu").when("with the menu of @ open"),
-            row(&[RET], "Keep the command that sets it up").when("while changing it"),
-            row(&[ESC], "Leave the command as it was").when("while changing it"),
+            row(&[ESC], "Close the card").when("with the card of where the work goes open"),
             row(&[ESC], "Close the page"),
         ],
     },

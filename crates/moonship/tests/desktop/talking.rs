@@ -2293,10 +2293,9 @@ fn the_new_work_page_draws_its_field_as_a_chats_composer() {
     let page = app.scene();
     let (words, here) = (rect_of(&page, "new-words field "), rect_of(&page, "new-dock plus "));
     assert_eq!(field[3], words[3], "{chat}\n{page}");
-    // Since 0.31 the page names it "Attach": wider, as high and in the same
-    // place.
-    assert_eq!((plus[3], plus[0] - field[0], plus[1] - field[1] - field[3]), (here[3], here[0] - words[0], here[1] - words[1] - words[3]), "{chat}\n{page}");
-    assert!(here[2] > plus[2], "{page}");
+    // The chat's own "+" again since 0.32, where 0.31 named it "Attach":
+    // as wide, as high and in the same place.
+    assert_eq!((plus[2], plus[3], plus[0] - field[0], plus[1] - field[1] - field[3]), (here[2], here[3], here[0] - words[0], here[1] - words[1] - words[3]), "{chat}\n{page}");
 }
 
 /// Codex started as a chat from the page where new work starts, in a
@@ -2364,21 +2363,21 @@ fn the_new_work_pages_chip_opens_the_agent_picker() {
     see(&mut app, "\nbutton new-tab ");
     app.ask("command 81");
     see(&mut app, "\nchip agent ");
-    see(&mut app, "\nnew-ring accent ");
+    see(&mut app, "\nnew-caret ");
     let composer: Vec<i32> = app.scene().lines().find_map(|l| l.strip_prefix("new-composer page ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
     app.click("chip agent");
     see(&mut app, "\nagent-picker choose ");
     // Flush with the composer, as wide, its top six points under it; the
-    // caret in its field alone, the composer's ring the quiet one.
+    // caret in its field alone, none in the composer's.
     let card = rect_of(&app.scene(), "agent-picker choose ");
     assert!(card[0] == composer[0] && card[2] == composer[2] && card[1] == composer[1] + composer[3] + 12, "{card:?} {composer:?}: {}", app.scene());
-    see(&mut app, "\nnew-ring quiet ");
+    until(|| !app.scene().contains("\nnew-caret "));
     assert!(app.scene().contains("\npicker-find field ") && app.scene().lines().any(|l| l.starts_with("picker-find field ") && l.contains(" focused")), "{}", app.scene());
     assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code")), "{:?}", app.picks());
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
-    see(&mut app, "\nnew-ring accent ");
+    see(&mut app, "\nnew-caret ");
 }
 
 #[test]
@@ -2397,15 +2396,16 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     let shown = app.scene();
     assert!(!shown.contains("\nchip form "), "{shown}");
     // On the page the agent's chip sits beside Start in the composer's own
-    // bar, as in a chat, and the branch under the composer: no longer one
-    // row of four, as on the card.
+    // bar, as in a chat, and the chip of where the work goes after it
+    // (0.32), on the same line.
     let middle = |prefix: &str| {
         let [_, y, _, h] = rect_of(&shown, prefix);
         y + h / 2
     };
     assert!((middle("chip agent ") - middle("button start ")).abs() <= 4, "{shown}");
-    let composer: Vec<i32> = shown.lines().find_map(|l| l.strip_prefix("new-composer page ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
-    assert!(middle("chip place ") > composer[1] + composer[3], "{shown}");
+    assert!((middle("chip place ") - middle("button start ")).abs() <= 4, "{shown}");
+    let (agent_r, place, start) = (rect_of(&shown, "chip agent "), rect_of(&shown, "chip place "), rect_of(&shown, "button start "));
+    assert!(place[0] >= agent_r[0] + agent_r[2] && place[0] + place[2] <= start[0], "{shown}");
     // The form is chosen in the strip above the page, as above a chat,
     // where the card had it in the agent's menu; the agent in the picker.
     let shown = |app: &mut App, form: &str| app.scene().lines().any(|l| l.starts_with(&format!("button show-{form} ")) && l.ends_with(" shown"));
