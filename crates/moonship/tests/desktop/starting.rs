@@ -670,11 +670,19 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
         ]
     );
     // It is the page's own: no menu of the system, and it stands under
-    // Goes in.
+    // Goes In: right under it where it fits whole in the main area, else
+    // moved left, inside the area, as far as it must (wider letters, as
+    // Linux's, need more room).
     assert!(app.menu().is_empty());
     let scene = app.scene();
     let (menu, place) = (rect_of(&scene, "new-place-menu page "), rect_of(&scene, "select new-goes "));
-    assert!(menu[1] >= place[1] + place[3] && menu[0] == place[0], "{scene}");
+    let area = rect_of(&scene, "card window ");
+    assert!(menu[1] >= place[1] + place[3], "{scene}");
+    if place[0] + menu[2] <= area[0] + area[2] {
+        assert_eq!(menu[0], place[0], "{scene}");
+    } else {
+        assert!(menu[0] < place[0] && menu[0] >= area[0] && menu[0] + menu[2] < area[0] + area[2], "{scene}");
+    }
     // By keys: down over the rule to the folder, and Return; one branch
     // alone has no "Another branch…". Where its work always goes is said
     // on the project's own page since 0.29, not here.
