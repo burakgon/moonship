@@ -107,7 +107,7 @@ impl Viewer {
 
     /// Opens the page on the project of a workspace of the list.
     pub(super) fn open_project_of(&mut self, view: View, workspace: &str) {
-        let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == workspace)).map(|ws| ws.root.clone());
+        let root = self.bar.as_ref().and_then(|bar| bar.projects.find(workspace)).map(|ws| ws.root.clone());
         match root {
             Some(root) => self.open_projects(view, Pick::Project(root), None),
             None => self.open_projects(view, Pick::All, None),
@@ -116,7 +116,7 @@ impl Viewer {
 
     /// The cleanup of the project of a workspace of the list.
     pub(super) fn clean_up_project_of(&mut self, view: View, workspace: &str) {
-        let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == workspace)).map(|ws| ws.root.clone());
+        let root = self.bar.as_ref().and_then(|bar| bar.projects.find(workspace)).map(|ws| ws.root.clone());
         self.open_projects(view, Pick::Cleanup(root), None);
     }
 

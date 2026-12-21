@@ -128,7 +128,7 @@ impl Viewer {
                 }
             }
             Outcome::Editor(path, line) => {
-                let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == find.place.workspace)).map(|ws| ws.root.clone());
+                let root = self.bar.as_ref().and_then(|bar| bar.projects.find(&find.place.workspace)).map(|ws| ws.root.clone());
                 self.open_found_in_editor(view, root, &path, line);
             }
         }

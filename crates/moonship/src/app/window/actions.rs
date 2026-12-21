@@ -175,7 +175,7 @@ impl Viewer {
 
     fn found_action(&self, workspace: &str, id: &str) -> Option<(Workspace, Action)> {
         let bar = self.bar.as_ref()?;
-        let ws = bar.projects.workspaces.iter().find(|ws| ws.id == workspace)?;
+        let ws = bar.projects.find(workspace)?;
         let action = bar.projects.actions.as_ref()?.get(&ws.root)?.by_id(id)?;
         Some((ws.clone(), action.clone()))
     }

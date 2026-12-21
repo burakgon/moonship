@@ -48,9 +48,10 @@ pub(super) struct Starting {
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
     awaited: Option<(u64, mpsc::Sender<Result<u32, String>>)>,
-    /// The card was asked for before the projects were known, and since
-    /// when it is waited for.
-    early: Option<Instant>,
+    /// The card was asked for before the projects were known: since when it
+    /// is waited for, and of which folder (`compose_for`), if not of the
+    /// project in front then.
+    early: Option<(Instant, Option<(String, bool)>)>,
     wanted: Option<(Wanted, Connection)>,
     adding: Option<(Wanted, Connection, Added)>,
     /// The page asked for pictures and files with its "+": they go with
@@ -173,7 +174,7 @@ impl Viewer {
         } else if let Some(reason) = bar.projects.error.clone() {
             self.opening_failed(view, &reason);
         } else {
-            self.starting.early = Some(Instant::now());
+            self.starting.early = Some((Instant::now(), None));
         }
     }
 
@@ -206,10 +207,23 @@ impl Viewer {
 
     /// Opens the card for a project, by its folder.
     pub(super) fn new_workspace_of(&mut self, view: View, project: &str) {
+        self.compose_for(view, project, false);
+    }
+
+    /// Opens the card for the project a folder is in, or, if `here`, from the
+    /// branch checked out in it. While the projects are being read, as those
+    /// of a computer just gone to are, it opens once they tell of that
+    /// folder: never for another. A folder, not a row's id: the rows shown
+    /// until then have ids of their own.
+    fn compose_for(&mut self, view: View, folder: &str, here: bool) {
         let Some(bar) = &self.bar else { return };
-        let of = bar.projects.main(project).or_else(|| bar.projects.saved().find(|ws| ws.root == project));
-        match of.map(|ws| Source::of(ws, bar)) {
-            Some(source) => self.compose(view, Some(source), false),
+        let projects = &bar.projects;
+        let known = if here { projects.saved().find(|ws| ws.folder == folder) } else { projects.main_of(folder) };
+        match known.map(|ws| Source::of(ws, bar)) {
+            Some(source) => self.compose(view, Some(source), here),
+            None if projects.error.is_none() && (!projects.ready || projects.busy() && !self.connection.stale()) => {
+                self.starting.early = Some((Instant::now(), Some((folder.to_owned(), here))));
+            }
             // Not known any more: the card asks for the project itself.
             None => self.new_selected_workspace(view),
         }
@@ -228,7 +242,7 @@ impl Viewer {
         }
         let waits = self.connection.stale() && !self.connection.disconnected();
         if waits || !bar.projects.ready {
-            self.starting.early = Some(Instant::now());
+            self.starting.early = Some((Instant::now(), source.map(|source| (source.folder, here))));
             return;
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
@@ -721,13 +735,13 @@ impl Viewer {
     }
 
     /// The same words for a project of another computer.
-    pub(super) fn card_elsewhere(&mut self, view: View, computer: &str, id: &str) {
+    pub(super) fn card_elsewhere(&mut self, view: View, computer: &str, project: &str) {
         self.put_card_away(view);
-        if self.go_to(view, computer)
-            && let Some(bar) = &self.bar
-            && let Some(source) = bar.projects.workspaces.iter().find(|ws| ws.id == id).map(|ws| Source::of(ws, bar))
-        {
-            self.compose(view, Some(source), false);
+        if self.go_to(view, computer) {
+            self.new_workspace_of(view, project);
+        } else {
+            // Not to be reached now: the card is where it was, and its words.
+            self.new_selected_workspace(view);
         }
     }
 
@@ -840,11 +854,15 @@ impl Viewer {
     /// Takes what came in from the workers.
     pub(super) fn tend_starts(&mut self, view: View) {
         // Later than this whoever asked has gone on with something else.
-        let early = self.starting.early.take().filter(|since| since.elapsed() < Duration::from_secs(10));
-        if early.is_some() {
-            self.new_selected_workspace(view);
-            if self.starting.early.is_some() {
-                self.starting.early = early;
+        let early = self.starting.early.take().filter(|(since, _)| since.elapsed() < Duration::from_secs(10));
+        if let Some((since, of)) = early {
+            match of {
+                Some((folder, here)) => self.compose_for(view, &folder, here),
+                None => self.new_selected_workspace(view),
+            }
+            // Still too early: waited for since then, not since now.
+            if let Some(again) = &mut self.starting.early {
+                again.0 = since;
             }
         }
         let changed = self.starting.card.as_mut().is_some_and(|card| card.wake(view)) | self.starting.folders.as_mut().is_some_and(Folders::wake);

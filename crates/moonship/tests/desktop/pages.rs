@@ -266,8 +266,7 @@ fn a_workspace_whose_last_tab_is_a_page_keeps_it_and_closing_it_leaves_as_a_term
     // Its Terminals close; the page stays, its workspace in front.
     host.ok(&["close", "1"]);
     host.ok(&["close", "2"]);
-    until(|| tabs(&mut app) == (vec![key.clone()], key.clone()));
-    assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+    until(|| tabs(&mut app) == (vec![key.clone()], key.clone()) && app.row("local.Orbit").is_some_and(|row| row.front));
     // Browser has no Terminal of this workspace to go back to: it stays.
     app.ask("command 55");
     std::thread::sleep(std::time::Duration::from_millis(300));

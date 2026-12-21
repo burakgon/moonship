@@ -496,6 +496,8 @@ pub struct Bar {
     /// The page that was in front of each workspace as another came in
     /// front: it comes back with its workspace.
     left_on: HashMap<String, u32>,
+    /// What is in front and its workspace, as far as that is known.
+    in_front: Option<(u32, String)>,
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
     /// The Pane zoomed to fill the Main area, and the Split's Terminals when
@@ -588,6 +590,7 @@ impl Bar {
             browsers: Default::default(),
             browser_agents: String::new(),
             left_on: HashMap::new(),
+            in_front: None,
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
@@ -1187,7 +1190,10 @@ impl Bar {
         }
         let snapshot = std::mem::take(&mut told.snapshot);
         let before = self.focus();
-        let front = self.selection().and_then(|id| self.workspace_id(id)).map(str::to_owned);
+        // A listing may know already that the Terminal in front closed: its
+        // workspace is the one it was in.
+        let was = |id| self.in_front.as_ref().filter(|(of, _)| *of == id).and_then(|(_, ws)| self.projects.find(ws)).map(|ws| ws.id.as_str());
+        let front = self.selection().and_then(|id| self.workspace_id(id).or_else(|| was(id))).map(str::to_owned);
         let following = told.sidebar.focus != before
             && before.is_some_and(|id| told.sidebar.contains(id))
             && told
@@ -1802,10 +1808,21 @@ impl Bar {
         }
         if !self.browsers.is_empty() {
             let (projects, helpers) = (&self.projects, &self.sidebar.helpers);
-            self.browsers.settle(
+            let turned = self.browsers.settle(
                 |id| projects.workspaces.iter().any(|ws| ws.id == id),
-                |opener| projects.workspace(helpers.root(opener)).map(|ws| ws.id.clone()),
+                // The Terminal that opened it may have gone since.
+                |opener, was| projects.workspace(helpers.root(opener)).or_else(|| projects.find(was?)).map(|ws| ws.id.clone()),
             );
+            for (was, now) in turned {
+                if let Some(page) = self.left_on.remove(&was) {
+                    self.left_on.entry(now).or_insert(page);
+                }
+            }
+        }
+        if let Some(id) = self.selection()
+            && let Some(ws) = self.workspace_id(id)
+        {
+            self.in_front = Some((id, ws.to_owned()));
         }
         self.lay_out_list();
         self.lay_out_main();
@@ -2786,6 +2803,55 @@ mod tests {
         bar.projects.index();
         bar.lay_out((1800, 900), 1.0);
         assert!(bar.same_workspace(orbit, 2));
+    }
+
+    #[test]
+    fn a_page_left_in_front_before_the_projects_are_read_comes_back_with_its_workspace_also_without_its_terminal() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2), Node::Terminal(3)];
+        bar.projects.preview([(1, 1, "/Code/orbit".into()), (2, 2, "/Code/orbit".into()), (3, 3, "/Code/atlas".into())].into_iter());
+        bar.look_at(1);
+        bar.lay_out((1800, 900), 1.0);
+        let (page, _) = bar.open_page(700, 1, Opening::Tab);
+        bar.look_at(page);
+        bar.look_at(3);
+        // The Terminal that opened it closes, and then the projects are read.
+        bar.sidebar.rows.remove(0);
+        for ws in &mut bar.projects.workspaces {
+            ws.id = format!("read-{}", ws.name);
+            ws.terminals.retain(|&id| id != 1);
+        }
+        bar.projects.index();
+        bar.lay_out((1800, 900), 1.0);
+        assert!(bar.same_workspace(page, 2));
+        assert_eq!(bar.page_to_resume("read-orbit"), Some(page));
+        bar.look_at(2);
+        assert_eq!(bar.tab_order(), [2, page]);
+    }
+
+    #[test]
+    fn the_pages_of_a_workspace_come_in_front_as_its_last_terminal_closes_also_where_a_listing_knew_first() {
+        let told = std::sync::Arc::new(std::sync::Mutex::new(Told::default()));
+        let mut bar = Bar::new(told.clone());
+        let show = |ids: &[u32]| {
+            let mut t = lock(&told);
+            t.facts = ids.iter().map(|&id| (id, Facts { id, ..Facts::default() })).collect();
+            t.sidebar.rows = ids.iter().map(|&id| Node::Terminal(id)).collect();
+            t.sidebar.focus = ids.first().copied();
+            t.changed = true;
+        };
+        show(&[1, 3]);
+        bar.take();
+        bar.projects.preview([(1, 1, "/Code/orbit".into()), (3, 3, "/Code/atlas".into())].into_iter());
+        bar.lay_out((1800, 900), 1.0);
+        let (page, _) = bar.open_page(700, 1, Opening::Tab);
+        assert_eq!(bar.selection(), Some(1));
+        bar.projects.workspaces[0].terminals.clear();
+        bar.projects.index();
+        bar.lay_out((1800, 900), 1.0);
+        show(&[3]);
+        bar.take();
+        assert_eq!((bar.selection(), bar.tab_order()), (Some(page), vec![page]));
     }
 
     #[test]

@@ -483,6 +483,9 @@ pub struct Projects {
     pub archived_roots: HashSet<String>,
     requested: bool,
     pending: Option<mpsc::Receiver<Result<Directory, String>>>,
+    /// The folder of each row that only stood for its Terminals, by the
+    /// row's id: see [`Projects::find`].
+    stood: HashMap<String, String>,
 }
 
 impl Projects {
@@ -557,16 +560,37 @@ impl Projects {
             index.insert(id, row);
         }
         distinguish_projects(&mut rows);
+        self.stood.extend(rows.iter().filter(|ws| !ws.folder.is_empty()).map(|ws| (ws.id.clone(), ws.folder.clone())));
         self.workspaces = rows;
         self.by_terminal = index;
         self.keep_own();
         true
     }
 
+    /// The workspace of an id kept from before, as a menu's or a page's. The
+    /// id of a row that only stood for its Terminals goes with that row: it
+    /// is the workspace the row's folder turned out to be in.
+    pub fn find(&self, id: &str) -> Option<&Workspace> {
+        self.workspaces.iter().find(|ws| ws.id == id).or_else(|| self.holding(self.stood.get(id)?))
+    }
+
+    /// The workspace a folder is in: the innermost, and of those that share
+    /// a folder the one it belongs to, which comes first.
+    fn holding(&self, folder: &str) -> Option<&Workspace> {
+        let holds = |ws: &&Workspace| !ws.folder.is_empty() && std::path::Path::new(folder).starts_with(&ws.folder);
+        self.workspaces.iter().rev().filter(holds).max_by_key(|ws| ws.folder.len())
+    }
+
     /// The workspace that stands for a project: its own folder, or else the
     /// first checkout Moonship knows of it.
     pub fn main(&self, root: &str) -> Option<&Workspace> {
         self.saved().filter(|ws| ws.root == root).min_by_key(|ws| !ws.main())
+    }
+
+    /// The same for the project a folder is in: its own, a checkout's or one
+    /// inside of those.
+    pub fn main_of(&self, folder: &str) -> Option<&Workspace> {
+        self.main(folder).or_else(|| self.main(&self.holding(folder)?.root))
     }
 
     /// The saved workspaces: what a person chooses a project or a workspace
@@ -859,6 +883,24 @@ mod tests {
     fn list(projects: &mut Projects, workspaces: &[(&str, &[u32])]) {
         projects.workspaces = listed(workspaces);
         projects.index();
+    }
+
+    #[test]
+    fn a_row_shown_before_the_projects_were_read_is_of_the_project_its_folder_turns_out_to_be_in() {
+        let mut projects = Projects::default();
+        assert!(projects.preview([(1, 1, "/code/orbit/src".to_owned()), (2, 2, "/code/atlas".into())].into_iter()));
+        let shown: Vec<_> = projects.saved().map(|ws| (ws.id.clone(), ws.folder.clone())).collect();
+        assert_eq!(shown, [("local-1".to_owned(), "/code/orbit/src".to_owned()), ("local-2".into(), "/code/atlas".into())]);
+        list(&mut projects, &[("", &[]), ("orbit", &[1]), ("atlas", &[2]), ("orbit-fix", &[])]);
+        projects.workspaces[3].root = "/code/orbit".into();
+        let of = |folder: &str| projects.main_of(folder).map(|ws| ws.id.as_str());
+        // The rows' own ids are gone, their folders are not. A folder is of
+        // the innermost project it is in, a checkout's of the one it is of.
+        assert_eq!([of(&shown[0].1), of(&shown[1].1)], [Some("orbit"), Some("atlas")]);
+        assert_eq!([of("/code/orbit-fix/src"), of("/code/orbital"), of("/elsewhere")], [Some("orbit"), Some(""), None]);
+        // An id kept from then is of the workspace that folder is in.
+        let by = |id: &str| projects.find(id).map(|ws| ws.id.as_str());
+        assert_eq!([by("local-1"), by("local-2"), by("atlas"), by("local-3")], [Some("orbit"), Some("atlas"), Some("atlas"), None]);
     }
 
     #[test]

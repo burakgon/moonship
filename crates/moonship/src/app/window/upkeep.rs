@@ -326,7 +326,9 @@ impl Viewer {
             Err(reason) if *reason == projects::older(&deletion.connection) => {
                 let computer = deletion.connection.name().to_owned();
                 let ws = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id));
-                let open = ws.map_or(0, |ws| ws.terminals.len());
+                // Its list may still count a tab that has just closed.
+                let there = |id: &&u32| self.bar.as_ref().is_some_and(|bar| bar.has_terminal(**id));
+                let open = ws.map_or(0, |ws| ws.terminals.iter().filter(there).count());
                 older = open == 0;
                 before_0_17(&computer, open, ws.is_some_and(projects::Workspace::linked))
             }

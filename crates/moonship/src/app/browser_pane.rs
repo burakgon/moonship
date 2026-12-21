@@ -350,14 +350,19 @@ impl Browsers {
     }
 
     /// Learns the workspaces of pages opened before they were known, or
-    /// under an id no longer listed: until the projects are read, rows with
-    /// ids of their own stand in for them.
-    pub fn settle(&mut self, listed: impl Fn(&str) -> bool, workspace: impl Fn(u32) -> Option<String>) {
+    /// under an id no longer listed, from the Terminal that opened each and
+    /// that id: until the projects are read, rows with ids of their own
+    /// stand in for them. The ids that turned out to be others, and which.
+    pub fn settle(&mut self, listed: impl Fn(&str) -> bool, workspace: impl Fn(u32, Option<&str>) -> Option<String>) -> Vec<(String, String)> {
+        let mut turned = Vec::new();
         for page in self.pages.iter_mut().filter(|p| !p.workspace.as_deref().is_some_and(&listed)) {
-            if let Some(now) = workspace(page.opener) {
-                page.workspace = Some(now);
+            if let Some(now) = workspace(page.opener, page.workspace.as_deref())
+                && let Some(was) = page.workspace.replace(now.clone())
+            {
+                turned.push((was, now));
             }
         }
+        turned
     }
 
     pub fn dock_of(&self, key: u32) -> Option<Dock> {

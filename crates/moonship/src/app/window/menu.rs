@@ -58,7 +58,7 @@ pub(super) enum Offer {
     /// Another project, agent or branch on the card for a new workspace.
     Card(Change),
     /// A project of another computer, by that computer and the project's
-    /// own workspace.
+    /// folder.
     Elsewhere(String, String),
     /// One that could not be made leaves the list.
     Dismiss(u64),
@@ -450,7 +450,7 @@ impl Viewer {
                     menu.items.push(MenuItem::Heading(if name == "local" { "This Computer".into() } else { name.to_owned() }));
                 }
                 for ws in projects {
-                    menu.add(bar.called(&ws.root, &ws.project), Offer::Elsewhere(name.to_owned(), ws.id.clone()));
+                    menu.add(bar.called(&ws.root, &ws.project), Offer::Elsewhere(name.to_owned(), ws.root.clone()));
                 }
             }
         }
@@ -1073,7 +1073,7 @@ impl Viewer {
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
             Offer::ProjectMore(word) => self.project_more(view, word),
             Offer::Card(change) => self.change_card(view, change),
-            Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
+            Offer::Elsewhere(computer, project) => self.card_elsewhere(view, &computer, &project),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
             Offer::Step(step) => self.take_step(view, step),
             Offer::Ship(pick) => self.ship_pick(view, pick),

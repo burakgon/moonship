@@ -786,6 +786,26 @@ fn the_place_of_work_on_another_computer_says_where_it_happens_there() {
     assert_eq!(chip(&mut app, "place"), "In the project folder");
 }
 
+/// The window goes to the project's computer, which may not have told its
+/// projects by then.
+#[test]
+fn a_project_of_another_computer_has_the_card_and_its_words_also_where_that_tells_its_projects_later() {
+    let pair = Pair::new();
+    terminal_in(&pair.there, "Atlas", "There");
+    let mut app = orbit(&pair.here);
+    pair.run(&["bridge", "connect", "studio"]);
+    see(&mut app, "\nworkspace studio.Atlas ");
+    new_card(&mut app);
+    app.ask("commit Sort the list");
+    app.click("chip project");
+    let held = pause_bridge(&pair);
+    app.choose("Atlas");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    drop(held);
+    until(|| app.scene().contains("\nchip project ") && chip(&mut app, "project") == "Atlas");
+    assert_eq!(words(&mut app), "Sort the list");
+}
+
 /// What the end of the row under the composer says, and whether that is
 /// something gone wrong.
 fn note_of(app: &mut App) -> Option<(String, String)> {

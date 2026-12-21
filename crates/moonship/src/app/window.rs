@@ -3669,8 +3669,8 @@ impl Viewer {
 
     fn rename_workspace(&mut self, view: View, id: String) {
         let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        self.renaming = Some(Prompt::new(Named::Workspace(id), ws.name.clone()));
+        let Some(ws) = bar.projects.find(&id) else { return };
+        self.renaming = Some(Prompt::new(Named::Workspace(ws.id.clone()), ws.name.clone()));
         view.request_frame();
     }
 

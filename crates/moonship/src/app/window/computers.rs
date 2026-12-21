@@ -899,13 +899,14 @@ impl Viewer {
     // choices (including individual search hits) still select the shell.
     pub(super) fn resume_workspace(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
+        let Some(ws) = bar.projects.find(id) else { return };
         // Another window may have reopened this while the search was up.
         if let Some(t) = bar.workspace_terminal(ws) {
             self.look_at(view, t);
             self.restore_workspace(view, t);
         } else if bar.projects.ready {
-            self.open_workspace_tab(view, id.to_owned());
+            let id = ws.id.clone();
+            self.open_workspace_tab(view, id);
         }
     }
 

@@ -375,11 +375,17 @@ impl Viewer {
     }
 
     pub(in super::super) fn open_workspace_tab(&mut self, view: View, id: String) {
+        let ws = self.bar.as_ref().and_then(|bar| bar.projects.find(&id)).cloned();
+        // Its computer has not told its workspaces yet: the row is of a
+        // folder, and its id is this window's own.
+        if let Some(ws) = ws.as_ref().filter(|ws| projects::Projects::stands_in(&ws.id)) {
+            let (argv, start, env) = self.connection.shell(&self.settings);
+            let cwd = if ws.folder.is_empty() { start } else { ws.folder.clone() };
+            return self.start_terminal(view, Request::Open { argv, cwd, env }, None);
+        }
+        let id = ws.as_ref().map_or(id, |ws| ws.id.clone());
         let route = self.connection.clone();
-        let label = self
-            .bar
-            .as_ref()
-            .and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id))
+        let label = ws
             .map(|ws| {
                 if ws.name.is_empty() || ws.name == ws.project {
                     ws.project.clone()
