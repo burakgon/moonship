@@ -68,7 +68,7 @@ fn window(host: &Client) -> App {
 #[track_caller]
 fn listed(app: &mut App, rows: usize) -> Vec<String> {
     see(app, "\nsearch conversations ");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     loop {
         let picks = app.picks();
         if picks.len() == rows {

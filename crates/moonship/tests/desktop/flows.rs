@@ -140,7 +140,7 @@ fn agent_row(app: &mut App, name: &str) -> Option<String> {
 
 #[track_caller]
 fn agent_reads(app: &mut App, name: &str, wanted: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let deadline = patience();
     while agent_row(app, name).as_deref() != Some(wanted) {
         assert!(std::time::Instant::now() < deadline, "{name} is no {wanted:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));

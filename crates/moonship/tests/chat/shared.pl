@@ -330,7 +330,8 @@ sub hear {
         note($t, 'thread/status/changed', status => activity($t));
         note($t, 'turn/started', turn => shown_turn($t->{turn}));
         my $item = started($t, { type => 'contextCompaction' });
-        return after(0.1, sub { done($t, $item); ended($t, 'completed') });
+        # Long enough to be seen at it on a busy computer.
+        return after(0.6, sub { done($t, $item); ended($t, 'completed') });
     }
     $not->(-32601, "unknown method $method") if defined $id;
 }

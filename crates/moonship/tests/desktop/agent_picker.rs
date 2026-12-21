@@ -86,7 +86,7 @@ fn rows(app: &mut App) -> Vec<String> {
 /// Waits for the rows to be these.
 #[track_caller]
 fn rows_are(app: &mut App, wanted: &[&str]) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     while rows(app) != wanted {
         assert!(std::time::Instant::now() < deadline, "rows {:?}, not {wanted:?}: {}", rows(app), app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));

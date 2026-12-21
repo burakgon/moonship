@@ -28,7 +28,9 @@ fn window(host: &Client) -> App {
     terminal_in(host, "Orbit", "Shell");
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    // Its profiles come with its projects: until then the picker offers the
+    // agents that are installed, which have no models to choose.
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 ") && app.scene().contains("\nprojects-ready\n"));
     app
 }
 
@@ -132,7 +134,7 @@ fn claude_started(host: &Client) -> String {
 /// Waits until Claude Code's stand-in is started with `argv`.
 #[track_caller]
 fn claude_starts(host: &Client, argv: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     while claude_started(host) != argv {
         assert!(std::time::Instant::now() < deadline, "started with {:?}, not {argv:?}", claude_started(host));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -747,8 +749,8 @@ fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_comp
     reads(&mut app, "picker-starts line ", " whole | --verbose |  | --verbose");
     send_key(&mut app, RETURN, 0);
     until(|| args().trim() == "--verbose");
-    until(|| !std::fs::read_to_string(&file).unwrap().contains("model"));
-    assert!(!std::fs::read_to_string(&file).unwrap().contains("effort"));
+    // The two go one after the other.
+    until(|| std::fs::read_to_string(&file).is_ok_and(|file| !file.contains("model") && !file.contains("effort")));
 
     // Refused only at the start: the picker is gone, and its computer's
     // words are said where the tab was to be.

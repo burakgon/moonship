@@ -302,7 +302,7 @@ fn nothing_has_to_be_waited_for_and_several_are_on_their_way_at_once() {
     maybe_save_frame(&mut app, &host.0, "two-on-their-way");
     gate.open();
     // The window goes to the one the user waits for, and only there.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     while !(app.row("local.Second_thing").is_some_and(|row| row.front) && app.row("local.First_thing").is_some_and(|row| !row.front && row.terminal != "0")) {
         assert!(std::time::Instant::now() < deadline, "{}\n{}\n{}", app.scene(), git(&host, &["worktree", "list"]), host.ok(&["layout"]));
     }
@@ -505,7 +505,7 @@ fn a_folder_of_its_own_in_another_project_starts_from_its_own_branch() {
     pick(&mut app, "place", "own");
     until(|| !app.scene().contains("\nnew-place-menu "));
     let mut said = String::new();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let end = patience();
     while said != "New branch from main" && std::time::Instant::now() < end {
         said = chip(&mut app, "place");
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1591,7 +1591,7 @@ fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_befor
 /// instead.
 #[track_caller]
 fn until_scene(app: &mut App, wanted: impl Fn(&str) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     loop {
         let scene = app.scene();
         if wanted(&scene) {

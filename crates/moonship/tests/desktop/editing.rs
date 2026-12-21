@@ -347,7 +347,7 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
         until(|| shown(&mut app) != empty);
         press(&mut app, TO_START.0, TO_START.1);
         press(&mut app, 0, BACKSPACE);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = patience();
         while shown(&mut app) != empty {
             assert!(Instant::now() < deadline, "{tool} keeps some of its text: {}", app.scene());
             std::thread::sleep(Duration::from_millis(20));

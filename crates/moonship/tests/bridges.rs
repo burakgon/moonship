@@ -869,9 +869,16 @@ fn a_bridge_killed_in_the_middle_of_a_turn_loses_nothing_said_and_sends_nothing_
     assert_eq!(read, pair.there.ok(&["chat", "read", id, "--json"]));
 }
 
+/// Until when a test waits for what is to come: far longer than it takes,
+/// for a machine that runs a hundred of them at once. What comes ends the
+/// wait, so no test is slower for it.
+fn patience() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(20)
+}
+
 #[track_caller]
 fn until(mut condition: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     while !condition() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -890,7 +897,7 @@ fn rows_of(host: &Client, terminal: &str) -> String {
 /// tells what it showed instead.
 #[track_caller]
 fn until_written(host: &Client, terminal: &str, words: &str) {
-    let (words, deadline) = (words.replace(' ', ""), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    let (words, deadline) = (words.replace(' ', ""), patience());
     loop {
         let screen = rows_of(host, terminal);
         if screen.contains(&words) {
@@ -909,7 +916,7 @@ fn dropped(path: &std::path::Path) -> String {
 /// Waits until the scene has these words, and tells what it had instead.
 #[track_caller]
 fn see(app: &mut App, what: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let deadline = patience();
     loop {
         let scene = app.scene();
         if scene.contains(what) {
@@ -1682,7 +1689,7 @@ echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
         "cd project && echo ready && exec cat",
     ]);
     let id = parent.trim();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = patience();
     while !pair.run(&["--on", "studio", "read", id]).contains("ready") {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1834,7 +1841,7 @@ impl App {
     /// thing once it was told of it, and that is another program's to tell.
     #[track_caller]
     fn click(&mut self, what: &str) {
-        let (command, deadline) = (format!("click-on {what}"), std::time::Instant::now() + std::time::Duration::from_secs(8));
+        let (command, deadline) = (format!("click-on {what}"), patience());
         loop {
             let answer = self.answer(&command);
             if answer.starts_with("ok") {
@@ -1910,7 +1917,7 @@ impl App {
             self.ask("command 84");
         }
         // A press may first put away a question that came by itself.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let deadline = patience();
         until(|| self.scene().contains("\nbutton new-tab "));
         while !self.scene().contains("\nagent-picker open ") {
             assert!(std::time::Instant::now() < deadline, "no card: {}", self.scene());
@@ -1961,7 +1968,7 @@ impl App {
     /// The line that presses the row that reads so, once it is there.
     #[track_caller]
     fn press_on_pick(&mut self, reads: &str) -> String {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let deadline = patience();
         let wanted = |row: &String| row.trim_start_matches('*').strip_prefix(reads).is_some_and(|rest| rest.is_empty() || rest.starts_with(" | "));
         let at = loop {
             if let Some(at) = self.picks().iter().filter(|row| !row.starts_with('[')).position(wanted) {

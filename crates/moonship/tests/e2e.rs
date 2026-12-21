@@ -9321,6 +9321,8 @@ fn an_agent_run_from_a_shell_ends_when_the_shell_takes_the_terminal_back() {
     ms.crash_core();
     assert_eq!(ms.ok(&["status"]), "");
     ms.ok(&["write", &shell, "\x03"]);
+    // What is typed before it is gone would go with it.
+    ms.wait_for_screen(&shell, |rows| rows.iter().rev().find(|row| !row.is_empty()).is_some_and(|row| row.ends_with('$')));
     // One guessed to be one, too.
     ms.ok(&["write", &shell, "sh -c \"printf '\\033]9;Ready\\033\\\\\\\\'; read x\"\r"]);
     wait_until_status_is(&ms, &format!("{shell}\tblocked\t-\t-\tReady\tinferred\n"));

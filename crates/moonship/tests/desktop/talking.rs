@@ -521,7 +521,7 @@ fn a_draft_stays_with_its_chat_when_the_window_closes() {
     drop(app);
     let mut app = open(&host);
     see(&mut app, "\ntalk-composer ");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = patience();
     while composer(&mut app) != "half a thought, then more" {
         assert!(std::time::Instant::now() < deadline, "the draft is {:?}", composer(&mut app));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -657,7 +657,7 @@ fn phone(host: &Client, terminal: &str, tells: Option<(&str, &str)>) -> (Option<
 /// draft that says `words`, and tells what it was told instead.
 #[track_caller]
 fn phones_told(host: &Client, terminal: &str, words: &str) {
-    let (wanted, deadline) = (format!(r#""draft":{{"text":"{words}""#), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    let (wanted, deadline) = (format!(r#""draft":{{"text":"{words}""#), patience());
     loop {
         let (draft, _) = phone(host, terminal, None);
         if draft.as_deref().is_some_and(|d| d.contains(&wanted)) {
@@ -671,7 +671,7 @@ fn phones_told(host: &Client, terminal: &str, words: &str) {
 /// The chat a Terminal shows, by its id, once the Terminal says it holds
 /// one.
 fn chat_of(host: &Client, terminal: &str) -> String {
-    let (prefix, deadline) = (format!("chat {terminal} "), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    let (prefix, deadline) = (format!("chat {terminal} "), patience());
     loop {
         let layout = host.ok(&["layout"]);
         if let Some(chat) = layout.lines().find_map(|l| l.strip_prefix(prefix.as_str())) {
@@ -758,7 +758,7 @@ fn a_draft_the_chat_would_not_keep_stays_in_the_field_over_a_phones_until_it_is_
     assert_eq!(composer(&mut app), "kept here alone");
     let (_, answer) = phone(&host, &id, Some(("phone-2", "a phone's later words")));
     assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = patience();
     while composer(&mut app) != "a phone's later words" {
         assert!(std::time::Instant::now() < deadline, "the field holds {:?}", composer(&mut app));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1231,14 +1231,14 @@ fn a_card_that_comes_while_one_types_takes_no_key_for_a_moment() {
     until(|| !app.scene().contains("\ntalk-ask i0 "));
     see(&mut app, "\ntalk-composer ");
     // Typing as the card comes: its keys wait a second and a half.
-    let started = std::time::Instant::now();
+    let deadline = patience();
     let shown = loop {
         app.ask("commit a");
         let scene = app.scene();
         if scene.contains("talk-ask i3") {
             break scene;
         }
-        assert!(started.elapsed() < std::time::Duration::from_secs(8), "no card");
+        assert!(std::time::Instant::now() < deadline, "no card");
     };
     let seen = std::time::Instant::now();
     assert!(shown.contains("guarded true"), "{shown}");
@@ -1704,7 +1704,7 @@ fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
     // It sets no title: its tab has its name for as long as it is there.
     let called = |app: &mut App, name: &str| {
         let mut tab = String::new();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let deadline = patience();
         while !tab.ends_with(&format!(" {name}")) {
             assert!(std::time::Instant::now() < deadline, "not {name}: {tab}");
             tab = app.scene().lines().find(|l| l.starts_with(&format!("tab {id} "))).unwrap_or_default().to_owned();
@@ -1970,10 +1970,10 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     app.ask("commit For later");
     // Typed on as the card comes, it is for the composer still.
     host.ok(&["write", &id, "ask one\r"]);
-    let started = std::time::Instant::now();
+    let deadline = patience();
     while !app.scene().contains("\ntalk-ask ") {
         press(&mut app, 0x2d, 0, ["n", "n", "N"]);
-        assert!(started.elapsed() < std::time::Duration::from_secs(8), "no card");
+        assert!(std::time::Instant::now() < deadline, "no card");
         std::thread::sleep(std::time::Duration::from_millis(40));
     }
     press(&mut app, 0x12, 0, ["1", "1", "!"]);
@@ -2146,7 +2146,7 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     until(|| app.scene().lines().any(|l| l.starts_with("picker-open-as chat ") && l.ends_with(" chosen")));
     app.pick("Claude Code");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     while chats() == 0 {
         assert!(std::time::Instant::now() < deadline, "no chat: {}\n{}", host.ok(&["layout"]), app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -2268,7 +2268,7 @@ fn typed_while_on_its_way(app: &mut App, host: &Client) {
         id
     };
     let id = typed_ahead(app, &["commit typed while it came".to_owned()]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     loop {
         let scene = app.scene();
         if written(&scene).as_deref() == Some("typed while it came") {
@@ -2279,7 +2279,7 @@ fn typed_while_on_its_way(app: &mut App, host: &Client) {
     }
     let [down, up] = pressed(0x24, 0, ["\r"; 3]);
     let id = typed_ahead(app, &["commit sent while it came".to_owned(), down, up]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     while !app.scene().contains("You said: sent while it came") {
         assert!(std::time::Instant::now() < deadline, "not sent: {}\nthe chat's Terminal: {}", app.scene(), host.ok(&["read", &id]));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -2354,7 +2354,7 @@ fn what_is_typed_while_a_chat_from_the_new_work_page_is_on_its_way_is_written_in
         id = chats().into_iter().find(|chat| !before.contains(chat)).unwrap_or_default();
         !id.is_empty()
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     loop {
         let scene = app.scene();
         if written(&scene).as_deref() == Some("typed while it came") {
@@ -2446,7 +2446,7 @@ fn search_finds_an_agent_as_a_chat_and_in_a_terminal() {
     see(&mut app, "\nbutton new-tab ");
     // The window learns which agents can be a chat from its list of
     // projects, a moment after it opens.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     let picks = loop {
         app.search("claude");
         let picks = app.picks();
@@ -3327,6 +3327,8 @@ fn words_written_for_a_question_taken_back_wait_in_the_field_and_come_back_with_
     see(&mut app, "\ntalk-ask i5 0 0 0 0 choose");
     see(&mut app, " written only when idle\n");
     assert_eq!(written(&app.scene()).as_deref(), Some(""), "{}", app.scene());
+    // A question that has just come takes no Return yet.
+    see(&mut app, "guarded false");
     press(&mut app, 0x24, 0, ["\r"; 3]);
     until(|| answer_of(&host, &id, "i5").is_some());
     let answer = answer_of(&host, &id, "i5").unwrap();
@@ -3419,10 +3421,10 @@ fn a_question_answered_and_asked_again_is_asked_anew() {
     press(&mut app, 0x13, 0, ["2", "2", "\""]);
     until(|| answer_of(&host, &id, "i3").is_some());
     // Words for the field, typed as the same question comes again.
-    let started = std::time::Instant::now();
+    let deadline = patience();
     while !app.scene().contains("\ntalk-ask i5 ") {
         type_keys(&mut app, "n", std::time::Duration::from_millis(40));
-        assert!(started.elapsed() < std::time::Duration::from_secs(8), "no second card");
+        assert!(std::time::Instant::now() < deadline, "no second card");
     }
     press(&mut app, 0x24, 0, ["\r"; 3]);
     std::thread::sleep(std::time::Duration::from_millis(1000));

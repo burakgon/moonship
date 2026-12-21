@@ -661,7 +661,11 @@ fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
         assert!(Instant::now() < deadline, "the layout still names the chat: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(!ms.dir.join(format!("run/chat/{id}.sock")).exists() || ms.ok(&["chat", "list"]).is_empty());
+    // Its keeper leaves after its Terminal, and nobody finds it then.
+    while ms.dir.join(format!("run/chat/{id}.sock")).exists() && !ms.ok(&["chat", "list"]).is_empty() {
+        assert!(Instant::now() < deadline, "the chat is still there: {}", ms.ok(&["chat", "list"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

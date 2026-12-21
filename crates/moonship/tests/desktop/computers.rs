@@ -28,7 +28,7 @@ fn rows(app: &mut App) -> Vec<String> {
 fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &str) {
     let (computer, _) = name.split_once('.').unwrap();
     see(app, &format!("active-computer {computer} "));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let deadline = patience();
     while !app.row(name).is_some_and(|row| row.front) || !app.scene().contains(&format!("\npane {id} ")) {
         assert!(std::time::Instant::now() < deadline, "{name} is not in front: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));

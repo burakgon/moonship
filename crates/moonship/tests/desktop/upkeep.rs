@@ -36,6 +36,9 @@ fn tree(host: &Client, slug: &str) -> PathBuf {
 fn start(host: &Client, row: &str) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
+    // A row that stands for its Terminals until then has nothing to rename
+    // or to delete.
+    see(&mut app, "\nprojects-ready\n");
     see(&mut app, &format!("\nworkspace {row} "));
     app
 }

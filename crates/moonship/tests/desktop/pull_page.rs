@@ -136,7 +136,7 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     see(&mut app, " Squash and Merge Anyway\n");
     assert!(app.scene().contains("1 required check failed. Merge anyway?"), "{}", app.scene());
     let sent_and_shown = |scene: &str| scene.lines().any(|line| line.starts_with("pr reply-0 ") && line.ends_with(" text "));
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let end = patience();
     while !sent_and_shown(&app.scene()) {
         assert!(std::time::Instant::now() < end, "the reply's answer never came: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -195,14 +195,14 @@ fn the_pull_requests_tab_gives_the_front_away_and_comes_back_as_it_was() {
     let pull = front(&app.scene());
     assert!(pull.starts_with("pull-tab "), "{}", app.scene());
     let back = |app: &mut App, how: &str| {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let end = patience();
         while front(&app.scene()) == pull {
             assert!(std::time::Instant::now() < end, "{how}: the pull request's tab kept the front: {}", app.scene());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(app.scene().lines().any(|line| line.starts_with(&format!("{pull} "))), "{how}: its tab left the strip: {}", app.scene());
         app.click(&pull);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let end = patience();
         while front(&app.scene()) != pull || !app.scene().contains(" text Half a thought\n") {
             assert!(std::time::Instant::now() < end, "{how}: it did not come back as it was: {}", app.scene());
             std::thread::sleep(std::time::Duration::from_millis(20));

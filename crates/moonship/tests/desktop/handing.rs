@@ -66,7 +66,7 @@ fn kept_its_notes(app: &mut App) {
 /// and without the Return that would send them.
 #[track_caller]
 fn takes(app: &mut App, host: &Client, id: &str, wanted: &[&str]) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    let deadline = patience();
     while !given(host, id).ends_with("\x1b[201~") {
         assert!(std::time::Instant::now() < deadline, "{id} has {:?}\n{}", given(host, id), app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -163,6 +163,8 @@ fn notes_that_were_not_sent_are_there_for_the_next_window_and_stay_once_sent() {
     app.click("change save");
     app.click("notes-head send");
     takes(&mut app, &host, &codex, &["notes.txt", "Why twice?", "And this"]);
+    // The window writes down that they went once it is told so.
+    until(|| !app.scene().contains("notes-head send "));
     drop(app);
     // Sent, they are still on their lines for the next window, until
     // they are resolved; none waits to be sent.
@@ -278,7 +280,7 @@ fn notes_on_another_computers_files_go_to_the_agent_there() {
 fn file_note(app: &mut App, line: usize, text: &str) {
     // The lines under a card just made move down with it: the press goes
     // where the line stays, and again until the line is the one chosen.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     loop {
         let at = rect_of(&app.scene(), &format!("file-line {line} "));
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -324,7 +326,7 @@ fn sent_card(app: &mut App) -> Option<String> {
 /// Waits until the agent was given `pastes` pastes in all.
 #[track_caller]
 fn pasted(host: &Client, id: &str, pastes: usize) -> String {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = patience();
     loop {
         let given = given(host, id);
         if given.matches("\x1b[201~").count() >= pastes {
