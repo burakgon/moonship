@@ -563,7 +563,7 @@ impl PullPage {
         if review > 0 {
             let pending = self.pending();
             let r = Rect { x: right - review, width: review, ..at };
-            let state = State { pressed: self.review.is_some() || self.held == Some(Spot::Review), ..State::hover(d.lit(Spot::Review)) };
+            let state = State { pressed: self.review.as_ref().is_some_and(|review| review.open) || self.held == Some(Spot::Review), ..State::hover(d.lit(Spot::Review)) };
             look::select_counted(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, "Review", pending, state, d.theme);
             d.hit(Spot::Review, r);
             let _ = writeln!(d.words, "pr review {r} {}", if pending > 0 { format!("Review {pending}") } else { "Review".to_owned() });

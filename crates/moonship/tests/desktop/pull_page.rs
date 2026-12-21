@@ -391,6 +391,24 @@ fn a_review_refused_keeps_its_words_to_send_again() {
     assert!(app.scene().contains(" text Reads well.\n") && !writes(&host).contains("addPullRequestReview"), "{}", app.scene());
 }
 
+/// The review's card put away, by Esc, by its button or by a press beside it,
+/// comes back with the words written in it.
+#[test]
+fn a_review_put_away_comes_back_with_its_words() {
+    let host = Client::new();
+    let mut app = reviewing(&host);
+    for away in ["key down 35 0 1b 1b 1b", "pr review", "pr tab-checks"] {
+        if away.starts_with("key ") {
+            app.ask(away);
+        } else {
+            app.click(away);
+        }
+        until(|| !app.scene().contains("\npr review-card "));
+        app.click("pr review");
+        see(&mut app, " focus text Reads well.\n");
+    }
+}
+
 /// A review taken goes once, and its card is put away.
 #[test]
 fn a_review_taken_went_once_and_its_card_is_put_away() {

@@ -81,9 +81,20 @@ pub(super) struct Review {
     pub editor: Editor,
     pub verdict: u8,
     pub sending: bool,
+    /// Whether its card shows; put away it keeps what is in it.
+    pub open: bool,
 }
 
 impl Review {
+    pub fn new() -> Review {
+        Review { editor: Editor::commit(String::new()), verdict: 0, sending: false, open: false }
+    }
+
+    /// Whether there is something in it to keep.
+    pub fn begun(&self) -> bool {
+        self.sending || self.verdict != 0 || !self.editor.field.value.trim().is_empty()
+    }
+
     /// Whether Submit Review sends it, with `pending` line comments
     /// waiting: not while it is on its way; changes asked for say which;
     /// a comment has words or line comments.
@@ -454,7 +465,7 @@ impl PullPage {
     /// The card of a review, under Review: its words, the three verdicts,
     /// what goes with it, and Submit Review.
     pub(super) fn review_card(&self, d: &mut Draw<'_>, page: &Page, under: Rect, sheet: Rect) -> Option<Rect> {
-        let review = self.review.as_ref()?;
+        let review = self.review.as_ref().filter(|review| review.open)?;
         let c = d.theme.chrome;
         let w = d.px(382.).min(sheet.width - d.px(32.));
         let x = (under.x + under.width - w).max(sheet.x + d.px(16.));
@@ -715,11 +726,8 @@ impl PullPage {
                 Outcome::Stay
             }
             Spot::Review => {
-                if self.review.take().is_none() {
-                    self.review = Some(Review { editor: Editor::commit(String::new()), verdict: 0, sending: false });
-                    self.focus = Some(Spot::ReviewField);
-                } else if self.focus == Some(Spot::ReviewField) {
-                    self.focus = None;
+                if !self.leave_review() {
+                    self.open_review();
                 }
                 Outcome::Stay
             }

@@ -282,7 +282,7 @@ pub struct PullPage {
     /// What its agent is told, and whether this one says so itself.
     tell: String,
     tell_own: bool,
-    /// The review being written, while its card is open.
+    /// The review being written; its card may be put away with words in it.
     review: Option<tab::Review>,
     /// One's own comment being changed, by id; one about to be deleted.
     changing: Option<(String, Editor)>,
@@ -982,10 +982,7 @@ impl PullPage {
                 if !key.composing {
                     match key.code {
                         0x35 if self.armed.take().is_some() => return Outcome::Stay,
-                        0x35 if self.review.take().is_some() => {
-                            self.focus = None;
-                            return Outcome::Stay;
-                        }
+                        0x35 if self.leave_review() => return Outcome::Stay,
                         0x35 if self.typing() => {
                             self.focus = None;
                             return Outcome::Stay;
@@ -1212,8 +1209,8 @@ impl PullPage {
         }
         // A press away from the review's card puts it away, its words kept
         // for the next open.
-        if self.review.is_some() && !matches!(spot, Spot::Review | Spot::ReviewField | Spot::Verdict(_) | Spot::Submit | Spot::ReviewAway) {
-            self.review = None;
+        if !matches!(spot, Spot::Review | Spot::ReviewField | Spot::Verdict(_) | Spot::Submit | Spot::ReviewAway) {
+            self.leave_review();
         }
         if let Some(outcome) = self.press_tab(view, spot, scene) {
             view.request_frame();
@@ -1549,14 +1546,27 @@ impl PullPage {
         }
     }
 
-    /// The last item of the menu under the strip's first button where a
-    /// merge is held back: "Merge Anyway…".
-    /// Opens the card of a review, as Review on the list's row asks.
+    /// Opens the card of a review, as Review on the list's row asks too,
+    /// with what was written in it before.
     pub fn open_review(&mut self) {
-        if self.review.is_none() {
-            self.review = Some(tab::Review { editor: Editor::commit(String::new()), verdict: 0, sending: false });
+        let review = self.review.get_or_insert_with(tab::Review::new);
+        if !std::mem::replace(&mut review.open, true) {
             self.focus = Some(Spot::ReviewField);
         }
+    }
+
+    /// Puts the review's card away; what is written or chosen in it waits
+    /// for the next open. True where the card was open.
+    fn leave_review(&mut self) -> bool {
+        let Some(review) = self.review.as_mut().filter(|review| review.open) else { return false };
+        review.open = false;
+        if !review.begun() {
+            self.review = None;
+        }
+        if self.focus == Some(Spot::ReviewField) {
+            self.focus = None;
+        }
+        true
     }
 
     /// The first item of the arrow's menu where the head asks the agent to
@@ -1568,6 +1578,8 @@ impl PullPage {
         (fixing && answering && self.agent.is_some()).then(|| format!("Ask {} to Answer the Review", self.agent_title()))
     }
 
+    /// The last item of the menu under the strip's first button where a
+    /// merge is held back: "Merge Anyway…".
     pub fn anyway(&self) -> Option<&'static str> {
         let page = self.page.as_ref()?;
         (self.holds(page).is_some() && page.mergeable != "no" && page.queue == 0 && page.auto.is_none() && !page.queue_required).then_some("Merge Anyway…")
@@ -2497,5 +2509,28 @@ mod tests {
         let line = "a FAILED b FAILED";
         assert_eq!(log_runs(line).into_iter().map(|(words, _)| words).collect::<String>(), line);
         assert_eq!([duration(48), duration(65), duration(134), duration(3720), duration(0)], ["48s", "1m 05s", "2m 14s", "1h 02m", ""]);
+    }
+
+    /// A review's card put away keeps what is in it for the next open, also
+    /// while it is on its way; one with nothing in it leaves nothing.
+    #[test]
+    fn a_review_put_away_waits_with_its_words_and_its_verdict_for_the_next_open() {
+        let mut page = PullPage::new(Connection::default(), "ws".into(), 128, String::new());
+        page.open_review();
+        assert!(page.focus == Some(Spot::ReviewField) && page.leave_review());
+        assert!(page.review.is_none() && page.focus.is_none() && !page.leave_review());
+        page.open_review();
+        let review = page.review.as_mut().unwrap();
+        (review.editor, review.verdict) = (Editor::commit("The second read is one too many.".into()), 2);
+        assert!(page.leave_review() && !page.leave_review());
+        assert!(page.review.as_ref().is_some_and(|review| !review.open));
+        page.open_review();
+        let review = page.review.as_mut().unwrap();
+        assert_eq!((review.editor.field.value.as_str(), review.verdict, review.open), ("The second read is one too many.", 2, true));
+        assert!(page.focus == Some(Spot::ReviewField));
+        // On its way it is kept too: refused, its words are there to be sent again.
+        let review = page.review.as_mut().unwrap();
+        (review.editor, review.verdict, review.sending) = (Editor::commit(String::new()), 0, true);
+        assert!(page.leave_review() && page.review.as_ref().is_some_and(|review| review.sending));
     }
 }
