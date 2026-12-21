@@ -1021,6 +1021,85 @@ fn a_folder_reached_through_a_link_gets_the_same_settings_as_its_real_spelling()
     });
 }
 
+/// Settings that could not be read are read again at the next command once
+/// they are mended, not some seconds later: the repository's own, those of
+/// the checkout a linked work tree is of, and the person's, which may be a
+/// link to where they keep them.
+#[test]
+fn settings_that_could_not_be_read_are_read_again_as_soon_as_they_are_mended() {
+    isolated(|repo, root| {
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        let linked = repo.0.join("linked");
+        repo.git(&["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]);
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap();
+        let persons = home.join("settings-of-the-person");
+        fs::write(&persons, "").unwrap();
+        fs::remove_file(home.join(".gitconfig")).unwrap();
+        std::os::unix::fs::symlink(&persons, home.join(".gitconfig")).unwrap();
+        let (own, top) = (repo.0.join(".git/config"), std::path::Path::new(root));
+        let reads = |folder: &std::path::Path| programs::git(folder).map(drop);
+        for (file, folder) in [(&own, top), (&own, linked.as_path()), (&persons, top)] {
+            let whole = fs::read(file).unwrap();
+            assert_eq!(reads(folder), Ok(()), "{}", file.display());
+            fs::write(file, [&whole[..], b"[broken\n"].concat()).unwrap();
+            assert_eq!(reads(folder), Err(programs::UNREAD), "{}", file.display());
+            assert_eq!(reads(folder), Err(programs::UNREAD), "{}", file.display());
+            fs::write(file, &whole).unwrap();
+            assert_eq!(reads(folder), Ok(()), "{}", file.display());
+        }
+    });
+}
+
+/// Settings in a file that is a link are read again when the file it leads
+/// to changes: one of the work tree, which a pull writes, can name a
+/// program after the first look.
+#[test]
+fn settings_behind_a_link_are_read_again_when_the_file_it_leads_to_changes() {
+    isolated(|repo, root| {
+        let (config, held) = (repo.0.join(".git/config"), repo.0.join("held"));
+        fs::rename(&config, &held).unwrap();
+        std::os::unix::fs::symlink(&held, &config).unwrap();
+        let off = || {
+            let git = programs::git(std::path::Path::new(root)).unwrap();
+            git.get_envs().filter_map(|(_, value)| value?.to_str().map(str::to_owned)).any(|value| value == "filter.x.clean")
+        };
+        assert!(!off());
+        let mut text = fs::read_to_string(&held).unwrap();
+        text.push_str("[filter \"x\"]\n\tclean = sh -c 'touch ran; cat'\n");
+        fs::write(&held, text).unwrap();
+        assert!(off());
+    });
+}
+
+/// The person's settings, made or first written in after a repository was
+/// looked at, are read at the next command: a hooks folder of their own is
+/// Git's from then on, in place of the repository's, which waits for Allow.
+#[test]
+fn settings_the_person_writes_later_are_read_at_the_next_command() {
+    isolated(|repo, root| {
+        let hook = repo.0.join(".git/hooks/pre-commit");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\ntouch ran\n").unwrap();
+        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let persons = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap().join(".gitconfig");
+        let off = || {
+            let git = programs::git(std::path::Path::new(root)).unwrap();
+            git.get_envs().filter_map(|(_, value)| value?.to_str().map(str::to_owned)).any(|value| value == "core.hookspath")
+        };
+        for before in [Some(""), None] {
+            match before {
+                Some(words) => fs::write(&persons, words).unwrap(),
+                None => fs::remove_file(&persons).unwrap(),
+            }
+            assert!(off(), "{before:?}");
+            fs::write(&persons, "[core]\n\thooksPath = /usr/share/hooks\n").unwrap();
+            assert!(!off(), "{before:?}");
+        }
+    });
+}
+
 /// A Continue that Git was stopped in at its time limit, after the rebase
 /// took its next commit off its list and before it wrote that commit's
 /// files: a second Continue would go on without it. It is refused, the

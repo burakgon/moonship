@@ -95,6 +95,8 @@ pub(super) enum Offer {
     VoiceRemoteDownload(String, String),
     /// What the file in front does of itself.
     File(crate::app::files::Item),
+    /// Search keeps to the conversations of the project in front, or not.
+    SearchHere(bool),
     /// What is done to a computer of the card, and the network its code is
     /// for.
     Computer(String, Choice),
@@ -354,6 +356,16 @@ impl Menu {
         }
     }
 
+    /// Go to Line, which has a key of the file's own until the person gives
+    /// the command one.
+    fn go_to_line(&mut self, offer: Offer) {
+        self.keyed("Go to Line…", offer, Command::GoToLine);
+        let own = file_key("Go to Line");
+        if crate::app::shortcuts::label(Command::GoToLine).is_empty() && !own.is_empty() {
+            self.key(&own);
+        }
+    }
+
     /// Whether it has no item yet.
     pub(super) fn is_empty(&self) -> bool {
         self.items.iter().all(|item| matches!(item, MenuItem::Separator))
@@ -610,15 +622,47 @@ impl Viewer {
         self.offer(view, menu);
     }
 
-    /// What else can be done with the file in front: its path, its folder,
-    /// reading it again, and Markdown read or its source.
+    /// What else can be done with the file in front, under its "…": find
+    /// in it and go to a line, with their keys; a note and who changed the
+    /// line; its views where the head has no room for them; its path and
+    /// reading it again; where else it shows.
     pub(super) fn more_menu(&mut self, view: View, under: Rect) {
+        use crate::app::files::Item;
         let mut menu = Menu::new();
         let Some(file) = self.files.as_deref() else { return };
         let items = file.items();
-        if let Some((_, full)) = file.places() {
+        let of = |kinds: &'static [Item]| items.iter().filter(move |(_, item, _)| kinds.contains(item));
+        for &(title, item, _) in of(&[Item::Find, Item::GoTo]) {
+            match item {
+                Item::Find => menu.keyed(title, Offer::File(item), Command::Find),
+                _ => menu.go_to_line(Offer::File(item)),
+            }
+        }
+        menu.rule();
+        for &(title, item, _) in of(&[Item::Note, Item::Notes, Item::SendNotes, Item::Blame]) {
+            use crate::app::line_notes::head;
+            match item {
+                Item::SendNotes => menu.add(head::send_words(&file.notes_head, false), Offer::File(item)),
+                _ => menu.add(title, Offer::File(item)),
+            }
+            if item == Item::Notes && file.notes_head.unresolved > 0 {
+                menu.key(&file.notes_head.unresolved.to_string());
+            }
+        }
+        menu.rule();
+        for &(title, item, shown) in of(&[Item::Source, Item::Both, Item::Preview, Item::Table]) {
+            menu.choose(title, shown, Offer::File(item));
+        }
+        menu.rule();
+        let places = file.places();
+        if let Some((_, full)) = &places {
             menu.add("Copy Path", Offer::Copy(full.clone()));
-            menu.add(items[0].0, Offer::File(items[0].1));
+            for &(title, item, _) in of(&[Item::Reload]) {
+                menu.add(title, Offer::File(item));
+            }
+        }
+        menu.rule();
+        if let Some((_, full)) = places {
             if !self.connection.remote() {
                 menu.add(REVEAL, Offer::Reveal(full));
             }
@@ -626,10 +670,7 @@ impl Viewer {
                 self.editor_items(&mut menu, target);
             }
         }
-        menu.rule();
-        for &(title, item) in &items[1..] {
-            menu.add(title, Offer::File(item));
-        }
+        menu.end();
         self.offer_at(view, menu, Some(under));
     }
 
@@ -748,7 +789,7 @@ impl Viewer {
             menu.add("Select All", Offer::Command(Command::SelectAll));
             menu.rule();
             menu.keyed("Find…", Offer::Command(Command::Find), Command::Find);
-            menu.keyed("Go to Line…", Offer::Command(Command::GoToLine), Command::GoToLine);
+            menu.go_to_line(Offer::Command(Command::GoToLine));
             menu.rule();
             if notes {
                 menu.add("Add Note…", Offer::File(crate::app::files::Item::Note));
@@ -1152,8 +1193,15 @@ impl Viewer {
                 }
             }
             Offer::File(item) => {
-                if let Some(file) = &mut self.files {
-                    file.choose(view, item);
+                let did = self.files.as_deref_mut().map(|file| file.choose(view, item));
+                // The notes have a menu of their own, or go to an agent.
+                if let Some(crate::app::files::Outcome::Notes(press)) = did {
+                    self.notes_pressed(view, press);
+                }
+            }
+            Offer::SearchHere(here) => {
+                if let Some(finder) = &mut self.finding {
+                    finder.keep_to(view, here);
                 }
             }
             Offer::Pin(ids, pinned) => {
@@ -1277,4 +1325,11 @@ impl Viewer {
         }
         view.request_frame();
     }
+}
+
+/// The key a file gives one of its own jobs, as a menu shows it: ⌃G for Go
+/// to Line. None where this computer has none for it.
+fn file_key(does: &str) -> String {
+    let rows = crate::app::place_keys::place("file").map_or(&[][..], |place| place.rows);
+    rows.iter().filter(|row| row.does == does).find_map(|row| row.keys().first().map(crate::app::shortcuts::Chord::label)).unwrap_or_default()
 }

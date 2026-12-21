@@ -317,6 +317,10 @@ fn the_first_right_press_on_a_file_just_opened_shows_its_menu() {
     see(&mut app, "\nfile-line 1 ");
     app.right_click("file-line 1");
     assert_eq!(app.menu(), ["Select All", "Find…", "Go to Line…", "Add Note…"]);
+    // Go to Line has the file's own key, as in the head's "…".
+    let row = format!(" Go to Line… | {}", if cfg!(target_os = "macos") { "⌃G" } else { "Ctrl+G" });
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&row)), "{scene}");
 }
 
 #[test]

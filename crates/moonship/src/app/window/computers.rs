@@ -194,6 +194,22 @@ impl Fleet {
             .filter_map(|name| self.others.get(name).filter(|parked| parked.ready()).map(|parked| (name, &parked.bar)))
     }
 
+    /// Besides the computer in front, the saved ones that do not answer now,
+    /// by name; and whether one that does has its projects still to tell,
+    /// as each has right after it is connected.
+    pub(super) fn unlisted(&self, active: &Connection) -> (Vec<String>, bool) {
+        let mut telling = self.others.get("local").is_some_and(|parked| !parked.told || parked.bar.projects.untold());
+        let mut away = Vec::new();
+        for host in self.hosts.iter().filter(|host| host.name != active.name()) {
+            match self.others.get(&host.name).filter(|parked| parked.ready()) {
+                Some(parked) => telling |= parked.bar.projects.untold(),
+                None if host.state == "online" => telling = true,
+                None => away.push(crate::app::text_field::visible(&host.name)),
+            }
+        }
+        (away, telling)
+    }
+
     pub(super) fn bar(&self, route: &Connection) -> Option<&Bar> {
         self.others.get(route.name()).filter(|p| p.connection.same(route)).map(|p| &p.bar)
     }

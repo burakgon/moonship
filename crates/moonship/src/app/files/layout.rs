@@ -5,8 +5,10 @@ use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::{self, Icon},
+    look, page,
     renderer::{Align, Mark},
     sidebar::Rect,
+    menus::Command,
     text_field::{TextField, measure, visible},
     theme::{Rgb, Theme},
 };
@@ -31,6 +33,9 @@ pub(super) fn px(s: f64, n: f64) -> i32 {
 #[derive(Clone, Copy)]
 pub(super) struct Bounds {
     pub scale: f64,
+    /// All the room a file has in the window.
+    pub area: Rect,
+    /// What is worked in: the file, or the card of one on its way.
     pub panel: Rect,
     pub body: Rect,
     /// The line at the top: where the file is, and what can be done.
@@ -47,6 +52,25 @@ pub(super) struct Bounds {
 impl Bounds {
     pub fn new(f: &Files, area: Rect, scale: f64) -> Self {
         let p = |n| px(scale, n);
+        let mut bounds = Self::document(f, area, scale);
+        // A file on its way: a small card at the foot of where it will be,
+        // with what is typed before it is there.
+        if let Some(o) = f.visible_opening() {
+            let width = (area.width - p(24.)).min(p(460.)).max(0);
+            let head = p(36.) + p(17.) * (f.on_its_way(o, width, scale).lines.len() as i32 - 1).max(0);
+            let draft = if o.edited() { o.draft.height(width - p(16.), scale).min(p(84.)) } else { 0 };
+            let height = (head + draft).min(area.height);
+            let x = area.x + (area.width - width) / 2;
+            let y = (bottom(area) - height - p(16.)).max(area.y);
+            bounds.panel = rect(x, y, width, height);
+            bounds.head = rect(x, y, width, head);
+            bounds.body = rect(x + p(8.), y + head, width - p(16.), draft - p(6.));
+        }
+        bounds
+    }
+    /// Where the file in front is, whatever is on its way over it.
+    pub fn document(f: &Files, area: Rect, scale: f64) -> Self {
+        let p = |n| px(scale, n);
         let narrow = area.width < p(460.);
         let head = rect(area.x, area.y, area.width, p(32.));
         let searching = f.current().is_some_and(|e| e.find.is_some()) || f.going.is_some() || f.big_bar();
@@ -61,7 +85,7 @@ impl Bounds {
             0
         };
         let bar = rect(area.x, bottom(head), area.width, height);
-        let mut body = rect(area.x, bottom(bar) + p(2.), area.width, bottom(area) - bottom(bar) - p(2.));
+        let mut body = rect(area.x, bottom(bar) + p(4.), area.width, bottom(area) - bottom(bar) - p(4.));
         // Side by side, the source at the left and what it means at the
         // right; where there is no room for both, the source alone.
         let aside = (f.both() && area.width >= p(620.)).then(|| {
@@ -75,20 +99,7 @@ impl Bounds {
         let code = rect(body.x + gutter, body.y, body.width - gutter - p(if narrow { 9. } else { 18. }), body.height);
         let advance = measure("01234567890123456789", scale) as f64 / 20.;
         let cols = ((code.width - p(5.)).max(1) as f64 / advance.max(1.)).floor().max(1.) as usize;
-        let mut bounds = Self { scale, panel: area, body, head, bar, code, step: p(21.).max(1), cols, narrow, aside };
-        // A file on its way: a small card at the foot of where it will be,
-        // with what is typed before it is there.
-        if let Some(o) = f.visible_opening() {
-            let width = (area.width - p(24.)).min(p(460.)).max(0);
-            let draft = if o.edited() { o.draft.height(width - p(16.), scale).min(p(84.)) } else { 0 };
-            let height = (p(36.) + draft).min(area.height);
-            let x = area.x + (area.width - width) / 2;
-            let y = (bottom(area) - height - p(16.)).max(area.y);
-            bounds.panel = rect(x, y, width, height);
-            bounds.head = rect(x, y, width, p(36.));
-            bounds.body = rect(x + p(8.), y + p(36.), width - p(16.), draft - p(6.));
-        }
-        bounds
+        Self { scale, area, panel: area, body, head, bar, code, step: p(21.).max(1), cols, narrow, aside }
     }
     /// The bounds of what is beside the source, for its Markdown.
     pub fn reading(self) -> Self {
@@ -177,31 +188,21 @@ impl Canvas<'_> {
         self.p.text(r, title, style, Align::Center, ink);
         self.hit(a, r)
     }
-    /// Choices of which one is chosen, side by side up to `end`: where
-    /// they begin.
-    pub(super) fn segments(&mut self, end: i32, y: i32, height: i32, items: &[(Action, &str, bool)]) -> i32 {
-        let pad = self.px(10.);
-        let inset = self.px(2.);
-        let widths: Vec<i32> = items.iter().map(|(_, word, _)| (Style::Message.wide(word) * self.p.scale).ceil() as i32 + 2 * pad).collect();
-        let total = widths.iter().sum::<i32>() + 2 * inset;
-        let group = rect(end - total, y, total, height);
-        let ch = &self.theme.chrome;
-        self.p.fill(group, 8., tint(ch.label, 0x0e));
-        let mut x = group.x + inset;
-        for (&(a, word, chosen), width) in items.iter().zip(widths) {
-            let r = rect(x, y + inset, width, height - 2 * inset);
-            if chosen {
-                self.p.fill(r, 6., tint(ch.label, if self.theme.is_dark() { 0x26 } else { 0x1c }));
-            } else if self.hover == Some(a) {
-                self.p.fill(r, 6., tint(ch.label, 0x10));
+    /// The file's views, the one shown chosen, as the window's segmented
+    /// control, ending at `end` with its middle at `mid`: where it is, and
+    /// the one shown. The one shown takes no press.
+    pub(super) fn views(&mut self, end: i32, mid: i32, items: &[(Action, &'static str, bool)]) -> (Rect, &'static str) {
+        let words: Vec<&str> = items.iter().map(|(_, word, _)| *word).collect();
+        let (whole, each) = look::segments(&words, end, mid, self.p.scale);
+        let chosen = items.iter().position(|(.., on)| *on);
+        let hover = items.iter().position(|(a, ..)| self.hover == Some(*a));
+        look::segmented(&mut self.p, whole, &each, &words, chosen, hover, look::State::REST, self.theme);
+        for (&(a, _, on), r) in items.iter().zip(&each) {
+            if !on {
+                self.hit(a, *r);
             }
-            self.p.text(r, word, Style::Message, Align::Center, if chosen { ch.label } else { ch.secondary });
-            if !chosen {
-                self.hit(a, r);
-            }
-            x += width;
         }
-        group.x
+        (whole, chosen.map_or("", |at| items[at].1))
     }
     pub(super) fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
         let over = crate::app::look::lit(r, self.hover == Some(a));
@@ -233,10 +234,10 @@ impl Canvas<'_> {
 const ASK_KEY: &str = if cfg!(target_os = "macos") { "⌘⏎" } else { "Ctrl+⏎" };
 
 impl Files {
+    /// Lays the file in front out for where it is: also while another is on
+    /// its way over it, as the window changes its size.
     pub(super) fn fit(&mut self, b: Bounds) {
-        if self.opening.is_some() {
-            return;
-        }
+        let b = if self.opening.is_some() { Bounds::document(self, b.area, b.scale) } else { b };
         self.big_fit(b);
         let alone = self.preview.as_ref().is_some_and(|p| !p.both);
         self.settle_notes();
@@ -281,37 +282,20 @@ impl Files {
         let ch = &c.theme.chrome;
         card::small(b.panel, 12., b.scale, c.theme, c.p.marks);
         let head = b.head;
-        let mut end = right(head) - p(6.);
-        let mut button = |c: &mut Canvas, action, title: &str| {
-            let width = (Style::Tab.wide(title) * b.scale).ceil() as i32 + p(24.);
-            let r = rect(end - width, head.y + (head.height - p(26.)) / 2, width, p(26.));
-            end = r.x - p(6.);
+        let said = self.on_its_way(o, b.panel.width, b.scale);
+        for (action, title, x, width) in said.buttons {
+            let r = rect(head.x + x, head.y + (head.height - p(26.)) / 2, width, p(26.));
             c.button(action, r, title, Style::Tab, ch.label);
-        };
-        let name = visible(o.path.rsplit('/').next().unwrap_or(&o.path));
-        let wrong = self.issue.map(|issue| issue.message().to_owned()).or_else(|| self.notice().map(str::to_owned)).or_else(|| o.rejected.then(|| "Input too large. Paste again after opening.".to_owned()));
-        let (says, icon) = if o.confirming {
-            button(c, Action::Cancel, "Keep");
-            button(c, Action::Discard, "Discard");
-            ("Discard what you typed?".to_owned(), None)
-        } else {
-            button(c, Action::Cancel, "Cancel");
-            match wrong {
-                Some(wrong) => {
-                    if !self.busy() {
-                        button(c, Action::Refresh, "Retry");
-                    }
-                    (wrong, Some((Icon::Problem, ch.status[4])))
-                }
-                None if o.line > 1 => (format!("Opening {name} at line {}", o.line), Some((Icon::Spinner(o.step()), c.theme.accent()))),
-                None => (format!("Opening {name}"), Some((Icon::Spinner(o.step()), c.theme.accent()))),
-            }
-        };
-        let x = head.x + p(if icon.is_some() { 34. } else { 14. });
-        if let Some((icon, ink)) = icon {
+        }
+        if let Some(wrong) = said.wrong {
+            let (icon, ink) = if wrong { (Icon::Problem, ch.status[4]) } else { (Icon::Spinner(o.step()), c.theme.accent()) };
             c.p.sized(rect(head.x + p(12.), head.y, p(14.), head.height), icon, 14., ink);
         }
-        c.p.text(rect(x, head.y, end - x - p(4.), head.height), &says, Style::Tab, Align::Start, ch.label);
+        let (row, x) = (p(17.), head.x + said.x);
+        let y = head.y + (head.height - row * said.lines.len() as i32) / 2;
+        for (i, line) in said.lines.iter().enumerate() {
+            c.p.text(rect(x, y + row * i as i32, said.room, row), line, Style::Tab, Align::Start, ch.label);
+        }
         (o.edited() && b.body.height > 0).then(|| o.draft.draw_focused(&mut c.p, b.body, c.theme, "", !o.confirming))
     }
 
@@ -330,21 +314,22 @@ impl Files {
         if let Some(close) = self.tab_close {
             c.hit(Close, close);
         }
+        // "…" ends it: Find and Go to Line are in it, with their keys.
         let more = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
         c.icon(More, more, Icon::More, 16.);
+        self.more_at.set(Some(more));
         end = more.x - p(8.);
-        if self.outside.is_none() {
-            let find = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
-            c.icon(Find, find, Icon::Search, 15.);
-            end = find.x - p(8.);
-        }
         // Markdown as its source, as it is meant, or both side by side; an
-        // SVG as its source or its picture.
+        // SVG as its source or its picture. Where the head has no room for
+        // them, "…" has them.
+        self.views_at.set(None);
         if (self.markdown() || self.svg()) && self.outside.is_none() && head.width >= p(640.) {
             let alone = self.preview.as_ref().is_some_and(|p| !p.both);
             let meant = if self.svg() { "Picture" } else { "Preview" };
             let modes = [(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, meant, alone)];
-            end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
+            let views = c.views(end, head.y + head.height / 2, &modes);
+            end = views.0.x - p(page::GAP);
+            self.views_at.set(Some(views));
         } else if self.svg_name() && !self.svg() && head.width >= p(480.) {
             // Elsewhere than on a Mac, nothing here draws an SVG.
             let said = "Source only";
@@ -355,13 +340,40 @@ impl Files {
         // A CSV or TSV file as its source or as its table.
         if self.tabular() && head.width >= p(480.) {
             let modes = [(Source, "Source", self.table.is_none()), (TableView, "Table", self.table.is_some())];
-            end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
+            let views = c.views(end, head.y + head.height / 2, &modes);
+            end = views.0.x - p(page::GAP);
+            self.views_at.set(Some(views));
         }
+        let wide = |words: &str| (Style::Message.wide(words) * b.scale).ceil() as i32;
+        // What is to be known of the file, after where it is.
+        let status = match (self.attached, self.trouble()) {
+            (false, _) => Some(("Terminal changed. Copy your draft.".to_owned(), true)),
+            (_, Some(trouble)) => Some((trouble.to_owned(), true)),
+            _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
+            _ if self.watch.missed > 0 => Some(("Can’t look at the file on disk now. Trying again.".to_owned(), false)),
+            _ if !e.doc.editable => Some(("Read only".to_owned(), false)),
+            _ if let Some(sorted) = self.table.as_ref().and_then(|t| t.sort_words()) => Some((sorted, false)),
+            _ => None,
+        };
+        // A note just deleted, a press away from coming back; and what is
+        // written but not saved.
+        let undo = (self.note_undo() && head.width >= p(420.)).then(|| wide("Undo") + p(24.));
+        let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
+        let edited = (self.outside.is_none() && e.doc.editable && (e.dirty() || saving)).then_some(if saving { "Saving…" } else { "Edited" });
+        let save = (edited.is_some() && e.dirty() && !self.busy() && self.attached).then(|| wide("Save") + p(24.));
+        *self.notes_parts.borrow_mut() = Vec::new();
         // The notes of the project, on lines of files and of its diffs:
         // their list, and Send to the agent of the workspace (0.31).
         if self.outside.is_none() {
             use crate::app::line_notes::head;
-            let room = (end - head.x - p(260.)).max(0);
+            // Room first for the file itself: for all of where it is where
+            // the head is wide, else for its name.
+            let own = [undo, save].into_iter().flatten().map(|width| width + p(8.)).sum::<i32>()
+                + edited.map_or(0, |words| wide(words) + p(10.))
+                + status.as_ref().map_or(0, |(words, _)| p(14.) + wide(words).min(p(180.)));
+            let (whole, name) = self.path_wide(&e.doc.path, b.scale);
+            let left = |path: i32| end - (head.x + p(16.)) - path - own - p(18.);
+            let room = (left(whole.min(p(236.))), left(name.min(p(90.))));
             let (parts, start) = head::lay_out(&self.notes_head, end, middle(p(24.)) + p(12.), room, b.scale);
             let hover = match self.hover {
                 Some(NotesList) => Some(head::Part::List),
@@ -384,36 +396,18 @@ impl Files {
             }
             *self.notes_parts.borrow_mut() = parts;
         }
-        // A note just deleted, a press away from coming back.
-        if self.note_undo() && head.width >= p(420.) {
-            let width = (Style::Message.wide("Undo") * b.scale).ceil() as i32 + p(24.);
-            let undo = rect(end - width, middle(p(24.)), width, p(24.));
-            c.button(UndoNote, undo, "Undo", Style::Message, ch.label);
-            end = undo.x - p(8.);
-        }
-        let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
-        if self.outside.is_none() && e.doc.editable && (e.dirty() || saving) {
-            if e.dirty() && !self.busy() && self.attached {
-                let width = (Style::Message.wide("Save") * b.scale).ceil() as i32 + p(24.);
-                let save = rect(end - width, middle(p(24.)), width, p(24.));
-                c.button(Save, save, "Save", Style::Message, ch.secondary);
-                end = save.x - p(8.);
+        for (action, words, width, ink) in [(UndoNote, "Undo", undo, ch.label), (Save, "Save", save, ch.secondary)] {
+            if let Some(width) = width {
+                let r = rect(end - width, middle(p(24.)), width, p(24.));
+                c.button(action, r, words, Style::Message, ink);
+                end = r.x - p(8.);
             }
-            let said = if saving { "Saving…" } else { "Edited" };
-            let width = (Style::Message.wide(said) * b.scale).ceil() as i32 + p(2.);
-            c.p.text(rect(end - width, head.y, width, head.height), said, Style::Message, Align::End, ch.tertiary);
+        }
+        if let Some(words) = edited {
+            let width = wide(words) + p(2.);
+            c.p.text(rect(end - width, head.y, width, head.height), words, Style::Message, Align::End, ch.tertiary);
             end -= width + p(8.);
         }
-        // Where the file is, and after it what is to be known of it.
-        let status = match (self.attached, self.issue) {
-            (false, _) => Some(("Terminal changed. Copy your draft.".to_owned(), true)),
-            (_, Some(issue)) => Some((issue.message().to_owned(), true)),
-            _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
-            _ if self.watch.missed > 0 => Some(("Can’t look at the file on disk now. Trying again.".to_owned(), false)),
-            _ if !e.doc.editable => Some(("Read only".to_owned(), false)),
-            _ if let Some(sorted) = self.table.as_ref().and_then(|t| t.sort_words()) => Some((sorted, false)),
-            _ => None,
-        };
         self.where_line(c, b, &e.doc.path, end, status);
         let mut fields = (None, None);
         if self.outside.is_some() {
@@ -469,12 +463,23 @@ impl Files {
         let p = |x| px(b.scale, x);
         let ch = &c.theme.chrome;
         let head = b.head;
+        // The line under the head, as every page's head has it.
+        let line = p(1.).max(1);
+        c.p.fill(rect(head.x, bottom(head) - line, head.width, line), 0., c.theme.edge());
         let x = head.x + p(16.);
         let room = end - x - p(8.);
         let room = if status.is_some() { room - room / 3 } else { room };
         let crumb = self.crumb(path, room, b.scale);
         let mut at = x;
         let wide = |text: &str| (Style::Message.wide(text) * b.scale).ceil() as i32;
+        // What there is no room to say is said under the pointer.
+        let mut cut = Vec::new();
+        if self.path_wide(path, b.scale).0 > room {
+            // Its name, and under it where it is, as Search says a file.
+            let mut whole = self.crumb(path, i32::MAX, b.scale);
+            let name = whole.pop().unwrap_or_default();
+            cut.push((rect(x, head.y, room, head.height), format!("{name}\n{}", whole.join("/"))));
+        }
         for (i, part) in crumb.iter().enumerate() {
             if i > 0 {
                 c.p.text(rect(at + p(7.), head.y, wide("/"), head.height), "/", Style::Message, Align::Start, ch.tertiary);
@@ -487,8 +492,52 @@ impl Files {
         }
         if let Some((status, red)) = status {
             let x = at + p(14.);
-            c.p.text(rect(x, head.y, end - x - p(4.), head.height), &status, Style::Message, Align::Start, if red { c.theme.status_label("error") } else { ch.secondary });
+            let r = rect(x, head.y, end - x - p(4.), head.height);
+            c.p.text(r, &status, Style::Message, Align::Start, if red { c.theme.status_label("error") } else { ch.secondary });
+            if wide(&status) > r.width {
+                cut.insert(0, (r, status));
+            }
         }
+        *self.cut.borrow_mut() = cut;
+    }
+
+    /// How wide all of where a file is would be in the head, and its name
+    /// alone.
+    fn path_wide(&self, path: &str, scale: f64) -> (i32, i32) {
+        let parts = self.crumb(path, i32::MAX, scale);
+        let wide = |part: &String| (Style::Message.wide(part) * scale).ceil() as i32;
+        (parts.iter().map(wide).sum::<i32>() + (parts.len() as i32 - 1) * px(scale, 21.), parts.last().map_or(0, wide))
+    }
+
+    /// What a control of the head is where only a picture says it, and all
+    /// of what the head had to say in fewer words.
+    pub(super) fn tip(&self, at: Option<Action>, x: f64, y: f64) -> Option<String> {
+        use Action::*;
+        let keyed = |words: &str, command| match crate::app::shortcuts::label(command) {
+            key if key.is_empty() => words.to_owned(),
+            key => format!("{words} ({key})"),
+        };
+        let said = match at {
+            Some(More) => "More",
+            Some(NotesMore) => "Other Ways to Send",
+            Some(NotesSend) => {
+                use crate::app::line_notes::head;
+                let whole = head::send_words(&self.notes_head, false);
+                let shown = self.notes_parts.borrow().iter().any(|(part, _, words)| *part == head::Part::Send && *words == whole);
+                return (!shown && self.notes_head.agent.is_some()).then_some(whole);
+            }
+            Some(Next) => return Some(keyed("Next match", Command::FindNext)),
+            Some(Prev) => return Some(keyed("Previous match", Command::FindPrevious)),
+            Some(Done) => "Done (Esc)",
+            Some(ZoomIn) => "Zoom in (+)",
+            Some(ZoomOut) => "Zoom out (−)",
+            Some(Fit) => "Fit in the view (0)",
+            Some(Prior) => "Previous (←)",
+            Some(Following) => "Next (→)",
+            None => return self.cut.borrow().iter().find(|(r, _)| r.contains(x, y)).map(|(_, words)| words.clone()),
+            _ => return None,
+        };
+        Some(said.to_owned())
     }
 
     /// The parts of where a file is, as wide as `room` lets them be: the
@@ -603,26 +652,28 @@ impl Files {
     }
 
     pub(super) fn scene(&self, b: Bounds, t: &Theme, paint: bool) -> Scene {
+        if self.opening.is_none() {
+            return self.document(b, t, paint);
+        }
+        // The file in front stays in view until the one on its way is
+        // there. Only the card over it is worked in.
         let mut marks = Vec::new();
+        if self.path().is_some() {
+            marks = self.document(Bounds::document(self, b.area, b.scale), t, paint).marks;
+        }
         let mut hits = Vec::new();
-        let opening = self.visible_opening();
-        if self.opening.is_some() && opening.is_none() && self.editor.is_none() {
-            return Scene { marks, cursor: None, field: None, hits };
-        }
-        if opening.is_none() {
-            marks.push(card::filled(b.panel, 0., b.scale, tint(t.background, 255)));
-        }
-        let mut c = Canvas {
-            p: Paint { marks: &mut marks, scale: b.scale },
-            theme: t,
-            hits: &mut hits,
-            hover: self.hover,
-            ink: if t.is_dark() { [160, 186, 255] } else { [41, 79, 168] },
-        };
-        if let Some(o) = opening {
-            let cursor = self.progress(&mut c, b, o);
-            return Scene { marks, cursor, field: None, hits };
-        }
+        let cursor = self.visible_opening().and_then(|o| self.progress(&mut self.canvas(&mut marks, &mut hits, b.scale, t), b, o));
+        Scene { marks, cursor, field: None, hits }
+    }
+    fn canvas<'a>(&self, marks: &'a mut Vec<Mark<'static>>, hits: &'a mut Vec<(Action, Rect)>, scale: f64, theme: &'a Theme) -> Canvas<'a> {
+        let ink = if theme.is_dark() { [160, 186, 255] } else { [41, 79, 168] };
+        Canvas { p: Paint { marks, scale }, theme, hits, hover: self.hover, ink }
+    }
+    /// The file in front.
+    fn document(&self, b: Bounds, t: &Theme, paint: bool) -> Scene {
+        let mut marks = vec![card::filled(b.panel, 0., b.scale, tint(t.background, 255))];
+        let mut hits = Vec::new();
+        let mut c = self.canvas(&mut marks, &mut hits, b.scale, t);
         if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
             let (field, cursor) = self.seen_chrome(&mut c, b, seen);
             // Its body has what can be pressed too: laid out to be found,
@@ -651,7 +702,7 @@ impl Files {
                     preview.draw(&mut c, b, editor.field.selection().map(|_| editor.line_span()));
                 }
             } else if paint {
-                let focused = !self.terminal_focus && !self.tree_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
+                let focused = self.opening.is_none() && !self.terminal_focus && !self.tree_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
                 let caret = editor.draw(&mut c, b, focused && self.writing.is_none());
                 if focused && self.writing.is_none() {
                     cursor = caret
@@ -661,7 +712,7 @@ impl Files {
             // Their buttons are pressed and told whether or not it paints.
             self.draw_notes(&mut c, b);
             if self.writing.is_some() {
-                let keys = !self.terminal_focus && !self.tree_focus && self.dialog == Dialog::None;
+                let keys = self.opening.is_none() && !self.terminal_focus && !self.tree_focus && self.dialog == Dialog::None;
                 if let Some(caret) = self.draw_writing(&mut c, b, keys) {
                     cursor = Some(caret);
                 }
@@ -747,6 +798,9 @@ impl Files {
             // Written over rendered Markdown or a table as over the source.
             self.describe_writing(b, &mut out);
             crate::app::line_notes::head::describe(&self.notes_parts.borrow(), &mut out);
+            if let Some((r, shown)) = self.views_at.get() {
+                let _ = writeln!(out, "file views {r} {shown}");
+            }
         }
         for (a, r) in scene.hits {
             let key = format!("{a:?}").to_ascii_lowercase();

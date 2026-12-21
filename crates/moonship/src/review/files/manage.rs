@@ -771,7 +771,11 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
         }
         Act::Open { path } | Act::Save { path, .. } => {
             let (dir, base) = parent(root, path, false)?;
-            let file = document::read(&dir, base).map_err(|e| if e.kind() == io::ErrorKind::NotFound { Issue::Gone } else { Issue::Unsupported })?;
+            let file = document::read(&dir, base).map_err(|e| match e.kind() {
+                io::ErrorKind::NotFound => Issue::Gone,
+                io::ErrorKind::PermissionDenied => Issue::Access,
+                _ => Issue::Unsupported,
+            })?;
             let (doc, bom) = inspect(&file, project, path)?;
             let entry = Entry { parent: dir, file, doc, bom };
             match act {

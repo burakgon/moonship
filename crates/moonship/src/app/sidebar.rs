@@ -20,6 +20,7 @@ pub use frame::{Control, Frame};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use desktop::window::Waker;
@@ -1364,6 +1365,26 @@ impl Bar {
     }
 
     pub fn inbox_revision(&self) -> u64 { self.sidebar.inbox_revision }
+
+    /// Which edition of its computer's workspaces, tabs, pages and pull
+    /// requests it has: another number as soon as any of what is said of
+    /// them changed. Little work to look at, where making a list of them
+    /// all anew is not.
+    pub fn edition(&self) -> u64 {
+        let mut hash = std::hash::DefaultHasher::new();
+        (self.activity_revision, self.projects.generation, self.projects.ready, self.projects.turns()).hash(&mut hash);
+        (self.focus(), self.chat_revision, self.chat_titles.len(), self.leaving.len()).hash(&mut hash);
+        for ws in &self.projects.workspaces {
+            (&ws.id, &ws.name, ws.terminals.len()).hash(&mut hash);
+        }
+        for (workspace, mark) in &self.pulls {
+            (workspace, mark.number, &mark.title, &mark.url, &mark.state, &mark.checks, mark.conflict).hash(&mut hash);
+        }
+        for key in self.browsers.keys() {
+            (key, self.browsers.title(key), self.browsers.workspace(key)).hash(&mut hash);
+        }
+        hash.finish()
+    }
 
     pub fn terminal_facts(&self, id: u32) -> Option<&Facts> {
         self.facts.get(&id)
@@ -2885,6 +2906,51 @@ mod tests {
     }
 
     #[test]
+    fn whatever_is_said_of_a_workspace_a_tab_a_page_or_a_pull_request_makes_another_edition() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2)];
+        bar.projects.preview([(1, 1, "/Code/orbit".into()), (2, 2, "/Code/atlas".into())].into_iter());
+        bar.look_at(1);
+        bar.lay_out((1800, 900), 1.0);
+        let mut last = bar.edition();
+        let mut changed = |bar: &Bar, what: &str| {
+            let now = bar.edition();
+            assert_ne!(now, std::mem::replace(&mut last, now), "{what}");
+            assert_eq!(now, bar.edition(), "{what}: looked at twice");
+        };
+        // What a tab does and says.
+        {
+            let mut t = lock(&told);
+            t.facts.insert(1, Facts { id: 1, title: "Fix the burns".into(), program: "codex".into(), ..Facts::default() });
+            t.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2)];
+            t.changed = true;
+        }
+        bar.take();
+        changed(&bar, "a tab's title");
+        bar.projects.workspaces[1].name = "Atlas maps".into();
+        changed(&bar, "a workspace's name");
+        bar.projects.workspaces.pop();
+        changed(&bar, "a workspace gone");
+        bar.look_at(2);
+        changed(&bar, "another tab in front");
+        let mark = |title: &str| super::super::pull_marks::Mark { number: 12, title: title.into(), state: "open".into(), ..Default::default() };
+        let id = bar.projects.workspaces[0].id.clone();
+        bar.pulls.insert(id.clone(), mark("Skip idle frames"));
+        changed(&bar, "a pull request");
+        bar.pulls.insert(id.clone(), mark("Skip frames that are idle"));
+        changed(&bar, "its title");
+        bar.pulls.insert(id, super::super::pull_marks::Mark { checks: "failing".into(), ..mark("Skip frames that are idle") });
+        changed(&bar, "its checks");
+        bar.open_page(700, 1, Opening::Tab);
+        changed(&bar, "a page");
+        bar.browsers.set_title(700, "Docs");
+        changed(&bar, "a page's title");
+        bar.leaving.insert("orbit".into());
+        changed(&bar, "a workspace on its way out");
+    }
+
+    #[test]
     fn a_page_opened_before_the_projects_are_read_stays_among_the_tabs_of_its_terminal() {
         let mut bar = Bar::new(Shared::default());
         bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2), Node::Terminal(3)];
@@ -3433,6 +3499,22 @@ mod tests {
         bar.lay_out((300, 400), 1.0);
         bar.peek_panel(true);
         assert_eq!((bar.panel().unwrap().x, bar.panel().unwrap().width), (6, 288));
+    }
+
+    #[test]
+    fn the_panel_has_three_tabs_and_the_last_ends_in_it_at_its_least_width() {
+        let mut bar = window(&[1], (1600, 800));
+        for (width, least) in [(panel::WIDTH, false), (0., true)] {
+            bar.resize_panel(width);
+            bar.lay_out((1600, 800), 1.0);
+            let panel = bar.panel().expect("a panel");
+            assert_eq!(panel.width == 240, least);
+            let tabs: Vec<Rect> = ["changes", "files", "find-in-files"].iter().map(|name| place(&bar, &format!("button {name}")).expect(name)).collect();
+            assert!(tabs.windows(2).all(|two| two[0].x + two[0].width < two[1].x), "{tabs:?}");
+            assert!(tabs[0].x >= panel.x && tabs[2].x + tabs[2].width <= panel.x + panel.width, "{tabs:?} in {panel:?}");
+            let (x, y) = middle(tabs[2]);
+            assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::FindInFiles)));
+        }
     }
 
     #[test]

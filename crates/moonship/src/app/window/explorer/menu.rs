@@ -56,6 +56,9 @@ pub(super) struct Target {
     /// The items it is about, top first; none for the folder's own menu.
     paths: Vec<String>,
     directory: bool,
+    /// Of the folder's own menu: the row the keys are on, where New File…
+    /// and New Folder… make what they make.
+    at: Option<String>,
 }
 
 fn item(title: impl Into<String>, what: Do) -> MenuItem {
@@ -73,13 +76,15 @@ impl Viewer {
         let tree = &self.explorer;
         let bar = self.bar.as_ref()?;
         let source = tree.source.as_ref().filter(|s| s.current(&self.connection, bar))?;
-        Some(Target { source: source.clone(), catalog: tree.catalog.clone()?, paths, directory })
+        Some(Target { source: source.clone(), catalog: tree.catalog.clone()?, paths, directory, at: None })
     }
 
     /// Shows the tree's menu as every menu is drawn, what it is of over it:
     /// the file's name, how many are chosen, or the folder's.
     fn tree_menu_at(&mut self, view: View, items: Vec<MenuItem>, target: Target, under: Option<Rect>) {
         let caption = match target.paths.as_slice() {
+            // Under the head's "…" the folder is named just above it.
+            [] if under.is_some() => String::new(),
             [] => target.catalog.root.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned(),
             [one] => one.rsplit('/').next().unwrap_or(one).to_owned(),
             many => format!("{} items", many.len()),
@@ -195,20 +200,19 @@ impl Viewer {
         items
     }
 
-    /// The menu of the + at the top: a new file or folder where the choice
-    /// is.
-    pub(super) fn new_menu(&mut self, view: View, under: Rect) {
-        let items = vec![item("New File…", Do::NewFile), item("New Folder…", Do::NewFolder)];
-        let place = self.explorer.cursor.clone().into_iter().collect();
-        let Some(target) = self.tree_target(place, false) else { return };
-        self.tree_menu_at(view, items, target, Some(under));
-    }
-
-    /// The menu of the … at the top: the tree's own switches.
+    /// The menu of the "…" at the top: a new file or folder where the
+    /// choice is, then the tree's own choices.
     pub(super) fn tree_menu(&mut self, view: View, under: Rect) {
-        let items = self.folder_items();
-        let Some(target) = self.tree_target(vec![], true) else { return };
+        let mut items = vec![];
+        if self.explorer.catalog.as_ref().is_some_and(|c| c.whole) {
+            items.extend([item("New File…", Do::NewFile), item("New Folder…", Do::NewFolder), MenuItem::Separator]);
+        }
+        items.extend(self.folder_items());
+        let Some(mut target) = self.tree_target(vec![], true) else { return };
+        target.at = self.explorer.cursor.clone();
         self.tree_menu_at(view, items, target, Some(under));
+        // It ends the head, at the panel's edge: the menu ends under it.
+        self.menu_to_end(under);
     }
 
     pub(in crate::app::window) fn file_menu_input(&mut self, view: View, event: &Event) -> bool {
@@ -269,7 +273,7 @@ impl Viewer {
                 self.open_change(view, crate::app::changes::Shown::File(path), "");
             }
             Do::NewFile | Do::NewFolder => {
-                let place = first.map(|p| if self.explorer.rows.iter().any(|r| r.path == p && r.folder) { p } else { parent_of(&p).to_owned() });
+                let place = first.or(target.at).map(|p| if self.explorer.rows.iter().any(|r| r.path == p && r.folder) { p } else { parent_of(&p).to_owned() });
                 self.start_name(view, Some(place.unwrap_or_default()), what == Do::NewFolder, None);
             }
             Do::Rename => {

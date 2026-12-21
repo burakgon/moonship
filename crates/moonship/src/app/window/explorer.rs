@@ -10,6 +10,7 @@ mod status;
 use super::*;
 use crate::app::card::{self, Paint, tint};
 use crate::app::icons::Icon;
+use crate::app::text_field::visible;
 use crate::review::files::{self, Act, Answer, Call, Catalog, Issue, Kind};
 use std::{
     collections::{BTreeSet, HashSet},
@@ -102,6 +103,8 @@ pub(super) struct Explorer {
     offset: f64,
     hover: Option<Action>,
     pressed: Option<Action>,
+    /// Whether the pointer is over the panel, whichever side of it shows.
+    pointed: bool,
     /// How often the workspace was looked at when the letters were read.
     looks: u64,
     /// Names that start with a dot are listed.
@@ -125,18 +128,16 @@ pub(super) struct Explorer {
     /// The tree has the keys.
     pub(super) focused: bool,
     manage: manage::Manage,
-    /// Find in files shows in its place, under the head (0.31).
-    pub(super) finding: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
     Find,
-    /// Find in files, in the panel (0.31).
-    Search,
-    Refresh,
-    New,
+    /// The head's "…": new files and folders, and the tree's own choices.
     More,
+    /// Try Again, where the folder could not be read: the read again that
+    /// Refresh in "…" gives once there is a folder to show.
+    Again,
     Row(usize),
     /// The bar under the tree: its Undo, and the rest of it.
     Undo,
@@ -619,6 +620,7 @@ impl Explorer {
             }
         }
         let mut changed = false;
+        let mut unread = Vec::new();
         let catalog = self.catalog.clone();
         self.listings.retain(|l| {
             let result = match l.reply.try_recv() {
@@ -626,16 +628,27 @@ impl Explorer {
                 Ok(result) => result,
                 Err(_) => Err(Issue::Offline),
             };
-            if l.source.same_folder(computer, folder)
-                && catalog.is_some()
-                && let Ok(Answer::Entries(list)) = result
-                && self.folders.get(&l.path) != Some(&list)
-            {
-                self.folders.insert(l.path.clone(), list);
-                changed = true;
+            if l.source.same_folder(computer, folder) && catalog.is_some() {
+                match result {
+                    Ok(Answer::Entries(list)) if self.folders.get(&l.path) != Some(&list) => {
+                        self.folders.insert(l.path.clone(), list);
+                        changed = true;
+                    }
+                    Ok(_) => {}
+                    Err(issue) => unread.push((l.path.clone(), issue)),
+                }
             }
             false
         });
+        // A folder that could not be read closes again and says so: the
+        // next press asks for it once more. One listed before keeps what it
+        // showed.
+        for (path, issue) in unread {
+            if !self.folders.contains_key(&path) && self.expanded.remove(&path) {
+                self.manage.tell(why_unread(&path, issue));
+                changed = true;
+            }
+        }
         if changed {
             self.rebuild();
             view.request_frame();
@@ -699,6 +712,10 @@ impl Explorer {
         if want {
             self.expanded.insert(path.to_owned());
             if lazy {
+                // Asked for again: what was said of the last time goes.
+                if self.manage.told() == Some(false) {
+                    self.manage.dismiss();
+                }
                 self.list_folder(view.waker(), path);
             }
         } else {
@@ -736,14 +753,33 @@ impl Explorer {
     }
 }
 
+/// Why a folder of the tree did not open, for the bar under the tree.
+fn why_unread(path: &str, issue: Issue) -> String {
+    let name = visible(path.rsplit('/').next().unwrap_or(path));
+    match issue {
+        Issue::Offline | Issue::Busy | Issue::Slow | Issue::Update => issue.unlisted().to_owned(),
+        Issue::Gone => format!("“{name}” is no longer there"),
+        _ => format!("“{name}” could not be read"),
+    }
+}
+
+/// What the empty state of a folder that could not be read offers.
+const TRY_AGAIN: &str = "Try Again";
+
+/// Where the tree's empty state stands in its list.
+fn empty_room(list: Rect, scale: f64) -> Rect {
+    let px = |v: f64| (v * scale).round() as i32;
+    Rect { height: (list.height * 2 / 3).max(px(120.)).min(list.height), ..list }
+}
+
 struct Layout {
     title: Rect,
-    search: Rect,
-    new: Rect,
+    /// The head's "…", at its end: Find file's close while that is open.
     more: Rect,
     find: Rect,
-    refresh: Rect,
     list: Rect,
+    /// The empty state's Try Again, where the folder could not be read.
+    again: Option<Rect>,
     /// The bar under the tree, and its Undo.
     told: Option<(Rect, Option<Rect>)>,
     step: i32,
@@ -751,20 +787,13 @@ struct Layout {
 impl Layout {
     fn new(panel: Rect, scale: f64, tree: &Explorer) -> Self {
         let px = |n: f64| (scale * n).round() as i32;
+        // The head: the folder's name, and "…" at its end.
+        let more = Rect { x: panel.x + panel.width - px(34.), y: panel.y + px(6.), width: px(26.), height: px(26.) };
         let title = Rect {
             x: panel.x + px(12.),
-            y: panel.y + px(4.),
-            width: panel.width - px(132.),
-            height: px(26.),
+            width: (more.x - px(8.) - panel.x - px(12.)).max(0),
+            ..more
         };
-        let refresh = Rect {
-            x: panel.x + panel.width - px(34.),
-            width: px(26.),
-            ..title
-        };
-        let more = Rect { x: refresh.x - px(28.), ..refresh };
-        let new = Rect { x: more.x - px(28.), ..refresh };
-        let search = Rect { x: new.x - px(28.), ..refresh };
         let find = Rect {
             x: panel.x + px(10.),
             y: title.y + title.height + px(4.),
@@ -789,14 +818,13 @@ impl Layout {
             width: panel.width - px(12.),
             height: (end - y).max(0),
         };
+        let again = tree.failed().and_then(|why| crate::app::look::empty_at(empty_room(list, scale), why, Some(TRY_AGAIN), scale).button);
         Self {
             title,
-            search,
-            new,
             more,
-            refresh,
             find,
             list,
+            again,
             told,
             step: px(25.).max(1),
         }
@@ -816,15 +844,14 @@ impl Layout {
         let list = self.list;
         let step = self.step;
         let told = self.told.into_iter().flat_map(|(bar, undo)| undo.map(|u| (Action::Undo, u)).into_iter().chain([(Action::Told, bar)]));
-        let tools = tree.catalog.as_ref().is_some_and(|c| c.whole);
-        // While Find in files shows, the head alone is the tree's.
-        let tree_shown = !tree.finding;
-        let rows = if tree_shown { self.count().min(tree.rows.len().saturating_sub(skip)) } else { 0 };
-        [(Action::Search, self.search), (Action::Refresh, self.refresh)]
+        // "…" once the folder is read: it refreshes it too.
+        let tools = tree.catalog.is_some();
+        let rows = self.count().min(tree.rows.len().saturating_sub(skip));
+        [(Action::Find, self.find)]
             .into_iter()
-            .chain(tree_shown.then_some((Action::Find, self.find)))
-            .chain(tools.then_some([(Action::New, self.new), (Action::More, self.more)]).into_iter().flatten())
-            .chain(told.filter(move |_| tree_shown))
+            .chain(tools.then_some((Action::More, self.more)))
+            .chain(self.again.map(|r| (Action::Again, r)))
+            .chain(told)
             .chain((0..rows).map(move |i| {
                 (
                     Action::Row(i + skip),
@@ -839,10 +866,10 @@ impl Layout {
 }
 
 impl Explorer {
-    /// Where Find in files is in the panel: all under its head.
-    pub(super) fn find_area(&self, panel: Rect, scale: f64) -> Rect {
-        let l = Layout::new(panel, scale, self);
-        Rect { x: panel.x, y: l.find.y, width: panel.width, height: (panel.y + panel.height - l.find.y).max(0) }
+    /// What its empty state says where the folder could not be read.
+    fn failed(&self) -> Option<&'static str> {
+        let error = self.error.filter(|_| self.rows.is_empty() && self.manage.naming_at(0).is_none())?;
+        Some(error.unlisted())
     }
 
     pub(super) fn describe(&self, panel: Rect, scale: f64, out: &mut String) {
@@ -850,7 +877,7 @@ impl Explorer {
         if let Some(f) = &self.filter {
             return f.describe(&l, out);
         }
-        if self.rows.is_empty() && self.pending.as_ref().is_some_and(|p| !p.quiet) && !self.finding {
+        if self.rows.is_empty() && self.pending.as_ref().is_some_and(|p| !p.quiet) {
             let _ = writeln!(out, "explorer loading {}", l.list);
         }
         if self.focused {
@@ -864,17 +891,11 @@ impl Explorer {
                 Action::Find => {
                     let _ = writeln!(out, "explorer find {r}");
                 }
-                Action::Search => {
-                    let _ = writeln!(out, "files tree-search {r}{}", if self.finding { " on" } else { "" });
-                }
-                Action::Refresh => {
-                    let _ = writeln!(out, "explorer refresh {r}");
-                }
-                Action::New => {
-                    let _ = writeln!(out, "files tree-new {r}");
-                }
                 Action::More => {
                     let _ = writeln!(out, "files tree-more {r}");
+                }
+                Action::Again => {
+                    let _ = writeln!(out, "explorer again {r} {TRY_AGAIN}");
                 }
                 Action::Undo => {
                     let _ = writeln!(out, "files tree-undo {r}");
@@ -907,6 +928,22 @@ impl Explorer {
         }
     }
 
+    /// Where a row's name is, before its badge.
+    fn name_at(&self, row: &Row, r: Rect, scale: f64) -> Rect {
+        let px = |v: f64| (v * scale).round() as i32;
+        let offset = (px(13.) * row.depth as i32).min(r.width / 2);
+        let beside = if self.badges.contains_key(&row.path) { 78. } else { 48. };
+        Rect { x: r.x + offset + px(2.) + px(40.), width: r.width - offset - px(beside), ..r }
+    }
+
+    /// What a row's tip tells, which the row does not: the folders it is in,
+    /// or its name where that is cut.
+    fn tip_of(&self, at: usize, r: Rect, scale: f64) -> Option<&str> {
+        let row = self.rows.get(at)?;
+        let cut = (Style::Entry.wide(row.label()) * scale).ceil() as i32 > self.name_at(row, r, scale).width;
+        (cut || row.path != row.label()).then_some(row.path.as_str())
+    }
+
     pub(super) fn draw(
         &self,
         view: View,
@@ -931,12 +968,12 @@ impl Explorer {
         let name = folder
             .and_then(|f| Path::new(f).file_name()?.to_str())
             .unwrap_or("Files");
-        p.text(layout.title, name, Style::Title, Align::Start, c.label);
+        p.text(layout.title, name, Style::Heading, Align::Start, c.label);
         // The window's one empty state: red only where the folder could not
-        // be read. Find in files, where it shows, has the room under the head.
-        if self.rows.is_empty() && self.manage.naming_at(0).is_none() && !self.finding {
+        // be read.
+        if self.rows.is_empty() && self.manage.naming_at(0).is_none() {
             let (icon, label, failed) = if let Some(error) = self.error {
-                (Icon::Problem, error.short(), true)
+                (Icon::Problem, error.unlisted(), true)
             } else if self.pending.is_some() {
                 (Icon::Folder, "Loading files…", false)
             } else if self.source.is_none() {
@@ -944,8 +981,8 @@ impl Explorer {
             } else {
                 (Icon::Folder, "No files in this folder.", false)
             };
-            let room = Rect { height: (layout.list.height * 2 / 3).max(px(120.)).min(layout.list.height), ..layout.list };
-            crate::app::look::empty(&mut p, room, icon, label, failed, None, theme);
+            let again = failed.then(|| (TRY_AGAIN, crate::app::look::State::hover(self.hover == Some(Action::Again))));
+            crate::app::look::empty(&mut p, empty_room(layout.list, scale), icon, label, failed, again, theme);
         }
         // Folders with a change inside get a dot, as the letters of a file.
         let mut changed: HashSet<&str> = HashSet::new();
@@ -957,26 +994,20 @@ impl Explorer {
         for (a, r) in layout.actions(self) {
             let hover = crate::app::look::lit(r, Some(a) == self.hover);
             let ink = if hover { c.label } else { c.secondary };
-            if hover && !matches!(a, Action::Told | Action::Undo) {
+            if hover && !matches!(a, Action::Find | Action::Told | Action::Undo) {
                 p.fill(r, 5., c.tile);
             }
             match a {
+                // No key: ⌘P is Search's. Pressed, it is the field itself,
+                // its lens and its words where they were.
                 Action::Find => {
-                    if !hover {
-                        p.fill(r, 5., c.group);
-                    }
-                    let key = crate::app::shortcuts::label(Command::GoToTerminal);
-                    p.find(r, "Find file", &key, ink);
+                    p.fill(r, crate::app::theme::scale::CONTROL, if hover { c.tile } else { c.hover });
+                    p.sized(Rect { x: r.x + px(9.), width: px(14.), ..r }, Icon::Search, 14., c.tertiary);
+                    p.text(filter::typed_in(r, scale), "Find file", Style::Entry, Align::Start, if hover { c.secondary } else { c.tertiary });
                 }
-                Action::Search => {
-                    if self.finding {
-                        p.fill(r, 5., tint(theme.accent(), 0x40));
-                    }
-                    p.icon(r, Icon::Search, if self.finding { c.label } else { ink });
-                }
-                Action::Refresh => p.icon(r, Icon::Refresh, ink),
-                Action::New => p.icon(r, Icon::Plus, ink),
                 Action::More => p.icon(r, Icon::More, ink),
+                // Drawn with the empty state it belongs to.
+                Action::Again => {}
                 Action::Told => self.manage.draw_told(&mut p, r, layout.told.and_then(|(_, u)| u), self.hover == Some(Action::Undo), theme),
                 Action::Undo => {}
                 Action::Row(i) => {
@@ -1043,11 +1074,7 @@ impl Explorer {
                         );
                     }
                     p.text(
-                        Rect {
-                            x: start + px(40.),
-                            width: r.width - offset - px(if badge.is_some() { 78. } else { 48. }),
-                            ..r
-                        },
+                        self.name_at(row, r, scale),
                         row.label(),
                         Style::Entry,
                         Align::Start,
@@ -1057,7 +1084,7 @@ impl Explorer {
             }
         }
         let list = layout.list;
-        if self.rows.len() > layout.count() && !self.finding {
+        if self.rows.len() > layout.count() {
             let h = (list.height * layout.count() as i32 / self.rows.len() as i32).max(px(18.));
             let y = (list.height - h) * layout.offset(self) as i32 / (self.rows.len() - layout.count()) as i32;
             p.fill(
@@ -1113,7 +1140,6 @@ impl Viewer {
             crate::app::line_notes::save_waiting();
             view.waker().wake_after(std::time::Duration::from_millis(300));
         }
-        self.explorer.finding = self.project_find.as_ref().is_some_and(|find| find.open);
         let keys = self.explorer.focused;
         let key = self.key && self.changes.is_none();
         if let Some(file) = &mut self.files {
@@ -1142,6 +1168,29 @@ impl Viewer {
                 view.request_frame();
             }
         }
+    }
+
+    /// As the pointer goes over the panel's edge, what it was on at the side
+    /// it leaves is lit no more, and its tip goes: the side it comes to
+    /// takes every move from there on.
+    pub(super) fn cross_panel(&mut self, view: View, event: &Event) {
+        let Event::Mouse(m) = event else { return };
+        let Some(bar) = self.bar.as_ref().filter(|_| m.kind == MouseKind::Moved) else { return };
+        let over = bar.panel_area().is_some_and(|panel| panel.contains(m.x, m.y)) && !bar.panel_grip(m.x, m.y);
+        if std::mem::replace(&mut self.explorer.pointed, over) == over {
+            return;
+        }
+        view.tool_tip(None);
+        if over {
+            self.file_input(view, &Event::Left);
+            self.changes_input(view, &Event::Left);
+            self.chat_input(view, &Event::Left);
+        } else {
+            self.project_find_input(view, &Event::Left);
+            self.shipping_input(view, &Event::Left);
+            self.explorer_input(view, &Event::Left);
+        }
+        view.request_frame();
     }
 
     pub(super) fn explorer_input(&mut self, view: View, event: &Event) -> bool {
@@ -1194,9 +1243,8 @@ impl Viewer {
             }
             return false;
         }
-        let hit = layout
-            .actions(tree)
-            .find_map(|(a, r)| r.contains(m.x, m.y).then_some(a));
+        let at = layout.actions(tree).find(|(_, r)| r.contains(m.x, m.y));
+        let hit = at.map(|(a, _)| a);
         let active = tree
             .source
             .as_ref()
@@ -1217,15 +1265,11 @@ impl Viewer {
                     tree.hover = hit;
                     view.request_frame();
                 }
-                let search = format!("Find in Files {}", crate::app::shortcuts::label(Command::FindInProject));
-                view.tool_tip(match hit {
-                    Some(Action::Search) => Some(search.as_str()),
-                    Some(Action::Refresh) => Some("Refresh files"),
-                    Some(Action::New) => Some("New File or Folder"),
-                    Some(Action::More) => Some("More"),
-                    Some(Action::Row(i)) => tree.rows.get(i).map(|r| r.path.as_str()),
+                view.tool_tip(at.and_then(|(a, r)| match a {
+                    Action::More => Some("More"),
+                    Action::Row(i) => tree.tip_of(i, r, self.glyphs.scale),
                     _ => None,
-                });
+                }));
                 native::set_pointer(if hit.is_some_and(|a| a != Action::Told) { Pointer::Link } else { Pointer::Arrow });
                 self.forget_pointer(view);
             }
@@ -1244,7 +1288,7 @@ impl Viewer {
                         }
                         self.file_menu(view, Some(i));
                     }
-                    Some(Action::Find | Action::Search | Action::Refresh | Action::New | Action::More | Action::Undo | Action::Told) => {}
+                    Some(Action::Find | Action::More | Action::Again | Action::Undo | Action::Told) => {}
                     None => self.file_menu(view, None),
                 }
                 view.request_frame();
@@ -1283,13 +1327,10 @@ impl Viewer {
                 };
                 let Some(id) = active else { return true };
                 match action {
-                    Action::Search if tree.finding => self.put_project_find_away(view),
-                    Action::Search => self.find_in_project(view),
                     Action::Find => self.find_in_tree(view, None),
-                    Action::Refresh if tree.pending.is_none() => tree.load(view.waker(), false),
-                    Action::Refresh => {}
-                    Action::New => self.new_menu(view, layout.new),
                     Action::More => self.tree_menu(view, layout.more),
+                    Action::Again if tree.pending.is_none() => tree.load(view.waker(), false),
+                    Action::Again => {}
                     Action::Undo => self.undo_in_tree(view),
                     Action::Told => tree.manage.dismiss(),
                     Action::Row(i) => {

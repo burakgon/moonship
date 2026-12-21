@@ -73,32 +73,6 @@ impl Paint<'_, '_> {
         let y = rect.y + rect.height / 2 + self.px(style.font().0 * 0.34);
         self.marks.push(Mark::Label { x: rect.x, y, width: rect.width as u16, text: text.to_owned().into(), style, align, color });
     }
-    pub fn find(&mut self, rect: Rect, label: &str, shortcut: &str, ink: [u8; 3]) {
-        use super::{glyphs::Style, icons::Icon, renderer::Align};
-        let leading = self.px(28.);
-        // Drop the shortcut first when the user narrows the sidebar.
-        let key = self.px(if cfg!(target_os = "linux") { 86. } else { 46. });
-        let show = rect.width >= leading + self.px(85.) + key;
-        let end = if show { key } else { self.px(6.) };
-        self.icon(Rect { width: leading, ..rect }, Icon::Search, ink);
-        self.text(
-            Rect { x: rect.x + leading, width: rect.width - leading - end, ..rect },
-            label,
-            Style::Message,
-            Align::Start,
-            ink,
-        );
-        if show {
-            self.text(
-                Rect { x: rect.x + rect.width - key, width: key - self.px(8.), ..rect },
-                shortcut,
-                Style::Note,
-                Align::End,
-                ink,
-            );
-        }
-    }
-
     /// Saved with its tick, from the start of `r`, as wide as
     /// `saved_wide`.
     pub fn saved(&mut self, r: Rect, theme: &Theme) {

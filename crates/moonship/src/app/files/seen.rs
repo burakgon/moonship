@@ -777,8 +777,8 @@ impl Files {
                 end = prior.x - p(6.);
             }
         }
-        let status = match self.issue {
-            Some(issue) => Some((issue.message().to_owned(), true)),
+        let status = match self.trouble() {
+            Some(trouble) => Some((trouble.to_owned(), true)),
             None => Some((self.notice().map_or_else(|| seen.facts(), str::to_owned), false)),
         };
         self.where_line(c, b, &seen.path, end, status);
@@ -898,6 +898,7 @@ impl Files {
                         if self.hover != hit {
                             self.hover = hit;
                         }
+                        view.tool_tip(self.tip(hit, m.x, m.y).as_deref());
                         desktop::window::set_pointer(match hit {
                             Some(Action::Code) | None => desktop::window::Pointer::Arrow,
                             _ => desktop::window::Pointer::Link,
@@ -906,7 +907,10 @@ impl Files {
                     _ => {}
                 }
             }
-            Event::Left => self.hover = None,
+            Event::Left => {
+                self.hover = None;
+                view.tool_tip(None);
+            }
             _ => {}
         }
         if a == Some(Action::More)

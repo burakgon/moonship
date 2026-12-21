@@ -514,7 +514,9 @@ fn turned_off(programs: &Programs) -> Vec<(String, String)> {
 
 /// What a folder's answer was worked out from, and the answer: the
 /// settings to give, or why no Git runs there. A reason is kept for a few
-/// seconds, so that a slow repository is not read again at every command.
+/// seconds, so that a slow repository is not read again at every command,
+/// and no longer than what may be in the way stands as it was: once that
+/// is mended, the next command reads again.
 struct Kept {
     stamps: Vec<(PathBuf, Vec<u8>)>,
     off: Result<Vec<(String, String)>>,
@@ -529,11 +531,30 @@ fn home_of(path: &str) -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()).map(|home| home.join(rest))
 }
 
+/// A watched file as it is: its stamp, and for a link also that of the file
+/// it leads to, which is what is read.
+fn seen(path: &Path) -> Vec<u8> {
+    let mut seen = stamp(path);
+    if path.is_symlink() {
+        seen.extend(path.canonicalize().map(|file| stamp(&file)).unwrap_or_default());
+    }
+    seen
+}
+
+/// The person's own settings files, whether they are there or not: what is
+/// written in one later, Git reads at its next command.
+fn persons() -> Vec<PathBuf> {
+    let folder = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|at| at.is_absolute());
+    let Some(home) = folder("HOME") else { return Vec::new() };
+    vec![home.join(".gitconfig"), folder("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("git/config")]
+}
+
 /// The files whose change can change the answer: the settings files, the
 /// files they include, the branch for an include by branch, the hooks and
 /// their folder, and where the Allow is kept.
 fn watched(read: &Read) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = read.own.clone();
+    files.extend(persons());
     if let Some(git) = read.own.get(2).and_then(|config| config.parent()) {
         files.push(git.join("HEAD"));
     }
@@ -560,6 +581,41 @@ fn watched(read: &Read) -> Vec<PathBuf> {
     files
 }
 
+/// The files that can be in the way of reading a repository's settings, as
+/// far as they are known without Git: the file that names a linked work
+/// tree's Git folder, that folder's HEAD and settings, those of the checkout
+/// it is linked from, and the person's own settings, which also say whose
+/// folders Git takes.
+fn in_the_way(folder: &Path) -> Vec<PathBuf> {
+    use std::io::Read;
+    // One short line; a pipe or a device of that name is not read.
+    let named = |file: &Path| {
+        let mut words = String::new();
+        std::fs::File::open(Some(file).filter(|file| file.is_file())?).ok()?.take(8 << 10).read_to_string(&mut words).ok()?;
+        Some(words)
+    };
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    let mut files = Vec::new();
+    for at in folder.ancestors() {
+        let dot = at.join(".git");
+        let git = if dot.is_dir() {
+            dot
+        } else if let Some(words) = named(&dot) {
+            files.push(dot);
+            at.join(words.strip_prefix("gitdir:").unwrap_or_default().trim())
+        } else if at.join("HEAD").is_file() {
+            at.to_path_buf()
+        } else {
+            continue;
+        };
+        let shared = named(&git.join("commondir")).map_or_else(|| git.clone(), |words| git.join(words.trim()));
+        files.extend(["HEAD", "commondir", "config.worktree"].map(|name| git.join(name)));
+        files.extend(["HEAD", "config"].map(|name| shared.join(name)));
+    }
+    files.extend(persons());
+    files
+}
+
 /// Whether Git finds a repository at `folder`: a `.git` there or in a
 /// folder above, as a Git folder or a file that names one, or a repository
 /// without a work tree. An empty `.git` is none, as Git says. The folder is
@@ -583,10 +639,8 @@ fn neutral(folder: &Path) -> Result<Vec<(String, String)>> {
     }
     if let Ok(mut kept) = KEPT.lock()
         && let Some(known) = kept.get_or_insert_with(HashMap::new).get(folder)
-        && match &known.off {
-            Ok(_) => known.stamps.iter().all(|(file, was)| stamp(file) == *was),
-            Err(_) => known.at.elapsed() < Duration::from_secs(5),
-        }
+        && (known.off.is_ok() || known.at.elapsed() < Duration::from_secs(5))
+        && known.stamps.iter().all(|(file, was)| seen(file) == *was)
     {
         return known.off.clone();
     }
@@ -596,21 +650,25 @@ fn neutral(folder: &Path) -> Result<Vec<(String, String)>> {
     let began = std::time::SystemTime::now();
     let changed = |file: &Path| {
         use std::os::unix::fs::MetadataExt;
-        std::fs::symlink_metadata(file).ok().and_then(|meta| Some(std::time::UNIX_EPOCH + Duration::new(u64::try_from(meta.ctime()).ok()?, u32::try_from(meta.ctime_nsec()).ok()?)))
+        let at = |meta: std::fs::Metadata| Some(std::time::UNIX_EPOCH + Duration::new(u64::try_from(meta.ctime()).ok()?, u32::try_from(meta.ctime_nsec()).ok()?));
+        // A link, and what it leads to.
+        std::fs::symlink_metadata(file).ok().and_then(at).max(std::fs::metadata(file).ok().and_then(at))
     };
     let mut settled = true;
+    let mut taken = |files: Vec<PathBuf>| -> Vec<(PathBuf, Vec<u8>)> {
+        settled = files.iter().all(|file| changed(file).is_none_or(|at| at < began));
+        files.into_iter().map(|file| { let was = seen(&file); (file, was) }).collect()
+    };
     let (stamps, off) = match read_settings(folder) {
         Ok(read) => {
-            let files = watched(&read);
-            settled = files.iter().all(|file| changed(file).is_none_or(|at| at < began));
-            let stamps = files.into_iter().map(|file| { let was = stamp(&file); (file, was) }).collect();
+            let stamps = taken(watched(&read));
             // The folder is in the work tree Git takes for it, or no Git
             // runs: `core.worktree` can name any other.
             let within = |top: &Path| folder.canonicalize().ok().zip(top.canonicalize().ok()).is_some_and(|(folder, top)| folder.starts_with(top));
             let off = if read.bare || within(&read.top) { judged(&read).map(|programs| turned_off(&programs)) } else { Err(ELSEWHERE) };
             (stamps, off)
         }
-        Err(reason) => (Vec::new(), Err(reason)),
+        Err(reason) => (taken(in_the_way(folder)), Err(reason)),
     };
     if settled && let Ok(mut kept) = KEPT.lock() {
         let kept = kept.get_or_insert_with(HashMap::new);

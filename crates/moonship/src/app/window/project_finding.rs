@@ -1,7 +1,6 @@
-//! Find in files in the right panel's Files (0.31): opened by ⇧⌘F or the
-//! magnifier in the panel's head on the project of the tab in front, put
-//! away with its words kept, and where a line found leads: its file in the
-//! middle, the list staying where it is.
+//! Find in Files, the right panel's third tab: opened by ⇧⌘F or the tab on
+//! the project of the tab in front, put away with its words kept, and where
+//! a line found leads: its file in the middle, the list staying where it is.
 use super::*;
 use crate::app::project_find::{Outcome, Place, ProjectFind};
 
@@ -11,30 +10,41 @@ impl Viewer {
     fn project_in_front(&self) -> Option<Place> {
         let bar = self.bar.as_ref()?;
         let terminal = bar.focus()?;
-        let id = bar.workspace_id(terminal)?;
-        let workspace = bar.projects.workspaces.iter().find(|ws| ws.id == id)?;
-        let title = match self.connection.name() {
-            "local" => workspace.project.clone(),
-            computer => format!("{} on {computer}", workspace.project),
-        };
-        Some(Place { terminal, workspace: workspace.id.clone(), title })
+        Place::of(&bar.projects, bar.workspace_id(terminal)?, terminal, self.connection.name())
     }
 
-    /// ⇧⌘F, or the magnifier: Find in files in the panel's Files on the
-    /// project in front, its words chosen; put away where it has the keys.
+    /// The computer in front may have told its projects just now: what was
+    /// asked of one before that is looked for.
+    pub(super) fn project_find_follows(&mut self, view: View) {
+        if let (Some(find), Some(bar)) = (&mut self.project_find, &self.bar)
+            && find.follow(view, &bar.projects, &self.connection)
+        {
+            view.request_frame();
+        }
+    }
+
+    /// ⇧⌘F: Find in Files on the project in front, its words chosen; put
+    /// away where it has the keys.
     pub(super) fn find_in_project(&mut self, view: View) {
         view.request_frame();
-        let files_shown = self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some());
-        if files_shown && self.project_find.as_ref().is_some_and(|find| find.open && find.keys) {
+        let shown = self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::FindInFiles && bar.panel().is_some());
+        if shown && self.project_find.as_ref().is_some_and(|find| find.keys) {
             self.put_project_find_away(view);
             return;
         }
+        self.open_project_find(view);
+    }
+
+    /// The panel's tab, pressed: Find in Files on the project in front,
+    /// its words chosen, as ⇧⌘F opens it.
+    pub(super) fn open_project_find(&mut self, view: View) {
+        view.request_frame();
         self.finding = None;
         let Some(place) = self.project_in_front() else {
             self.opening_failed(view, "Open a project to search its files.");
             return;
         };
-        self.show_panel(view, sidebar::Panel::Files);
+        self.show_panel(view, sidebar::Panel::FindInFiles);
         let connection = self.connection.clone();
         match &mut self.project_find {
             Some(find) => find.reopen(view, place, connection, None),
@@ -45,39 +55,56 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// Puts it away with its words kept: the files come back in its
+    /// place, as they were before it was asked for.
     pub(super) fn put_project_find_away(&mut self, view: View) {
         if let Some(find) = &mut self.project_find {
-            (find.open, find.keys) = (false, false);
+            find.keys = false;
+        }
+        if let Some(bar) = &mut self.bar
+            && bar.panel == sidebar::Panel::FindInFiles
+        {
+            bar.panel = sidebar::Panel::Files;
         }
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
 
-    /// Where Find in files is, while it shows: under the head of the
-    /// panel's Files.
+    /// Where Find in Files is while its tab shows: the panel under its
+    /// tabs, its field a little under them.
     fn find_area(&self) -> Option<Rect> {
-        let bar = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files)?;
+        let bar = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::FindInFiles)?;
         let panel = bar.panel_area()?;
-        self.project_find.as_ref().filter(|find| find.open)?;
-        Some(self.explorer.find_area(panel, self.glyphs.scale))
+        self.project_find.as_ref()?;
+        let top = (12. * self.glyphs.scale).round() as i32;
+        Some(Rect { y: panel.y + top, height: (panel.height - top).max(0), ..panel })
     }
 
     pub(super) fn project_find_input(&mut self, view: View, event: &Event) -> bool {
-        let Some(find) = self.project_find.as_mut() else { return false };
         if let Event::Wake = event {
-            if find.wake(view) && find.open {
+            let shown = self.find_area().is_some();
+            if let Some(find) = self.project_find.as_mut()
+                && find.wake(view)
+                && shown
+            {
                 view.request_frame();
             }
             return false;
         }
+        if self.project_find.is_none() {
+            return false;
+        }
         let Some(area) = self.find_area() else { return false };
         let Some(find) = self.project_find.as_mut() else { return false };
-        // A press elsewhere takes the keys from it, and goes on.
+        // A press elsewhere takes the keys from it, and goes on; one on the
+        // panel's edge is the window's, and leaves them. A drag that began
+        // elsewhere is not its own where it comes over it, nor is its end.
+        let edge = |x, y| self.bar.as_ref().is_some_and(|bar| bar.panel_grip(x, y));
         if let Event::Mouse(mouse) = event
-            && !area.contains(mouse.x, mouse.y)
             && find.held_none()
+            && (!area.contains(mouse.x, mouse.y) || edge(mouse.x, mouse.y) || matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up))
         {
-            if mouse.kind == MouseKind::Down && std::mem::take(&mut find.keys) {
+            if mouse.kind == MouseKind::Down && !edge(mouse.x, mouse.y) && std::mem::take(&mut find.keys) {
                 view.request_frame();
             }
             return false;
@@ -112,6 +139,9 @@ impl Viewer {
         let outcome = find.input(view, event, area, scale);
         if let Event::Mouse(mouse) = event {
             self.pointer = find.pointer(area, scale, mouse.x, mouse.y);
+            if mouse.kind == MouseKind::Moved {
+                view.tool_tip(find.tip(area, scale, mouse.x, mouse.y).as_deref());
+            }
         }
         view.request_frame();
         match outcome {
@@ -151,7 +181,10 @@ impl Viewer {
 
     pub(super) fn draw_project_find(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let (Some(area), Some(find)) = (self.find_area(), self.project_find.as_ref()) else { return };
-        if let Some(at) = find.draw(area, self.glyphs.scale, &self.theme, marks) {
+        // What is in front takes the keys, and shows that: one field alone
+        // has the caret.
+        let keys = find.keys && !self.tool_in_front();
+        if let Some(at) = find.draw(area, self.glyphs.scale, &self.theme, keys, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }

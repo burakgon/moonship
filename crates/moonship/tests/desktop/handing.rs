@@ -396,6 +396,42 @@ fn notes_on_lines_reach_the_agent_stay_sent_on_their_lines_and_undo_makes_them_w
 }
 
 #[test]
+fn a_narrow_files_head_keeps_send_and_its_menu_has_the_list_of_notes() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "idle");
+    let mut app = window(&host, "quiet");
+    note(&mut app, "Why this line?");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfile noteslist ");
+    let scene = app.scene();
+    assert!(scene.contains(" Send 1 Note to Codex\n") && scene.contains(" Notes 1\n"), "{scene}");
+    app.click("file more");
+    assert!(app.menu().iter().all(|row| row != "Notes…" && !row.starts_with("Send ")), "{:?}", app.menu());
+    // In the narrowest window Send says less, and the list is a press
+    // further away.
+    app.ask("resize 320 700");
+    until(|| !app.scene().contains("\nfile noteslist "));
+    see(&mut app, " Send 1 Note\n");
+    let [x, y, w, h] = rect_of(&app.scene(), "file notessend ");
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    until(|| app.ask("tip").trim() == "ok Send 1 Note to Codex");
+    app.click("file more");
+    assert!(app.menu().iter().all(|row| !row.starts_with("Send ")), "{:?}", app.menu());
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" Notes… | 1")), "{scene}");
+    app.choose("Notes…");
+    until(|| app.menu().iter().any(|row| row.starts_with("notes.txt")));
+    let row = app.menu().into_iter().find(|row| row.starts_with("notes.txt")).unwrap();
+    app.choose(&row);
+    // It leads to where the note is written, whose head sends it as well.
+    see(&mut app, "\nchange-note ");
+    app.click("notes-head send");
+    takes(&mut app, &host, &codex, &["Why this line?"]);
+}
+
+#[test]
 fn a_note_on_the_diff_goes_from_a_file_with_those_of_the_files_and_only_what_waits_goes() {
     let host = Client::new();
     project(&host);

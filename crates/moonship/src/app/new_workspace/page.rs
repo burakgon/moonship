@@ -447,7 +447,7 @@ impl NewWorkspace {
         p.fill(area, CORNER, tint(theme.background, 0xff));
         if let Some(panel) = bar.panel_area() {
             p.fill(panel, 0., tint(c.window, 0xff));
-            let says = if bar.panel == sidebar::Panel::Files { "Files show once the workspace is made." } else { "Changes show once the workspace is made." };
+            let says = if bar.panel.of_files() { "Files show once the workspace is made." } else { "Changes show once the workspace is made." };
             let at = Rect { x: panel.x + p.px(12.), y: panel.y + panel.height * 2 / 5, width: panel.width - p.px(24.), height: p.px(20.) };
             p.text(at, says, Style::Message, Align::Center, c.tertiary);
         }
@@ -665,7 +665,7 @@ impl NewWorkspace {
             let _ = writeln!(out, "new-scroll page {} {} of {}", form.area, (self.scrolled * room.scale).round().min(f64::from(form.most)) as i32, form.most);
         }
         if let Some(panel) = bar.panel_area() {
-            let says = if bar.panel == sidebar::Panel::Files { "Files show once the workspace is made." } else { "Changes show once the workspace is made." };
+            let says = if bar.panel.of_files() { "Files show once the workspace is made." } else { "Changes show once the workspace is made." };
             let _ = writeln!(out, "new-panel page {panel} {says}");
         }
         out

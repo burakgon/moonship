@@ -116,6 +116,10 @@ impl Manage {
     pub(super) fn words(&self) -> Option<&str> {
         self.told.as_ref().map(|t| t.words.as_str())
     }
+    /// Says `words` in the bar under the tree.
+    pub(super) fn tell(&mut self, words: String) {
+        self.told = Some(Told { words, undo: false, at: Instant::now() });
+    }
     pub(super) fn dismiss(&mut self) {
         self.told = None;
     }

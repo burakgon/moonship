@@ -131,7 +131,15 @@ fn a_server_of_another_computer_is_reached_through_a_port_of_this_one_until_that
     }
     let pair = Pair::new();
     let mut server = Server::on(0, &pair);
+    std::fs::write(pair.there.0.join("Atlas/notes.txt"), "a\n").unwrap();
     let mut app = at_studio(&pair, "");
+    // In All its port after a colon finds it, with no file before it.
+    app.search(&format!(":{}", server.port));
+    let found = format!("*localhost:{} |", server.port);
+    until(|| app.picks().iter().any(|row| row.starts_with(&found)));
+    assert!(!app.picks().iter().any(|row| row == "[Files]"), "{:?}", app.picks());
+    send_key(&mut app, 0x35, 0);
+    send_key(&mut app, 0x35, 0);
     let port = open(&mut app, server.port);
     assert_ne!(port, server.port);
     let reply = answer(connect(port), "GET /studio?frame=42 HTTP/1.0\r\nHost: localhost\r\n\r\n");

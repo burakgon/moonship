@@ -25,6 +25,14 @@ use std::{
 #[derive(Clone, Default)]
 pub struct Connection(Arc<Inner>);
 
+/// Equal is only what is the same way to a computer: one made anew to it is
+/// another.
+impl PartialEq for Connection {
+    fn eq(&self, other: &Self) -> bool {
+        self.same(other)
+    }
+}
+
 /// What a profile's plan has left, as read last; whether it is being asked
 /// now; and whether it is to be asked anew once that ends, since a fresh
 /// reading was asked for meanwhile.

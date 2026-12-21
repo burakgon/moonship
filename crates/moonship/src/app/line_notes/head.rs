@@ -74,46 +74,48 @@ pub fn send_words(shown: &Shown, short: bool) -> String {
     }
 }
 
-/// Where they lie, ending at `end` with their middle at `mid`, in `room`
-/// pixels at most: each part and its rect, and where they begin. None at
-/// all where there are no notes, or no room.
-pub fn lay_out(shown: &Shown, end: i32, mid: i32, room: i32, scale: f64) -> (Vec<(Part, Rect, String)>, i32) {
+/// Where they lie, ending at `end` with their middle at `mid`: each part
+/// and its rect, and where they begin; none where there are no notes. In
+/// `easy` pixels they say all they have to. In `most` at the most Send does
+/// without its agent's name, then the list gives way, and Send last: what
+/// is not in the head is in its "…".
+pub fn lay_out(shown: &Shown, end: i32, mid: i32, (easy, most): (i32, i32), scale: f64) -> (Vec<(Part, Rect, String)>, i32) {
     let px = |n: f64| (n * scale).round() as i32;
-    if shown.unresolved + shown.resolved == 0 && !shown.saving {
-        return (Vec::new(), end);
-    }
+    let any = shown.unresolved + shown.resolved > 0;
     let high = px(24.);
-    let list = list_label(shown);
     let list_wide = look::select_counted_wide("Notes", shown.unresolved, scale);
     let more = px(26.);
     let send_wide = |words: &str| look::button_wide(words, false, scale) + more;
-    let mut send = (shown.waiting > 0).then(|| send_words(shown, false));
     let gap = px(8.);
-    let need = |send: &Option<String>| list_wide + send.as_ref().map_or(0, |words| gap + send_wide(words));
-    if need(&send) > room && send.is_some() {
-        send = Some(send_words(shown, true));
-    }
-    if need(&send) > room {
-        return (Vec::new(), end);
-    }
+    let need = |list: bool, send: Option<&str>| {
+        let (list, send) = (if list { list_wide } else { 0 }, send.map_or(0, send_wide));
+        list + send + if list > 0 && send > 0 { gap } else { 0 }
+    };
+    let (long, short) = (send_words(shown, false), send_words(shown, true));
+    let ways = match shown.waiting {
+        0 => vec![(any, None, most)],
+        _ => vec![(any, Some(&*long), easy), (any, Some(&*short), most), (false, Some(&*short), most)],
+    };
+    let (list, send) = ways.into_iter().find(|&(list, send, room)| need(list, send) <= room).map_or((false, None), |(list, send, _)| (list, send));
     let mut parts = Vec::new();
     let mut x = end;
     if let Some(words) = send {
-        let wide = send_wide(&words);
+        let wide = send_wide(words);
         let r = Rect { x: x - wide, y: mid - high / 2, width: wide, height: high };
-        parts.push((Part::Send, Rect { width: wide - more, ..r }, words));
+        parts.push((Part::Send, Rect { width: wide - more, ..r }, words.to_owned()));
         parts.push((Part::More, Rect { x: r.x + wide - more, width: more, ..r }, String::new()));
         x = r.x - gap;
     }
-    let mut start = x;
-    if shown.unresolved + shown.resolved > 0 {
+    // Where the last of them begins: the list goes a gap before Send.
+    let mut start = if send.is_some() { x + gap } else { x };
+    if list {
         let r = Rect { x: x - list_wide, y: mid - high / 2, width: list_wide, height: high };
-        parts.push((Part::List, r, list));
+        parts.push((Part::List, r, list_label(shown)));
         start = r.x;
     }
     if shown.saving {
         let wide = (crate::app::glyphs::Style::Note.wide(super::SAVING) * scale).ceil() as i32;
-        if start - gap - wide >= end - room {
+        if start - gap - wide >= end - easy {
             let r = Rect { x: start - gap - wide, y: mid - high / 2, width: wide, height: high };
             parts.push((Part::Saving, r, super::SAVING.to_owned()));
             start = r.x;
@@ -173,4 +175,37 @@ pub fn caption(shown: &Shown) -> String {
         (waiting, _) => format!("{waiting} not sent yet"),
     };
     format!("{} · {state}", list_words(shown))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The parts laid out in this room, by what they are and say.
+    fn laid(shown: &Shown, room: (i32, i32)) -> Vec<(Part, String)> {
+        let (parts, start) = lay_out(shown, 1000, 20, room, 2.);
+        for (part, r, _) in &parts {
+            assert!(r.x >= start && r.x + r.width <= 1000 && 1000 - start <= room.0.max(room.1), "{part:?} {r:?} {start}");
+        }
+        assert_eq!(start, parts.iter().map(|(_, r, _)| r.x).min().unwrap_or(1000));
+        parts.into_iter().map(|(part, _, words)| (part, words)).collect()
+    }
+
+    #[test]
+    fn in_a_narrower_head_send_says_less_then_the_list_goes_and_send_last() {
+        let shown = Shown { unresolved: 3, waiting: 2, agent: Some("Claude Code".into()), ..Shown::default() };
+        let named = (Part::Send, "Send 2 Notes to Claude Code".to_owned());
+        let short = (Part::Send, "Send 2 Notes".to_owned());
+        let (more, list) = ((Part::More, String::new()), (Part::List, "Notes 3".to_owned()));
+        assert_eq!(laid(&shown, (900, 900)), [named, more.clone(), list.clone()]);
+        // The agent's name takes no room from what stands before it.
+        assert_eq!(laid(&shown, (500, 900)), [short.clone(), more.clone(), list.clone()]);
+        assert_eq!(laid(&shown, (0, 300)), [short, more]);
+        assert!(laid(&shown, (0, 200)).is_empty());
+        // With none to send, the list alone; with none at all, nothing.
+        let sent = Shown { waiting: 0, ..shown };
+        assert_eq!(laid(&sent, (0, 260)), [list]);
+        assert!(laid(&sent, (0, 100)).is_empty());
+        assert!(laid(&Shown::default(), (900, 900)).is_empty());
+    }
 }

@@ -1196,9 +1196,8 @@ impl Big {
     /// What went wrong, in words for this view.
     pub(super) fn trouble(&self) -> Option<String> {
         self.issue.map(|issue| match issue {
-            Issue::Gone => "This file is no longer there.".to_owned(),
             Issue::Large => "Over 2 GB now: too large to read here.".to_owned(),
-            other => other.message().to_owned(),
+            other => super::opening::trouble(other).to_owned(),
         }).or_else(|| self.slow.then(|| SLOW.to_owned()))
     }
 
@@ -1239,12 +1238,10 @@ impl Files {
             c.hit(Close, close);
         }
         let mut end = right(head) - p(10.);
+        // "…" ends it: Find and Go to Line are in it, with their keys.
         let more = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
         c.icon(More, more, Icon::More, 16.);
         end = more.x - p(8.);
-        let find = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
-        c.icon(Find, find, Icon::Search, 15.);
-        end = find.x - p(8.);
         if big.slow || big.recount {
             let (action, words) = if big.slow { (CountAgain, "Try Again") } else { (StopCount, "Stop") };
             let width = (Style::Message.wide(words) * b.scale).ceil() as i32 + p(24.);
@@ -1372,6 +1369,7 @@ impl Files {
                 match m.kind {
                     MouseKind::Moved => {
                         self.hover = hit;
+                        view.tool_tip(self.tip(hit, m.x, m.y).as_deref());
                         desktop::window::set_pointer(match hit {
                             Some(Code | Find | Going) => Pointer::Text,
                             None => Pointer::Arrow,
@@ -1425,7 +1423,10 @@ impl Files {
                     _ => {}
                 }
             }
-            Event::Left => self.hover = None,
+            Event::Left => {
+                self.hover = None;
+                view.tool_tip(None);
+            }
             _ => {}
         }
         if a == Some(More)

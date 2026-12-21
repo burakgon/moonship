@@ -18,6 +18,7 @@ use super::{
     icons::Icon,
     look::{self as the, Kind, State},
     place_keys,
+    projects::Projects,
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::TextField,
@@ -33,10 +34,12 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// Sizes, in points.
-const FIELD: f64 = 28.;
+const FIELD: f64 = 26.;
 const SWITCH: f64 = 24.;
-const STATUS: f64 = 22.;
-const HEAD: f64 = 26.;
+const STATUS: f64 = 30.;
+/// One more row of the status, where it takes several.
+const SAID: f64 = 17.;
+const HEAD: f64 = 24.;
 const ROW: f64 = 22.;
 /// How long typing rests before the computer is asked.
 const REST: Duration = Duration::from_millis(140);
@@ -124,6 +127,22 @@ pub struct Place {
     pub workspace: String,
     /// The project's name, and its computer's where it is another's.
     pub title: String,
+    /// Its computer has its projects still to tell: until then it goes by
+    /// the id of the row that stands for it, which no computer knows.
+    pub untold: bool,
+}
+
+impl Place {
+    /// The project of a workspace of `computer`'s list, by an id it has or
+    /// had there.
+    pub fn of(projects: &Projects, workspace: &str, terminal: u32, computer: &str) -> Option<Place> {
+        let workspace = projects.find(workspace)?;
+        let title = match computer {
+            "local" => workspace.project.clone(),
+            computer => format!("{} on {computer}", workspace.project),
+        };
+        Some(Place { terminal, workspace: workspace.id.clone(), title, untold: projects.untold() })
+    }
 }
 
 /// What the window is to do.
@@ -217,9 +236,7 @@ pub struct ProjectFind {
     top: f64,
     hover: Option<Part>,
     held: Option<Part>,
-    /// Shown in the panel, or put away with its words kept; and whether it
-    /// has the keys.
-    pub open: bool,
+    /// Whether it has the keys.
     pub keys: bool,
 }
 
@@ -252,7 +269,6 @@ impl ProjectFind {
             top: 0.,
             hover: None,
             held: None,
-            open: true,
             keys: true,
         }
     }
@@ -261,7 +277,7 @@ impl ProjectFind {
     /// in another project, the same words asked there.
     pub fn reopen(&mut self, view: View, place: Place, connection: Connection, chosen: Option<String>) {
         let moved = place != self.place || !connection.same(&self.connection);
-        (self.place, self.connection, self.open, self.keys, self.focus) = (place, connection, true, true, Focus::Words);
+        (self.place, self.connection, self.keys, self.focus) = (place, connection, true, Focus::Words);
         if let Some(words) = chosen.filter(|words| !words.trim().is_empty() && !words.contains('\n')) {
             self.words = TextField::new(words, true);
             self.ask(view);
@@ -271,6 +287,30 @@ impl ProjectFind {
         if moved {
             self.ask(view);
         }
+    }
+
+    /// Asks what was typed by then as soon as the project is told. Whether
+    /// it was just now.
+    pub fn follow(&mut self, view: View, projects: &Projects, connection: &Connection) -> bool {
+        let told = self.told(projects, connection);
+        if told {
+            self.ask(view);
+        }
+        told
+    }
+
+    /// The project as its computer tells it now, with the one in front and
+    /// its `projects`: opened before they were told, it goes by another id
+    /// since. Whether that changed.
+    fn told(&mut self, projects: &Projects, connection: &Connection) -> bool {
+        if !Projects::stands_in(&self.place.workspace) || projects.untold() || !self.connection.same(connection) {
+            return false;
+        }
+        let now = Place::of(projects, &self.place.workspace, self.place.terminal, connection.name());
+        let now = now.unwrap_or_else(|| Place { untold: false, ..self.place.clone() });
+        let changed = now != self.place;
+        self.place = now;
+        changed
     }
 
     /// Opened with these words, as with text chosen in a Terminal.
@@ -333,18 +373,28 @@ impl ProjectFind {
         args
     }
 
+    /// What its computer is asked now: nothing without words, nor with a
+    /// pattern that cannot be read, nor while the project is still to be
+    /// told.
+    fn asks(&self) -> Option<Vec<String>> {
+        if self.words.value.trim().is_empty() || self.pattern().is_some_and(|p| p.is_err()) || self.place.untold {
+            return None;
+        }
+        let mut args = vec!["find".to_owned(), self.place.workspace.clone()];
+        args.extend(self.options());
+        Some(args)
+    }
+
     /// Asks the project's computer again, a moment after typing rests; the
     /// answer to anything asked before is no longer wanted.
     fn ask(&mut self, view: View) {
         let mine = self.newest.fetch_add(1, Ordering::Relaxed) + 1;
         self.failed = None;
         (self.at, self.top) = (None, 0.);
-        if self.words.value.trim().is_empty() || self.pattern().is_some_and(|p| p.is_err()) {
+        let Some(args) = self.asks() else {
             (self.asking, self.answer, self.answered) = (None, None, None);
             return;
-        }
-        let mut args = vec!["find".to_owned(), self.place.workspace.clone()];
-        args.extend(self.options());
+        };
         let (tx, rx) = mpsc::channel();
         let (connection, waker, newest) = (self.connection.clone(), view.waker(), self.newest.clone());
         let asked = std::thread::Builder::new().name("find-in-files".into()).spawn(move || {
@@ -508,43 +558,51 @@ impl ProjectFind {
     /// Where its parts lie in the panel's room `area`.
     fn form(&self, area: Rect, scale: f64) -> Form {
         let px = |n: f64| (n * scale).round() as i32;
-        let pad = px(10.);
+        let pad = px(12.);
         let inner = (area.width - 2 * pad).max(0);
         let x = area.x + pad;
         let words = Rect { x, y: area.y, width: inner, height: px(FIELD) };
         // The switches, named, in a row or two as the room has them.
         let mut switches = Vec::new();
-        let (mut sx, mut sy) = (x, words.y + words.height + px(6.));
+        let (mut sx, mut sy) = (x, words.y + words.height + px(8.));
         for (part, words_) in SWITCHES {
-            let width = (Style::Message.wide(words_) * scale).ceil() as i32 + px(18.);
+            let width = (Style::Message.wide(words_) * scale).ceil() as i32 + px(14.);
             if sx + width > x + inner && sx > x {
-                (sx, sy) = (x, sy + px(SWITCH) + px(4.));
+                (sx, sy) = (x, sy + px(SWITCH) + px(6.));
             }
             switches.push((part, Rect { x: sx, y: sy, width, height: px(SWITCH) }));
-            sx += width + px(4.);
+            sx += width + px(6.);
         }
-        let mut y = sy + px(SWITCH) + px(6.);
+        let mut y = sy + px(SWITCH) + px(8.);
         let invalid = self.pattern().is_some_and(|p| p.is_err());
         let problem = invalid.then(|| {
             let r = Rect { x, y, width: inner, height: px(18.) };
             y += px(20.);
             r
         });
-        let all = format!("Replace all {}", self.answer.as_ref().filter(|_| self.current()).map_or(0, |a| a.matches));
+        let all = match self.answer.as_ref().filter(|_| self.current()).map_or(0, |a| a.matches) {
+            0 => "Replace All".to_owned(),
+            matches => format!("Replace All {}", thousands(matches)),
+        };
         let button_w = the::button_wide(&all, false, scale);
         let with = Rect { x, y, width: (inner - button_w - px(6.)).max(0), height: px(FIELD) };
         let replace_all = Rect { x: with.x + with.width + px(6.), y, width: button_w, height: px(FIELD) };
-        let files = Rect { x, y: with.y + with.height + px(6.), width: inner, height: px(FIELD) };
-        // What is said under the fields, on as many rows as it needs.
-        let said = super::talk::text::wrap_words(&self.status().0, Style::Note, f64::from(inner - px(100.)).max(40.) / scale).len().max(1);
-        let status = Rect { x, y: files.y + files.height + px(6.), width: inner, height: px(STATUS) + px(17.) * (said as f64 - 1.).max(0.) as i32 };
-        let list = Rect { x: area.x, y: status.y + status.height + px(4.), width: area.width, height: (area.y + area.height - status.y - status.height - px(4.)).max(0) };
+        let files = Rect { x, y: with.y + with.height + px(8.), width: inner, height: px(FIELD) };
+        // What is said under the fields, on as many rows as it needs,
+        // beside the Undo of the last Replace.
+        let room = inner - self.undo_wide(scale).map_or(0, |w| w + px(6.));
+        let said = super::talk::text::wrap_words(&self.status().0, Style::Entry, f64::from(room).max(40.) / scale);
+        let status = Rect { x, y: files.y + files.height, width: inner, height: px(STATUS) + px(SAID) * (said.len() as i32 - 1).max(0) };
+        let list = Rect { x: area.x, y: status.y + status.height, width: area.width, height: (area.y + area.height - status.y - status.height).max(0) };
+        // Every line's number has the room the longest of them takes.
+        let longest = self.answer.iter().flat_map(|a| &a.files).flat_map(|file| &file.lines).map(|line| line.number).max().unwrap_or_default();
+        let numbers = px(18.).max((Style::Code.wide(&longest.to_string()) * scale).ceil() as i32);
         let rows = self.rows();
         let mut y = list.y;
         let mut laid = Vec::with_capacity(rows.len());
         for row in rows {
             let height = px(if matches!(row, Row::Head(_)) { HEAD } else { ROW });
-            laid.push((row, Rect { x: area.x + px(4.), y, width: area.width - px(8.), height }));
+            laid.push((row, Rect { x: area.x + px(6.), y, width: area.width - px(12.), height }));
             y += height;
         }
         let total = y - list.y;
@@ -553,7 +611,7 @@ impl ProjectFind {
         for (_, rect) in &mut laid {
             rect.y -= scrolled;
         }
-        Form { area, words, switches, problem, with, replace_all, all, files, status, list, rows: laid, scrolled, most }
+        Form { area, words, switches, problem, with, replace_all, all, files, status, said, list, numbers, rows: laid, scrolled, most }
     }
 
     fn at(&self, form: &Form, x: f64, y: f64, scale: f64) -> Option<Part> {
@@ -586,11 +644,52 @@ impl ProjectFind {
         Rect { x: r.x + r.width - w - px(4.), y: r.y + px(2.), width: w, height: r.height - px(4.) }
     }
 
+    /// Where a line's words are in its row: after its number, and before its
+    /// Replace while that shows.
+    fn line_at(form: &Form, r: Rect, one: bool, scale: f64) -> Rect {
+        let px = |n: f64| (n * scale).round() as i32;
+        let x = r.x + px(6.) + form.numbers + px(8.);
+        let end = if one { Self::one_at(r, scale).x - px(4.) } else { r.x + r.width - px(6.) };
+        Rect { x, width: (end - x).max(0), ..r }
+    }
+
+    /// Whether what was found can be replaced now.
+    fn can_replace(&self) -> bool {
+        self.current() && self.replacing.is_none() && self.answer.as_ref().is_some_and(|answer| answer.matches > 0)
+    }
+
+    /// What a row with no room for all it says tells in a tip: a file its
+    /// name, and under it its folder; a line the whole of it.
+    pub fn tip(&self, area: Rect, scale: f64, x: f64, y: f64) -> Option<String> {
+        let form = self.form(area, scale);
+        let &(row, r) = form.rows.iter().find(|(_, r)| form.list.contains(x, y) && r.contains(x, y))?;
+        match row {
+            Row::Head(f) => {
+                let file = self.answer.as_ref()?.files.get(f)?;
+                let head = Head::of(file, r, scale);
+                let cut = |words: &str, style: Style, room: Rect| (style.wide(words) * scale).ceil() as i32 > room.width;
+                let whole = !cut(head.called, Style::Heading, head.name) && !cut(head.within, Style::Note, head.folder);
+                (!whole).then(|| if head.within.is_empty() { head.called.to_owned() } else { format!("{}\n{}", head.called, head.within) })
+            }
+            Row::Line(f, l) => {
+                let (_, line) = self.line_of(f, l)?;
+                let room = f64::from(Self::line_at(&form, r, self.can_replace(), scale).width) / scale;
+                (Style::Mono.wide(&line.text) > room).then(|| broken(&line.text, TIP))
+            }
+            Row::More(_) => None,
+        }
+    }
+
     /// Where the Undo of the last Replace is, in the status line.
     fn undo_at(&self, form: &Form, scale: f64) -> Option<Rect> {
-        self.replaced.as_ref().filter(|r| r.restored.is_none() && !r.tokens.is_empty())?;
-        let w = (Style::Heading.wide("Undo") * scale).ceil() as i32 + (12. * scale).round() as i32;
+        let w = self.undo_wide(scale)?;
         Some(Rect { x: form.status.x + form.status.width - w, width: w, ..form.status })
+    }
+
+    /// How wide that Undo is, while there is one.
+    fn undo_wide(&self, scale: f64) -> Option<i32> {
+        self.replaced.as_ref().filter(|r| r.restored.is_none() && !r.tokens.is_empty())?;
+        Some((Style::Heading.wide("Undo") * scale).ceil() as i32 + (12. * scale).round() as i32)
     }
 
     /// Scrolls the line with the keyboard into sight.
@@ -899,11 +998,12 @@ impl ProjectFind {
         format!("Files: {}", words.join(" · "))
     }
 
-    pub fn draw(&self, area: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+    /// `keys` is whether what is typed goes to it now. Gives back where the
+    /// caret is.
+    pub fn draw(&self, area: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let c = &theme.chrome;
         let form = self.form(area, scale);
         let mut p = Paint { marks, scale };
-        let keys = self.keys;
         // The words.
         let text = the::search(&mut p, form.words, "Find in files", !self.words.value.is_empty() || keys && self.focus == Focus::Words, "", State::REST.focused(keys && self.focus == Focus::Words), theme);
         let caret_words = self.words.paint_in(Style::Entry, &mut p, theme, Rect { width: text.width, ..text }, keys && self.focus == Focus::Words, "Find in files");
@@ -916,21 +1016,16 @@ impl ProjectFind {
                 _ => self.regex,
             };
             let over = self.hover == Some(part);
-            if on {
-                p.fill(*r, scale::HIGHLIGHT, tint(theme.accent(), 0x40));
-                the::edge(&mut p, *r, scale::HIGHLIGHT, tint(theme.accent(), 0x99));
-            } else {
-                p.fill(*r, scale::HIGHLIGHT, if over { theme.over() } else { tint(c.label, 0x0c) });
-            }
+            p.fill(*r, scale::HIGHLIGHT, if on { tint(c.chosen, 0xff) } else { c.tile });
             p.text(*r, words, Style::Message, Align::Center, if on || over { c.label } else { c.secondary });
         }
         if let Some(r) = form.problem {
             p.text(r, pattern::INVALID, Style::Note, Align::Start, theme.status_label("error"));
         }
-        // What replaces the words, and Replace all.
+        // What replaces the words, and Replace All.
         the::field(&mut p, form.with, State::REST.focused(keys && self.focus == Focus::With), theme);
         let caret_with = self.with.paint_in(Style::Entry, &mut p, theme, Self::text_of(&form, Focus::With, scale), keys && self.focus == Focus::With, "Replace");
-        let can = self.current() && self.replacing.is_none() && self.answer.as_ref().is_some_and(|a| a.matches > 0);
+        let can = self.can_replace();
         the::button(&mut p, form.replace_all, &form.all, None, Kind::Plain, State::hover(self.hover == Some(Part::ReplaceAll)).off(!can), theme);
         // The files read.
         the::field(&mut p, form.files, State::REST.focused(keys && self.focus == Focus::Files), theme);
@@ -942,13 +1037,13 @@ impl ProjectFind {
             p.text(Self::text_of(&form, Focus::Files, scale), &summary, Style::Entry, Align::Start, c.label);
             None
         };
-        let (status, bad) = self.status();
+        let (_, bad) = self.status();
         let undo = self.undo_at(&form, scale);
         let status_r = undo.map_or(form.status, |u| Rect { width: u.x - form.status.x - p.px(6.), ..form.status });
-        let rows = super::talk::text::wrap_words(&status, Style::Note, f64::from(status_r.width).max(40.) / scale);
-        let step = if rows.len() > 1 { p.px(17.) } else { status_r.height };
-        for (n, row) in rows.iter().enumerate() {
-            p.text(Rect { y: status_r.y + n as i32 * step + if rows.len() > 1 { p.px(3.) } else { 0 }, height: step, ..status_r }, row, Style::Note, Align::Start, if bad { theme.status_label("error") } else { c.secondary });
+        let step = p.px(SAID);
+        let top = status_r.y + (status_r.height - form.said.len() as i32 * step) / 2;
+        for (n, row) in form.said.iter().enumerate() {
+            p.text(Rect { y: top + n as i32 * step, height: step, ..status_r }, row, Style::Entry, Align::Start, if bad { theme.status_label("error") } else { c.secondary });
         }
         if let Some(u) = undo {
             p.text(u, "Undo", Style::Heading, Align::Center, the::link_ink(theme));
@@ -974,35 +1069,29 @@ impl ProjectFind {
                         p.fill(*r, scale::HIGHLIGHT, theme.over());
                     }
                     let fold = if self.folded.contains(&f) { Icon::Right } else { Icon::Down };
-                    p.sized(Rect { x: r.x + p.px(2.), width: p.px(14.), ..*r }, fold, 10., c.tertiary);
-                    p.sized(Rect { x: r.x + p.px(16.), width: p.px(16.), ..*r }, Icon::File, 13., c.secondary);
-                    let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
-                    let x = r.x + p.px(36.);
-                    let count = (file.lines.iter().map(|l| l.spots.len().max(1)).sum::<usize>() + file.more).to_string();
-                    let count_w = (Style::Count.wide(&count) * scale).ceil() as i32 + p.px(14.);
-                    let name_w = ((Style::Title.wide(name) * scale).ceil() as i32).min(r.x + r.width - count_w - x);
-                    p.text(Rect { x, width: name_w, ..*r }, name, Style::Title, Align::Start, c.label);
-                    let fx = x + name_w + p.px(6.);
-                    p.text(Rect { x: fx, width: r.x + r.width - count_w - fx - p.px(8.), ..*r }, folder, Style::Note, Align::Start, c.tertiary);
-                    let pill = Rect { x: r.x + r.width - count_w - p.px(4.), y: r.y + (r.height - p.px(18.)) / 2, width: count_w, height: p.px(18.) };
-                    p.fill(pill, 9., theme.over());
-                    the::edge(&mut p, pill, 9., theme.edge());
-                    p.text(pill, &count, Style::Count, Align::Center, c.secondary);
+                    p.sized(Rect { x: r.x + p.px(1.), width: p.px(14.), ..*r }, fold, 11., c.secondary);
+                    p.icon(Rect { x: r.x + p.px(20.), width: p.px(16.), ..*r }, Icon::File, c.secondary);
+                    let head = Head::of(file, *r, scale);
+                    p.text(head.name, head.called, Style::Heading, Align::Start, c.label);
+                    p.text(head.folder, head.within, Style::Note, Align::Start, c.tertiary);
+                    p.fill(head.pill, 8., c.tile);
+                    p.text(head.pill, &head.count, Style::Count, Align::Center, c.secondary);
                 }
                 Row::Line(f, l) => {
                     let Some((_, line)) = self.line_of(f, l) else { continue };
-                    let lit = chosen == Some((f, l)) && keys || matches!(self.hover, Some(Part::Line(hf, hl) | Part::ReplaceLine(hf, hl)) if (hf, hl) == (f, l));
-                    if lit {
+                    let over = matches!(self.hover, Some(Part::Line(hf, hl) | Part::ReplaceLine(hf, hl)) if (hf, hl) == (f, l));
+                    if chosen == Some((f, l)) && keys {
+                        p.fill(*r, scale::HIGHLIGHT, c.tile);
+                    } else if over {
                         p.fill(*r, scale::HIGHLIGHT, theme.over());
                     }
-                    let number = line.number.to_string();
-                    let gutter = p.px(40.);
-                    p.text(Rect { x: r.x + p.px(2.), width: gutter - p.px(8.), ..*r }, &number, Style::Code, Align::End, c.tertiary);
-                    let one = matches!(self.hover, Some(Part::Line(hf, hl) | Part::ReplaceLine(hf, hl)) if (hf, hl) == (f, l)) && can;
-                    let end = if one { Self::one_at(*r, scale).x - p.px(4.) } else { r.x + r.width - p.px(6.) };
-                    let text = Rect { x: r.x + gutter, width: end - r.x - gutter, ..*r };
+                    p.text(Rect { x: r.x + p.px(6.), width: form.numbers, ..*r }, &line.number.to_string(), Style::Code, Align::End, c.tertiary);
+                    let one = over && can;
+                    let text = Self::line_at(&form, *r, one, scale);
                     let shows = self.shows(replacing, &previews, f, l);
-                    draw_line(&mut p, text, line, shows, stale, theme);
+                    // It stays where it is while its Replace comes and goes.
+                    let from = begins(line, f64::from(Self::line_at(&form, *r, false, scale).width) / scale);
+                    draw_line(&mut p, text, (line, from), shows, stale, theme);
                     if one {
                         let b = Self::one_at(*r, scale);
                         p.fill(b, scale::HIGHLIGHT, if self.hover == Some(Part::ReplaceLine(f, l)) { theme.over() } else { tint(c.label, 0x10) });
@@ -1012,7 +1101,8 @@ impl ProjectFind {
                 Row::More(f) => {
                     let Some(file) = answer.and_then(|answer| answer.files.get(f)) else { continue };
                     let words = format!("{} more {} in this file", file.more, if file.more == 1 { "line" } else { "lines" });
-                    p.text(Rect { x: r.x + p.px(40.), width: r.width - p.px(48.), ..*r }, &words, Style::Note, Align::Start, c.tertiary);
+                    let x = r.x + p.px(6.) + form.numbers + p.px(8.);
+                    p.text(Rect { x, width: r.x + r.width - p.px(6.) - x, ..*r }, &words, Style::Note, Align::Start, c.tertiary);
                 }
             }
         }
@@ -1102,8 +1192,8 @@ struct Previews {
 /// The most steps a preview's pattern takes on one line.
 const PREVIEW_STEPS: u64 = 2_000_000;
 
-/// The three switches, with their names.
-const SWITCHES: [(Part, &str); 3] = [(Part::Case, "Aa  Match case"), (Part::Word, "Whole word"), (Part::Regex, ".*  Regular expression")];
+/// The three switches, by their names alone.
+const SWITCHES: [(Part, &str); 3] = [(Part::Case, "Match case"), (Part::Word, "Whole word"), (Part::Regex, "Regular expression")];
 
 struct Form {
     area: Rect,
@@ -1116,7 +1206,11 @@ struct Form {
     all: String,
     files: Rect,
     status: Rect,
+    /// What the status says, in the rows it takes.
+    said: Vec<String>,
     list: Rect,
+    /// The room of the line numbers.
+    numbers: i32,
     rows: Vec<(Row, Rect)>,
     scrolled: i32,
     most: i32,
@@ -1179,14 +1273,73 @@ fn made(answer: &[Found], pattern: &Pattern, with: &str) -> std::collections::Ha
     out
 }
 
-/// A line found: its words marked, and where something replaces them, the
-/// words struck through with what replaces them after, in green.
-fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, shows: Shows<'_>, stale: bool, theme: &Theme) {
+/// How a file's row lies: its name, its folder beside it, and how many
+/// matches it has at the end.
+struct Head<'a> {
+    called: &'a str,
+    name: Rect,
+    within: &'a str,
+    folder: Rect,
+    count: String,
+    pill: Rect,
+}
+
+impl<'a> Head<'a> {
+    fn of(file: &'a Found, r: Rect, scale: f64) -> Self {
+        let px = |n: f64| (n * scale).round() as i32;
+        let (within, called) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+        let count = (file.lines.iter().map(|l| l.spots.len().max(1)).sum::<usize>() + file.more).to_string();
+        let wide = (Style::Count.wide(&count) * scale).ceil() as i32 + px(12.);
+        let pill = Rect { x: r.x + r.width - wide - px(6.), y: r.y + (r.height - px(16.)) / 2, width: wide, height: px(16.) };
+        let (x, end) = (r.x + px(43.), pill.x - px(8.));
+        let name = Rect { x, width: ((Style::Heading.wide(called) * scale).ceil() as i32).min(end - x).max(0), ..r };
+        let at = name.x + name.width + px(7.);
+        Self { called, name, within, folder: Rect { x: at, width: (end - at).max(0), ..r }, count, pill }
+    }
+}
+
+/// How many characters a tip has in a row, of a line longer than that.
+const TIP: usize = 80;
+
+/// `text` in rows of so many characters at most, broken between its words
+/// where that is possible.
+fn broken(text: &str, most: usize) -> String {
+    let mut rows = vec![];
+    let mut rest = text.trim();
+    while let Some((end, _)) = rest.char_indices().nth(most) {
+        let at = rest[..end].rfind(' ').filter(|&at| at > 0).unwrap_or(end);
+        rows.push(rest[..at].trim_end());
+        rest = rest[at..].trim_start();
+    }
+    rows.push(rest);
+    rows.join("\n")
+}
+
+/// From which byte its row shows a line, `room` points wide: from the
+/// first, or from a little before the first words found where those would
+/// be out of sight behind the row's end.
+fn begins(line: &Line, room: f64) -> usize {
+    let Some(&(at, end)) = line.spots.first() else { return 0 };
+    let (Some(before), Some(found)) = (line.text.get(..at), line.text.get(at..end)) else { return 0 };
+    let wide = |words: &str| Style::Mono.wide(words);
+    if wide(before) + wide(found) <= room {
+        return 0;
+    }
+    let lead = (room - wide(found)).clamp(0., room / 3.) - wide("…");
+    let from = before.char_indices().rev().map(|(i, _)| i).take_while(|&i| wide(&before[i..]) <= lead).last().unwrap_or(at);
+    from + before[from..].len() - before[from..].trim_start().len()
+}
+
+/// A line found, from a byte of it on: its words marked, and where something
+/// replaces them, the words struck through with what replaces them after, in
+/// green.
+fn draw_line(p: &mut Paint<'_, '_>, r: Rect, (line, mut from): (&Line, usize), shows: Shows<'_>, stale: bool, theme: &Theme) {
     let c = &theme.chrome;
     let scale = p.scale;
-    let wide = |words: &str| (Style::Code.wide(words) * scale).round() as i32;
+    let wide = |words: &str| (Style::Mono.wide(words) * scale).round() as i32;
     let ink = if stale { c.secondary } else { c.label };
     let mark = if theme.is_dark() { [0xe8, 0xb3, 0x39] } else { [0xf2, 0xc9, 0x4c] };
+    let marked = if theme.is_dark() && !stale { [0xf3, 0xd2, 0x8a] } else { ink };
     let added = c.status[3];
     let mut x = r.x;
     let end = r.x + r.width;
@@ -1203,11 +1356,13 @@ fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, shows: Shows<'_>, stal
             return;
         }
         let w = wide(words);
-        p.text(Rect { x: *x, width: (end - *x).max(0), ..r }, words, Style::Code, Align::Start, color);
+        p.text(Rect { x: *x, width: (end - *x).max(0), ..r }, words, Style::Mono, Align::Start, color);
         *x += w;
     };
     let struck = !matches!(shows, Shows::Nothing | Shows::Slow);
-    let mut from = 0;
+    if from > 0 {
+        piece(p, "…", c.tertiary, &mut x);
+    }
     for (n, &(at, stop)) in line.spots.iter().enumerate() {
         let (Some(before), Some(found)) = (line.text.get(from..at), line.text.get(at..stop)) else { continue };
         piece(p, before, ink, &mut x);
@@ -1215,15 +1370,15 @@ fn draw_line(p: &mut Paint<'_, '_>, r: Rect, line: &Line, shows: Shows<'_>, stal
             break;
         }
         let w = wide(found).max(p.px(2.)).min(end - x);
-        p.fill(Rect { x, y: r.y + p.px(3.), width: w, height: r.height - p.px(6.) }, 3., tint(mark, if theme.is_dark() { 0x55 } else { 0x88 }));
+        p.fill(Rect { x, y: r.y + p.px(3.), width: w, height: r.height - p.px(6.) }, 2., tint(mark, if theme.is_dark() { 0x55 } else { 0x88 }));
         let at_x = x;
-        piece(p, found, ink, &mut x);
+        piece(p, found, marked, &mut x);
         if struck {
             p.fill(Rect { x: at_x, y: r.y + r.height / 2, width: (x - at_x).min(end - at_x), height: p.px(1.).max(1) }, 0., tint(ink, 0xd0));
             let new = shows.new_words(n).unwrap_or_default();
             if !new.is_empty() && x < end {
                 let w = wide(&new).min(end - x);
-                p.fill(Rect { x, y: r.y + p.px(3.), width: w, height: r.height - p.px(6.) }, 3., tint(added, 0x40));
+                p.fill(Rect { x, y: r.y + p.px(3.), width: w, height: r.height - p.px(6.) }, 2., tint(added, 0x40));
                 piece(p, &new, added, &mut x);
             }
         }
@@ -1371,5 +1526,144 @@ mod tests {
         assert_eq!(said(&cut, false), "Stopped after 2,000 results. Narrow the words or the files.");
         assert_eq!(said(&Answer { complete: true, ..Answer::default() }, true), "No results in files of that pattern.");
         assert_eq!(said(&Answer { complete: true, ..Answer::default() }, false), "No results.");
+    }
+
+    #[test]
+    fn its_switches_are_named_in_words_alone_and_replace_all_is_in_title_case() {
+        let find = ProjectFind::new(Place { terminal: 1, workspace: "w".into(), title: "orbit".into(), untold: false }, Connection::default());
+        let area = Rect { x: 0, y: 0, width: 608, height: 1600 };
+        let form = find.form(area, 2.);
+        let named: Vec<&str> = form.switches.iter().filter_map(|(part, _)| SWITCHES.iter().find(|(of, _)| of == part).map(|(_, words)| *words)).collect();
+        assert_eq!(named, ["Match case", "Whole word", "Regular expression"]);
+        assert_eq!(form.all, "Replace All");
+        // Each in the panel, under the words and over what replaces them.
+        for (_, r) in &form.switches {
+            assert!(r.x >= area.x && r.x + r.width <= area.x + area.width && r.y > form.words.y && r.y + r.height < form.with.y, "{r}");
+        }
+    }
+
+    #[test]
+    fn a_project_still_to_be_told_is_asked_in_by_its_own_id_and_not_before() {
+        let mut projects = Projects::default();
+        projects.preview([(1, 1, "/Code/orbit/src".to_owned())].into_iter());
+        let here = Connection::default();
+        let mut find = ProjectFind::new(Place::of(&projects, "local-1", 1, "local").unwrap(), here.clone());
+        find.words = TextField::new("needle".into(), false);
+        // Until then it says that it looks: the id is the window's alone.
+        assert!(!find.told(&projects, &here));
+        assert_eq!((find.asks(), find.status()), (None, ("Searching…".into(), false)));
+        assert!(!find.can_replace());
+        // Told, its row is the project the folder is in; another computer's
+        // projects say nothing of it.
+        for ws in &mut projects.workspaces {
+            (ws.id, ws.folder, ws.project) = ("a1".into(), "/Code/orbit".into(), "Orbit".into());
+        }
+        projects.ready = true;
+        assert!(!find.told(&projects, &Connection::default()));
+        assert!(find.told(&projects, &here));
+        assert_eq!(find.place, Place { terminal: 1, workspace: "a1".into(), title: "Orbit".into(), untold: false });
+        assert_eq!(find.asks().unwrap()[..3], ["find", "a1", "needle"]);
+        assert!(!find.told(&projects, &here), "it is told once");
+        assert_eq!(Place::of(&projects, "local-1", 1, "studio").unwrap().title, "Orbit on studio");
+    }
+
+    #[test]
+    fn a_project_its_computer_does_not_tell_is_asked_in_all_the_same() {
+        // The list did not come: the computer says what is wrong, where the
+        // panel would say for good that it looks.
+        let mut projects = Projects::default();
+        projects.preview([(1, 1, "/Code/orbit".to_owned())].into_iter());
+        let here = Connection::default();
+        let mut find = ProjectFind::new(Place::of(&projects, "local-1", 1, "local").unwrap(), here.clone());
+        find.words = TextField::new("needle".into(), false);
+        projects.error = Some("Cannot load projects right now.".into());
+        assert!(find.told(&projects, &here));
+        assert_eq!(find.asks().unwrap()[..2], ["find", "local-1"]);
+        assert!(!find.told(&projects, &here));
+        // It came later after all.
+        (projects.error, projects.ready) = (None, true);
+        projects.workspaces[0].id = "a1".into();
+        assert!(find.told(&projects, &here));
+        assert_eq!(find.asks().unwrap()[..2], ["find", "a1"]);
+    }
+
+    #[test]
+    fn a_long_line_begins_a_little_before_its_words_and_a_cut_row_tells_all_in_a_tip() {
+        let line = |text: &str| {
+            let at = text.find("needle").unwrap();
+            Line { number: 7, text: text.into(), spots: vec![(at, at + 6)] }
+        };
+        let room = Style::Mono.wide("a line of thirty characters, 0");
+        // In sight as it is: from its first letter.
+        for text in ["needle", "let needle = thread(eye);", "twenty-four characters, needle and more after it"] {
+            assert_eq!(begins(&line(text), room), 0, "{text}");
+        }
+        // Behind the row's end: a little before the words, whole in sight,
+        // never on a space.
+        for text in ["let eye = haystack.iter().find(|straw| straw.needle).map(thread);", "…cut by its computer already, forty of it before the needle and so on…", "ğüşöçİ ğüşöçİ ğüşöçİ ğüşöçİ ğüşöçİ needle"] {
+            let from = begins(&line(text), room);
+            let (at, shown) = (text.find("needle").unwrap(), &text[from..]);
+            assert!(from > 0 && from < at && !shown.starts_with(' '), "{shown}");
+            assert!(Style::Mono.wide("…") + Style::Mono.wide(&text[from..at + 6]) <= room, "{shown}");
+        }
+        // Words longer than the row: from where they begin.
+        let wide = Line { number: 1, text: format!("let x = {}", "n".repeat(90)), spots: vec![(8, 98)] };
+        assert_eq!(begins(&wide, room), 8);
+        // A tip only where the row does not say all.
+        let mut find = ProjectFind::new(Place { terminal: 1, workspace: "w".into(), title: "orbit".into(), untold: false }, Connection::default());
+        let area = Rect { x: 0, y: 0, width: 608, height: 1600 };
+        let long = format!("let eye = haystack.iter().find(|straw| straw.needle){}", ".map(thread)".repeat(8));
+        let file = |path: &str, lines| Found { path: path.into(), more: 0, lines, digest: String::new() };
+        find.words = TextField::new("needle".into(), false);
+        find.answer = Some(Answer {
+            files: vec![file("src/eye.rs", vec![line("let needle = 1;"), line(&long)]), file("packages/a-folder-of-many-parts/src/main/kotlin/AbstractSingletonNeedleFactory.kt", vec![])],
+            lines: 2,
+            matches: 2,
+            complete: true,
+            ..Answer::default()
+        });
+        find.answered = Some(find.question());
+        let tips: Vec<Option<String>> = find.form(area, 2.).rows.iter().map(|(_, r)| find.tip(area, 2., f64::from(r.x + 20), f64::from(r.y + 6))).collect();
+        let [None, None, Some(whole), Some(named)] = &tips[..] else { panic!("{tips:?}") };
+        assert!(whole.lines().count() > 1 && whole.lines().all(|row| row.chars().count() <= TIP), "{whole}");
+        assert_eq!(whole.replace(['\n', ' '], ""), long.replace(' ', ""));
+        assert_eq!(named, "AbstractSingletonNeedleFactory.kt\npackages/a-folder-of-many-parts/src/main/kotlin");
+        assert_eq!(broken("one two three", 8), "one two\nthree");
+    }
+
+    #[test]
+    fn what_was_found_has_the_room_it_needs_and_no_more() {
+        let mut find = ProjectFind::new(Place { terminal: 1, workspace: "w".into(), title: "orbit".into(), untold: false }, Connection::default());
+        let line = |number| Line { number, text: "let orbit = 1;".into(), spots: vec![(4, 9)] };
+        let file = |number| Found { path: "src/orbit.rs".into(), more: 0, lines: vec![line(number)], digest: String::new() };
+        let area = |points: i32| Rect { x: 0, y: 0, width: points * 2, height: 1600 };
+        find.words = TextField::new("orbit".into(), false);
+        find.answer = Some(Answer { files: vec![file(9)], lines: 1, matches: 2403, complete: true, ..Answer::default() });
+        find.answered = Some(find.question());
+        // One row says it, straight over the list, in the widest and in the
+        // narrowest panel.
+        for points in [304, 240] {
+            let form = find.form(area(points), 2.);
+            assert_eq!(form.all, "Replace All 2,403");
+            assert_eq!((form.said.len(), form.status.height, form.list.y), (1, 60, form.status.y + 60), "{points}");
+            assert!(form.replace_all.x + form.replace_all.width <= points * 2, "{points}");
+        }
+        // The numbers of a long file's lines are whole, and the lines of a
+        // short one do not start further in for them.
+        let short = find.form(area(304), 2.).numbers;
+        if let Some(answer) = &mut find.answer {
+            answer.files.push(file(90_001));
+        }
+        let long = find.form(area(304), 2.).numbers;
+        assert_eq!(short, 36);
+        assert!(long > short && f64::from(long) >= Style::Code.wide("90001") * 2., "{long}");
+        // What a Replace left out needs more rows, each beside its Undo.
+        find.replaced = Some(Replaced { replaced: 2, files: 1, tokens: vec!["t".into()], left: vec![("a".into(), "changed on disk since".into())], ..Replaced::default() });
+        let form = find.form(area(240), 2.);
+        let undo = find.undo_wide(2.).unwrap();
+        assert!(form.said.len() > 1 && form.list.y == form.status.y + form.status.height);
+        for row in &form.said {
+            assert!((Style::Entry.wide(row) * 2.).floor() as i32 <= form.status.width - undo, "{row}");
+        }
     }
 }

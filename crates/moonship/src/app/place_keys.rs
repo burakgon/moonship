@@ -456,7 +456,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "files",
         name: "Files",
-        source: Source::Copied("app/window/explorer/manage.rs:576 (tree_key), app/window/explorer/manage.rs:700 (name_keys), app/window/explorer/filter.rs:277"),
+        source: Source::Copied("app/window/explorer/manage.rs:575 (tree_key), app/window/explorer/manage.rs:699 (name_keys), app/window/explorer/filter.rs:277"),
         rows: &[
             row(&ARROWS, "Go from row to row"),
             row(&[k(UP, SHIFT), k(DOWN, SHIFT)], "Choose the rows on the way"),
@@ -483,7 +483,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "file",
         name: "A file",
-        source: Source::Copied("app/files/input.rs:147 (key), app/files/big.rs:1468 (big_key), app/files/table.rs:262 (key), app/files/seen.rs:846"),
+        source: Source::Copied("app/files/input.rs:147 (key), app/files/big.rs:1469 (big_key), app/files/table.rs:262 (key), app/files/seen.rs:846"),
         rows: &[
             row(&[k("g", CONTROL)], "Go to Line").mac_only(),
             row(&[], "Go to Line").linux(&[k("g", CONTROL)]).when("while nothing is found"),
@@ -531,7 +531,9 @@ pub static PLACES: [Place; 36] = [
         name: "Search",
         source: Source::Reads,
         rows: &[
-            row(&TABS, "Look in This Project, or Everything").when("looking in conversations").act("chips"),
+            row(&[k(TAB, CONTROL)], "Go to the next of its tabs, with what is typed kept").over(Over::Same("NextTerminal")),
+            row(&[k(TAB, CONTROL | SHIFT)], "Go to the tab before").over(Over::Same("PreviousTerminal")),
+            row(&TABS, "Look in This Project, or Everything").when("looking in conversations, with a project in front").act("chips"),
             row(&[k(RIGHT, 0)], "Open the chosen row's menu: as a chat, or in a Terminal").when("at the end of what is typed").act("menu"),
             row(&[k(">", 0)], "Find commands and settings alone").when("typed first"),
             row(&[k("@", 0)], "Find conversations alone, by title or by what was said").when("typed first"),
@@ -543,7 +545,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "lists",
         name: "Every list",
-        source: Source::Copied("app/picker.rs:198"),
+        source: Source::Copied("app/picker.rs:284 (input)"),
         rows: &[
             row(&ARROWS, "Go through the rows"),
             row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of rows up, or down"),

@@ -276,7 +276,8 @@ fn type_ahead(open: impl FnOnce(&mut App)) {
 fn a_saved_project_opened_from_search_keeps_the_first_keys_out_of_the_previous_shell() {
     type_ahead(|app| {
         app.search("studio Atlas");
-        assert!(app.picks().contains(&"*Atlas | studio".to_owned()), "{:?}", app.picks());
+        // Once both computers answered, each row says whose it is.
+        until(|| app.picks().contains(&"*Atlas | studio".to_owned()));
         send_key(app, 0x24, 0);
     });
 }

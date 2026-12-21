@@ -78,6 +78,12 @@ impl Conversations {
     pub fn waits(&self) -> bool {
         self.pending.is_some()
     }
+
+    /// As they are while their computer reads them.
+    #[cfg(test)]
+    pub fn waiting(answer: mpsc::Receiver<Result<Vec<Conversation>, String>>) -> Self {
+        Self { pending: Some(answer), ..Self::default() }
+    }
 }
 
 /// What is said where the computer's Moonship is too old to tell.

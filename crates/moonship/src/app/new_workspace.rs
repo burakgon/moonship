@@ -15,7 +15,7 @@ use super::{
     picker::{Face, Item, Pick, Picker},
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
-    sidebar::{self, Bar, Rect},
+    sidebar::{Bar, Rect},
     talk::{
         composer::{self, Composer, Linked, Menu, Press, Shown, Who},
         pictures::Pictures,

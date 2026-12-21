@@ -86,6 +86,11 @@ impl Servers {
         self.pending.is_some()
     }
 
+    /// Whether the computer could not tell them.
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     pub fn matches(&self, query: &str) -> Vec<usize> {
         let query = search::fold(query);
         self.rows

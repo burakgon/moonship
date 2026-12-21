@@ -337,7 +337,8 @@ fn scrolling_to_either_end_and_finding_work_on_what_is_in_front() {
     let mut app = start(&host);
     let text: String = (1..=300).map(|n| format!("line{n} end\n")).collect();
     std::fs::write(host.0.join("Orbit/long.txt"), text).unwrap();
-    app.click("explorer refresh");
+    app.click("files tree-more");
+    app.choose("Refresh");
     until(|| app.scene().contains("explorer-file long.txt "));
     app.click("explorer-file long.txt");
     until(|| app.scene().contains("file-line 1 "));
@@ -541,7 +542,7 @@ fn a_command_from_the_palette_does_what_its_shortcut_does_in_the_file() {
     let mut app = start(&host);
     app.ask("command 57"); // Commands
     app.ask("commit find");
-    app.pick("Find");
+    app.pick("Find…");
     let scene = app.scene();
     assert!(scene.contains("files-lines ") && scene.contains("file done "), "{scene}");
     send_key(&mut app, 0x35, 0);
@@ -572,12 +573,12 @@ fn a_command_found_by_search_does_what_its_shortcut_does_there() {
     let host = Client::new();
     let mut app = start(&host);
     app.search("find");
-    app.pick("Find");
+    app.pick("Find…");
     let scene = app.scene();
     assert!(scene.contains("file find ") && scene.contains("files-lines "), "{scene}");
     send_key(&mut app, 0x35, 0);
     app.search("settings");
-    app.pick("Settings");
+    app.pick("Settings…");
     see(&mut app, "setting card ");
     send_key(&mut app, 0x35, 0);
     continue_editing(&host, &mut app);

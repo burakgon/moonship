@@ -171,7 +171,7 @@ fn the_list_to_resume_from_is_as_tall_as_its_conversations_and_its_top_stays() {
     see(&mut app, "\nsearch-note 0 0 0 0 No conversations to resume here yet");
     // The field and the line that says so.
     let none = list_card(&mut app);
-    assert_eq!(none[3], list_height(none[2], 0), "{}", app.scene());
+    assert_eq!(none[3], list_height(none[2], 0, 0), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
     // As many rows as there are, and never more than fit: those scroll.
     let now = now();
@@ -185,7 +185,7 @@ fn the_list_to_resume_from_is_as_tall_as_its_conversations_and_its_top_stays() {
         app.ask("command 83");
         listed(&mut app, rows);
         let card = list_card(&mut app);
-        assert_eq!((card[1], card[3]), (none[1], list_height(card[2], rows)), "{}", app.scene());
+        assert_eq!((card[1], card[3]), (none[1], list_height(card[2], rows, 0)), "{}", app.scene());
         send_key(&mut app, ESCAPE, 0);
     }
     assert_eq!(made, 12);
@@ -213,7 +213,7 @@ fn search_finds_conversations_by_their_words_a_few_among_the_rest_and_antigravit
     send_key(&mut app, ESCAPE, 0);
     send_key(&mut app, ESCAPE, 0);
     app.search("resume");
-    assert!(app.picks().iter().any(|row| row.trim_start_matches('*') == format!("Resume a Conversation | File | {KEY}")), "{:?}", app.picks());
+    assert!(app.picks().iter().any(|row| row.trim_start_matches('*') == format!("Resume a Conversation… | File | {KEY}")), "{:?}", app.picks());
     send_key(&mut app, ESCAPE, 0);
     send_key(&mut app, ESCAPE, 0);
     // Antigravity, which Moonship does not set up, in both forms.

@@ -5,12 +5,12 @@ use super::{
     card::{Paint, tint},
     connection::Connection,
     glyphs::Style,
-    renderer::Align,
     files::{Recent, Search, parse},
     icons::Icon,
     menus::{self, Command},
+    page,
     picker::{Face, Item, Pick, Picker},
-    renderer::Mark,
+    renderer::{Align, Mark},
     search::{fold, score},
     sidebar::{Action, Bar, Rect},
     theme::Theme,
@@ -21,10 +21,11 @@ use super::servers::Servers;
 use crate::bridge::preview::Server;
 use crate::review::files::{self, Answer, Call, Catalog, Issue};
 use desktop::window::{Event, KeyKind, MouseKind, View};
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
-/// Where a row leads.
 /// What Search offers to start: an agent, or one of its profiles.
 pub struct Starts {
     pub title: String,
@@ -34,7 +35,8 @@ pub struct Starts {
     pub profile: Option<String>,
 }
 
-#[derive(Clone)]
+/// Where a row leads.
+#[derive(Clone, PartialEq)]
 pub enum Goal {
     /// What a press on its row in the list does.
     Row(Action),
@@ -66,6 +68,32 @@ pub enum Goal {
     Setting(String),
 }
 
+impl Goal {
+    /// Whether both lead to the same thing, whatever is said of it now.
+    fn same(&self, other: &Goal) -> bool {
+        match (self, other) {
+            (Goal::Row(Action::Open { computer, workspace, .. }), Goal::Row(Action::Open { computer: on, workspace: id, .. })) => (computer, workspace) == (on, id),
+            (Goal::Pull(workspace, number, _), Goal::Pull(id, of, _)) => (workspace, number) == (id, of),
+            (Goal::Resume(route, one, _), Goal::Resume(on, other, _)) | (Goal::Said(route, one, _), Goal::Said(on, other, _)) => {
+                route == on && (&one.agent, &one.id) == (&other.agent, &other.id)
+            }
+            _ => self == other,
+        }
+    }
+
+    /// The same, a workspace under the id it has now: before its computer
+    /// told its projects it goes by another.
+    fn under(self, now: impl Fn(&str, &str) -> Option<String>) -> Goal {
+        match self {
+            Goal::Row(Action::Open { computer, workspace, terminal }) => {
+                let workspace = now(&computer, &workspace).unwrap_or(workspace);
+                Goal::Row(Action::Open { computer, workspace, terminal })
+            }
+            goal => goal,
+        }
+    }
+}
+
 /// An action Search offers to run: "Run Test in orbit".
 pub struct Run {
     pub workspace: String,
@@ -78,15 +106,54 @@ pub struct Run {
     pub front: bool,
 }
 
-/// What is looked through.
+/// What is looked through: each a tab under the field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     Everything,
     Commands,
     Servers,
     Conversations,
-    /// The pull requests of the workspaces of the computer in front.
-    PullRequests,
+}
+
+impl Scope {
+    /// The tabs, in their order.
+    pub const TABS: [Scope; 4] = [Scope::Everything, Scope::Commands, Scope::Conversations, Scope::Servers];
+
+    /// What its tab is called.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Scope::Everything => "All",
+            Scope::Commands => "Commands",
+            Scope::Conversations => "Conversations",
+            Scope::Servers => "Servers",
+        }
+    }
+
+    /// Its word in what the window's tests read.
+    fn word(self) -> &'static str {
+        match self {
+            Scope::Everything => "everything",
+            Scope::Commands => "commands",
+            Scope::Conversations => "conversations",
+            Scope::Servers => "servers",
+        }
+    }
+
+    /// The tab `by` tabs on, round the ends.
+    fn beside(self, by: isize) -> Scope {
+        let at = Self::TABS.iter().position(|scope| *scope == self).unwrap_or_default();
+        Self::TABS[(at as isize + by).rem_euclid(Self::TABS.len() as isize) as usize]
+    }
+
+    /// The command that opens Search on it: its key, and its row of a menu.
+    pub fn command(self) -> Command {
+        match self {
+            Scope::Everything => Command::GoToTerminal,
+            Scope::Commands => Command::Commands,
+            Scope::Conversations => Command::ResumeConversation,
+            Scope::Servers => Command::DevelopmentServers,
+        }
+    }
 }
 
 /// Where the conversations of the computer in front belong: the folders of
@@ -113,6 +180,7 @@ impl Belongs {
 }
 
 /// A workspace, a tab or a command, with the words it is found by.
+#[derive(PartialEq)]
 struct Entry {
     goal: Goal,
     face: Face,
@@ -125,6 +193,9 @@ struct Entry {
     words: [String; 3],
     /// Found by its name alone: its workspace is found by the rest.
     tab: bool,
+    /// What a command is listed under in its tab: its menu's name, or
+    /// Agents, or Actions.
+    group: &'static str,
 }
 
 impl Entry {
@@ -161,6 +232,8 @@ struct Names {
     folder: String,
     catalog: Option<Arc<Catalog>>,
     reading: Option<mpsc::Receiver<files::Result<Catalog>>>,
+    /// Why they could not be told.
+    failed: Option<Issue>,
     search: Option<Search>,
     recents: Vec<usize>,
     found: Vec<usize>,
@@ -189,7 +262,68 @@ pub enum Outcome {
     Go(Goal),
     /// What else can be done with it, under its row.
     Menu(Goal, Rect),
+    /// The "…" of a narrow row of tabs, under it: the tabs it has no room
+    /// for, and where conversations are looked for if that has none either.
+    Tabs(Vec<Scope>, Option<bool>, Rect),
 }
+
+/// A part of the row of tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Spot {
+    Tab(Scope),
+    /// The tabs with no room, behind "…".
+    More,
+    /// Where conversations are looked for: This Project, or Everything.
+    Chip(bool),
+}
+
+/// The row of tabs as it is laid out.
+struct Tabs {
+    row: page::RowLaid,
+    /// Where conversations are looked for, while that shows: the whole,
+    /// and This Project and Everything.
+    chips: Option<(Rect, Vec<Rect>)>,
+    /// How far the computers read, or which one could not tell: where it
+    /// stands, in the words that fit there, and all of it.
+    told: Option<(Rect, String, String)>,
+    /// The room kept for the chips, in points.
+    slot: f64,
+}
+
+impl Tabs {
+    fn at(&self, x: f64, y: f64) -> Option<Spot> {
+        if let Some((_, each)) = &self.chips
+            && let Some(at) = each.iter().position(|r| r.contains(x, y))
+        {
+            return Some(Spot::Chip(at == 0));
+        }
+        match self.row.spots.at(x as i32, y as i32)? {
+            page::Part::Tab(i) => Scope::TABS.get(i).map(|scope| Spot::Tab(*scope)),
+            page::Part::MoreTabs => Some(Spot::More),
+            _ => None,
+        }
+    }
+
+    /// What is under the pointer says in a tip: the tabs behind "…", and
+    /// the whole of what had no room beside the tabs.
+    fn tip(&self, x: f64, y: f64) -> Option<String> {
+        match &self.told {
+            Some((at, shown, all)) if at.contains(x, y) => (shown != all).then(|| all.clone()),
+            _ => page::tip_at(&self.row.spots, x as i32, y as i32),
+        }
+    }
+}
+
+/// The words of where conversations are looked for.
+pub const CHIPS: [&str; 2] = ["This Project", "Everything"];
+
+/// The tabs, by their words.
+const TAB_WORDS: [page::Tab<'static>; 4] = [
+    page::Tab { words: Scope::Everything.label(), count: None, bad: false },
+    page::Tab { words: Scope::Commands.label(), count: None, bad: false },
+    page::Tab { words: Scope::Conversations.label(), count: None, bad: false },
+    page::Tab { words: Scope::Servers.label(), count: None, bad: false },
+];
 
 pub struct Finder {
     list: Picker,
@@ -214,48 +348,64 @@ pub struct Finder {
     settings: Vec<Entry>,
     /// Only the conversations of the project in front.
     pub here_only: bool,
+    /// Whether the files of the workspace in front were asked for: once
+    /// All shows, which finds them.
+    files_asked: bool,
+    /// The computer in front does not answer now: nothing is asked of it,
+    /// and what only it knows is not said to be none.
+    away: bool,
+    /// The other computers that do not answer now, by name: what is on them
+    /// cannot be found.
+    offline: Vec<String>,
+    /// A computer that answers has its projects still to tell: none is not
+    /// said of them.
+    telling: bool,
+    /// Which edition of the window's own lists it has, for the window to
+    /// see when there is another.
+    pub edition: u64,
+    /// Since when something asked for has not come, and whether that takes
+    /// long enough to be said beside what was found by now.
+    waited: Option<Instant>,
+    slow: bool,
+    /// The part of the row of tabs under the pointer.
+    hover: Option<Spot>,
 }
+
+/// How long what was asked for may take, from the last letter typed, before
+/// it is said.
+const PATIENCE: Duration = Duration::from_millis(600);
+/// What is said while it is on its way.
+const LOOKING: &str = "Looking…";
+
+/// How high the row of tabs under the field is, in points.
+const TABS_HIGH: f64 = page::TAB_ROW;
+
+/// How many rows on either side of the one gone to are looked for once it
+/// is gone: about as many as are in sight.
+const NEAR: usize = 10;
 
 /// As many of each kind as leave the others in sight.
 const FEW: usize = 6;
 const MANY: usize = 100;
 
-impl Finder {
-    /// `bars` are the computers that answer, the one in front first.
-    pub fn open<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, scope: Scope, remote: bool) -> Self {
-        let mut places = Vec::new();
-        if scope == Scope::Everything {
-            let bars: Vec<_> = bars.collect();
-            let several = bars.len() > 1;
-            for (at, (computer, bar)) in bars.into_iter().enumerate() {
-                places.extend(found_on(computer, bar, several, at == 0));
-            }
-        } else if scope == Scope::PullRequests {
-            places.extend(bars.take(1).flat_map(|(_, bar)| pulls_of(bar, false)));
-        }
-        let commands = if matches!(scope, Scope::Servers | Scope::Conversations | Scope::PullRequests) { vec![] } else { commands(remote) };
-        let mut this = Self {
-            list: Picker::default(),
-            places,
-            commands,
-            names: None,
-            servers: None,
-            conversations: None,
-            talks: vec![],
-            talks_here: 0,
-            belongs: Belongs::default(),
-            rows: vec![],
-            scope,
-            said: vec![],
-            hits: vec![],
-            settings: if matches!(scope, Scope::Everything | Scope::Commands) { settings() } else { vec![] },
-            here_only: HERE_ONLY.load(Ordering::Relaxed),
-        };
-        this.find();
-        this
+/// What Search lists of the window itself, with nothing asked for it: the
+/// workspaces of the computers that answer, with their tabs, and what can
+/// be done from here.
+pub struct Listed {
+    places: Vec<Entry>,
+    commands: Vec<Entry>,
+}
+
+impl Listed {
+    /// `bars` are the computers that answer, the one in front first;
+    /// `remote` is whether that is another than this.
+    pub fn new<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, remote: bool) -> Self {
+        let bars: Vec<_> = bars.collect();
+        let several = bars.len() > 1;
+        let places = bars.into_iter().enumerate().flat_map(|(at, (computer, bar))| found_on(computer, bar, several, at == 0)).collect();
+        Self { places, commands: commands(remote) }
     }
 
-    /// The actions of the workspaces of the computer in front.
     /// New Temp Project says where it would open: the folder in front, on
     /// a computer that opens them.
     pub fn with_temp_in(mut self, folder: Option<String>) -> Self {
@@ -266,10 +416,8 @@ impl Finder {
         self
     }
 
+    /// The actions of the workspaces of the computer in front.
     pub fn with_actions(mut self, runs: Vec<Run>) -> Self {
-        if matches!(self.scope, Scope::Servers | Scope::Conversations) {
-            return self;
-        }
         for Run { workspace, place, id, name, icon, front } in runs {
             let title = format!("Run {name} in {place}");
             let words = [fold(&title), fold(if front { "action run script" } else { "action run script workspace" }), fold(&format!("{name} {place} dev test lint build"))];
@@ -283,9 +431,9 @@ impl Finder {
                 inferred: false,
                 words,
                 tab: false,
+                group: "Actions",
             });
         }
-        self.find();
         self
     }
 
@@ -294,9 +442,6 @@ impl Finder {
     /// title: "Claude Code · Work as a chat", "Claude Code · Work in a
     /// Terminal".
     pub fn with_agents(mut self, agents: &[Starts]) -> Self {
-        if matches!(self.scope, Scope::Servers | Scope::Conversations) {
-            return self;
-        }
         for Starts { title, agent, chat, profile } in agents {
             let agent = *agent;
             for as_chat in [true, false] {
@@ -318,18 +463,161 @@ impl Finder {
                     inferred: false,
                     words,
                     tab: false,
+                    group: "Agents",
                 });
             }
         }
-        self.find();
         self
     }
+}
 
-    /// The files of a folder are found too: those that are known already, or
-    /// once its computer told them.
-    pub fn with_files(mut self, view: View, connection: &Connection, terminal: u32, folder: &str, known: Option<Arc<Catalog>>, recent: &Recent) -> Self {
-        if self.scope != Scope::Everything || folder.is_empty() {
-            return self;
+impl Finder {
+    /// Each tab has what it lists from the first: another is chosen
+    /// with what is typed kept.
+    pub fn open(scope: Scope, listed: Listed) -> Self {
+        let mut this = Self {
+            list: Picker::default(),
+            places: listed.places,
+            commands: listed.commands,
+            names: None,
+            servers: None,
+            conversations: None,
+            talks: vec![],
+            talks_here: 0,
+            belongs: Belongs::default(),
+            rows: vec![],
+            scope,
+            said: vec![],
+            hits: vec![],
+            settings: settings(),
+            here_only: HERE_ONLY.load(Ordering::Relaxed),
+            files_asked: false,
+            away: false,
+            offline: Vec::new(),
+            telling: false,
+            edition: 0,
+            waited: None,
+            slow: false,
+            hover: None,
+        };
+        this.find();
+        this
+    }
+
+    /// Takes what is listed now, as a workspace or a tab came, went or goes
+    /// by another name. What is typed and the tab stay, and so does the row
+    /// the user went to, wherever it stands now: once it is gone, the one
+    /// in its place. `now` tells the id a computer's workspace goes by, by
+    /// one it had. Whether anything is listed otherwise.
+    pub fn list_again(&mut self, listed: Listed, now: impl Fn(&str, &str) -> Option<String>) -> bool {
+        if self.places == listed.places && self.commands == listed.commands {
+            return false;
+        }
+        let near = self.near().into_iter().map(|(goal, line)| (goal.under(&now), line)).collect();
+        (self.places, self.commands) = (listed.places, listed.commands);
+        self.find_again(near);
+        true
+    }
+
+    /// Shows another tab, with what is typed kept.
+    pub fn set_scope(&mut self, view: View, scope: Scope) {
+        if self.show(scope) {
+            self.ask_saying(view);
+        }
+    }
+
+    /// Shows the next tab, or the one before, round its ends.
+    pub fn next_tab(&mut self, view: View, by: isize) {
+        self.set_scope(view, self.scope.beside(by));
+    }
+
+    /// The other computers that do not answer now, and whether one that
+    /// does has its projects still to tell: whether either is news.
+    pub fn set_others(&mut self, offline: Vec<String>, telling: bool) -> bool {
+        let news = self.offline != offline || self.telling != telling;
+        (self.offline, self.telling) = (offline, telling);
+        news
+    }
+
+    /// Whether the computer in front answers now: whether that is news.
+    /// Once it does again, what it could not tell is asked for again.
+    pub fn set_away(&mut self, away: bool) -> bool {
+        if std::mem::replace(&mut self.away, away) == away {
+            return false;
+        }
+        if !away {
+            let near = self.near();
+            self.servers.take_if(|servers| servers.failed());
+            self.conversations.take_if(|talks| talks.error.is_some());
+            self.files_asked = self.names.as_ref().is_some_and(|names| names.failed.is_none());
+            self.said.clear();
+            self.take_hits();
+            self.find_again(near);
+        }
+        true
+    }
+
+    /// Whether something that the tab shown lists has not come yet.
+    fn waits(&self) -> bool {
+        let servers = self.servers.as_ref().is_some_and(Servers::waits);
+        let talks = self.conversations.as_ref().is_some_and(Conversations::waits) || self.saying_waits();
+        match self.scope {
+            Scope::Commands => false,
+            Scope::Servers => servers,
+            Scope::Conversations => talks,
+            Scope::Everything => self.telling || servers || talks || self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)),
+        }
+    }
+
+    /// Looks whether what was asked for takes long by now: whether that is
+    /// news. A quick answer says nothing on its way.
+    pub fn tend_waiting(&mut self, view: View) -> bool {
+        if !self.waits() {
+            self.waited = None;
+        } else if self.waited.is_none() {
+            self.waited = Some(Instant::now());
+            view.waker().wake_after(PATIENCE);
+        }
+        let slow = self.waited.is_some_and(|at| at.elapsed() >= PATIENCE);
+        std::mem::replace(&mut self.slow, slow) != slow
+    }
+
+    /// Shows the tab, the first row chosen: whether it is another.
+    fn show(&mut self, scope: Scope) -> bool {
+        if self.scope == scope {
+            return false;
+        }
+        self.scope = scope;
+        self.hover = None;
+        self.list.reset();
+        self.find();
+        true
+    }
+
+    /// Whether the files of the workspace in front are to be asked for
+    /// now: All finds them, and they were not asked for yet.
+    pub fn wants_files(&self) -> bool {
+        self.scope == Scope::Everything && !self.files_asked
+    }
+
+    /// The files are to be asked for again, as another workspace is in
+    /// front, or the first one is known.
+    pub fn forget_files(&mut self) {
+        self.files_asked = false;
+        if self.names.is_some() {
+            let near = self.near();
+            self.names = None;
+            self.find_again(near);
+        }
+    }
+
+    /// The files of a folder are found too: those that are known already,
+    /// or once its computer told them. They are asked for once; there are
+    /// none where there is no folder.
+    pub fn add_files(&mut self, view: View, connection: &Connection, terminal: u32, folder: &str, known: Option<Arc<Catalog>>, recent: &Recent) {
+        self.files_asked = true;
+        if folder.is_empty() {
+            return;
         }
         let mut names = Names {
             connection: connection.clone(),
@@ -337,16 +625,20 @@ impl Finder {
             folder: folder.to_owned(),
             catalog: None,
             reading: None,
+            failed: None,
             search: None,
             recents: vec![],
             found: vec![],
         };
         match known {
-            Some(catalog) => names.take(view, catalog, recent),
+            Some(catalog) => {
+                names.take(view, catalog, recent);
+                // What was typed in another tab is looked for at once.
+                names.ask(parse_file(&self.list.text.value));
+            }
             None => names.read(view),
         }
         self.names = Some(names);
-        self
     }
 
     pub fn with_servers(mut self, servers: Servers) -> Self {
@@ -356,27 +648,61 @@ impl Finder {
     }
 
     /// What was said in the conversations of these computers, the one in
-    /// front first, is looked through too.
-    pub fn with_saying(mut self, sayings: Vec<Saying>) -> Self {
-        if matches!(self.scope, Scope::Everything | Scope::Conversations) {
-            self.said = sayings;
+    /// front first, is looked through too, for what is typed already.
+    /// Whether they are others than before.
+    pub fn add_saying(&mut self, view: View, routes: &[Connection]) -> bool {
+        let others = self.hear(routes);
+        if others {
+            self.ask_saying(view);
         }
-        self
+        others
+    }
+
+    /// Listens to these computers: to one that came since too, and no more
+    /// to one that is gone. What another found already stays.
+    fn hear(&mut self, routes: &[Connection]) -> bool {
+        if self.said.iter().map(Saying::route).eq(routes) {
+            return false;
+        }
+        let near = self.near();
+        let mut before = std::mem::take(&mut self.said);
+        self.said = routes
+            .iter()
+            .map(|route| match before.iter().position(|said| said.route() == route) {
+                Some(at) => before.swap_remove(at),
+                None => Saying::new(route.clone()),
+            })
+            .collect();
+        self.take_hits();
+        self.find_again(near);
+        true
     }
 
     /// Whether the chips of where conversations are looked for show: in
-    /// its own scope, or where `@` keeps Search to conversations.
+    /// its own scope, or where `@` keeps Search to conversations; none
+    /// where no project is in front to keep to.
     fn chips(&self) -> bool {
-        self.scope == Scope::Conversations || self.scope == Scope::Everything && prefixed(self.typed()).0 == Some(Only::Conversations)
+        let talks = self.scope == Scope::Conversations || self.scope == Scope::Everything && prefixed(self.typed()).0 == Some(Only::Conversations);
+        talks && !self.belongs.here.is_empty()
     }
 
-    /// Only the project in front's, where there is one.
+    /// Only the project in front's.
     fn only_here(&self) -> bool {
-        self.here_only && !self.belongs.here.is_empty() && self.chips()
+        self.here_only && self.chips()
+    }
+
+    /// Looks for conversations in the project in front alone, or in all.
+    pub fn keep_to(&mut self, view: View, here: bool) {
+        self.here_only = here;
+        HERE_ONLY.store(here, Ordering::Relaxed);
+        self.list.reset();
+        self.ask_saying(view);
+        self.find();
     }
 
     /// Asks again for what was said, as the words and the chips are now.
     fn ask_saying(&mut self, view: View) {
+        self.waited = None;
         let (only, rest) = prefixed(self.typed());
         let words = match (self.scope, only) {
             (Scope::Conversations, _) | (Scope::Everything, None | Some(Only::Conversations)) => rest.to_owned(),
@@ -405,12 +731,7 @@ impl Finder {
         let mut hits = Vec::new();
         for (at, said) in self.said.iter().enumerate() {
             let Some(found) = &said.found else { continue };
-            let computer = match said.route().name() {
-                _ if at == 0 => String::new(),
-                "local" if cfg!(target_os = "macos") => " · This Mac".to_owned(),
-                "local" => " · This computer".to_owned(),
-                name => format!(" · {name}"),
-            };
+            let computer = if at == 0 { String::new() } else { format!(" · {}", called(said.route().name())) };
             for (c, told) in &found.talks {
                 let profile = if at == 0 { self.belongs.profiles.iter().find(|(id, _)| *id == c.profile).map(|(_, title)| title.as_str()) } else { None };
                 let agent = profile.unwrap_or_else(|| crate::conversations::title(&c.agent));
@@ -431,6 +752,7 @@ impl Finder {
                         inferred: false,
                         words: [fold(&hit.line), fold(&c.title), String::new()],
                         tab: false,
+                        group: "",
                     });
                 }
             }
@@ -450,24 +772,11 @@ impl Finder {
         if self.belongs == belongs {
             return false;
         }
+        let near = self.near();
         self.belongs = belongs;
-        if self.talks.is_empty() {
-            return false;
-        }
-        // Their places change, so the one the user went to is known by what
-        // it resumes.
-        let resumes = |finder: &Self, at: usize| match &finder.talks[at].goal {
-            Goal::Resume(_, conversation, _) => Some((conversation.agent.clone(), conversation.id.clone())),
-            _ => None,
-        };
-        let chosen = self.chosen();
-        let went_to = chosen.and_then(|row| if let Row::Conversation(at) = row { resumes(self, at) } else { None });
         self.take_talks();
-        self.find();
-        self.choose(match went_to {
-            Some(talk) => (0..self.talks.len()).find(|&at| resumes(self, at).as_ref() == Some(&talk)).map(Row::Conversation),
-            None => chosen,
-        });
+        self.take_hits();
+        self.find_again(near);
         true
     }
 
@@ -482,6 +791,13 @@ impl Finder {
     /// asked for yet.
     pub fn wants_conversations(&self) -> bool {
         self.scope == Scope::Everything && self.conversations.is_none() && !self.typed().is_empty()
+    }
+
+    /// Whether its tab shows the conversations, and they were not asked
+    /// for yet: they are, whatever the computer is known to keep, so that
+    /// one that cannot tell says why.
+    pub fn lacks_conversations(&self) -> bool {
+        self.scope == Scope::Conversations && self.conversations.is_none()
     }
 
     /// The rows of the conversations that came: those of the project in
@@ -510,6 +826,7 @@ impl Finder {
                 inferred: false,
                 words: [fold(&c.title), fold(&format!("{agent} {project}")), fold(&c.folder)],
                 tab: false,
+                group: "",
             }
         };
         let talks: Vec<Entry> = here.iter().map(|c| entry(c, false)).chain(elsewhere.iter().map(|c| entry(c, true))).collect();
@@ -521,21 +838,18 @@ impl Finder {
     pub fn wants_servers(&self) -> bool {
         let typed = self.typed();
         let port = typed.trim_start_matches("localhost").trim_start_matches(':');
-        self.scope == Scope::Everything
-            && self.servers.is_none()
-            && (typed.len() >= 5 && "localhost".starts_with(typed) || typed != port && !typed.is_empty() || port.len() >= 4 && port.bytes().all(|b| b.is_ascii_digit()))
+        let asked = typed.len() >= 5 && "localhost".starts_with(typed) || typed != port && !typed.is_empty() || port.len() >= 4 && port.bytes().all(|b| b.is_ascii_digit());
+        self.servers.is_none() && (self.scope == Scope::Servers || self.scope == Scope::Everything && asked)
     }
 
-    /// Takes what came in. Whether other rows are found by it.
+    /// Takes what came in: every answer that did, as one wake can tell of
+    /// several. Whether other rows are found by it, or it says otherwise.
     pub fn wake(&mut self, view: View, recent: &Recent) -> bool {
-        if self.servers.as_mut().is_some_and(Servers::poll) {
-            self.find_again();
-            return true;
-        }
+        let near = self.near();
+        let mut came = self.servers.as_mut().is_some_and(Servers::poll);
         if self.conversations.as_mut().is_some_and(Conversations::poll) {
             self.take_talks();
-            self.find_again();
-            return true;
+            came = true;
         }
         let mut heard = false;
         for said in &mut self.said {
@@ -543,44 +857,52 @@ impl Finder {
         }
         if heard {
             self.take_hits();
-            self.find_again();
-            return true;
+            came = true;
         }
-        let Some(names) = &mut self.names else { return false };
-        if let Some(reading) = &names.reading {
-            match reading.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => {}
-                Ok(Ok(catalog)) => {
+        if let Some(names) = &mut self.names {
+            match names.reading.as_ref().map(mpsc::Receiver::try_recv) {
+                None | Some(Err(mpsc::TryRecvError::Empty)) => {}
+                Some(Ok(Ok(catalog))) => {
                     names.reading = None;
                     names.take(view, Arc::new(catalog), recent);
                     names.ask(parse_file(&self.list.text.value));
                 }
-                _ => names.reading = None,
+                Some(failed) => {
+                    names.reading = None;
+                    names.failed = Some(if let Ok(Err(issue)) = failed { issue } else { Issue::Access });
+                    came = true;
+                }
+            }
+            if let Some(found) = names.search.as_mut().and_then(Search::ready) {
+                names.found = found;
+                came = true;
             }
         }
-        let Some(found) = names.search.as_mut().and_then(Search::ready) else { return false };
-        names.found = found;
-        self.find_again();
-        true
+        if came {
+            self.find_again(near);
+        }
+        came
     }
 
-    /// With what came in late. The row the user went to stays chosen,
-    /// wherever it is now: Return must lead where it led a moment ago.
-    fn find_again(&mut self) {
-        let chosen = self.chosen();
+    /// Finds what is typed again in lists that are others now. The row the
+    /// user went to stays chosen, wherever it is: Return must lead where it
+    /// led a moment ago. `near` is what [`Self::near`] told before.
+    fn find_again(&mut self, near: Vec<(Goal, String)>) {
         self.find();
-        self.choose(chosen);
-    }
-
-    /// The row the user went to, if it was not chosen as it came.
-    fn chosen(&self) -> Option<Row> {
-        self.list.went_to().and_then(|at| self.rows.get(at).copied())
-    }
-
-    fn choose(&mut self, row: Option<Row>) {
-        if let Some(at) = row.and_then(|row| self.rows.iter().position(|other| *other == row)) {
+        let now = |(goal, line): &(Goal, String)| self.rows.iter().position(|&row| self.leads(row).is_some_and(|(to, said)| to.same(goal) && said == line));
+        if let Some(at) = near.iter().find_map(now) {
             self.list.follow(at);
         }
+    }
+
+    /// The row the user went to, by where it leads, as its place in its list
+    /// may be another's in a moment; then those about it, for one that is
+    /// gone. None while the first is chosen as it came.
+    fn near(&self) -> Vec<(Goal, String)> {
+        let Some(at) = self.list.went_to().filter(|&at| at < self.rows.len()) else { return vec![] };
+        let (before, from) = self.rows.split_at(at);
+        let about = from.iter().take(NEAR).chain(before.iter().rev().take(NEAR));
+        about.filter_map(|&row| self.leads(row)).map(|(goal, line)| (goal.into_owned(), line.to_owned())).collect()
     }
 
     pub fn terminal(&self) -> Option<u32> {
@@ -593,7 +915,6 @@ impl Finder {
 
     fn find(&mut self) {
         let typed = self.typed().to_owned();
-        let words: Vec<String> = fold(&typed.replace('"', " ")).split_whitespace().map(str::to_owned).collect();
         self.rows.clear();
         let only_here = self.only_here();
         if self.scope == Scope::Conversations {
@@ -616,27 +937,22 @@ impl Finder {
             }
             return;
         }
-        if words.is_empty() {
-            self.rows = match self.scope {
-                Scope::Commands => (0..self.commands.len()).map(Row::Command).collect(),
-                Scope::Servers => self.servers.iter().flat_map(|servers| servers.matches("")).map(Row::Server).collect(),
-                Scope::Everything => self.places.iter().enumerate().filter(|(_, place)| !place.tab).map(|(at, _)| Row::Place(at)).collect(),
-                Scope::PullRequests => (0..self.places.len()).map(Row::Place).collect(),
-                Scope::Conversations => vec![],
-            };
-            return;
-        }
-        // A sign before the words keeps to one kind, as the foot says.
-        let (only, rest) = prefixed(&typed);
-        let (typed, words) = match only {
-            Some(_) => (rest.to_owned(), fold(&rest.replace('"', " ")).split_whitespace().map(str::to_owned).collect::<Vec<String>>()),
-            None => (typed, words),
+        // A sign before the words keeps All to one kind, as `?` lists them;
+        // in the tab of its own kind it changes nothing.
+        let (only, typed) = match prefixed(&typed) {
+            (Some(Only::Commands), rest) if self.scope == Scope::Commands => (None, rest.to_owned()),
+            (only, rest) if self.scope == Scope::Everything => (only, rest.to_owned()),
+            _ => (None, typed.clone()),
         };
-        if only.is_some() && words.is_empty() {
-            self.rows = match only {
-                Some(Only::Commands) => (0..self.commands.len()).map(Row::Command).collect(),
-                Some(Only::Conversations) => (0..self.talks.len()).filter(|&at| !only_here || at < self.talks_here).map(Row::Conversation).collect(),
-                _ => (0..KINDS.len()).map(Row::Kind).collect(),
+        let words: Vec<String> = fold(&typed.replace('"', " ")).split_whitespace().map(str::to_owned).collect();
+        if words.is_empty() {
+            self.rows = match (only, self.scope) {
+                (Some(Only::Commands), _) => (0..self.commands.len()).map(Row::Command).collect(),
+                (Some(Only::Conversations), _) => (0..self.talks.len()).filter(|&at| !only_here || at < self.talks_here).map(Row::Conversation).collect(),
+                (Some(Only::Kinds), _) => (0..KINDS.len()).map(Row::Kind).collect(),
+                (None, Scope::Commands) => self.command_rows(),
+                (None, Scope::Servers) => self.servers.iter().flat_map(|servers| servers.matches("")).map(Row::Server).collect(),
+                (None, _) => self.places.iter().enumerate().filter(|(_, place)| !place.tab).map(|(at, _)| Row::Place(at)).collect(),
             };
             return;
         }
@@ -675,11 +991,13 @@ impl Finder {
             kinds.push((Some(0), "Issues", vec![Row::Issue(number)]));
         }
         kinds.retain(|(grade, ..)| grade.is_some());
-        match only {
-            Some(Only::Commands) => kinds.retain(|(_, name, _)| matches!(*name, "Commands" | "Settings")),
-            Some(Only::Conversations) => kinds.retain(|(_, name, _)| matches!(*name, "Conversations" | "Said in conversations")),
-            Some(Only::Kinds) => kinds.clear(),
-            None => {}
+        // A tab keeps to its kind, and a sign typed first in All to one.
+        match (self.scope, only) {
+            (Scope::Commands, _) | (_, Some(Only::Commands)) => kinds.retain(|(_, name, _)| matches!(*name, "Commands" | "Settings")),
+            (Scope::Servers, _) => kinds.retain(|(_, name, _)| *name == "Servers"),
+            (_, Some(Only::Conversations)) => kinds.retain(|(_, name, _)| matches!(*name, "Conversations" | "Said in conversations")),
+            (_, Some(Only::Kinds)) => kinds.clear(),
+            _ => {}
         }
         // What answers best comes first.
         kinds.sort_by_key(|(grade, ..)| grade.map(|grade| grade / words.len().max(1)));
@@ -692,12 +1010,28 @@ impl Finder {
         }
     }
 
+    /// The commands before anything is typed in their tab: those used most
+    /// first, then each menu's under the menu's name, then the agents and
+    /// the actions, each under theirs.
+    fn command_rows(&self) -> Vec<Row> {
+        let mut rows = Vec::with_capacity(self.commands.len() + 12);
+        let mut under = "";
+        for (at, entry) in self.commands.iter().enumerate() {
+            let first = matches!(entry.goal, Goal::Command(command) if FIRST.contains(&command));
+            if !first && entry.group != under && !entry.group.is_empty() {
+                under = entry.group;
+                rows.push(Row::Head(under));
+            }
+            rows.push(Row::Command(at));
+        }
+        rows
+    }
+
     fn lay_out(&self, size: (usize, usize), scale: f64) -> super::picker::Layout {
         let heads = self.rows.iter().enumerate().filter(|(_, row)| matches!(row, Row::Head(_))).map(|(at, _)| at).collect();
-        // A foot for what it can find, or for where it looks.
-        let foot = matches!(self.scope, Scope::Everything | Scope::Conversations).then_some("");
-        // Nothing found is said as the window's one empty state.
-        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), foot).with_heads(heads).with_empty(Icon::Search)
+        // The tabs under the field; nothing found is said as the window's
+        // one empty state.
+        self.list.lay_out_tabbed(size, scale, self.rows.len(), heads, TABS_HIGH).with_empty(Icon::Search)
     }
 
     /// Whether a key pressed does this here, as the table of each place's
@@ -709,25 +1043,47 @@ impl Finder {
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let layout = self.lay_out(size, scale);
-        // The chips of where conversations are looked for: a click, or Tab.
-        if self.chips() {
-            let chips = self.chip_rects(&layout, scale);
-            let chosen = match event {
-                Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 0 => chips.iter().find(|(_, r)| r.contains(mouse.x, mouse.y)).map(|(here, _)| *here),
-                Event::Key(key) if key.kind == Some(KeyKind::Down) && Self::means(key, "chips") => Some(!self.here_only),
-                _ => None,
-            };
-            if let Some(here) = chosen {
-                if here && self.belongs.here.is_empty() {
-                    return Outcome::Stay;
+        // The row of tabs: a tab, the tabs with no room, and where
+        // conversations are looked for.
+        let tabs = self.tabs_laid(&layout, scale);
+        let mut chosen = None;
+        match event {
+            Event::Mouse(mouse) => {
+                let spot = tabs.at(mouse.x, mouse.y);
+                match mouse.kind {
+                    MouseKind::Moved => {
+                        self.hover = spot;
+                        let tip = tabs.tip(mouse.x, mouse.y).or_else(|| layout.whole(mouse.x, mouse.y, |at| self.item(at, None)));
+                        view.tool_tip(tip.as_deref());
+                        if spot.is_some() {
+                            desktop::window::set_pointer(desktop::window::Pointer::Link);
+                            return Outcome::Stay;
+                        }
+                    }
+                    MouseKind::Down if mouse.button == 0 => match spot {
+                        Some(Spot::Tab(scope)) => {
+                            self.set_scope(view, scope);
+                            return Outcome::Stay;
+                        }
+                        Some(Spot::More) => {
+                            let folded = tabs.row.tabs_folded.iter().filter_map(|&i| Scope::TABS.get(i).copied()).collect();
+                            let here = (self.chips() && tabs.chips.is_none()).then_some(self.here_only);
+                            return Outcome::Tabs(folded, here, tabs.row.spots.rect(page::Part::MoreTabs).unwrap_or_default());
+                        }
+                        Some(Spot::Chip(here)) => chosen = Some(here),
+                        None => {}
+                    },
+                    _ => {}
                 }
-                self.here_only = here;
-                HERE_ONLY.store(here, Ordering::Relaxed);
-                self.list.reset();
-                self.ask_saying(view);
-                self.find();
-                return Outcome::Stay;
             }
+            Event::Left => self.hover = None,
+            // Tab goes from This Project to Everything and back.
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && self.chips() && Self::means(key, "chips") => chosen = Some(!self.here_only),
+            _ => {}
+        }
+        if let Some(here) = chosen {
+            self.keep_to(view, here);
+            return Outcome::Stay;
         }
         // A server can be opened in more than one way.
         let asked = match event {
@@ -773,36 +1129,44 @@ impl Finder {
             // delete in the prompt behind it.
             Pick::Back if !matches!(event, Event::Key(key) if key.code == 0x35) => Outcome::Stay,
             Pick::Close | Pick::Back => Outcome::Close,
-            // ⌘Return, as the foot is laid out as a button's would be.
+            // There is no button: ⌘Return takes the row chosen, as Return.
             Pick::Done => self.list.chosen(&layout).map_or(Outcome::Stay, |at| self.take(view, at)),
             Pick::Take(at) => self.take(view, at),
         }
     }
 
-    /// Where the row at `at` leads.
+    /// Goes where the row at `at` leads. A kind leads nowhere: its sign is
+    /// typed, for what follows it.
     fn take(&mut self, view: View, at: usize) -> Outcome {
-        match self.rows.get(at) {
-                Some(Row::Place(at)) => Outcome::Go(self.places[*at].goal.clone()),
-                Some(Row::Command(at)) => Outcome::Go(self.commands[*at].goal.clone()),
-                Some(Row::Conversation(at)) => Outcome::Go(self.talks[*at].goal.clone()),
-                Some(Row::Said(at)) => Outcome::Go(self.hits[*at].goal.clone()),
-                Some(Row::Setting(at)) => Outcome::Go(self.settings[*at].goal.clone()),
-                Some(Row::Server(at)) => self.server(*at).map_or(Outcome::Stay, Outcome::Go),
-                Some(Row::Issue(number)) => Outcome::Go(Goal::Issue(issue_typed(self.typed()).map(|(repo, _)| repo).unwrap_or_default(), *number)),
-                Some(Row::File(at)) => {
-                    let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(*at).cloned());
-                    path.map_or(Outcome::Stay, |path| Outcome::Go(Goal::File(path, parse(self.typed()).1)))
-                }
-                // A kind: its sign is typed, for what follows it.
-                Some(Row::Kind(kind)) => {
-                    self.list.text = super::text_field::TextField::new(KINDS[*kind].0.to_owned(), false);
-                    self.list.reset();
-                    self.ask_saying(view);
-                    self.find();
-                    Outcome::Stay
-                }
-                _ => Outcome::Stay,
+        let Some(&row) = self.rows.get(at) else { return Outcome::Stay };
+        if let Row::Kind(kind) = row {
+            self.list.text = super::text_field::TextField::new(KINDS[kind].0.to_owned(), false);
+            self.list.reset();
+            self.ask_saying(view);
+            self.find();
+            return Outcome::Stay;
         }
+        self.leads(row).map_or(Outcome::Stay, |(goal, _)| Outcome::Go(goal.into_owned()))
+    }
+
+    /// Where a row leads, and of a message the line it shows: a conversation
+    /// can have more than one that was found.
+    fn leads(&self, row: Row) -> Option<(Cow<'_, Goal>, &str)> {
+        let goal = match row {
+            Row::Head(_) | Row::Kind(_) => return None,
+            Row::Place(at) => Cow::Borrowed(&self.places.get(at)?.goal),
+            Row::Command(at) => Cow::Borrowed(&self.commands.get(at)?.goal),
+            Row::Conversation(at) => Cow::Borrowed(&self.talks.get(at)?.goal),
+            Row::Setting(at) => Cow::Borrowed(&self.settings.get(at)?.goal),
+            Row::Said(at) => {
+                let hit = self.hits.get(at)?;
+                return Some((Cow::Borrowed(&hit.goal), &hit.name));
+            }
+            Row::Server(at) => Cow::Owned(self.server(at)?),
+            Row::Issue(number) => Cow::Owned(Goal::Issue(issue_typed(self.typed()).map(|(repo, _)| repo).unwrap_or_default(), number)),
+            Row::File(at) => Cow::Owned(Goal::File(self.names.as_ref()?.catalog.as_ref()?.paths.get(at)?.clone(), parse(self.typed()).1)),
+        };
+        Some((goal, ""))
     }
 
     fn server(&self, at: usize) -> Option<Goal> {
@@ -830,6 +1194,15 @@ impl Finder {
         match self.rows[at] {
             Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), ink: None, state: None },
             Row::Place(at) => entry(&self.places[at]),
+            // Their tab lists them under their menus' names, until something
+            // is typed: a row is its name and its keys, and what else it
+            // says. The best match first, each says its menu again.
+            Row::Command(at) if self.scope == Scope::Commands => {
+                let command = &self.commands[at];
+                let named = self.typed().is_empty() && command.aside == command.group;
+                Item { face: Face::None, aside: if named { "" } else { command.aside.as_str() }.into(), ..entry(command) }
+            }
+            Row::Setting(at) if self.scope == Scope::Commands => Item { face: Face::None, ..entry(&self.settings[at]) },
             Row::Command(at) => entry(&self.commands[at]),
             Row::Conversation(at) => entry(&self.talks[at]),
             Row::Said(at) => entry(&self.hits[at]),
@@ -861,46 +1234,86 @@ impl Finder {
 
     fn hint(&self) -> &'static str {
         match self.scope {
-            Scope::Everything => "Search workspaces, files, commands, settings and conversations",
+            // What has a tab of its own is named there.
+            Scope::Everything => "Search workspaces, files and settings",
             Scope::Commands => "Run a command",
             Scope::Servers => "Find a development server by name or port",
             Scope::Conversations => "Find a conversation to resume",
-            Scope::PullRequests => "Find a pull request by its number or title",
         }
     }
 
-    fn note(&self) -> &str {
-        if let (Scope::Servers, Some(servers)) = (self.scope, &self.servers) {
-            servers.empty()
-        } else if let (Scope::Conversations, Some(conversations)) = (self.scope, &self.conversations) {
-            match &conversations.error {
-                Some(reason) => reason,
-                None if conversations.waits() || self.saying_waits() => "Looking…",
-                None if self.typed().is_empty() && self.only_here() => "No conversations of this project yet",
-                None if self.typed().is_empty() => "No conversations to resume here yet",
-                None => self.said.first().and_then(|said| said.error.as_deref()).unwrap_or("Nothing found"),
+    /// What a list with no rows says: that it is looked for still, why it
+    /// could not be, or that there is none.
+    fn note(&self) -> Cow<'_, str> {
+        const AWAY: &str = "This computer is offline";
+        let nothing = self.typed().is_empty();
+        Cow::Borrowed(match self.scope {
+            Scope::Commands => "Nothing found",
+            Scope::Servers => match &self.servers {
+                Some(servers) => servers.empty(),
+                None if self.away => AWAY,
+                None => LOOKING,
+            },
+            Scope::Conversations => match &self.conversations {
+                None if self.away => AWAY,
+                None => LOOKING,
+                Some(Conversations { error: Some(reason), .. }) => reason,
+                Some(_) if self.waits() => LOOKING,
+                Some(_) if nothing && self.only_here() => "No conversations of this project yet",
+                Some(_) if nothing => "No conversations to resume here yet",
+                Some(_) => match self.said.first().and_then(|said| said.error.as_deref()) {
+                    Some(reason) => reason,
+                    None => return self.none_found(),
+                },
+            },
+            Scope::Everything if nothing && self.telling => LOOKING,
+            Scope::Everything if nothing => "No workspaces yet: type to find a command, a setting or a conversation",
+            Scope::Everything => {
+                if self.waits() {
+                    LOOKING
+                } else if self.typed().starts_with(':') {
+                    // A port typed asks for servers alone.
+                    self.servers.as_ref().map_or(if self.away { AWAY } else { "Nothing found" }, Servers::empty)
+                } else if self.away {
+                    "Nothing found while this computer is offline"
+                } else {
+                    return self.none_found();
+                }
             }
-        } else if self.scope == Scope::PullRequests && self.places.is_empty() {
-            "No workspace here has a pull request Moonship has seen yet"
-        } else if self.scope == Scope::Everything && self.typed().is_empty() {
-            "No workspaces yet: type to find a command, a setting or a conversation"
-        } else if self.saying_waits() || self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
-            "Looking…"
-        } else {
-            "Nothing found"
+        })
+    }
+
+    /// The computers that are offline, where every one is looked through for
+    /// what is typed and not the one in front alone.
+    fn left_out(&self) -> &[String] {
+        let everywhere = match self.scope {
+            Scope::Everything => !self.typed().starts_with(['>', '?', ':']) && !self.only_here(),
+            Scope::Conversations => !self.only_here(),
+            Scope::Commands | Scope::Servers => false,
+        };
+        if everywhere { &self.offline } else { &[] }
+    }
+
+    /// That there is none, as far as the computers that answer can tell.
+    fn none_found(&self) -> Cow<'_, str> {
+        match self.left_out() {
+            [] => "Nothing found".into(),
+            [name] => format!("Nothing found while {name} is offline").into(),
+            names => format!("Nothing found while {} computers are offline", names.len()).into(),
         }
     }
 
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, step: u8, marks: &mut Vec<Mark<'_>>) -> Rect {
         super::picker::behind(size, theme, marks);
         let layout = self.lay_out(size, scale);
-        let caret = self.list.draw(&layout, theme, self.hint(), self.note(), None, |at| self.item(at, Some((theme, step))), marks);
+        let caret = self.list.draw(&layout, theme, self.hint(), &self.note(), None, |at| self.item(at, Some((theme, step))), marks);
         let hits = self.marked(&layout);
         let mut p = Paint { marks, scale };
         // The words in the lines that were said.
         for (rect, hit) in hits {
             let (line, Some(spots)) = (self.hits[hit].name.as_str(), self.spots(hit)) else { continue };
-            let name = Rect { x: rect.x + p.px(38.), width: rect.width - p.px(48.), ..rect };
+            let start = layout.name_x(rect);
+            let name = Rect { x: start, width: rect.x + rect.width - start - p.px(10.), ..rect };
             for &(at, end) in spots {
                 let before = (Style::Title.wide(&line[..at]) * scale).round() as i32;
                 let wide = (Style::Title.wide(&line[at..end]) * scale).round() as i32;
@@ -911,7 +1324,7 @@ impl Finder {
                 p.fill(under, 1., tint(theme.accent(), 0xff));
             }
         }
-        self.draw_foot(&layout, theme, &mut p);
+        self.draw_tabs(&layout, theme, &mut p);
         caret
     }
 
@@ -935,107 +1348,134 @@ impl Finder {
         None
     }
 
-    /// The chips of where conversations are looked for, at the foot's
-    /// start: This Project, Everything.
-    fn chip_rects(&self, layout: &super::picker::Layout, scale: f64) -> [(bool, Rect); 2] {
+    /// The row of tabs under the field: the tabs from the left, under the
+    /// field's icon; at the right where conversations are looked for, while
+    /// they are; and between them how far the computers read, which moves
+    /// neither.
+    fn tabs_laid(&self, layout: &super::picker::Layout, scale: f64) -> Tabs {
         let px = |n: f64| (n * scale).round() as i32;
-        let card = layout.card;
-        let y = card.y + card.height - px(super::picker::FOOT) + px(10.);
-        let wide = |words: &str| (Style::Note.wide(words) * scale).ceil() as i32 + px(22.);
-        let here = Rect { x: card.x + px(16.), y, width: wide("This Project"), height: px(26.) };
-        let all = Rect { x: here.x + here.width + px(6.), y, width: wide("Everything"), height: px(26.) };
-        [(true, here), (false, all)]
+        let band = layout.band();
+        let inner = Rect { x: band.x + px(3.), width: band.width - px(4.), ..band };
+        let room = f64::from(inner.width) / scale;
+        let slot = CHIPS.iter().map(|words| Style::Quiet.wide(words) + 22.).sum::<f64>() + 6.;
+        // The chips, where they fit beside the tab shown and the "…" of the
+        // rest; Tab goes from one to the other all the same.
+        let fewest = page::LEFT + Style::Title.wide(self.scope.label()) + 18. + super::theme::scale::CONTROL_HIGH + 18. + slot + page::GAP + page::RIGHT;
+        let chips = self.chips() && fewest <= room;
+        let slot = if chips { slot } else { 0. };
+        let mut row = page::row_at(inner, &self.tab_row(slot), scale);
+        // Its line goes from one edge of the card to the other.
+        let edge = px(1.).max(1);
+        row.rect = Rect { x: band.x + edge, width: band.width - 2 * edge, ..band };
+        let chips = row.spots.rect(page::Part::Slot(0)).filter(|_| chips).map(|r| super::look::segments(&CHIPS, r.x + r.width, r.y + r.height / 2, scale));
+        let from = row.spots.parts.iter().filter(|(part, _)| matches!(part, page::Part::Tab(_) | page::Part::MoreTabs)).map(|(_, r)| r.x + r.width).max().unwrap_or(inner.x) + px(18.);
+        let to = chips.as_ref().map_or(inner.x + inner.width - px(page::RIGHT), |(whole, _)| whole.x - px(12.));
+        let told = self.told().and_then(|words| {
+            let wide = |words: &str| (Style::Message.wide(words) * scale).ceil() as i32 + 1;
+            let shown = words.iter().find(|words| wide(words) <= to - from)?;
+            Some((Rect { x: to - wide(shown), width: wide(shown), ..band }, shown.clone(), words[0].clone()))
+        });
+        Tabs { row, chips, told, slot }
     }
 
-    /// The foot: what each sign finds, or where conversations are looked
-    /// for; and how far the computers read.
-    fn draw_foot(&self, layout: &super::picker::Layout, theme: &Theme, p: &mut Paint<'_, '_>) {
-        if !matches!(self.scope, Scope::Everything | Scope::Conversations) {
-            return;
+    /// What is said beside the tabs, in fewer words each: how far the
+    /// computers read, what was not looked through and why, or that more
+    /// may come. A list with no rows says it itself.
+    fn told(&self) -> Option<[String; 3]> {
+        if let Some(reading) = self.said.iter().find_map(Saying::reading) {
+            return Some([reading, "Still reading…".into(), "Reading…".into()]);
         }
-        let c = &theme.chrome;
-        let card = layout.card;
-        let foot = Rect { x: card.x, y: card.y + card.height - p.px(super::picker::FOOT), width: card.width, height: p.px(super::picker::FOOT) };
-        p.fill(Rect { height: p.px(0.5).max(1), ..foot }, 0., theme.edge());
-        let right = foot.x + foot.width - p.px(16.);
-        let mut x = foot.x + p.px(16.);
-        let row = Rect { y: foot.y + p.px(10.), height: p.px(26.), ..foot };
-        if self.chips() {
-            let here_off = self.belongs.here.is_empty();
-            for (here, r) in self.chip_rects(layout, p.scale) {
-                let on = here == self.only_here() ;
-                // The window's chip: the one chosen lifted with its edge.
-                let radius = f64::from(r.height) / p.scale / 2.;
-                if on {
-                    p.fill(r, radius, theme.over());
-                    p.fill(r, radius, theme.over());
-                    super::look::edge(p, r, radius, theme.strong_edge());
-                } else {
-                    super::look::edge(p, r, radius, theme.edge());
-                }
-                let ink = if here && here_off { c.tertiary } else if on { c.label } else { c.secondary };
-                p.text(r, if here { "This Project" } else { "Everything" }, Style::Note, Align::Center, ink);
-                x = r.x + r.width + p.px(14.);
-            }
-            let tab = "Tab switches";
-            let w = (Style::Note.wide(tab) * p.scale).ceil() as i32;
-            if x + w + p.px(8.) <= right && !here_off {
-                p.text(Rect { x, width: w, ..row }, tab, Style::Note, Align::Start, c.tertiary);
-                x += w + p.px(14.);
-            }
-        } else {
-            // What each sign keeps Search to, as many as fit.
-            for (sign, word) in [(">", "Commands"), ("@", "Conversations"), ("#", "Tab"), (":", "Server"), ("?", "Help")] {
-                // The window's key cap.
-                let cap = super::look::caps_wide(&[sign], super::look::Cap::Row, p.scale);
-                let w = (Style::Note.wide(word) * p.scale).ceil() as i32;
-                if x + cap + p.px(6.) + w > right - p.px(130.) {
-                    break;
-                }
-                super::look::caps_in(p, x + cap, row.y + row.height / 2, &[sign], super::look::Cap::Row, theme);
-                p.text(Rect { x: x + cap + p.px(6.), width: w, ..row }, word, Style::Note, Align::Start, c.secondary);
-                x += cap + p.px(6.) + w + p.px(14.);
-            }
+        let typed = !self.typed().is_empty();
+        if self.away && self.scope == Scope::Everything && typed && !self.rows.is_empty() {
+            return Some(["This computer is offline: its files and conversations were not searched".into(), "This computer is offline".into(), "Offline".into()]);
         }
-        // How far the computers have read, while they read.
-        let reading = self.said.iter().filter_map(Saying::reading).next();
-        // Or why a computer could not tell.
-        let failed = self.said.iter().find_map(|said| said.error.as_deref());
-        let told = match (&reading, failed) {
-            (Some(words), _) => Some(words.as_str()),
-            (None, Some(why)) if !self.rows.is_empty() => Some(why),
-            (None, _) if self.chips() && self.typed().len() < 2 => Some("\"two words\" finds them together"),
+        const PART: &str = "Not all searched";
+        if let Some(said) = self.said.iter().find(|said| said.error.is_some())
+            && !(self.rows.is_empty() && self.scope == Scope::Conversations)
+        {
+            let computer = match said.route().name() {
+                "local" if cfg!(target_os = "macos") => "This Mac",
+                "local" => "This computer",
+                name => name,
+            };
+            return Some([said.error.clone()?, format!("{computer} was not searched"), PART.into()]);
+        }
+        // Files are found in All, unless a sign keeps it to another kind.
+        let files = self.scope == Scope::Everything && typed && !self.typed().starts_with(['>', '@', '?', '#', ':']);
+        if let Some(failed) = self.names.as_ref().and_then(|names| names.failed).filter(|_| files) {
+            return Some([format!("{}: its files were not searched", failed.unlisted()), "Files were not searched".into(), PART.into()]);
+        }
+        if !typed || self.rows.is_empty() {
+            return None;
+        }
+        if self.slow {
+            return Some([LOOKING; 3].map(str::to_owned));
+        }
+        // What a computer that is offline has is missing from the rows.
+        let said = |whole: String, left_out: &str| Some([format!("{whole}: nothing {left_out} was searched"), whole, PART.to_owned()]);
+        match self.left_out() {
+            [] => None,
+            [name] => said(format!("{name} is offline"), "on it"),
+            names => said(format!("{} computers are offline", names.len()), "on them"),
+        }
+    }
+
+    fn tab_row(&self, slot: f64) -> page::Row<'static> {
+        page::Row { tabs: &TAB_WORDS, chosen: Scope::TABS.iter().position(|scope| *scope == self.scope), slot, ..page::Row::default() }
+    }
+
+    fn draw_tabs(&self, layout: &super::picker::Layout, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let tabs = self.tabs_laid(layout, p.scale);
+        let hover = match self.hover {
+            Some(Spot::Tab(scope)) => Scope::TABS.iter().position(|tab| *tab == scope).map(page::Part::Tab),
+            Some(Spot::More) => Some(page::Part::MoreTabs),
             _ => None,
         };
-        if let Some(words) = told {
-            let w = ((Style::Note.wide(words) * p.scale).ceil() as i32).min(right - x);
-            if w > p.px(60.) {
-                p.text(Rect { x: right - w, width: w, ..row }, words, Style::Note, Align::End, c.tertiary);
-            }
+        page::row(p, &tabs.row, &self.tab_row(tabs.slot), page::Lit::hover(hover), theme, &mut page::quiet);
+        if let Some((at, words, _)) = &tabs.told {
+            p.text(*at, words, Style::Message, Align::End, theme.chrome.tertiary);
+        }
+        if let Some((whole, each)) = &tabs.chips {
+            let over = match self.hover {
+                Some(Spot::Chip(here)) => Some(usize::from(!here)),
+                _ => None,
+            };
+            super::look::segmented(p, *whole, each, &CHIPS, Some(usize::from(!self.only_here())), over, super::look::State::REST, theme);
         }
     }
 
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
         let layout = self.lay_out(size, scale);
-        let mode = match self.scope {
-            Scope::Everything => "everything",
-            Scope::Commands => "commands",
-            Scope::Servers => "servers",
-            Scope::Conversations => "conversations",
-            Scope::PullRequests => "pull-requests",
-        };
         let note = if self.rows.is_empty() { format!("search-note 0 0 0 0 {}\n", self.note()) } else { String::new() };
-        let mut foot = String::new();
-        if self.chips() {
-            for (here, rect) in self.chip_rects(&layout, scale) {
-                let on = if here == self.only_here() { " on" } else { "" };
-                foot.push_str(&format!("search-chip {} {rect}{on}\n", if here { "here" } else { "everything" }));
+        // The row of tabs: each tab by its scope's word, the one shown
+        // chosen; the tabs with no room behind "…"; the chips; the words.
+        let tabs = self.tabs_laid(&layout, scale);
+        let mut row = String::new();
+        for (part, rect) in &tabs.row.spots.parts {
+            match part {
+                page::Part::Tab(i) => {
+                    let Some(scope) = Scope::TABS.get(*i) else { continue };
+                    let chosen = if *scope == self.scope { " chosen" } else { "" };
+                    row.push_str(&format!("search-tab {} {rect}{chosen} {}\n", scope.word(), scope.label()));
+                }
+                page::Part::MoreTabs => {
+                    let folded: Vec<&str> = tabs.row.tabs_folded.iter().filter_map(|&i| Scope::TABS.get(i).map(|scope| scope.label())).collect();
+                    row.push_str(&format!("search-tab more {rect} {}\n", folded.join(", ")));
+                }
+                _ => {}
             }
         }
-        if let Some(reading) = self.said.iter().filter_map(Saying::reading).next() {
-            foot.push_str(&format!("search-reading 0 0 0 0 {reading}\n"));
+        if let Some((rect, words, _)) = &tabs.told {
+            row.push_str(&format!("search-reading {rect} {words}\n"));
         }
-        format!("search {mode} {}\n{note}{foot}{}", layout.card, self.list.describe(&layout, |at| self.item(at, None)))
+        if let Some((_, each)) = &tabs.chips {
+            for (at, rect) in each.iter().enumerate() {
+                let here = at == 0;
+                let on = if here == self.only_here() { " on" } else { "" };
+                row.push_str(&format!("search-chip {} {rect}{on}\n", if here { "here" } else { "everything" }));
+            }
+        }
+        format!("search {} {}\n{note}{row}{}", self.scope.word(), layout.card, self.list.describe(&layout, |at| self.item(at, None)))
     }
 }
 
@@ -1072,9 +1512,10 @@ fn prefixed(typed: &str) -> (Option<Only>, &str) {
 }
 
 /// What the file search looks for: nothing after a sign that keeps Search
-/// to another kind.
+/// to another kind, as a tab's number and a server's port do.
 fn parse_file(typed: &str) -> &str {
-    if prefixed(typed.trim_start()).0.is_some() { "" } else { typed }
+    let words = typed.trim_start();
+    if prefixed(words).0.is_some() || words.starts_with(['#', ':']) { "" } else { typed }
 }
 
 /// Every setting, found by its title, its group and its name in the file.
@@ -1093,6 +1534,7 @@ fn settings() -> Vec<Entry> {
             inferred: false,
             words: [fold(title), fold(group), fold(&format!("settings preferences {keys}"))],
             tab: false,
+            group: "",
         })
         .collect()
 }
@@ -1144,15 +1586,20 @@ pub fn issue_typed(typed: &str) -> Option<(String, u64)> {
     Some((format!("{owner}/{name}"), number(digits)?))
 }
 
+/// What a computer is called in a row: this one is not known by its name.
+pub fn called(computer: &str) -> &str {
+    match computer {
+        "local" if cfg!(target_os = "macos") => "This Mac",
+        "local" => "This computer",
+        name => name,
+    }
+}
+
 /// The workspaces of a computer and their tabs. Of the one in front those
 /// used last come first and the one the user is in comes last: there is no
 /// need to go there.
 fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry> {
-    let place = match computer {
-        "local" if cfg!(target_os = "macos") => "This Mac",
-        "local" => "This computer",
-        name => name,
-    };
+    let place = called(computer);
     let end = if several { place.to_owned() } else { String::new() };
     let here = bar.focus().and_then(|id| bar.projects.workspace(bar.root(id))).map(|ws| ws.id.clone());
     let mut rows: Vec<_> = bar.entries().into_iter().filter(|row| row.start.is_none()).collect();
@@ -1182,6 +1629,7 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
             state: row.state,
             inferred: row.guessed(),
             tab: false,
+            group: "",
         });
         for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))).chain(pages) {
             let name = bar.name(id).into_owned();
@@ -1198,11 +1646,12 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
                 state: bar.state(id),
                 inferred: bar.guessed(id),
                 tab: true,
+                group: "",
             });
         }
     }
     if front {
-        found.extend(pulls_of(bar, true));
+        found.extend(pulls_of(bar));
     }
     found
 }
@@ -1210,7 +1659,7 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
 /// The pull requests of the workspaces of a computer, each leading to its
 /// page: found by their number whole, "#12" is not "#128", and by title.
 /// Among the workspaces of Search they are found only by what is typed.
-fn pulls_of(bar: &Bar, typed: bool) -> Vec<Entry> {
+fn pulls_of(bar: &Bar) -> Vec<Entry> {
     let mut found: Vec<Entry> = bar
         .projects
         .workspaces
@@ -1233,7 +1682,8 @@ fn pulls_of(bar: &Bar, typed: bool) -> Vec<Entry> {
                 state,
                 inferred: false,
                 words: [fold(&mark.title), format!("#{}", mark.number), fold(&format!("{} {} {}", ws.name, ws.branch, mark.words()))],
-                tab: typed,
+                tab: true,
+                group: "",
             })
         })
         .collect();
@@ -1266,13 +1716,16 @@ fn commands(remote: bool) -> Vec<Entry> {
         Some(Entry {
             goal: Goal::Command(command),
             face: Face::Icon(Icon::Right),
-            name: title.trim_end_matches('…').to_owned(),
+            // As the menu has it: "New Tab…", which asks what the tab is
+            // to be, is not "New Tab", which opens one.
+            name: title.to_owned(),
             aside: menu.to_owned(),
             end: super::shortcuts::label(command),
             state: Default::default(),
             inferred: false,
             words,
             tab: false,
+            group: menu,
         })
     }).collect();
     all.sort_by_key(|entry| if let Goal::Command(command) = entry.goal { priority(command) } else { FIRST.len() });
@@ -1381,6 +1834,7 @@ mod tests {
             inferred: false,
             words: [fold(name), fold(project), fold(more)],
             tab: false,
+            group: "",
         }
     }
 
@@ -1405,6 +1859,14 @@ mod tests {
             hits: vec![],
             settings: settings(),
             here_only: false,
+            files_asked: false,
+            away: false,
+            offline: Vec::new(),
+            telling: false,
+            edition: 0,
+            waited: None,
+            slow: false,
+            hover: None,
         };
         this.list.text = super::super::text_field::TextField::new(typed.into(), false);
         this.find();
@@ -1538,11 +2000,11 @@ mod tests {
     fn what_answers_best_comes_first_whatever_it_is() {
         let found = names(&finder("settings"));
         assert_eq!(found[..2], ["Workspaces", "Settings page"]);
-        assert_eq!(found[2..4], ["Commands", "Settings"]);
+        assert_eq!(found[2..4], ["Commands", "Settings…"]);
         let found = names(&finder("split right"));
         assert_eq!(found[..2], ["Commands", "Split Right"]);
         // A name in another language, and a state.
-        assert!(names(&finder("çalışma alanı")).contains(&"New Workspace".to_owned()));
+        assert!(names(&finder("çalışma alanı")).contains(&"New Workspace…".to_owned()));
         assert!(names(&finder("waiting")).contains(&"orbit".to_owned()));
     }
 
@@ -1571,16 +2033,16 @@ mod tests {
     #[test]
     fn a_word_a_command_is_found_by_and_does_not_show_counts_from_where_a_word_of_it_begins() {
         let has = |typed: &str, name: &str| names(&finder(typed)).contains(&name.to_owned());
-        assert!(has("pref", "Settings") && has("font", "Settings"));
+        assert!(has("pref", "Settings…") && has("font", "Settings…"));
         // "renc" begins no word ("ren" begins "A limit renewed" since 0.31).
-        assert!(!has("renc", "Settings"), "{:?}", names(&finder("renc")));
-        assert!(!has("eferences", "Settings"));
+        assert!(!has("renc", "Settings…"), "{:?}", names(&finder("renc")));
+        assert!(!has("eferences", "Settings…"));
         // Each of its words, as they are written: "notes" of "release
         // notes", and "what's" with the quote a keyboard types.
-        assert!(has("notes", "What’s New") && !has("otes", "What’s New"));
-        assert!(has("what's", "What’s New"));
+        assert!(has("notes", "What’s New…") && !has("otes", "What’s New…"));
+        assert!(has("what's", "What’s New…"));
         // What the row shows is found as before: "ttings" stands in its name.
-        assert!(has("ttings", "Settings"));
+        assert!(has("ttings", "Settings…"));
     }
 
     #[test]
@@ -1593,7 +2055,7 @@ mod tests {
         assert_eq!(settings("font")[..2], ["Font", "Text size"]);
         assert!(settings("agents open as").contains(&"Agents open as".to_owned()));
         // Its command has its keys: the setting is not shown twice.
-        assert!(!settings("keyboard shortcuts").contains(&"Keyboard shortcuts".to_owned()) && names(&finder("keyboard shortcuts")).contains(&"Keyboard Shortcuts".to_owned()));
+        assert!(!settings("keyboard shortcuts").contains(&"Keyboard shortcuts".to_owned()) && names(&finder("keyboard shortcuts")).contains(&"Keyboard Shortcuts…".to_owned()));
     }
 
     #[test]
@@ -1604,7 +2066,9 @@ mod tests {
         let found = names(&talking("@picker", Scope::Everything));
         assert_eq!(found[0], "Conversations");
         assert!(!found.contains(&"Picker notes".to_owned()), "{found:?}");
-        assert_eq!(parse_file(">split"), "");
+        for sign in [">split", "@split", "?", "#3", ":3000", " :3000"] {
+            assert_eq!(parse_file(sign), "", "{sign}");
+        }
         assert_eq!(parse_file("main.rs:12"), "main.rs:12");
     }
 
@@ -1636,15 +2100,397 @@ mod tests {
         assert_eq!(names(&finder), ["Flaky bridge test", "Rename the socket"]);
     }
 
+    /// A workspace by its id and the tab it opens on, with its branch.
+    fn workspace(id: &str, terminal: u32, name: &str, branch: &str) -> Entry {
+        Entry { goal: Goal::Row(Action::Open { computer: "local".into(), workspace: id.into(), terminal: Some(terminal) }), ..place(name, branch, "") }
+    }
+
+    /// For lists in which every workspace keeps its id.
+    fn as_it_was(_: &str, _: &str) -> Option<String> {
+        None
+    }
+
+    fn type_in(finder: &mut Finder, words: &str) {
+        finder.list.text = super::super::text_field::TextField::new(words.into(), false);
+        finder.find();
+    }
+
+    fn go_to(finder: &mut Finder, name: &str) {
+        let at = names(finder).iter().position(|row| row == name).unwrap_or_else(|| panic!("no {name:?} in {:?}", names(finder)));
+        finder.list.follow(at);
+    }
+
+    /// The row Return takes, once the user went to one.
+    fn gone_to(finder: &Finder) -> String {
+        let layout = finder.lay_out((2560, 1600), 2.);
+        assert!(finder.list.went_to().is_some());
+        finder.item(finder.list.chosen(&layout).unwrap(), None).name.into_owned()
+    }
+
+    #[test]
+    fn an_open_search_lists_workspaces_as_they_come_and_go_with_the_one_gone_to_kept() {
+        let now = |places: Vec<Entry>| Listed { places, commands: commands(false) };
+        let found = |finder: &Finder| finder.rows.iter().filter_map(|row| if let Row::Place(at) = row { Some(finder.places[*at].name.clone()) } else { None }).collect::<Vec<_>>();
+        // Opened before the computer told its projects: the folders of its
+        // Terminals stand for them, on no branch.
+        let mut finder = Finder::open(Scope::Everything, now(vec![workspace("local-1", 1, "Orbit", ""), workspace("local-2", 2, "Atlas", "")]));
+        go_to(&mut finder, "Atlas");
+        // Told, a workspace has an id of its own and may open on another
+        // tab, and one no tab was open in comes first: the one gone to is
+        // the one its folder turned out to be in.
+        let told = || now(vec![workspace("c", 3, "Comet", "main"), workspace("a", 1, "Orbit", "main"), workspace("b", 7, "Atlas", "main")]);
+        assert!(finder.list_again(told(), |computer, id| (computer == "local").then(|| if id == "local-2" { "b" } else { "a" }.to_owned())));
+        assert_eq!(found(&finder), ["Comet", "Orbit", "Atlas"]);
+        assert_eq!(gone_to(&finder), "Atlas");
+        // The same again is no news.
+        assert!(!finder.list_again(told(), as_it_was));
+        // With something typed that only the projects have found. Another
+        // name and another tab that speaks for it, and it is the same one.
+        type_in(&mut finder, "main");
+        finder.list.reset();
+        go_to(&mut finder, "Orbit");
+        assert!(finder.list_again(now(vec![workspace("d", 4, "Dawn", "main"), workspace("c", 3, "Comet", "main"), workspace("a", 9, "Orbit 2", "main"), workspace("b", 2, "Atlas", "main")]), as_it_was));
+        assert_eq!(found(&finder), ["Dawn", "Comet", "Orbit 2", "Atlas"]);
+        assert_eq!((gone_to(&finder).as_str(), finder.typed(), finder.scope), ("Orbit 2", "main", Scope::Everything));
+        // Gone: the one after it is chosen, and after the last the one
+        // before it.
+        assert!(finder.list_again(now(vec![workspace("d", 4, "Dawn", "main"), workspace("c", 3, "Comet", "main"), workspace("b", 2, "Atlas", "main")]), as_it_was));
+        assert_eq!(gone_to(&finder), "Atlas");
+        finder.commands.clear();
+        finder.find();
+        assert!(finder.list_again(Listed { places: vec![workspace("d", 4, "Dawn", "main"), workspace("c", 3, "Comet", "main")], commands: vec![] }, as_it_was));
+        assert_eq!(gone_to(&finder), "Comet");
+        // The first one, chosen as it came, is the first one still.
+        finder.list.reset();
+        assert!(finder.list_again(Listed { places: vec![workspace("c", 3, "Comet", "main")], commands: vec![] }, as_it_was));
+        assert!(finder.list.went_to().is_none());
+    }
+
+    #[test]
+    fn the_command_gone_to_stays_as_the_agents_and_the_actions_of_the_project_come() {
+        let listed = || Listed { places: vec![], commands: commands(false) }.with_agents(&[Starts { title: "Claude Code".into(), agent: crate::agents::Agent::Claude, chat: true, profile: None }]);
+        let runs = || vec![Run { workspace: "a".into(), place: "Orbit".into(), id: "test".into(), name: "Test".into(), icon: Icon::Play, front: true }];
+        let mut finder = Finder::open(Scope::Commands, Listed { places: vec![], commands: commands(false) });
+        go_to(&mut finder, "Split Down");
+        assert!(finder.list_again(listed().with_actions(runs()), as_it_was));
+        assert_eq!(gone_to(&finder), "Split Down");
+        // The folder New Temp Project opens in is another: it says so.
+        assert!(finder.list_again(listed().with_actions(runs()).with_temp_in(Some("~/Orbit".into())), as_it_was));
+        assert!(finder.commands.iter().any(|entry| entry.aside == "Terminal in ~/Orbit"));
+        // An action that goes with its project, the last there is: the row
+        // before it, never the name over them.
+        go_to(&mut finder, "Run Test in Orbit");
+        assert!(finder.list_again(listed(), as_it_was));
+        assert_eq!(gone_to(&finder), "Claude Code in a Terminal");
+    }
+
+    #[test]
+    fn the_message_gone_to_stays_as_another_computer_answers_or_goes() {
+        let [front, studio] = [Connection::default(), Connection::default()];
+        let told = |title: &str, lines: &[&str]| {
+            let hit = |line: &&str| crate::app::said::Hit { you: false, at: 0, line: (*line).to_owned(), spots: vec![] };
+            Some(crate::app::said::Found { talks: vec![(talk(title, "claude", "/w/atlas", None, false), lines.iter().map(hit).collect())], read: 1, of: 1 })
+        };
+        let mut finder = finder("");
+        finder.show(Scope::Conversations);
+        assert!(finder.hear(&[front.clone(), studio.clone()]));
+        finder.said[1].found = told("Theirs", &["the first socket", "the second socket"]);
+        finder.take_hits();
+        type_in(&mut finder, "socket");
+        // Two lines of one conversation, which lead to the same place.
+        go_to(&mut finder, "the second socket");
+        // The computer in front answers later, and its lines come first.
+        let near = finder.near();
+        finder.said[0].found = told("Ours", &["one socket", "two sockets", "three sockets"]);
+        finder.take_hits();
+        finder.find_again(near);
+        assert_eq!(names(&finder), ["one socket", "two sockets", "three sockets", "the first socket", "the second socket"]);
+        assert_eq!(gone_to(&finder), "the second socket");
+        // The other goes, and what it found with it; what the one in front
+        // found stays, and is not asked for again.
+        let left = [front];
+        assert!(finder.hear(&left) && !finder.hear(&left));
+        assert_eq!(names(&finder), ["one socket", "two sockets", "three sockets"]);
+        assert_eq!(gone_to(&finder), "three sockets");
+    }
+
     #[test]
     fn a_command_shows_the_keys_the_menu_has() {
         let found = finder("split down");
         let item = found.item(1, None);
         assert_eq!(item.name, "Split Down");
         assert_eq!(item.end, if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" });
-        for (words, name) in [("rename tab", "Rename Tab"), ("skill", "Install Moonship’s Skill and Hook"), ("accounts", "Agents"), ("preferences", "Settings"), ("add project", "Open Folder")] {
+        // Named as the menu has them, "…" and all.
+        for (words, name) in [("rename tab", "Rename Tab…"), ("skill", "Install Moonship’s Skill and Hook…"), ("accounts", "Agents…"), ("preferences", "Settings…"), ("add project", "Open Folder…")] {
             assert!(names(&finder(words)).contains(&name.to_owned()), "{words}: {:?}", names(&finder(words)));
         }
         assert!(!names(&finder("quit")).iter().any(|name| name.starts_with("Quit")));
+    }
+
+    #[test]
+    fn the_commands_tab_lists_the_first_ones_and_then_each_menu_under_its_name() {
+        let mut finder = finder("");
+        assert!(finder.show(Scope::Commands));
+        let found = names(&finder);
+        // The first ones with nothing over them, then each menu's name over
+        // its commands: each menu once, in the menu bar's order.
+        let first: Vec<&str> = FIRST.iter().filter_map(|&command| finder.commands.iter().find(|entry| matches!(entry.goal, Goal::Command(of) if of == command))).map(|entry| entry.name.as_str()).collect();
+        assert_eq!(found[..first.len()], first[..]);
+        assert_eq!((found[0].as_str(), found[first.len()].as_str()), ("New Workspace…", "Moonship"));
+        let heads: Vec<&str> = finder.rows.iter().filter_map(|row| if let Row::Head(name) = row { Some(*name) } else { None }).collect();
+        let menus: Vec<&str> = menus::APP.iter().map(|menu| menu.title).filter(|title| heads.contains(title)).collect();
+        assert_eq!(heads, menus);
+        // A command is its name and its keys: no sign before it, and no
+        // menu's name beside it, as its heading says that.
+        for at in (0..finder.rows.len()).filter(|&at| !matches!(finder.rows[at], Row::Head(_))) {
+            let item = finder.item(at, None);
+            assert!(matches!(item.face, Face::None) && item.aside.is_empty(), "{}", item.name);
+        }
+        // Each command once: "New Tab…" asks what the tab is to be, and
+        // "New Tab" opens one.
+        assert_eq!(found.iter().filter(|name| *name == "New Tab").count(), 1);
+        assert_eq!(found.iter().filter(|name| *name == "New Tab…").count(), 1);
+        assert_eq!(found.iter().filter(|name| *name == "Settings…").count(), 1);
+        // The agents and the actions are commands too, under their own.
+        let mut listed = Listed { places: vec![], commands: finder.commands };
+        listed = listed.with_agents(&[Starts { title: "Claude Code".into(), agent: crate::agents::Agent::Claude, chat: true, profile: None }]);
+        finder.commands = listed.commands;
+        finder.find();
+        let found = names(&finder);
+        let agents = found.iter().position(|name| name == "Agents").unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(found[agents + 1..agents + 3], ["Claude Code as a chat", "Claude Code in a Terminal"]);
+    }
+
+    #[test]
+    fn another_tab_keeps_what_is_typed_and_lists_only_its_own_kind() {
+        let mut finder = finder("split");
+        let all = names(&finder);
+        assert!(all.contains(&"Commands".to_owned()) && all.contains(&"Split Right".to_owned()), "{all:?}");
+        // Commands: the same words, the commands alone and no heading, so
+        // each says its menu.
+        assert!(finder.show(Scope::Commands));
+        assert_eq!(finder.typed(), "split");
+        assert_eq!(names(&finder)[..2], ["Split Right", "Split Down"]);
+        let item = finder.item(0, None);
+        assert!(matches!(item.face, Face::None) && item.aside == finder.commands.iter().find(|entry| entry.name == "Split Right").unwrap().group, "{}", item.aside);
+        assert!(!item.aside.is_empty());
+        assert!(!finder.rows.iter().any(|row| matches!(row, Row::Head(_) | Row::Place(_))));
+        // The sign of commands changes nothing in their own tab; another
+        // sign is only typed there.
+        finder.list.text = super::super::text_field::TextField::new(">split".into(), false);
+        finder.find();
+        assert_eq!(names(&finder)[..2], ["Split Right", "Split Down"]);
+        finder.list.text = super::super::text_field::TextField::new("@split".into(), false);
+        finder.find();
+        assert!(finder.rows.is_empty());
+        // Servers, before they are read: none, and it says it looks.
+        finder.list.text = super::super::text_field::TextField::new("split".into(), false);
+        assert!(finder.show(Scope::Servers));
+        assert!(finder.rows.is_empty() && finder.wants_servers());
+        assert_eq!(finder.note(), "Looking…");
+        // All again, as it was.
+        assert!(finder.show(Scope::Everything) && !finder.show(Scope::Everything));
+        assert_eq!(names(&finder), all);
+        // All asks for the files of the workspace in front once.
+        assert!(finder.wants_files());
+        finder.files_asked = true;
+        assert!(!finder.wants_files());
+    }
+
+    #[test]
+    fn the_tabs_follow_each_other_round_their_ends() {
+        let mut at = Scope::Everything;
+        for wanted in [Scope::Commands, Scope::Conversations, Scope::Servers, Scope::Everything] {
+            assert_eq!(wanted.beside(-1), at);
+            at = at.beside(1);
+            assert_eq!(at, wanted);
+        }
+    }
+
+    #[test]
+    fn a_list_with_no_rows_says_whether_it_looks_still_or_why_there_are_none() {
+        // Commands are known: there is nothing to wait for.
+        let mut finder = finder("zz");
+        finder.show(Scope::Commands);
+        assert_eq!(finder.note(), "Nothing found");
+        finder.show(Scope::Everything);
+        assert_eq!(finder.note(), "Nothing found");
+        // What another computer has cannot be found while it is offline;
+        // the commands of this one can.
+        assert!(finder.set_others(vec!["studio".into()], false) && !finder.set_others(vec!["studio".into()], false));
+        assert_eq!(finder.note(), "Nothing found while studio is offline");
+        assert!(finder.set_others(vec!["studio".into(), "attic".into()], false));
+        assert_eq!(finder.note(), "Nothing found while 2 computers are offline");
+        finder.show(Scope::Commands);
+        assert_eq!(finder.note(), "Nothing found");
+        finder.show(Scope::Everything);
+        for sign in [">", "?"] {
+            type_in(&mut finder, &format!("{sign}zz"));
+            assert_eq!(finder.note(), "Nothing found", "{sign}");
+        }
+        type_in(&mut finder, "zz");
+        finder.set_others(Vec::new(), false);
+        // One that answers has its projects still to tell: none is not said
+        // of them, with words typed or without.
+        assert!(finder.set_others(Vec::new(), true) && !finder.set_others(Vec::new(), true));
+        assert_eq!(finder.note(), "Looking…");
+        finder.places.clear();
+        type_in(&mut finder, "");
+        assert_eq!(finder.note(), "Looking…");
+        assert!(finder.set_others(Vec::new(), false));
+        assert!(finder.note().starts_with("No workspaces yet"));
+        type_in(&mut finder, "zz");
+        // Conversations that are read still, as others answered already.
+        let (sent, answer) = mpsc::channel();
+        finder.conversations = Some(Conversations::waiting(answer));
+        assert_eq!(finder.note(), "Looking…");
+        finder.show(Scope::Conversations);
+        assert_eq!(finder.note(), "Looking…");
+        drop(sent);
+        assert!(finder.conversations.as_mut().unwrap().poll());
+        assert_eq!(finder.note(), "Could not read the conversations.");
+        // The computer in front is away: nothing is asked of it, and none
+        // is not said of what only it knows.
+        finder.conversations = None;
+        assert_eq!(finder.note(), "Looking…");
+        assert!(finder.set_away(true) && !finder.set_away(true));
+        assert_eq!(finder.note(), "This computer is offline");
+        finder.show(Scope::Servers);
+        assert_eq!(finder.note(), "This computer is offline");
+        finder.show(Scope::Everything);
+        assert_eq!(finder.note(), "Nothing found while this computer is offline");
+        finder.list.text = super::super::text_field::TextField::new(":3000".into(), false);
+        finder.find();
+        assert_eq!(finder.note(), "This computer is offline");
+        // Back again: what it could not tell is asked for again.
+        finder.servers = Some(Servers::new(Connection::default(), Some("Computer disconnected"), || {}));
+        finder.files_asked = true;
+        assert!(!finder.wants_servers() && !finder.wants_files());
+        assert!(finder.set_away(false));
+        assert!(finder.wants_servers() && finder.wants_files() && finder.said.is_empty());
+        assert_eq!(finder.note(), "Nothing found");
+    }
+
+    #[test]
+    fn what_was_not_looked_through_is_said_beside_the_tabs_in_the_words_that_fit() {
+        let scale = 2.;
+        let told = |finder: &Finder, width: usize| {
+            let layout = finder.lay_out((width, 1600), scale);
+            let tabs = finder.tabs_laid(&layout, scale);
+            let taken = tabs.row.spots.parts.iter().filter(|(part, _)| matches!(part, page::Part::Tab(_) | page::Part::MoreTabs)).map(|(_, r)| r.x + r.width).max().unwrap();
+            tabs.told.map(|(at, shown, all)| {
+                assert!(taken < at.x && at.x + at.width <= layout.card.x + layout.card.width, "{shown} at {width}");
+                (shown, all)
+            })
+        };
+        let names = |failed| Names { connection: Connection::default(), terminal: 1, folder: "/w/orbit".into(), catalog: None, reading: None, failed, search: None, recents: vec![], found: vec![] };
+        // Files that could not be read, once something is looked for.
+        let mut finder = finder("");
+        finder.names = Some(names(Some(Issue::Access)));
+        assert_eq!(told(&finder, 2560), None);
+        for (typed, said) in [("split", true), (">split", false), (":3000", false)] {
+            finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
+            finder.find();
+            assert_eq!(told(&finder, 2560).is_some(), said, "{typed}");
+        }
+        finder.list.text = super::super::text_field::TextField::new("split".into(), false);
+        finder.find();
+        let (shown, all) = told(&finder, 2560).unwrap();
+        assert_eq!((shown.as_str(), all.as_str()), ("Files were not searched", "This folder could not be read: its files were not searched"));
+        // Its whole reason is in the tip, as is what the tabs behind "…" are.
+        let layout = finder.lay_out((2560, 1600), scale);
+        let tabs = finder.tabs_laid(&layout, scale);
+        let at = tabs.told.as_ref().unwrap().0;
+        assert_eq!(tabs.tip(f64::from(at.x + 2), f64::from(at.y + 2)).as_deref(), Some(all.as_str()));
+        // Still on its way: said once that takes long, beside what was
+        // found by now, and not in a tab that waits for nothing.
+        let (_sent, answer) = mpsc::channel();
+        finder.names = Some(Names { reading: Some(answer), ..names(None) });
+        assert!(finder.waits());
+        assert_eq!(told(&finder, 2560), None);
+        finder.slow = true;
+        assert_eq!(told(&finder, 2560), Some(("Looking…".into(), "Looking…".into())));
+        finder.show(Scope::Commands);
+        assert!(!finder.waits());
+        finder.show(Scope::Everything);
+        finder.slow = false;
+        // Read, or another tab: nothing to say.
+        finder.names = Some(names(None));
+        assert_eq!(told(&finder, 2560), None);
+        finder.names = Some(names(Some(Issue::Access)));
+        finder.show(Scope::Commands);
+        assert_eq!(told(&finder, 2560), None);
+        // Another computer away: said of what is looked for everywhere, once
+        // something is, and after that more may come.
+        finder.show(Scope::Everything);
+        finder.names = Some(names(None));
+        finder.set_others(vec!["studio".into()], false);
+        assert_eq!(told(&finder, 2560), Some(("studio is offline: nothing on it was searched".into(), "studio is offline: nothing on it was searched".into())));
+        // In a narrower window fewer words, or none where the tabs need the
+        // room; whichever are said, the tip has all of it.
+        let words: Vec<_> = (640..=2560).step_by(20).filter_map(|width| told(&finder, width)).collect();
+        assert!(words.iter().all(|(_, all)| all == "studio is offline: nothing on it was searched"));
+        assert!(words.iter().any(|(shown, _)| shown == "studio is offline"));
+        finder.slow = true;
+        assert_eq!(told(&finder, 2560).unwrap().0, "Looking…");
+        finder.slow = false;
+        for (typed, said) in [("", false), (">split", false), ("zz", false), ("split", true)] {
+            type_in(&mut finder, typed);
+            assert_eq!(told(&finder, 2560).is_some(), said, "{typed}");
+        }
+        finder.set_others(vec!["studio".into(), "attic".into()], false);
+        assert!(told(&finder, 2560).unwrap().1.starts_with("2 computers are offline: "));
+        finder.show(Scope::Commands);
+        assert_eq!(told(&finder, 2560), None);
+        // The computer in front away.
+        finder.show(Scope::Everything);
+        finder.set_away(true);
+        assert_eq!(told(&finder, 2560).unwrap().0, "This computer is offline");
+    }
+
+    #[test]
+    fn the_tabs_lie_under_the_field_the_chips_beside_them_for_conversations_and_no_foot() {
+        let (size, scale) = ((2560, 1600), 2.);
+        let px = |n: f64| (n * scale).round() as i32;
+        let mut finder = finder("");
+        let layout = finder.lay_out(size, scale);
+        let tabs = finder.tabs_laid(&layout, scale);
+        // The row of tabs is right under the field, and the card ends
+        // with its rows: there is no foot, and no button in it.
+        assert_eq!((tabs.row.rect.y, tabs.row.rect.height), (layout.card.y + px(54.), px(TABS_HIGH)));
+        assert_eq!(layout.card.height, px(54.) + px(TABS_HIGH) + 2 * px(8.) + 3 * px(36.));
+        let scene = finder.describe(size, scale);
+        assert!(!scene.contains("button pick-done") && !scene.contains("search-chip"), "{scene}");
+        let said: Vec<&str> = scene.lines().filter_map(|line| line.strip_prefix("search-tab ")).map(|line| line.split(' ').next().unwrap_or_default()).collect();
+        assert_eq!(said, ["everything", "commands", "conversations", "servers"]);
+        assert!(scene.lines().any(|line| line.starts_with("search-tab everything ") && line.ends_with(" chosen All")), "{scene}");
+        // A press on a tab finds it.
+        let r = tabs.row.spots.rect(page::Part::Tab(2)).unwrap();
+        assert_eq!(tabs.at(f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2)), Some(Spot::Tab(Scope::Conversations)));
+        // Conversations, and no project in front: there is nothing to keep
+        // to, so nothing is offered that does nothing.
+        finder.show(Scope::Conversations);
+        assert!(!finder.describe(size, scale).contains("search-chip"));
+        // With one: This Project and Everything at the row's right.
+        finder.belong(Belongs { here: vec!["/w/orbit".into()], ..Belongs::default() });
+        let layout = finder.lay_out(size, scale);
+        let tabs = finder.tabs_laid(&layout, scale);
+        let (whole, each) = tabs.chips.clone().unwrap();
+        assert!(whole.x > r.x + r.width && whole.x + whole.width <= layout.card.x + layout.card.width - px(page::RIGHT) + 1, "{whole} {}", layout.card);
+        assert!(whole.y >= tabs.row.rect.y && whole.y + whole.height <= tabs.row.rect.y + tabs.row.rect.height);
+        assert_eq!(tabs.at(f64::from(each[1].x + 2), f64::from(each[1].y + 2)), Some(Spot::Chip(false)));
+        let scene = finder.describe(size, scale);
+        assert!(scene.lines().any(|line| line.starts_with("search-chip everything ") && line.ends_with(" on")), "{scene}");
+        // A narrower card: the tabs with no room are behind "…", never the
+        // one shown; narrower still, the chips go too, never over a tab.
+        let layout = finder.lay_out((900, 800), scale);
+        let tabs = finder.tabs_laid(&layout, scale);
+        assert!(!tabs.row.tabs_folded.is_empty() && !tabs.row.tabs_folded.contains(&2), "{:?}", tabs.row.tabs_folded);
+        let more = tabs.row.spots.rect(page::Part::MoreTabs).unwrap();
+        assert!(more.x + more.width <= tabs.chips.as_ref().unwrap().0.x, "{more} {:?}", tabs.chips);
+        assert_eq!(tabs.at(f64::from(more.x + 2), f64::from(more.y + 2)), Some(Spot::More));
+        let layout = finder.lay_out((560, 800), scale);
+        let tabs = finder.tabs_laid(&layout, scale);
+        assert!(tabs.chips.is_none() && tabs.row.spots.rect(page::Part::Tab(2)).is_some_and(|tab| tab.x + tab.width <= layout.card.x + layout.card.width));
     }
 }

@@ -435,6 +435,20 @@ fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
     assert_eq!(act(&repo, Act::Find { path: "big.log".into(), query: "a".into(), from: 0, most: 10 }), Err(Issue::Gone));
 }
 
+#[test]
+fn a_file_that_may_not_be_read_is_told_apart_from_one_that_is_not_text() {
+    let repo = Repo::new();
+    repo.save("closed.txt", "a\n");
+    symlink("closed.txt", repo.0.join("link.txt")).unwrap();
+    let open = |path: &str| act(&repo, Act::Open { path: path.into() });
+    assert_eq!(open("link.txt"), Err(Issue::Unsupported));
+    let closed = repo.0.join("closed.txt");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    if File::open(&closed).is_err() {
+        assert_eq!(open("closed.txt"), Err(Issue::Access));
+    }
+}
+
 mod labs_trash {
     use super::super::manage::bin::{Bin, bin};
     use std::path::PathBuf;

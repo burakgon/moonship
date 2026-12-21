@@ -86,7 +86,7 @@ fn entry(file: &Files, active: bool) -> Option<Document> {
         review: false,
         pull: false,
         path: file.path()?.to_owned(),
-        edited: file.unsaved(),
+        edited: file.edited(),
         active,
         split: file.split,
     })

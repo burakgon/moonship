@@ -36,6 +36,21 @@ fn more(app: &mut App, item: &str) {
     app.click("file more");
     app.choose(item);
 }
+/// Shows the file as one of its views: by the head's choice where the head
+/// has room for them, else from "…", which then has them.
+fn view(app: &mut App, words: &str) {
+    let seam = match words {
+        "Side by Side" => "file both",
+        "Table" => "file tableview",
+        "Source" => "file source",
+        _ => "file preview",
+    };
+    if app.scene().contains(&format!("\n{seam} ")) {
+        app.click(seam);
+    } else {
+        more(app, words);
+    }
+}
 fn key(app: &mut App, code: u16, base: u8) {
     app.ask(&format!(
         "key down {code:x} 100000 {base:x} {base:x} {:x}",
@@ -244,20 +259,26 @@ fn a_file_says_in_its_top_line_what_there_is_to_know_and_asks_beside_the_lines_c
     until(|| app.scene().contains(&format!("pane {id} ")));
     open_by_name(&mut app, "Sources/Navigation.swift", "Navigation.swift | Sources");
     ready(&mut app, "file-line 5 ");
-    // Nothing to save, nothing said: the place, Find and "…" alone.
+    // Nothing to save, nothing said: the place and "…" alone, as Find is
+    // in "…".
     let scene = app.scene();
-    assert!(!scene.contains("file save ") && !scene.contains("files-notice ") && !scene.contains("file ask "), "{scene}");
+    assert!(!scene.contains("file save ") && !scene.contains("files-notice ") && !scene.contains("file ask ") && !scene.contains("\nfile find "), "{scene}");
     let [_, top, _, _] = rect_of(&scene, &format!("files {id} "));
-    let [_, find, _, _] = rect_of(&scene, "file find ");
-    assert!(find < top + 64, "Find is in the top line: {scene}");
-    // "…" offers the path, a read again, the folder, as a menu at once;
-    // then the editors this computer has, Who Changed This Line once the
-    // project is listed whole, and Add Note.
-    app.click("file more");
+    let [_, more, _, _] = rect_of(&scene, "file more ");
+    assert!(more < top + 64, "\"…\" is in the top line: {scene}");
+    // "…" offers Find and Go to Line with their keys, Add Note, the path,
+    // a read again and the folder, as a menu at once; then the editors
+    // this computer has, and Who Changed This Line once the project is
+    // listed whole.
     let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
     let others = |t: &String| t.starts_with("Open in ") || t == "Open In…" || t == "Who Changed This Line";
-    let menu: Vec<String> = app.menu().into_iter().filter(|t| !others(t)).collect();
-    assert_eq!(menu, ["Copy Path", "Reload from Disk", reveal, "Add Note…"]);
+    let menu: Vec<String> = app.menu_from("file more").into_iter().filter(|t| !others(t)).collect();
+    assert_eq!(menu, ["Find…", "Go to Line…", "Add Note…", "Copy Path", "Reload from Disk", reveal]);
+    let keys = if cfg!(target_os = "macos") { ["⌘F", "⌃G"] } else { ["Ctrl+Shift+F", "Ctrl+G"] };
+    let scene = app.scene();
+    for (row, key) in ["Find…", "Go to Line…"].into_iter().zip(keys) {
+        assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" {row} | {key}"))), "{row} {key}: {scene}");
+    }
     app.choose("Copy Path");
     assert!(app.ask("pasteboard").trim_end().ends_with("/Orbit/Sources/Navigation.swift"));
     // What it did is said in the top line for a few seconds.
@@ -284,6 +305,291 @@ fn a_file_says_in_its_top_line_what_there_is_to_know_and_asks_beside_the_lines_c
     until(|| app.scene().lines().any(|line| line.starts_with("files-lines 4 4 ") && line.ends_with(" false")));
     assert!(!app.scene().contains("file save "));
     assert!(fs::read_to_string(&doc).unwrap().contains("changed\n"));
+}
+
+#[test]
+fn a_markdown_file_has_its_views_in_its_head_and_in_more_only_where_the_head_has_no_room() {
+    let host = Client::new();
+    let (_, doc) = fixture(&host);
+    let readme = doc.parent().unwrap().parent().unwrap().join("README.md");
+    fs::write(&readme, "# Orbit\n\nMoons on their orbits.\n").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1430 835");
+    app.show_files("file README.md");
+    app.click("explorer-file README.md");
+    ready(&mut app, "file views ");
+    // Wide: Source, Side by Side and Preview stand before "…", in the same
+    // line and as high, and "…" leaves them out.
+    let scene = app.scene();
+    let views = rect_of(&scene, "file views ");
+    let more = rect_of(&scene, "file more ");
+    assert!(views[0] + views[2] < more[0] && views[1] + views[3] / 2 == more[1] + more[3] / 2 && views[3] == more[3], "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("file views ") && line.ends_with(" Source")), "{scene}");
+    app.click("file more");
+    let menu = app.menu();
+    assert!(menu.iter().all(|row| !["Source", "Side by Side", "Preview"].contains(&row.as_str())), "{menu:?}");
+    app.choose("Copy Path");
+    // Its press shows the file so.
+    app.click("file preview");
+    ready(&mut app, "markdown-line 1 ");
+    assert!(app.scene().lines().any(|line| line.starts_with("file views ") && line.ends_with(" Preview")), "{}", app.scene());
+    // Narrow, the head has no room for them: "…" has them, the one shown
+    // ticked, after Add Note.
+    app.ask("resize 600 835");
+    until(|| !app.scene().contains("\nfile views "));
+    app.click("file more");
+    let menu: Vec<String> = app.menu().into_iter().filter(|row| row != "Who Changed This Line").collect();
+    let note = menu.iter().position(|row| row == "Add Note…").expect("Add Note…");
+    assert_eq!(menu[note + 1..note + 4], ["Source", "Side by Side", "Preview"], "{menu:?}");
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("context-holds ") && line.ends_with(" Preview")), "{scene}");
+    app.choose("Source");
+    ready(&mut app, "file-line 1 ");
+}
+
+#[test]
+fn the_panel_finds_in_files_in_its_third_tab_and_the_files_head_is_the_name_and_more() {
+    let host = Client::new();
+    let (id, _) = fixture(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    app.show_files("file README.md");
+    // The head: the folder's name and "…" at the panel's end, over Find
+    // file; nothing else.
+    let scene = app.scene();
+    for gone in ["files tree-search ", "files tree-new ", "explorer refresh "] {
+        assert!(!scene.contains(&format!("\n{gone}")), "{gone}in {scene}");
+    }
+    let panel = rect_of(&scene, "panel right ");
+    let more = rect_of(&scene, "files tree-more ");
+    let find = rect_of(&scene, "explorer find ");
+    assert!(more[0] + more[2] <= panel[0] + panel[2] && more[0] > find[0] + find[2] / 2 && more[1] + more[3] <= find[1], "{scene}");
+    let tabs: Vec<[i32; 4]> = ["changes", "files", "find-in-files"].iter().map(|name| rect_of(&scene, &format!("button {name} "))).collect();
+    assert!(tabs.windows(2).all(|two| two[0][1] == two[1][1] && two[0][0] + two[0][2] < two[1][0]) && tabs[2][0] + tabs[2][2] <= panel[0] + panel[2], "{scene}");
+    // Its "…": a new file or folder, then the tree's own choices.
+    let menu = app.menu_from("files tree-more");
+    assert_eq!(menu[..2], ["New File…", "New Folder…"], "{menu:?}");
+    assert!(["Collapse All Folders", "Refresh"].iter().all(|row| menu.iter().any(|m| m == row)), "{menu:?}");
+    app.choose("Refresh");
+    // The third tab: Find in Files on the project in front, under the tabs
+    // in place of the files, its words with the keys.
+    app.click("button find-in-files");
+    see(&mut app, "\nfind-in-files panel ");
+    let scene = app.scene();
+    assert!(!scene.contains("\nexplorer find ") && !scene.contains("\nfiles tree-more "), "{scene}");
+    let words = rect_of(&scene, "find-in-files words ");
+    assert!(words[1] >= tabs[2][1] + tabs[2][3] && words[1] < find[1], "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("find-in-files words ") && line.contains(" focused ")), "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("find-in-files replace-all ") && line.ends_with(" Replace All")), "{scene}");
+    // Esc gives the panel back to the files, the words kept: the tab has
+    // them again.
+    app.ask("commit Navigation");
+    until(|| app.scene().contains("\nfind-in-files-file "));
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nfind-in-files panel ") && app.scene().contains("\nexplorer find "));
+    app.click("button find-in-files");
+    see(&mut app, "\nfind-in-files panel ");
+    assert!(app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.ends_with(" text Navigation")), "{}", app.scene());
+    // The panel's edge follows the pointer over it, as over the files.
+    let panel = rect_of(&app.scene(), "panel right ");
+    let (edge, y) = (panel[0] - 6, panel[3] / 2);
+    for (kind, x) in [("down", edge), ("drag", edge + 30), ("drag", edge + 60), ("up", edge + 60)] {
+        app.ask(&format!("mouse {kind} 0 {x} {y}"));
+    }
+    until(|| rect_of(&app.scene(), "panel right ")[0] == panel[0] + 60);
+    // And its field keeps the keys, its words chosen as when the tab came:
+    // what is typed is never the Terminal's.
+    app.ask("commit tabs");
+    until(|| app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.contains(" focused ") && line.ends_with(" text tabs")));
+}
+
+/// The pointer goes over the panel's edge at once, with no move beside what
+/// it was on: that is lit no more, and its tip goes, on either side.
+#[test]
+fn what_the_pointer_leaves_over_the_panels_edge_is_lit_no_more_and_its_tip_goes() {
+    let host = Client::new();
+    let (id, _) = fixture(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    app.show_files("folder Sources");
+    app.click("explorer-folder Sources");
+    see(&mut app, "\nexplorer-file Sources/Colors.swift ");
+    app.click("explorer-file README.md");
+    ready(&mut app, "\nfile more ");
+    let frame = host.0.join("crossed.png");
+    let part = |app: &mut App, r: [i32; 4]| -> Vec<u8> {
+        app.ask(&format!("frame {}", frame.display()));
+        let (wide, _, rgba) = ::desktop::png::read(&frame).unwrap();
+        (r[1]..r[1] + r[3]).flat_map(|y| rgba[(y as usize * wide + r[0] as usize) * 4..][..r[2] as usize * 4].to_vec()).collect()
+    };
+    let point = |app: &mut App, r: [i32; 4], tip: &str| {
+        app.ask(&format!("mouse move 0 {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2));
+        let wanted = format!("ok {tip}");
+        until(|| app.ask("tip").trim() == wanted.trim());
+    };
+    let scene = app.scene();
+    let more = rect_of(&scene, "file more ");
+    let text = { let p = rect_of(&scene, "panel right "); [p[0] - 200, p[1] + p[3] / 2, 2, 2] };
+    let row = rect_of(&scene, "explorer-file Sources/Colors.swift ");
+    let (whole, again) = (rect_of(&scene, "explorer-folder Tests "), part(&mut app, more));
+    // The editor's "…", and from it a row of the tree.
+    point(&mut app, more, "More");
+    let quiet = part(&mut app, row);
+    assert!(part(&mut app, more) != again, "the button is lit under the pointer");
+    point(&mut app, row, "Sources/Colors.swift");
+    assert!(part(&mut app, more) == again, "the button stays lit");
+    assert!(part(&mut app, row) != quiet, "the row is lit under the pointer");
+    // A row that says all it is has no tip.
+    point(&mut app, whole, "");
+    point(&mut app, row, "Sources/Colors.swift");
+    // Back into the text.
+    point(&mut app, text, "");
+    assert!(part(&mut app, row) == quiet, "the row stays lit");
+    // A line found, and out of the panel again.
+    app.click("button find-in-files");
+    see(&mut app, "\nfind-in-files panel ");
+    app.ask("commit selected");
+    until(|| app.scene().contains("\nfind-in-files-line Sources/Navigation.swift:9 "));
+    point(&mut app, text, "");
+    let line = rect_of(&app.scene(), "find-in-files-line Sources/Navigation.swift:9 ");
+    let quiet = part(&mut app, line);
+    point(&mut app, line, "tabs.first { $0.id == selected } ?? tabs.first");
+    assert!(part(&mut app, line) != quiet, "the line is lit under the pointer");
+    point(&mut app, text, "");
+    assert!(part(&mut app, line) == quiet, "the line stays lit");
+}
+
+#[test]
+fn a_folder_the_files_could_not_be_read_from_offers_try_again_and_it_reads_them() {
+    let host = Client::new();
+    let (id, _) = fixture(&host);
+    // Git's own list is damaged: the files can't be read. The branch still
+    // can: one told anew would read them without a press.
+    let index = host.0.join("Orbit/.git/index");
+    fs::write(&index, "broken\n").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    see(&mut app, "\nbutton files ");
+    app.click("button files");
+    see(&mut app, "\nexplorer again ");
+    // The empty state has the one way to read again: no "…" without files.
+    let scene = app.scene();
+    let panel = rect_of(&scene, "panel right ");
+    let again = rect_of(&scene, "explorer again ");
+    assert!(again[0] > panel[0] && again[0] + again[2] < panel[0] + panel[2], "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("explorer again ") && line.ends_with(" Try Again")), "{scene}");
+    assert!(!scene.contains("\nfiles tree-more ") && !scene.contains("\nexplorer-file "), "{scene}");
+    // Mended, one press of Try Again reads it.
+    fs::remove_file(&index).unwrap();
+    app.click("explorer again");
+    see(&mut app, "\nexplorer-file README.md ");
+    let scene = app.scene();
+    assert!(!scene.contains("\nexplorer again ") && scene.contains("\nfiles tree-more "), "{scene}");
+}
+
+#[test]
+fn a_folder_of_the_tree_that_cannot_be_read_closes_again_and_says_so() {
+    let host = Client::new();
+    let (id, _) = fixture(&host);
+    let root = host.0.join("Orbit");
+    // One Git ignores, which is listed only when it is opened.
+    let build = root.join("build");
+    fs::create_dir_all(build.join("deep")).unwrap();
+    fs::write(build.join("out.txt"), "made\n").unwrap();
+    fs::write(root.join(".gitignore"), "trash\nbuild/\n").unwrap();
+    fs::set_permissions(&build, fs::Permissions::from_mode(0o000)).unwrap();
+    let closed = fs::read_dir(&build).is_err();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    app.show_files("folder build");
+    if closed {
+        app.click("explorer-folder build");
+        until(|| app.scene().lines().any(|line| line.starts_with("files tree-told ") && line.ends_with(" “build” could not be read")));
+        assert!(!app.scene().contains("\nexplorer-file build/"));
+    }
+    // It can be read now: one more press opens it, and nothing is said.
+    fs::set_permissions(&build, fs::Permissions::from_mode(0o755)).unwrap();
+    app.click("explorer-folder build");
+    see(&mut app, "\nexplorer-file build/out.txt ");
+    let scene = app.scene();
+    assert!(scene.contains("\nexplorer-folder build/deep ") && !scene.contains("\nfiles tree-told "), "{scene}");
+}
+
+#[test]
+fn a_file_that_does_not_open_says_why_by_name_and_holds_nothing_else_up() {
+    let host = Client::new();
+    let (id, _) = fixture(&host);
+    let root = host.0.join("Orbit");
+    fs::write(root.join("cells.bin"), [0u8, 1, 2, 0, 255].repeat(64)).unwrap();
+    let closed = root.join("closed.txt");
+    fs::write(&closed, "kept\n").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    // An account that may read everything has nothing to be told.
+    if fs::read(&closed).is_ok() {
+        return;
+    }
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    app.show_files("file cells.bin");
+    app.click("explorer-file cells.bin");
+    ready(&mut app, "files seen other Not a text file");
+    let in_front = |scene: &str, name: &str| scene.lines().any(|line| line.starts_with(&format!("file-tab {name} ")) && line.ends_with(" true false"));
+    let refused = |app: &mut App| {
+        app.click("explorer-file closed.txt");
+        ready(app, "\nfile refresh ");
+        assert!(app.scene().contains("\nfile-opening closed.txt "));
+    };
+    // The file in front keeps its tab while the card says so, and the card
+    // takes no words: they were for a file that is not there.
+    refused(&mut app);
+    app.ask("commit abc");
+    let scene = app.scene();
+    assert!(in_front(&scene, "cells.bin"), "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("file-opening closed.txt ") && line.ends_with(" 0")), "{scene}");
+    // Escape puts the card away, and nothing with it.
+    send_key(&mut app, 0x35, 0);
+    let scene = app.scene();
+    assert!(!scene.contains("file-opening ") && in_front(&scene, "cells.bin") && scene.contains("files seen other "), "{scene}");
+    // Another file is one press away, as are the other tabs.
+    refused(&mut app);
+    app.click("explorer-file README.md");
+    ready(&mut app, "file-tab README.md ");
+    assert!(in_front(&app.scene(), "README.md") && !app.scene().contains("file-opening "));
+    refused(&mut app);
+    app.click("file-tab cells.bin");
+    until(|| in_front(&app.scene(), "cells.bin") && !app.scene().contains("file-opening "));
+    app.click("file-tab README.md");
+    until(|| in_front(&app.scene(), "README.md"));
+    // What is asked of the file in front is for it.
+    refused(&mut app);
+    app.ask("command 8");
+    let scene = app.scene();
+    assert!(scene.contains("\nfile find ") && !scene.contains("file-opening "), "{scene}");
+    send_key(&mut app, 0x35, 0);
+    // Return tries again: it can be read by now.
+    refused(&mut app);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).unwrap();
+    send_key(&mut app, 0x24, 0);
+    ready(&mut app, "file-tab closed.txt ");
+    assert!(in_front(&app.scene(), "closed.txt"));
+}
+
+#[test]
+fn a_file_found_in_search_opens_for_what_it_is_with_the_tree_never_in_view() {
+    let host = Client::new();
+    let (id, _) = fixture(&host);
+    fs::write(host.0.join("Orbit/cells.bin"), [0u8, 1, 2, 0, 255].repeat(64)).unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    open_by_name(&mut app, "cells", "cells.bin");
+    ready(&mut app, "files seen other Not a text file");
+    assert!(!app.scene().contains("\nexplorer-file "));
 }
 
 #[test]
@@ -729,7 +1035,7 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     app.click("explorer-file README.md");
     ready(&mut app, "file more ");
     app.ask("commit Draft ");
-    more(&mut app, "Preview");
+    view(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     app.ask("commit hidden edit");
     app.dock_file(true);
@@ -740,7 +1046,7 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     until(|| host.ok(&["read", &id]).contains("compile"));
     app.click("file-tab README.md");
     assert!(app.scene().contains("markdown-line 5 "));
-    more(&mut app, "Source");
+    view(&mut app, "Source");
     ready(&mut app, "file-line 1 ");
     app.ask("select-all");
     let copied = app.ask("copy");
@@ -751,7 +1057,7 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     key(&mut app, 0x06, b'z');
     ready(&mut app, "files-lines 1 1 16 false");
     app.dock_file(false);
-    more(&mut app, "Preview");
+    view(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     maybe_save_frame(&mut app, &host.0, "markdown-full");
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
@@ -1091,6 +1397,11 @@ fn the_tree_marks_git_files_sorts_numbers_and_filters_without_covering_the_edito
     ready(&mut app,"explorer-result Sources/Navigation.swift ");
     let scene=app.scene();
     assert!(scene.contains("explorer-result Tests/Navigation.swift ")&&scene.contains("files-lines 1 1 1 true"),"{scene}");
+    // Another app in front for a while takes none of it away.
+    app.ask("focus out");
+    app.ask("focus in");
+    let scene=app.scene();
+    assert!(scene.lines().any(|l|l.starts_with("explorer find ")&&l.ends_with(" text Navigation.swift:8"))&&scene.contains("explorer-result Sources/Navigation.swift "),"{scene}");
     maybe_save_frame(&mut app,&host.0,"explorer-results");
     app.click("explorer-result Sources/Navigation.swift");
     ready(&mut app,"files-lines 8 8 ");
@@ -1126,7 +1437,7 @@ fn dragging_a_markdown_selection_copies_source_lines_without_editing_them() {
     app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app,"file more ");
-    more(&mut app, "Preview");
+    view(&mut app, "Preview");
     ready(&mut app,"markdown-line 4 ");
     let frame=app.scene();
     let (x,y)=app.center_of("markdown-line 4");
@@ -1140,7 +1451,7 @@ fn dragging_a_markdown_selection_copies_source_lines_without_editing_them() {
     key(&mut app,0x07,b'x');
     app.ask("commit Invalid");
     maybe_save_frame(&mut app,&host.0,"markdown-selection");
-    more(&mut app, "Source");
+    view(&mut app, "Source");
     app.ask("select-all");
     let result=app.ask("copy");
     assert!(!result.contains("Invalid") && result.contains("multiple tabs"),"{result}");

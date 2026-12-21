@@ -1324,6 +1324,39 @@ fn a_paused_merge_says_what_is_left_and_continue_is_the_blue_once_nothing_is() {
     assert_eq!(ship.git(&["show", "HEAD:README.md"]), "topic");
 }
 
+/// A list longer than the panel ends at its edges: nothing of it is drawn
+/// over Commit, nor over the bar at the window's bottom, however far it is
+/// gone through.
+#[test]
+fn a_long_list_of_changes_stays_between_commit_and_the_foot_as_it_is_gone_through() {
+    let mut ship = Ship::with(|_, folder| {
+        for n in 0..60 {
+            std::fs::write(folder.join(format!("src/part-{n:02}.txt")), "new\n").unwrap();
+        }
+    });
+    ship.see("\nship-file 9 ");
+    let scene = ship.app.scene();
+    let [x, top, width, _] = rect_of(&scene, "ship group ");
+    let foot = rect_of(&scene, "foot bar ");
+    let list = [x + width / 2, top + 200];
+    let frame = ship.host.0.join("list.png");
+    let drawn = |ship: &mut Ship| {
+        ship.app.ask(&format!("frame {}", frame.display()));
+        let (wide, _, rgba) = ::desktop::png::read(&frame).unwrap();
+        let part = |from: i32, to: i32| (from..to).flat_map(|y| rgba[(y as usize * wide + x as usize) * 4..][..width as usize * 4].to_vec()).collect::<Vec<u8>>();
+        [part(0, top), part(foot[1] + 2, foot[1] + foot[3])]
+    };
+    let before = drawn(&mut ship);
+    for _ in 0..3 {
+        let was = ship.app.scene();
+        ship.app.ask(&format!("wheel {} {} -1", list[0], list[1]));
+        until(|| ship.app.scene() != was);
+        let now = drawn(&mut ship);
+        assert!(now[0] == before[0], "drawn over what is above the list");
+        assert!(now[1] == before[1], "drawn over the foot");
+    }
+}
+
 /// Settings takes the window's middle whole while a diff page or the
 /// conflict view stands: nothing of the page is in sight or takes a key
 /// under it, and it is there again as it was once Settings goes (0.31).

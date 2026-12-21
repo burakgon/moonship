@@ -530,7 +530,12 @@ impl Files {
                     e.reveal = true
                 }
             }
-            Event::Mouse(m) => a = self.point(m, b, theme),
+            Event::Mouse(m) => {
+                a = self.point(m, b, theme);
+                if m.kind == MouseKind::Moved {
+                    view.tool_tip(self.tip(self.hover, m.x, m.y).as_deref());
+                }
+            }
             Event::Copy => self.copy(view, false),
             Event::Scroll(s) if s.dy != 0. || s.dx != 0. => {
                 // Shift and a wheel that has no sideways of its own move
@@ -611,6 +616,7 @@ impl Files {
             }
             Event::Left => {
                 self.hover = None;
+                view.tool_tip(None);
                 window::set_pointer(Pointer::Arrow)
             }
             _ => {}

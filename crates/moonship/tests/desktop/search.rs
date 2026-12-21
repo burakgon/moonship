@@ -41,12 +41,13 @@ fn search_is_as_tall_as_what_it_finds_and_its_top_stays_as_you_type() {
     // its heading; typed to none, the line that says so.
     until(|| app.picks().len() == 3);
     let first = list_card(&mut app);
-    assert_eq!(first[3], list_height(first[2], 3), "{}", app.scene());
+    assert_eq!(first[3], list_height(first[2], 3, 0), "{}", app.scene());
     for (typed, rows) in [("labs", &["[Workspaces]", "*Labs"][..]), ("zz", &[][..])] {
         app.ask(&format!("commit {typed}"));
         until(|| app.picks() == rows);
         let card = list_card(&mut app);
-        assert_eq!((card[1], card[3]), (first[1], list_height(card[2], rows.len())), "{}", app.scene());
+        let heads = rows.iter().filter(|row| row.starts_with('[')).count();
+        assert_eq!((card[1], card[3]), (first[1], list_height(card[2], rows.len() - heads, heads)), "{}", app.scene());
     }
 }
 
@@ -173,19 +174,95 @@ fn search_leads_to_equal_names_and_numbers_on_two_computers_and_not_to_a_lost_on
     app.ask("commit on-local");
     until(|| pair.here.ok(&["read", "1"]).contains("on-local"));
     assert!(!pair.there.ok(&["read", "1"]).contains("on-local"));
-    // Chosen already when its computer is lost, it leads nowhere, and what
-    // is typed after it goes nowhere else.
+    // Chosen already when its computer is lost, it is not offered any more:
+    // Return leads nowhere, and what it had is not said to be nowhere.
     app.search("orbit studio");
     assert_eq!(places(&mut app), ["*Orbit | studio"]);
     pair.run(&["bridge", "disconnect", "studio"]);
-    until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" offline ")));
+    until(|| app.picks().is_empty() && app.scene().contains(" Nothing found while studio is offline\n"));
     send_key(&mut app, 0x24, 0);
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(app.scene().contains("active-computer local "), "{}", app.scene());
-    app.ask("go-to-terminal");
+    assert!(app.scene().contains("active-computer local ") && app.scene().contains("\nsearch everything "), "{}", app.scene());
+    // The one left needs no name beside its rows.
     app.ask("select-all");
     app.ask("commit orbit");
-    assert!(!places(&mut app).iter().any(|row| row.contains("studio")), "{:?}", app.picks());
+    assert_eq!(places(&mut app), ["*Orbit"]);
+    // Back while Search is open, it is found with the words typed before.
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| places(&mut app) == [format!("*Orbit | {HERE}"), "Orbit | studio".into()]);
+}
+
+#[test]
+fn an_open_search_lists_what_is_opened_renamed_and_closed_meanwhile() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1250 790");
+    until(|| app.row("local.Orbit").is_some());
+    app.search("build");
+    assert!(places(&mut app).is_empty(), "{:?}", app.picks());
+    for title in ["Build one", "Build two", "Build three"] {
+        terminal_in(&host, "Atlas", title);
+    }
+    // Its workspace may be found too, by what a tab of it says.
+    let tabs = |app: &mut App| places(app).into_iter().filter(|row| row.ends_with(" | Atlas")).collect::<Vec<_>>();
+    until(|| tabs(&mut app).len() == 3);
+    for _ in 0..4 {
+        if !tabs(&mut app).contains(&"*Build two | Atlas".to_owned()) {
+            send_key(&mut app, 0x7d, 0);
+        }
+    }
+    assert!(tabs(&mut app).contains(&"*Build two | Atlas".to_owned()), "{:?}", app.picks());
+    // The row gone to stays chosen under its new name, as others go.
+    host.ok(&["rename", "3", "Build the docs"]);
+    until(|| tabs(&mut app).contains(&"*Build the docs | Atlas".to_owned()));
+    host.ok(&["close", "2"]);
+    until(|| tabs(&mut app) == ["*Build the docs | Atlas", "Build three | Atlas"]);
+    assert!(app.scene().lines().any(|line| line.starts_with("picker card ") && line.ends_with(" text build")), "{}", app.scene());
+    // Closed itself, it leads nowhere: Return takes the one in its place.
+    host.ok(&["close", "3"]);
+    until(|| tabs(&mut app) == ["*Build three | Atlas"]);
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "\npane 4 ");
+}
+
+/// Find in Files has the keys, and Search comes in front of it: the caret is
+/// Search's, where an input method puts what it offers too, and the panel is
+/// dimmed as the rest of the window. Put away, the panel has it again.
+#[test]
+fn search_over_find_in_files_takes_its_caret_and_dims_it() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1250 790");
+    app.ask("focus in");
+    until(|| app.row("local.Orbit").is_some());
+    app.ask("command 231");
+    see(&mut app, "\nfind-in-files words ");
+    app.ask("commit needle");
+    let frame = host.0.join("over.png");
+    // Where the caret is, and the ground of the field.
+    let look = |app: &mut App| {
+        app.ask(&format!("frame {}", frame.display()));
+        let at: Vec<i32> = app.ask("text-cursor").split_whitespace().skip(1).map(|n| n.parse().unwrap()).collect();
+        let [x, y, width, height] = rect_of(&app.scene(), "find-in-files words ");
+        let (wide, _, rgba) = ::desktop::png::read(&frame).unwrap();
+        let ground = ((y + height / 2) as usize * wide + (x + width - 40) as usize) * 4;
+        ((at[0], at[1]), <[u8; 3]>::try_from(&rgba[ground..ground + 3]).unwrap(), [x, y, width, height])
+    };
+    let inside = |(x, y): (i32, i32), r: [i32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+    let (caret, ground, field) = look(&mut app);
+    assert!(inside(caret, field), "{caret:?} {field:?}");
+    app.search("orbit");
+    let (caret, dimmed, field) = look(&mut app);
+    let card = rect_of(&app.scene(), "picker card ");
+    assert!(inside(caret, card) && !inside(caret, field), "{caret:?} {card:?} {field:?}");
+    assert!(dimmed.iter().zip(ground).all(|(now, was)| *now <= was) && dimmed != ground, "{ground:?} {dimmed:?}");
+    send_key(&mut app, 0x35, 0);
+    send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("picker card "));
+    let (caret, again, field) = look(&mut app);
+    assert!(inside(caret, field) && again == ground, "{caret:?} {field:?} {again:?}");
 }
 
 #[test]
@@ -297,4 +374,109 @@ fn the_row_gone_to_in_search_stays_chosen_when_the_files_of_a_slow_computer_come
     drop(slow);
     until(|| app.picks().iter().any(|row| row.contains("login.txt")));
     assert!(app.picks().contains(&"*Fix the login | Orbit".to_owned()), "{:?}", app.picks());
+}
+
+/// The rect of each of Search's tabs, by its word, as the scene has them.
+fn tabs(app: &mut App) -> Vec<(String, [i32; 4], bool)> {
+    let scene = app.scene();
+    scene
+        .lines()
+        .filter_map(|line| line.strip_prefix("search-tab "))
+        .filter(|rest| !rest.starts_with("more "))
+        .map(|rest| {
+            let words: Vec<&str> = rest.split(' ').collect();
+            let r: Vec<i32> = words[1..5].iter().map(|n| n.parse().unwrap()).collect();
+            (words[0].to_owned(), [r[0], r[1], r[2], r[3]], words.get(5) == Some(&"chosen"))
+        })
+        .collect()
+}
+
+#[test]
+fn search_has_four_tabs_under_its_field_that_its_keys_open_with_the_words_kept() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some());
+    app.ask("go-to-terminal");
+    see(&mut app, "\nsearch everything ");
+    // Under the field, in one line: All, chosen, then Commands,
+    // Conversations and Servers; the rows under them, and no foot.
+    let shown = tabs(&mut app);
+    let words: Vec<&str> = shown.iter().map(|(word, ..)| word.as_str()).collect();
+    assert_eq!(words, ["everything", "commands", "conversations", "servers"]);
+    assert!(shown[0].2 && shown[1..].iter().all(|(.., chosen)| !chosen), "{shown:?}");
+    let scene = app.scene();
+    assert!(scene.contains(" chosen All\n") && !scene.contains("\nbutton pick-done "), "{scene}");
+    let card = rect_of(&scene, "picker card ");
+    let row = rect_of(&scene, "pick ");
+    for (_, r, _) in &shown {
+        assert!(r[1] == shown[0].1[1] && r[1] > card[1] && r[1] + r[3] <= row[1], "{scene}");
+    }
+    // Another tab's key goes to its tab with what is typed; a press on a
+    // tab too; its own key again puts Search away.
+    app.ask("commit orbit");
+    app.ask("command 57");
+    see(&mut app, "\nsearch commands ");
+    assert!(app.scene().lines().any(|line| line.starts_with("picker card ") && line.ends_with(" text orbit")), "{}", app.scene());
+    app.click("search-tab servers");
+    see(&mut app, "\nsearch servers ");
+    assert!(tabs(&mut app).iter().any(|(word, _, chosen)| word == "servers" && *chosen));
+    // Next Tab and Previous Tab go round its own tabs, not behind it.
+    let front = app.scene().lines().find(|line| line.starts_with("pane ")).map(str::to_owned);
+    for (command, tab) in [(3, "everything"), (3, "commands"), (4, "everything"), (4, "servers")] {
+        app.ask(&format!("command {command}"));
+        see(&mut app, &format!("\nsearch {tab} "));
+        assert!(app.scene().lines().any(|line| line.starts_with("picker card ") && line.ends_with(" text orbit")), "{}", app.scene());
+    }
+    assert_eq!(app.scene().lines().find(|line| line.starts_with("pane ")).map(str::to_owned), front);
+    app.ask("command 63");
+    until(|| !app.scene().contains("\nsearch "));
+    // Commands, with nothing typed: the first ones, then each menu under
+    // its name.
+    app.ask("command 57");
+    see(&mut app, "\nsearch commands ");
+    let picks = app.picks();
+    assert!(picks[0].starts_with("*New Workspace…") && picks.contains(&"[Moonship]".to_owned()), "{picks:?}");
+    let first_head = picks.iter().position(|row| row.starts_with('[')).unwrap();
+    // Browser is among them where the build has it.
+    let first = ["New Workspace…", "New Tab", "Browser", "Split Right", "Split Down", "Changes", "Next Waiting Agent", "Settings…"];
+    let names: Vec<&str> = picks[..first_head].iter().map(|row| row.trim_start_matches('*').split(" | ").next().unwrap_or_default()).collect();
+    assert!(names.len() >= 7 && names.iter().all(|name| first.contains(name)) && picks[first_head] == "[Moonship]", "{picks:?}");
+    // Conversations: This Project and Everything at the right of the tabs;
+    // Tab goes from one to the other.
+    app.ask("command 83");
+    see(&mut app, "\nsearch conversations ");
+    see(&mut app, "\nsearch-chip here ");
+    let scene = app.scene();
+    let (here, everywhere) = (rect_of(&scene, "search-chip here "), rect_of(&scene, "search-chip everything "));
+    let last = tabs(&mut app).last().unwrap().1;
+    assert!(here[0] > last[0] + last[2] && everywhere[0] >= here[0] + here[2] && everywhere[0] + everywhere[2] <= card[0] + card[2], "{scene}");
+    let on = |app: &mut App, chip: &str| app.scene().lines().any(|line| line.starts_with(&format!("search-chip {chip} ")) && line.ends_with(" on"));
+    let at_first = on(&mut app, "here");
+    send_key(&mut app, 0x30, 0);
+    until(|| on(&mut app, "here") != at_first);
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nsearch "));
+    // Where the card is narrow, the tabs that have no room are in "…".
+    app.ask("resize 320 480");
+    app.ask("go-to-terminal");
+    let rows = app.menu_from("search-tab more");
+    assert!(rows.iter().any(|row| row == "Servers"), "{rows:?}");
+    app.choose("Servers");
+    see(&mut app, "\nsearch servers ");
+    // So are the two places to look for conversations in, the one it
+    // looks in ticked.
+    app.ask("command 83");
+    see(&mut app, "\nsearch conversations ");
+    assert!(!app.scene().contains("\nsearch-chip "), "{}", app.scene());
+    let rows = app.menu_from("search-tab more");
+    assert!(rows.iter().any(|row| row == "This Project"), "{rows:?}");
+    let (now, other) = if at_first { ("Everything", "This Project") } else { ("This Project", "Everything") };
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("context-holds ") && line.ends_with(&format!(" {now}"))), "{scene}");
+    app.choose(other);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nsearch-chip here ");
+    assert_eq!(on(&mut app, "here"), at_first);
 }

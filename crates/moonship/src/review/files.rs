@@ -96,6 +96,18 @@ impl Issue {
             Self::Slow => "Took too long",
         }
     }
+    /// Why a folder's files are not listed, where they would stand.
+    pub fn unlisted(self) -> &'static str {
+        match self {
+            Self::ProjectSize => "There are too many files here to list",
+            Self::Offline => "This computer is offline",
+            Self::Update => "This computer could not list its files: update Moonship there",
+            Self::Busy => "This project is busy",
+            Self::Slow => "Reading this folder took too long",
+            Self::Changed => "This folder changed while it was read",
+            _ => "This folder could not be read",
+        }
+    }
     pub fn message(self) -> &'static str {
         match self {
             Self::Changed => "The project or terminal changed. Refresh files to continue.",

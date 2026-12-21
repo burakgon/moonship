@@ -1887,6 +1887,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
+        self.cross_panel(view, &event);
         if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.failure_bar_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
@@ -1954,7 +1955,6 @@ impl Viewer {
                 {
                     // Update PTY geometry when the project layout changes.
                     self.place();
-                    self.projects_came(view);
                     self.agent_picker_listed(view);
                 }
                 self.tend_starts(view);
@@ -1970,6 +1970,8 @@ impl Viewer {
                 self.tend_empty(view);
                 self.sync_explorer(view);
                 self.tend_actions(view);
+                self.search_follows(view);
+                self.project_find_follows(view);
             }
             Event::Browser { id, action } => self.page_told(view, id, action),
             Event::Appearance => self.apply(view, self.settings.clone()),
@@ -3842,13 +3844,15 @@ impl Viewer {
         let page = self.review_area();
         let reads = !self.writing_message();
         let behind = self.behind();
-        let mut marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
+        let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         // In a narrow window the panel lies over everything the card shows.
         let veiled = self.bar.as_ref().is_some_and(|bar| bar.panel_over().is_some());
-        if !veiled {
-            self.draw_panel(view, behind, &mut marks);
-        }
         let mut over = Vec::new();
+        // First of what is over the Terminals, and so under every card: only
+        // there do the panel's lists end where they are to.
+        if !veiled {
+            self.draw_panel(view, behind, &mut over);
+        }
         self.fade_lost(&mut over);
         self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
@@ -3951,7 +3955,6 @@ impl Viewer {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
-        self.draw_project_find(view, &mut over);
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_tasks_page(view, &mut over);
@@ -4035,7 +4038,7 @@ impl Viewer {
         self.turn(view, started);
     }
 
-    /// What the panel has under the choice between its sides.
+    /// What the panel has under the choice among its sides.
     fn draw_panel(&self, view: View, behind: Option<u64>, marks: &mut Vec<Mark<'_>>) {
         let Some(bar) = &self.bar else { return };
         let Some(panel) = bar.panel_area() else { return };
@@ -4043,6 +4046,8 @@ impl Viewer {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
             let selected = file.filter(|f| f.attached).and_then(|f| f.path());
             self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, marks);
+        } else if bar.panel == sidebar::Panel::FindInFiles {
+            self.draw_project_find(view, marks);
         } else if let Some(caret) = self.draw_shipping(marks) {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
         }
@@ -4580,8 +4585,9 @@ impl Viewer {
             },
             ["badge"] => reply_text(&if self.badge > 0 { self.badge.to_string() } else { String::new() }),
             ["text-cursor"] => reply_text(&view.text_cursor().map(|pixels| pixels.to_string()).join(" ")),
-            // What is told of what the pointer rests on in the list and the tabs.
-            ["tip"] => reply_text(&self.bar.as_ref().and_then(Bar::tip).unwrap_or_default()),
+            // What is told of what the pointer rests on in the list and the
+            // tabs, else the tip that shows.
+            ["tip"] => reply_text(&self.bar.as_ref().and_then(Bar::tip).or_else(|| desktop::window::held_tip().map(Into::into)).unwrap_or_default()),
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
                 Pointer::Text => "text",

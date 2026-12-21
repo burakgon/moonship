@@ -153,6 +153,9 @@ pub enum Item {
     Find,
     GoTo,
     Note,
+    /// The notes there are, and Send: where the head has no room for them.
+    Notes,
+    SendNotes,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
@@ -277,6 +280,13 @@ pub struct Files {
     unfolded: std::collections::HashSet<u64>,
     /// Where the head's notes were drawn last.
     notes_parts: std::cell::RefCell<Vec<(super::line_notes::head::Part, Rect, String)>>,
+    /// Where the head showed the views when it was drawn last, and the
+    /// one shown: where it had no room for them, "…" has them.
+    views_at: std::cell::Cell<Option<(Rect, &'static str)>>,
+    /// Where its "…" is: what the head has no room for opens there.
+    more_at: std::cell::Cell<Option<Rect>>,
+    /// What the head says in less than all its words, where, and the whole.
+    cut: std::cell::RefCell<Vec<(Rect, String)>>,
     notes_seen: (usize, usize, usize),
 }
 
@@ -352,6 +362,9 @@ impl Files {
             notes_told: None,
             unfolded: Default::default(),
             notes_parts: Default::default(),
+            views_at: Default::default(),
+            more_at: Default::default(),
+            cut: Default::default(),
             notes_seen: (0, 0, 0),
         }
     }
@@ -413,10 +426,10 @@ impl Files {
         Some(previous)
     }
     pub fn alongside_tree(&self) -> bool {
-        self.opening.is_none() && self.dialog == Dialog::None && self.pressed.is_none()
+        self.opening_yields() && self.dialog == Dialog::None && self.pressed.is_none()
     }
     pub fn can_switch(&self) -> bool {
-        self.alongside_tree() && (!self.busy() || self.checking()) && (self.editor.is_some() || self.seen.is_some())
+        self.alongside_tree() && (self.opening.is_some() || (!self.busy() || self.checking()) && self.path().is_some())
     }
     /// A look for changes on disk, which nobody waits for.
     fn checking(&self) -> bool {
@@ -435,13 +448,14 @@ impl Files {
     }
 
     pub fn recheck(&mut self,view:View) {
-        if self.outside.is_none() && self.can_switch() && !self.dirty() {
+        if self.opening.is_none() && self.outside.is_none() && self.can_switch() && !self.dirty() {
             self.request(view,Job::Check);
         }
     }
 
     pub fn shelve(&mut self) {
         // Keep the editor and its undo history.
+        self.give_up();
         self.stop_checking();
         self.terminal_focus=false;
         self.hover = None;
@@ -454,6 +468,9 @@ impl Files {
     }
 
     pub fn close_tab(&mut self,view:View) -> Outcome {
+        if self.opening_yields() {
+            self.give_up();
+        }
         self.activate(view,Action::Close)
     }
     /// Its path in the project, and from the root of its computer.
@@ -474,6 +491,10 @@ impl Files {
     /// paths, but never rebind the active editor to a different project.
     pub fn select(&mut self, view: View, tree: Arc<Catalog>, path: &str, line: usize) {
         self.stop_checking();
+        // The last file asked for is the one that opens.
+        if self.opening_yields() && self.opening.as_ref().is_some_and(|o| o.path != path || o.line != line || self.stopped()) {
+            self.give_up();
+        }
         if !self.alongside_tree() || self.busy() || !self.attached {
             return;
         }
@@ -503,7 +524,7 @@ impl Files {
             // ignores, one in a folder listed when opened.
             self.request(view, Job::Read(usize::MAX, o.line));
         } else {
-            self.say("This file is no longer in the project.")
+            self.issue = Some(Issue::Gone);
         }
     }
 
@@ -635,10 +656,13 @@ impl Files {
         let (tx, rx) = mpsc::channel();
         let conn = self.connection.clone();
         let waker = view.waker();
+        // Listed as the tree lists it, so that any file of the project opens
+        // whether or not the tree has been in view.
+        let whole = (job == Job::Catalog).then(|| call.clone().act([0; 32], files::Act::List { hidden: false, known: None }));
         let worker = std::thread::Builder::new()
             .name("file-open".into())
             .spawn(move || {
-                let handle = || {
+                let ask = |call| {
                     if conn.retired() || conn.stale() {
                         return Err(Issue::Offline);
                     }
@@ -648,7 +672,12 @@ impl Files {
                         call,
                     )
                 };
-                if tx.send(handle()).is_ok() {
+                // An older computer lists its files alone.
+                let answer = match whole.map(ask) {
+                    None | Some(Err(Issue::Update)) => ask(call),
+                    Some(answer) => answer,
+                };
+                if tx.send(answer).is_ok() {
                     waker.wake()
                 }
             });
@@ -663,8 +692,12 @@ impl Files {
         self.pending.is_some()
     }
     pub fn unsaved(&self) -> bool {
-        self.dirty() || self.opening.as_ref().is_some_and(|o| o.edited())
-            || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)))
+        self.edited() || self.opening.as_ref().is_some_and(|o| o.edited())
+    }
+    /// Whether the file in front has words of its own to save, as its tab
+    /// says: not those typed for one still on its way.
+    pub fn edited(&self) -> bool {
+        self.dirty() || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)))
     }
     /// A command that needs the file out of the way. Only Quit closes it,
     /// and asks about a draft first.
@@ -673,7 +706,7 @@ impl Files {
             o.confirming = true;
             return Outcome::Stay;
         }
-        self.opening = None;
+        self.give_up();
         if matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_))) {
             return Outcome::Stay;
         }
@@ -742,13 +775,13 @@ impl Files {
                 let rejected = self.opening.as_ref().is_some_and(|o| o.rejected);
                 let came = self.opening.as_ref().is_some_and(|o| o.path == next.doc.path) && self.attached;
                 let kept = if came { self.bring_back_edits(&mut next) } else { None };
-                if let Some(o) = &self.opening {
+                if let Some(o) = &mut self.opening {
                     if !self.attached || o.path != next.doc.path || o.line != line {
                         self.issue = Some(Issue::Changed);
                         return Outcome::Stay;
                     }
                     if let Err(reason) = o.insert_into(&mut next) {
-                        self.say(reason);
+                        o.refused = Some(reason);
                         return Outcome::Stay;
                     }
                     self.opening = None;
@@ -896,7 +929,7 @@ impl Files {
             return outcome;
         }
         // The arc of a file on its way turns while it shows.
-        if self.visible_opening().is_some() && (self.busy() || self.seeing.is_some()) {
+        if self.visible_opening().is_some() && !self.stopped() {
             view.waker().wake_after(super::icons::STEP);
             view.request_frame();
         }
@@ -1016,37 +1049,50 @@ impl Files {
             Goal::Command(n) => Outcome::Command(n),
         }
     }
-    /// What the menu of "…" offers that the file does itself, and in what
-    /// words: to read it again, and Markdown read or its source.
-    pub fn items(&self) -> Vec<(&'static str, Item)> {
-        let mut items = vec![("Reload from Disk", Item::Reload)];
-        if self.big().is_some() {
-            items.extend([("Find…", Item::Find), ("Go to Line…", Item::GoTo)]);
-        }
-        if self.catalog.as_ref().is_some_and(|c| c.whole) && self.editor.is_some() {
-            items.push(("Who Changed This Line", Item::Blame));
+    /// What the menu of "…" offers that the file does itself, in its
+    /// order and words: to find in it and go to a line; a note and who
+    /// changed the line; its views, where the head has no room for them,
+    /// with the one shown; to read it again.
+    pub fn items(&self) -> Vec<(&'static str, Item, bool)> {
+        let text = self.editor.is_some() && self.outside.is_none();
+        let mut items = Vec::new();
+        if text || self.big().is_some() {
+            items.extend([("Find…", Item::Find, false), ("Go to Line…", Item::GoTo, false)]);
         }
         if self.editor.is_some() && self.table.is_none() {
-            items.push(("Add Note…", Item::Note));
+            items.push(("Add Note…", Item::Note, false));
         }
-        if self.tabular() {
-            items.push(if self.table.is_some() { ("Source", Item::Source) } else { ("Table", Item::Table) });
-        }
-        if self.markdown() || self.svg() {
-            let alone = self.preview.as_ref().is_some_and(|p| !p.both);
-            if self.preview.is_some() {
-                items.push(("Source", Item::Source));
+        // The notes' own buttons, where the head has no room for them.
+        if text {
+            use super::line_notes::head::Part;
+            let shown = |part: Part| self.notes_parts.borrow().iter().any(|(of, ..)| *of == part);
+            if self.notes_head.unresolved + self.notes_head.resolved > 0 && !shown(Part::List) {
+                items.push(("Notes…", Item::Notes, false));
             }
-            if !self.both() {
-                items.push(("Side by Side", Item::Both));
-            }
-            if !alone {
-                items.push((if self.svg() { "Picture" } else { "Preview" }, Item::Preview));
+            if self.notes_head.waiting > 0 && !shown(Part::Send) {
+                items.push(("Send Notes…", Item::SendNotes, false));
             }
         }
+        if self.catalog.as_ref().is_some_and(|c| c.whole) && self.editor.is_some() {
+            items.push(("Who Changed This Line", Item::Blame, false));
+        }
+        if text && self.views_at.get().is_none() {
+            if self.tabular() {
+                items.extend([("Source", Item::Source, self.table.is_none()), ("Table", Item::Table, self.table.is_some())]);
+            } else if self.markdown() || self.svg() {
+                let alone = self.preview.as_ref().is_some_and(|p| !p.both);
+                let meant = if self.svg() { "Picture" } else { "Preview" };
+                items.extend([("Source", Item::Source, self.preview.is_none()), ("Side by Side", Item::Both, self.both()), (meant, Item::Preview, alone)]);
+            }
+        }
+        items.push(("Reload from Disk", Item::Reload, false));
         items
     }
     pub fn choose(&mut self, view: View, item: Item) -> Outcome {
+        // The view shown, chosen again, stays as it is.
+        if self.items().iter().any(|&(_, of, shown)| of == item && shown) {
+            return Outcome::Stay;
+        }
         let action = match item {
             Item::Reload => Action::Check,
             Item::Preview => Action::Preview,
@@ -1057,6 +1103,8 @@ impl Files {
             Item::Find => Action::Find,
             Item::GoTo => Action::OpenGoing,
             Item::Note => Action::AddNote,
+            Item::Notes => Action::NotesList,
+            Item::SendNotes => Action::NotesSend,
         };
         if self.big().is_some() {
             return self.big_act(view, action);
@@ -1201,7 +1249,7 @@ impl Files {
                     NotesSend => super::line_notes::head::Part::Send,
                     _ => super::line_notes::head::Part::More,
                 };
-                let under = self.notes_parts.borrow().iter().find(|(p, ..)| *p == part).map(|(_, r, _)| *r);
+                let under = self.notes_parts.borrow().iter().find(|(p, ..)| *p == part).map(|(_, r, _)| *r).or(self.more_at.get());
                 // With no agent to name, Send offers where they may go.
                 let part = if part == super::line_notes::head::Part::Send && self.notes_head.agent.is_none() { super::line_notes::head::Part::More } else { part };
                 if let Some(under) = under {

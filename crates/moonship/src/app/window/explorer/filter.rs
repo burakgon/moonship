@@ -3,8 +3,17 @@
 use super::*;
 use crate::app::{
     files::{Recent, Search, parse},
+    look,
     text_field::TextField,
 };
+
+/// Where what is typed goes in the field over the files, after its lens:
+/// as the shared search field has it, so that nothing moves when the field
+/// opens.
+pub(super) fn typed_in(field: Rect, scale: f64) -> Rect {
+    let px = |n: f64| (n * scale).round() as i32;
+    Rect { x: field.x + px(30.), width: (field.width - px(36.)).max(0), ..field }
+}
 
 pub(super) struct Filter {
     field: TextField,
@@ -93,20 +102,12 @@ impl Filter {
         self.submit = false;
     }
     pub(super) fn describe(&self, l: &Layout, out: &mut String) {
-        let _ = writeln!(out, "explorer find {}", l.find);
-        let _ = writeln!(out, "explorer done {}", l.refresh);
+        let _ = writeln!(out, "explorer find {} text {}", l.find, self.field.value);
+        let _ = writeln!(out, "explorer done {}", l.more);
         for (i, r) in self.rows(l) {
             if let Some(path) = self.path(i) {
                 let _ = writeln!(out, "explorer-result {path} {r}");
             }
-        }
-    }
-    fn field(l: &Layout, scale: f64) -> Rect {
-        let x = (7. * scale).round() as i32;
-        Rect {
-            x: l.find.x + x,
-            width: l.find.width - x * 2,
-            ..l.find
         }
     }
     pub(super) fn draw(&self, view: View, l: &Layout, p: &mut Paint<'_, '_>, theme: &Theme) {
@@ -117,13 +118,12 @@ impl Filter {
             || "Find file".to_string(),
             |s| format!("Find in {}", s.trim_end_matches('/')),
         );
-        p.text(l.title, &title, Style::Title, Align::Start, c.label);
-        p.icon(l.refresh, Icon::Close, c.secondary);
-        p.fill(p.inset(l.find, -1., -1.), 6., tint(theme.accent(), 210));
-        p.fill(l.find, 5., tint(c.card, 255));
+        p.text(l.title, &title, Style::Heading, Align::Start, c.label);
+        p.icon(l.more, Icon::Close, c.secondary);
+        look::search(p, l.find, "", true, "", look::State::REST.focused(true), theme);
         if let Some(r) = self
             .field
-            .paint(p, theme, Self::field(l, p.scale), true, "File name or path:line")
+            .paint_in(Style::Entry, p, theme, typed_in(l.find, scale), true, "File name or path:line")
         {
             view.set_text_cursor(
                 r.x.max(0) as usize,
@@ -229,7 +229,7 @@ impl Viewer {
         if self.blocking_dialog()
             || source.is_none()
             || panel.is_none()
-            || matches!(event, Event::Focus(false) | Event::Close | Event::Open(_))
+            || matches!(event, Event::Close | Event::Open(_))
         {
             self.explorer.filter = None;
             view.request_frame();
@@ -315,17 +315,12 @@ impl Viewer {
                     MouseKind::Down if m.button == 0 => {
                         f.submit = false;
                         f.pressed = hit;
-                        if l.refresh.contains(m.x, m.y) {
+                        if l.more.contains(m.x, m.y) {
                             close = true;
                         }
                         if l.find.contains(m.x, m.y) {
-                            f.field.locate(
-                                m.x,
-                                Filter::field(&l, scale),
-                                scale,
-                                m.modifiers & modifiers::SHIFT != 0,
-                                m.clicks,
-                            );
+                            let extend = m.modifiers & modifiers::SHIFT != 0;
+                            f.field.locate_in(Style::Entry, m.x, typed_in(l.find, scale), scale, extend, m.clicks);
                             f.field.dragging = true;
                         }
                     }
@@ -339,7 +334,7 @@ impl Viewer {
                         }
                     }
                     MouseKind::Dragged if f.field.dragging => {
-                        f.field.locate(m.x, Filter::field(&l, scale), scale, true, 1)
+                        f.field.locate_in(Style::Entry, m.x, typed_in(l.find, scale), scale, true, 1)
                     }
                     MouseKind::Moved => {
                         if !inside {
@@ -348,7 +343,7 @@ impl Viewer {
                         }
                         native::set_pointer(if l.find.contains(m.x, m.y) {
                             Pointer::Text
-                        } else if hit.is_some() || l.refresh.contains(m.x, m.y) {
+                        } else if hit.is_some() || l.more.contains(m.x, m.y) {
                             Pointer::Link
                         } else {
                             Pointer::Arrow

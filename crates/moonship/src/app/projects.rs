@@ -771,6 +771,18 @@ impl Projects {
         self.uploads || !self.ready
     }
 
+    /// Whether the computer has its projects still to tell: until then the
+    /// folders its Terminals are in stand for them.
+    pub fn untold(&self) -> bool {
+        !self.ready && self.error.is_none()
+    }
+
+    /// How often another Terminal came in front: another number as soon as
+    /// [`Self::used`] tells otherwise.
+    pub fn turns(&self) -> u64 {
+        self.sequence
+    }
+
     pub fn needs_preview(&self) -> bool {
         !self.ready && !self.requested
     }

@@ -2493,21 +2493,11 @@ fn search_finds_an_agent_as_a_chat_and_in_a_terminal() {
     let mut app = open(&host);
     see(&mut app, "\nbutton new-tab ");
     // The window learns which agents can be a chat from its list of
-    // projects, a moment after it opens.
-    let deadline = patience();
-    let picks = loop {
-        app.search("claude");
-        let picks = app.picks();
-        if picks.iter().any(|p| p.trim_start_matches('*').starts_with("Claude Code as a chat")) || std::time::Instant::now() > deadline {
-            break picks;
-        }
-        // Put away, to be opened again with what is known by then.
-        app.ask("go-to-terminal");
-        until(|| !app.scene().contains("\nsearch everything "));
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    };
-    assert!(picks.iter().any(|p| p.trim_start_matches('*').starts_with("Claude Code as a chat")), "{picks:?}");
-    assert!(picks.iter().any(|p| p.trim_start_matches('*').starts_with("Claude Code in a Terminal")), "{picks:?}");
+    // projects, a moment after it opens: Search lists that as it comes.
+    app.search("claude");
+    let lists = |app: &mut App, name: &str| app.picks().iter().any(|p| p.trim_start_matches('*').starts_with(name));
+    until(|| lists(&mut app, "Claude Code as a chat"));
+    assert!(lists(&mut app, "Claude Code in a Terminal"), "{:?}", app.picks());
     app.pick("Claude Code as a chat");
     until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
 }

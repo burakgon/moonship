@@ -1,6 +1,6 @@
-//! The panel at the right tells what changed in the workspace in front, or
-//! lists its files. What is in it belongs to the window; its place, its
-//! width and the choice between the two are here.
+//! The panel at the right tells what changed in the workspace in front,
+//! lists its files, or finds in them. What is in it belongs to the window;
+//! its place, its width and the choice among the three are here.
 use super::*;
 use crate::app::projects::Workspace;
 use crate::app::shipping::{Pill, Pulse};
@@ -10,15 +10,21 @@ pub enum Panel {
     #[default]
     Changes,
     Files,
+    /// Find in the files of the project in front, and replace.
+    FindInFiles,
 }
 
+/// The type of its tabs.
+const SECTION: Style = Style::Title;
+
 impl Panel {
-    const ALL: [Panel; 2] = [Panel::Changes, Panel::Files];
+    const ALL: [Panel; 3] = [Panel::Changes, Panel::Files, Panel::FindInFiles];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Panel::Changes => "changes",
             Panel::Files => "files",
+            Panel::FindInFiles => "find-in-files",
         }
     }
 
@@ -26,6 +32,7 @@ impl Panel {
         match self {
             Panel::Changes => "Changes",
             Panel::Files => "Files",
+            Panel::FindInFiles => "Find in Files",
         }
     }
 
@@ -33,7 +40,14 @@ impl Panel {
         match self {
             Panel::Changes => crate::app::shortcuts::hint("What changed in this workspace", crate::app::menus::Command::Review).into(),
             Panel::Files => "The files of this workspace".into(),
+            Panel::FindInFiles => crate::app::shortcuts::hint("Find in the files of this workspace", crate::app::menus::Command::FindInProject).into(),
         }
+    }
+
+    /// Whether it is of the workspace's files: the tree, or what is found
+    /// in them.
+    pub fn of_files(self) -> bool {
+        matches!(self, Panel::Files | Panel::FindInFiles)
     }
 }
 
@@ -128,7 +142,7 @@ impl Bar {
         }
     }
 
-    /// What the panel has under the choice between its two sides.
+    /// What the panel has under the choice among its three sides.
     pub fn panel_area(&self) -> Option<Rect> {
         let panel = self.panel()?;
         let top = self.px(size::EDGE + size::STRIP);
@@ -149,17 +163,24 @@ impl Bar {
         width.clamp(LEAST, MOST)
     }
 
-    /// The choice between its two sides, on the line of the tabs.
+    /// The choice among its three sides, on the line of the tabs.
     pub(super) fn sections(&self) -> Vec<(Button, Rect)> {
         let Some(panel) = self.panel() else { return Vec::new() };
         let height = self.px(size::TAB);
+        // Each has room round its words; less in a narrow panel, so that
+        // the last still ends in it.
+        let gap = self.px(4.);
+        let words: Vec<i32> = Panel::ALL.iter().map(|section| self.wide(SECTION, section.label())).collect();
+        let free = panel.width - words.iter().sum::<i32>() - gap * (words.len() as i32 - 1);
+        let pad = (free / words.len() as i32).clamp(self.px(8.), self.px(20.));
         let mut x = panel.x;
         Panel::ALL
             .into_iter()
-            .map(|section| {
-                let width = self.wide(Style::Tab, section.label()) + self.px(20.);
+            .zip(words)
+            .map(|(section, words)| {
+                let width = words + pad;
                 let rect = Rect { x, y: self.px(size::LINE) - height / 2, width, height };
-                x += width + self.px(2.);
+                x += width + gap;
                 (Button::Section(section), rect)
             })
             .collect()
@@ -175,7 +196,7 @@ impl Bar {
             if chosen || over {
                 p.fill(r, 8., if chosen { c.focus } else { c.hover });
             }
-            p.text(r, section.label(), Style::Tab, Align::Center, if chosen || over { c.label } else { c.secondary });
+            p.text(r, section.label(), SECTION, Align::Center, if chosen || over { c.label } else { c.secondary });
         }
     }
 
@@ -253,6 +274,6 @@ impl Bar {
     }
 
     pub(super) fn panel_texts() -> impl Iterator<Item = (Style, String)> {
-        Panel::ALL.into_iter().map(|section| (Style::Tab, section.label().to_owned()))
+        Panel::ALL.into_iter().map(|section| (SECTION, section.label().to_owned()))
     }
 }

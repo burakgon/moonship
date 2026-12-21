@@ -1,21 +1,46 @@
 //! Search in the window: what it can find here, and where a choice leads.
 use super::*;
+use super::menu::{Menu, Offer};
 use crate::app::conversations::Conversation;
-use crate::app::finder::{Finder, Goal, Outcome, Scope, Starts};
-use crate::app::said::Saying;
+use crate::app::finder::{Finder, Goal, Listed, Outcome, Scope, Starts, called};
 use crate::app::settings_screen::Now;
 use crate::app::text_field::TextField;
+use std::hash::{Hash, Hasher};
 
 impl Viewer {
-    /// Opens it, or puts it away if it shows the same already.
+    /// Opens it on a tab, or shows that tab with what is typed kept; or
+    /// puts it away if it shows that tab already.
     pub(super) fn search(&mut self, view: View, scope: Scope) {
         view.request_frame();
-        if self.finding.take().is_some_and(|open| open.scope == scope) {
+        if let Some(open) = &mut self.finding {
+            if open.scope == scope {
+                self.finding = None;
+            } else {
+                open.set_scope(view, scope);
+                self.search_wants(view);
+            }
             return;
         }
-        let Some(bar) = &self.bar else { return };
-        let front = (self.connection.name(), bar);
-        let bars = std::iter::once(front).chain(self.fleet.ready_bars().filter(|(name, _)| *name != front.0));
+        let Some(listed) = self.search_lists() else { return };
+        let mut finder = Finder::open(scope, listed);
+        finder.edition = self.search_edition();
+        finder.belong(self.belongs());
+        self.finding = Some(finder);
+        self.search_wants(view);
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// The computers whose workspaces Search lists: those that answer, the
+    /// one in front first.
+    fn searched(&self) -> impl Iterator<Item = (&str, &Bar)> {
+        let front = self.connection.name();
+        self.bar.iter().map(move |bar| (front, bar)).chain(self.fleet.ready_bars().filter(move |(name, _)| *name != front))
+    }
+
+    /// What Search lists of the window itself, as it is now.
+    fn search_lists(&self) -> Option<Listed> {
+        let bar = self.bar.as_ref()?;
         let can_chat = |agent: agents::Agent| bar.projects.chat_agents.iter().any(|a| a == agent.chat_name());
         let agents: Vec<Starts> = match &bar.projects.profiles {
             Some(profiles) => profiles.iter().map(|profile| Starts { title: profile.title.clone(), agent: profile.agent, chat: can_chat(profile.agent), profile: Some(profile.id.clone()) }).collect(),
@@ -26,32 +51,134 @@ impl Viewer {
                 .collect(),
         };
         let temp_in = bar.projects.temps.then(|| bar.abbreviate(&self.temp_folder()));
-        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents).with_actions(self.action_runs()).with_temp_in(temp_in);
-        if scope == Scope::Servers {
-            finder = finder.with_servers(self.read_servers(view));
+        Some(Listed::new(self.searched(), self.connection.remote()).with_agents(&agents).with_actions(self.action_runs()).with_temp_in(temp_in))
+    }
+
+    /// Which edition that is: another number as soon as [`Self::search_lists`]
+    /// may list otherwise.
+    fn search_edition(&self) -> u64 {
+        let mut hash = std::hash::DefaultHasher::new();
+        for (name, bar) in self.searched() {
+            (name, bar.edition()).hash(&mut hash);
         }
-        finder.belong(self.belongs());
-        if scope == Scope::Conversations && !self.connection.stale() {
-            finder = finder.with_conversations(self.read_conversations(view));
+        self.temp_folder().hash(&mut hash);
+        // Which agents another computer has it may tell on its own.
+        if self.connection.remote() {
+            agents::OFFERED.map(|agent| self.connection.available(agent)).hash(&mut hash);
         }
-        // What was said is asked of the computer in front, and of the others
-        // that answer and keep conversations.
-        if matches!(scope, Scope::Everything | Scope::Conversations) && !self.connection.stale() {
-            let keep: Vec<String> = self.fleet.ready_bars().filter(|(_, bar)| bar.projects.conversations).map(|(name, _)| name.to_owned()).collect();
-            let others = self.fleet.routes().into_iter().filter(|route| keep.iter().any(|name| name == route.name()) && !route.same(&self.connection));
-            let sayings = std::iter::once(self.connection.clone()).chain(others).map(Saying::new).collect();
-            finder = finder.with_saying(sayings);
+        hash.finish()
+    }
+
+    /// Has Search list what the window does, while both change: a computer
+    /// told its projects, or answers now; a workspace or a tab came, went or
+    /// goes by another name; a pull request was read; another workspace is
+    /// in front. What is typed, the tab and the row gone to stay.
+    pub(super) fn search_follows(&mut self, view: View) {
+        let Some(had) = self.finding.as_ref().map(|finder| finder.edition) else { return };
+        let edition = self.search_edition();
+        if had == edition {
+            return;
         }
-        if let Some(id) = bar.focus()
-            && let Some(folder) = bar.works_in(id)
-            && !self.connection.stale()
-        {
-            let known = self.explorer.catalog(&self.connection, bar, id);
-            finder = finder.with_files(view, &self.connection, id, folder, known, &self.recent_files);
+        let Some(listed) = self.search_lists() else { return };
+        let belongs = self.belongs();
+        let here = self.lists_files_in_front();
+        let Some(mut finder) = self.finding.take() else { return };
+        finder.edition = edition;
+        let now = |computer: &str, id: &str| {
+            let (_, bar) = self.searched().find(|(name, _)| *name == computer)?;
+            Some(bar.projects.find(id)?.id.clone())
+        };
+        if finder.list_again(listed, now) | finder.belong(belongs) {
+            view.request_frame();
+        }
+        if !here {
+            finder.forget_files();
         }
         self.finding = Some(finder);
-        self.pressed = None;
-        self.forget_pointer(view);
+        self.search_wants(view);
+    }
+
+    /// Whether the files Search finds are those of the workspace in front:
+    /// not once another is, nor where none was known to ask of.
+    fn lists_files_in_front(&self) -> bool {
+        let Some(bar) = &self.bar else { return true };
+        match (self.finding.as_ref().and_then(Finder::terminal), bar.focus()) {
+            (Some(id), Some(front)) => id == front || bar.workspace_of(id).is_some_and(|ws| bar.workspace_of(front).is_some_and(|other| other.id == ws.id)),
+            (asked, front) => asked == front,
+        }
+    }
+
+    /// The computers asked what was said in their conversations, once
+    /// something is typed in All or in Conversations: the one in front, and
+    /// the others that answer and keep any.
+    fn keep_talks(&self) -> Vec<Connection> {
+        let others = self.fleet.every_bar().filter(|(_, route, bar, ready)| *ready && bar.projects.conversations && !route.same(&self.connection));
+        std::iter::once(self.connection.clone()).chain(others.map(|(_, route, ..)| route.clone())).collect()
+    }
+
+    /// Asks for what the tab shown lists, and has it say so where that
+    /// takes long.
+    fn search_wants(&mut self, view: View) {
+        self.ask_for_search(view);
+        if self.finding.as_mut().is_some_and(|finder| finder.tend_waiting(view)) {
+            view.request_frame();
+        }
+    }
+
+    /// What the tab shown lists and was not asked for yet: the servers,
+    /// the conversations, the files of the workspace in front. A computer
+    /// that does not answer is asked once it does.
+    fn ask_for_search(&mut self, view: View) {
+        let away = self.connection.stale();
+        let (offline, telling) = self.fleet.unlisted(&self.connection);
+        let telling = telling || self.bar.as_ref().is_some_and(|bar| bar.projects.untold());
+        let routes = if away { vec![] } else { self.keep_talks() };
+        let Some(finder) = &mut self.finding else { return };
+        if finder.set_away(away) | finder.set_others(offline, telling) {
+            view.request_frame();
+        }
+        if away {
+            return;
+        }
+        if finder.add_saying(view, &routes) {
+            view.request_frame();
+        }
+        if self.finding.as_ref().is_some_and(Finder::wants_servers) {
+            let servers = self.read_servers(view);
+            self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
+        }
+        self.ask_for_conversations(view);
+        if !self.finding.as_ref().is_some_and(Finder::wants_files) {
+            return;
+        }
+        let in_front = self.bar.as_ref().and_then(|bar| {
+            let id = bar.focus()?;
+            let folder = bar.works_in(id)?.to_owned();
+            Some((id, folder, self.explorer.catalog(&self.connection, bar, id)))
+        });
+        let Some(finder) = &mut self.finding else { return };
+        match in_front {
+            Some((id, folder, known)) => finder.add_files(view, &self.connection, id, &folder, known, &self.recent_files),
+            None => finder.add_files(view, &self.connection, 0, "", None, &self.recent_files),
+        }
+    }
+
+    /// What a narrow Search has no room for, under the "…" that stands for
+    /// it: the tabs, each chosen as its key would, and where conversations
+    /// are looked for.
+    fn search_tabs_menu(&mut self, view: View, tabs: Vec<Scope>, here: Option<bool>, under: Rect) {
+        let mut menu = Menu::new();
+        for scope in tabs {
+            menu.keyed(scope.label(), Offer::Command(scope.command()), scope.command());
+        }
+        if let Some(here) = here {
+            menu.rule();
+            for (words, of) in crate::app::finder::CHIPS.into_iter().zip([true, false]) {
+                menu.choose(words, here == of, Offer::SearchHere(of));
+            }
+        }
+        menu.end();
+        self.offer_at(view, menu, Some(under));
     }
 
     pub(super) fn finding_input(&mut self, view: View, event: &Event) -> bool {
@@ -62,6 +189,8 @@ impl Viewer {
                 if finder.wake(view, &self.recent_files) {
                     view.request_frame();
                 }
+                // The computer in front may have gone, or be back.
+                self.search_wants(view);
                 return false;
             }
             Event::Command(number) => match Command::numbered(*number) {
@@ -70,7 +199,14 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
-                Some(Command::GoToTerminal | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation | Command::PullRequests) => return false,
+                Some(Command::GoToTerminal | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation) => return false,
+                // Its own tabs are the ones in front.
+                Some(step @ (Command::NextTerminal | Command::PreviousTerminal)) => {
+                    finder.next_tab(view, if step == Command::NextTerminal { 1 } else { -1 });
+                    self.search_wants(view);
+                    view.request_frame();
+                    return true;
+                }
                 Some(Command::CloseTerminal) => {
                     self.put_search_away(view);
                     return true;
@@ -88,11 +224,7 @@ impl Viewer {
             _ => return false,
         }
         let outcome = finder.input(view, event, size, scale);
-        if finder.wants_servers() {
-            let servers = self.read_servers(view);
-            self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
-        }
-        self.ask_for_conversations(view);
+        self.search_wants(view);
         self.copy_told(view, event);
         match outcome {
             Outcome::Stay => {}
@@ -101,6 +233,7 @@ impl Viewer {
             Outcome::Menu(Goal::Server(route, server), row) => self.server_menu(view, &route, server, row),
             Outcome::Menu(Goal::Resume(route, conversation, _), row) => self.resume_menu(view, route, conversation, row),
             Outcome::Menu(..) => {}
+            Outcome::Tabs(tabs, here, under) => self.search_tabs_menu(view, tabs, here, under),
         }
         true
     }
@@ -108,35 +241,32 @@ impl Viewer {
     /// Asks for the conversations once something is typed, where the
     /// computer in front is known to have them.
     fn ask_for_conversations(&mut self, view: View) {
-        let has = self.bar.as_ref().is_some_and(|bar| bar.projects.conversations) && !self.connection.stale();
-        if has && self.finding.as_ref().is_some_and(Finder::wants_conversations) {
+        let has = self.bar.as_ref().is_some_and(|bar| bar.projects.conversations);
+        // Their own tab asks whatever the computer is known to keep, so
+        // that one that cannot tell says why.
+        let asks = self.finding.as_ref().is_some_and(|finder| finder.lacks_conversations() || has && finder.wants_conversations());
+        if asks {
             let conversations = self.read_conversations(view);
             self.finding = self.finding.take().map(|finder| finder.with_conversations(conversations));
         }
     }
 
-    /// The list of projects came, or changed, while Search may be open: it
-    /// says whether the computer has conversations, and where they belong.
-    pub(super) fn projects_came(&mut self, view: View) {
-        if self.finding.is_none() {
-            return;
-        }
-        let belongs = self.belongs();
-        if self.finding.as_mut().is_some_and(|finder| finder.belong(belongs)) {
-            view.request_frame();
-        }
-        self.ask_for_conversations(view);
-    }
-
     pub(super) fn put_search_away(&mut self, view: View) {
         self.finding = None;
         native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
         view.request_frame();
     }
 
     fn go_to_found(&mut self, view: View, goal: Goal) {
         let terminal = self.finding.as_ref().and_then(Finder::terminal);
         self.put_search_away(view);
+        // Lost since it was listed: nothing goes there, and that is said.
+        if let Goal::Row(sidebar::Action::Open { computer, .. }) | Goal::Tab(computer, _) = &goal
+            && !self.answers(computer)
+        {
+            return self.no_answer(view, computer);
+        }
         match goal {
             Goal::Row(action) => self.list_action(view, action),
             Goal::Tab(computer, id) => self.list_action(view, sidebar::Action::Helper { computer, terminal: id }),
@@ -174,13 +304,21 @@ impl Viewer {
 }
 
 impl Viewer {
+    /// Whether a computer Search listed answers now.
+    fn answers(&self, computer: &str) -> bool {
+        if computer == self.connection.name() { !self.connection.stale() } else { self.fleet.ready_bars().any(|(name, _)| name == computer) }
+    }
+
+    fn no_answer(&mut self, view: View, computer: &str) {
+        self.opening_failed(view, &format!("{} does not answer now. Try again once it is connected.", called(computer)));
+    }
+
     /// A conversation found by what was said in it: on its computer, which
     /// comes in front; in the tab that has it, its find bar at the words, or
     /// resumed as Resume does.
     fn go_to_said(&mut self, view: View, route: Connection, conversation: Conversation, words: &str) {
         if !route.same(&self.connection) && !self.activate(view, route.name(), None) {
-            self.opening_failed(view, &format!("{} does not answer now. Try again once it is connected.", route.name()));
-            return;
+            return self.no_answer(view, route.name());
         }
         let Some(terminal) = conversation.terminal else {
             return self.resume_conversation(view, route, conversation, None);
