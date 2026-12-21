@@ -1107,11 +1107,8 @@ impl PullsPage {
         let sheet = room;
         // The head: the projects not on GitHub, and when the list was
         // read; a computer with no project names itself.
-        let left = match list.left_out.as_slice() {
-            [] => list.projects.is_empty().then(|| self.computer.clone()),
-            [one] => Some(format!("{} is not on GitHub", list.name_of(one))),
-            more => Some(format!("{} are not on GitHub", more.iter().map(|root| list.name_of(root)).collect::<Vec<_>>().join(", "))),
-        };
+        let out: Vec<String> = list.left_out.iter().map(|root| list.name_of(root)).collect();
+        let left = page::names_that(&out, "is not on GitHub", "are not on GitHub").or_else(|| list.projects.is_empty().then(|| self.computer.clone()));
         let when = if list.reading() {
             "Reading…".to_owned()
         } else {
@@ -1300,19 +1297,13 @@ impl PullsPage {
                 },
                 true,
             ));
-            let names = match names.as_slice() {
-                [] => String::new(),
-                [one] => one.clone(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            };
+            let names = page::names(&names);
             if !names.is_empty() {
                 let when = list.read_at.map(|at| crate::tasks::schedule::from_now(now() - at.elapsed().as_secs() as i64, now())).unwrap_or_default();
                 lines.push((format!("Looked in {names} on GitHub{}.", if when.is_empty() { String::new() } else { format!(", {when}") }), false));
             }
-            match left.as_slice() {
-                [] => {}
-                [one] => lines.push((format!("{one} has no GitHub remote, so it is left out."), false)),
-                more => lines.push((format!("{} have no GitHub remote, so they are left out.", more.join(", ")), false)),
+            if let Some(words) = page::names_that(&left, "has no GitHub remote, so it is left out.", "have no GitHub remote, so they are left out.") {
+                lines.push((words, false));
             }
             if typed {
                 ways.push((Spot::Way("clear".into()), "Clear the Search".into()));

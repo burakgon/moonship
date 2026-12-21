@@ -793,19 +793,28 @@ impl IssuesPage {
     /// cannot be read, with why, and where Moonship is older. Those read
     /// are named in the list, each on its issues.
     fn head_bits(&self) -> Vec<String> {
-        let mut said = Vec::new();
-        for at in self.in_scope() {
-            let (Some(project), Some(list)) = (self.projects.get(at), self.lists.get(at)) else { continue };
-            match &list.listing {
-                Listing::Failed(why) if why == crate::projects::issues::NO_REPO => said.push(format!("{} is not on GitHub", project.name)),
-                Listing::Failed(_) => said.push(format!("{} could not be read", project.name)),
-                _ => {}
-            }
-        }
+        let (elsewhere, unread) = self.left_out();
+        let mut said: Vec<String> = page::names_that(&elsewhere, "is not on GitHub", "are not on GitHub").into_iter().collect();
+        said.extend(page::names_that(&unread, "could not be read", "could not be read"));
         if self.in_scope().iter().any(|at| self.lists.get(*at).is_some_and(|l| l.older)) {
             said.push("Moonship there is older: it cannot sort or load more".into());
         }
         said
+    }
+
+    /// The projects in the list with no repository on GitHub, and those
+    /// whose issues could not be read, by name.
+    fn left_out(&self) -> (Vec<String>, Vec<String>) {
+        let (mut elsewhere, mut unread) = (Vec::new(), Vec::new());
+        for at in self.in_scope() {
+            let (Some(project), Some(list)) = (self.projects.get(at), self.lists.get(at)) else { continue };
+            match &list.listing {
+                Listing::Failed(why) if why == crate::projects::issues::NO_REPO => elsewhere.push(project.name.clone()),
+                Listing::Failed(_) => unread.push(project.name.clone()),
+                _ => {}
+            }
+        }
+        (elsewhere, unread)
     }
 
     /// A notice at the foot of the issue read, in the tone it is raised
@@ -1608,12 +1617,23 @@ impl IssuesPage {
 }
 
 impl IssuesPage {
-    /// What the detail says with no issue to show, and whether it failed:
+    /// What the page says with no issue to show, and whether it failed:
     /// a project with no repository on GitHub, or none open, is no failure.
     fn empty_words(&self) -> Option<(String, bool)> {
         match self.listing() {
+            // One that could be read, but was not, comes before those that
+            // have nothing to read.
             Listing::Failed(why) => {
-                let none = why == crate::projects::issues::NO_REPO || why.starts_with("Open a folder of a project on GitHub") || why.starts_with("No project open on ");
+                let (elsewhere, unread) = self.left_out();
+                if let Some(words) = page::names_that(&elsewhere, "has no GitHub remote", "have no GitHub remote").filter(|_| unread.is_empty()) {
+                    return Some((format!("{words}, so there are no issues to show."), false));
+                }
+                let of = |list: &List| match &list.listing {
+                    Listing::Failed(why) if why != crate::projects::issues::NO_REPO => Some(why.clone()),
+                    _ => None,
+                };
+                let why = self.in_scope().into_iter().filter_map(|at| self.lists.get(at)).find_map(of).unwrap_or(why);
+                let none = why.starts_with("Open a folder of a project on GitHub") || why.starts_with("No project open on ");
                 Some((why, !none))
             }
             Listing::Ready if self.merged().is_empty() && self.drafts_here().next().is_none() && self.new.is_none() => {
@@ -2470,8 +2490,14 @@ impl IssuesPage {
             }
         }
         self.with_row(&l.selects, |row| page::row(&mut p, &l.row, row, self.lit(&l.row.spots, |part| Self::row_spot(&l, part)), theme, &mut page::quiet));
-        let hair = p.px(1.).max(1);
-        p.fill(Rect { x: l.list.x + l.list.width, y: l.list.y, width: hair, height: l.list.height }, 0., theme.edge());
+        // None to show, and nothing read or written beside them: the page
+        // says so in the middle of all its room, with no line through it.
+        let empty = self.empty_words().filter(|_| l.parts.is_empty() && l.inner.is_none());
+        let bare = empty.is_some() && l.rows.is_empty() && l.drafts.is_empty() && l.notice.is_none();
+        if !bare {
+            let hair = p.px(1.).max(1);
+            p.fill(Rect { x: l.list.x + l.list.width, y: l.list.y, width: hair, height: l.list.height }, 0., theme.edge());
+        }
         // The list.
         p.marks.push(Mark::Clip(Some(l.list)));
         match self.listing() {
@@ -2542,11 +2568,12 @@ impl IssuesPage {
             }
         }
         p.marks.push(Mark::Clip(None));
-        // None to show: the window's one empty state in the detail, red only
-        // where GitHub could not be asked.
-        if let Some((words, failed)) = self.empty_words().filter(|_| l.parts.is_empty() && l.inner.is_none()) {
-            p.marks.push(Mark::Clip(Some(l.detail)));
-            the::empty(&mut p, l.detail, if failed { Icon::Problem } else { Icon::Issue }, &words, failed, None, theme);
+        // The window's one empty state, red only where GitHub could not be
+        // asked.
+        if let Some((words, failed)) = empty {
+            let r = if bare { Rect { width: l.list.width + l.detail.width, ..l.list } } else { l.detail };
+            p.marks.push(Mark::Clip(Some(r)));
+            the::empty(&mut p, r, if failed { Icon::Problem } else { Icon::Issue }, &words, failed, None, theme);
             p.marks.push(Mark::Clip(None));
         }
         // The detail's head: of the issue read, scrolling with it; of a
@@ -3013,6 +3040,39 @@ mod tests {
         assert!(said.lines().any(|line| line.starts_with("issues filter Open ") && line.ends_with(" chosen")), "{said}");
         assert!(said.lines().any(|line| line.starts_with("issues state ") && line.ends_with(" Open")), "{said}");
         assert!(said.lines().any(|line| line.starts_with("issues says ") && line.ends_with(" #41 · orbit · opened 2 days ago by lin")), "{said}");
+    }
+
+    #[test]
+    fn with_no_issue_to_show_one_sentence_stands_in_the_middle_of_the_whole_page() {
+        let mut page = page();
+        (page.chosen, page.shown) = (None, None);
+        // The words in the middle of the page, by the line each stands on,
+        // and the line between the list and the issue read.
+        let seen = |page: &IssuesPage| {
+            let l = page.lay_out(room(1400.), SCALE);
+            let mut marks = Vec::new();
+            page.paint(room(1400.), SCALE, &DARK, &mut marks, None);
+            let line = l.list.x + l.list.width;
+            let parted = marks.iter().any(|m| matches!(m, Mark::Rect { x, width, height, .. } if *x == line && *width <= 2 && i32::from(*height) == l.list.height));
+            (page.empty_words(), parted)
+        };
+        // Issues in the list: the line parts them from the one read.
+        assert_eq!(seen(&page), (None, true));
+        for list in &mut page.lists {
+            *list = List { listing: Listing::Failed(crate::projects::issues::NO_REPO.into()), ..List::default() };
+        }
+        assert_eq!(page.head_bits(), ["orbit, atlas and harbor are not on GitHub"]);
+        assert_eq!(seen(&page), (Some(("orbit, atlas and harbor have no GitHub remote, so there are no issues to show.".into(), false)), false));
+        // One that could not be read says why, however many have no remote.
+        page.lists[1].listing = Listing::Failed("GitHub did not answer.".into());
+        assert_eq!(page.head_bits(), ["orbit and harbor are not on GitHub", "atlas could not be read"]);
+        assert_eq!(seen(&page), (Some(("GitHub did not answer.".into(), true)), false));
+        // Read, and none open.
+        page.lists[1] = List { listing: Listing::Ready, ..List::default() };
+        assert_eq!(seen(&page), (Some(("No open issues in these projects.".into(), false)), false));
+        // A new one written beside the empty list keeps the line.
+        page.new_issue("", "");
+        assert_eq!(seen(&page), (None, true));
     }
 
     #[test]

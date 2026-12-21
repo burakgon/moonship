@@ -120,6 +120,23 @@ pub type Say<'s> = dyn FnMut(Part, Rect, &str) + 's;
 /// The page's `say` when nothing listens.
 pub fn quiet(_: Part, _: Rect, _: &str) {}
 
+/// Names in a sentence: "orbit", "orbit and atlas", "orbit, atlas and
+/// lumen"; of more than three, two and how many more.
+pub fn names(all: &[String]) -> String {
+    match all {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, two, rest @ ..] if rest.len() > 1 => format!("{one}, {two} and {} more", rest.len()),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The projects that `what` is true of, as a page's head says it: "atlas is
+/// not on GitHub", "atlas and lumen are not on GitHub". None of no project.
+pub fn names_that(all: &[String], is: &str, are: &str) -> Option<String> {
+    (!all.is_empty()).then(|| format!("{} {}", names(all), if all.len() == 1 { is } else { are }))
+}
+
 /// Which part the pointer is over, which is held down, and which has the
 /// keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1313,6 +1330,18 @@ mod tests {
 
     /// A stressed state lifts the bit it is about into the label's ink and
     /// steps its tail back; a head that does not ask for it is as it was.
+    #[test]
+    fn names_stand_in_a_sentence_and_many_are_counted() {
+        let all: Vec<String> = ["orbit", "atlas", "lumen", "harbor", "delta"].map(String::from).to_vec();
+        let said = |n: usize| names_that(&all[..n], "is not on GitHub", "are not on GitHub");
+        assert_eq!(said(0), None);
+        assert_eq!(said(1).as_deref(), Some("orbit is not on GitHub"));
+        assert_eq!(said(2).as_deref(), Some("orbit and atlas are not on GitHub"));
+        assert_eq!(said(3).as_deref(), Some("orbit, atlas and lumen are not on GitHub"));
+        assert_eq!(said(4).as_deref(), Some("orbit, atlas and 2 more are not on GitHub"));
+        assert_eq!(names(&all), "orbit, atlas and 3 more");
+    }
+
     #[test]
     fn a_stressed_state_lifts_what_it_is_about_and_steps_its_tail_back() {
         let plain = heads().remove(0);
