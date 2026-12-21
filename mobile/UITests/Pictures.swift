@@ -14,8 +14,8 @@ import XCTest
 /// - `MS_PICTURE_STEPS`: steps separated by `|`:
 ///   `tap:ID`, `label:TEXT` (a button or text by its label), `press:ID` (held),
 ///   `swipeleft:ID`, `swiperight:ID`, `type:TEXT`, `back`, `wait:SECONDS`,
-///   `scroll` (one swipe up of what is in front). ID is an accessibility
-///   identifier; one that ends in `*` is a prefix.
+///   `scroll` (one swipe up of what is in front), `down` (one swipe down).
+///   ID is an accessibility identifier; one that ends in `*` is a prefix.
 @MainActor
 final class Pictures: XCTestCase {
     private let app = XCUIApplication()
@@ -65,7 +65,12 @@ final class Pictures: XCTestCase {
         switch parts[0] {
         case "tap": try found(value).tap()
         case "label":
-            let target = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", value)).firstMatch
+            // "label:Ran*" is the first label that begins so.
+            let named =
+                value.hasSuffix("*")
+                ? NSPredicate(format: "label BEGINSWITH %@", String(value.dropLast()))
+                : NSPredicate(format: "label == %@", value)
+            let target = app.descendants(matching: .any).matching(named).firstMatch
             guard target.waitForExistence(timeout: 12) else { throw XCTSkip("No \(value):\n\(app.debugDescription)") }
             target.tap()
         case "press": try found(value).press(forDuration: 1.2)
@@ -74,6 +79,7 @@ final class Pictures: XCTestCase {
         case "type": app.typeText(value)
         case "back": app.navigationBars.buttons.element(boundBy: 0).tap()
         case "scroll": app.swipeUp()
+        case "down": app.swipeDown(velocity: .fast)
         case "wait": Thread.sleep(forTimeInterval: Double(value) ?? 1)
         default: throw XCTSkip("No step \(step)")
         }

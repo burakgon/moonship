@@ -26,7 +26,7 @@
 #   pictures.sh tap NAME cover|inner|phone 'STEP|STEP...' [launch arguments...]
 #       As shoot, but a UI test (UITests/Pictures.swift) launches the app and
 #       takes the steps first: tap:ID, label:TEXT, press:ID, swipeleft:ID,
-#       swiperight:ID, type:TEXT, back, scroll, wait:S. Needs the
+#       swiperight:ID, type:TEXT, back, scroll, down, wait:S. Needs the
 #       MoonshipFlows build-for-testing beside APP (its .xctestrun).
 #   pictures.sh down
 #       Ends the lab: the harness cleans up its sshd, Keeper and folder; the
@@ -139,6 +139,12 @@ up() {
     esac
     mkdir -p -m 700 "$state"
     chmod 700 "$state"
+    # A copy of the binary for this lab alone: a program that runs from it is
+    # this lab's, however many labs are up, and down ends no other's.
+    mkdir -p "$state/run"
+    rm -f "$state/run/moonship"
+    cp -c "$bin" "$state/run/moonship" 2>/dev/null || cp "$bin" "$state/run/moonship"
+    bin=$state/run/moonship
     if [[ -n $app ]]; then
         [[ -d "$app" ]] || die "no app at $app"
         sc install "$first" "$app" || die "could not install on $first"
@@ -321,7 +327,7 @@ down() {
     done
     case $dir in "$HOME"/.moonship-check.?*) [[ ! -d $dir ]] || { echo "removing $dir"; rm -rf "$dir"; } ;; esac
     rm -f "$state"/{lab.pid,sleeper.pid,lab.dir,TestHost.json,xctestrun,posture,tree,bin,scene,tap.log}
-    rm -rf "$state/results"
+    rm -rf "$state/results" "$state/run"
     echo "lab down${left:+ (ended:$left)}"
 }
 
