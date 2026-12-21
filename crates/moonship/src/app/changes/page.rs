@@ -101,7 +101,8 @@ fn ask(connection: &Connection, call: Call) -> Result<Answer, &'static str> {
 
 /// Starts reading a source: its list, where it is not known, then its
 /// files.
-pub(super) fn start(view: View, connection: Connection, call: Call, known: Option<Arc<List>>, renews: bool) -> Option<Loader> {
+/// The files in `whole` are read whole, as "N unchanged lines" asked.
+pub(super) fn start(view: View, connection: Connection, call: Call, known: Option<Arc<List>>, renews: bool, whole: std::collections::HashSet<String>) -> Option<Loader> {
     let (tx, rx) = mpsc::channel();
     let (want, wanted) = mpsc::channel::<usize>();
     let wake = view.waker();
@@ -166,7 +167,8 @@ pub(super) fn start(view: View, connection: Connection, call: Call, known: Optio
             done[at] = true;
             files += 1;
             let Some(file) = list.files.get(at).cloned() else { continue };
-            let chosen = call.clone().select(&list, &file);
+            let shaped = if whole.contains(&file.path) { call.clone().shaped(call.shape() | review::WHOLE) } else { call.clone() };
+            let chosen = shaped.select(&list, &file);
             let came = match ask(&connection, chosen.clone()) {
                 Ok(Answer::Preview(patch)) => {
                     bytes += patch.text.len();

@@ -124,11 +124,10 @@ impl Bar {
             Action::Select(key) => &self.document(key)?.path,
             Action::Close(key) if self.document(key)?.review => "Close review",
             Action::Close(key) if self.document(key)?.pull => "Close pull request",
-            Action::Split(key) if self.document(key).is_some_and(|d| d.pull) && self.file_dock().is_some() => "Move the pull request back to its tab",
-            Action::Split(key) if self.document(key).is_some_and(|d| d.pull) => "Show the pull request beside the chat",
             Action::Close(_) => "Close file",
-            Action::Split(_) if self.file_dock().is_some() => "Move the file back to its tab",
-            Action::Split(_) => "Show the file beside the terminal",
+            // A tab is put beside the Terminal by its menu, never by a
+            // press of its own.
+            Action::Split(_) => return None,
         })
     }
 

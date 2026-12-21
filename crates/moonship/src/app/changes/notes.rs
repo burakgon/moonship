@@ -316,10 +316,6 @@ fn batch(notes: &[Note]) -> Result<String, &'static str> {
 }
 
 impl Changes {
-    pub fn origin(&self) -> Origin {
-        Origin { workspace: self.home.workspace.clone(), terminal: self.home.terminal, connection: self.connection.clone() }
-    }
-
     /// The project's store of notes, once its folder is known: the notes
     /// of this workspace's diff kept before 0.31 come into it the first
     /// time.
@@ -498,12 +494,6 @@ impl Changes {
         self.files_place().map_or(0, |place| line_notes::waiting(&place).len())
     }
 
-    /// Whether the diff keeps notes apart from the files': no longer, as
-    /// one store keeps both (0.31).
-    pub fn has_notes(&self) -> bool {
-        false
-    }
-
     /// Where file `at` of the page is, as notes know it.
     pub(super) fn place_of(&self, at: usize) -> Option<Place> {
         let file = &self.sections.get(at)?.diff()?.patch.file;
@@ -626,12 +616,12 @@ impl Changes {
             c.hit(Action::Body, sheet);
             let row = Rect { x: sheet.x + c.px(8.), y: sheet.y + sheet.height - c.px(34.), width: sheet.width - c.px(16.), height: c.px(26.) };
             let lines = if editor.note.lost { "Its lines changed".to_owned() } else { lines_words(editor.note.start, editor.note.end, self.diff.as_deref()) };
-            let save = if editor.index.is_some() { "Save" } else { "Add note" };
+            let save = if editor.index.is_some() { "Save Note" } else { "Add Note" };
             let ready = !editor.body.field.value.trim().is_empty();
             let width = look::button_wide(save, false, c.p.scale);
             let main = Rect { x: end(row) - width, width, ..row };
             let state = look::State::hover(c.hover_is(Action::Save)).off(!ready);
-            look::button(&mut c.p, main, save, None, look::Kind::Primary, state, c.theme);
+            look::button(&mut c.p, main, save, None, look::Kind::Main, state, c.theme);
             c.say(format_args!("change {}", if ready { "save" } else { "save-off" }), main, save);
             if ready {
                 c.hit(Action::Save, main);
@@ -699,15 +689,14 @@ impl Changes {
         // A press on it opens it; its buttons are found first.
         c.hit(Action::Note(index), Rect { y: clip.y.max(card.y), height: (clip.y + clip.height).min(card.y + card.height) - clip.y.max(card.y), ..card });
         let mut x = end(card) - c.px(6.);
+        // As on a file: what changes its state at the right, Delete
+        // before it, then Edit or Hide.
         if note.resolved {
-            x = button(c, x, Action::ShowNote(index), "hide", "Hide", chrome.secondary);
-            x = button(c, x, Action::Remove(index), "remove", "Delete", chrome.secondary);
             x = button(c, x, Action::Unresolve(index), "unresolve", "Unresolve", chrome.secondary);
+            x = button(c, x, Action::Remove(index), "remove", "Delete", chrome.secondary);
+            x = button(c, x, Action::ShowNote(index), "hide", "Hide", chrome.secondary);
         } else {
             x = button(c, x, Action::Resolve(index), "resolve", "Resolve", link);
-            let head = row(0);
-            c.p.sized(Rect { x: x - c.px(10.), y: head.y, width: c.px(13.), height: head.height }, Icon::Check, 12., link);
-            x -= c.px(14.);
             x = button(c, x, Action::Remove(index), "remove", "Delete", chrome.secondary);
             x = button(c, x, Action::Note(index), "edit", "Edit", chrome.secondary);
         }

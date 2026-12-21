@@ -12,6 +12,7 @@ use super::{
 };
 use crate::app::{
     card::{self, Paint, tint},
+    page as shared,
     files::syntax,
     glyphs::Style,
     icons::Icon,
@@ -23,8 +24,8 @@ use crate::app::{
 };
 use std::fmt::Write as _;
 
-/// Sizes, in points, as the drawing has them.
-const BAR: f64 = 40.;
+/// Sizes, in points, as the drawing has them: the head and the row of
+/// find are the shared ones (`app::page`).
 pub(super) const LINE: f64 = 20.;
 /// From this width on there is room for two columns, and for the list of
 /// files beside the page.
@@ -47,7 +48,12 @@ pub(super) fn end(r: Rect) -> i32 {
 #[derive(Clone, Copy)]
 pub(super) struct Geometry {
     pub area: Rect,
+    /// The head; none in a pull request's Files, whose page has its own.
     pub bar: Rect,
+    /// A notice under the head: the notes kept here could not be read.
+    pub notice: Option<Rect>,
+    /// The row of find under it, while find is open.
+    pub find: Option<Rect>,
     /// The list of files at the left, where it is shown.
     pub list: Option<Rect>,
     /// Where the files are, one under the other.
@@ -154,18 +160,6 @@ impl Canvas<'_> {
         State { hover: self.hover == Some(action), pressed: self.pressed == Some(action), off: false, focus: false }
     }
 
-    /// An icon that does something, with words for its tooltip.
-    fn square(&mut self, action: Action, what: &str, rect: Rect, icon: Icon, size: f64) {
-        let c = &self.theme.chrome;
-        let over = self.hover == Some(action);
-        if over {
-            self.p.fill(rect, 6., self.theme.over());
-        }
-        self.p.sized(rect, icon, size, if over { c.label } else { c.secondary });
-        self.say(format_args!("change {what}"), rect, "");
-        self.hit(action, rect);
-    }
-
     /// A button with words, and its key in a cap after them.
     #[allow(clippy::too_many_arguments)]
     fn button(&mut self, action: Action, what: &str, rect: Rect, label: &str, icon: Option<Icon>, key: Option<&str>, kind: Look) {
@@ -261,8 +255,20 @@ pub(super) fn letter(status: char, theme: &Theme) -> (char, [u8; 3]) {
 impl Changes {
     pub(super) fn geometry(&self, area: Rect, scale: f64) -> Geometry {
         let px = |points: f64| (points * scale).round() as i32;
-        let bar = Rect { height: px(BAR).min(area.height), ..area };
-        let below = Rect { y: bottom(bar), height: (bottom(area) - bottom(bar)).max(0), ..area };
+        // A pull request's diff stands under the head of its tab: it has a
+        // head of its own only where it keeps notes, to list and send them.
+        let notes = self.notes_head.unresolved + self.notes_head.resolved > 0;
+        let head = if self.given.is_some() && !notes { 0 } else { px(shared::HEAD) };
+        let bar = Rect { height: head.min(area.height), ..area };
+        let mut top = bottom(bar);
+        let mut row = |high: f64| {
+            let r = Rect { y: top, height: px(high).min((bottom(area) - top).max(0)), ..area };
+            top = bottom(r);
+            r
+        };
+        let notice = self.unread.as_ref().filter(|_| head > 0).map(|_| row(shared::NOTICE));
+        let find = self.find.open.then(|| row(shared::ROW));
+        let below = Rect { y: top, height: (bottom(area) - top).max(0), ..area };
         let listed = self.list_shown() && area.width >= px(LISTED) && !self.sections.is_empty();
         let list = listed.then_some(Rect { width: px(LIST), ..below });
         let code = match list {
@@ -280,7 +286,7 @@ impl Changes {
         let mark = if Self::wrap() { 2. * cell } else { 0. };
         let columns = ((side - 2. * number - SIGN - 12. - mark) / cell).floor().max(8.) as usize;
         let room = Room { columns, paired, wrap: Self::wrap() };
-        Geometry { area, bar, list, code, scale, number: px(number), room, cell: cell * scale }
+        Geometry { area, bar, notice, find, list, code, scale, number: px(number), room, cell: cell * scale }
     }
 
     /// Lays out what is to be drawn, and keeps the place.
@@ -377,13 +383,22 @@ impl Changes {
             {
                 caret = Some(at);
             }
-            if let Some(at) = self.bar(&mut c, g, keys) {
+            self.bar(&mut c, g);
+            if let Some(notice) = g.notice {
+                self.unread_notice(&mut c, notice);
+            }
+            if let Some(row) = g.find
+                && let Some(at) = self.find_row(&mut c, row, keys)
+            {
                 caret = Some(at);
             }
-            if self.top > 0. {
+            if self.top > 0. && g.find.is_none() && g.notice.is_none() && g.bar.height > 0 {
                 c.p.fill(Rect { y: bottom(g.bar), height: c.px(0.5).max(1), ..g.area }, 0., theme.chrome.rule);
             }
-            if let Some(span) = self.span().filter(|_| !self.dragging && !self.find.open && self.writing().is_none() && self.picker.is_none()) {
+            // Comment and Ask go while a comment is written under the line,
+            // as while a note is.
+            let filling = self.given.as_ref().and_then(|given| given.filler.as_ref()).is_some_and(|filler| filler.typing());
+            if let Some(span) = self.span().filter(|_| !self.dragging && !self.find.open && self.writing().is_none() && self.picker.is_none() && !filling) {
                 self.pill(&mut c, g, span);
             }
             caret
@@ -404,160 +419,177 @@ impl Changes {
         c.say(format_args!("change empty"), rect, words);
     }
 
-    /// The line at the top: what the page is of and how much changed, find,
-    /// the keys through the changes, the folds and the menu.
-    fn bar(&self, c: &mut Canvas<'_>, g: &Geometry, keys: bool) -> Option<Rect> {
-        let chrome = c.theme.chrome;
+    /// The head, on the shared one: what the page is of, bare, with its
+    /// chevron that offers the others; how many files against what, and
+    /// the lines added and removed; at its right the notes' list, Send to
+    /// the agent as the page's one blue, and "…". A pull request's Files
+    /// have none: their page has the head.
+    fn bar(&self, c: &mut Canvas<'_>, g: &Geometry) {
+        use crate::app::line_notes::head::{self as notes, Part as Notes};
+        use shared::{Bit, Head, Lit, Main, Part};
         let bar = g.bar;
-        c.p.fill(Rect { y: bottom(bar) - c.px(1.).max(1), height: c.px(1.).max(1), ..bar }, 0., c.theme.edge());
-        let mid = bar.y + bar.height / 2;
-        let high = c.px(26.);
-        let at = |x: i32, width: i32| Rect { x, y: mid - high / 2, width, height: high };
-        let mut right = end(bar) - c.px(10.);
-        let narrow = bar.width < c.px(620.);
-        let side = c.px(28.);
-        right -= side;
-        c.square(Action::More, "more", at(right, side), Icon::More, 16.);
-        let mut caret = None;
-        // The source's chip keeps its whole name: it is the last to give
-        // room. What has none at its right is left out.
-        let lead = if !self.list_shown() && !self.sections.is_empty() { side + c.px(6.) } else { 0 };
-        let named = (c.wide(Style::Message, &visible(&self.source_title())) + c.px(52.)).min(c.px(360.));
-        let floor = (bar.x + c.px(10.) + lead + named + c.px(10.)).min(end(bar) - c.px(120.));
-        // The project's notes: their list, and Send to the agent it names
-        // (0.31, `line_notes::head`); not in a pull request's Files.
-        if self.given.as_ref().is_none_or(|given| !given.comments) {
-            use crate::app::line_notes::head::{self, Part};
-            let room = (right - c.px(8.) - floor).max(0);
-            let (parts, start) = head::lay_out(&self.notes_head, right - c.px(8.), mid, room, c.p.scale);
-            let hover = match c.hover() {
-                Some(Action::NotesHead(part)) => Some(part),
-                _ => None,
-            };
-            head::draw(&mut c.p, &parts, hover, c.theme);
-            for (part, r, words) in &parts {
-                let name = match part {
-                    Part::List => "list",
-                    Part::Send => "send",
-                    Part::More => "more",
-                    Part::Saving => "saving",
-                };
-                c.say(format_args!("notes-head {name}"), *r, words);
-                if *part != Part::Saving {
-                    c.hit(Action::NotesHead(*part), *r);
-                }
-            }
-            if !parts.is_empty() {
-                right = start;
-            }
-            *self.notes_parts.borrow_mut() = parts;
+        if bar.height == 0 {
+            return;
         }
-        if !self.sections.is_empty() {
-            // The folds, in words, where there is room for them.
-            if !narrow {
-                for (action, what, label) in [(Action::CollapseAll, "collapse", "Collapse all"), (Action::ExpandAll, "expand", "Expand all")] {
-                    let width = c.button_wide(label, false, None);
-                    if right - width - c.px(4.) < floor {
-                        continue;
-                    }
-                    right -= width + c.px(4.);
-                    c.button(action, what, at(right, width), label, None, None, Look::Quiet);
-                }
-            }
-            for (action, what, label, key, icon) in [(Action::NextChange, "next", "Next", "⌥↓", Icon::Down), (Action::PreviousChange, "previous", "Previous", "⌥↑", Icon::Up)] {
-                let width = if narrow { side } else { c.button_wide(label, true, Some(key)) };
-                if right - width - c.px(6.) < floor + c.px(40.) {
-                    continue;
-                }
-                if narrow {
-                    right -= side + c.px(2.);
-                    c.square(action, what, at(right, side), icon, 14.);
-                } else {
-                    right -= width + c.px(6.);
-                    c.button(action, what, at(right, width), label, Some(icon), Some(key), Look::Plain);
-                }
-            }
-            // Find, through all files.
-            let width = (if narrow { c.px(150.) } else { c.px(236.) }).min(right - c.px(8.) - floor);
-            if (self.find.open || !narrow) && width > c.px(90.) {
-                right -= width + c.px(8.);
-                caret = self.search(c, at(right, width), keys);
-            } else if right - side - c.px(4.) >= floor {
-                right -= side + c.px(4.);
-                c.square(Action::Find, "find", at(right, side), Icon::Search, 15.);
-            }
-        }
-        if let Some(why) = &self.unread {
-            let long = format!("The notes kept here could not be read ({why}): none is kept until they can be.");
-            let room = right - bar.x - c.px(300.);
-            if let Some(words) = [long.as_str(), "Notes kept here could not be read"].into_iter().find(|w| c.wide(Style::Message, w) <= room) {
-                let width = c.wide(Style::Message, words);
-                right -= width + c.px(10.);
-                let rect = Rect { x: right, width, ..bar };
-                c.p.text(rect, words, Style::Message, Align::Start, chrome.status[2]);
-                c.say(format_args!("change notes-unread"), rect, &long);
-            }
-        }
-        let mut x = bar.x + c.px(10.);
-        // The list of files, hidden: its button comes back here.
-        if !self.list_shown() && !self.sections.is_empty() {
-            c.square(Action::ShowList, "show-list", at(x, side), Icon::Sidebar, 15.);
-            x += side + c.px(6.);
-        }
-        // What the diff is of, in a chip that opens the others there are.
+        let chrome = c.theme.chrome;
         let title = visible(&self.source_title());
-        let most = (right - x).max(c.px(90.));
-        let label = cut(Style::Message, &title, f64::from(most - c.px(52.)).max(20.) / c.p.scale);
         let icon = match &self.source {
-            _ if self.given.is_some() => Icon::PullRequest,
             Some(source) if source.branch => Icon::Branch,
             Some(source) if source.turn.is_some() => Icon::Chat,
             Some(_) => Icon::Commit,
             None => Icon::Pencil,
         };
-        let chip = at(x, c.wide(Style::Message, &label) + c.px(52.));
-        let movable = self.given.is_none();
-        c.p.fill(chip, 6., tint(chrome.label, if c.hover == Some(Action::Sources) { 0x20 } else { 0x10 }));
-        c.p.sized(Rect { x: chip.x + c.px(8.), width: c.px(14.), ..chip }, icon, 13., chrome.secondary);
-        c.p.text(Rect { x: chip.x + c.px(28.), width: chip.width - c.px(48.), ..chip }, &label, Style::Message, Align::Start, chrome.label);
-        if movable {
-            c.p.sized(Rect { x: end(chip) - c.px(20.), width: c.px(14.), ..chip }, Icon::Down, 11., chrome.secondary);
-            c.hit(Action::Sources, chip);
+        let summary = self.summary();
+        let bits = [Bit::new(&summary)];
+        let read = !self.sections.is_empty();
+        let totals = if read { self.totals() } else { None };
+        // The notes: their list where there are any, and Send while some
+        // wait (0.31).
+        let shown = &self.notes_head;
+        let listed = shown.unresolved + shown.resolved > 0;
+        let label = notes::list_label(shown);
+        let mut slots = Vec::new();
+        if shown.saving {
+            slots.push((Style::Note.wide(crate::app::line_notes::SAVING) + 4.).ceil());
         }
-        c.say(format_args!("change source"), chip, &title);
-        x = end(chip) + c.px(10.);
-        // How many files, against what, and how many lines.
-        if !self.sections.is_empty() {
-            let summary = self.summary();
-            let totals = self.totals();
-            let counts: Vec<(String, [u8; 3])> = match totals {
-                Some((plus, minus)) => [(plus, format!("+{plus}"), chrome.status[3]), (minus, format!("−{minus}"), chrome.status[4])].into_iter().filter(|(count, _, _)| *count > 0).map(|(_, text, ink)| (text, ink)).collect(),
-                None => vec![("…".into(), chrome.tertiary)],
-            };
-            let words = format!("{summary} ·");
-            let need = c.wide(Style::Message, &words) + counts.iter().map(|(text, _)| c.wide(Style::Count, text) + c.px(5.)).sum::<i32>();
-            if need <= right - x - c.px(8.) {
-                let width = c.wide(Style::Message, &words);
-                c.p.text(Rect { x, width, ..bar }, &words, Style::Message, Align::Start, chrome.secondary);
-                let mut cx = x + width + c.px(5.);
-                for (text, ink) in &counts {
-                    let width = c.wide(Style::Count, text);
-                    c.p.text(Rect { x: cx, width, ..bar }, text, Style::Count, Align::Start, *ink);
-                    cx += width + c.px(5.);
+        if listed {
+            slots.push(f64::from(look::select_counted_wide("Notes", shown.unresolved, 1.)));
+        }
+        let send = |short: bool| (shown.waiting > 0).then(|| notes::send_words(shown, short));
+        let (long, short) = (send(false), send(true));
+        fn send_main(words: &str) -> Main<'_> {
+            Main { words, arrow: true, arrow_tip: "Other Ways to Send", ..Main::default() }
+        }
+        // A pull request's diff names what it shows; the tab's "…" has its
+        // ways.
+        let given = self.given.is_some();
+        let base = if given {
+            Head { name: &title, state: if read { &bits } else { &[] }, counts: totals, slots: &slots, rule: true, ..Head::default() }
+        } else {
+            Head { lead: Some(&title), lead_icon: Some(icon), state: if read { &bits } else { &[] }, counts: totals, slots: &slots, more: true, rule: true, ..Head::default() }
+        };
+        let mut head = Head { main: long.as_deref().map(send_main), ..base };
+        let mut laid = shared::head_at(bar, &head, c.p.scale);
+        // Too narrow for all its words, Send says less.
+        if let (Some(long), Some(main)) = (&long, laid.spots.rect(Part::Main))
+            && main.width < look::button_wide(long, false, c.p.scale)
+        {
+            head = Head { main: short.as_deref().map(send_main), ..base };
+            laid = shared::head_at(bar, &head, c.p.scale);
+        }
+        let list_at = if listed { Some(slots.len() - 1) } else { None };
+        let part_of = |action: Option<Action>| match action? {
+            Action::Sources => Some(Part::Lead),
+            Action::More => Some(Part::More),
+            Action::NotesHead(Notes::Send) => Some(Part::Main),
+            Action::NotesHead(Notes::More) => Some(Part::MainArrow),
+            Action::NotesHead(Notes::List) => list_at.map(Part::Slot),
+            _ => None,
+        };
+        let lit = Lit { hover: part_of(c.hover), pressed: part_of(c.pressed), keys: None };
+        let mut said = Vec::new();
+        shared::head(&mut c.p, &laid, &head, lit, c.theme, &mut |part, r, words| said.push((part, r, words.to_owned())));
+        let mut parts = Vec::new();
+        for (part, r, words) in said {
+            match part {
+                Part::Lead => {
+                    c.say(format_args!("change source"), r, &title);
+                    c.hit(Action::Sources, r);
                 }
+                Part::Name => c.say(format_args!("change name"), r, &title),
+                Part::Bit(_) => {
+                    let told = match totals {
+                        Some((plus, minus)) => [(plus, "+"), (minus, "−")].iter().filter(|(n, _)| *n > 0).map(|(n, sign)| format!("{sign}{n}")).collect::<Vec<_>>().join(" "),
+                        None => "…".into(),
+                    };
+                    let whole = laid.spots.rect(Part::End).map_or(r, |end_at| Rect { width: end(end_at) - r.x, ..r });
+                    c.say(format_args!("change summary"), whole, &format!("{words} · {told}"));
+                }
+                Part::Slot(i) if Some(i) == list_at => {
+                    look::select_counted(&mut c.p, r, "Notes", shown.unresolved, State { hover: lit.hover == Some(part), pressed: lit.pressed == Some(part), off: false, focus: false }, c.theme);
+                    c.say(format_args!("notes-head list"), r, &label);
+                    c.hit(Action::NotesHead(Notes::List), r);
+                    parts.push((Notes::List, r, label.clone()));
+                }
+                Part::Slot(_) => {
+                    let words = crate::app::line_notes::SAVING;
+                    c.p.text(r, words, Style::Note, Align::End, chrome.tertiary);
+                    c.say(format_args!("notes-head saving"), r, words);
+                }
+                Part::Main => {
+                    c.say(format_args!("notes-head send"), r, &words);
+                    c.hit(Action::NotesHead(Notes::Send), r);
+                    parts.push((Notes::Send, r, words));
+                }
+                Part::MainArrow => {
+                    c.say(format_args!("notes-head more"), r, "");
+                    c.hit(Action::NotesHead(Notes::More), r);
+                    parts.push((Notes::More, r, String::new()));
+                }
+                Part::More => {
+                    c.say(format_args!("change more"), r, "");
+                    c.hit(Action::More, r);
+                }
+                _ => {}
             }
-            let told = counts.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ");
-            c.say(format_args!("change summary"), Rect { x, width: (right - x).max(0), ..bar }, &format!("{summary} · {told}"));
         }
+        *self.notes_parts.borrow_mut() = parts;
+        // A word of what was just done, before the first control.
         if let Some((notice, _)) = &self.notice {
+            let first = laid.spots.parts.iter().filter(|(part, _)| part.presses() && *part != Part::Lead).map(|(_, r)| r.x).min().unwrap_or(end(bar));
+            let after = laid.spots.parts.iter().filter(|(part, _)| matches!(part, Part::Lead | Part::Name | Part::Bit(_) | Part::End)).map(|(_, r)| end(*r)).max().unwrap_or(bar.x);
             let width = c.wide(Style::Message, notice);
-            let rect = Rect { x: right - width - c.px(10.), width, ..bar };
-            if rect.x > x {
+            let rect = Rect { x: first - width - c.px(16.), width, ..bar };
+            if rect.x > after + c.px(10.) {
                 c.p.fill(c.p.inset(rect, -6., 6.), 6., tint(chrome.label, 0x18));
                 c.p.text(rect, notice, Style::Message, Align::Start, chrome.label);
             }
             c.say(format_args!("change notice"), rect, notice);
         }
+    }
+
+    /// The notes kept here could not be read: a notice under the head.
+    fn unread_notice(&self, c: &mut Canvas<'_>, r: Rect) {
+        let Some(why) = &self.unread else { return };
+        let long = format!("The notes kept here could not be read ({why}): none is kept until they can be");
+        let n = shared::Notice { tone: shared::Tone::Warn, words: &long, ..shared::Notice::default() };
+        let laid = shared::notice_at(r, &n, c.p.scale);
+        shared::notice(&mut c.p, &laid, &n, shared::Lit::default(), c.theme, &mut shared::quiet);
+        c.p.fill(Rect { y: bottom(r) - c.px(1.).max(1), height: c.px(1.).max(1), ..r }, 0., c.theme.edge());
+        c.say(format_args!("change notes-unread"), r, &long);
+    }
+
+    /// The row of find, under the head while find is open: its field with
+    /// where it is among the matches, the match before and the next, and
+    /// Done at its right.
+    fn find_row(&self, c: &mut Canvas<'_>, row: Rect, keys: bool) -> Option<Rect> {
+        let chrome = c.theme.chrome;
+        c.p.fill(Rect { y: bottom(row) - c.px(1.).max(1), height: c.px(1.).max(1), ..row }, 0., c.theme.edge());
+        let high = c.px(crate::app::theme::scale::CONTROL_HIGH);
+        let mid = row.y + row.height / 2;
+        let at = |x: i32, width: i32| Rect { x, y: mid - high / 2, width, height: high };
+        let (left, right) = (row.x + c.px(18.), end(row) - c.px(14.));
+        let done_w = look::button_wide("Done", false, c.p.scale);
+        let done = at(right - done_w, done_w);
+        c.button(Action::EndFind, "endfind", done, "Done", None, None, Look::Plain);
+        let steps_w = c.px(60.);
+        let field_w = c.px(340.).min(done.x - c.px(8.) - steps_w - c.px(8.) - left).max(c.px(100.));
+        let field = at(left, field_w);
+        let caret = self.search(c, field, keys);
+        // The match before and the next, as one control.
+        let steps = at(end(field) + c.px(8.), steps_w);
+        look::button(&mut c.p, steps, "", None, Look::Plain, State::REST, c.theme);
+        let half = steps.width / 2;
+        for (action, what, icon, r) in [(Action::PrevMatch, "match-previous", Icon::Up, Rect { width: half, ..steps }), (Action::NextMatch, "match-next", Icon::Down, Rect { x: steps.x + half, width: steps.width - half, ..steps })] {
+            let over = c.hover == Some(action);
+            if over {
+                c.p.fill(c.p.inset(r, 2., 2.), 5., c.theme.over());
+            }
+            c.p.sized(r, icon, 12., if over { chrome.label } else { chrome.secondary });
+            c.say(format_args!("change {what}"), r, "");
+            c.hit(action, r);
+        }
+        c.p.fill(Rect { x: steps.x + half, y: steps.y + c.px(6.), width: c.px(1.).max(1), height: steps.height - c.px(12.) }, 0., c.theme.edge());
         caret
     }
 
@@ -566,7 +598,7 @@ impl Changes {
         let typing = keys && self.find.typing;
         let state = State { focus: typing, ..State::REST };
         let typed = self.find.open && (!self.find.field.value.is_empty() || !self.find.field.composing.is_empty());
-        let text = look::search(&mut c.p, field, "Find in all files", typed, primary("⌘F"), state, c.theme);
+        let text = look::search(&mut c.p, field, "Find in all files", typed, "", state, c.theme);
         let status = self.find.status();
         let width = if status.is_empty() { 0 } else { c.wide(Style::Message, &status) };
         let mut room = text;
@@ -578,12 +610,6 @@ impl Changes {
         let query = if self.find.open { visible(&self.find.field.value) } else { String::new() };
         c.say(format_args!("change search"), field, &format!("{query} | {status}"));
         c.hit(Action::Find, field);
-        if self.find.open {
-            let x = Rect { x: end(field) - c.px(22.), width: c.px(18.), y: field.y + (field.height - c.px(18.)) / 2, height: c.px(18.) };
-            if status.is_empty() {
-                c.square(Action::EndFind, "endfind", x, Icon::Close, 11.);
-            }
-        }
         if typing { caret } else { None }
     }
 
@@ -734,15 +760,15 @@ impl Changes {
             }
         }
         if section.file.status != 'D' && self.given.is_none() && !self.home.folder.is_empty() {
-            let width = c.button_wide("Open file", true, None) - c.px(8.);
+            let width = c.button_wide("Open File", false, None) - c.px(8.);
             right -= width;
-            c.button(Action::Open(at), &format!("open-file {at}"), small(right, width), "Open file", Some(Icon::OpenOut), None, Look::Quiet);
+            c.button(Action::Open(at), &format!("open-file {at}"), small(right, width), "Open File", None, None, Look::Quiet);
             right -= c.px(4.);
         }
         if self.stages_file(at) {
-            let width = c.button_wide("Stage file", false, None) - c.px(8.);
+            let width = c.button_wide("Stage File", false, None) - c.px(8.);
             right -= width;
-            c.button(Action::StageFile(at), &format!("stage-file {at}"), small(right, width), "Stage file", None, None, Look::Quiet);
+            c.button(Action::StageFile(at), &format!("stage-file {at}"), small(right, width), "Stage File", None, None, Look::Quiet);
             right -= c.px(4.);
         }
         let matches = self.find.in_file(at);
@@ -836,17 +862,18 @@ impl Changes {
             Kind::Remove => ("−", chrome.status[4]),
             _ => ("", chrome.tertiary),
         };
-        if !sign.is_empty() {
-            c.p.fill(band, 0., tint(ink, if dark { 0x22 } else { 0x1a }));
-        } else if line.kind == Kind::Hunk {
-            c.p.fill(band, 0., tint(c.theme.accent(), if dark { 0x14 } else { 0x10 }));
-        }
         let first = row.from == 0;
         let chosen = self.at == at && self.span().is_some_and(|(from, to)| from <= row.line && row.line <= to);
         let over = matches!(c.hover, Some(Action::Line(s) | Action::Add(s)) if s == spot);
         if chosen {
-            c.p.fill(band, 0., tint(c.theme.accent(), 0x38));
+            // A chosen line is the accent's in place of its red or green;
+            // its sign still says which it is.
+            c.p.fill(band, 0., tint(c.theme.accent(), 0x29));
             c.p.fill(Rect { width: c.px(2.), ..band }, 0., tint(c.theme.accent(), 0xff));
+        } else if !sign.is_empty() {
+            c.p.fill(band, 0., tint(ink, if dark { 0x22 } else { 0x1a }));
+        } else if line.kind == Kind::Hunk {
+            c.p.fill(band, 0., tint(c.theme.accent(), if dark { 0x14 } else { 0x10 }));
         }
         // One column of numbers for a column of two, or for an added or
         // deleted file; two, old and new, for one column of a changed one.
@@ -875,6 +902,8 @@ impl Changes {
         let shift = if g.room.wrap { 0 } else { (self.left * g.scale).round() as i32 };
         let text_x = body.x - shift;
         let from = if line.kind == Kind::Hunk { band.x } else { body.x };
+        // "N unchanged lines" on a change's head: pressed over the line.
+        let mut unfold = None;
         let clip = Rect { x: from, width: (end(band) - from).max(0), y: band.y.max(g.code.y), height: (bottom(band).min(bottom(g.code)) - band.y.max(g.code.y)).max(0) };
         c.p.marks.push(Mark::Clip(Some(clip)));
         if let Some(Some(range)) = section.display.emphasis.get(row.line) {
@@ -896,18 +925,18 @@ impl Changes {
                     let shown = if heading.is_empty() { words.clone() } else { format!("{words} {heading}") };
                     let mut x = band.x + c.px(10.);
                     // The lines between this change and the one before,
-                    // which a press shows with the whole file.
+                    // which a press shows with the whole of this file.
                     if let Some(unchanged) = unchanged(diff, row.line).filter(|_| SHAPE.load(Relaxed) & review::WHOLE == 0 && !self.plain && self.given.is_none()) {
                         let words = if unchanged == 1 { "1 unchanged line".to_owned() } else { format!("{unchanged} unchanged lines") };
                         let width = c.wide(Style::Message, &words) + c.px(26.);
                         let part = Rect { x: band.x + c.px(4.), width, ..band };
-                        if c.hover_is(Action::Unfold) {
+                        if c.hover_is(Action::Unfold(at)) {
                             c.p.fill(c.p.inset(part, 0., 2.), 5., c.theme.over());
                         }
                         c.p.sized(Rect { x: part.x + c.px(4.), width: c.px(14.), ..part }, Icon::Down, 11., chrome.secondary);
                         c.p.text(Rect { x: part.x + c.px(20.), width: width - c.px(20.), ..part }, &words, Style::Message, Align::Start, chrome.secondary);
                         c.say(format_args!("change unfold {at} {}", row.line), part, &words);
-                        c.hit(Action::Unfold, part);
+                        unfold = Some(part);
                         x = part.x + width + c.px(10.);
                     }
                     c.p.text(Rect { x, width: end(band) - x, ..band }, &shown, Style::Diff, Align::Start, [0x6f, 0x8f, 0xd8]);
@@ -936,6 +965,9 @@ impl Changes {
             c.say(format_args!("change-line {file}{}", row.line), seen, &format!("{sign}{words}{}", if chosen { " | chosen" } else { "" }));
         }
         c.hit(Action::Line(spot), seen);
+        if let Some(part) = unfold {
+            c.hit(Action::Unfold(at), part);
+        }
         // On a change's head: "Stage this change".
         if line.kind == Kind::Hunk && first && self.stages_hunks(at) {
             let label = "Stage this change";
@@ -1034,9 +1066,9 @@ impl Changes {
         let ask = match &self.agent {
             Some(name) if !tight => format!("Ask {}", cut(Style::Tab, name, 160.)),
             _ if tight => "Ask".into(),
-            _ => "Ask an agent".into(),
+            _ => "Ask an Agent".into(),
         };
-        let note = if comments { "Comment" } else { "Add note" };
+        let note = if comments { "Comment" } else { "Add Note" };
         let parts = [(super::Action::Comment, "comment", note, "⏎"), (super::Action::Quote, "quote", ask.as_str(), primary("⌘⏎"))];
         let (pad, gap) = (c.px(12.), c.px(8.));
         let wide = |label: &str, key: &str| c.wide(Style::Tab, label) + gap + c.wide(Style::Message, key) + 2 * pad;

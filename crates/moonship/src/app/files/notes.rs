@@ -219,12 +219,7 @@ impl Files {
             for (action, words, ink) in buttons {
                 let width = wide(words);
                 let place = at(x - width, width);
-                if words == "Resolve" {
-                    c.p.sized(rect(place.x - p(12.), place.y, p(13.), place.height), crate::app::icons::Icon::Check, 12., ink);
-                    x = place.x - p(16.);
-                } else {
-                    x = place.x - p(4.);
-                }
+                x = place.x - p(4.);
                 c.button(action, place, words, Style::Message, ink);
             }
             let whose = if card.note.resolved { "Resolved note" } else { "Your note" };
@@ -274,7 +269,7 @@ impl Files {
         c.hit(Action::NoteBody, sheet);
         let caret = w.body.draw_focused(&mut c.p, field, c.theme, ASKS, keys);
         let row = rect(sheet.x + p(8.), bottom(sheet) - p(34.), sheet.width - p(16.), p(26.));
-        let save = if w.id.is_some() { "Save note" } else { "Add note" };
+        let save = if w.id.is_some() { "Save Note" } else { "Add Note" };
         let width = (Style::Message.wide(save) * b.scale).ceil() as i32 + p(24.);
         let main = rect(right(row) - width, row.y, width, row.height);
         if w.body.field.value.trim().is_empty() {
@@ -282,7 +277,7 @@ impl Files {
             c.p.text(main, save, Style::Message, Align::Center, ch.tertiary);
         } else {
             let over = self.hover == Some(Action::SaveNote);
-            crate::app::look::button(&mut c.p, main, save, None, crate::app::look::Kind::Primary, crate::app::look::State::hover(over), c.theme);
+            crate::app::look::button(&mut c.p, main, save, None, crate::app::look::Kind::Main, crate::app::look::State::hover(over), c.theme);
             c.hit(Action::SaveNote, main);
         }
         let width = (Style::Message.wide("Cancel") * b.scale).ceil() as i32 + p(24.);

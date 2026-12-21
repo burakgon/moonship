@@ -69,12 +69,16 @@ pub enum Line {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
     Under(Rect),
-    /// Under a select at the end of its row: its end at the select's end,
-    /// the menu reaching back over the row.
+    /// Under a select or a button at the end of its row: the menu's end
+    /// under its end, reaching back over the row, so that it stays over the
+    /// page the select or button is of.
     UnderEnd(Rect),
     At(i32, i32),
     /// Beside a row of the menu it belongs to.
     Beside(Rect),
+    /// Beside a row of a menu that opened at the end of its row: before
+    /// it, over the page, where there is room.
+    BesideStart(Rect),
 }
 
 /// What an event did to the menu.
@@ -206,24 +210,26 @@ impl Popup {
         let height = natural.min(h - 2 * margin).max(0);
         let gap = px(4., scale_);
         let (x, y) = match self.anchor {
-            Anchor::Under(r) => {
+            Anchor::Under(r) | Anchor::UnderEnd(r) => {
                 let below = r.y + r.height + gap;
                 let y = if below + height <= h - margin || r.y - gap - height < margin { below } else { r.y - gap - height };
-                (r.x, y)
-            }
-            Anchor::UnderEnd(r) => {
-                let below = r.y + r.height + gap;
-                let y = if below + height <= h - margin || r.y - gap - height < margin { below } else { r.y - gap - height };
-                (r.x + r.width - width, y)
+                let x = if matches!(self.anchor, Anchor::UnderEnd(_)) { r.x + r.width - width } else { r.x };
+                (x, y)
             }
             Anchor::At(x, y) => {
                 let x = if x + width > w - margin && x - width >= margin { x - width } else { x };
                 let y = if y + height > h - margin && y - height >= margin { y - height } else { y };
                 (x, y)
             }
-            Anchor::Beside(r) => {
+            Anchor::Beside(r) | Anchor::BesideStart(r) => {
                 let right = r.x + r.width + px(2., scale_);
-                let x = if right + width <= w - margin { right } else { r.x - width - px(2., scale_) };
+                let left = r.x - width - px(2., scale_);
+                let x = match self.anchor {
+                    Anchor::BesideStart(_) if left >= margin => left,
+                    Anchor::BesideStart(_) => right,
+                    _ if right + width <= w - margin => right,
+                    _ => left,
+                };
                 (x, r.y - pad)
             }
         };
@@ -302,7 +308,10 @@ impl Popup {
         if row.sub.is_empty() || row.off {
             return;
         }
-        let mut sub = Popup::new(row.sub.clone(), Anchor::Beside(Rect { x: layout.rect.x, width: layout.rect.width, ..r }));
+        let beside = Rect { x: layout.rect.x, width: layout.rect.width, ..r };
+        // A menu that opened toward the page goes on toward it.
+        let anchor = if matches!(self.anchor, Anchor::UnderEnd(_) | Anchor::BesideStart(_)) { Anchor::BesideStart(beside) } else { Anchor::Beside(beside) };
+        let mut sub = Popup::new(row.sub.clone(), anchor);
         if keys {
             sub.on = sub.step_from(None, 1);
         }
@@ -313,24 +322,23 @@ impl Popup {
 
     /// Whether a sub-menu is waiting to open: the window wakes for it.
     pub fn waits(&self) -> Option<Duration> {
-        if let Some(sub) = &self.sub {
-            return sub.waits();
+        // A rest on another row with a sub-menu goes before the one open.
+        if let Some((_, since)) = self.resting {
+            return Some(REST.saturating_sub(since.elapsed()));
         }
-        self.resting.map(|(_, since)| REST.saturating_sub(since.elapsed()))
+        self.sub.as_ref().and_then(|sub| sub.waits())
     }
 
-    /// What its moment of rest opened.
+    /// What its moment of rest opened: a row's sub-menu, also in the place
+    /// of another row's that was open.
     pub fn tick(&mut self, size: (usize, usize), scale_: f64) -> bool {
-        if let Some(sub) = &mut self.sub {
-            return sub.tick(size, scale_);
-        }
         match self.resting {
             Some((at, since)) if since.elapsed() >= REST => {
                 let layout = self.lay_out(size, scale_);
                 self.open_sub(at, &layout, false);
                 true
             }
-            _ => false,
+            _ => self.sub.as_mut().is_some_and(|sub| sub.tick(size, scale_)),
         }
     }
 
@@ -733,6 +741,7 @@ mod tests {
             let size = ((800. * scale_) as usize, (500. * scale_) as usize);
             for anchor in [
                 Anchor::Under(Rect { x: (790. * scale_) as i32, y: (480. * scale_) as i32, width: 10, height: 10 }),
+                Anchor::UnderEnd(Rect { x: 0, y: (480. * scale_) as i32, width: 10, height: 10 }),
                 Anchor::At((799. * scale_) as i32, (499. * scale_) as i32),
                 Anchor::At(0, 0),
             ] {
@@ -743,6 +752,13 @@ mod tests {
             let button = Rect { x: 100, y: (440. * scale_) as i32, width: 40, height: 20 };
             let r = Popup::new(lines.clone(), Anchor::Under(button)).lay_out(size, scale_).rect;
             assert!(r.y + r.height <= button.y, "{r}");
+            // Under a button that ends a row, its right edge is the button's.
+            let end = Rect { x: (600. * scale_) as i32, y: (40. * scale_) as i32, width: 40, height: 20 };
+            let r = Popup::new(lines.clone(), Anchor::UnderEnd(end)).lay_out(size, scale_).rect;
+            assert_eq!((r.x + r.width, r.y > end.y), (end.x + end.width, true), "{r}");
+            // And what opens beside one of its rows opens before it.
+            let sub = Popup::new(lines.clone(), Anchor::BesideStart(Rect { y: r.y, height: 20, ..r })).lay_out(size, scale_).rect;
+            assert!(sub.x + sub.width <= r.x, "{sub} {r}");
         }
         // Taller than the window: as tall as it, and scrolled.
         let many: Vec<Line> = (0..80).map(|i| row(&format!("Row {i}"))).collect();
@@ -785,6 +801,29 @@ mod tests {
             assert!(two.iter().all(|line| drawn.contains(line)) && !drawn.iter().any(|text| text == long), "{drawn:?}");
             assert!(words(&Popup::new(lines.clone(), Anchor::Under(select))).iter().any(|text| text == long));
         }
+    }
+
+    #[test]
+    fn a_rest_on_another_row_opens_its_sub_menu_in_place_of_the_one_open() {
+        let with = |title: &str, first: &str| Line::Row(Row { title: title.into(), sub: vec![row(first)], ..Row::default() });
+        let mut popup = Popup::new(vec![with("View", "Split"), with("Tell the Agent", "Off")], Anchor::At(100, 100));
+        let size = (800, 500);
+        let layout = popup.lay_out(size, 1.);
+        let rest_on = |popup: &mut Popup, at: usize| {
+            let r = layout.lines[at];
+            let moved = desktop::window::Mouse { kind: MouseKind::Moved, button: 0, x: f64::from(r.x + 20), y: f64::from(r.y + r.height / 2), modifiers: 0, clicks: 0 };
+            assert_eq!(popup.input(&Event::Mouse(moved), size, 1.), Took::Stay);
+            assert!(popup.waits().is_some());
+            popup.resting = popup.resting.map(|(at, _)| (at, Instant::now() - REST));
+            assert!(popup.tick(size, 1.));
+            popup.sub.as_ref().map(|sub| match &sub.lines[0] {
+                Line::Row(row) => row.title.clone(),
+                _ => String::new(),
+            })
+        };
+        assert_eq!(rest_on(&mut popup, 0).as_deref(), Some("Split"));
+        assert_eq!(rest_on(&mut popup, 1).as_deref(), Some("Off"));
+        assert!(popup.waits().is_none() && !popup.tick(size, 1.));
     }
 
     #[test]

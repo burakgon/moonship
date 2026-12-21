@@ -76,7 +76,7 @@ pub(super) struct More {
 }
 
 /// The review being written: its words, and which of Comment (0),
-/// Approve (1), Request changes (2).
+/// Approve (1), Request Changes (2).
 pub(super) struct Review {
     pub editor: Editor,
     pub verdict: u8,
@@ -240,38 +240,20 @@ impl PullPage {
         }
     }
 
-    /// Who is handed work, as the buttons name them: "Claude Code", or
-    /// "an agent" where the workspace has several or none.
-    pub(super) fn agent_name(&self) -> String {
-        match self.agent.as_deref() {
-            Some(agent) if !agent.starts_with("the ") => agent.to_owned(),
-            _ => "an agent".to_owned(),
-        }
-    }
-
-    /// What its agent is told, in the head's words.
-    pub(super) fn tell_words(&self) -> String {
-        let level = match self.tell.as_str() {
-            "off" => "Off",
-            "everything" => "Everything",
-            "failures" => "Failures",
-            _ => return format!("Tell {}: {}", self.agent_name().replace("an agent", "the agent"), if self.watch { "Failures" } else { "Off" }),
-        };
-        format!("Tell {}: {level}", self.agent_name().replace("an agent", "the agent"))
-    }
-
-    /// The menu of what its agent is told.
-    pub(super) fn tell_menu(&self) -> Vec<Option<(String, bool, String)>> {
+    /// The menu of what its agent is told, "…" › Tell the Agent: each
+    /// level with what it tells under its title.
+    pub fn tell_menu(&self) -> Vec<Option<(String, bool, String)>> {
         let own = |level: &str| self.tell_own && self.tell == level;
         let default = match crate::settings::current().pull_tell {
             "off" => "Off",
             "everything" => "Everything",
-            _ => "Failures only",
+            _ => "Failures Only",
         };
+        let detail = desktop::window::MENU_DETAIL;
         vec![
             Some(("Off".into(), own("off"), "tell:off".into())),
-            Some(("Failures only: failed checks, changes asked for, comments, conflicts".into(), own("failures"), "tell:failures".into())),
-            Some(("Everything: also passed checks, approvals, the merge queue, merged or closed".into(), own("everything"), "tell:everything".into())),
+            Some((format!("Failures Only{detail}Failed checks, changes asked for, comments, conflicts"), own("failures"), "tell:failures".into())),
+            Some((format!("Everything{detail}Also passed checks, approvals, the merge queue, merged or closed"), own("everything"), "tell:everything".into())),
             None,
             Some((format!("As in Settings ({default})"), !self.tell_own, "tell:default".into())),
         ]
@@ -362,64 +344,46 @@ impl PullPage {
         y + d.px(30.)
     }
 
-    /// The head's third row: its labels with "+ Label", and its reviewers
-    /// with "+ Reviewer". Where the next row starts.
+    /// The Conversation tab's first row: its reviewers, each with what
+    /// they said, and "+ Reviewer"; then its labels with "+ Label".
     pub(super) fn people_row(&self, d: &mut Draw<'_>, page: &Page, row: Rect) {
         let c = d.theme.chrome;
         let live = matches!(page.state, "open" | "draft");
-        let mut x = row.x;
-        let mut said = String::new();
-        let labels = self.more.as_ref().map(|m| m.labels.clone()).unwrap_or_default();
-        for (n, label) in labels.iter().enumerate() {
-            let w = d.wide(Style::Note, &label.name) + d.px(18.) + if live && page.write { d.px(16.) } else { 0 };
-            if x + w > row.x + row.width / 2 {
-                break;
-            }
-            let chip = Rect { x, y: row.y + (row.height - d.px(22.)) / 2, width: w, height: d.px(22.) };
-            d.fill(chip, 11., tint(label.color, if d.theme.is_dark() { 0x38 } else { 0x30 }));
-            let ink = if d.theme.is_dark() { label.color.map(|v| v.saturating_add(0x30)) } else { label.color.map(|v| v / 2) };
-            d.text(Rect { x: chip.x + d.px(9.), width: chip.width - d.px(18.), ..chip }, &label.name, Style::Note, Align::Start, ink);
-            if live && page.write {
-                let close = Rect { x: chip.x + chip.width - d.px(20.), width: d.px(16.), ..chip };
-                d.icon(close, Icon::Close, 8., if d.lit(Spot::Unlabel(n)) { c.label } else { ink });
-                d.hit(Spot::Unlabel(n), close);
-            }
-            let _ = write!(said, " {}", label.name);
-            x += w + d.px(6.);
-        }
-        if live && page.write {
-            let words = "+ Label";
+        let end = row.x + row.width;
+        let chip_at = |d: &Draw<'_>, x: i32, w: i32| Rect { x, y: row.y + (row.height - d.px(22.)) / 2, width: w, height: d.px(22.) };
+        let add = |d: &mut Draw<'_>, x: i32, words: &str, spot: Spot| {
             let w = d.wide(Style::Note, words) + d.px(18.);
             let r = Rect { x, y: row.y + (row.height - d.px(24.)) / 2, width: w, height: d.px(24.) };
-            if d.lit(Spot::AddLabel) {
+            if d.lit(spot) {
                 d.fill(r, 7., c.hover);
             }
             d.text(r, words, Style::Note, Align::Center, c.secondary);
-            d.hit(Spot::AddLabel, r);
-            let _ = writeln!(d.words, "pr add-label {r} + Label");
-            x += w + d.px(16.);
-        }
-        let _ = writeln!(d.words, "pr labels {} {}", Rect { width: x - row.x, ..row }, said.trim());
+            d.hit(spot, r);
+            r
+        };
+        let word = |d: &mut Draw<'_>, x: i32, words: &str| {
+            let w = d.wide(Style::Note, words) + d.px(2.);
+            d.text(Rect { x, width: w, ..row }, words, Style::Note, Align::Start, c.secondary);
+            x + w + d.px(8.)
+        };
         // Its reviewers, with the state of each.
-        let mut x = x.max(row.x + d.px(8.));
-        d.text(Rect { x, width: d.wide(Style::Note, "Reviewers") + d.px(2.), ..row }, "Reviewers", Style::Note, Align::Start, c.tertiary);
-        x += d.wide(Style::Note, "Reviewers") + d.px(10.);
+        let mut x = word(d, row.x, "Reviewers");
         let mut who = String::new();
         for (n, reviewer) in page.reviewers.iter().enumerate() {
-            let (word, ink) = match reviewer.state {
+            let (said, ink) = match reviewer.state {
                 "approved" => ("approved", d.theme.status_label("done")),
                 "changes" => ("changes", d.theme.status_label("error")),
                 "requested" => ("asked", d.theme.status_label("blocked")),
                 "dismissed" => ("dismissed", c.tertiary),
                 _ => ("commented", c.secondary),
             };
-            let text = format!("{} · {word}", reviewer.name);
+            let text = format!("{} · {said}", reviewer.name);
             let removable = live && page.write && reviewer.state == "requested" && page.people.contains(&reviewer.name);
             let w = d.wide(Style::Note, &text) + d.px(20.) + if removable { d.px(16.) } else { 0 };
-            if x + w > row.x + row.width - d.px(110.) {
+            if x + w > row.x + row.width / 2 {
                 break;
             }
-            let chip = Rect { x, y: row.y + (row.height - d.px(22.)) / 2, width: w, height: d.px(22.) };
+            let chip = chip_at(d, x, w);
             d.fill(chip, 11., tint(ink, 0x1e));
             d.text(Rect { x: chip.x + d.px(10.), width: w - d.px(20.), ..chip }, &visible(&text), Style::Note, Align::Start, ink);
             if removable {
@@ -436,64 +400,58 @@ impl PullPage {
             x += d.wide(Style::Note, none) + d.px(10.);
         }
         if live && page.write && !page.people.is_empty() {
-            let words = "+ Reviewer";
-            let w = d.wide(Style::Note, words) + d.px(18.);
-            let r = Rect { x, y: row.y + (row.height - d.px(24.)) / 2, width: w, height: d.px(24.) };
-            if d.lit(Spot::Request) {
-                d.fill(r, 7., c.hover);
-            }
-            d.text(r, words, Style::Note, Align::Center, c.secondary);
-            d.hit(Spot::Request, r);
+            let r = add(d, x, "+ Reviewer", Spot::Request);
             let _ = writeln!(d.words, "pr add-reviewer {r} + Reviewer");
+            x = r.x + r.width;
         }
-        let _ = writeln!(d.words, "pr reviewers {row}{who}");
-    }
-
-    /// The tabs' right end: Review with the count of line comments waiting
-    /// in it.
-    pub(super) fn review_button(&self, d: &mut Draw<'_>, page: &Page, tabs: Rect, right: i32) {
-        if !matches!(page.state, "open" | "draft") {
-            return;
+        let _ = writeln!(d.words, "pr reviewers {}{who}", Rect { width: x - row.x, ..row });
+        // Its labels, each with its × where it can be taken off.
+        let start = x + d.px(24.);
+        let mut x = word(d, start, "Labels");
+        let mut said = String::new();
+        let labels = self.more.as_ref().map(|m| m.labels.clone()).unwrap_or_default();
+        let room = if live && page.write { d.wide(Style::Note, "+ Label") + d.px(18.) } else { 0 };
+        for (n, label) in labels.iter().enumerate() {
+            let w = d.wide(Style::Note, &label.name) + d.px(18.) + if live && page.write { d.px(16.) } else { 0 };
+            if x + w + room > end {
+                break;
+            }
+            let chip = chip_at(d, x, w);
+            d.fill(chip, 11., tint(label.color, if d.theme.is_dark() { 0x38 } else { 0x30 }));
+            let ink = if d.theme.is_dark() { label.color.map(|v| v.saturating_add(0x30)) } else { label.color.map(|v| v / 2) };
+            d.text(Rect { x: chip.x + d.px(9.), width: chip.width - d.px(18.), ..chip }, &label.name, Style::Note, Align::Start, ink);
+            if live && page.write {
+                let close = Rect { x: chip.x + chip.width - d.px(20.), width: d.px(16.), ..chip };
+                d.icon(close, Icon::Close, 8., if d.lit(Spot::Unlabel(n)) { c.label } else { ink });
+                d.hit(Spot::Unlabel(n), close);
+            }
+            let _ = write!(said, " {}", label.name);
+            x += w + d.px(6.);
         }
-        let pending = self.more.as_ref().and_then(|m| m.pending.as_ref()).map_or(0, |(_, n)| *n);
-        let words = if pending > 0 { format!("Review {pending}") } else { "Review".to_owned() };
-        let more = d.px(28.);
-        let w = super::super::look::button_wide(&words, false, d.scale) + more;
-        let r = Rect { x: right - w, y: tabs.y + (tabs.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
-        let state = super::super::look::State::hover(d.lit(Spot::Review));
-        let kind = if self.review.is_some() { super::super::look::Kind::Primary } else { super::super::look::Kind::Plain };
-        // The button and its arrow as one control: its card opens under it.
-        super::super::look::split(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, more, &words, kind, state, d.theme);
-        d.hit(Spot::Review, r);
-        let _ = writeln!(d.words, "pr review {r} {words}");
-        self.all_commits(d, Rect { x: r.x, ..tabs });
-    }
-
-    /// "All commits", left of Review, while Files shows one commit.
-    fn all_commits(&self, d: &mut Draw<'_>, before: Rect) {
-        if self.tab != Tab::Files || self.files_want.is_none() {
-            return;
+        if labels.is_empty() && !(live && page.write) {
+            let none = "None";
+            d.text(Rect { x, width: d.wide(Style::Note, none) + d.px(2.), ..row }, none, Style::Note, Align::Start, c.tertiary);
+            x += d.wide(Style::Note, none) + d.px(10.);
         }
-        let words = "All commits";
-        let w = super::super::look::button_wide(words, false, d.scale);
-        let r = Rect { x: before.x - d.px(8.) - w, y: before.y + (before.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
-        let state = super::super::look::State::hover(d.lit(Spot::AllCommits));
-        super::super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, words, None, super::super::look::Kind::Plain, state, d.theme);
-        d.hit(Spot::AllCommits, r);
-        let _ = writeln!(d.words, "pr all-commits {r} {words}");
+        if live && page.write {
+            let r = add(d, x, "+ Label", Spot::AddLabel);
+            let _ = writeln!(d.words, "pr add-label {r} + Label");
+            x = r.x + r.width;
+        }
+        let _ = writeln!(d.words, "pr labels {} {}", Rect { x: start, width: x - start, ..row }, said.trim());
     }
 
     /// The card of a review, under Review: its words, the three verdicts,
-    /// what goes with it, and Submit review.
+    /// what goes with it, and Submit Review.
     pub(super) fn review_card(&self, d: &mut Draw<'_>, page: &Page, under: Rect, sheet: Rect) -> Option<Rect> {
         let review = self.review.as_ref()?;
         let c = d.theme.chrome;
-        let w = d.px(420.).min(sheet.width - d.px(32.));
+        let w = d.px(382.).min(sheet.width - d.px(32.));
         let x = (under.x + under.width - w).max(sheet.x + d.px(16.));
         let own = page.author == page.viewer && !page.viewer.is_empty();
         let field_h = review.editor.height(w - d.px(32.), d.scale).clamp(d.px(70.), d.px(180.));
-        let h = d.px(16. + 22. + 10.) + field_h + d.px(12.) + d.px(46.) * 3 + d.px(12. + 34. + 16.) + if own { d.px(22.) } else { 0 };
-        let card = Rect { x, y: under.y + under.height + d.px(6.), width: w, height: h };
+        let h = d.px(14. + 22. + 10.) + field_h + d.px(11.) + d.px(28.) * 3 + if own { d.px(22.) } else { 0 } + d.px(12. + 28. + 14.);
+        let card = Rect { x, y: under.y + under.height + d.px(10.), width: w, height: h };
         super::super::look::surface(&mut Paint { marks: &mut d.marks, scale: d.scale }, card, scale::GROUP, d.theme.plane(2), true, d.theme);
         d.hit(Spot::ReviewAway, card);
         let inner = Rect { x: card.x + d.px(16.), y: card.y + d.px(14.), width: card.width - d.px(32.), height: d.px(22.) };
@@ -504,31 +462,34 @@ impl PullPage {
         let caret = d.editor(&review.editor, well, "What you think of it, in Markdown", focused, card);
         d.hit(Spot::ReviewField, field);
         let _ = writeln!(d.words, "pr review-field {field}{} text {}", if focused { " focus" } else { "" }, visible(&review.editor.field.value.replace('\n', "⏎")));
-        let mut y = field.y + field.height + d.px(12.);
-        for (n, (name, says)) in [("Comment", "Feedback, no verdict."), ("Approve", "Ready to merge."), ("Request changes", "Must change before merging.")].iter().enumerate() {
+        // Its verdict, one of three: a ring each, the chosen one filled.
+        let mut y = field.y + field.height + d.px(11.);
+        let text_x = inner.x + d.px(26.);
+        for (n, name) in ["Comment", "Approve", "Request Changes"].iter().enumerate() {
             let usable = n == 0 || !own;
-            let row = Rect { x: inner.x, y, width: inner.width, height: d.px(42.) };
+            let row = Rect { x: inner.x - d.px(4.), y, width: inner.width + d.px(8.), height: d.px(28.) };
             if usable && d.lit(Spot::Verdict(n as u8)) {
-                d.fill(row, 8., c.hover);
+                d.fill(row, 6., c.hover);
             }
             let chosen = review.verdict == n as u8;
-            let dot = Rect { x: row.x + d.px(8.), y: row.y + d.px(13.), width: d.px(16.), height: d.px(16.) };
-            d.fill(dot, 8., if chosen { tint(d.theme.accent(), 0xff) } else { tint(c.secondary, 0x40) });
+            let ring = Rect { x: inner.x, y: row.y + (row.height - d.px(16.)) / 2, width: d.px(16.), height: d.px(16.) };
+            let accent = d.theme.accent();
+            let edge = if chosen { tint(accent, 0xff) } else if usable { tint(c.secondary, 0x90) } else { tint(c.tertiary, 0x60) };
+            super::super::look::edge_of(&mut Paint { marks: &mut d.marks, scale: d.scale }, ring, 8., 1.5, edge);
             if chosen {
-                d.fill(Rect { x: dot.x + d.px(5.), y: dot.y + d.px(5.), width: d.px(6.), height: d.px(6.) }, 3., tint(d.theme.plane(2), 0xff));
+                d.fill(Rect { x: ring.x + d.px(4.5), y: ring.y + d.px(4.5), width: d.px(7.), height: d.px(7.) }, 3.5, tint(accent, 0xff));
             }
             let ink = if usable { c.label } else { c.tertiary };
-            d.text(Rect { x: row.x + d.px(34.), y: row.y + d.px(3.), width: row.width - d.px(40.), height: d.px(20.) }, name, Style::Tab, Align::Start, ink);
-            d.text(Rect { x: row.x + d.px(34.), y: row.y + d.px(21.), width: row.width - d.px(40.), height: d.px(18.) }, says, Style::Note, Align::Start, c.tertiary);
+            d.text(Rect { x: text_x, width: row.x + row.width - text_x, ..row }, name, Style::Tab, Align::Start, ink);
             if usable {
                 d.hit(Spot::Verdict(n as u8), row);
             }
             let _ = writeln!(d.words, "pr verdict-{n} {row} {name}{}{}", if chosen { " chosen" } else { "" }, if usable { "" } else { " off" });
-            y += d.px(46.);
+            y += row.height;
         }
         if own {
             let why = "You can't approve your own pull request.";
-            d.text(Rect { x: inner.x + d.px(34.), y, width: inner.width, height: d.px(18.) }, why, Style::Note, Align::Start, c.tertiary);
+            d.text(Rect { x: text_x, y: y + d.px(2.), width: inner.x + inner.width - text_x, height: d.px(18.) }, why, Style::Note, Align::Start, c.tertiary);
             y += d.px(22.);
         }
         y += d.px(12.);
@@ -538,9 +499,9 @@ impl PullPage {
             1 => "1 line comment goes too".to_owned(),
             n => format!("{n} line comments go too"),
         };
-        let row = Rect { x: inner.x, y, width: inner.width, height: d.px(34.) };
+        let row = Rect { x: inner.x, y, width: inner.width, height: d.px(28.) };
         d.text(row, &goes, Style::Note, Align::Start, c.secondary);
-        let words = if review.sending { "Sending…" } else { "Submit review" };
+        let words = if review.sending { "Sending…" } else { "Submit Review" };
         let bw = super::super::look::button_wide(words, false, d.scale);
         let ready = !review.sending && (review.verdict != 2 || !review.editor.field.value.trim().is_empty()) && (review.verdict != 0 || pending > 0 || !review.editor.field.value.trim().is_empty());
         d.button(Spot::Submit, Rect { x: row.x + row.width - bw, width: bw, ..row }, words, Look::Primary, ready);
@@ -743,7 +704,6 @@ impl PullPage {
                 }
                 Outcome::Stay
             }
-            Spot::Tell => Outcome::Menu(under(spot), self.tell_menu()),
             Spot::Review => {
                 if self.review.take().is_none() {
                     self.review = Some(Review { editor: Editor::commit(String::new()), verdict: 0, sending: false });

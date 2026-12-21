@@ -98,17 +98,15 @@ enum Action {
     StageHunk(Spot),
     /// "N more lines" of a long added or deleted file.
     Whole(usize),
-    /// The list of files: a row, its filter, its button that hides it.
+    /// The list of files: a row and its filter; "…" hides it.
     Row(usize),
     Filter,
-    HideList,
-    ShowList,
     /// A Viewed tick of a pull request's file.
     Viewed(usize),
     /// A gap the filler draws: the file, and which of its gaps.
     Gap(usize, usize),
-    /// "N unchanged lines" between two changes: the whole file.
-    Unfold,
+    /// "N unchanged lines" between two changes: that file whole.
+    Unfold(usize),
 }
 
 /// What a review shows: a file as it differs from the last commit, or what a
@@ -225,7 +223,6 @@ pub struct Staging {
 pub enum Offer {
     Copy,
     CopyPath,
-    Note(usize),
     DeleteNotes,
     BringBack,
     /// Since 0.29: whitespace hidden or shown again, the whole file or its
@@ -241,6 +238,9 @@ pub enum Offer {
     Wrap,
     Find,
     FileList,
+    /// Every file open, or folded to its head.
+    ExpandAll,
+    CollapseAll,
 }
 
 /// A line of the menu: what it says, what it does, whether it is ticked,
@@ -392,6 +392,8 @@ pub struct Changes {
     list_top: f64,
     /// A page of patches given to it, as a pull request's Files.
     given: Option<Given>,
+    /// The files read whole, as "N unchanged lines" asked of each.
+    unfolded: std::collections::HashSet<String>,
     /// The source menu, or Compare with…, open over the page.
     picker: Option<sources::Open>,
     /// The person's files of the source, as the panel tells them: which
@@ -455,6 +457,7 @@ impl Changes {
             filtering: false,
             list_top: 0.,
             given: None,
+            unfolded: Default::default(),
             picker: None,
             staging: Vec::new(),
             merge: None,
@@ -546,6 +549,7 @@ impl Changes {
         self.sections.clear();
         self.clear_choice();
         (self.goal, self.reveal, self.keep, self.pinned) = (None, None, None, None);
+        self.unfolded.clear();
         (self.top, self.left, self.list_top, self.stale) = (0., 0., 0., 0);
         self.trouble.clear();
         self.dirty = true;
@@ -672,7 +676,7 @@ impl Changes {
         }
         let known = self.list.clone().filter(|_| !fresh);
         self.again = false;
-        match page::start(view, self.connection.clone(), self.call(), known, fresh) {
+        match page::start(view, self.connection.clone(), self.call(), known, fresh, self.unfolded.clone()) {
             Some(loader) => {
                 // The file gone to comes first.
                 if let Some((path, _)) = &self.goal
@@ -1002,8 +1006,10 @@ impl Changes {
         !NO_LIST.load(Relaxed)
     }
 
-    /// What the "…" menu holds now: the page's ways, then the notes under a
-    /// heading of their own.
+    /// What the "…" menu holds now: how the page is shown, the folds and
+    /// the list, the ways through it, what is copied; then, where they
+    /// apply, the notes deleted all at once or brought back. The notes
+    /// themselves are in the head's Notes.
     pub fn offers(&self) -> Vec<Offered> {
         let mut offers = Vec::new();
         let mut add = |title: &str, offer: Offer, ticked: Option<bool>, key: Option<(&'static str, usize)>, rule: bool| {
@@ -1017,34 +1023,24 @@ impl Changes {
             add("Hide Whitespace", Offer::Spaces, Some(shape & review::HIDE_SPACE != 0), None, false);
             add("Whole File", Offer::Whole, Some(shape & review::WHOLE != 0), None, false);
         }
+        add("Expand All", Offer::ExpandAll, None, None, true);
+        add("Collapse All", Offer::CollapseAll, None, None, false);
+        add(if self.list_shown() { "Hide File List" } else { "Show File List" }, Offer::FileList, None, None, false);
         add("Next Change", Offer::NextChange, None, Some(("\u{f701}", desktop::window::modifiers::OPTION)), true);
         add("Previous Change", Offer::PreviousChange, None, Some(("\u{f700}", desktop::window::modifiers::OPTION)), false);
         add("Find in All Files", Offer::Find, None, Some(("f", desktop::window::modifiers::COMMAND)), false);
-        add(if self.list_shown() { "Hide File List" } else { "Show File List" }, Offer::FileList, None, None, true);
-        add("Copy Patch", Offer::Copy, None, None, false);
+        add("Copy Patch", Offer::Copy, None, None, true);
         if self.front_file().is_some() {
             add("Copy Path", Offer::CopyPath, None, None, false);
         }
-        // The notes, until "Notes (3)" in the head lists them.
-        let notes = &self.review.notes;
-        for (at, note) in notes.iter().enumerate() {
-            let body: String = note.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(48).collect();
-            offers.push(Offered {
-                title: format!("{}   {body}", note.title.rsplit('/').next().unwrap_or(&note.title)),
-                offer: Offer::Note(at),
-                ticked: None,
-                key: None,
-                rule: at == 0,
-                heading: (at == 0).then_some("Notes"),
-            });
-        }
-        if !notes.is_empty() {
-            offers.push(Offered { title: (if notes.len() == 1 { "Delete Note" } else { "Delete All Notes" }).into(), offer: Offer::DeleteNotes, ticked: None, key: None, rule: false, heading: None });
+        let notes = self.review.notes.len();
+        if notes > 0 {
+            add(if notes == 1 { "Delete Note" } else { "Delete All Notes" }, Offer::DeleteNotes, None, None, true);
         }
         match self.review.removed.len() {
             0 => {}
-            1 => offers.push(Offered { title: "Bring Back the Note".into(), offer: Offer::BringBack, ticked: None, key: None, rule: notes.is_empty(), heading: None }),
-            count => offers.push(Offered { title: format!("Bring Back {count} Notes"), offer: Offer::BringBack, ticked: None, key: None, rule: notes.is_empty(), heading: None }),
+            1 => add("Bring Back the Note", Offer::BringBack, None, None, notes == 0),
+            count => add(&format!("Bring Back {count} Notes"), Offer::BringBack, None, None, notes == 0),
         }
         offers
     }
@@ -1056,17 +1052,6 @@ impl Changes {
                 let path = self.front_file().map(|file| format!("{}/{}", self.home.folder.trim_end_matches('/'), file.path));
                 if path.is_some_and(|path| view.set_pasteboard_text(&path).is_ok()) {
                     self.told(view, "Copied");
-                }
-            }
-            Offer::Note(at) => {
-                let Some(note) = self.review.notes.get(at) else { return Outcome::Stay };
-                let place = note.place.clone();
-                let line = note.start;
-                if place.from == From::of(self.seen.as_ref()) {
-                    self.go_to(view, &place.path, Some(line));
-                } else if place.from == From::Working {
-                    self.show(view, Some(Shown::File(place.path.clone())), "");
-                    self.goal = Some((place.path, Some(line)));
                 }
             }
             Offer::DeleteNotes => self.review.clear(),
@@ -1085,6 +1070,8 @@ impl Changes {
                 self.left = 0.;
             }
             Offer::Find => return self.activate(view, Action::Find),
+            Offer::ExpandAll => return self.activate(view, Action::ExpandAll),
+            Offer::CollapseAll => return self.activate(view, Action::CollapseAll),
             Offer::FileList => {
                 let hidden = !NO_LIST.fetch_xor(true, Relaxed);
                 remember(NO_LIST_KEY, hidden);
@@ -1178,11 +1165,6 @@ impl Changes {
                 }
             }
             Filter => self.filtering = true,
-            HideList | ShowList => {
-                NO_LIST.store(action == HideList, Relaxed);
-                remember(NO_LIST_KEY, action == HideList);
-                self.dirty = true;
-            }
             Line(spot) if self.at == spot.file as usize && self.span() == Some((spot.line as usize, spot.line as usize)) => self.clear_choice(),
             Line(spot) => {
                 self.focus(spot.file as usize);
@@ -1251,7 +1233,17 @@ impl Changes {
                 let done = !text.is_empty() && view.set_pasteboard_text(&text).is_ok();
                 self.told(view, if done { "Copied" } else { "Nothing to copy yet" });
             }
-            Unfold => return self.take_offer(view, Offer::Whole),
+            // That file is read again whole: the others, and how the next
+            // diff is shaped, stay as they are.
+            Unfold(at) => {
+                if let Some(section) = self.sections.get(at) {
+                    self.unfolded.insert(section.file.path.clone());
+                    self.read(view, false);
+                    if let Some(loader) = &self.reading {
+                        let _ = loader.want.send(at);
+                    }
+                }
+            }
             More | Body | Sources | Gap(..) => {}
             Discard(all) => {
                 let files: Vec<String> = match all {

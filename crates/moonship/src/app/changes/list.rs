@@ -37,25 +37,38 @@ impl Changes {
         let chrome = c.theme.chrome;
         c.p.fill(list, 0., tint(c.theme.plane(0), 0xff));
         c.p.fill(Rect { x: end(list) - c.px(1.).max(1), width: c.px(1.).max(1), ..list }, 0., c.theme.edge());
-        // Its head: how many files, and the button that hides it.
+        // Its head: how many files; a pull request's lines added and taken
+        // away, and how many of its files are viewed. The menu hides it.
         let head = Rect { x: list.x + c.px(12.), y: list.y + c.px(8.), width: list.width - c.px(24.), height: c.px(24.) };
         let count = self.sections.len().to_string();
         let title = c.wide(Style::Strong, "Files");
         c.p.text(Rect { width: title, ..head }, "Files", Style::Strong, Align::Start, chrome.label);
-        c.p.text(Rect { x: head.x + title + c.px(6.), width: c.px(60.), ..head }, &count, Style::Message, Align::Start, chrome.tertiary);
+        let mut parts = vec![(count, chrome.tertiary)];
+        if let Some((plus, minus)) = self.given.as_ref().and_then(|_| self.totals()) {
+            if plus > 0 {
+                parts.push((format!("+{plus}"), chrome.status[3]));
+            }
+            if minus > 0 {
+                parts.push((format!("−{minus}"), chrome.status[4]));
+            }
+        }
+        let mut x = head.x + title + c.px(6.);
+        for (text, ink) in &parts {
+            let width = c.wide(Style::Message, text);
+            c.p.text(Rect { x, width, ..head }, text, Style::Message, Align::Start, *ink);
+            x += width + c.px(6.);
+        }
+        let mut told = parts.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ");
         if let Some(viewed) = self.given.as_ref().and_then(|given| given.viewed.as_ref()) {
             let seen = self.sections.iter().filter(|section| viewed.files.contains(&section.file.path) && !viewed.changed_since.contains(&section.file.path)).count();
             let words = format!("{seen} of {} viewed", self.sections.len());
             let width = c.wide(Style::Message, &words);
-            c.p.text(Rect { x: end(head) - c.px(30.) - width, width, ..head }, &words, Style::Message, Align::Start, chrome.tertiary);
+            if end(head) - width > x + c.px(8.) {
+                c.p.text(Rect { x: end(head) - width, width, ..head }, &words, Style::Message, Align::Start, chrome.tertiary);
+                told = format!("{told} · {words}");
+            }
         }
-        let hide = Rect { x: end(head) - c.px(24.), width: c.px(24.), ..head };
-        if c.hover_is(Action::HideList) {
-            c.p.fill(hide, 6., c.theme.over());
-        }
-        c.p.sized(hide, Icon::Sidebar, 14., chrome.secondary);
-        c.say(format_args!("change hide-list"), hide, "Hide File List");
-        c.hit(Action::HideList, hide);
+        c.say(format_args!("change list-head"), head, &told);
         // The filter.
         let field = Rect { x: list.x + c.px(8.), y: list.y + c.px(38.), width: list.width - c.px(16.), height: c.px(26.) };
         let typing = keys && self.filtering;

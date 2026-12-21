@@ -1,5 +1,5 @@
 //! What a press or a key does on the page.
-use super::{Action, Changes, Outcome, Spot, gaps::Who, page::Piece, scene::LINE};
+use super::{Action, Changes, Outcome, gaps::Who, page::Piece, scene::LINE};
 use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
 
@@ -586,13 +586,11 @@ impl Changes {
             Action::Sources if self.given.is_none() => "What the diff is of: uncommitted work, this branch, a commit, a turn, or any branch",
             Action::NextMatch => "Next match (⌘G)",
             Action::PrevMatch => "Previous match (⇧⌘G)",
-            Action::EndFind => "Close (Esc)",
+            Action::EndFind => "Done (Esc)",
             Action::PreviousChange => "Previous change, in this file or the one before (⌥↑)",
             Action::NextChange => "Next change, in this file or the next (⌥↓)",
             Action::ExpandAll => "Open every file",
             Action::CollapseAll => "Fold every file to its head",
-            Action::HideList => "Hide File List",
-            Action::ShowList => "Show File List",
             Action::Fold(_) => "Fold or open this file",
             Action::StageHunk(_) => "Stage these lines (git add -p)",
             Action::StageFile(_) => "Stage this file",
@@ -600,14 +598,9 @@ impl Changes {
             Action::Add(_) if self.given.as_ref().is_some_and(|given| given.comments) => "Comment on this line",
             Action::Add(_) => "Add a note",
             Action::Remove(_) => "Delete this note",
-            Action::Send => "Give the notes to an agent",
+            Action::NotesHead(crate::app::line_notes::head::Part::More) => "Other Ways to Send",
             Action::More => "More",
             _ => return None,
         })
-    }
-
-    #[allow(dead_code)]
-    fn spot_of(&self, at: usize, line: usize) -> Spot {
-        Spot::of(at, line)
     }
 }

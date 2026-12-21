@@ -936,23 +936,6 @@ pub fn bundle(notes: &[Note]) -> Result<String, &'static str> {
     Ok(out)
 }
 
-/// The words for an agent where a diff's notes kept apart come first, as
-/// they are until that diff keeps its notes here too: theirs, then these.
-pub fn bundle_with(diff: Option<String>, notes: &[Note]) -> Result<String, &'static str> {
-    let Some(mut out) = diff else { return bundle(notes) };
-    if notes.is_empty() {
-        return Ok(out);
-    }
-    out.push_str("\nNotes on lines of files, quoted as they were when written:\n");
-    for (i, note) in notes.iter().enumerate() {
-        out.push_str(&format!("\n{}. {}", i + 1, note.told()));
-        if out.len() > crate::consult::QUESTION - 512 {
-            return Err(TOO_LONG);
-        }
-    }
-    Ok(out)
-}
-
 /// Whether one more note, or `notes` as they would be, still go in one
 /// message.
 pub fn fits(notes: &[Note]) -> Result<(), &'static str> {

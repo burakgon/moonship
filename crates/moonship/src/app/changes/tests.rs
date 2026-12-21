@@ -79,7 +79,7 @@ fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
     assert!(words(&mut ui).contains(" Is this meant? | its lines changed\n"), "{}", words(&mut ui));
     ui.keep_notes();
     let sent = ui.noted().unwrap();
-    assert!(sent.contains("\n1. src/İş.rs#4\n> +new\n\nIs this meant?\n"), "{sent}");
+    assert!(sent.contains("\n1. src/İş.rs#4\n> new\n\nIs this meant?\n"), "{sent}");
     // And back again, as after an undo.
     ui.arrived(1, Ok(diff("src/İş.rs", 4, FIRST)), true);
     assert!(!ui.review.notes[0].lost && ui.review.notes[0].start == 2);
@@ -97,7 +97,7 @@ fn nothing_is_taken_from_under_the_hands() {
     // They are not: what is in view waits until they are let go of.
     ui.arrived(1, Ok(diff("src/İş.rs", 3, OTHER)), true);
     assert_eq!((ui.diff.as_ref().unwrap().patch.digest, ui.span()), ([2; 32], Some((5, 5))));
-    assert_eq!(ui.quoted().unwrap(), "src/İş.rs#4\n> +new\n");
+    assert_eq!(ui.quoted().unwrap(), "src/İş.rs#4\n> new\n");
     ui.clear_choice();
     ui.release();
     assert_eq!(ui.diff.as_ref().unwrap().patch.digest, [3; 32]);
@@ -178,6 +178,8 @@ fn a_closed_review_leaves_its_notes_and_what_was_typed_in_the_store_and_one_reso
 /// ends on a panic).
 #[test]
 fn every_control_is_in_the_page_at_every_size() {
+    // Its note is kept in a store of its own, not in one the others read.
+    let folder = own_store("every-size");
     let mut ui = sample();
     note(&mut ui, 2, "Look here, please. It says more than fits in one row of a small window.");
     ui.agent = Some("Claude Code".into());
@@ -230,6 +232,46 @@ fn every_control_is_in_the_page_at_every_size() {
         }
     }
     WRAP.store(false, Relaxed);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Where a seam of the page is drawn, from what it says of itself.
+fn place_of(said: &str, seam: &str) -> Option<Rect> {
+    let line = said.lines().find(|line| line.starts_with(&format!("{seam} ")))?;
+    let numbers: Vec<i32> = line[seam.len() + 1..].split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+    Some(Rect { x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3] })
+}
+
+/// The head names the source and what changed, with "…" alone at its
+/// right; Find is a row under it, with its field, the matches before and
+/// after, and Done, over the files.
+#[test]
+fn the_head_names_the_source_and_find_is_a_row_under_it() {
+    let folder = own_store("head");
+    let mut ui = sample();
+    let said = words(&mut ui);
+    let (source, summary, more) = (place_of(&said, "change source").unwrap(), place_of(&said, "change summary").unwrap(), place_of(&said, "change more").unwrap());
+    assert!(source.x < summary.x && summary.x + summary.width <= more.x, "{said}");
+    assert!(said.contains(" 3 files not committed · +3 −3\n"), "{said}");
+    for gone in ["change search", "change next", "change previous", "change endfind", "notes-head send"] {
+        assert!(place_of(&said, gone).is_none(), "{gone}: {said}");
+    }
+    ui.find.open = true;
+    ui.find.field.insert("new", false);
+    let said = words(&mut ui);
+    let field = place_of(&said, "change search").unwrap();
+    let (before, after, done) = (place_of(&said, "change match-previous").unwrap(), place_of(&said, "change match-next").unwrap(), place_of(&said, "change endfind").unwrap());
+    assert!(field.y >= source.y + source.height, "under the head: {said}");
+    assert!(field.x + field.width < before.x && before.x < after.x && after.x < done.x, "{said}");
+    assert!(said.contains(" Done\n"), "{said}");
+    // The files begin under the row.
+    let line = place_of(&said, "change head 0").unwrap();
+    assert!(line.y >= field.y + field.height, "{said}");
+    // Done puts the row away, and the files go up under the head.
+    ui.find.close();
+    let said = words(&mut ui);
+    assert!(place_of(&said, "change search").is_none() && place_of(&said, "change head 0").unwrap().y < line.y, "{said}");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[test]

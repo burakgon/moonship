@@ -183,6 +183,9 @@ pub(super) struct Menu {
     looks: Vec<(usize, floating::Look)>,
     /// What it is the menu of, over its items: drawn alone, not an item.
     caption: Option<String>,
+    /// Its button ends a row: it opens with its right edge under the
+    /// button's.
+    end: bool,
 }
 
 /// How a menu's items look beyond their words is told by the methods after
@@ -190,7 +193,13 @@ pub(super) struct Menu {
 /// each.
 impl Menu {
     pub(super) fn new() -> Self {
-        Self { items: Vec::new(), offers: Vec::new(), looks: Vec::new(), caption: None }
+        Self { items: Vec::new(), offers: Vec::new(), looks: Vec::new(), caption: None, end: false }
+    }
+
+    /// Its button stands at the end of a row, as a head's "…": the menu
+    /// opens with its right edge under the button's, over the page.
+    pub(super) fn end(&mut self) {
+        self.end = true;
     }
 
     /// What the menu is of, as a row's or a tab's name, in small dim type
@@ -353,6 +362,9 @@ impl Viewer {
             lines.insert(0, crate::app::popup::Line::Caption(caption));
         }
         self.show_menu(view, lines, under);
+        if let (true, Some(r)) = (menu.end, under) {
+            self.menu_to_end(r);
+        }
         if self.control {
             let mut items = menu.items;
             for (_, look) in menu.looks {
@@ -492,6 +504,7 @@ impl Viewer {
             }
         }
         let _ = modifiers::OPTION;
+        menu.end();
         self.offer_at(view, menu, Some(under));
     }
 

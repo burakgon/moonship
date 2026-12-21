@@ -1,7 +1,8 @@
 //! The two controls of the notes in the head of a file or a diff (0.31):
-//! "Notes (3)", which lists them, and "Send 3 notes to Claude Code", whose
-//! chevron offers another agent, a new chat, or the notes as text. Neither
-//! shows while there are no notes; Send shows while some wait to be sent.
+//! "Notes 3", which lists them, and "Send 3 Notes to Claude Code", the
+//! head's one blue, whose chevron offers another agent, a new chat, or the
+//! notes as text. Neither shows while there are no notes; Send shows while
+//! some wait to be sent.
 use crate::app::{
     card::Paint,
     look::{self, Kind, State},
@@ -45,14 +46,27 @@ pub enum Part {
     Saving,
 }
 
-/// "Notes (3)", or "Notes" where all are resolved.
+/// "Notes (3)", or "Notes" where all are resolved: what the list says
+/// of them at its top.
 pub fn list_words(shown: &Shown) -> String {
     if shown.unresolved == 0 { "Notes".into() } else { format!("Notes ({})", shown.unresolved) }
 }
 
-/// "Send 3 notes to Claude Code", shorter where there is less room.
+/// What the list's button says: "Notes 3", its count in a pill; "Notes"
+/// where all are resolved.
+pub fn list_label(shown: &Shown) -> String {
+    if shown.unresolved == 0 { "Notes".into() } else { format!("Notes {}", shown.unresolved) }
+}
+
+/// The words of the list's button and its count, as `list_label` gave
+/// them.
+pub fn list_parts(label: &str) -> (&str, usize) {
+    label.rsplit_once(' ').and_then(|(words, count)| Some((words, count.parse().ok()?))).unwrap_or((label, 0))
+}
+
+/// "Send 3 Notes to Claude Code", shorter where there is less room.
 pub fn send_words(shown: &Shown, short: bool) -> String {
-    let count = if shown.waiting == 1 { "1 note".to_owned() } else { format!("{} notes", shown.waiting) };
+    let count = if shown.waiting == 1 { "1 Note".to_owned() } else { format!("{} Notes", shown.waiting) };
     match (&shown.agent, short) {
         (Some(agent), false) => format!("Send {count} to {agent}"),
         (None, false) => format!("Send {count} to…"),
@@ -69,8 +83,8 @@ pub fn lay_out(shown: &Shown, end: i32, mid: i32, room: i32, scale: f64) -> (Vec
         return (Vec::new(), end);
     }
     let high = px(24.);
-    let list = list_words(shown);
-    let list_wide = look::select_wide(&list, scale);
+    let list = list_label(shown);
+    let list_wide = look::select_counted_wide("Notes", shown.unresolved, scale);
     let more = px(26.);
     let send_wide = |words: &str| look::button_wide(words, false, scale) + more;
     let mut send = (shown.waiting > 0).then(|| send_words(shown, false));
@@ -115,17 +129,18 @@ pub fn draw(p: &mut Paint<'_, '_>, parts: &[(Part, Rect, String)], hover: Option
     if let (Some((_, main, words)), Some((_, chevron, _))) = (send, more) {
         let whole = Rect { width: main.width + chevron.width, ..*main };
         let state = State::hover(matches!(hover, Some(Part::Send | Part::More)));
-        look::split(p, whole, chevron.width, words, Kind::Plain, state, theme);
+        look::split(p, whole, chevron.width, words, Kind::Main, state, theme);
     }
     if let Some((_, r, words)) = parts.iter().find(|(part, ..)| *part == Part::List) {
-        look::select(p, *r, words, State::hover(hover == Some(Part::List)), theme);
+        let (words, count) = list_parts(words);
+        look::select_counted(p, *r, words, count, State::hover(hover == Some(Part::List)), theme);
     }
     if let Some((_, r, words)) = parts.iter().find(|(part, ..)| *part == Part::Saving) {
         p.text(*r, words, crate::app::glyphs::Style::Note, crate::app::renderer::Align::End, theme.chrome.tertiary);
     }
 }
 
-/// The lines of the seam's description: `notes-head list RECT Notes (3)`.
+/// The lines of the seam's description: `notes-head list RECT Notes 3`.
 pub fn describe(parts: &[(Part, Rect, String)], out: &mut String) {
     use std::fmt::Write as _;
     for (part, r, words) in parts {

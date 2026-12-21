@@ -400,7 +400,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "changes",
         name: "Changes and a diff",
-        source: Source::Copied("app/changes/input.rs:125 (key), app/changes/input.rs:192 (move_by)"),
+        source: Source::Copied("app/changes/input.rs:249 (key), app/changes/input.rs:334 (move_by)"),
         rows: &[
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the file before, or after"),
             row(&ARROWS, "Go a line up, or down"),
@@ -413,7 +413,7 @@ pub static PLACES: [Place; 36] = [
             row(&[k(BACKSPACE, COMMAND)], "Discard the file in view, after asking").ctrl(),
             row(&[k(BACKSPACE, COMMAND | SHIFT)], "Discard every change, after asking").ctrl(),
             row(&[ESC], "Go back"),
-            row(&[RET], "Save the note").when("while writing a note"),
+            row(&[k(RETURN, COMMAND)], "Save the note").when("while writing a note").ctrl(),
             row(&[ESC], "Leave the note").when("while writing a note"),
             row(&[k(TAB, 0)], "Leave the find field").when("in the find field"),
         ],
@@ -431,20 +431,20 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "pull-request",
         name: "The pull request page",
-        source: Source::Copied("app/pull_page.rs:749"),
+        source: Source::Copied("app/pull_page.rs:952 (input_here)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Send the reply or the comment, or save the title and description").when("in a field").ctrl(),
             row(&[RET], "Go on to the description").when("in the title"),
             row(&TABS, "Go from field to field"),
             row(&[k("r", 0)], "Read it again").when("where no field has the keys"),
             row(&[k(UP, 0), k(DOWN, 0), k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Scroll").when("where no field has the keys"),
-            row(&[ESC], "Leave the field, then close the page"),
+            row(&[ESC], "Leave the question, then the review, then the field; the tab stays"),
         ],
     },
     Place {
         word: "new-pull-request",
         name: "A new pull request",
-        source: Source::Copied("app/pull_request.rs:548"),
+        source: Source::Copied("app/pull_request.rs:966 (key)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Open the pull request").ctrl(),
             row(&TABS, "Go from field to field: the title, the description, Draft and Open"),
@@ -504,10 +504,10 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "notes",
         name: "Notes on lines",
-        source: Source::Copied("app/files/notes.rs:667"),
+        source: Source::Copied("app/files/notes.rs:472 (writing_input)"),
         rows: &[
-            row(&[RET], "Keep the note"),
-            row(&[k(RETURN, SHIFT)], "Begin a new line"),
+            row(&[k(RETURN, COMMAND)], "Keep the note").ctrl(),
+            row(&[RET], "Begin a new line"),
             row(&[ESC], "Leave it; what was typed waits for the next time on the same lines"),
         ],
     },

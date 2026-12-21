@@ -215,6 +215,9 @@ pub enum Tone {
     Good,
     Warn,
     Bad,
+    /// Under way: checks that run, a place in a merge queue. Blue, its
+    /// icon a spinner the page turns by giving its step.
+    Busy,
 }
 
 impl Tone {
@@ -225,6 +228,7 @@ impl Tone {
             Tone::Good => theme.status_label("done"),
             Tone::Warn => theme.status_label("blocked"),
             Tone::Bad => theme.status_label("error"),
+            Tone::Busy => theme.status_label("working"),
         }
     }
 
@@ -235,6 +239,7 @@ impl Tone {
             Tone::Good => Icon::Complete,
             Tone::Warn => Icon::Warn,
             Tone::Bad => Icon::Problem,
+            Tone::Busy => Icon::Spinner(0),
         }
     }
 
@@ -245,7 +250,7 @@ impl Tone {
         match self {
             Tone::Warn => tint(theme.chrome.status[2], alpha),
             Tone::Bad => tint(theme.chrome.status[4], alpha),
-            Tone::Plain | Tone::Good => theme.over(),
+            Tone::Plain | Tone::Good | Tone::Busy => theme.over(),
         }
     }
 }
@@ -390,6 +395,20 @@ pub struct Head<'a> {
     /// The head of one item, or of its form (a task, an issue, a pull
     /// request): its name is larger than a page's.
     pub item: bool,
+    /// The state stresses what it is about: a bit with a tone (not Plain)
+    /// has its words in the label's ink, and the tail is in the third (a
+    /// pull request's).
+    pub stress: bool,
+    /// A question of a head of two lines stands under the name, in the
+    /// state's place and size, red where it is a danger; "…" stays beside
+    /// its answers. With no words the state stays (a pull request's).
+    pub under: bool,
+    /// An icon before the lead, which then stands bare, in the name's
+    /// size, with a chevron after it, pressed as one (a diff's source).
+    pub lead_icon: Option<Icon>,
+    /// Lines added and removed, after the state: "+32" in the good ink,
+    /// "−10" in the bad, each where it is not nought (a diff's).
+    pub counts: Option<(usize, usize)>,
 }
 
 impl Head<'_> {
@@ -508,19 +527,28 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     }
     // The name's least room, with its number and tag, and the state's on
     // the same line: plain buttons fold before the name is cut.
-    let named = h.lead.map_or_else(|| wide(h.name_style(), h.name, scale_), |lead| look::select_wide(lead, scale_));
+    let named = h.lead.map_or_else(|| wide(h.name_style(), h.name, scale_), |lead| lead_wide(h, lead, scale_));
     let tagged = h.number.map_or(0, |n| wide(Style::Task, n, scale_) + px(10.)) + h.tag.map_or(0, |(t, _)| wide(Style::Count, t, scale_) + px(16. + 10.));
     let mut floor = left + if h.tile.is_some() { px(28. + 10.) } else { 0 } + named.min(px(200.)) + tagged;
-    if h.question.is_some() || !h.second && !h.state.is_empty() {
+    // A question beside the name, or a state after it, keeps some room.
+    let beside = h.question.is_some() && !h.under || !h.second && !h.state.is_empty();
+    if beside {
         floor += px(10. + 60.);
     }
     if let Some(q) = &h.question {
         let kind_w = |words: &str| look::button_wide(words, false, scale_);
-        let go_w = kind_w(q.go);
+        let (go_w, cancel_w) = (kind_w(q.go), kind_w(q.cancel));
+        // Under the name, the question leaves "…" where it was, where its
+        // answers leave room for it.
+        if h.under && h.more && right - ctl - gap - go_w - gap - cancel_w - gap >= floor {
+            right -= ctl;
+            laid.spots.put(Part::More, at(right, ctl));
+            laid.spots.tips.push((Part::More, "More".into()));
+            right -= gap;
+        }
         right -= go_w;
         laid.spots.put(Part::Go, at(right, go_w));
         right -= gap;
-        let cancel_w = kind_w(q.cancel);
         right -= cancel_w;
         laid.spots.put(Part::Cancel, at(right, cancel_w));
         right -= gap;
@@ -631,14 +659,15 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     }
     let line2 = line2.map(|line| Rect { x, ..line });
     if let Some(lead) = h.lead {
-        let w = look::select_wide(lead, scale_).min(limit - x).max(0);
+        let w = lead_wide(h, lead, scale_).min(limit - x).max(0);
         laid.spots.put(Part::Lead, Rect { x, y: line1.y + line1.height / 2 - ctl / 2, width: w, height: ctl });
-        laid.words.push((Part::Lead, cut(Style::Quiet, lead, w - px(11. + 8. + 12. + 8.), scale_)));
+        let (style, inner) = if h.lead_icon.is_some() { (Style::Headline, BARE_LEAD) } else { (Style::Quiet, 11. + 8. + 12. + 8.) };
+        laid.words.push((Part::Lead, cut(style, lead, w - px(inner), scale_)));
         x += w + px(10.);
     }
     let number_w = h.number.map_or(0, |n| wide(Style::Task, n, scale_) + px(10.));
     let tag_w = h.tag.map_or(0, |(t, _)| wide(Style::Count, t, scale_) + px(16. + 10.));
-    let after = if h.question.is_some() || !h.second && !h.state.is_empty() { px(10. + 60.) } else { 0 };
+    let after = if beside { px(10. + 60.) } else { 0 };
     let room = (limit - x - number_w - tag_w - after).max(px(40.)).min((limit - x).max(0));
     if !h.name.is_empty() && room >= px(24.) {
         let w = wide(h.name_style(), h.name, scale_).min(room);
@@ -667,7 +696,7 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     // their line, after the name; the state stays under the name, as it
     // still holds until the question is answered.
     let mut limit = limit;
-    if let Some(q) = h.question.as_ref().filter(|_| h.second) {
+    if let Some(q) = h.question.as_ref().filter(|_| h.second && !h.under) {
         let w = wide(Style::Quiet, q.words, scale_).min((limit - x).max(0));
         laid.spots.put(Part::Words, Rect { x: limit - w, width: w, ..at(0, 0) });
         laid.words.push((Part::Words, cut(Style::Quiet, q.words, w, scale_)));
@@ -685,17 +714,55 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
         state_line.x += px(h.ahead + GAP);
     }
     let room = limit - state_line.x;
-    if let Some(q) = h.question.as_ref().filter(|_| !h.second) {
-        let w = wide(Style::Quiet, q.words, scale_).min(room.max(0));
+    // In one line the question stands in for the state; under the name
+    // too, where it has words.
+    if let Some(q) = h.question.as_ref().filter(|q| !h.second || h.under && !q.words.is_empty()) {
+        let w = wide(style, q.words, scale_).min(room.max(0));
         laid.spots.put(Part::Words, Rect { width: w, ..state_line });
-        laid.words.push((Part::Words, cut(Style::Quiet, q.words, w, scale_)));
+        laid.words.push((Part::Words, cut(style, q.words, w, scale_)));
     } else if room > 0 {
-        for (i, at, words) in lay_bits(h.state, state_line, room, style, scale_) {
+        let bits = lay_bits(h.state, state_line, room, style, scale_);
+        let mut end = state_line.x;
+        for (i, at, words) in bits {
+            end = at.x + at.width;
             laid.spots.put(Part::Bit(i), at);
             laid.words.push((Part::Bit(i), words));
         }
+        // The lines added and removed, after the state where they fit.
+        if let Some(counts) = h.counts.map(|(plus, minus)| counts_words(plus, minus)).filter(|words| !words.is_empty()) {
+            let sep = if end > state_line.x { wide(style, " · ", scale_) } else { 0 };
+            let w = wide(style, &counts, scale_) + 1;
+            if end + sep + w <= limit {
+                laid.spots.put(Part::End, Rect { x: end + sep, width: w, ..state_line });
+                laid.words.push((Part::End, counts));
+            }
+        }
     }
     laid
+}
+
+/// The room a bare lead keeps beside its words: its icon and the gap after
+/// it, the gap before its chevron, the chevron and a little after it.
+const BARE_LEAD: f64 = 15. + 10. + 10. + 11. + 8.;
+
+/// How wide a head's lead is: a chip, or bare in the name's size.
+fn lead_wide(h: &Head<'_>, lead: &str, scale_: f64) -> i32 {
+    match h.lead_icon {
+        Some(_) => wide(Style::Headline, lead, scale_) + (BARE_LEAD * scale_).round() as i32,
+        None => look::select_wide(lead, scale_),
+    }
+}
+
+/// "+32 −10": the lines added and removed, each where it is not nought.
+fn counts_words(plus: usize, minus: usize) -> String {
+    let mut words = Vec::new();
+    if plus > 0 {
+        words.push(format!("+{plus}"));
+    }
+    if minus > 0 {
+        words.push(format!("−{minus}"));
+    }
+    words.join(" ")
 }
 
 /// Draws a head as `head_at` laid it out, and says each part.
@@ -717,7 +784,23 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                 }
             }
             Part::Lead => {
-                look::select(p, at, shown(part), lit.state(part), theme);
+                match h.lead_icon {
+                    // Bare: its icon, its words in the name's size, a
+                    // chevron; a faint ground under the pointer.
+                    Some(icon) => {
+                        let state = lit.state(part);
+                        if state.hover || state.pressed {
+                            p.fill(Rect { x: at.x - p.px(6.), width: at.width + p.px(6.) - p.px(4.), ..at }, scale::CONTROL, theme.over());
+                        }
+                        p.sized(Rect { x: at.x, width: p.px(15.), ..at }, icon, 15., c.secondary);
+                        let words = shown(part);
+                        let words_w = wide(Style::Headline, words, p.scale);
+                        let x = at.x + p.px(15. + 10.);
+                        p.text(Rect { x, width: words_w + 1, ..at }, words, Style::Headline, Align::Start, c.label);
+                        p.sized(Rect { x: x + words_w + p.px(10.), width: p.px(11.), ..at }, Icon::Down, 11., c.secondary);
+                    }
+                    None => look::select(p, at, shown(part), lit.state(part), theme),
+                }
                 say(part, at, h.lead.unwrap_or(""));
             }
             Part::Name => {
@@ -747,7 +830,14 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                     x += p.px(14. + 5.);
                 }
                 let style = if b.mono { Style::Mono } else { state_style };
-                p.text(Rect { x, width: at.x + at.width - x + 1, ..at }, shown(part), style, Align::Start, c.secondary);
+                // Stressed, what the state is about stands out and its
+                // tail steps back.
+                let ink = match (h.stress, b.tone, b.tail) {
+                    (true, Tone::Good | Tone::Warn | Tone::Bad | Tone::Busy, _) => c.label,
+                    (true, _, true) => c.tertiary,
+                    _ => c.secondary,
+                };
+                p.text(Rect { x, width: at.x + at.width - x + 1, ..at }, shown(part), style, Align::Start, ink);
                 say(part, at, b.words);
             }
             Part::Words => {
@@ -755,10 +845,30 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                     // Red where it stands in for the state; beside the
                     // name, the red answer says it, and the words are the
                     // state's ink.
-                    let ink = if h.second { c.secondary } else if q.danger { theme.danger() } else { c.label };
-                    p.text(Rect { width: at.width + 1, ..at }, shown(part), Style::Quiet, Align::Start, ink);
+                    let ink = if h.second && !h.under { c.secondary } else if q.danger { theme.danger() } else { c.label };
+                    let style = if h.under { state_style } else { Style::Quiet };
+                    p.text(Rect { width: at.width + 1, ..at }, shown(part), style, Align::Start, ink);
                     say(part, at, q.words);
                 }
+            }
+            Part::End => {
+                // The lines added and removed, after a "·".
+                let Some((plus, minus)) = h.counts else { continue };
+                if laid.spots.parts.iter().any(|(other, _)| matches!(other, Part::Bit(_))) {
+                    let sep = wide(state_style, " · ", p.scale);
+                    p.text(Rect { x: at.x - sep, width: sep, ..at }, "·", state_style, Align::Center, c.tertiary);
+                }
+                let mut x = at.x;
+                for (n, sign, ink) in [(plus, "+", c.status[3]), (minus, "−", c.status[4])] {
+                    if n == 0 {
+                        continue;
+                    }
+                    let words = format!("{sign}{n}");
+                    let w = wide(state_style, &words, p.scale);
+                    p.text(Rect { x, width: w + 1, ..at }, &words, state_style, Align::Start, ink);
+                    x += w + wide(state_style, " ", p.scale);
+                }
+                say(part, at, shown(part));
             }
             Part::Slot(_) | Part::Ahead => say(part, at, ""),
             Part::Search => {
@@ -1178,7 +1288,99 @@ mod tests {
             // An item's heads: its name larger; a form's blue with its keys.
             Head { name: "New Task", plain: &CANCEL, main: Some(save), item: true, ..Head::default() },
             Head { name: "Show the delivery date before payment", state: &STATE[2..3], second: true, plain: &ASK, main: Some(Main::new("Start a Workspace")), more: true, item: true, ..Head::default() },
+            // A pull request's head as it asks, and a diff's.
+            Head { tile: Some((Icon::PullRequest, [0x30, 0xd1, 0x58])), name: "Skip the frames nothing changed in", number: Some("#128"), tag: Some(("Open", [0x30, 0xd1, 0x58])), state: &STATE, second: true, more: true, stress: true, under: true, question: Some(ANYWAY), ..Head::default() },
+            Head { lead: Some("This Branch"), lead_icon: Some(Icon::Branch), state: &SUMMARY, counts: Some((32, 10)), slots: &[86.], main: Some(Main { words: "Send 1 Note to Claude Code", arrow: true, arrow_tip: "Send Elsewhere", ..Main::default() }), more: true, ..Head::default() },
         ]
+    }
+
+    const ANYWAY: Question<'static> = Question { words: "1 check failed and sam asked for changes. Merge anyway?", cancel: "Cancel", go: "Squash and Merge Anyway", danger: true };
+    const SUMMARY: [Bit<'static>; 1] = [Bit { words: "6 files against main", icon: None, tone: Tone::Plain, mono: false, tail: false, short: false }];
+
+    /// The ink a label was drawn in, by its words.
+    fn ink_of(marks: &[Mark<'_>], words: &str) -> Option<[u8; 3]> {
+        marks.iter().find_map(|m| match m {
+            Mark::Label { text, color, .. } if text == words => Some(*color),
+            _ => None,
+        })
+    }
+
+    /// A stressed state lifts the bit it is about into the label's ink and
+    /// steps its tail back; a head that does not ask for it is as it was.
+    #[test]
+    fn a_stressed_state_lifts_what_it_is_about_and_steps_its_tail_back() {
+        let plain = heads().remove(0);
+        let stressed = Head { stress: true, ..plain };
+        for (h, about, tail) in [(&plain, DARK.chrome.secondary, DARK.chrome.secondary), (&stressed, DARK.chrome.label, DARK.chrome.tertiary)] {
+            let laid = head_at(Rect { x: 0, y: 0, width: px(1736.), height: px(HEAD_TWO) }, h, SCALE);
+            let mut marks = Vec::new();
+            head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, h, Lit::default(), &DARK, &mut quiet);
+            assert_eq!(ink_of(&marks, STATE[1].words), Some(about));
+            // Both of the tail.
+            assert_eq!(ink_of(&marks, STATE[2].words), Some(tail));
+            assert_eq!(ink_of(&marks, STATE[3].words), Some(tail));
+            // The branch stays in the second.
+            assert_eq!(ink_of(&marks, STATE[0].words), Some(DARK.chrome.secondary));
+        }
+        // Busy is blue, with a spinner of its own.
+        assert_eq!(Tone::Busy.ink(&DARK), DARK.status_label("working"));
+        assert!(matches!(Tone::Busy.icon(), Icon::Spinner(_)));
+    }
+
+    /// A question under the name stands where the state was, in its size,
+    /// red as a danger; its answers end before "…", which stays. With no
+    /// words of its own, the state stays under the name.
+    #[test]
+    fn a_question_under_the_name_stands_in_for_the_state_and_keeps_more() {
+        let h = heads().into_iter().find(|h| h.under).unwrap();
+        let r = Rect { x: 0, y: 0, width: px(1100.), height: px(HEAD_TWO) };
+        let laid = head_at(r, &h, SCALE);
+        let (name, words, go, cancel, more) = (laid.spots.rect(Part::Name).unwrap(), laid.spots.rect(Part::Words).unwrap(), laid.spots.rect(Part::Go).unwrap(), laid.spots.rect(Part::Cancel).unwrap(), laid.spots.rect(Part::More).unwrap());
+        assert!(words.x == name.x && words.y > name.y + name.height / 2, "{name} {words}");
+        assert!(cancel.x + cancel.width <= go.x && go.x + go.width <= more.x, "{cancel} {go} {more}");
+        assert!(laid.spots.rect(Part::Bit(1)).is_none(), "the question stands in for the state");
+        let mut marks = Vec::new();
+        head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, &h, Lit::default(), &DARK, &mut quiet);
+        assert_eq!(ink_of(&marks, ANYWAY.words), Some(DARK.danger()));
+        assert!(marks.iter().any(|m| matches!(m, Mark::Label { text, style, .. } if text == ANYWAY.words && *style == Style::Message)));
+        // No words: the state stays, the answers and "…" as they were.
+        let bare = Head { question: Some(Question { words: "", danger: false, ..ANYWAY }), ..h };
+        let laid = head_at(r, &bare, SCALE);
+        assert!(laid.spots.rect(Part::Words).is_none() && laid.shown(Part::Bit(1)) == Some(STATE[1].words), "{:?}", laid.words);
+        assert!(laid.spots.rect(Part::More).is_some() && laid.spots.rect(Part::Go).is_some());
+        // Narrow, "…" gives its room to the answers.
+        let narrow = head_at(Rect { width: px(420.), ..r }, &h, SCALE);
+        assert!(narrow.spots.rect(Part::More).is_none() && narrow.spots.rect(Part::Go).is_some(), "{:?}", narrow.spots.parts);
+    }
+
+    /// A diff's head: its source bare in the name's size with its icon and
+    /// chevron, pressed as one; how many files; then the lines added and
+    /// removed in their inks.
+    #[test]
+    fn a_bare_lead_is_pressed_whole_and_the_counts_follow_the_state() {
+        let h = heads().into_iter().find(|h| h.lead_icon.is_some()).unwrap();
+        let laid = head_at(Rect { x: 0, y: 0, width: px(1400.), height: px(HEAD) }, &h, SCALE);
+        let (lead, summary, counts) = (laid.spots.rect(Part::Lead).unwrap(), laid.spots.rect(Part::Bit(0)).unwrap(), laid.spots.rect(Part::End).unwrap());
+        assert_eq!(lead.width, wide(Style::Headline, "This Branch", SCALE) + px(BARE_LEAD));
+        assert!(lead.x + lead.width <= summary.x && summary.x + summary.width <= counts.x, "{lead} {summary} {counts}");
+        assert_eq!(laid.shown(Part::End), Some("+32 −10"));
+        assert_eq!(laid.spots.at(lead.x + lead.width - 2, lead.y + lead.height / 2), Some(Part::Lead), "the chevron is the lead's");
+        let mut marks = Vec::new();
+        let mut said = Vec::new();
+        head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, &h, Lit::default(), &DARK, &mut |part, r, words| said.push((part, r, words.to_owned())));
+        assert!(marks.iter().any(|m| matches!(m, Mark::Label { text, style, color, .. } if text == "This Branch" && *style == Style::Headline && *color == DARK.chrome.label)));
+        assert_eq!(ink_of(&marks, "+32"), Some(DARK.chrome.status[3]));
+        assert_eq!(ink_of(&marks, "−10"), Some(DARK.chrome.status[4]));
+        assert!(said.iter().any(|(part, r, words)| *part == Part::End && *r == counts && words == "+32 −10"));
+        // A boxed lead is as it was.
+        let boxed = Head { lead_icon: None, ..h };
+        let laid = head_at(Rect { x: 0, y: 0, width: px(1400.), height: px(HEAD) }, &boxed, SCALE);
+        assert_eq!(laid.spots.rect(Part::Lead).unwrap().width, look::select_wide("This Branch", SCALE));
+        // Only what is not nought is counted; where there is no room, they go.
+        assert_eq!(counts_words(0, 4), "−4");
+        assert_eq!(counts_words(0, 0), "");
+        let narrow = head_at(Rect { x: 0, y: 0, width: px(520.), height: px(HEAD) }, &h, SCALE);
+        assert!(narrow.spots.rect(Part::End).is_none_or(|end| end.x + end.width <= narrow.spots.rect(Part::Slot(0)).map_or(i32::MAX, |slot| slot.x)), "{:?}", narrow.spots.parts);
     }
 
     #[test]

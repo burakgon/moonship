@@ -737,7 +737,7 @@ fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
     ship.stir();
     until(|| {
         let scene = ship.app.scene();
-        for part in ["\nchange next ", "\nchange search ", "\nchange summary ", " +staged\n", " README.md +"] {
+        for part in ["\nchange more ", "\nchange source ", "\nchange summary ", " +staged\n", " README.md +"] {
             assert!(scene.contains(part), "{part} was gone for a moment: {scene}");
         }
         scene.contains(" +and more\n")
@@ -756,6 +756,37 @@ fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
     see(&mut ship.app, " +new\n");
     ship.app.ask("key down 7b 0 - - -");
     see(&mut ship.app, " +and more\n");
+}
+
+/// "N unchanged lines" reads that file whole and no other: the page keeps
+/// its shape, and the next file still shows its changes alone.
+#[test]
+fn unchanged_lines_open_their_own_file_whole_and_no_other() {
+    let long = |first: &str, last: &str| format!("{first}\n{}{last}\n", (2..30).map(|n| format!("line {n}\n")).collect::<String>());
+    let mut ship = Ship::with(|host, folder| {
+        for path in ["README.md", "src/draw.rs"] {
+            std::fs::write(folder.join(path), long("one", "end")).unwrap();
+        }
+        git_in(folder, &host.0, &["add", "."]);
+        git_in(folder, &host.0, &["commit", "-qm", "Long"]);
+        for path in ["README.md", "src/draw.rs"] {
+            std::fs::write(folder.join(path), long("first", "last")).unwrap();
+        }
+    });
+    ship.see("\nship-file 1 ");
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, "\nchange unfold 1 ");
+    let scene = ship.app.scene();
+    let unfold = scene.lines().find(|line| line.starts_with("change unfold 0 ")).unwrap();
+    assert!(unfold.ends_with(" unchanged lines"), "{unfold}");
+    assert!(!diff(&mut ship.app).iter().any(|line| line == "line 15"), "{scene}");
+    let seam: Vec<_> = unfold.split(' ').take(4).collect();
+    ship.app.click(&seam.join(" "));
+    until(|| diff(&mut ship.app).iter().any(|line| line == "line 15"));
+    assert!(!ship.app.scene().contains("\nchange unfold 0 "), "{}", ship.app.scene());
+    // The next file still shows its changes alone.
+    ship.app.ask("key down 7c 0 - - -");
+    see(&mut ship.app, "\nchange unfold 1 ");
 }
 
 #[test]
@@ -782,13 +813,13 @@ fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
     see(&mut ship.app, " Three⏎of what?\n");
     // ⌘⏎ adds it (0.31).
     ship.app.ask("key down 24 100000 0d 0d 0d");
-    see(&mut ship.app, " Send 1 note to");
+    see(&mut ship.app, " Send 1 Note to");
     // An agent writes above it.
     ship.write("README.md", "more\ntwo\nthree\n");
     ship.stir();
     see(&mut ship.app, " +more\n");
     ship.app.click("change more");
-    assert_eq!(ship.app.menu(), ["Split", "Word Wrap", "Hide Whitespace", "Whole File", "Next Change", "Previous Change", "Find in All Files", "Hide File List", "Copy Patch", "Copy Path", "README.md#3   Three of what?", "Delete Note"]);
+    assert_eq!(ship.app.menu(), ["Split", "Word Wrap", "Hide Whitespace", "Whole File", "Expand All", "Collapse All", "Hide File List", "Next Change", "Previous Change", "Find in All Files", "Copy Patch", "Copy Path", "Delete Note"]);
     ship.app.choose("Delete Note");
     assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
     ship.app.click("change more");
@@ -942,7 +973,7 @@ fn a_pull_request_that_is_refused_keeps_its_words_and_is_never_opened_twice() {
     ship.app.click("request open");
     see(&mut ship.app, "\nrequest note ");
     let card = request(&mut ship.app);
-    assert!(card.contains(&"title focus text Draw less faster".to_owned()) && card.contains(&"open Open pull request".to_owned()), "{card:?}");
+    assert!(card.contains(&"title focus text Draw less faster".to_owned()) && card.contains(&"open Open Pull Request".to_owned()), "{card:?}");
     assert!(card.contains(&"note GitHub didn’t answer. Nothing is sent twice: try again.".to_owned()), "{card:?}");
     // Closed and opened again it is as it was.
     ship.app.ask(ESCAPE);
@@ -1016,13 +1047,13 @@ fn a_pull_request_on_another_computer_outlives_the_connection() {
     // It opens over there, and nobody here is told.
     pair.run(&["bridge", "disconnect", "studio"]);
     see(&mut app, " studio is not connected.\n");
-    see(&mut app, " Open pull request off\n");
+    see(&mut app, " Open Pull Request off\n");
     std::fs::remove_file(there.0.join("slow")).unwrap();
     until(|| std::fs::read_to_string(there.0.join("reply")).unwrap().contains("pull/128"));
     pair.run(&["bridge", "connect", "studio"]);
     see(&mut app, " The connection broke off. Nothing is sent twice: try again.\n");
     let card = request(&mut app);
-    assert!(card.contains(&"title focus text Draw less from afar".to_owned()) && card.contains(&"open Open pull request".to_owned()), "{card:?}");
+    assert!(card.contains(&"title focus text Draw less from afar".to_owned()) && card.contains(&"open Open Pull Request".to_owned()), "{card:?}");
     app.ask(RETURN);
     see(&mut app, " View #128\n");
     assert!(!app.scene().contains("\nrequest "), "{}", app.scene());
@@ -1063,7 +1094,7 @@ fn a_form_that_cannot_be_had_says_why_and_is_asked_for_again() {
     ship.app.click("ship next");
     see(&mut ship.app, "\nrequest note ");
     let card = request(&mut ship.app);
-    assert!(card.iter().any(|line| line.contains("gh auth login")) && card.contains(&"open Try again".to_owned()), "{card:?}");
+    assert!(card.iter().any(|line| line.contains("gh auth login")) && card.contains(&"open Try Again".to_owned()), "{card:?}");
     // What it says names what can be pressed here.
     std::fs::remove_file(ship.host.0.join("signed-out")).unwrap();
     let reply = std::fs::read(ship.host.0.join("reply")).unwrap();
@@ -1073,7 +1104,7 @@ fn a_form_that_cannot_be_had_says_why_and_is_asked_for_again() {
     std::fs::write(ship.host.0.join("reply"), reply).unwrap();
     ship.app.click("request open");
     see(&mut ship.app, " text - Draw less\n");
-    assert!(request(&mut ship.app).contains(&"open Open pull request".to_owned()), "{:?}", request(&mut ship.app));
+    assert!(request(&mut ship.app).contains(&"open Open Pull Request".to_owned()), "{:?}", request(&mut ship.app));
     // A press beside it puts it away, and a diff that was open is back.
     ship.app.click("button settings");
     assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());

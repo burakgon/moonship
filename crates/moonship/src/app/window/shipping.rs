@@ -589,7 +589,6 @@ impl Viewer {
 
     fn open_pull_request(&mut self, view: View) {
         let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front) else { return };
-        let project = (ws.root.clone(), ws.project.clone());
         let project_root = ws.root.clone();
         let Some((connection, id, way, kept)) = self.shipping.request() else { return };
         self.unveil();
@@ -598,7 +597,7 @@ impl Viewer {
         let away = self.pull_requests.iter().position(|card| card.id == id);
         self.pull_request = Some(match away {
             Some(at) => self.pull_requests.swap_remove(at),
-            None => PullRequest::open(view, connection, id, project, way, kept),
+            None => PullRequest::open(view, connection, id, way, kept),
         });
         // The project's open pull requests, to stack this one on.
         let root = project_root;
@@ -716,7 +715,7 @@ impl Viewer {
 
     pub(super) fn draw_request(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let (Some(card), Some(bar)) = (&self.pull_request, &self.bar) else { return };
-        if let Some(at) = card.draw(bar, bar.step(), self.size, self.glyphs.scale, &self.theme, marks) {
+        if let Some(at) = card.draw(bar.step(), self.size, self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }

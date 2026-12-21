@@ -111,7 +111,9 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     see(&mut app, "\npr reply-0 ");
     let page = std::fs::read_to_string(host.0.join("page")).unwrap();
     std::fs::write(host.0.join("page"), page.replace(r#""title":"Draw less""#, r#""title":"Draw less often""#)).unwrap();
-    app.click("pr refresh");
+    // Refresh is in the head's "…".
+    app.click("pr more");
+    app.ask("context-choose Refresh");
     app.click("pr reply-0");
     app.ask("paste Two rows, one each.");
     see(&mut app, "#128 Draw less often\n");
@@ -124,9 +126,10 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     // A merge asks for a second press, also while the reply is on its way,
     // and the reply's answer leaves it open.
     assert!(!sent.contains("mergePullRequest"));
-    // A failed check holds it: the strip offers to fix it, and a merge
-    // past it is the arrow's, asked once more in words that name it.
-    assert!(app.scene().contains(" to fix the checks"), "{}", app.scene());
+    // A failed check holds it: the head's main action asks an agent to fix
+    // it, and a merge past it is the arrow's, asked once more in words that
+    // name it.
+    assert!(app.scene().contains(" to Fix the Checks"), "{}", app.scene());
     app.click("pr methods");
     see(&mut app, "Merge Anyway…");
     app.ask("context-choose Merge Anyway…");
@@ -147,7 +150,8 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     let head = git(&folder, &host.0, &["rev-parse", "HEAD"]);
     let page = std::fs::read_to_string(host.0.join("page")).unwrap();
     std::fs::write(host.0.join("page"), page.replace(&seen, &head)).unwrap();
-    app.click("pr refresh");
+    app.click("pr more");
+    app.ask("context-choose Refresh");
     see(&mut app, "New commits came to topic since you pressed");
     assert!(app.scene().contains(" Squash and Merge Anyway\n"), "{}", app.scene());
     app.click("pr merge");

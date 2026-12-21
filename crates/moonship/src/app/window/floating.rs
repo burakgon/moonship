@@ -157,6 +157,14 @@ impl Viewer {
         }
     }
 
+    /// The menu open, under a button that ends its row: its right edge
+    /// under the button's.
+    pub(super) fn menu_to_end(&mut self, under: Rect) {
+        if let Some(menu) = self.floating.menu.as_mut() {
+            menu.anchor = Anchor::UnderEnd(under);
+        }
+    }
+
     pub(super) fn close_menu(&mut self, view: View) {
         if self.floating.menu.take().is_some() {
             view.request_frame();

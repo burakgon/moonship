@@ -83,7 +83,7 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let named = self.notes_target(id).map(|(agent, _)| agent);
         let mut menu = Menu::new();
-        menu.caption(&if waiting == 1 { "Send 1 note to".to_owned() } else { format!("Send {waiting} notes to") });
+        menu.caption(&if waiting == 1 { "Send 1 Note to".to_owned() } else { format!("Send {waiting} Notes to") });
         let focus = bar.focus();
         let mut running: Vec<u32> = self.agents_beside(id).into_iter().map(|(agent, _)| agent).collect();
         running.extend(self.agents_sharing(id));
@@ -109,6 +109,7 @@ impl Viewer {
         }
         menu.rule();
         menu.add("Copy Notes as Text", Offer::NotesTo(id, place, NotesTo::Copy));
+        menu.end();
         self.offer_at(view, menu, Some(under));
     }
 

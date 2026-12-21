@@ -53,12 +53,17 @@ pub enum Icon {
     Question,
     Problem,
     Complete,
+    /// What failed: a cross in a ring, as an end is a tick in one.
+    Failed,
     /// An issue of a repository, as GitHub draws an open one: a ring with a
     /// dot at its middle, in the pen of the clock beside it.
     Issue,
     Branch,
     Commit,
     PullRequest,
+    /// A pull request that was merged: its branch come into the one it
+    /// was for, as GitHub draws it.
+    Merged,
     Folder,
     File,
     Browser,
@@ -447,6 +452,7 @@ fn shape(icon: Icon) -> Vec<Part> {
             vec![disc((8.0, 8.0), 6.3), line([(8.0, 4.7), (8.0, 8.6)]).cut(), disc((8.0, 11.2), 0.85).cut()]
         }
         Icon::Complete => vec![ring((8.0, 8.0), 5.7), line([(5.6, 8.2), (7.3, 9.9), (10.5, 6.2)])],
+        Icon::Failed => vec![ring((8.0, 8.0), 5.7), line([(6.0, 6.0), (10.0, 10.0)]), line([(10.0, 6.0), (6.0, 10.0)])],
         Icon::Issue => vec![ring((8.0, 8.0), 5.6), disc((8.0, 8.0), 1.25)],
         Icon::Branch => vec![
             ring((4.6, 3.9), 1.6),
@@ -463,6 +469,13 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(4.6, 5.5), (4.6, 10.5)]),
             round([(11.4, 10.5), (11.4, 4.7), (8.0, 4.7)], 1.6),
             line([(9.6, 3.0), (7.9, 4.7), (9.6, 6.4)]),
+        ],
+        Icon::Merged => vec![
+            ring((4.6, 3.9), 1.6),
+            ring((4.6, 12.1), 1.6),
+            ring((11.6, 8.6), 1.6),
+            line([(4.6, 5.5), (4.6, 10.5)]),
+            stroke(curve((4.6, 5.5), (4.6, 7.6), (6.2, 8.6), (10.0, 8.6))),
         ],
         Icon::Folder => vec![round(
             [(2.2, 3.3), (6.1, 3.3), (7.5, 4.9), (13.8, 4.9), (13.8, 12.6), (2.2, 12.6), (2.2, 3.3)],
@@ -696,7 +709,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 87] = [
+    const ALL: [Icon; 89] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -724,10 +737,12 @@ mod tests {
         Icon::Question,
         Icon::Problem,
         Icon::Complete,
+        Icon::Failed,
         Icon::Issue,
         Icon::Branch,
         Icon::Commit,
         Icon::PullRequest,
+        Icon::Merged,
         Icon::Folder,
         Icon::File,
         Icon::Browser,

@@ -10,7 +10,7 @@
 //! on GitHub yet is pushed first. Read from T3 Code's
 //! `CreatePullRequestDialog.tsx` and GitHub's own form.
 use super::{
-    card::{self, Paint, tint},
+    card::{self, Paint},
     connection::Connection,
     glyphs::Style,
     icons::Icon,
@@ -19,7 +19,7 @@ use super::{
     projects::{read, request, text},
     renderer::{Align, Mark},
     shipping::Pull,
-    sidebar::{Bar, Rect},
+    sidebar::Rect,
     text_field::visible,
     theme::Theme,
     writer::{self, Button, Kind, Writer, Writing, Written},
@@ -102,6 +102,7 @@ enum Part {
     Body,
     Draft,
     Open,
+    Cancel,
     /// The agent's button, "Write both with …".
     Write,
     Into,
@@ -136,9 +137,6 @@ struct Job {
 pub struct PullRequest {
     pub connection: Connection,
     pub id: String,
-    /// The project, for its tile.
-    root: String,
-    project: String,
     way: Way,
     title: Editor,
     body: Editor,
@@ -188,12 +186,13 @@ const LOST: &str = "The connection broke off. Nothing is sent twice: try again."
 
 struct Form {
     card: Rect,
+    /// The head: "New Pull Request", and the branch and its repository.
+    head: Rect,
     /// The captions "Title" and "Description".
     named: (Rect, Rect),
     title: Rect,
     rule: i32,
     body: Rect,
-    repo: Rect,
     base: Rect,
     draft: Rect,
     /// "Stacked on #126: it merges after it."
@@ -205,6 +204,7 @@ struct Form {
     /// The lines of what goes in, unfolded.
     going: Vec<Rect>,
     open: Rect,
+    cancel: Rect,
     note: Option<Rect>,
     /// The agent's button, "Write both with …".
     write: Option<Rect>,
@@ -290,14 +290,12 @@ fn push(connection: &Connection, id: &str) -> Result<(), String> {
 }
 
 impl PullRequest {
-    pub fn open(view: View, connection: Connection, id: String, (root, project): (String, String), way: Way, kept: Option<Draft>) -> Self {
+    pub fn open(view: View, connection: Connection, id: String, way: Way, kept: Option<Draft>) -> Self {
         let kept = kept.unwrap_or_default();
         let written = (kept.title.is_some(), kept.body.is_some());
         let mut card = Self {
             connection,
             id,
-            root,
-            project,
             way,
             title: Editor::title(kept.title.unwrap_or_default()),
             body: Editor::body(kept.body.unwrap_or_default()),
@@ -668,10 +666,15 @@ impl PullRequest {
         match (self.opening(), self.key.is_none() && self.says.is_some() && self.title.field.value.trim().is_empty()) {
             (true, _) if pushes => "Pushing…",
             (true, _) => "Opening…",
-            _ if self.unpushed => "Push and open pull request",
-            (_, true) => "Try again",
-            _ => "Open pull request",
+            _ if self.unpushed => "Push and Open Pull Request",
+            (_, true) => "Try Again",
+            _ => "Open Pull Request",
         }
+    }
+
+    /// The keys in the blue button, where it opens: ⌘⏎.
+    fn keys(&self) -> &'static str {
+        if matches!(self.label(), "Open Pull Request" | "Push and Open Pull Request") { key() } else { "" }
     }
 
     /// The agent's button's words.
@@ -704,23 +707,25 @@ impl PullRequest {
     fn form(&self, size: (usize, usize), scale: f64) -> Form {
         let px = |n: f64| (n * scale).round() as i32;
         let wide = picker::place(size, scale, px(100.)).width - 2 * px(PAD);
-        let repo = px(7. + 18. + 7. + Style::Tab.wide(&visible(&self.way.repo)) + 11.);
         let base = px(10. + 14. + 7. + Style::Tab.wide(&self.into()) + 8. + 12. + 8. + 4.);
         let draft = px(10. + Style::Tab.wide("Draft") + 8. + super::theme::scale::SWITCH.0 + 8.);
         let label = self.label();
-        let open = px(13. + 14. + 8. + Style::Heading.wide(label) + 8. + Style::Heading.wide(key()) + 14.);
+        let open = super::look::keyed_wide(label, self.waits(), self.keys(), scale).min(wide);
+        let cancel = super::look::button_wide("Cancel", false, scale);
         let gap = px(GAP);
-        // The button has a row of its own (0.31); where the card is too
-        // narrow for the chips the longest name gives way.
-        let mut widths = [repo, base, draft];
-        while widths.iter().sum::<i32>() + 2 * gap > wide {
-            let Some(longest) = widths[..2].iter_mut().max().filter(|width| **width > px(48.)) else { break };
+        // The buttons have a row of their own (0.31); where the card is too
+        // narrow for the chips the base's name gives way.
+        let mut widths = [base, draft];
+        while widths.iter().sum::<i32>() + gap > wide {
+            let Some(longest) = widths[..1].iter_mut().max().filter(|width| **width > px(48.)) else { break };
             *longest -= 1;
         }
         let note = if self.note().is_some() { px(26.) } else { 0 };
         let most = size.1 as i32 - 2 * px(8.);
-        // The fields' names, but in a window too low for them.
+        // The fields' names, but in a window too low for them; there the
+        // head says all in one line.
         let caption = if most >= px(300.) { px(24.) } else { 0 };
+        let head = if caption > 0 { px(super::page::HEAD_TWO) } else { px(super::page::HEAD) };
         // What the 0.31 rows take: the stack's line, the pickers, and what
         // goes in, folded or open; in a low window they give way, the
         // lines first.
@@ -729,9 +734,9 @@ impl PullRequest {
         let going = self.going_lines();
         let fold = if going.is_empty() { 0 } else { px(26.) };
         let shown = if self.unfolded { going.len().min(8) } else { 0 };
-        // The chips' row, then the 0.31 rows, then the button's own row.
-        let foot_base = px(10.) + px(CHIP) + gap + px(HIGH) + note + px(PAD);
-        let around = px(PAD) + caption + px(8.) + px(1.).max(1) + px(10.) + caption;
+        // The chips' row, then the 0.31 rows, then the buttons' own row.
+        let foot_base = px(10.) + px(CHIP) + gap + px(HIGH) + note + px(14.);
+        let around = head + caption + px(8.) + px(1.).max(1) + px(10.) + caption;
         let least_title = px(4. + 22.);
         let spare = most - around - foot_base - least_title - px(LEAST);
         let (pickers, fold, shown) = if spare >= stacked + pickers + fold + px(20.) * shown as i32 {
@@ -752,7 +757,8 @@ impl PullRequest {
         let body = self.body.height(wide, scale).max(px(BODY)).min((size.1 as i32 / 2).max(px(BODY))).min(room);
         let card = picker::place(size, scale, around + title + body + foot);
         let x = card.x + px(PAD);
-        let title_named = Rect { x, y: card.y + px(PAD), width: wide, height: caption };
+        let head = Rect { height: head, ..card };
+        let title_named = Rect { x, y: head.y + head.height, width: wide, height: caption };
         // The agent's button in words, at the right of "Title".
         let write = self.writer.as_ref().map(|_| {
             let w = (Style::Note.wide(&self.write_words()) * scale).ceil() as i32 + px(36.);
@@ -770,9 +776,8 @@ impl PullRequest {
         let body = Rect { x, y: body_named.y + caption, width: wide, height: body };
         let row = body.y + body.height + px(10.);
         let chip = |x: i32, y: i32, width: i32| Rect { x, y: y + px(1.), width, height: px(CHIP) };
-        let repo = chip(x, row, widths[0]);
-        let base = chip(repo.x + repo.width + gap, row, widths[1]);
-        let draft = chip(base.x + base.width + gap, row, widths[2]);
+        let base = chip(x, row, widths[0]);
+        let draft = chip(base.x + base.width + gap, row, widths[1]);
         let mut y = row + px(CHIP) + gap;
         let stacked = (stacked > 0).then(|| {
             let r = Rect { x: x + px(4.), y, width: wide - px(8.), height: px(18.) };
@@ -794,9 +799,12 @@ impl PullRequest {
         });
         let going = (0..shown).map(|n| Rect { x: x + px(22.), y: y + px(20.) * n as i32, width: wide - px(22.), height: px(20.) }).collect();
         y += px(20.) * shown as i32;
-        let open = Rect { x: x + (wide - open).max(0), y, width: open.min(wide), height: px(HIGH) };
-        let note = (note > 0).then(|| Rect { x: x + px(4.), y: open.y + open.height + px(8.), width: wide - px(8.), height: px(18.) });
-        Form { card, named: (title_named, body_named), title, rule, body, repo, base, draft, stacked, reviewers, labels, issue, fold, going, open, note, write, words }
+        // Cancel, and the blue Open Pull Request at the right, with its keys.
+        let button = px(super::theme::scale::CONTROL_HIGH);
+        let open = Rect { x: x + (wide - open).max(0), y: y + (px(HIGH) - button) / 2, width: open, height: button };
+        let cancel = Rect { x: (open.x - gap - cancel).max(x), width: cancel.min((open.x - gap - x).max(0)), ..open };
+        let note = (note > 0).then(|| Rect { x: x + px(4.), y: y + px(HIGH) + px(8.), width: wide - px(8.), height: px(18.) });
+        Form { card, head, named: (title_named, body_named), title, rule, body, base, draft, stacked, reviewers, labels, issue, fold, going, open, cancel, note, write, words }
     }
 
     fn into(&self) -> String {
@@ -810,7 +818,7 @@ impl PullRequest {
         if form.write.is_some_and(|rect| rect.contains(x, y)) {
             return Some(Part::Write);
         }
-        let mut parts = vec![(Part::Draft, form.draft), (Part::Into, form.base), (Part::Open, form.open), (Part::Title, form.words), (Part::Body, form.body)];
+        let mut parts = vec![(Part::Draft, form.draft), (Part::Into, form.base), (Part::Open, form.open), (Part::Cancel, form.cancel), (Part::Title, form.words), (Part::Body, form.body)];
         if form.reviewers.width > 0 {
             parts.extend([(Part::Reviewers, form.reviewers), (Part::Labels, form.labels), (Part::Issue, form.issue)]);
         }
@@ -884,7 +892,7 @@ impl PullRequest {
                             Some(_) => Pointer::Link,
                             None => Pointer::Arrow,
                         });
-                        let said = [(form.repo, format!("github.com/{}", self.way.repo)), (form.base, format!("{} into {}: choose another branch, or a pull request to stack on", self.way.branch, self.way.base))];
+                        let said = [(form.base, format!("{} into {}: choose another branch, or a pull request to stack on", self.way.branch, self.way.base))];
                         let tip = said.iter().find(|(rect, _)| rect.contains(mouse.x, mouse.y)).map(|(_, says)| says.clone());
                         let writes = (part == Some(Part::Write)).then(|| self.button().map(|button| writer::tip(&button, Kind::Pull, self.why_not_write()))).flatten();
                         view.tool_tip(tip.or(writes).as_deref().or((part == Some(Part::Draft)).then_some("Not ready for a review yet")));
@@ -926,6 +934,8 @@ impl PullRequest {
                 self.start(view, opens);
             }
             Part::Write => self.write_with_agent(view),
+            // Cancel puts it away, as Esc does; what is written is kept.
+            Part::Cancel => return Outcome::Close,
             Part::Into if !frozen => return Outcome::Menu(form.base, self.menu(Part::Into)),
             Part::Reviewers if !frozen => return Outcome::Menu(form.reviewers, self.menu(Part::Reviewers)),
             Part::Labels if !frozen => return Outcome::Menu(form.labels, self.menu(Part::Labels)),
@@ -982,7 +992,7 @@ impl PullRequest {
                     if form.fold.is_some() {
                         order.push(Part::Fold);
                     }
-                    order.push(Part::Open);
+                    order.extend([Part::Cancel, Part::Open]);
                     if form.write.is_some() {
                         order.insert(1, Part::Write);
                     }
@@ -1029,13 +1039,26 @@ impl PullRequest {
         Outcome::Stay
     }
 
+    /// The card's head: its name, and under it the branch and the
+    /// repository it goes to, in words.
+    fn head(&self, form: &Form, scale: f64, f: impl FnOnce(&super::page::Head<'_>, &super::page::HeadLaid)) {
+        use super::page::{Bit, Head, Tone};
+        let branch = visible(&self.way.branch);
+        let repo = visible(&self.way.repo);
+        let bits = [Bit::new(&branch).mono().icon(Icon::Branch, Tone::Plain).short(), Bit::new(&repo)];
+        let head = Head { name: NAME, state: &bits, second: form.head.height >= (super::page::HEAD_TWO * scale).round() as i32, ..Head::default() };
+        let laid = super::page::head_at(form.head, &head, scale);
+        f(&head, &laid);
+    }
+
     /// Draws it over the window, and tells where the caret is.
-    pub fn draw(&self, bar: &Bar, step: u8, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+    pub fn draw(&self, step: u8, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         picker::behind(size, theme, marks);
         let c = theme.chrome;
         let form = self.form(size, scale);
         card::frame(form.card, scale, theme, marks);
         let mut p = Paint { marks, scale };
+        self.head(&form, scale, |head, laid| super::page::head(&mut p, laid, head, super::page::Lit::default(), theme, &mut super::page::quiet));
         let writes = !self.opening() && self.writing.is_none();
         let by = self.writing.as_ref().map(|writing| format!("{} is writing…", writing.by));
         // The fields, named.
@@ -1069,15 +1092,6 @@ impl PullRequest {
             }
             super::look::edge(p, r, super::theme::scale::CONTROL, theme.edge());
         };
-        chip(&mut p, form.repo, false);
-        let (letters, hue) = bar.tile(&self.root, &self.project);
-        let (ink, under) = theme.hue(hue);
-        let side = p.px(18.);
-        let tile = Rect { x: form.repo.x + p.px(7.), y: form.repo.y + (form.repo.height - side) / 2, width: side, height: side };
-        p.fill(tile, 5.5, under);
-        p.text(tile, &letters, Style::Chip, Align::Center, ink);
-        let name = |r: Rect, x: i32, p: &Paint<'_, '_>| Rect { x, width: r.x + r.width - p.px(10.) - x + 1, ..r };
-        p.text(name(form.repo, tile.x + side + p.px(7.), &p), &visible(&self.way.repo), Style::Tab, Align::Start, c.label);
         // Into, with its menu.
         chip(&mut p, form.base, self.hover == Some(Part::Into) && writes);
         if self.focus == Part::Into {
@@ -1138,24 +1152,14 @@ impl PullRequest {
                 }
             }
         }
-        if self.focus == Part::Open {
-            card::ring(&mut p, form.open, 9., theme);
-        }
-        let lit = self.ready() && self.hover == Some(Part::Open);
-        let face = if self.opening() { 0xff } else if !self.ready() { 0x50 } else if lit { 0xdd } else { 0xff };
-        p.fill(form.open, 9., tint(c.label, face));
-        let label = self.label();
-        let icon = if self.waits() { Icon::Spinner(step) } else { Icon::PullRequest };
-        let width = (Style::Heading.wide(label) * scale).ceil() as i32 + 1;
-        let whole = matches!(label, "Open pull request" | "Push and open pull request");
-        let keys = if whole { (Style::Heading.wide(key()) * scale).ceil() as i32 + 1 + p.px(8.) } else { 0 };
-        let x = form.open.x + (form.open.width - p.px(22.) - width - keys) / 2;
-        p.sized(Rect { x, width: p.px(14.), ..form.open }, icon, 14., c.card);
-        p.text(Rect { x: x + p.px(22.), width, ..form.open }, label, Style::Heading, Align::Start, c.card);
-        if whole {
-            let dim = std::array::from_fn(|i| ((u16::from(c.card[i]) * 6 + u16::from(c.label[i]) * 4) / 10) as u8);
-            p.text(Rect { x: x + p.px(30.) + width, width: keys, ..form.open }, key(), Style::Heading, Align::Start, dim);
-        }
+        // Cancel, and the one blue: what ⌘Return does. While its computer
+        // takes long, its arc turns in it.
+        let cancel = super::look::State::hover(self.hover == Some(Part::Cancel)).focused(self.focus == Part::Cancel);
+        super::look::button(&mut p, form.cancel, "Cancel", None, super::look::Kind::Quiet, cancel, theme);
+        let ready = self.ready() || self.opening();
+        let open = super::look::State::hover(self.ready() && self.hover == Some(Part::Open)).focused(self.focus == Part::Open).off(!ready);
+        let icon = self.waits().then_some(Icon::Spinner(step));
+        super::look::keyed(&mut p, form.open, self.label(), icon, self.keys(), super::look::Kind::Main, open, theme);
         if let (Some(r), Some((says, wrong))) = (form.note, self.note()) {
             p.text(r, &says, Style::Note, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
         }
@@ -1173,13 +1177,20 @@ impl PullRequest {
         let focus = |part: Part| if self.focus == part { " focus" } else { "" };
         let one = |editor: &Editor| format!("{} text {}", editor.field.describe(), visible(&editor.field.value.replace('\n', "⏎")));
         let _ = writeln!(out, "request card {}{}", form.card, if self.job.is_some() && !self.opening() { " reading" } else { "" });
+        self.head(&form, scale, |_, laid| {
+            if let Some(name) = laid.spots.rect(super::page::Part::Name) {
+                let _ = writeln!(out, "request head {name} {NAME}");
+            }
+            if let Some(repo) = laid.spots.rect(super::page::Part::Bit(1)) {
+                let _ = writeln!(out, "request repo {repo} {}", laid.shown(super::page::Part::Bit(1)).unwrap_or_default());
+            }
+        });
         let _ = writeln!(out, "request title {}{}{}", form.words, focus(Part::Title), one(&self.title));
         if let Some(rect) = form.write {
             let state = if self.writing.is_some() { "writing" } else if self.why_not_write().is_some() { "off" } else { "ready" };
             let _ = writeln!(out, "request write {rect}{} {state} {}", focus(Part::Write), self.write_words());
         }
         let _ = writeln!(out, "request body {}{}{}", form.body, focus(Part::Body), one(&self.body));
-        let _ = writeln!(out, "request repo {} {}", form.repo, visible(&self.way.repo));
         let _ = writeln!(out, "request base {} {}", form.base, self.into());
         let _ = writeln!(out, "request draft {}{} {}", form.draft, focus(Part::Draft), if self.draft { "on" } else { "off" });
         if let (Some(r), Some(n)) = (form.stacked, self.into) {
@@ -1196,6 +1207,7 @@ impl PullRequest {
         for (n, (rect, (first, second, _))) in form.going.iter().zip(self.going_lines()).enumerate() {
             let _ = writeln!(out, "request line-{n} {rect} {first} {second}");
         }
+        let _ = writeln!(out, "request cancel {}{} Cancel", form.cancel, focus(Part::Cancel));
         let _ = writeln!(out, "request open {}{} {}{}", form.open, focus(Part::Open), self.label(), if self.ready() { "" } else { " off" });
         if let (Some(rect), Some((says, _))) = (form.note, self.note()) {
             let _ = writeln!(out, "request note {rect} {says}");
@@ -1210,6 +1222,9 @@ fn is_close_line(line: &str) -> bool {
 }
 
 const OLDER: &str = "Update Moonship on that computer to choose reviewers, labels and an issue here.";
+
+/// The card's name, in its head.
+const NAME: &str = "New Pull Request";
 
 fn key() -> &'static str {
     if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" }
@@ -1234,8 +1249,6 @@ mod tests {
         PullRequest {
             connection: Connection::default(),
             id: ID.into(),
-            root: "/orbit".into(),
-            project: "orbit".into(),
             way: way("ms/search"),
             written: (kept.title.is_some(), kept.body.is_some()),
             title: Editor::title(kept.title.unwrap_or_default()),
@@ -1278,7 +1291,7 @@ mod tests {
     #[test]
     fn what_is_proposed_fills_only_what_nobody_wrote() {
         let mut ui = card(None);
-        assert_eq!((ui.label(), ui.kept()), ("Open pull request", None));
+        assert_eq!((ui.label(), ui.kept()), ("Open Pull Request", None));
         ui.write("Mine");
         assert!(ui.take(offer("Theirs", "- One\n- Two"), false).is_none());
         assert_eq!((ui.title.field.value.as_str(), ui.body.field.value.as_str()), ("Mine", "- One\n- Two"));
@@ -1327,11 +1340,11 @@ mod tests {
     fn a_failure_keeps_the_words_and_asks_for_the_form_again() {
         let mut ui = card(None);
         ui.take(Answer::Failed("Push this branch first.".into()), false);
-        assert_eq!((ui.label(), ui.ready(), ui.note()), ("Try again", true, Some(("Push this branch first.".into(), true))));
+        assert_eq!((ui.label(), ui.ready(), ui.note()), ("Try Again", true, Some(("Push this branch first.".into(), true))));
         ui.take(offer("Search", "- One"), false);
         assert!(ui.ready() && ui.key.is_some());
         assert_eq!(ui.take(Answer::Failed("No.".into()), true), Some(Err("No.".into())));
-        assert_eq!((ui.label(), ui.key.clone(), ui.title.field.value.as_str()), ("Open pull request", None, "Search"));
+        assert_eq!((ui.label(), ui.key.clone(), ui.title.field.value.as_str()), ("Open Pull Request", None, "Search"));
         // Without a title there is nothing to open.
         ui.key = Some("k".into());
         ui.title = Editor::title("  ".into());
@@ -1358,7 +1371,7 @@ mod tests {
                     let form = ui.form(size, scale);
                     let within = |r: Rect| r.x >= form.card.x && r.y >= form.card.y && r.x + r.width <= form.card.x + form.card.width && r.y + r.height <= form.card.y + form.card.height;
                     assert!(form.card.y >= 0 && form.card.y + form.card.height <= size.1 as i32, "{width}×{height}");
-                    let mut parts = vec![form.title, form.body, form.repo, form.base, form.draft, form.open];
+                    let mut parts = vec![form.head, form.title, form.body, form.base, form.draft, form.cancel, form.open];
                     parts.extend([form.reviewers, form.labels, form.issue].into_iter().filter(|r| r.width > 0));
                     parts.extend(form.stacked.into_iter().chain(form.fold).chain(form.going.iter().copied()));
                     assert!(parts.iter().copied().chain(form.note).all(within), "{width}×{height}: {}", ui.describe(size, scale));

@@ -3,12 +3,14 @@
 //! patches as GitHub prints them (`pull-diff`), whole or of one commit, with
 //! the Viewed ticks kept on GitHub and "Changed since you viewed it". Under
 //! a line stand its review threads, and the field a "+" opens: "Add to
-//! review" puts the comment in the pending review, "Comment now" sends it
+//! Review" puts the comment in the pending review, "Comment Now" sends it
 //! alone. Read from GitHub's own Files changed and T3 Code's diff panel.
-use super::{Done, PullPage, Sent, Spot, Tab, tab};
+//! The diff has no head of its own: the tab's "…" › View holds its ways,
+//! and ⌘F opens its find under the tab's head.
+use super::{Done, Outcome, PullPage, Sent, Spot, Tab, tab};
 use crate::app::{
     card::{Paint, tint},
-    changes::{Changes, Chosen, Diff, Filler, Gap, Given, Home, Outcome as Seen, Viewed, Who},
+    changes::{Changes, Chosen, Diff, Filler, Gap, Given, Home, Offer, Outcome as Seen, Viewed, Who},
     glyphs::Style,
     look,
     multiline::{Editor, wrap},
@@ -30,13 +32,14 @@ const LINE: f64 = 20.;
 
 /// What the page and the gaps under its lines share: the threads to show,
 /// the field being written, and what it asked to send.
-/// A thread under its line: its file, its line, and who said what.
-type Thread = (String, u32, Vec<(String, String)>);
+/// A thread under its line: its file, its line, and who said what, and
+/// how long ago.
+type Thread = (String, u32, Vec<(String, String, String)>);
 
 #[derive(Default)]
 pub(super) struct Shared {
-    /// path, line (the side after the change), and the comments: who and
-    /// what they said.
+    /// path, line (the side after the change), and the comments: who,
+    /// when and what they said.
     threads: Vec<Thread>,
     field: Option<Field>,
     /// Where the field was drawn last, for its keys.
@@ -64,6 +67,23 @@ pub(super) struct Line {
     now: bool,
     text: String,
 }
+
+/// A way of the diff in "…" › View: its title, whether it is on, its key,
+/// and the word the page's menu picks it by.
+pub struct ViewItem {
+    pub title: String,
+    pub ticked: Option<bool>,
+    pub key: Option<(&'static str, usize)>,
+    pub word: String,
+}
+
+/// The diff's ways "…" › View offers, in its groups.
+const VIEW: [&[(&str, Offer)]; 4] = [
+    &[("split", Offer::Split), ("wrap", Offer::Wrap)],
+    &[("expand", Offer::ExpandAll), ("collapse", Offer::CollapseAll)],
+    &[("next", Offer::NextChange), ("previous", Offer::PreviousChange), ("find", Offer::Find)],
+    &[("list", Offer::FileList)],
+];
 
 /// The diff page of the Files tab, and what it is of.
 pub(super) struct FilesView {
@@ -94,22 +114,24 @@ fn rows(text: &str) -> Vec<String> {
     out
 }
 
-fn thread_height(comments: &[(String, String)]) -> f64 {
-    comments.iter().map(|(_, body)| 24. + LINE * rows(body).len().max(1) as f64).sum::<f64>() + 20.
+fn thread_height(comments: &[(String, String, String)]) -> f64 {
+    comments.iter().map(|(_, _, body)| 24. + LINE * rows(body).len().max(1) as f64).sum::<f64>() + 20.
 }
 
-/// The field's parts in its gap: the card, the words, Cancel, Comment now
-/// and Add to review.
+/// The field's parts in its gap: the card, the words, Cancel, Comment Now
+/// and Add to Review.
 fn field_parts(at: Rect, scale: f64) -> [Rect; 5] {
     let px = |n: f64| (n * scale).round() as i32;
     let left = px(56.);
     let card = Rect { x: at.x + left, y: at.y + px(6.), width: (at.width - left - px(16.)).min(px(CARD)).max(px(160.)), height: at.height - px(12.) };
-    let words = Rect { x: card.x + px(10.), y: card.y + px(8.), width: card.width - px(20.), height: card.height - px(56.) };
-    let y = card.y + card.height - px(40.);
-    let add_w = look::button_wide("Add to review", false, scale);
-    let now_w = look::button_wide("Comment now", false, scale);
+    // The editor keeps its own inset, so its words start 12 points in and
+    // two lines show above the buttons.
+    let words = Rect { x: card.x + px(1.), y: card.y + px(2.), width: card.width - px(2.), height: card.height - px(44.) };
+    let y = card.y + card.height - px(38.);
+    let add_w = look::button_wide("Add to Review", false, scale);
+    let now_w = look::button_wide("Comment Now", false, scale);
     let cancel_w = look::button_wide("Cancel", false, scale);
-    let add = Rect { x: card.x + card.width - px(10.) - add_w, y, width: add_w, height: px(30.) };
+    let add = Rect { x: card.x + card.width - px(8.) - add_w, y, width: add_w, height: px(30.) };
     let now = Rect { x: add.x - px(8.) - now_w, width: now_w, ..add };
     let cancel = Rect { x: now.x - px(8.) - cancel_w, width: cancel_w, ..add };
     [card, words, cancel, now, add]
@@ -129,7 +151,7 @@ impl Filler for Comments {
             })
             .collect();
         if let Some(field) = shared.field.as_ref().filter(|field| field.path == file.path) {
-            gaps.push(Gap { key: FIELD, who: Who::Filler, after: field.after, height: 128. });
+            gaps.push(Gap { key: FIELD, who: Who::Filler, after: field.after, height: 102. });
         }
         gaps
     }
@@ -163,34 +185,39 @@ impl Filler for Comments {
             if keys {
                 caret = Some(at_caret);
             }
-            let side = if field.old { "the line before the change" } else { "line" };
-            let note = shared.says.clone().unwrap_or_else(|| if shared.sending { "Sending…".to_owned() } else { format!("Comment on {side} {}", field.line) });
-            let note_r = Rect { x: card.x + px(10.), y: add.y, width: cancel.x - card.x - px(16.), height: add.height };
+            let side = if field.old { " · before the change" } else { "" };
+            let note = shared.says.clone().unwrap_or_else(|| if shared.sending { "Sending…".to_owned() } else { format!("Line {}{side}", field.line) });
+            let note_r = Rect { x: card.x + px(12.), y: add.y, width: cancel.x - card.x - px(18.), height: add.height };
             p.text(note_r, &note, Style::Note, Align::Start, if shared.says.is_some() { theme.danger() } else { c.tertiary });
             let ready = !field.editor.field.value.trim().is_empty() && !shared.sending;
             let hover = shared.hover.get();
             look::button(&mut p, cancel, "Cancel", None, look::Kind::Quiet, look::State::hover(hover == 1), theme);
-            look::button(&mut p, now, "Comment now", None, look::Kind::Plain, look::State::hover(hover == 2 && ready).off(!ready), theme);
-            look::button(&mut p, add, "Add to review", None, look::Kind::Primary, look::State::hover(hover == 3 && ready).off(!ready), theme);
+            look::button(&mut p, now, "Comment Now", None, look::Kind::Plain, look::State::hover(hover == 2 && ready).off(!ready), theme);
+            // ⌘Return adds it to the review: the blue one.
+            look::button(&mut p, add, "Add to Review", None, look::Kind::Main, look::State::hover(hover == 3 && ready).off(!ready), theme);
             let _ = writeln!(said, "pr-files field {text} {}:{} text {}", field.path, field.line, field.editor.field.value.replace('\n', "⏎"));
+            let _ = writeln!(said, "pr-files note {note_r} {note}");
             let _ = writeln!(said, "pr-files cancel {cancel} Cancel");
-            let _ = writeln!(said, "pr-files now {now} Comment now{}", if ready { "" } else { " off" });
-            let _ = writeln!(said, "pr-files add {add} Add to review{}", if ready { "" } else { " off" });
+            let _ = writeln!(said, "pr-files now {now} Comment Now{}", if ready { "" } else { " off" });
+            let _ = writeln!(said, "pr-files add {add} Add to Review{}", if ready { "" } else { " off" });
         } else if let Some((path, line, comments)) = shared.threads.get(key as usize) {
             let left = px(56.);
             let card = Rect { x: at.x + left, y: at.y + px(6.), width: (at.width - left - px(16.)).min(px(CARD)).max(px(160.)), height: at.height - px(12.) };
             look::surface(&mut p, card, 8., theme.plane(1), false, theme);
             look::edge(&mut p, card, 8., theme.edge());
             let mut y = card.y + px(8.);
-            for (who, body) in comments {
-                p.text(Rect { x: card.x + px(12.), y, width: card.width - px(24.), height: px(20.) }, who, Style::Tab, Align::Start, c.label);
+            for (who, when, body) in comments {
+                let name = Rect { x: card.x + px(12.), y, width: card.width - px(24.), height: px(20.) };
+                p.text(name, who, Style::Tab, Align::Start, c.label);
+                let after = (Style::Tab.wide(who) * scale).ceil() as i32 + px(6.);
+                p.text(Rect { x: name.x + after, width: (name.width - after).max(0), ..name }, when, Style::Note, Align::Start, c.tertiary);
                 y += px(24.);
                 for row in rows(body) {
                     p.text(Rect { x: card.x + px(12.), y, width: card.width - px(24.), height: px(LINE) }, &row, Style::Message, Align::Start, c.secondary);
                     y += px(LINE);
                 }
             }
-            let _ = writeln!(said, "pr-files thread {card} {path}:{line} {}", comments.iter().map(|(who, _)| who.as_str()).collect::<Vec<_>>().join(","));
+            let _ = writeln!(said, "pr-files thread {card} {path}:{line} {}", comments.iter().map(|(who, ..)| who.as_str()).collect::<Vec<_>>().join(","));
         }
         p.marks.push(Mark::Clip(None));
         if let Some(words) = words {
@@ -276,7 +303,7 @@ impl PullPage {
             shared.threads = page
                 .open_threads()
                 .filter(|thread| !thread.outdated)
-                .filter_map(|thread| Some((thread.path.clone(), u32::try_from(thread.line).ok()?, thread.comments.iter().map(|c| (c.author.clone(), c.body.clone())).collect())))
+                .filter_map(|thread| Some((thread.path.clone(), u32::try_from(thread.line).ok()?, thread.comments.iter().map(|c| (c.author.clone(), super::tab::age_of(super::now(), c.at), c.body.clone())).collect())))
                 .collect();
         }
         // GitHub's ticks, once they change.
@@ -344,10 +371,66 @@ impl PullPage {
 
     /// The body's room under the tabs, where the diff stands.
     pub(super) fn files_room(&self, room: Rect, scale: f64) -> Option<Rect> {
-        if self.tab != Tab::Files || self.files.is_none() || self.page.is_none() {
-            return None;
+        self.files_room_shown().then(|| self.body_of(room, scale))
+    }
+
+    /// Whether the Files tab shows the diff now.
+    pub(super) fn files_room_shown(&self) -> bool {
+        self.tab == Tab::Files && self.files.is_some() && self.page.is_some()
+    }
+
+    /// The diff's ways, as the "…" › View menu offers them while Files
+    /// shows it: in its order, a rule between groups.
+    pub fn view_items(&self) -> Vec<Option<ViewItem>> {
+        let Some(files) = self.files.as_ref().filter(|_| self.files_room_shown()) else { return Vec::new() };
+        let offers = files.page.offers();
+        let mut items = Vec::new();
+        for group in VIEW {
+            items.push(None);
+            for (word, want) in group {
+                let Some(offered) = offers.iter().find(|offered| offered.offer == *want) else { continue };
+                items.push(Some(ViewItem { title: offered.title.clone(), ticked: offered.ticked, key: offered.key, word: format!("view:{word}") }));
+            }
         }
-        Some(self.body_of(room, scale))
+        items.remove(0);
+        items
+    }
+
+    /// One of the diff's ways, chosen in "…" › View.
+    pub(super) fn take_view(&mut self, view: View, way: &str) {
+        let Some(offer) = VIEW.iter().flat_map(|group| group.iter()).find(|(word, _)| *word == way).map(|(_, offer)| *offer) else { return };
+        if let Some(files) = self.files.as_mut().filter(|_| self.tab == Tab::Files) {
+            let _ = files.page.take_offer(view, offer);
+        }
+    }
+
+    /// A command of the document in front, for the diff: Find and its
+    /// next and previous, the changes, scrolling. True where it took it.
+    pub fn files_command(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> bool {
+        let Some(body) = self.files_room(room, scale) else { return false };
+        if self.review.is_some() {
+            return false;
+        }
+        let Some(files) = &mut self.files else { return false };
+        // The keys go to the diff: no field of the page keeps them.
+        self.focus = None;
+        let _ = files.page.input(view, event, body, scale, theme);
+        view.request_frame();
+        true
+    }
+
+    /// Where the notes of the Files tab's diff are kept: of the whole pull
+    /// request, or of the commit it shows.
+    pub fn files_notes_store(&self) -> Option<std::path::PathBuf> {
+        self.files.as_ref()?.page.notes_store()
+    }
+
+    /// What the diff's head says of its notes, as the window reads them in
+    /// the store: their list, and Send while some wait.
+    pub fn tell_files_notes(&mut self, shown: crate::app::line_notes::head::Shown) {
+        if let Some(files) = &mut self.files {
+            files.page.notes_head = shown;
+        }
     }
 
     /// Draws the diff under the tabs: before the page's own head, so that
@@ -372,28 +455,39 @@ impl PullPage {
         }
     }
 
-    /// An event for the diff, where it is one: true where it took it.
-    pub(super) fn files_input(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> bool {
-        let Some(body) = self.files_room(room, scale) else { return false };
+    /// An event for the diff, where it is one: what the window is to do,
+    /// where the diff took it.
+    pub(super) fn files_input(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> Option<Outcome> {
+        let body = self.files_room(room, scale)?;
         let keys = self.focus.is_none() && self.review.is_none();
         let take = match event {
             Event::Mouse(m) => body.contains(m.x, m.y) && self.review.is_none(),
             Event::Scroll(s) => body.contains(s.x, s.y),
+            // Esc puts the head's question away first.
+            Event::Key(key) if key.code == 0x35 && self.armed.is_some() => false,
             Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Copy => keys,
             _ => false,
         };
         if !take {
-            return false;
+            return None;
         }
-        let Some(files) = &mut self.files else { return false };
-        let seen = files.page.input(view, event, body, scale, theme);
-        if let Seen::Viewed { path, viewed } = seen
-            && let Some(n) = self.more.as_ref().and_then(|m| m.files.iter().position(|f| f.path == path))
-        {
-            if let Some(file) = self.more.as_mut().and_then(|m| m.files.get_mut(n)) {
-                file.viewed = if viewed { "viewed" } else { "unviewed" }.into();
+        let files = self.files.as_mut()?;
+        let mut outcome = Outcome::Stay;
+        match files.page.input(view, event, body, scale, theme) {
+            Seen::Viewed { path, viewed } => {
+                if let Some(n) = self.more.as_ref().and_then(|m| m.files.iter().position(|f| f.path == path)) {
+                    if let Some(file) = self.more.as_mut().and_then(|m| m.files.get_mut(n)) {
+                        file.viewed = if viewed { "viewed" } else { "unviewed" }.into();
+                    }
+                    self.act(view, Spot::Viewed(n), vec!["viewed".into(), path, if viewed { "on" } else { "off" }.into()]);
+                }
             }
-            self.act(view, Spot::Viewed(n), vec!["viewed".into(), path, if viewed { "on" } else { "off" }.into()]);
+            // Lines asked of an agent go to the workspace's, as the tab's
+            // own asks do; its notes, sent, go to it with the notes.
+            Seen::Ask(text, false) => outcome = Outcome::Tell(text),
+            Seen::Ask(_, true) => outcome = Outcome::Notes(crate::app::line_notes::head::Press::Send),
+            Seen::Notes(press) => outcome = Outcome::Notes(press),
+            _ => {}
         }
         // What the field asked to send goes now.
         let sent = self.shared.borrow_mut().sent.take();
@@ -403,7 +497,7 @@ impl PullPage {
             self.act_sending(view, Spot::LineComment, words, Sent::Line(line.text));
         }
         view.request_frame();
-        true
+        Some(outcome)
     }
 
     /// What became of a comment on a line: sent, its field goes; refused,

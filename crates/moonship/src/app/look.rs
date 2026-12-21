@@ -210,8 +210,8 @@ pub fn danger_fill(theme: &Theme) -> Rgb {
 }
 
 /// A button whose end, `more` wide, holds a chevron that offers others
-/// of its kind, as one control: one face and edge, its words before a
-/// short rule and the chevron after it.
+/// of its kind: two faces side by side, its words in the first and the
+/// chevron in the second, cut apart by a point of the page's ground.
 pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind, state: State, theme: &Theme) {
     button(p, r, "", None, kind, state, theme);
     let c = &theme.chrome;
@@ -225,8 +225,8 @@ pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind,
     let main = Rect { width: r.width - more, ..r };
     let chevron = Rect { x: main.x + main.width, width: more, ..r };
     p.text(main, words, style, Align::Center, ink);
-    p.fill(Rect { x: chevron.x, y: chevron.y + p.px(8.), width: p.px(1.).max(1), height: chevron.height - p.px(16.) }, 0., tint(ink, 0x50));
-    p.sized(chevron, Icon::Down, 11., ink);
+    p.fill(Rect { x: chevron.x, width: p.px(1.).max(1), ..chevron }, 0., tint(theme.plane(0), 0xff));
+    p.sized(chevron, Icon::Down, 14., ink);
 }
 
 /// A control's face and edge: the second plane, lit under the pointer
@@ -380,6 +380,33 @@ pub fn select(p: &mut Paint<'_, '_>, r: Rect, value: &str, state: State, theme: 
     let words = Rect { x: r.x + p.px(11.), width: r.width - p.px(11. + 8. + 12. + 8.) + 1, ..r };
     p.text(words, value, Style::Quiet, Align::Start, ink_of(c.label, state, theme));
     p.sized(Rect { x: r.x + r.width - p.px(8. + 12.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
+}
+
+/// How wide a select is that shows `value` and a count after it.
+pub fn select_counted_wide(value: &str, count: usize, scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    select_wide(value, scale_) + if count > 0 { count_pill_wide(count, scale_) + px(8.) } else { 0 }
+}
+
+fn count_pill_wide(count: usize, scale_: f64) -> i32 {
+    (Style::Count.wide(&count.to_string()) * scale_).ceil() as i32 + (12. * scale_).round() as i32
+}
+
+/// A select with a count in a pill after its value ("Notes 1 ⌄", "Review
+/// 2 ⌄"); none where the count is nought.
+pub fn select_counted(p: &mut Paint<'_, '_>, r: Rect, value: &str, count: usize, state: State, theme: &Theme) {
+    let c = &theme.chrome;
+    select(p, r, "", state, theme);
+    let words_w = (Style::Quiet.wide(value) * p.scale).ceil() as i32;
+    let x = r.x + p.px(11.);
+    p.text(Rect { x, width: words_w + 1, ..r }, value, Style::Quiet, Align::Start, ink_of(c.label, state, theme));
+    if count > 0 {
+        let w = count_pill_wide(count, p.scale);
+        let high = p.px(16.);
+        let pill = Rect { x: x + words_w + p.px(8.), y: r.y + (r.height - high) / 2, width: w, height: high };
+        p.fill(pill, 8., tint(c.label, if theme.is_dark() { 0x1c } else { 0x14 }));
+        p.text(pill, &count.to_string(), Style::Count, Align::Center, c.secondary);
+    }
 }
 
 /// Where the segments of a segmented control of `words` lie, its right

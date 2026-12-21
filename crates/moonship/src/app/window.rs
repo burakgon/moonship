@@ -1771,16 +1771,15 @@ impl Viewer {
             // that takes long is back at the diff, not at a shell.
             Outcome::File(path, line) => self.open_file(view, id, path, line),
             Outcome::Ask(text, notes) => {
-                let notes = notes.then(|| changes.origin());
-                // The notes on lines of the project's files go with the
-                // diff's, in one message.
-                let files = notes.as_ref().and_then(|_| changes.files_place()).and_then(crate::app::line_notes::InMessage::waiting);
+                // The notes on lines waiting, the diff's and the files' in
+                // one store, go in one message.
+                let files = notes.then(|| changes.files_place()).flatten().and_then(crate::app::line_notes::InMessage::waiting);
                 let text = match &files {
-                    Some(message) => crate::app::line_notes::bundle_with(changes.has_notes().then_some(text), &message.notes),
+                    Some(message) => crate::app::line_notes::bundle(&message.notes),
                     None => Ok(text),
                 };
                 match text {
-                    Ok(text) => self.ask_agent(view, id, handing::Words { text, notes: notes.filter(|_| changes.has_notes()), files }),
+                    Ok(text) => self.ask_agent(view, id, handing::Words { text, notes: None, files }),
                     Err(reason) => self.opening_failed(view, reason),
                 }
             }

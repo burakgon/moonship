@@ -989,13 +989,13 @@ fn the_review_stays_in_a_tab_with_its_line_and_notes_beside_an_unsaved_file() {
     app.click("change comment");
     app.ask("commit Clarify the title");
     app.click("change save");
-    ready(&mut app," Send 1 note to");
+    ready(&mut app," Send 1 Note to");
     open_from_diff(&mut app);
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
     app.ask("commit Unsaved draft");
     app.click("review-tab changes");
-    ready(&mut app, " Send 1 note to");
+    ready(&mut app, " Send 1 Note to");
     ready(&mut app, "change-line 1 ");
     assert!(app.ask("copy").contains("Orbit"));
     maybe_save_frame(&mut app, &host.0, "review-tabs");

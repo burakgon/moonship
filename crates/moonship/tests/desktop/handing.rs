@@ -127,7 +127,7 @@ fn of_several_agents_in_a_workspace_the_one_chosen_gets_the_words_and_the_others
     see(&mut app, &format!("\npane {layout} "));
     note(&mut app, "Cover this one too");
     // Send names the one looked at last; its chevron offers each of them.
-    see(&mut app, " Send 1 note to Codex\n");
+    see(&mut app, " Send 1 Note to Codex\n");
     app.click("notes-head more");
     assert_eq!(app.menu(), ["Codex · this Terminal", "Codex · Write the tests", "New Terminal with Codex", "Copy Notes as Text"]);
     // With nobody chosen, nothing is sent and the notes stay.
@@ -350,7 +350,7 @@ fn notes_on_lines_reach_the_agent_stay_sent_on_their_lines_and_undo_makes_them_w
     see(&mut app, "file-notes-waiting 3\n");
     // The head names the agent; its one press sends.
     see(&mut app, "\nnotes-head send ");
-    assert!(app.scene().contains(" Send 3 notes to Codex\n") && app.scene().contains(" Notes (3)\n"), "{}", app.scene());
+    assert!(app.scene().contains(" Send 3 Notes to Codex\n") && app.scene().contains(" Notes 3\n"), "{}", app.scene());
     app.click("file notessend");
     // One paste with every note, and no Return.
     takes(&mut app, &host, &codex, &["Why this line?", "notes.txt#2", "> Second", "Why second?", "notes.txt#3", "> Third", "And third"]);
@@ -382,7 +382,7 @@ fn notes_on_lines_reach_the_agent_stay_sent_on_their_lines_and_undo_makes_them_w
     assert!(!app.scene().contains("file-notes-waiting") && !app.scene().contains("notes-head send"), "{}", app.scene());
     // Resolved, one folds to a line and leaves the count.
     app.click("file resolvenote(2)");
-    see(&mut app, " Notes (2)\n");
+    see(&mut app, " Notes 2\n");
     assert_eq!(file_notes(&mut app), ["2-2 sent Why second?", "3-3 resolved folded And third"]);
     // As they are for the next window.
     drop(app);
@@ -448,7 +448,7 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     see(&mut app, "\nfile-divider right ");
     file_note(&mut app, 2, "Why second?");
     // No agent runs here: Send offers where the notes may go.
-    see(&mut app, " Send 1 note to…\n");
+    see(&mut app, " Send 1 Note to…\n");
     app.click("file notessend");
     assert_eq!(app.menu(), ["New Chat with Codex", "Copy Notes as Text"]);
     app.choose("New Chat with Codex");
@@ -494,7 +494,7 @@ fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
     file_note(&mut app, 2, "Why second?");
     // It is the workspace's one agent: the words go to it, in its prompt,
     // and the note is marked sent only then.
-    see(&mut app, " Send 1 note to Codex\n");
+    see(&mut app, " Send 1 Note to Codex\n");
     app.click("file notessend");
     let given = pasted(&host, &codex, 1);
     assert!(given.contains("notes.txt#2") && given.contains("Why second?") && !given.contains('\r'), "{given:?}");

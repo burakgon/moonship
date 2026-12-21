@@ -170,9 +170,12 @@ impl Viewer {
                     }
                     Some(Command::Quit) => return false,
                     // What is for the document in front (Find, scrolling)
-                    // has nothing here: the page stays, with what is written
-                    // in it, and nothing goes to the Terminal behind it.
-                    Some(command) if command.reach() == Reach::Document => {}
+                    // goes to the Files tab's diff where it shows; else the
+                    // page stays, with what is written in it, and nothing
+                    // goes to the Terminal behind it.
+                    Some(command) if command.reach() == Reach::Document => {
+                        let _ = page.files_command(view, event, room, self.glyphs.scale, &self.theme);
+                    }
                     // What changes the window (the sidebar, a split's size)
                     // leaves the page where it is.
                     Some(command) if matches!(command.reach(), Reach::Window | Reach::Behind) => return false,
@@ -237,16 +240,12 @@ impl Viewer {
                     }
                     menu.add(title, Offer::Pull("merge-anyway".to_owned()));
                 }
+                menu.end();
                 self.offer_at(view, menu, Some(under));
             }
             Pulled::More(under) => {
-                let mut menu = Menu::new();
-                for item in more {
-                    match item {
-                        Some((title, word)) => menu.add(title, Offer::Pull(word.to_owned())),
-                        None => menu.rule(),
-                    }
-                }
+                let mut menu = self.pull_more_menu(more);
+                menu.end();
                 self.offer_at(view, menu, Some(under));
             }
             Pulled::People(under) => {
@@ -276,6 +275,84 @@ impl Viewer {
                 self.close_pull_page(view);
                 self.open_issue(view, String::new(), number);
             }
+            Pulled::Notes(press) => self.pull_notes_press(view, &id, press),
+        }
+    }
+
+    /// The page's "…": its links and Refresh, the Files tab's View and what
+    /// the agent is told in menus beside it, and Close Pull Request… in red
+    /// at its foot.
+    fn pull_more_menu(&self, more: Vec<Option<(String, &'static str)>>) -> Menu {
+        let mut menu = Menu::new();
+        let Some(page) = &self.pull_page else { return menu };
+        for item in more {
+            match item {
+                None => menu.rule(),
+                Some((title, "view")) => {
+                    let mut sub = Menu::new();
+                    for item in page.view_items() {
+                        let Some(item) = item else {
+                            sub.rule();
+                            continue;
+                        };
+                        let offer = Offer::Pull(item.word.clone());
+                        let titled = match item.word.as_str() {
+                            "view:next" => Some("Next Change"),
+                            "view:previous" => Some("Previous Change"),
+                            "view:find" => Some("Find in All Files"),
+                            _ => None,
+                        };
+                        match (titled, item.key, item.ticked) {
+                            (Some(title), Some((key, held)), _) => sub.command(title, offer, key, held),
+                            (_, _, Some(on)) => sub.choose(item.title, on, offer),
+                            _ => sub.add(item.title, offer),
+                        }
+                    }
+                    menu.sub(title, sub);
+                }
+                Some((title, "tell")) => {
+                    let mut sub = Menu::new();
+                    for item in page.tell_menu() {
+                        match item {
+                            Some((title, ticked, word)) => sub.choose(title, ticked, Offer::Pull(word)),
+                            None => sub.rule(),
+                        }
+                    }
+                    menu.sub(title, sub);
+                }
+                Some((title, word)) => {
+                    menu.add(title, Offer::Pull(word.to_owned()));
+                    match word {
+                        "refresh" => menu.key("R"),
+                        "close" => menu.danger(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        menu
+    }
+
+    /// A press of the Files tab's notes: they go to the agent of the page's
+    /// workspace, as a diff's go to its Terminal's.
+    fn pull_notes_press(&mut self, view: View, workspace: &str, press: crate::app::line_notes::head::Press) {
+        let Some(first) = self.first_terminal(workspace) else {
+            return self.opening_failed(view, "Start an agent in this workspace first.");
+        };
+        let place = self.pull_page.as_ref().and_then(PullPage::files_notes_store);
+        self.notes_press(view, first, place, press);
+    }
+
+    /// What the head of the Files tab's diff says of its notes: read again
+    /// with every frame, as the diff in front is told.
+    fn tell_pull_notes(&mut self) {
+        let Some(place) = self.pull_page.as_ref().and_then(PullPage::files_notes_store) else { return };
+        let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
+        let (unresolved, waiting, resolved) = crate::app::line_notes::with(&place, counts);
+        let agent = self.page_terminal().and_then(|first| self.notes_target(first)).map(|(_, name)| name);
+        let saving = crate::app::line_notes::saving(&place);
+        if let Some(page) = &mut self.pull_page {
+            page.tell_files_notes(crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent, saving });
         }
     }
 
@@ -301,6 +378,7 @@ impl Viewer {
     pub(super) fn draw_pull_files(&mut self, view: View) -> Vec<Mark<'static>> {
         let room = self.pull_room();
         let mut marks = Vec::new();
+        self.tell_pull_notes();
         if let Some(page) = &mut self.pull_page {
             page.draw_files(view, room, self.glyphs.scale, &self.theme, &mut marks);
         }
