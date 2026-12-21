@@ -711,7 +711,10 @@ impl Core {
         let prompt = top.as_ref().is_some_and(|top| top.foreground == t.pid && SHELLS.contains(&top.name.as_str()));
         // What Ctrl-Z stopped gave its shell the terminal, and stays.
         let job = if prompt { sys::stopped_job(t.pid) } else { None };
-        let front = job.or(top.filter(|_| !prompt).map(|top| top.foreground)).unwrap_or(0);
+        let front = match top {
+            Some(top) if !prompt => top.foreground,
+            _ => job.or_else(|| sys::given_since(t.pid)).unwrap_or(0),
+        };
         if t.typed.front != front {
             t.typed = Typed { front, ..Typed::default() };
         }
@@ -2226,6 +2229,9 @@ impl Core {
         } else if self.layout.front(id).is_some_and(|job| sys::holds_stopped(t.pid, job)) {
             // Ctrl-Z stopped it and gave its shell the terminal: it is not
             // gone, `fg` brings it back.
+            false
+        } else if sys::given_since(t.pid).is_some() {
+            // `fg` just did.
             false
         } else if self.layout.set_front(id, None) {
             self.program_gone(id);

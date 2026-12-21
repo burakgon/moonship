@@ -207,6 +207,14 @@ pub fn front_group(program: Pid) -> Option<Pid> {
     process(program).filter(|program| program.tty.is_some() && program.foreground > 0).map(|program| program.foreground)
 }
 
+/// The job shell `shell` gave its terminal to since it was seen to have it
+/// itself. One it held stopped is told neither by that look nor by the next,
+/// for a stopped one, where `fg` comes between them: a shell gives the job
+/// the terminal first and only then lets it go on, so it is in front by now.
+pub fn given_since(shell: Pid) -> Option<Pid> {
+    front_group(shell).filter(|&front| front != shell)
+}
+
 /// Whether process `pid` is in group `group`.
 pub fn in_group(pid: Pid, group: Pid) -> bool {
     process(pid).is_some_and(|process| process.group > 0 && process.group == group)
