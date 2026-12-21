@@ -139,7 +139,154 @@
                     }
                 }
             }
+            if let at = arguments.firstIndex(of: "-MoonshipTestOpen"), at + 1 < arguments.count {
+                let steps = arguments[at + 1].split(separator: ",").map { String($0) }
+                Task { @MainActor [weak self, weak host] in
+                    guard let self, let host else { return }
+                    await self.openRoute(steps, on: host)
+                }
+            }
             return true
+        }
+
+        /// The picture lab's routes (Scripts/pictures.sh): `-MoonshipTestOpen
+        /// STEP[,STEP…]` sets the window's own navigation once the computer
+        /// has listed its Terminals, one step after the other.
+        ///
+        /// - `list`, `place:agents|inbox|tasks|issues|more`: the list column,
+        ///   the place in front.
+        /// - `chat[:NAME]`, `terminal[:NAME]`: that Terminal in front as its
+        ///   chat or as its Terminal. NAME is part of its title, any case;
+        ///   none: the first chat, or the first Terminal that holds none.
+        /// - `keyboard`: the Terminal in front takes the keyboard (a chat's
+        ///   field: `-MoonshipTestDraft WORDS`, an empty string for none);
+        ///   `nokeyboard` puts it away (`list` and `place` do so too).
+        /// - `page:changes|files|project|pull|sessions|compose|send|rename|close|copy`:
+        ///   that page of the Terminal in front.
+        /// - `sheet:settings|computers|address|computer|pairing|code|discover|keys|tasks|issues|
+        ///   resume|new-workspace|add-project|browser|screens|new-task`.
+        ///   `discover` browses the network around (Bonjour): not for the lab.
+        /// - `wait:MS`: a pause between two steps.
+        ///
+        /// A step that cannot be taken writes why to the app's tmp/MoonshipRoute.txt.
+        private func openRoute(_ steps: [String], on host: Computer) async {
+            var said = [String]()
+            defer {
+                let file = URL.temporaryDirectory.appending(path: "MoonshipRoute.txt")
+                try? (said.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+            }
+            // The computer lists its Terminals: up to 20 s.
+            for _ in 0..<200 where !(host.online && !host.terminals.isEmpty) {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard host.online, !host.terminals.isEmpty else {
+                said.append("offline: \(host.state)")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+            for step in steps {
+                let parts = step.split(separator: ":", maxSplits: 1).map { String($0) }
+                let word = parts[0]
+                let value = parts.count > 1 ? parts[1] : ""
+                if let failure = take(word, value, on: host) {
+                    said.append("\(step): \(failure)")
+                } else {
+                    said.append("\(step): done")
+                }
+                try? await Task.sleep(for: .milliseconds(word == "wait" ? max(0, Int(value) ?? 0) : 500))
+            }
+        }
+
+        /// No keyboard: where the simulator has none of its own (a UI test
+        /// turns the Mac's off), the Terminal behind the list would show one.
+        private func putKeyboardAway(_ host: Computer) {
+            host.selectedTerminal?.keyboard = false
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+
+        /// One step of a route: nil when taken, else why not.
+        private func take(_ word: String, _ value: String, on host: Computer) -> String? {
+            let chats = Set(host.layout.chats.keys).union(host.layout.talks.keys)
+            func named(_ id: TerminalID) -> Bool {
+                guard !value.isEmpty, let terminal = host.terminals[id] else { return value.isEmpty }
+                let facts = terminal.facts
+                return [facts.title, facts.name, terminal.menuName].contains {
+                    $0.localizedCaseInsensitiveContains(value)
+                }
+            }
+            func front(_ id: TerminalID) {
+                show(host)
+                select(host, id)
+                compactColumn = .detail
+            }
+            let ordered = host.layout.ordered.filter { host.terminals[$0] != nil }
+            switch word {
+            case "list":
+                homeTab = .agents
+                compactColumn = .sidebar
+                putKeyboardAway(host)
+            case "place":
+                guard let tab = HomeTab(rawValue: value) else { return "no place \(value)" }
+                homeTab = tab
+                compactColumn = .sidebar
+                putKeyboardAway(host)
+            case "nokeyboard": putKeyboardAway(host)
+            case "chat":
+                guard let id = ordered.first(where: { chats.contains($0) && named($0) }) else { return "no chat" }
+                front(id)
+                if host.layout.talks[id] != nil { host.showTalk(id, as: .chat, choosing: false) }
+            case "terminal":
+                let id =
+                    value.isEmpty
+                    ? ordered.first(where: { !chats.contains($0) }) : ordered.first(where: { named($0) })
+                guard let id else { return "no Terminal" }
+                front(id)
+                if host.layout.talks[id] != nil { host.showTalk(id, as: .terminal, choosing: false) }
+            case "keyboard":
+                guard let terminal = host.selectedTerminal else { return "no Terminal in front" }
+                terminal.keyboard = true
+            case "page":
+                guard let id = host.selected else { return "no Terminal in front" }
+                switch value {
+                case "changes": panel = .changes(host.id, id)
+                case "files": panel = .files(host.id, id)
+                case "project": panel = .project(host.id, id)
+                case "pull": panel = .pull(host.id, id)
+                case "sessions": panel = .sessions(host.id, id, nil)
+                case "compose": panel = .compose(host.id, id)
+                case "send": panel = .send(host.id, id)
+                case "rename": panel = .rename(host.id, id)
+                case "close": panel = .close(host.id, id)
+                case "copy": panel = .copyMode(host.id, id)
+                default: return "no page \(value)"
+                }
+            case "sheet":
+                switch value {
+                case "settings": panel = .settings
+                case "computers": panel = .connections
+                case "address": panel = .computer(nil)
+                case "computer": panel = .computer(host.id)
+                case "pairing": panel = .pairing
+                case "code": panel = .pairingCode
+                case "discover": panel = .discover
+                case "keys": panel = .keyBar
+                case "tasks": panel = .tasks
+                case "issues": panel = .issues(host.id, nil)
+                case "resume": panel = .resume(host.id)
+                case "new-workspace": startWorkspace()
+                case "add-project": panel = .addProject(host.id)
+                case "browser": panel = .browser(host.id)
+                case "screens": panel = .live(host.id, nil)
+                case "new-task":
+                    homeTab = .tasks
+                    compactColumn = .sidebar
+                    newTask(on: host)
+                default: return "no sheet \(value)"
+                }
+            case "wait": break
+            default: return "no step \(word)"
+            }
+            return nil
         }
     }
 

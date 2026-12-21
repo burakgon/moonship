@@ -1,0 +1,82 @@
+import XCTest
+
+/// The picture lab's hand (Scripts/pictures.sh `tap`): what a route of
+/// `-MoonshipTestOpen` cannot reach, such as an open menu, a swiped or held
+/// row, or a page pushed inside a sheet. It launches the app on the lab's
+/// computer, takes the steps it is given, then waits while the script
+/// photographs the screen. Skipped unless the script runs it.
+///
+/// Environment (pictures.sh passes them as TEST_RUNNER_…):
+/// - `MS_PICTURE_REQUEST`: `pictures-` and a name; the file of that name in
+///   this runner's tmp says "ready", the script answers with `<name>.done`.
+/// - `MS_PICTURE_ARGS`: the launch arguments, separated by a unit separator
+///   (U+001F).
+/// - `MS_PICTURE_STEPS`: steps separated by `|`:
+///   `tap:ID`, `label:TEXT` (a button or text by its label), `press:ID` (held),
+///   `swipeleft:ID`, `swiperight:ID`, `type:TEXT`, `back`, `wait:SECONDS`,
+///   `scroll` (one swipe up of what is in front). ID is an accessibility
+///   identifier; one that ends in `*` is a prefix.
+@MainActor
+final class Pictures: XCTestCase {
+    private let app = XCUIApplication()
+
+    func testPicture() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let request = environment["MS_PICTURE_REQUEST"], request.hasPrefix("pictures-"),
+            !request.contains("/")
+        else { throw XCTSkip("Run by Scripts/pictures.sh tap.") }
+        continueAfterFailure = false
+        app.launchArguments = (environment["MS_PICTURE_ARGS"] ?? "-MoonshipTestHost")
+            .split(separator: "\u{1F}").map(String.init)
+        app.launch()
+        for step in (environment["MS_PICTURE_STEPS"] ?? "").split(separator: "|").map(String.init) {
+            try take(step)
+        }
+        let directory = FileManager.default.temporaryDirectory
+        let done = directory.appendingPathComponent(request + ".done")
+        try? FileManager.default.removeItem(at: done)
+        try Data("ready".utf8).write(to: directory.appendingPathComponent(request), options: .atomic)
+        let limit = ContinuousClock.now + .seconds(120)
+        while !FileManager.default.fileExists(atPath: done.path) && ContinuousClock.now < limit {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        try? FileManager.default.removeItem(at: done)
+    }
+
+    private func element(_ id: String) -> XCUIElement {
+        let query = app.descendants(matching: .any)
+        if id.hasSuffix("*") {
+            return query.matching(NSPredicate(format: "identifier BEGINSWITH %@", String(id.dropLast()))).firstMatch
+        }
+        return query[id].firstMatch
+    }
+
+    private func found(_ id: String) throws -> XCUIElement {
+        let target = element(id)
+        guard target.waitForExistence(timeout: 12) else {
+            throw XCTSkip("No \(id) on the screen:\n\(app.debugDescription)")
+        }
+        return target
+    }
+
+    private func take(_ step: String) throws {
+        let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+        let value = parts.count > 1 ? parts[1] : ""
+        switch parts[0] {
+        case "tap": try found(value).tap()
+        case "label":
+            let target = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", value)).firstMatch
+            guard target.waitForExistence(timeout: 12) else { throw XCTSkip("No \(value):\n\(app.debugDescription)") }
+            target.tap()
+        case "press": try found(value).press(forDuration: 1.2)
+        case "swipeleft": try found(value).swipeLeft()
+        case "swiperight": try found(value).swipeRight()
+        case "type": app.typeText(value)
+        case "back": app.navigationBars.buttons.element(boundBy: 0).tap()
+        case "scroll": app.swipeUp()
+        case "wait": Thread.sleep(forTimeInterval: Double(value) ?? 1)
+        default: throw XCTSkip("No step \(step)")
+        }
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+}
