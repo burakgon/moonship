@@ -1415,11 +1415,25 @@ fn chat_and_terminal_stand_in_one_control_over_a_conversation_and_on_the_page_al
     app.ask("focus in");
     see(&mut app, "\nbutton show-terminal ");
     let forms = |scene: &str| (rect_of(scene, "button show-chat "), rect_of(scene, "button show-terminal "), scene.lines().find_map(|l| l.strip_prefix("forms strip ")).map(|l| l.split(' ').map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>()));
-    let over = forms(&app.scene());
+    // The strip places its words by a near width until a frame has measured
+    // them: read the control once it no longer moves.
+    let steady = |app: &mut App| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut was = forms(&app.scene());
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let now = forms(&app.scene());
+            if now == was || std::time::Instant::now() > deadline {
+                return now;
+            }
+            was = now;
+        }
+    };
+    let over = steady(&mut app);
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     see(&mut app, "\nbutton show-chat ");
-    let page = forms(&app.scene());
+    let page = steady(&mut app);
     // One control: Chat against Terminal, each a segment two points in
     // from its edge; the same over the conversation and on the page.
     for (chat, terminal, control) in [&over, &page] {
