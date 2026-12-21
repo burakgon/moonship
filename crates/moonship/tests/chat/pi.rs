@@ -124,9 +124,10 @@ fn a_pi_conversation_is_listed_and_goes_on_as_a_chat_with_what_was_said_in_it() 
     let (mut client, first) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"test","last":100}"#);
     let said = first.join("\n");
     assert!(said.contains("Fix the flaky list") && said.contains("Fixed: it sorts once."), "{said}");
+    // Not until it is quiet: it is that too once Pi has started, before
+    // the message goes to it.
     send(&mut client, "go on");
-    let turn = quiet(&mut client);
-    assert!(turn.contains("You said: go on"), "{turn}");
+    client.until(|l| l.contains("You said: go on"));
     assert!(log(&ms).contains(&format!("--mode rpc --session-id {SESSION}")), "{}", log(&ms));
 }
 

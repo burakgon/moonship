@@ -1830,8 +1830,20 @@ impl App {
         see(self, "\nsetting card ");
         self.ask("settings profiles");
     }
+    /// Clicks on what is named so, as soon as it is there: a window shows a
+    /// thing once it was told of it, and that is another program's to tell.
+    #[track_caller]
     fn click(&mut self, what: &str) {
-        self.ask(&format!("click-on {what}"));
+        let (command, deadline) = (format!("click-on {what}"), std::time::Instant::now() + std::time::Duration::from_secs(8));
+        loop {
+            let answer = self.answer(&command);
+            if answer.starts_with("ok") {
+                return;
+            }
+            let waits = answer.starts_with("error missing ") && std::time::Instant::now() < deadline;
+            assert!(waits, "{command}: {}", answer.replace("\\n", "\n"));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
     /// Stops the window where it is, or lets it go on.
     fn hold(&self, held: bool) {

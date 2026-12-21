@@ -355,10 +355,13 @@ fn another_computer_tells_what_its_plans_have_left() {
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
-    // Asked of its own program there, over the bridge.
-    let own = at_of(&mut app, "Claude Code");
-    see(&mut app, &format!("\npicker-left {own} warning\n"));
-    assert!(line(&mut app, &format!("pick {own} ")).ends_with(" Claude Code | 24% left"), "{}", app.scene());
+    // Asked of its own program there, over the bridge. A row that comes
+    // over it meanwhile, as Resume a Conversation, moves it down.
+    let left = |app: &mut App| {
+        let own = at_of(app, "Claude Code");
+        app.scene().contains(&format!("\npicker-left {own} warning\n")) && line(app, &format!("pick {own} ")).ends_with(" Claude Code | 24% left")
+    };
+    until(|| left(&mut app));
     assert!(pair.there.0.join("claude.args").exists() && !pair.here.0.join("claude.args").exists());
     // A page of the browser is one of this computer's.
     assert!(!app.new_tab().iter().any(|row| row == "Browser"), "{}", app.scene());
