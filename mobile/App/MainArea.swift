@@ -11,7 +11,6 @@ struct MainArea: View {
     private var immersive: Bool { host.fullScreen && host.selectedTerminal != nil }
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
-    @Environment(\.horizontalSizeClass) private var size
 
     /// A measuring session's other way: the line in the navigation bar.
 
@@ -36,7 +35,7 @@ struct MainArea: View {
             if !desktop && !immersive && host.selectedTerminal != nil {
                 // A short screen has no heading over the tabs: the line of
                 // tabs is the top, the work right under it.
-                TabStrip(host: host, short: fleet.short, ends: fleet.barHidden)
+                TabStrip(host: host, short: fleet.short)
             }
             if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls {
                 ConnectionBar(host: host)
@@ -85,13 +84,7 @@ struct MainArea: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(.primary)
-        .background {
-            if size == .compact {
-                BackTitle(waiting: fleet.waiting(besides: host), barHidden: fleet.barHidden).frame(width: 0, height: 0)
-            }
-        }
-
-        .toolbar(immersive || fleet.barHidden ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(immersive ? .hidden : .automatic, for: .navigationBar)
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .toolbar {
@@ -99,7 +92,7 @@ struct MainArea: View {
                 if fleet.short {
                     // The place is said in the list and in the menu; Changes
                     // is a button with the count of changed files.
-                    ToolbarItem(placement: fleet.barHidden ? .bottomBar : .topBarTrailing) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         ChangesButton(host: host, terminal: terminal, open: openChanges)
                     }
                 } else {
@@ -127,17 +120,16 @@ struct MainArea: View {
                     }
                 }
                 if wide && host.profile.mode == .moonship {
-                    ToolbarItem(placement: fleet.barHidden ? .bottomBar : .topBarTrailing) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button(panel.wrappedValue ? "Hide panel" : "Show panel", systemImage: "sidebar.right") {
                             panel.wrappedValue.toggle()
                         }
                         .accessibilityIdentifier("toggle-panel")
                     }
                 }
-                if !fleet.barHidden {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) { WorkspaceMenu(host: host, terminal: terminal, places: size != .compact) }
-                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                // The places are in the menu where the strip leaves them out.
+                ToolbarItem(placement: .topBarTrailing) { WorkspaceMenu(host: host, terminal: terminal, places: fleet.wide) }
                 // Where the bars' buttons stand in a column at the side, as on
                 // a Duo's cover, the ones a thumb uses most stand at its foot.
                 if fleet.sideBar {

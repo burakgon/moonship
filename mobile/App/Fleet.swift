@@ -108,8 +108,11 @@ final class Fleet {
     /// A scheduled task's form as it is being written (0.30), and each
     /// computer's tasks as last read.
     let taskDraft = TaskDraft()
-    /// The tab in front at the list's foot (0.31).
-    var homeTab = HomeTab.agents
+    /// The place in front: the selection of the window's tab view (0.32).
+    /// Only the agents' list and the inbox show the work beside them.
+    var homeTab = HomeTab.agents {
+        didSet { if oldValue != homeTab { updateVisibility() } }
+    }
     /// "New Tab" of the tabs' sheet: the strip opens its chooser once the
     /// sheet is away.
     var newTabRequested = false
@@ -131,10 +134,14 @@ final class Fleet {
     }
     var notice: String?
     var formQuestion: FormQuestion?
+    /// What a compact window shows of a place that holds the work: its list
+    /// or the work. The split views' preferred compact column (0.32).
     var compactColumn: NavigationSplitViewColumn = .sidebar {
         didSet { if oldValue != compactColumn { updateVisibility() } }
     }
-    var showsDetail: Bool { expanded || compactColumn == .detail }
+    /// Whether the work is in sight: in a place that holds it, beside the
+    /// list or over it.
+    var showsDetail: Bool { homeTab.holdsWork && (expanded || compactColumn == .detail) }
 
     private func updateVisibility() {
         guard let host = current, host.showing != showsDetail else { return }
@@ -145,18 +152,16 @@ final class Fleet {
     var visibility: NavigationSplitViewVisibility = .all
     var locked = Preferences.shared.lock
     var expanded = false
+    /// The window has room for the work as a card with a third column beside
+    /// it (about 1000 points, a tablet's); a folding phone's inner screen has
+    /// the list beside the work instead (0.32).
+    var wide = false
     /// The window is short: one thin line at the top of the work.
     var short = false
     /// The bars' buttons stand in a column at the side, as on a Duo's
     /// cover: the ones a thumb uses most go to its foot.
     var sideBar = false
 
-    /// The work's navigation bar goes where the window is short and the
-    /// bars' buttons stand at its side (a Duo's cover, an open Duo): back and
-    /// the menu stand at the two ends of the line of tabs, Changes and the
-    /// chat's switch at the foot of the side bar. Kept in the bar, they left a
-    /// band of 24 points over the tabs: one terminal row and one chat line.
-    var barHidden: Bool { short && sideBar }
     /// The list's buttons stand in its first heading, with no bar over it.
     var listBarHidden: Bool { short && sideBar }
     var roomForPanes = false {
@@ -460,6 +465,8 @@ final class Fleet {
         host.roomForPanes = roomForPanes
         host.reconcile()
         compactColumn = .detail
+        // The work stands in a place that holds it: from any other, the agents'.
+        if !homeTab.holdsWork { homeTab = .agents }
     }
 
     // An explicit Connect from a sheet, the sidebar or an empty workspace
@@ -515,8 +522,12 @@ final class Fleet {
             computers.removeAll { $0 === host }
             if host.id == focused {
                 focused = nil
+                // The next computer in front, its list in sight, in the place
+                // the computer was removed from.
+                let place = homeTab
                 if let first = computers.first { show(first) }
                 compactColumn = .sidebar
+                homeTab = place
             }
             try save()
         } catch { notice = error.localizedDescription }

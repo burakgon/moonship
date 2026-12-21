@@ -293,8 +293,11 @@ final class WindowTests: XCTestCase {
         container.addChild(root)
         container.view.addSubview(root.view)
         root.didMove(toParent: container)
+        // A folding phone's inner screen held upright (669 × 951) keeps the
+        // list beside the work (0.32): what the list leaves is too narrow
+        // for two panes side by side, so the split shows one at a time.
         for (width, height, regular, split) in [
-            (466, 678, false, false), (951, 669, true, true), (669, 951, true, true),
+            (466, 678, false, false), (951, 669, true, true), (669, 951, true, false),
             (585, 917, true, false), (951, 441, true, false), (951, 669, true, true),
             (375, 612, false, false), (466, 678, false, false),
         ] {

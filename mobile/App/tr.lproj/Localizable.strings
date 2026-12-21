@@ -1876,3 +1876,7 @@
 /* The shared kit (App/Kit): the words its pieces carry themselves. */
 "Rename Tab…" = "Yeniden Adlandır…";
 "Close Tab" = "Sekmeyi Kapat";
+/* The frame (0.32): what a place shows beside its list before a row is chosen. */
+"Choose a task" = "Bir görev seçin";
+"Choose an issue" = "Bir issue seçin";
+"Choose a row" = "Bir satır seçin";

@@ -23,8 +23,8 @@ struct MoonshipApp: App {
 struct WindowRoot: View {
     @State private var fleet: Fleet
     @State private var availableWidth: CGFloat = 0
-    /// The list was put behind its button because the screen stood upright.
-    @State private var uprightHid = false
+    /// The window without the keyboard.
+    @State private var window = CGSize.zero
     @State private var opening = true
     @State private var presented: Panel.Presentation?
 
@@ -66,11 +66,11 @@ struct WindowRoot: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicType
 
-    /// In book posture the list fills the leading half, up to the hinge,
-    /// and the workspace the other: nothing lies across the fold.
-    private var sidebarWidth: CGFloat {
+    /// In book posture a place's list fills the leading half, up to the
+    /// hinge, and what it opens the other: nothing lies across the fold.
+    private var listToHinge: CGFloat? {
         if book, let hinge, hinge > 200 { return floor(hinge) }
-        return 300
+        return nil
     }
 
     /// A person may reopen the sidebar to drag out another pane. A
@@ -80,6 +80,15 @@ struct WindowRoot: View {
         let count: Int
         let book: Bool
         let preview: Bool
+    }
+
+    /// Room for two panes side by side: the window's. On a screen held
+    /// upright and narrow (a folding phone's inner screen, 669 points) the
+    /// list now stays beside the work (0.32), which has what the list leaves.
+    private var roomForPanes: Bool {
+        let upright = window.width < 760 && window.height > window.width
+        let list = horizontal == .regular && upright && fleet.visibility != .detailOnly ? listToHinge ?? 340 : 0
+        return PaneSpace.permitsSplit(CGSize(width: window.width - list, height: window.height))
     }
 
     /// The list stays at the left of a wide screen: only full screen, which
@@ -92,39 +101,70 @@ struct WindowRoot: View {
         return Space(count: node.ids.count, book: book, preview: false)
     }
 
-    // On the cover display a collapsed split view can keep the sidebar
-    // on screen even after preferredCompactColumn changes to detail. Give
-    // narrow windows a real push/pop route, including native swipe-back.
-    @ViewBuilder private var workspace: some View {
-        if horizontal == .compact {
-            NavigationStack {
-                HomeColumn()
-                    .navigationDestination(
-                        isPresented: Binding(
-                            get: { fleet.compactColumn == .detail },
-                            set: { fleet.compactColumn = $0 ? .detail : .sidebar }
-                        )
-                    ) {
-                        detail
-                    }
+    /// One frame everywhere (0.32): the system's tab view of the five
+    /// places, which it draws in a Duo's side column and along an iPhone's
+    /// foot. Each place is a split view of its list and what a row opens.
+    private var workspace: some View {
+        TabView(selection: $fleet.homeTab) {
+            // iOS 27 gives a place's button no identifier set on its Tab:
+            // tests find it by its word in the tab bar or the side column.
+            ForEach(HomeTab.allCases) { place in
+                Tab(place.title, systemImage: place.symbol, value: place) { self.place(place) }
+                    .badge(place == .inbox ? inboxBadge : nil)
+                    .accessibilityValue(place == .inbox && fleet.inboxUnread > 0 ? Text("\(fleet.inboxUnread) unread") : Text(""))
             }
-        } else {
-            NavigationSplitView(columnVisibility: $fleet.visibility) {
-                HomeColumn(beside: true)
-                    .navigationSplitViewColumnWidth(
-                        min: book ? sidebarWidth : 260, ideal: sidebarWidth, max: book ? sidebarWidth : 360)
-            } detail: {
-                detail
+        }
+        .tint(Brand.blue)
+        .toolbarVerticalBehavior(.automatic)
+        // Each computer's list as it changes: what waits unread read anew.
+        .task(id: fleet.inboxRevisions) {
+            for host in fleet.computers where host.keepsList && host.online { _ = await host.notices() }
+        }
+    }
+
+    private var inboxBadge: Text? {
+        let unread = fleet.inboxUnread
+        return unread > 0 ? Text(verbatim: unread > 99 ? "99+" : "\(unread)") : nil
+    }
+
+    @ViewBuilder private func place(_ place: HomeTab) -> some View {
+        switch place {
+        case .agents:
+            work(in: .agents) { WorkspaceList(beside: horizontal == .regular) }
+        case .inbox:
+            work(in: .inbox) { InboxPage() }
+        case .tasks:
+            PagePlace(place: place, empty: "Choose a task", hinge: listToHinge) { ScheduledTasksPage() }
+        case .issues:
+            PagePlace(place: place, empty: "Choose an issue", hinge: listToHinge) {
+                IssuesPage(computer: fleet.current?.id, root: nil).id(fleet.current?.id)
             }
-            .navigationSplitViewStyle(.balanced)
+        case .more:
+            PagePlace(place: place, empty: "Choose a row", hinge: listToHinge) { MorePage() }
+        }
+    }
+
+    /// The agents' list and the inbox open the work: it stands beside them,
+    /// or is pushed over them, in the one of the two in front. The other
+    /// keeps its list, and what it says of its column is not heard.
+    private func work<List: View>(in place: HomeTab, @ViewBuilder list: () -> List) -> some View {
+        let column = Binding(
+            get: { fleet.homeTab == place ? fleet.compactColumn : .sidebar },
+            set: { if fleet.homeTab == place { fleet.compactColumn = $0 } })
+        return PlaceSplit(visibility: $fleet.visibility, column: column, hinge: listToHinge) {
+            list()
+        } detail: {
+            if fleet.homeTab == place { detail }
         }
     }
 
     @ViewBuilder private var detail: some View {
-        if let host = fleet.current, horizontal == .regular {
-            WideWorkspace(host: host, book: book, fold: book ? fold : 0).id(host.id)
+        // A narrow window keeps the work behind the list until a row opens it.
+        let inFront = fleet.compactColumn == .detail
+        if let host = fleet.current, fleet.wide {
+            WideWorkspace(host: host, book: book, fold: book ? fold : 0).id(host.id).hidesPlaces(inFront: inFront)
         } else if let host = fleet.current {
-            MainArea(host: host, titleAtLeadingEdge: false).id(host.id)
+            MainArea(host: host, titleAtLeadingEdge: false).id(host.id).hidesPlaces(inFront: inFront)
         } else {
             ContentUnavailableView("Choose a computer", systemImage: "laptopcomputer")
         }
@@ -213,21 +253,9 @@ struct WindowRoot: View {
             proxy.size.width
         } action: { width in
             availableWidth = width
-        }
-        // A wide screen held upright and narrow, as a folding phone's inner
-        // screen (669 points, 0.31): the list goes behind its button and the
-        // work keeps the room for its third column; on its side, back.
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.width < 760 && proxy.size.height > proxy.size.width
-        } action: { upright in
-            guard horizontal == .regular, fleet.current != nil else { return }
-            if upright, fleet.visibility != .detailOnly {
-                fleet.visibility = .detailOnly
-                uprightHid = true
-            } else if !upright, uprightHid {
-                fleet.visibility = .all
-                uprightHid = false
-            }
+            // Room for the work as a card with a third column (0.32).
+            let wide = width >= 1000
+            if fleet.wide != wide { fleet.wide = wide }
         }
         .onGeometryChange(for: CGRect?.self) { proxy in
             proxy.reservedRegions(kind: .division).first { $0.isActive && $0.frame.height > $0.frame.width }?.frame
@@ -240,6 +268,7 @@ struct WindowRoot: View {
         // tap was: the workspace's keys come back to this window.
         .onChange(of: fleet.current?.selected) { fleet.panelDismissed?() }
         .onChange(of: fleet.pendingClose == nil) { fleet.panelDismissed?() }
+        .onChange(of: roomForPanes, initial: true) { _, room in fleet.roomForPanes = room }
         .onChange(of: spaceRequest, initial: true) { _, request in
             if request != nil {
                 if fleet.visibility != .detailOnly {
@@ -256,11 +285,7 @@ struct WindowRoot: View {
         }
         .background {
             Color.clear
-                .onGeometryChange(for: Bool.self) { proxy in
-                    PaneSpace.permitsSplit(proxy.size)
-                } action: {
-                    fleet.roomForPanes = $0
-                }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }
                 .ignoresSafeArea(.keyboard)
             NavigationEvents(fleet: fleet)
         }

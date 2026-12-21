@@ -1,8 +1,9 @@
 import MoonshipBridge
 import SwiftUI
 
-/// The five places at the foot of the list (0.31), each said in a word:
-/// the agents' list, the bell's list, scheduled tasks, issues, and the rest.
+/// The five places of the window (0.32), each said in a word: the agents'
+/// list, the bell's list, scheduled tasks, issues, and the rest. The system
+/// draws them: in a Duo's side column, along an iPhone's foot.
 enum HomeTab: String, CaseIterable, Identifiable {
     case agents, inbox, tasks, issues, more
     var id: Self { self }
@@ -23,95 +24,91 @@ enum HomeTab: String, CaseIterable, Identifiable {
         case .inbox: "tray"
         case .tasks: "clock"
         case .issues: "smallcircle.filled.circle"
-        case .more: "ellipsis"
+        case .more: "square.grid.2x2"
         }
     }
+
+    /// The places whose rows open the work: it stands beside their list, or
+    /// over it on a narrow screen.
+    var holdsWork: Bool { self == .agents || self == .inbox }
 }
 
 extension EnvironmentValues {
-    /// A page stands in one of the tabs, not in a sheet: no Close.
+    /// A page stands in one of the places, not in a sheet: no Close.
     @Entry var asTab = false
 }
 
-/// The list's column: the tab in front, the bar of tabs under it. On a
-/// phone it is the first page; beside the work, the column at the left.
-struct HomeColumn: View {
-    var beside = false
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
-        // Under the page, never over it: a page's own field at its foot
-        // stands above the bar.
-        VStack(spacing: 0) {
-            content.environment(\.asTab, true).frame(maxHeight: .infinity)
-            HomeTabBar()
-        }
+extension Fleet {
+    /// What waits unread, for the Inbox's badge: the bell's own unread where
+    /// it was read with the kinds named (0.31), else the Sidebar's count,
+    /// which leaves the new kinds out.
+    var inboxUnread: Int {
+        computers.filter(\.keepsList).reduce(0) { $0 + Int($1.inboxUnread ?? $1.layout.list?.unread ?? 0) }
     }
 
-    @ViewBuilder private var content: some View {
-        switch fleet.homeTab {
-        case .agents: WorkspaceList(beside: beside)
-        case .inbox: InboxPage()
-        case .tasks: ScheduledTasksPage()
-        case .issues: IssuesPage(computer: fleet.current?.id, root: nil).id(fleet.current?.id)
-        case .more: MorePage()
+    /// Each computer's list as it changes: its unread read anew.
+    var inboxRevisions: [UInt64] {
+        computers.filter { $0.keepsList && $0.online }.map { $0.layout.list?.revision ?? 0 }
+    }
+}
+
+/// A place (0.32): its list, and what a row opens. Where the window is
+/// regular the two stand side by side, the list about 340 points wide, or up
+/// to the hinge of a book; where it is compact the list pushes what it opens.
+struct PlaceSplit<List: View, Detail: View>: View {
+    @Binding var visibility: NavigationSplitViewVisibility
+    @Binding var column: NavigationSplitViewColumn
+    /// The list's width in book posture: up to the hinge.
+    var hinge: CGFloat?
+    @ViewBuilder var list: List
+    @ViewBuilder var detail: Detail
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
+            list.environment(\.asTab, true)
+                .navigationSplitViewColumnWidth(min: hinge ?? 300, ideal: hinge ?? 340, max: hinge ?? 380)
+        } detail: {
+            // What a row opens keeps a phone's width at least: then the list
+            // stays beside it on a screen held upright, as a Duo's inner
+            // screen (669 points), where the system would lay the list over it.
+            detail.navigationSplitViewColumnWidth(min: 320, ideal: 640)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .tint(.primary)
+    }
+}
+
+/// A place whose rows open pages: tasks, issues, and the rest. Its list
+/// keeps its own column; beside it, before a row is chosen, what to do.
+struct PagePlace<List: View>: View {
+    let place: HomeTab
+    let empty: LocalizedStringKey
+    var hinge: CGFloat?
+    @ViewBuilder var list: List
+    @State private var visibility = NavigationSplitViewVisibility.all
+    @State private var column = NavigationSplitViewColumn.sidebar
+
+    var body: some View {
+        PlaceSplit(visibility: $visibility, column: $column, hinge: hinge) {
+            list
+        } detail: {
+            ContentUnavailableView(empty, systemImage: place.symbol)
         }
     }
 }
 
-/// The bar of tabs: a symbol and its word each, Inbox with what is unread.
-struct HomeTabBar: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var type
+extension View {
+    /// The session, or a page with its main action at its foot, stands alone
+    /// on a narrow screen: the places go while it is in front (0.32). What
+    /// a split view keeps behind its list says so with `inFront`.
+    func hidesPlaces(inFront: Bool = true) -> some View { modifier(HidesPlaces(inFront: inFront)) }
+}
 
-    /// The bell's own unread where it was read with the kinds named (0.31),
-    /// else the Sidebar's count, which leaves the new kinds out.
-    private var unread: Int {
-        fleet.computers.filter(\.keepsList).reduce(0) { $0 + Int($1.inboxUnread ?? $1.layout.list?.unread ?? 0) }
-    }
-
-    /// Each computer's list as it changes: its unread read anew.
-    private var revisions: [UInt64] {
-        fleet.computers.filter { $0.keepsList && $0.online }.map { $0.layout.list?.revision ?? 0 }
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(HomeTab.allCases) { tab in
-                let chosen = fleet.homeTab == tab
-                Button {
-                    fleet.homeTab = tab
-                } label: {
-                    VStack(spacing: 3) {
-                        HStack(spacing: 4) {
-                            Image(systemName: tab.symbol).font(.system(size: 18, weight: chosen ? .semibold : .regular))
-                            if tab == .inbox, unread > 0 {
-                                Text(verbatim: unread > 99 ? "99+" : "\(unread)").font(.caption2.weight(.bold))
-                                    .monospacedDigit().foregroundStyle(.white).padding(.horizontal, 5)
-                                    .frame(minHeight: 16).background(Ink.failed, in: .capsule)
-                            }
-                        }
-                        .frame(height: 22)
-                        Text(tab.title).font(.caption.weight(chosen ? .semibold : .regular))
-                            .lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.6 : 0.85)
-                    }
-                    .foregroundStyle(chosen ? Color.primary : Ink.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 50).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(tab.title))
-                .accessibilityValue(tab == .inbox && unread > 0 ? Text("\(unread) unread") : Text(""))
-                .accessibilityAddTraits(chosen ? .isSelected : [])
-                .accessibilityIdentifier("home-tab-" + tab.rawValue)
-            }
-        }
-        .padding(.horizontal, 4).padding(.top, 4)
-        .background(theme.backdrop)
-        .task(id: revisions) {
-            for host in fleet.computers where host.keepsList && host.online { _ = await host.notices() }
-        }
-        .overlay(alignment: .top) { Rectangle().fill(Ink.rule).frame(height: 1 / 3) }
+private struct HidesPlaces: ViewModifier {
+    let inFront: Bool
+    @Environment(\.horizontalSizeClass) private var size
+    func body(content: Content) -> some View {
+        content.toolbarVisibility(inFront && size == .compact ? .hidden : .automatic, for: .tabBar)
     }
 }
 

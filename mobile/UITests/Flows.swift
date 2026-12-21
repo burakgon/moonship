@@ -30,7 +30,10 @@ final class Flows: XCTestCase {
             XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
             return
         }
-        let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
+        // The strip of a wide window (from about 1000 points, 0.32), else the line with "N tabs".
+        let tabs = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["workspace-tabs", "workspace-tabs-count"])
+        ).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 12), app.debugDescription)
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
@@ -69,7 +72,7 @@ final class Flows: XCTestCase {
         let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
         // By its place: a tab past the edge, asked whether it can be pressed, fails the flow. The strip
         // reaches up under the title, where a swipe goes back to the list: the finger goes along the tabs.
-        for _ in 0..<3 where shell.exists && shell.frame.midX < tabs.frame.minX {
+        for _ in 0..<3 where shell.exists && tabs.exists && shell.frame.midX < tabs.frame.minX {
             let (corner, y) = (app.coordinate(withNormalizedOffset: .zero), shell.frame.midY)
             corner.withOffset(CGVector(dx: tabs.frame.minX + 40, dy: y)).press(
                 forDuration: 0.05, thenDragTo: corner.withOffset(CGVector(dx: tabs.frame.maxX - 40, dy: y)))
@@ -106,14 +109,11 @@ final class Flows: XCTestCase {
         ).firstMatch.waitForExistence(timeout: timeout)
     }
 
-    /// Back to the list of workspaces from a workspace.
+    /// Back to the list of workspaces from a workspace: the system's back,
+    /// in the navigation bar or a Duo's side column (0.32).
     private func showList() {
         let back = app.buttons["BackButton"].firstMatch
-        let line = app.buttons["workspace-back"].firstMatch
-        if back.exists && back.isHittable { back.tap() } else if line.exists && line.isHittable {
-            // Its middle, not its corner: on a Duo's cover the corner is the display's rounded edge.
-            line.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).tap()
-        }
+        if back.exists && back.isHittable { back.tap() }
         if !app.buttons["new-workspace"].waitForExistence(timeout: 3) {
             // Back as a thumb goes: from the screen's left edge.
             let window = app.windows.firstMatch
@@ -3701,14 +3701,20 @@ final class Flows: XCTestCase {
         let rows = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.buttons["list-computers"].exists && app.buttons["list-settings"].exists)
+        // The computer at the list's head, the five places the system draws (0.32).
+        XCTAssertTrue(element("list-computer").exists && place("more").exists, app.debugDescription)
         XCTAssertTrue(element("workspace-search").exists)
         capture("Workspaces", fold: false)
         rows.firstMatch.tap()
-        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 8), app.debugDescription)
+        let top = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["workspace-tabs", "workspace-tabs-count"])
+        ).firstMatch
+        XCTAssertTrue(top.waitForExistence(timeout: 8), app.debugDescription)
         // A wide screen keeps the list beside the workspace: no way back is needed.
         guard !app.buttons["new-workspace"].isHittable else { return }
+        // The system's back, and the places out of the way under the work.
         XCTAssertTrue(app.buttons["BackButton"].exists)
+        XCTAssertFalse(place("agents").exists, app.debugDescription)
         // The system's back gesture from the left edge, over the terminal:
         // the terminal's own scrolling waits for it.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.45))
@@ -5686,6 +5692,11 @@ final class Flows: XCTestCase {
         let device = XCUIDevice.shared
         device.orientation = .landscapeLeft
         defer { device.orientation = .portrait }
+        // The card and its third column need about 1000 points; an open Duo
+        // has the list beside the work instead (0.32).
+        guard app.windows.firstMatch.frame.width >= 1000 else {
+            throw XCTSkip("Only a window of about 1000 points shows the card and the panel.")
+        }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(element("workspace-tabs").exists)
         // The panel stands beside the card only where the terminal keeps 80
@@ -5836,9 +5847,9 @@ final class Flows: XCTestCase {
         XCTAssertTrue(tabs.waitForExistence(timeout: 10), app.debugDescription)
         sleep(2)
         capture("06 Workspace", fold: false)
-        // On a phone the edge swipe goes back to the list, also where the
-        // work has no navigation bar.
-        if app.buttons["workspace-back"].firstMatch.exists {
+        // On a phone the edge swipe goes back to the list: the system's,
+        // where the work was pushed over it (0.32).
+        if app.buttons["BackButton"].firstMatch.exists {
             let window = app.windows.firstMatch
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5)).press(
                 forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
@@ -6236,7 +6247,7 @@ final class Flows: XCTestCase {
     /// history, a run its plan stopped among them.
     private func taskPictures(_ said: String) {
         backToList()
-        let tasks = app.buttons["home-tab-tasks"].firstMatch
+        let tasks = place("tasks")
         guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
         tasks.tap()
         let nightly = app.descendants(matching: .any).matching(
@@ -6265,7 +6276,7 @@ final class Flows: XCTestCase {
     private func formPictures(_ said: String) {
         let turkish = !said.isEmpty
         backToList()
-        let tasks = app.buttons["home-tab-tasks"].firstMatch
+        let tasks = place("tasks")
         guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
         tasks.tap()
         let new = app.buttons["task-new"].firstMatch
@@ -6513,15 +6524,31 @@ final class Flows: XCTestCase {
         capture("iPad, a chat at work", fold: false)
     }
 
-    /// One of the list's tabs (0.31), back from a page pushed over it first.
+    /// One of the window's five places (0.32), back from what was pushed
+    /// over it first: a narrow screen hides the places under the work.
     private func homeTab(_ name: String) {
-        let tab = app.buttons["home-tab-" + name].firstMatch
-        for _ in 0..<3 where !tab.exists {
-            let back = app.navigationBars.buttons.element(boundBy: 0)
-            if back.exists { back.tap() } else { putAway() }
+        let tab = place(name)
+        for _ in 0..<3 where !(tab.exists && tab.isHittable) {
+            let back = app.buttons["BackButton"].firstMatch
+            if back.exists && back.isHittable { back.tap() } else { putAway() }
             sleep(1)
         }
         if tab.waitForExistence(timeout: 4) { tab.tap() }
+    }
+
+    /// A place's button, which the system draws in the tab bar or in a Duo's
+    /// side column. iOS 27 gives it no identifier set on its Tab: it is
+    /// found by its word, in either language, and its symbol.
+    private func place(_ name: String) -> XCUIElement {
+        let places: [String: ([String], String)] = [
+            "agents": (["Agents", "Ajanlar"], "sparkle"), "inbox": (["Inbox", "Gelen"], "tray"),
+            "tasks": (["Tasks", "Görevler"], "clock"),
+            "issues": (["Issues", "Issue’lar"], "smallcircle.filled.circle"),
+            "more": (["More", "Diğer"], "square.grid.2x2"),
+        ]
+        let (words, symbol) = places[name] ?? ([name], name)
+        return app.buttons.matching(NSPredicate(format: "label IN %@", words))
+            .containing(NSPredicate(format: "identifier BEGINSWITH %@", symbol)).firstMatch
     }
 
     /// 0.31's drawing, screen by screen: the tabs, a chat in words, the
@@ -6532,7 +6559,7 @@ final class Flows: XCTestCase {
         sleep(1)
         capture("Tabs, the list" + said, fold: false)
         for (tab, name) in [("more", "More"), ("inbox", "Inbox"), ("tasks", "Tasks"), ("issues", "Issues")] {
-            let button = app.buttons["home-tab-" + tab].firstMatch
+            let button = place(tab)
             if button.waitForExistence(timeout: 5) {
                 button.tap()
                 sleep(3)

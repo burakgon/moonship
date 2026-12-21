@@ -28,7 +28,6 @@ struct KeyStrip: View {
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
-    @Environment(\.horizontalSizeClass) private var widthClass
     @ScaledMetric(relativeTo: .subheadline) private var scaledHeight: CGFloat = 44
     private var keyHeight: CGFloat { min(74, scaledHeight) }
     /// The band's height: on a short screen as little room around the keys
@@ -75,8 +74,8 @@ struct KeyStrip: View {
                                 Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
                                 KeyBand(minimum: keyHeight, keys: secondary).frame(width: hinge.length(first: false))
                             }
-                        } else if widthClass == .regular {
-                            // A wide screen has every key in sight (0.31).
+                        } else if fleet.wide {
+                            // A wide window has every key in sight (0.31, 0.32).
                             KeyBand(minimum: keyHeight) { width in
                                 primary(width)
                                 secondary(width)
@@ -106,7 +105,7 @@ struct KeyStrip: View {
     /// bar's settings.
     private var more: some View {
         let layout = preferences.keyBar
-        let rest = widthClass == .regular ? [] : layout.keys(leftSide: false)
+        let rest = fleet.wide ? [] : layout.keys(leftSide: false)
         return Menu {
             Button(terminal.keyboard ? "Hide Keyboard" : "Show Keyboard",
                    systemImage: terminal.keyboard ? "keyboard.chevron.compact.down" : "keyboard") {

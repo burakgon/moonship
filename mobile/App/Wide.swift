@@ -29,7 +29,8 @@ struct WideWorkspace: View {
                 .clipShape(.rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
                 .frame(maxWidth: formWhole ? 0 : .infinity).opacity(formWhole ? 0 : 1)
-                .accessibilityHidden(formWhole)
+                // Under the form, out of reach of a touch too.
+                .accessibilityHidden(formWhole).allowsHitTesting(!formWhole)
             if fleet.taskDraft.open && !book {
                 // A task's form in the third column, as drawn (0.31).
                 // The inner screen of a folding phone gives the form the work's

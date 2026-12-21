@@ -33,18 +33,15 @@ struct TabStrip: View {
     let host: Computer
     /// A short screen: the line is the top, thinner.
     var short = false
-    /// No navigation bar over it: back (or the list) at its start, the
-    /// workspace's menu at its end.
-    var ends = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
-    @Environment(\.horizontalSizeClass) private var widthClass
     @State private var choosing = false
     @State private var showingTabs = false
     @State private var after: (() -> Void)?
     /// How wide the column of the tabs is: the popover is no wider.
     @State private var column: CGFloat = 400
-    private var wide: Bool { widthClass == .regular }
+    /// The strip of a wide window, where the work is a card (0.32).
+    private var wide: Bool { fleet.wide }
 
     private struct Tab: Identifiable {
         let id: TerminalID
@@ -110,7 +107,6 @@ struct TabStrip: View {
     private var phoneLine: some View {
         let count = tabs.count
         return HStack(spacing: 0) {
-            if ends { start }
             if let tab = tabs.first(where: { $0.target == host.selected }), let terminal = host.terminals[tab.target] {
                 // The tab in front, by its name: a press opens the tabs too.
                 Button {
@@ -122,7 +118,7 @@ struct TabStrip: View {
                         Text(verbatim: title(tab, terminal)).lineLimit(1).truncationMode(.tail)
                     }
                     .font(.subheadline.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .padding(.leading, ends ? 2 : 14).frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
+                    .padding(.leading, 14).frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -149,11 +145,6 @@ struct TabStrip: View {
             .buttonStyle(.plain).padding(.horizontal, 4)
             .accessibilityHint(Text("The workspace's tabs and its places"))
             .accessibilityIdentifier("workspace-tabs-count")
-            if ends, let terminal = host.selectedTerminal {
-                WorkspaceMenu(host: host, terminal: terminal, places: false).labelStyle(.iconOnly)
-                    .font(.system(size: 17)).frame(width: 40, height: line).contentShape(.rect)
-                    .padding(.trailing, 4)
-            }
         }
         .frame(height: line)
         .sheet(isPresented: $showingTabs, onDismiss: {
@@ -183,7 +174,6 @@ struct TabStrip: View {
 
     private var strip: some View {
         HStack(spacing: 0) {
-            if ends { start }
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
@@ -204,12 +194,7 @@ struct TabStrip: View {
                 }
             }
             // Always in sight, however many tabs there are.
-            if host.online { newTab.padding(.trailing, ends ? 0 : 4) }
-            if ends, let terminal = host.selectedTerminal {
-                WorkspaceMenu(host: host, terminal: terminal).labelStyle(.iconOnly)
-                    .font(.system(size: 17)).frame(width: 40, height: line).contentShape(.rect)
-                    .padding(.trailing, 4)
-            }
+            if host.online { newTab.padding(.trailing, 4) }
         }
         .frame(height: line)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
@@ -272,31 +257,6 @@ struct TabStrip: View {
         .contextMenu {
             Button("Close file", systemImage: "xmark") { host.closeDocument(item.draft, in: item.terminal) }
                 .disabled(item.draft.busy)
-        }
-    }
-
-    /// The start of a line with no bar over it: back to the list, with how
-    /// many wait there, on a phone; the list again where it was put away.
-    @ViewBuilder private var start: some View {
-        if !wide {
-            let waiting = fleet.waiting(besides: host)
-            Button {
-                fleet.compactColumn = .sidebar
-            } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                }
-                .padding(.leading, 10).padding(.trailing, 6).frame(minWidth: 40, minHeight: line).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-                waiting > 0 ? String(localized: "Workspaces, \(waiting) waiting") : String(localized: "Workspaces")
-            )
-            .accessibilityIdentifier("workspace-back")
-        } else if fleet.visibility == .detailOnly {
-            Button("Show list", systemImage: "sidebar.left") { fleet.visibility = .all }
-                .labelStyle(.iconOnly).font(.system(size: 17)).frame(width: 44, height: line).contentShape(.rect)
-                .accessibilityIdentifier("show-list")
         }
     }
 

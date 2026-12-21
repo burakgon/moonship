@@ -63,6 +63,8 @@ extension Fleet {
             keys.append(WorkspaceKey(title: String(localized: title), input: input, flags: flags, action: action))
         }
         bind("Search", "p") {
+            // The search is the agents' list's.
+            self.homeTab = .agents
             self.compactColumn = .sidebar
             self.searchRequested += 1
         }
@@ -158,10 +160,8 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
 
     override var canBecomeFirstResponder: Bool { true }
 
-    /// The size class follows the window's width, not the device's name: a
-    /// Duo's cover is one column, its inner screen two, and so is a tablet's
-    /// window from 600 points; a phone on its side stays one.
-    private var widthClass: UIUserInterfaceSizeClass?
+    // The size class is the system's (0.32): a Duo's cover is compact, its
+    // inner screen regular, as a tablet's window is.
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         fit()
@@ -175,11 +175,6 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
     private func fit() {
         let size = view.bounds.size
         guard size.width > 0, size.height > 0 else { return }
-        let wanted: UIUserInterfaceSizeClass = PaneSpace.twoColumns(size) ? .regular : .compact
-        if widthClass != wanted, let scene = view.window?.windowScene {
-            widthClass = wanted
-            scene.traitOverrides.horizontalSizeClass = wanted
-        }
         let fleet = rootView.fleet
         let short = PaneSpace.short(size)
         if fleet.short != short { fleet.short = short }
