@@ -193,17 +193,23 @@ fn cut(style: Style, text: &str, room: i32, scale_: f64) -> String {
     if wide(style, text, scale_) <= room {
         return text.to_owned();
     }
-    let mut kept: String = text.to_owned();
-    loop {
-        kept.pop();
-        let shown = format!("{}…", kept.trim_end());
-        if kept.is_empty() {
-            return if wide(style, "…", scale_) <= room { "…".into() } else { String::new() };
-        }
-        if wide(style, &shown, scale_) <= room {
-            return shown;
+    // The longest start that fits with its ellipsis, found by halves: a long
+    // text is measured a dozen times, not once for each of its letters.
+    let shown = |end: usize| format!("{}…", text[..end].trim_end());
+    let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).skip(1).collect();
+    let (mut fits, mut over) = (0, ends.len());
+    while fits < over {
+        let mid = (fits + over).div_ceil(2);
+        if wide(style, &shown(ends[mid - 1]), scale_) <= room {
+            fits = mid;
+        } else {
+            over = mid - 1;
         }
     }
+    if fits > 0 {
+        return shown(ends[fits - 1]);
+    }
+    if wide(style, "…", scale_) <= room { "…".into() } else { String::new() }
 }
 
 /// What a notice or a bit of a head's state is about: given where it is
@@ -1420,6 +1426,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn words_are_cut_to_the_longest_start_that_fits_with_its_ellipsis() {
+        // One letter at a time, as words were cut before: the answer the
+        // search by halves must give.
+        let one_by_one = |text: &str, room: i32| {
+            if wide(Style::Message, text, SCALE) <= room {
+                return text.to_owned();
+            }
+            let mut kept = text.to_owned();
+            loop {
+                kept.pop();
+                let shown = format!("{}…", kept.trim_end());
+                if kept.is_empty() {
+                    return if wide(Style::Message, "…", SCALE) <= room { "…".into() } else { String::new() };
+                }
+                if wide(Style::Message, &shown, SCALE) <= room {
+                    return shown;
+                }
+            }
+        };
+        for text in ["Rename the socket", "İş ağacı çok uzun bir ad", "a  b   c ", "🙂🙂🙂 moons", "x", ""] {
+            for room in [0, 6, 12, 24, 48, 96, 160, 320, 640] {
+                assert_eq!(cut(Style::Message, text, room, SCALE), one_by_one(text, room), "{text:?} in {room}");
+            }
+        }
+        // What the Core gives back whole, as a refused field of 4,096 bytes.
+        let long = "every day at nine ".repeat(240);
+        let shown = cut(Style::Message, &long, px(300.), SCALE);
+        assert!(shown.ends_with('…') && wide(Style::Message, &shown, SCALE) <= px(300.), "{shown}");
     }
 
     #[test]

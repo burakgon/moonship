@@ -79,7 +79,7 @@ fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
     assert!(words(&mut ui).contains(" Is this meant? | its lines changed\n"), "{}", words(&mut ui));
     ui.keep_notes();
     let sent = ui.noted().unwrap();
-    assert!(sent.contains("\n1. src/İş.rs#4\n> new\n\nIs this meant?\n"), "{sent}");
+    assert!(sent.contains("\n1. src/İş.rs#4\n> +new\n\nIs this meant?\n"), "{sent}");
     // And back again, as after an undo.
     ui.arrived(1, Ok(diff("src/İş.rs", 4, FIRST)), true);
     assert!(!ui.review.notes[0].lost && ui.review.notes[0].start == 2);
@@ -97,7 +97,7 @@ fn nothing_is_taken_from_under_the_hands() {
     // They are not: what is in view waits until they are let go of.
     ui.arrived(1, Ok(diff("src/İş.rs", 3, OTHER)), true);
     assert_eq!((ui.diff.as_ref().unwrap().patch.digest, ui.span()), ([2; 32], Some((5, 5))));
-    assert_eq!(ui.quoted().unwrap(), "src/İş.rs#4\n> new\n");
+    assert_eq!(ui.quoted().unwrap(), "src/İş.rs#4\n> +new\n");
     ui.clear_choice();
     ui.release();
     assert_eq!(ui.diff.as_ref().unwrap().patch.digest, [3; 32]);

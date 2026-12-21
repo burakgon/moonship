@@ -91,7 +91,9 @@ impl Viewer {
             (crate::app::question::Tone::Plain, "It does not delete the folder or its workspaces.".to_owned()),
         ];
         let words = crate::app::question::Words { card: "remove-project card", cancel: "cancel", accept: "remove" };
-        let question = crate::app::question::Question::new(words, format!("Remove “{}” from Moonship?", crate::app::text_field::visible(&name)), lines, "Remove");
+        let mut question = crate::app::question::Question::new(words, format!("Remove “{}” from Moonship?", crate::app::text_field::visible(&name)), lines, "Remove");
+        // Its settings here go: Return alone removes nothing.
+        question.hesitate();
         self.ask(view, super::confirm::Matter::RemoveProject { tab, root }, question);
     }
 

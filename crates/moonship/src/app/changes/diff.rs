@@ -184,11 +184,17 @@ impl Diff {
         };
         let (from, to) = (number(&self.lines[first]), number(&self.lines[last]));
         let place = if from == to { from } else { format!("{from}–{to}") };
-        // The lines as they read, as a file's notes quote them: the diff's
-        // signs are its drawing's, not the code's.
+        // Each line with its sign, as the agent reads them in a diff's
+        // fence: which went and which came is part of what is asked.
         let mut text = String::new();
         for line in &self.lines[first..=last] {
-            text.push_str(&format!("> {}\n", line.text));
+            let mark = match line.kind {
+                Kind::Add => "+",
+                Kind::Remove => "-",
+                Kind::Context => " ",
+                _ => "",
+            };
+            text.push_str(&format!("> {mark}{}\n", line.text));
             if text.len() > crate::consult::QUESTION - 1024 {
                 return Err("That is too much for one message. Choose fewer lines.");
             }
@@ -290,10 +296,10 @@ mod tests {
     #[test]
     fn an_agent_gets_the_place_and_a_person_copies_the_code() {
         let diff = diff("@@ -3,2 +3,2 @@\n-previous\n+new\n one\n@@ -17 +18 @@\n-old\n+next\n");
-        assert_eq!(diff.selection(1, 2).unwrap(), ("src/app.rs#3 (old)–#3".into(), "> previous\n> new\n".into()));
+        assert_eq!(diff.selection(1, 2).unwrap(), ("src/app.rs#3 (old)–#3".into(), "> -previous\n> +new\n".into()));
         assert_eq!(diff.selection(2, 2).unwrap().0, "src/app.rs#3");
         // A heading stands for its lines, and for those alone.
-        assert_eq!(diff.selection(0, 0).unwrap().1, "> previous\n> new\n> one\n");
+        assert_eq!(diff.selection(0, 0).unwrap().1, "> -previous\n> +new\n>  one\n");
         assert_eq!(diff.selection(4, 4).unwrap().0, "src/app.rs#17 (old)–#18");
         assert_eq!(diff.plain(1, 4), "previous\nnew\none");
     }

@@ -695,7 +695,12 @@ impl Talks {
             }
             Event::Drop { items, .. } => {
                 let paths: Vec<String> = items.iter().filter_map(|i| if let Dropped::File(p) = i { Some(p.clone()) } else { None }).collect();
-                talk.attach(&paths);
+                // An answer in one's own words takes no files, as a paste of
+                // them does not: attaching would put its words out of sight
+                // while the keys still write in them.
+                if !talk.writing_own() {
+                    talk.attach(&paths);
+                }
                 for item in items {
                     if let Dropped::Text(t) = item {
                         talk.insert(t);

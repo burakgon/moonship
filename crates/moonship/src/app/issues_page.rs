@@ -1363,6 +1363,9 @@ impl IssuesPage {
                 self.milestone = None;
                 self.chosen = None;
                 self.shown = None;
+                // The issue being edited is the old project's: its words go
+                // with it, never onto an issue of the project now shown.
+                self.editing = None;
             }
             Which::State => self.state = STATES.iter().map(|(v, _)| *v).find(|s| *s == value).unwrap_or("open"),
             Which::Who => self.who = value.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(39).collect(),
