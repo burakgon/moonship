@@ -3,10 +3,10 @@ import SwiftUI
 /// The workspace's tabs as one slim strip, for the bar's row (or the cover's
 /// first row): each tab its sign and its name, the open one on a field plane
 /// of its own. It scrolls; the tab it cuts at the end fades out, and the open
-/// tab is brought to the middle. A long press offers Rename and Close.
+/// tab is brought to the middle. A long press offers Rename and Close, or
+/// the caller's own menu of the tab.
 ///
-/// The product's older strip is `TabStrip` (TabStrip.swift); this one
-/// replaces it screen by screen and then takes the place of its callers.
+/// The session's strip (`TabStrip`) draws the workspace's tabs with it.
 struct TabChips<ID: Hashable>: View {
     struct Item: Identifiable {
         let id: ID
@@ -17,20 +17,28 @@ struct TabChips<ID: Hashable>: View {
         var shell = false
         /// The accessibility identifier the tests find it by ("workspace-tab-<id>").
         var testID: String?
+        /// A symbol of its own in place of the sign, as a file open in a tab has.
+        var symbol: String?
+        /// What goes on there, which VoiceOver says after the name.
+        var value: String?
     }
 
     let tabs: [Item]
     @Binding var selected: ID
     var rename: ((ID) -> Void)?
     var close: ((ID) -> Void)?
+    /// What a long press offers where a tab has more than Rename and Close.
+    var menu: ((ID) -> AnyView)?
 
     init(
-        tabs: [Item], selected: Binding<ID>, rename: ((ID) -> Void)? = nil, close: ((ID) -> Void)? = nil
+        tabs: [Item], selected: Binding<ID>, rename: ((ID) -> Void)? = nil, close: ((ID) -> Void)? = nil,
+        menu: ((ID) -> AnyView)? = nil
     ) {
         self.tabs = tabs
         self._selected = selected
         self.rename = rename
         self.close = close
+        self.menu = menu
     }
 
     var body: some View {
@@ -39,6 +47,16 @@ struct TabChips<ID: Hashable>: View {
                 .onAppear { reader.scrollTo(selected, anchor: .center) }
                 .onChange(of: selected) { _, now in
                     withAnimation { reader.scrollTo(now, anchor: .center) }
+                }
+                // A bar lays its item out more than once, and a tab may come or
+                // go beside the open one: it is brought to the middle again.
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.width
+                } action: { _ in
+                    reader.scrollTo(selected, anchor: .center)
+                }
+                .onChange(of: tabs.map(\.id)) {
+                    reader.scrollTo(selected, anchor: .center)
                 }
         }
     }
@@ -69,7 +87,9 @@ struct TabChips<ID: Hashable>: View {
             selected = tab.id
         } label: {
             HStack(spacing: 5) {
-                if tab.shell {
+                if let symbol = tab.symbol {
+                    Image(systemName: symbol).font(.caption).accessibilityHidden(true)
+                } else if tab.shell {
                     Image(systemName: "apple.terminal").font(.caption).accessibilityHidden(true)
                 } else {
                     StatusGlyph(state: tab.sign, size: 13)
@@ -86,15 +106,20 @@ struct TabChips<ID: Hashable>: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(Text(verbatim: tab.value ?? ""))
         .accessibilityAddTraits(on ? .isSelected : [])
         .identified(tab.testID)
         .id(tab.id)
         .contextMenu {
-            if let rename {
-                Button { rename(tab.id) } label: { Label("Rename Tab…", systemImage: "pencil") }
-            }
-            if let close {
-                Button(role: .destructive) { close(tab.id) } label: { Label("Close Tab", systemImage: "xmark") }
+            if let menu {
+                menu(tab.id)
+            } else {
+                if let rename {
+                    Button("Rename Tab…", systemImage: "pencil") { rename(tab.id) }
+                }
+                if let close {
+                    Button("Close Tab", systemImage: "xmark", role: .destructive) { close(tab.id) }
+                }
             }
         }
     }

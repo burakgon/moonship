@@ -11,14 +11,51 @@ struct MainArea: View {
     private var immersive: Bool { host.fullScreen && host.selectedTerminal != nil }
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
+    @Environment(\.scenePhase) private var phase
+    /// Where the bars' items stand in a column at the side, as on a Duo.
+    @Environment(\.toolbarVerticalEdge) private var barEdge
+    @Environment(\.horizontalSizeClass) private var widthClass
+    /// The software keyboard is up; a hardware keyboard's bar is not.
+    @State private var keyboardShown = false
+    /// What the bar took for the keyboard when the switch asked its question:
+    /// the question stands at the switch, which stays where it was meanwhile.
+    @State private var keyboardHeld: Bool?
+    private var keyboardUp: Bool { keyboardHeld ?? keyboardShown }
+    /// The project's actions of the workspace in front, for "…".
+    @State private var work = WorkspaceWork()
+    /// New Tab's sheet, where a start can be asked first.
+    @State private var choosing = false
+    @State private var afterChoosing: (() -> Void)?
 
-    /// A measuring session's other way: the line in the navigation bar.
+    /// The bar's items stand in a column at the side of the screen.
+    private var column: Bool { barEdge != nil }
+    /// A Duo's cover: the column holds the clock too, and the screen's first
+    /// row is left empty; the tabs stand in it (0.33).
+    private var firstRow: Bool { column && widthClass == .compact }
+    /// Opening a Duo moves the session from the cover's stack into the split
+    /// view's second column, whose bar shows a foot only once one is added
+    /// there: the foot leaves as the screen widens and comes back after.
+    @State private var footAway = false
+    /// The tabs stand in the first row now.
+    private var stripFirst: Bool { firstRow && !immersive && host.selectedTerminal != nil }
+    /// Someone types in the work: the keyboard is up for it, not for a
+    /// question over it.
+    private var typing: Bool { keyboardUp && fleet.panel == nil }
+    /// The places go while the session stands alone on a narrow screen, and
+    /// while a pane fills the whole screen.
+    private var placesHidden: Bool {
+        immersive || widthClass == .compact && fleet.compactColumn == .detail
+    }
+    /// Another tab than the one in front waits for the person.
+    private var othersWait: Bool {
+        fleet.waitingAgents.contains { !($0.0 === host && $0.1 == host.selected) }
+    }
 
     /// Changes: the panel beside the card on a wide screen, else a sheet.
     private func openChanges() {
         guard let terminal = host.selectedTerminal else { return }
         if wide {
-            // "Changes 3" opens the column, and closes it where it shows Changes (0.31).
+            // Changes opens the column, and closes it where it shows Changes (0.31).
             if panel.wrappedValue && host.inspectorTool == .changes {
                 panel.wrappedValue = false
             } else {
@@ -30,50 +67,68 @@ struct MainArea: View {
         }
     }
 
+    /// The keys' bar belongs to the terminal, not a chat.
+    private func showsKeys(_ terminal: Terminal) -> Bool {
+        terminal.keepsControls && !terminal.isFinding
+            && !terminal.talkInView
+            && (terminal.chatForm == "terminal" || !terminal.showingChat && terminal.chatID == nil)
+            && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
+                || terminal.showingHistory || terminal.needsScreenRefresh)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if !desktop && !immersive && host.selectedTerminal != nil {
-                // A short screen has no heading over the tabs: the line of
-                // tabs is the top, the work right under it.
-                TabStrip(host: host, short: fleet.short)
-            }
             if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls {
                 ConnectionBar(host: host)
             }
-            if let document = host.activeDocument, let terminal = host.selectedTerminal {
-                ProjectEditor(terminal: terminal, host: host, draft: document, inTab: true)
-                    .id(document.id)
-            } else if let node = host.group, let terminal = host.selectedTerminal {
-                if terminal.isFinding { FindBar(terminal: terminal).id(terminal.id) }
-                Workspace(node: node, host: host)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let message = terminal.clipboard {
-                    HStack {
-                        Image(systemName: "doc.on.clipboard")
-                        Text("Copy text from computer?").font(.subheadline)
-                        Spacer()
-                        Button("Copy") {
-                            UIPasteboard.general.string = message
-                            terminal.clipboard = nil
+            VStack(spacing: 0) {
+                if let document = host.activeDocument, let terminal = host.selectedTerminal {
+                    ProjectEditor(terminal: terminal, host: host, draft: document, inTab: true)
+                        .id(document.id)
+                } else if let node = host.group, let terminal = host.selectedTerminal {
+                    if terminal.isFinding { FindBar(terminal: terminal).id(terminal.id) }
+                    Workspace(node: node, host: host)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if let message = terminal.clipboard {
+                        HStack {
+                            Image(systemName: "doc.on.clipboard")
+                            Text("Copy text from computer?").font(.subheadline)
+                            Spacer()
+                            Button("Copy") {
+                                UIPasteboard.general.string = message
+                                terminal.clipboard = nil
+                            }
+                            Button("Dismiss", systemImage: "xmark") { terminal.clipboard = nil }
+                                .labelStyle(.iconOnly).buttonStyle(IconAction())
                         }
-                        Button("Dismiss", systemImage: "xmark") { terminal.clipboard = nil }
-                            .labelStyle(.iconOnly).buttonStyle(IconAction())
+                        .padding(12).background(.bar)
                     }
-                    .padding(12).background(.bar)
+                } else {
+                    ComputerState(host: host)
                 }
-                // The bar with esc, tab and ctrl belongs to the terminal, not a chat.
-                if terminal.keepsControls && !terminal.isFinding
-                    && !terminal.talkInView
-                    && (terminal.chatForm == "terminal" || !terminal.showingChat && terminal.chatID == nil)
-                    && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
-                        || terminal.showingHistory || terminal.needsScreenRefresh)
-                {
-                    InputBar(host: host, terminal: terminal).id(ObjectIdentifier(terminal))
+            }
+            // A tab that closes says so at the foot of the work, over the keys;
+            // over a chat at its top, where it covers neither field nor card.
+            .overlay(alignment: host.selectedTerminal?.showsChatView == true ? .top : .bottom) { closing }
+            if host.activeDocument == nil, host.group != nil, let terminal = host.selectedTerminal {
+                let circle = !column && FormSwitch(host: host, terminal: terminal) != nil
+                if showsKeys(terminal) {
+                    HStack(spacing: 0) {
+                        // Where no column holds the switch, it stands left of the keys.
+                        if circle { FormCircle(host: host, terminal: terminal).padding(.leading, Measure.margin) }
+                        InputBar(host: host, terminal: terminal).id(ObjectIdentifier(terminal))
+                    }
+                } else if circle && !terminal.showsChatView && !immersive {
+                    // No keys now: the switch alone at the foot.
+                    FormCircle(host: host, terminal: terminal)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Measure.margin).padding(.vertical, Measure.gap)
                 }
-            } else {
-                ComputerState(host: host)
             }
         }
+        // On a Duo's cover the tabs stand in the screen's first row, and
+        // leave it while the keyboard is up.
+        .firstRowStrip(stripFirst, showsStrip: !typing) { TabStrip(host: host) }
         .fullScreenSurface(immersive)
         .overlay {
             if immersive, let terminal = host.selectedTerminal {
@@ -84,66 +139,52 @@ struct MainArea: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(.primary)
-        .toolbar(immersive ? .hidden : .automatic, for: .navigationBar)
+        // A pane zoomed to the whole screen hides every bar, its foot's too,
+        // and the places as the session in front of a narrow window does.
+        .toolbar(immersive ? .hidden : .automatic, for: .navigationBar, .bottomBar)
+        .toolbarVisibility(placesHidden ? .hidden : .automatic, for: .tabBar)
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
-        .toolbar {
-            if let terminal = host.selectedTerminal {
-                if fleet.short {
-                    // The place is said in the list and in the menu; Changes
-                    // is a button with the count of changed files.
-                    ToolbarItem(placement: .topBarTrailing) {
-                        ChangesButton(host: host, terminal: terminal, open: openChanges)
-                    }
-                } else {
-                    ToolbarItem(placement: .principal) { WorkspaceHeading(host: host, terminal: terminal) }
-                    ToolbarItem(placement: .topBarTrailing) { ChangesPill(host: host, terminal: terminal, open: openChanges) }
-                }
-                if wide, host.readsPulls,
-                    let pull = host.projects.row(for: terminal.id)?.workspace.flatMap({ host.projects.ships[$0.id.key]?.pr })
-                {
-                    // "#128": the pull request beside the work (0.31).
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            host.inspectorTool = .pull
-                            panel.wrappedValue = true
-                        } label: {
-                            Label {
-                                Text(verbatim: "#\(pull.number)")
-                            } icon: {
-                                Image(systemName: "arrow.triangle.pull")
-                            }
-                            .labelStyle(.titleAndIcon)
-                        }
-                        .accessibilityLabel(Text("Pull Request #\(pull.number)"))
-                        .accessibilityIdentifier("workspace-pull-column")
-                    }
-                }
-                if wide && host.profile.mode == .moonship {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(panel.wrappedValue ? "Hide panel" : "Show panel", systemImage: "sidebar.right") {
-                            panel.wrappedValue.toggle()
-                        }
-                        .accessibilityIdentifier("toggle-panel")
-                    }
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                // The places are in the menu where the strip leaves them out.
-                ToolbarItem(placement: .topBarTrailing) { WorkspaceMenu(host: host, terminal: terminal, places: fleet.wide) }
-                // Where the bars' buttons stand in a column at the side, as on
-                // a Duo's cover, the ones a thumb uses most stand at its foot.
-                if fleet.sideBar {
-                    if fleet.waiting(besides: host) > 0 {
-                        ToolbarItem(placement: .bottomBar) {
-                            Button("Next waiting agent", systemImage: "forward") { fleet.nextWaitingAgent() }
-                                .tint(.primary).accessibilityIdentifier("next-waiting")
-                        }
-                    }
-                    ToolbarItem(placement: .bottomBar) { FormButton(host: host, terminal: terminal) }
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) { FormButton(host: host, terminal: terminal) }
-                }
+        .toolbar { bar }
+        .modifier(SessionQuestions(host: host, work: work))
+        .sheet(isPresented: $choosing) {
+            NewTabSheet(host: host, popover: nil) { next in
+                afterChoosing = next
+                choosing = false
             }
+            .onDisappear {
+                // What was chosen opens once the sheet is away.
+                let next = afterChoosing
+                afterChoosing = nil
+                next?()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let screen = (note.object as? UIScreen)?.bounds.height ?? end.maxY
+            // A hardware keyboard leaves only its bar of shortcuts.
+            keyboardShown = end.minY < screen - 1 && end.height > 150
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardShown = false
+        }
+        .onChange(of: fleet.formQuestion?.computer == host.id) { _, asked in
+            keyboardHeld = asked ? keyboardShown : nil
+        }
+        // A Duo opened: the column's foot is added anew in the second column.
+        .onChange(of: widthClass) { old, new in
+            if column, old == .compact, new == .regular { footAway = true }
+        }
+        .task(id: footAway) {
+            guard footAway else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            footAway = false
+        }
+        // A project's actions, read as its workspace comes in front and again
+        // once the computer is reached anew.
+        .task(id: WorkReading(folder: host.selectedTerminal?.workspaceFolder ?? "", online: host.canInteract)) {
+            guard let folder = host.selectedTerminal?.workspaceFolder else { return }
+            await work.read(host, folder: folder)
         }
         .task(id: ShipWatch(host: host)) {
             guard let item = host.projects.row(for: host.selected)?.workspace else { return }
@@ -151,6 +192,95 @@ struct MainArea: View {
             // While the person looks at it, GitHub is asked too (contract).
             if !Task.isCancelled { host.projects.ship(item, on: host, refresh: true) }
         }
+    }
+
+    /// The line that says which tab closes, with Undo, while the session is in sight.
+    @ViewBuilder private var closing: some View {
+        if phase == .active, !fleet.locked, let close = fleet.pendingClose, close.host === host, fleet.closesInSession {
+            CloseNotice(ticket: close).id(close.id).padding(.horizontal, Measure.margin).padding(.vertical, Measure.gap)
+        }
+    }
+
+    /// The session's bar (0.33). The tabs in its row, or in the screen's
+    /// first row on a Duo's cover; "+" and "…" at its end. Where a column at
+    /// the side holds the items, the switch and Next Waiting stand at its foot.
+    @ToolbarContentBuilder private var bar: some ToolbarContent {
+        if let terminal = host.selectedTerminal, !immersive {
+            if !firstRow {
+                // Beside back on an iPhone; level with the list's head beside it.
+                ToolbarItem(placement: .principal) { TabStrip(host: host) }
+                    .axisBehavior(.horizontalOnly)
+            }
+            if firstRow && typing && FormSwitch(host: host, terminal: terminal) != nil {
+                // The keyboard covers the column's foot: the switch stays above it.
+                ToolbarItem(placement: .topBarPinnedTrailing) { FormKey(host: host, terminal: terminal) }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                NewTabMenu(host: host) {
+                    terminal.keyboard = false
+                    choosing = true
+                }
+            }
+            ToolbarOverflowMenu {
+                SessionMenu(host: host, terminal: terminal, work: work, changes: openChanges).equatable()
+            }
+            if column && !(firstRow && typing) && !footAway {
+                // Only on the cover: the inner screen's column holds the
+                // places too, and the list beside the session shows who waits.
+                if firstRow && fleet.sideBar && othersWait {
+                    ToolbarItem(placement: .bottomBar) { NextWaiting() }
+                    ToolbarSpacer(.fixed, placement: .bottomBar)
+                }
+                if FormSwitch(host: host, terminal: terminal) != nil {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        FormToggle(host: host, terminal: terminal, side: .chat)
+                        FormToggle(host: host, terminal: terminal, side: .terminal)
+                    }
+                }
+                if firstRow {
+                    ToolbarSpacer(.fixed, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) { keyboardKey(terminal) }
+                }
+            }
+        }
+    }
+
+    /// The keyboard, from the foot of a Duo cover's column: the terminal's,
+    /// or the chat's field.
+    private func keyboardKey(_ terminal: Terminal) -> some View {
+        Button("Keyboard", systemImage: "keyboard") {
+            if terminal.showsChatView {
+                NotificationCenter.default.post(name: .raiseChatField, object: terminal)
+            } else {
+                terminal.keyboard.toggle()
+            }
+        }
+        .accessibilityIdentifier("bar-keyboard")
+    }
+}
+
+/// What the session asks over itself: a change of form while the agent
+/// works, and whether a project's action may run by itself.
+private struct SessionQuestions: ViewModifier {
+    let host: Computer
+    let work: WorkspaceWork
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(FormQuestionDialog(host: host))
+            .modifier(ActionQuestion(host: host, folder: host.selectedTerminal?.workspaceFolder ?? "", work: work))
+    }
+}
+
+/// Next Waiting (0.33): to the next tab that waits for the person, with how
+/// many wait. Only where a column holds the bar's items.
+private struct NextWaiting: View {
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        Button("Next waiting agent", systemImage: "forward") { fleet.nextWaitingAgent() }
+            .badge(fleet.waitingAgents.count)
+            .accessibilityIdentifier("next-waiting")
     }
 }
 
@@ -168,248 +298,88 @@ private struct ShipWatch: Equatable {
     }
 }
 
-/// Back to the list, with how many other workspaces wait for the person,
-/// as a messaging app counts unread conversations.
-extension Fleet {
-    /// Workspaces that wait for the person, besides the one of `host` in front.
-    func waiting(besides host: Computer) -> Int {
-        let here = host.projects.row(for: host.selected)?.id
-        return computers.filter(\.online).reduce(0) { sum, computer in
-            sum + computer.entries.filter { $0.state == .waiting && !(computer === host && $0.id == here) }.count
-        }
-    }
-}
-
-/// The workspace's name, and its branch under it.
-struct WorkspaceHeading: View {
+/// The session's "…" (0.33), one system menu: the workspace's three places,
+/// its issues, what the tab in front has, then renaming and closing it.
+/// Kept apart from changes around it, as `PaneOptions` is: an open submenu
+/// closes when its menu is built anew.
+struct SessionMenu: View, Equatable {
     let host: Computer
     let terminal: Terminal
+    let work: WorkspaceWork
+    let changes: () -> Void
+    @Environment(Fleet.self) private var fleet
 
-    /// The workspace's name, and its branch or folder.
-    static func place(_ host: Computer, _ terminal: Terminal) -> (name: String, under: String) {
-        let row = host.projects.row(for: terminal.id)
-        let entry = row.flatMap { row in host.entries.first { $0.id == row.id } }
-        let name = entry?.name ?? terminal.facts.displayName
-        let under = row.map { $0.branch.isEmpty ? host.abbreviate($0.folder) : $0.branch } ?? host.profile.name
-        return (name, ReviewSource.visible(under))
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.host === b.host && a.terminal === b.terminal && a.work === b.work
     }
 
     var body: some View {
-        let (name, under) = Self.place(host, terminal)
-        VStack(spacing: 0) {
-            Text(verbatim: name).font(.callout.weight(.semibold)).lineLimit(1)
-            Text(verbatim: under).font(.caption).foregroundStyle(Ink.secondary).lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .frame(maxWidth: 220)
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// "Changes 2": the one Changes button on every device (0.31), its count
-/// the files that changed.
-struct ChangesPill: View {
-    let host: Computer
-    let terminal: Terminal
-    let open: () -> Void
-
-    var body: some View {
-        ChangesButton(host: host, terminal: terminal, open: open)
-    }
-}
-
-/// The workspace's menu, headed by where the work is: the workspace and its
-/// branch.
-struct WorkspaceMenu: View {
-    let host: Computer
-    let terminal: Terminal
-    /// The workspace's places too; off on a phone, where "N tabs" holds them.
-    var places = true
-    @State private var work = WorkspaceWork()
-
-    var body: some View {
-        Menu {
-            if places { WorkMenuItems(host: host, terminal: terminal, work: work) }
-            Section {
-                TerminalMenu(host: host, id: terminal.id, places: places)
-            } header: {
-                let place = WorkspaceHeading.place(host, terminal)
-                Text(verbatim: place.name + " · " + place.under)
+        let item = host.projects.row(for: terminal.id)?.workspace
+        let pull = item.flatMap { host.projects.ships[$0.id.key]?.pr }
+        ControlGroup {
+            Button("Changes", systemImage: "plusminus", action: changes)
+                .accessibilityIdentifier("workspace-changes")
+            // The project's files on a Moonship computer, as the desktop's
+            // panel; elsewhere the computer's folders.
+            Button("Files", systemImage: "folder") {
+                fleet.panel =
+                    host.profile.mode == .moonship ? .project(host.id, terminal.id) : .files(host.id, terminal.id)
             }
-        } label: {
-            Label("Workspace", systemImage: "ellipsis")
+            .accessibilityIdentifier("workspace-files")
+            if pull != nil, host.readsPulls {
+                Button("Pull Request", systemImage: "arrow.triangle.pull") { fleet.panel = .pull(host.id, terminal.id) }
+                    .accessibilityIdentifier("workspace-pull")
+            }
         }
-        .tint(.primary).accessibilityIdentifier("workspace-menu")
-        // A project's actions, read as its workspace comes in front and
-        // again once the computer is reached anew.
-        .task(id: WorkReading(folder: terminal.workspaceFolder, online: host.canInteract)) {
-            await work.read(host, folder: terminal.workspaceFolder)
+        if let root = item?.root, host.doesWork {
+            Section {
+                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, root) }
+                    .accessibilityIdentifier("workspace-issues")
+            }
         }
-        .modifier(ActionQuestion(host: host, folder: terminal.workspaceFolder, work: work))
+        Section {
+            Button("Find", systemImage: "magnifyingglass") {
+                fleet.select(host, terminal.id)
+                terminal.isFinding = true
+            }
+            if terminal.showsChatView {
+                let feed = terminal.chatFeed()
+                // The chat's own actions, then the project's.
+                Menu {
+                    ChatMenuItems(host: host, terminal: terminal, feed: feed, about: false)
+                    ProjectActionItems(host: host, terminal: terminal, work: work)
+                } label: {
+                    Label("Actions", systemImage: "bolt")
+                }
+                .accessibilityIdentifier("workspace-actions")
+                Button("About", systemImage: "info.circle") { feed.sheet = .about }
+                    .accessibilityIdentifier("chat-menu-about")
+            } else {
+                Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
+                Button("Screens", systemImage: "rectangle.on.rectangle") { fleet.panel = .live(host.id, nil) }
+                Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    host.toggleFullScreen(terminal.id)
+                }
+                if work.offers(host) {
+                    Menu {
+                        ProjectActionItems(host: host, terminal: terminal, work: work)
+                    } label: {
+                        Label("Actions", systemImage: "bolt")
+                    }
+                    .accessibilityIdentifier("workspace-actions")
+                }
+            }
+        }
+        Section {
+            Button("Rename tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, terminal.id) }
+            Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: terminal.id) }
+        }
     }
 }
 
 private struct WorkReading: Equatable {
     let folder: String
     let online: Bool
-}
-
-/// Changes on a short screen: a button of the bar, with the count of
-/// changed files.
-struct ChangesButton: View {
-    let host: Computer
-    let terminal: Terminal
-    let open: () -> Void
-
-    var body: some View {
-        let ship = host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.ships[$0.id.key] }
-        // "Changes 2": the word and how many files changed, no badge (0.31).
-        Button(action: open) {
-            HStack(spacing: 5) {
-                Image(systemName: "doc.on.doc")
-                if let files = ship?.files, files > 0 { Text("Changes \(files)") } else { Text("Changes") }
-            }
-            .fixedSize()
-        }
-            .tint(.primary)
-            .accessibilityValue(ship.map { Text(verbatim: "+\($0.added) −\($0.removed)") } ?? Text(verbatim: ""))
-            .accessibilityIdentifier("changes-pill")
-    }
-}
-
-/// "+42 −7", "3 files", "#12": what the workspace has to show in Changes.
-struct ChangesCount: View {
-    let ship: ShipStatus
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if ship.files > 0 && ship.linesComplete {
-                if ship.added > 0 || ship.removed == 0 {
-                    Text(verbatim: "+\(ship.added)").foregroundStyle(Ink.added)
-                }
-                if ship.removed > 0 { Text(verbatim: "−\(ship.removed)").foregroundStyle(Ink.removed) }
-            } else if ship.files > 0 {
-                Text("\(ship.files) files")
-            } else if let pr = ship.pr {
-                Text(verbatim: "#\(pr.number)").foregroundStyle(.primary)
-            } else {
-                Image(systemName: "arrow.triangle.branch").foregroundStyle(.primary)
-            }
-        }
-        .monospacedDigit()
-    }
-}
-
-extension ShipStatus {
-    /// Something to show: changed files, commits ahead, a pull request, a next step.
-    var shown: Bool { files > 0 || ahead > 0 || pr != nil || next != .none }
-}
-
-/// Keep a stable height through a short interruption. When the computer
-/// is unavailable, offer a local draft without storing keystrokes.
-private struct InputBar: View {
-    let host: Computer
-    let terminal: Terminal
-    @Environment(Fleet.self) private var fleet
-    @State private var showStatus = false
-    @Environment(\.dynamicTypeSize) private var type
-
-    @ViewBuilder
-    private var warning: some View {
-        if let issue = terminal.inputIssue {
-            let title: LocalizedStringKey = issue == .unconfirmed ? "Check the last line" : "Input wasn’t sent"
-            let detail: LocalizedStringKey =
-                issue == .unconfirmed
-                ? "Input may have arrived. Check the terminal." : "Input wasn’t sent"
-            Text(title).font(.subheadline.weight(.medium))
-                .foregroundStyle(StatusInk.waiting.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(Text(detail))
-                .accessibilityIdentifier("input-status")
-        }
-    }
-
-    @ViewBuilder
-    private var waiting: some View {
-        if terminal.pendingOpen != nil {
-            Text("Opening workspace").font(.subheadline.weight(.medium))
-        } else if host.online && !terminal.raw && !host.checking {
-            Button {
-                terminal.refreshScreen()
-            } label: {
-                Label(
-                    terminal.needsScreenRefresh ? "Refresh terminal" : "Updating terminal…",
-                    systemImage: "arrow.clockwise"
-                )
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2).minimumScaleFactor(0.8)
-                .frame(minHeight: 44)
-            }.accessibilityIdentifier("refresh-terminal-screen")
-                .accessibilityHint("Request a fresh screen without sending keys.")
-        } else {
-            Button {
-                fleet.panel = .connections
-            } label: {
-                Label(host.checking ? "Checking connection…" : "Waiting for connection", systemImage: "wifi")
-                    .font(.subheadline).lineLimit(2).minimumScaleFactor(0.8).frame(minHeight: 44)
-            }.accessibilityIdentifier("terminal-connection")
-        }
-    }
-
-    private var status: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if type >= .xLarge { warning }
-            HStack(spacing: 8) {
-                if terminal.inputRejected {
-                    if type < .xLarge { warning }
-                    if terminal.inputReady {
-                        Button("Resume typing", action: terminal.resumeTyping)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .buttonStyle(.bordered).frame(minHeight: 44).layoutPriority(1)
-                            .accessibilityIdentifier("resume-typing")
-                    } else if terminal.needsScreenRefresh {
-                        Button("Refresh terminal", systemImage: "arrow.clockwise") {
-                            terminal.refreshScreen()
-                        }.labelStyle(.iconOnly).buttonStyle(IconAction())
-                            .accessibilityIdentifier("refresh-terminal-screen")
-                    }
-                } else {
-                    waiting
-                }
-                Spacer(minLength: 0)
-                Button("Compose", systemImage: "square.and.pencil") {
-                    terminal.inputIssue = nil
-                    terminal.keyboard = false
-                    fleet.panel = .compose(host.id, terminal.id)
-                }.labelStyle(.iconOnly).buttonStyle(IconAction()).accessibilityIdentifier("compose")
-                if terminal.keyboard {
-                    Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
-                        terminal.keyboard = false
-                    }.labelStyle(.iconOnly).buttonStyle(IconAction()).accessibilityIdentifier("keyboard")
-                }
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .frame(minHeight: 54).background(.bar)
-    }
-
-    var body: some View {
-        Group {
-            if terminal.inputRejected || (showStatus || terminal.needsScreenRefresh) && !terminal.canType {
-                status
-            } else {
-                KeyStrip(terminal: terminal, session: terminal.keyBarSession)
-                    .disabled(!terminal.canType)
-            }
-        }
-        .task(id: terminal.canType) {
-            showStatus = false
-            guard !terminal.canType else { return }
-            try? await Task.sleep(for: .milliseconds(450))
-            if !Task.isCancelled { showStatus = true }
-        }
-    }
 }
 
 struct ConnectionBar: View {

@@ -93,10 +93,13 @@ struct ChatView: View {
                 // the computer says it can take a message here.
                 if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
                     ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
+                        .modifier(FormBeside(host: host, terminal: terminal))
                 } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
                     ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
+                        .modifier(FormBeside(host: host, terminal: terminal, field: $composing))
                 } else {
                     ChatFollowStop(feed: feed)
+                        .modifier(FormBeside(host: host, terminal: terminal))
                 }
             }
         }

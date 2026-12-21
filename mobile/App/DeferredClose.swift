@@ -110,26 +110,35 @@ extension Fleet {
     }
 }
 
+extension Fleet {
+    /// The session of the closing tab's computer is in sight: its foot
+    /// tells the close, else the window's top does.
+    var closesInSession: Bool {
+        guard let close = pendingClose else { return false }
+        return showsDetail && current === close.host
+    }
+}
+
+/// The line that tells a tab is closing, with the time left on its ring and
+/// Undo; a long press closes it now.
 struct CloseNotice: View {
     let ticket: DeferredClose
     @Environment(Fleet.self) private var fleet
-    @Environment(\.dynamicTypeSize) private var type
+
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                label
-                actions.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                label
-                actions
-            }
+        TimelineView(.periodic(from: ticket.interval.lowerBound, by: 0.25)) { tick in
+            let left = min(ticket.duration, max(0, ticket.interval.upperBound.timeIntervalSince(tick.date)))
+            NoticeLine(
+                Text("“\(ticket.terminal.facts.displayName)” is closing"), remaining: left / ticket.duration,
+                undoID: "undo-close", undo: fleet.cancelClose)
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
         .frame(maxWidth: 470)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
-        .padding(.horizontal, 10).padding(.top, 6)
+        .contextMenu {
+            Button("Close now", systemImage: "xmark", role: .destructive) { fleet.finishClose(ticket) }
+                .accessibilityIdentifier("close-now")
+        }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Text("Close now")) { fleet.finishClose(ticket) }
         .onChange(of: ticket.valid, initial: true) { _, valid in
             if !valid && fleet.pendingClose === ticket { fleet.cancelClose() }
         }
@@ -143,35 +152,6 @@ struct CloseNotice: View {
                     fleet.finishClose(ticket)
                 }
             } catch {}
-        }
-    }
-
-    private var label: some View {
-        HStack(spacing: 10) {
-            TimelineView(.periodic(from: ticket.interval.lowerBound, by: 0.25)) { tick in
-                let left = min(ticket.duration, max(0, ticket.interval.upperBound.timeIntervalSince(tick.date)))
-                ZStack {
-                    Circle().stroke(.secondary.opacity(0.22), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: left / ticket.duration)
-                        .stroke(.tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Text(verbatim: String(Int(ceil(left)))).font(.caption.weight(.semibold)).monospacedDigit()
-                }
-            }
-            .frame(width: 30, height: 30).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Closing terminal").font(.subheadline.weight(.medium)).lineLimit(type.isAccessibilitySize ? 2 : 1)
-                Text(verbatim: ticket.terminal.facts.displayName).font(.caption).foregroundStyle(.secondary).lineLimit(
-                    1)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-    private var actions: some View {
-        HStack(spacing: 12) {
-            Button("Close now", role: .destructive) { fleet.finishClose(ticket) }
-                .font(.subheadline.weight(.medium)).foregroundStyle(StatusInk.error.color).frame(minHeight: 44)
-                .accessibilityIdentifier("close-now")
-            Button("Undo", action: fleet.cancelClose).prominentAction().accessibilityIdentifier("undo-close")
         }
     }
 }

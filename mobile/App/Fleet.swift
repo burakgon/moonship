@@ -42,7 +42,9 @@ enum Panel: Identifiable {
     /// of the first project in Git.
     case issues(UUID?, String?)
 
-    enum Presentation { case sheet, fullScreen }
+    /// A sheet, a cover, or one of the system's questions (renaming and
+    /// closing a tab), which `TabQuestions` asks.
+    enum Presentation { case sheet, fullScreen, question }
 
     /// New Workspace stands in a wide screen's third column (0.31).
     var inColumn: Bool { if case .newWorkspace = self { true } else { false } }
@@ -50,6 +52,7 @@ enum Panel: Identifiable {
     var presentation: Presentation {
         switch self {
         case .browser, .live: .fullScreen
+        case .rename, .close: .question
         default: .sheet
         }
     }
@@ -113,9 +116,6 @@ final class Fleet {
     var homeTab = HomeTab.agents {
         didSet { if oldValue != homeTab { updateVisibility() } }
     }
-    /// "New Tab" of the tabs' sheet: the strip opens its chooser once the
-    /// sheet is away.
-    var newTabRequested = false
     /// A wide screen's work stands beside the list: a task's form opens in
     /// its third column there, not as a card over everything (0.31).
     var formInColumn = false

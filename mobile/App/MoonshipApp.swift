@@ -207,13 +207,18 @@ struct WindowRoot: View {
             }
         }
         .overlay(alignment: .top) {
-            if phase == .active, !fleet.locked, let close = fleet.pendingClose {
-                CloseNotice(ticket: close).id(close.id)
+            // Where the closing tab's session is not in sight.
+            if phase == .active, !fleet.locked, let close = fleet.pendingClose, !fleet.closesInSession {
+                CloseNotice(ticket: close).id(close.id).padding(.horizontal, 10).padding(.top, 6)
             }
         }
         .onChange(of: fleet.panel?.presentation, initial: true) { _, next in
-            if presented == nil { presented = next }
+            // A question is the system's alert: it holds nothing back, and
+            // once answered the shortcuts come back as after a sheet.
+            if presented == .question && next == nil { fleet.panelDismissed?() }
+            if presented == nil || presented == .question { presented = next }
         }
+        .modifier(TabQuestions(ready: presented == .question))
         .sheet(isPresented: displaying(.sheet), onDismiss: panelDidDismiss) {
             WorkspaceSheet(style: .sheet)
         }
@@ -366,8 +371,8 @@ struct PanelContent: View {
         case .sessions(let h, let id, let side):
             if let c = host(h) { SessionsView(host: c, beside: id, side: side) } else { unavailable }
         case .settings: PreferencesView()
-        case .rename(let h, let id): if let c = host(h) { Rename(host: c, id: id) } else { unavailable }
-        case .close(let h, let id): if let c = host(h) { Close(host: c, id: id) } else { unavailable }
+        // Asked by the system's questions (`TabQuestions`), never in a sheet.
+        case .rename, .close: EmptyView()
         case .compose(let h, let id): if let t = host(h)?.terminals[id] { Composer(terminal: t) } else { unavailable }
         case .keyBar: KeyBarSettings()
         case .project(let h, let id):

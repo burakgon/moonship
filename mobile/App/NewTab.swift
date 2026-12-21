@@ -2,9 +2,120 @@ import MoonshipBridge
 import SwiftUI
 import UIKit
 
-/// "+": what a new tab can be on a computer. Each account of each agent,
-/// with what a press starts and what its plan has left, started at once by
-/// a press or asked first; then a Terminal, Resume… and the Browser.
+/// "+" in the session's bar (0.33), one menu of the system's: each account
+/// of each agent with what its plan has left, started at once as the phone
+/// keeps it, a chat or in a Terminal; then a Terminal and the Browser; then
+/// a start asked first, in the sheet, and a conversation resumed. A
+/// computer without Moonship has Terminals only: "+" opens one.
+struct NewTabMenu: View {
+    let host: Computer
+    /// Opens the sheet where a start is asked first.
+    let options: () -> Void
+    @Environment(Fleet.self) private var fleet
+    /// How agents open from here, remembered on this phone; the sheet sets it.
+    @AppStorage("new-tab-chat") private var chat = true
+
+    var body: some View {
+        Group {
+            if host.profile.mode == .moonship {
+                Menu {
+                    items
+                } label: {
+                    Label("New Tab", systemImage: "plus")
+                }
+            } else {
+                Button("New Tab", systemImage: "plus") { fleet.newTerminal(on: host) }
+            }
+        }
+        .disabled(!host.canInteract)
+        .accessibilityIdentifier("workspace-new-tab")
+        .task(id: host.canInteract) {
+            // Read before the menu opens: a menu shows what it was built with.
+            guard host.canInteract, host.profile.mode == .moonship else { return }
+            async let profiles: Void = host.readProfiles()
+            async let plans: Void = host.readPlans()
+            _ = await (profiles, plans)
+            await withDiscardingTaskGroup { group in
+                for agent in Set((host.agentProfiles ?? []).filter { !$0.model.isEmpty }.map(\.agent)) {
+                    group.addTask { await host.readModels(agent) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var items: some View {
+        Section {
+            if let profiles = host.agentProfiles {
+                ForEach(profiles.filter { !$0.hidden }) { profile($0) }
+            } else {
+                ForEach(host.installedAgents, id: \.self) { agent in
+                    Button {
+                        host.openAgent(words: AgentStarts.earlier(agent, chat: chat, canChat: host.canChat(agent)))
+                    } label: {
+                        Label {
+                            Text(verbatim: AgentName.title(agent))
+                        } icon: {
+                            mark(agent)
+                        }
+                    }
+                    .accessibilityIdentifier("new-tab-agent-" + agent)
+                }
+            }
+        }
+        Section {
+            Button("Terminal", systemImage: "apple.terminal") { fleet.newTerminal(on: host) }
+                .accessibilityIdentifier("new-tab-terminal")
+            Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
+                .accessibilityIdentifier("new-tab-browser")
+        }
+        Section {
+            Button("Open with Options…", systemImage: "slider.horizontal.3", action: options)
+                .accessibilityIdentifier("new-tab-with-options")
+            if host.resumes {
+                Button("Resume a Conversation…", systemImage: "clock.arrow.circlepath") {
+                    fleet.panel = .resume(host.id)
+                }
+                .accessibilityIdentifier("new-tab-resume")
+            }
+        }
+    }
+
+    /// An account: the agent's name and mark, under it the account's name
+    /// and what its plan has left, used up, or that it is signed out.
+    private func profile(_ profile: AgentProfile) -> some View {
+        let plan = host.plans[profile.id]
+        let left =
+            plan?.problem == .signedOut
+            ? String(localized: "Not signed in")
+            : ProfileWords.usedUp(host, profile) ?? NewTabRow(profile, plan: plan, models: nil).plan?.words
+        let detail = [profile.account, left ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        return Button {
+            host.openAgent(words: AgentStarts.press(profile, chat: chat, canChat: host.canChat(profile.agent)))
+        } label: {
+            Label {
+                Text(verbatim: profile.agentTitle)
+            } icon: {
+                mark(profile.agent)
+            }
+            if !detail.isEmpty { Text(verbatim: detail) }
+        }
+        .accessibilityIdentifier("new-tab-profile-" + profile.id)
+    }
+
+    /// The agent's maker's mark, in the menu's ink; its first letter's
+    /// circle where the app has none.
+    private func mark(_ agent: String) -> Image {
+        let asset = "agent-" + (agent == "agy" ? "antigravity" : agent)
+        if UIImage(named: asset) != nil { return Image(asset).renderingMode(.template) }
+        let first = agent.first.map { String($0).lowercased() } ?? ""
+        return Image(systemName: first.isEmpty ? "sparkle" : first + ".circle")
+    }
+}
+
+/// What a new tab can be on a computer, asked first where it starts: each
+/// account of each agent, with what a press starts and what its plan has
+/// left, started at once by a press or asked first; then a Terminal,
+/// Resume… and the Browser. "+"'s "Open with Options…" opens it.
 struct NewTabSheet: View {
     let host: Computer
     /// In a popover from "+", as on an iPad: this wide, never wider than

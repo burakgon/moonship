@@ -72,6 +72,9 @@ final class WorkspaceWork {
         }
     }
 
+    /// Whether the workspace in front has actions to offer.
+    func offers(_ host: Computer) -> Bool { host.doesWork && actions?.actions.isEmpty == false }
+
     /// The Terminal it runs in now, where it still runs.
     func runs(_ host: Computer, _ action: ProjectAction) -> TerminalID? {
         guard let id = running[action.id], let terminal = host.terminals[id], terminal.facts.exitStatus == nil else {
@@ -81,85 +84,61 @@ final class WorkspaceWork {
     }
 }
 
-/// The workspace menu's part of the project's work: its actions and its
-/// pull request.
-struct WorkMenuItems: View {
+/// A project's actions in the session's "…" (0.33): each run, shown where it
+/// runs and stopped there, or asked first where the repository says so.
+struct ProjectActionItems: View {
     let host: Computer
     let terminal: Terminal
     let work: WorkspaceWork
     @Environment(Fleet.self) private var fleet
 
     private var folder: String { terminal.workspaceFolder }
-    private var pull: ShipStatus.PullRequest? {
-        host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.ships[$0.id.key]?.pr }
-    }
 
     var body: some View {
-        if host.doesWork || host.readsPulls {
-            if let actions = work.actions, !actions.actions.isEmpty {
-                Menu("Actions", systemImage: "play.rectangle") {
-                    ForEach(actions.actions) { action in
-                        if let id = work.runs(host, action) {
-                            Menu {
-                                Button("Show Its Terminal", systemImage: "apple.terminal") { fleet.select(host, id) }
-                                Button("Stop", systemImage: "stop.fill", role: .destructive) {
-                                    // As a person stops it in its Terminal: Control-C.
-                                    host.perform(.write(id, Data([3])))
-                                }
-                            } label: {
-                                Label {
-                                    Text(verbatim: action.name)
-                                    Text("Running")
-                                } icon: {
-                                    Image(systemName: "circle.dotted")
-                                }
+        if work.offers(host), let actions = work.actions {
+            Section {
+                ForEach(actions.actions) { action in
+                    if let id = work.runs(host, action) {
+                        Menu {
+                            Button("Show Its Terminal", systemImage: "apple.terminal") { fleet.select(host, id) }
+                            Button("Stop", systemImage: "stop.fill", role: .destructive) {
+                                // As a person stops it in its Terminal: Control-C.
+                                host.perform(.write(id, Data([3])))
                             }
-                        } else if action.asks {
-                            Button {
-                                work.asking = action
-                            } label: {
-                                Label {
-                                    Text(verbatim: action.name)
-                                    Text("Asks to run by itself")
-                                } icon: {
-                                    Image(systemName: "hand.raised")
-                                }
+                        } label: {
+                            Label {
+                                Text(verbatim: action.name)
+                                Text("Running")
+                            } icon: {
+                                Image(systemName: "circle.dotted")
                             }
-                        } else {
-                            Button {
-                                work.run(host, folder: folder, action, fleet: fleet)
-                            } label: {
-                                Label {
-                                    Text(verbatim: action.name)
-                                    Text(verbatim: action.command)
-                                } icon: {
-                                    Image(systemName: ActionIcon.symbol(action.icon))
-                                }
-                            }
-                            .accessibilityIdentifier("action-" + action.id)
                         }
+                    } else if action.asks {
+                        Button {
+                            work.asking = action
+                        } label: {
+                            Label {
+                                Text(verbatim: action.name)
+                                Text("Asks to run by itself")
+                            } icon: {
+                                Image(systemName: "hand.raised")
+                            }
+                        }
+                    } else {
+                        Button {
+                            work.run(host, folder: folder, action, fleet: fleet)
+                        } label: {
+                            Label {
+                                Text(verbatim: action.name)
+                                Text(verbatim: action.command)
+                            } icon: {
+                                Image(systemName: ActionIcon.symbol(action.icon))
+                            }
+                        }
+                        .accessibilityIdentifier("action-" + action.id)
                     }
                 }
-                .accessibilityIdentifier("workspace-actions")
             }
-            if let pull, host.readsPulls {
-                Button {
-                    fleet.panel = .pull(host.id, terminal.id)
-                } label: {
-                    Label {
-                        Text("Pull Request #\(pull.number)")
-                        Text(verbatim: PullWords.checks(pull.checks.rawValue))
-                    } icon: {
-                        Image(systemName: "arrow.triangle.pull")
-                    }
-                }
-                .accessibilityIdentifier("workspace-pull")
-            }
-            if let root = host.projects.row(for: terminal.id)?.workspace?.root, host.doesWork {
-                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, root) }
-                    .accessibilityIdentifier("workspace-issues")
-            }
-            Divider()
         }
     }
 }
@@ -239,4 +218,3 @@ enum PullWords {
         }
     }
 }
-

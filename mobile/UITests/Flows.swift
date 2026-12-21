@@ -30,10 +30,8 @@ final class Flows: XCTestCase {
             XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
             return
         }
-        // The strip of a wide window (from about 1000 points, 0.32), else the line with "N tabs".
-        let tabs = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier IN %@", ["workspace-tabs", "workspace-tabs-count"])
-        ).firstMatch
+        // The tabs' strip, in the bar or in a Duo cover's first row (0.33).
+        let tabs = element("workspace-tabs")
         XCTAssertTrue(tabs.waitForExistence(timeout: 12), app.debugDescription)
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
@@ -89,16 +87,84 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.navigationBars["Key bar"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
-    /// The project's files, from the workspace's menu.
+    /// The project's files, from the session's "…".
     private func openFiles() {
-        button("workspace-menu").tap()
-        button("Files").tap()
+        sessionMenu().tap()
+        menuButton("Files").tap()
     }
 
     /// Closes the file in front: it is the tab that Close tab closes.
     private func closeFile() {
-        button("workspace-menu").tap()
-        button("Close tab").tap()
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+    }
+
+    /// The session's "…" (0.33): the system's own menu at the bar's end, in a
+    /// Duo's column or at the top of an iPhone. It takes no identifier of
+    /// ours: the one beside New Tab.
+    private func sessionMenu() -> XCUIElement {
+        let more = app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"]))
+        _ = more.firstMatch.waitForExistence(timeout: 4)
+        let plus = app.buttons["workspace-new-tab"].firstMatch
+        let shown = more.allElementsBoundByIndex.filter(\.isHittable)
+        guard plus.exists else { return shown.first ?? more.firstMatch }
+        func gap(_ item: XCUIElement) -> CGFloat {
+            hypot(item.frame.midX - plus.frame.midX, item.frame.midY - plus.frame.midY)
+        }
+        return shown.min { gap($0) < gap($1) } ?? more.firstMatch
+    }
+
+    /// An item of the menu that is open, by its words: iOS 27 gives a menu's
+    /// button no identifier of ours, and the same words may stand behind it.
+    private func menuButton(_ words: String) -> XCUIElement {
+        let named = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", words, words + ",")
+        let item = app.cells.buttons.matching(named).firstMatch
+        if item.waitForExistence(timeout: 4) { return item }
+        return button(words)
+    }
+
+    /// New Tab's menu (0.33), and one of its items.
+    private func newTab(_ words: String) {
+        button("workspace-new-tab").tap()
+        menuButton(words).tap()
+    }
+
+    /// New Tab's sheet with every choice and the agents' form, from the
+    /// menu's "Open with Options…".
+    private func newTabSheet() {
+        newTab("Open with Options…")
+    }
+
+    /// A system question's button, by its identifier or by its words.
+    private func questionButton(_ id: String, _ words: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", id, words)).firstMatch
+    }
+
+    /// A system question put away: its Cancel, or a tap beside it where it
+    /// stands as a pop-over, which has none.
+    private func cancelQuestion(_ id: String) {
+        let cancel = questionButton(id, "Cancel")
+        if cancel.exists && cancel.isHittable {
+            cancel.tap()
+            return
+        }
+        let beside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if beside.exists {
+            beside.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.33)).tap()
+        }
+    }
+
+    /// The closing notice's own "Close now", under a long press of it (0.33).
+    private func closeNow() {
+        let notice = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "is closing")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 4), app.debugDescription)
+        notice.press(forDuration: 1)
+        let now = questionButton("close-now", "Close now")
+        XCTAssertTrue(now.waitForExistence(timeout: 4), app.debugDescription)
+        now.tap()
     }
 
     /// A tab other than the fixture's three appears in the strip.
@@ -301,7 +367,7 @@ final class Flows: XCTestCase {
         toggle.tap()
         restored(on: grid)
         open()
-        button("workspace-menu").tap()
+        sessionMenu().tap()
         XCTAssertTrue(button("workspace-commands").isHittable)
         button("Close").tap()
         restored(on: grid)
@@ -555,7 +621,7 @@ final class Flows: XCTestCase {
         connectSimulatedKeyboard()
         app.typeKey("w", modifierFlags: .command)
         // A tab asks first only when a program would be lost.
-        let confirm = app.buttons["confirm-close"].firstMatch
+        let confirm = questionButton("confirm-close", "Close tab")
         let undo = app.buttons["undo-close"].firstMatch
         // A shell still starting counts as a running program: closing asks.
         let deadline = Date().addingTimeInterval(5)
@@ -564,7 +630,7 @@ final class Flows: XCTestCase {
         // Xcode can finish waiting for the last animation after the
         // undo window has expired. Cleanup needs the terminal gone.
         // The close tests also exercise the explicit immediate action.
-        if immediately { button("close-now").tap() }
+        if immediately { closeNow() }
         XCTAssertTrue(grid.waitForNonExistence(timeout: immediately ? 6 : 15))
         XCTAssertTrue(element("workspace-tabs").exists)
     }
@@ -1291,7 +1357,7 @@ final class Flows: XCTestCase {
     }
 
     private func reviewPatchInDraft() throws {
-        button("changes-pill").tap()
+        XCTAssertTrue(openChanges(), app.debugDescription)
         let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
             .firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
@@ -1316,8 +1382,8 @@ final class Flows: XCTestCase {
 
     func testExportRemoteFile() throws {
         try start()
-        button("workspace-menu").tap()
-        button("Files").tap()
+        sessionMenu().tap()
+        menuButton("Files").tap()
         let file = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Window.swift'")).firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 6), app.debugDescription)
         file.press(forDuration: 1)
@@ -1339,8 +1405,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
         app.typeText("echo http://localhost:4321/path\n")
         button("keyboard").tap()
-        button("workspace-menu").tap()
-        button("Browser").tap()
+        sessionMenu().tap()
+        menuButton("Browser").tap()
         let origin = button("terminal-preview-4321")
         XCTAssertEqual(origin.label, "http://localhost:4321")
         capture("Local projects")
@@ -1470,8 +1536,8 @@ final class Flows: XCTestCase {
 
     func testBrowserOverSSH() throws {
         try start()
-        button("workspace-menu").tap()
-        button("Browser").tap()
+        sessionMenu().tap()
+        menuButton("Browser").tap()
         // A new tab offers the computer's development servers; one opens through a tunnel.
         let server = app.buttons["running-server"].firstMatch
         XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
@@ -1507,8 +1573,8 @@ final class Flows: XCTestCase {
     func testReviewMarkupDelivery() throws {
         try XCTSkipIf(true, "Not yet on the one-list screens: drives browser-bookmark, markup-cover, markup-pin.")
         try start()
-        button("workspace-menu").tap()
-        button("Browser").tap()
+        sessionMenu().tap()
+        menuButton("Browser").tap()
         button("browser-bookmark").tap()
         button("Open tunnel").tap()
         let first = app.webViews.staticTexts["A day near the shore"].firstMatch
@@ -1698,13 +1764,16 @@ final class Flows: XCTestCase {
         source.typeText("Important change ")
         closeFile()
         // The terminal holds an unsaved file: closing it asks and names the file.
-        button("workspace-menu").tap()
-        button("Close tab").tap()
-        let warning = app.staticTexts["closing-file-warning"].firstMatch
-        XCTAssertTrue(warning.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["Guide.md"].firstMatch.exists)
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+        // In the system's question, under what runs there.
+        let warning = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Closing will discard local drafts for these files.")
+        ).firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(warning.label.contains("Guide.md"), warning.label)
         capture("Review drafts before ending a terminal", fold: false)
-        button("cancel-close").tap()
+        cancelQuestion("cancel-close")
         openFiles()
         button("project-file-Guide.md").tap()
         XCTAssertTrue(source.waitForExistence(timeout: 5))
@@ -1790,7 +1859,7 @@ final class Flows: XCTestCase {
 
     func testWorkingSourceFromPatch() throws {
         try start()
-        button("changes-pill").tap()
+        XCTAssertTrue(openChanges(), app.debugDescription)
         let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
             .firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
@@ -1821,8 +1890,8 @@ final class Flows: XCTestCase {
     }
 
     private func editRemoteFile() throws {
-        button("workspace-menu").tap()
-        button("Files").tap()
+        sessionMenu().tap()
+        menuButton("Files").tap()
         let slug = "notes-" + String(UUID().uuidString.lowercased().prefix(6)) + ".txt"
         let starter = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
             .firstMatch
@@ -2149,8 +2218,8 @@ final class Flows: XCTestCase {
         try XCTSkipIf(
             true, "Not yet on the one-list screens: drives browser-find-servers, connection-live, preview-port-tab.")
         try useDirectOnly()
-        button("workspace-menu").tap()
-        button("Browser").tap()
+        sessionMenu().tap()
+        menuButton("Browser").tap()
         let search = app.buttons["browser-find-servers"].firstMatch
         if !search.isHittable { presentedContent().swipeUp() }
         search.tap()
@@ -2168,7 +2237,7 @@ final class Flows: XCTestCase {
         link.tap()
         XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 8))
         button("browser-close").tap()
-        button("workspace-menu").tap()
+        sessionMenu().tap()
         button("Commands").tap()
         let field = app.textFields["command-search"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 4))
@@ -2520,7 +2589,7 @@ final class Flows: XCTestCase {
             connectSimulatedKeyboard()
             app.typeKey("d", modifierFlags: .command)
         } else {
-            button("workspace-menu").tap()
+            sessionMenu().tap()
             button("terminal-new").tap()
             XCTAssertTrue(source.waitForNonExistence(timeout: 6))
         }
@@ -2958,7 +3027,7 @@ final class Flows: XCTestCase {
         XCTAssertGreaterThanOrEqual(escape.frame.width, 44)
         XCTAssertGreaterThanOrEqual(escape.frame.height, 44)
         capture("Key strip TR")
-        button("workspace-menu").tap()
+        sessionMenu().tap()
         let commands = button("workspace-commands")
         XCTAssertTrue(commands.isHittable)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
@@ -2969,7 +3038,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.navigationBars["Ayarlar"].waitForExistence(timeout: 4), app.debugDescription)
         capture("Settings TR")
         button("Kapat").tap()
-        button("workspace-menu").tap()
+        sessionMenu().tap()
         // The iPad rail has its own Computers button behind the sheet.
         let computers = visibleButton("workspace-computers")
         XCTAssertEqual(computers.label, "Bilgisayarlar")
@@ -3100,8 +3169,8 @@ final class Flows: XCTestCase {
             true, "Not yet on the one-list screens: drives browser-address-clear, browser-bookmark, browser-fullscreen."
         )
         try start()
-        button("workspace-menu").tap()
-        button("Browser").tap()
+        sessionMenu().tap()
+        menuButton("Browser").tap()
         button("browser-bookmark").tap()
         button("Open tunnel").tap()
         let page = app.webViews.firstMatch
@@ -3211,17 +3280,20 @@ final class Flows: XCTestCase {
         // A running program would be lost: each way to close asks first.
         func cancel(_ close: () -> Void) {
             close()
-            let selected = app.descendants(matching: .any)["closing-terminal-\(id)"].firstMatch
+            // The system's question names the tab it closes, as its chip does.
+            let selected = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Close “")).firstMatch
             XCTAssertTrue(selected.waitForExistence(timeout: 6), app.debugDescription)
-            XCTAssertTrue(button("confirm-close").isHittable)
-            button("cancel-close").tap()
+            let named = String(selected.label.dropFirst("Close “".count).dropLast("”?".count))
+            XCTAssertTrue(app.buttons["workspace-tab-\(id)"].firstMatch.label.contains(named), selected.label)
+            XCTAssertTrue(questionButton("confirm-close", "Close tab").isHittable)
+            cancelQuestion("cancel-close")
             XCTAssertTrue(selected.waitForNonExistence(timeout: 4))
             XCTAssertFalse(app.buttons["undo-close"].exists)
             XCTAssertTrue(grid.exists)
         }
         cancel {
-            button("workspace-menu").tap()
-            button("Close tab").tap()
+            sessionMenu().tap()
+            menuButton("Close tab").tap()
         }
         capture("Close from the menu, cancelled", fold: false)
         cancel {
@@ -3231,7 +3303,7 @@ final class Flows: XCTestCase {
         // Confirmed, it still waits a moment and can be undone.
         connectSimulatedKeyboard()
         app.typeKey("w", modifierFlags: .command)
-        button("confirm-close").tap()
+        questionButton("confirm-close", "Close tab").tap()
         button("undo-close").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         endTestTerminal(grid, immediately: true)
@@ -3242,9 +3314,9 @@ final class Flows: XCTestCase {
         try start()
         let grid = try newTestTerminal()
         // Closed from the menu, it can be undone.
-        button("workspace-menu").tap()
-        button("Close tab").tap()
-        let confirm = app.buttons["confirm-close"].firstMatch
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+        let confirm = questionButton("confirm-close", "Close tab")
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
         capture("Undo close from the menu", fold: false)
         button("undo-close").tap()
@@ -3441,7 +3513,7 @@ final class Flows: XCTestCase {
         try start()
         let grid = try newTestTerminal()
         app.typeKey("w", modifierFlags: .command)
-        let confirm = app.buttons["confirm-close"].firstMatch
+        let confirm = questionButton("confirm-close", "Close tab")
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
         XCTAssertTrue(button("undo-close").exists)
         // Exercising all postures exceeds the intentional eight-second grace period.
@@ -3707,9 +3779,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("workspace-search").exists)
         capture("Workspaces", fold: false)
         rows.firstMatch.tap()
-        let top = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier IN %@", ["workspace-tabs", "workspace-tabs-count"])
-        ).firstMatch
+        let top = element("workspace-tabs")
         XCTAssertTrue(top.waitForExistence(timeout: 8), app.debugDescription)
         // A wide screen keeps the list beside the workspace: no way back is needed.
         guard !app.buttons["new-workspace"].isHittable else { return }
@@ -3725,17 +3795,88 @@ final class Flows: XCTestCase {
 
     func testWorkspaceMenuAndNewTabHoldWhatTheyShould() throws {
         try start()
-        button("workspace-menu").tap()
-        for item in ["Find", "Files", "Browser", "Screens", "Full screen", "Rename tab…", "Close tab"] {
+        // One "…" (0.33): the workspace's places, then the terminal's own, then the tab.
+        let mores = app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"]))
+        XCTAssertEqual(mores.allElementsBoundByIndex.filter(\.isHittable).count, 1, app.debugDescription)
+        sessionMenu().tap()
+        for item in ["Changes", "Files", "Find", "Browser", "Screens", "Full screen", "Rename tab…", "Close tab"] {
             XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 3), item)
         }
+        XCTAssertFalse(app.buttons["About"].exists)
         capture("Workspace menu", fold: false)
-        app.buttons["Find"].firstMatch.tap()
+        menuButton("Find").tap()
+        // New Tab is a menu: the agents, Terminal and Browser, and the sheet with every choice.
         button("workspace-new-tab").tap()
-        for item in ["Terminal", "Browser"] {
+        for item in ["Terminal", "Browser", "Open with Options…"] {
             XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 3), item)
         }
         capture("New tab", fold: false)
+        menuButton("Open with Options…").tap()
+        XCTAssertTrue(element("new-tab-terminal").waitForExistence(timeout: 5), app.debugDescription)
+        putAway()
+    }
+
+    /// The session's top over a chat at work (0.33):
+    /// its tab chosen in the strip, one "…" with the chat's own, New Tab's
+    /// menu, the switch that asks first, and a tab renamed and closed only
+    /// once asked, its closing told with Undo.
+    func testTheSessionTopOfAChatAtWork() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "round" else {
+            throw XCTSkip("Use the chats at work (MS_TEST_CHAT_PLAY=round).")
+        }
+        _ = try startScene()
+        openPlayed("Waiting")
+        let chip = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND selected == true")
+        ).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(chip.label.hasSuffix("Waiting"), chip.label)
+        // A menu goes with a tap beside it, on nothing that answers: the
+        // conversation's margin. The point is the feed's, not the app's: an
+        // open Duo's taps at the app's points reach the dark cover.
+        let feed = element("chat-feed")
+        XCTAssertTrue(feed.waitForExistence(timeout: 5), app.debugDescription)
+        let beside = {
+            feed.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 10, dy: 0)).tap()
+        }
+        sessionMenu().tap()
+        for item in ["Changes", "Files", "Find", "Actions", "About", "Rename tab…", "Close tab"] {
+            XCTAssertTrue(menuButton(item).exists, item)
+        }
+        XCTAssertFalse(app.buttons["Screens"].exists, app.debugDescription)
+        beside()
+        button("workspace-new-tab").tap()
+        for item in ["Claude Code", "Terminal", "Browser", "Open with Options…", "Resume a Conversation…"] {
+            XCTAssertTrue(menuButton(item).exists, item)
+        }
+        beside()
+        // A Duo's column has both sides, the one in front selected; an
+        // iPhone the other side's round control.
+        let shown = element("form-shown")
+        if shown.exists { XCTAssertTrue(shown.isSelected, shown.debugDescription) }
+        button("change-form").tap()
+        XCTAssertTrue(said("Claude Code is not done yet").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Stop and Show Terminal"].exists, app.debugDescription)
+        cancelQuestion("cancel-form")
+        XCTAssertTrue(said("Claude Code is not done yet").waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element("chat-field").exists, app.debugDescription)
+        // Renaming asks for the name; Cancel keeps it.
+        sessionMenu().tap()
+        menuButton("Rename tab…").tap()
+        XCTAssertTrue(element("confirm-rename").waitForExistence(timeout: 5), app.debugDescription)
+        cancelQuestion("cancel-rename")
+        XCTAssertTrue(element("confirm-rename").waitForNonExistence(timeout: 5), app.debugDescription)
+        // Closing asks with the tab's name, then says what closes, with Undo.
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+        XCTAssertTrue(said("Close “Waiting”?").waitForExistence(timeout: 5), app.debugDescription)
+        questionButton("confirm-close", "Close tab").tap()
+        let notice = said("“Waiting” is closing")
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), app.debugDescription)
+        questionButton("undo-close", "Undo").tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(chip.exists && chip.label.hasSuffix("Waiting"), app.debugDescription)
     }
 
     func testNewWorkspaceStartsFromOneFieldAndOpensIt() throws {
@@ -3983,7 +4124,7 @@ final class Flows: XCTestCase {
         let other = button("change-form")
         XCTAssertEqual(other.label, "Show Terminal")
         other.tap()
-        XCTAssertTrue(said("Claude Code is not done yet.").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(said("Claude Code is not done yet").waitForExistence(timeout: 5), app.debugDescription)
         capture("A chat not done yet", fold: false)
         button("Stop and Show Terminal").tap()
         let grid = app.descendants(matching: .any).matching(
@@ -3995,9 +4136,12 @@ final class Flows: XCTestCase {
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: terminal, object: grid)], timeout: 20)
                 == .completed, grid.debugDescription)
         capture("As a Terminal", fold: false)
-        // The menu has it in words, too.
-        button("workspace-menu").tap()
-        button("Show as Chat").tap()
+        // The tab's own menu has it in words, too: a long press of its chip.
+        let chip = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND selected == true")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), app.debugDescription)
+        chip.press(forDuration: 1)
+        menuButton("Show as Chat").tap()
         XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(said("wait for it").waitForExistence(timeout: 20), app.debugDescription)
         capture("Back as a chat", fold: false)
@@ -4016,8 +4160,7 @@ final class Flows: XCTestCase {
             throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
         }
         try startProjectFixture()
-        button("workspace-new-tab").tap()
-        button("new-tab-terminal").tap()
+        newTab("Terminal")
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -4125,10 +4268,10 @@ final class Flows: XCTestCase {
         XCTAssertEqual(button("ask-skip").label, "Stop")
         button("ask-skip").tap()
         XCTAssertTrue(said("Stopped").waitForExistence(timeout: 10), app.debugDescription)
-        button("workspace-menu").tap()
-        button("Close tab").tap()
-        button("confirm-close").tap()
-        XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+        questionButton("confirm-close", "Close tab").tap()
+        XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
     /// Claude Code leaves a conversation to the background and shows a list
@@ -4139,8 +4282,7 @@ final class Flows: XCTestCase {
             throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
         }
         try startProjectFixture()
-        button("workspace-new-tab").tap()
-        button("new-tab-terminal").tap()
+        newTab("Terminal")
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -4179,10 +4321,10 @@ final class Flows: XCTestCase {
         write("and land", in: element("chat-field"))
         XCTAssertTrue(said("Terminal answer to: and land").waitForExistence(timeout: 10), app.debugDescription)
         capture("The chat of the session that is shown", fold: false)
-        button("workspace-menu").tap()
-        button("Close tab").tap()
-        button("confirm-close").tap()
-        XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+        questionButton("confirm-close", "Close tab").tap()
+        XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
     /// Codex and Antigravity typed in a shell are chats from their first
@@ -4195,8 +4337,7 @@ final class Flows: XCTestCase {
         }
         try startProjectFixture()
         for (program, name) in [("codex", "Codex"), ("agy", "Antigravity")] {
-            button("workspace-new-tab").tap()
-            button("new-tab-terminal").tap()
+            newTab("Terminal")
             let grid = app.descendants(matching: .any).matching(
                 NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
             ).firstMatch
@@ -4231,10 +4372,10 @@ final class Flows: XCTestCase {
             button("change-form").tap()
             XCTAssertTrue(grid.waitForExistence(timeout: 10), app.debugDescription)
             XCTAssertTrue(shows(program == "agy" ? "12. Step 12" : "Finished."), grid.debugDescription)
-            button("workspace-menu").tap()
-            button("Close tab").tap()
-            button("confirm-close").tap()
-            XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+            sessionMenu().tap()
+            menuButton("Close tab").tap()
+            questionButton("confirm-close", "Close tab").tap()
+            XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
         }
     }
 
@@ -4248,7 +4389,7 @@ final class Flows: XCTestCase {
         }
         try startProjectFixture()
         func plus(_ agent: String, _ form: String, picture: String? = nil) {
-            button("workspace-new-tab").tap()
+            newTabSheet()
             // How agents open from the sheet, then the agent's row.
             openAgents(as: form)
             let item = app.buttons.matching(
@@ -4295,7 +4436,7 @@ final class Flows: XCTestCase {
         button("change-form").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(shows("resumed "), grid.debugDescription)
-        XCTAssertFalse(said("Codex is not done yet.").exists)
+        XCTAssertFalse(said("Codex is not done yet").exists)
         capture("Codex in its Terminal", fold: false)
         // Taken back there, it is gone from the chat with its answer.
         button("keyboard").tap()
@@ -4332,7 +4473,7 @@ final class Flows: XCTestCase {
         capture("New tab with chats", fold: false)
         // Typed in a shell, as most people start it: the tab's program is the
         // shell, and only the agent's own word names it.
-        button("new-tab-terminal").tap()
+        menuButton("Terminal").tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -4356,22 +4497,22 @@ final class Flows: XCTestCase {
             other.tap()
             XCTAssertTrue(
                 said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
-            XCTAssertFalse(said("Claude Code is not done yet.").exists, app.debugDescription)
+            XCTAssertFalse(said("Claude Code is not done yet").exists, app.debugDescription)
             capture("Shown as a chat", fold: false)
             XCTAssertEqual(button("change-form").label, "Show Terminal")
             button("change-form").tap()
             XCTAssertTrue(grid.waitForExistence(timeout: 10) && shows("told"), app.debugDescription)
-            button("workspace-menu").tap()
-            button("Close tab").tap()
-            button("confirm-close").tap()
-            XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+            sessionMenu().tap()
+            menuButton("Close tab").tap()
+            questionButton("confirm-close", "Close tab").tap()
+            XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
             return
         }
         XCTAssertEqual(other.label, "Continue as Chat")
         other.tap()
         let yes = button("Stop and Continue as Chat")
         capture("Not done yet", fold: false)
-        XCTAssertTrue(said("Claude Code is not done yet.").exists, app.debugDescription)
+        XCTAssertTrue(said("Claude Code is not done yet").exists, app.debugDescription)
         let no = app.buttons["Cancel"].firstMatch
         if no.exists && no.isHittable {
             no.tap()
@@ -4387,9 +4528,9 @@ final class Flows: XCTestCase {
             said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
         capture("Goes on as a chat", fold: false)
         // The other flows find the strip of tabs as it was.
-        button("workspace-menu").tap()
-        button("Close tab").tap()
-        button("confirm-close").tap()
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+        questionButton("confirm-close", "Close tab").tap()
         XCTAssertTrue(element("chat-field").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
@@ -4824,8 +4965,7 @@ final class Flows: XCTestCase {
     /// typed as `found''=`, so that its own echo never holds the words.
     private func computer(_ line: String, shows words: String) -> Bool {
         let line = line.replacingOccurrences(of: "found=", with: "found''=")
-        button("workspace-new-tab").tap()
-        button("new-tab-terminal").tap()
+        newTab("Terminal")
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -4858,7 +4998,7 @@ final class Flows: XCTestCase {
 
     /// The options of a profile, from "+".
     private func options(_ id: String) {
-        button("workspace-new-tab").tap()
+        newTabSheet()
         button("new-tab-options-" + id).tap()
         XCTAssertTrue(element("new-tab-start").waitForExistence(timeout: 5), app.debugDescription)
     }
@@ -4873,7 +5013,7 @@ final class Flows: XCTestCase {
     /// it in its own home, in a Terminal or as a chat as the control says.
     func testThePlusShowsEachProfileWithItsPlanAndAPressStartsIt() throws {
         try startProfiles()
-        button("workspace-new-tab").tap()
+        newTabSheet()
         let work = element("new-tab-profile-claude@work")
         XCTAssertTrue(work.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(work.label, "Claude Code · Work")
@@ -4892,7 +5032,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(grid, "Stand-in Claude Code in a terminal"), app.debugDescription)
         XCTAssertTrue(computer("[ $(grep -c work-home ~/started) = 1 ] && echo found=one", shows: "found=one"))
         // As a chat now: the control is remembered.
-        button("workspace-new-tab").tap()
+        newTabSheet()
         openAgents(as: "Chat")
         element("new-tab-profile-claude@work").tap()
         firstMessage()
@@ -4922,7 +5062,7 @@ final class Flows: XCTestCase {
                 shows: "found=all"))
         XCTAssertTrue(computer("grep -q -e --arguments -e resume ~/started || echo found=none", shows: "found=none"))
         // The profile's own from now on.
-        button("workspace-new-tab").tap()
+        newTabSheet()
         XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "signed out"), app.debugDescription)
         button("new-tab-options-claude@work").tap()
         XCTAssertTrue(holds(element("new-tab-model"), "Haiku 5.5"), app.debugDescription)
@@ -4935,7 +5075,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(computer("grep work-home ~/started | tail -1 | grep -q -e --model -e --effort || echo found=neither", shows: "found=neither"))
         XCTAssertTrue(computer("grep -q -e model -e effort ~/config/profiles || echo found=unnamed", shows: "found=unnamed"))
-        button("workspace-new-tab").tap()
+        newTabSheet()
         button("new-tab-options-claude@work").tap()
         XCTAssertTrue(holds(element("new-tab-model"), "Default"), app.debugDescription)
     }
@@ -5005,7 +5145,7 @@ final class Flows: XCTestCase {
     /// The sheet and the options, for the pictures: the plans read, a
     /// profile signed in and one signed out.
     private func lookAtTheNewTabSheet(_ name: String) {
-        button("workspace-new-tab").tap()
+        newTabSheet()
         XCTAssertTrue(holds(element("new-tab-profile-claude"), "24"), app.debugDescription)
         holds(element("new-tab-profile-codex"), "Week")
         capture(name, fold: false)
@@ -5038,7 +5178,7 @@ final class Flows: XCTestCase {
     /// agent, no options, nothing of a plan, started as 0.24 did.
     func testAComputerOfBeforeProfilesStartsItsAgentsAsBefore() throws {
         try startProfiles()
-        button("workspace-new-tab").tap()
+        newTabSheet()
         let codex = element("new-tab-agent-codex")
         XCTAssertTrue(codex.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(element("new-tab-agent-claude").exists)
@@ -5201,7 +5341,7 @@ final class Flows: XCTestCase {
         putAway(above: field, until: field)
         XCTAssertFalse(field.exists, app.debugDescription)
         openShellWorkspace()
-        button("workspace-new-tab").tap()
+        newTabSheet()
         let work = element("new-tab-profile-claude@work")
         XCTAssertTrue(work.waitForExistence(timeout: 8), app.debugDescription)
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'new-tab-profile-'"))
@@ -5262,7 +5402,7 @@ final class Flows: XCTestCase {
     /// (MS_TEST_PROFILES=2).
     func testAChatsChipShowsItsProfileAndChangesItsModel() throws {
         try startProfiles(plans: "2")
-        button("workspace-new-tab").tap()
+        newTabSheet()
         openAgents(as: "Chat")
         element("new-tab-profile-claude@work").tap()
         firstMessage()
@@ -5332,7 +5472,7 @@ final class Flows: XCTestCase {
     private func lookAtThePickers(_ name: String, turkish: Bool = false, large: Bool = false) throws {
         try startProfiles(turkish: turkish, large: large, plans: "2")
         // "+" in a workspace, and accounts asked first.
-        button("workspace-new-tab").tap()
+        newTabSheet()
         XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "81"), app.debugDescription)
         XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "--chrome"), app.debugDescription)
         holds(element("new-tab-profile-codex"), "Week")
@@ -5418,9 +5558,7 @@ final class Flows: XCTestCase {
 
     func testChangesNamesTheNextStepAndCommitsWhatIsStaged() throws {
         try startProjectFixture()
-        let pill = app.buttons["changes-pill"].firstMatch
-        XCTAssertTrue(pill.waitForExistence(timeout: 15), app.debugDescription)
-        pill.tap()
+        XCTAssertTrue(openChanges(), app.debugDescription)
         let next = button("next-step")
         XCTAssertTrue(next.label.hasPrefix("Commit"), next.label)
         XCTAssertTrue(element("changes-file-Window.swift").waitForExistence(timeout: 5), app.debugDescription)
@@ -5475,7 +5613,7 @@ final class Flows: XCTestCase {
     /// "Resume…, An earlier conversation" in the + at the end of the tabs.
     private func openResumeSheet(picture: String? = nil) {
         button("workspace-new-tab").tap()
-        let item = app.buttons.matching(NSPredicate(format: "identifier == 'new-tab-resume'")).firstMatch
+        let item = menuButton("Resume a Conversation…")
         XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
         if let picture { capture(picture, fold: false) }
         item.tap()
@@ -5646,7 +5784,7 @@ final class Flows: XCTestCase {
         try XCTSkipIf(ProcessInfo.processInfo.environment["MS_TEST_CONVERSATIONS"] == "1", "Without conversations.")
         try startProjectFixture()
         button("workspace-new-tab").tap()
-        let item = app.buttons.matching(NSPredicate(format: "identifier == 'new-tab-resume'")).firstMatch
+        let item = menuButton("Resume a Conversation…")
         XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
         item.tap()
         XCTAssertTrue(
@@ -5700,13 +5838,12 @@ final class Flows: XCTestCase {
         }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(element("workspace-tabs").exists)
-        // The panel stands beside the card only where the terminal keeps 80
-        // columns; elsewhere (an open Duo) the pill opens Changes instead.
-        if app.buttons["toggle-panel"].waitForExistence(timeout: 3) {
-            XCTAssertTrue(element("panel-changes").waitForExistence(timeout: 5), app.debugDescription)
-        } else {
-            XCTAssertTrue(app.buttons["changes-pill"].exists, app.debugDescription)
-        }
+        // Changes from the "…": the panel beside the card where the terminal
+        // keeps 80 columns; elsewhere (an open Duo) Changes alone.
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        XCTAssertTrue(
+            element("panel-changes").waitForExistence(timeout: 5) || element("next-step").waitForExistence(timeout: 5),
+            app.debugDescription)
         capture("Wide", fold: false, fullDisplay: true)
     }
 
@@ -5864,7 +6001,7 @@ final class Flows: XCTestCase {
             }
         }
 
-        button("workspace-new-tab").tap()
+        newTabSheet()
         if element("new-tab-profile-claude").waitForExistence(timeout: 8) {
             holds(element("new-tab-profile-claude"), "Week", timeout: 10)
             capture("07 New tab", fold: false)
@@ -5881,8 +6018,7 @@ final class Flows: XCTestCase {
         }
 
         // A terminal of its own, filled, with the keyboard up and then down.
-        button("workspace-new-tab").tap()
-        button("new-tab-terminal").tap()
+        newTab("Terminal")
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -5904,15 +6040,13 @@ final class Flows: XCTestCase {
             capture("10 Terminal", fold: false)
         }
 
-        let pill = app.buttons["changes-pill"].firstMatch
-        if pill.waitForExistence(timeout: 15) {
-            pill.tap()
+        if openChanges() {
             sleep(3)
             capture("11 Changes", fold: false)
             if !element("panel-changes").exists { putAway() }
         }
 
-        button("workspace-menu").tap()
+        sessionMenu().tap()
         if app.buttons["Files"].firstMatch.waitForExistence(timeout: 4) {
             app.buttons["Files"].firstMatch.tap()
             sleep(3)
@@ -5920,7 +6054,7 @@ final class Flows: XCTestCase {
             putAway()
         }
 
-        button("workspace-menu").tap()
+        sessionMenu().tap()
         if app.buttons["Browser"].firstMatch.waitForExistence(timeout: 4) {
             app.buttons["Browser"].firstMatch.tap()
             sleep(3)
@@ -5929,7 +6063,7 @@ final class Flows: XCTestCase {
         }
 
         // A chat of a working day, read and then written in.
-        button("workspace-new-tab").tap()
+        newTabSheet()
         if element("new-tab-profile-claude").waitForExistence(timeout: 8) {
             openAgents(as: "Chat")
             element("new-tab-profile-claude").tap()
@@ -5982,8 +6116,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
         orbit.tap()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 10), app.debugDescription)
-        button("workspace-new-tab").tap()
-        button("new-tab-terminal").tap()
+        newTab("Terminal")
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -5998,7 +6131,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists, "The keyboard went down on a fold.")
         capture("Fold, terminal, after", fold: false)
 
-        button("workspace-new-tab").tap()
+        newTabSheet()
         XCTAssertTrue(element("new-tab-profile-claude").waitForExistence(timeout: 8), app.debugDescription)
         openAgents(as: "Chat")
         element("new-tab-profile-claude").tap()
@@ -6043,33 +6176,9 @@ final class Flows: XCTestCase {
                 }
             }
         }
-        // On a phone the workspace shows its front tab alone: another is
-        // chosen in the tabs' sheet (0.31).
-        if !tab.waitForExistence(timeout: 8) {
-            let count = app.buttons["workspace-tabs-count"].firstMatch
-            if count.waitForExistence(timeout: 4) {
-                count.tap()
-                // A row says its icon, its name and its line: "›_, orbit sh, Idle".
-                let row = app.descendants(matching: .any).matching(NSPredicate(
-                    format: "identifier BEGINSWITH 'tabs-row-' AND (label == %@ OR label ENDSWITH %@)", name, " " + name)).firstMatch
-                // The idle tabs stand further down the sheet: up it goes until one is seen.
-                let sheet = element("workspace-tabs-sheet")
-                for _ in 0..<4 where !row.waitForExistence(timeout: 3) {
-                    if sheet.exists { sheet.swipeUp() } else { app.swipeUp() }
-                }
-                if row.exists {
-                    if !row.isHittable { app.swipeUp() }
-                    row.tap()
-                } else {
-                    print("MEASURE tabs sheet rows: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs-row-'")).allElementsBoundByIndex.map(\.label))")
-                    putAway()
-                }
-            }
-        }
         XCTAssertTrue(tab.waitForExistence(timeout: 15), app.debugDescription)
         // The strip scrolls until the tab is whole before New Tab.
         let strip = element("workspace-tabs")
-        // A phone shows the tab in front alone (0.31): nothing to scroll.
         for _ in 0..<(strip.exists ? 6 : 0) {
             let end = app.buttons["workspace-new-tab"].firstMatch
             let limit = end.exists ? end.frame.minX : strip.frame.maxX
@@ -6394,12 +6503,10 @@ final class Flows: XCTestCase {
     private func pullRequestPictures() {
         backToList()
         openPlayed("Draw less", chat: false)
-        let count = app.buttons["workspace-tabs-count"].firstMatch
-        if count.waitForExistence(timeout: 6) {
-            count.tap()
-            let pull = app.buttons["tabs-pull"].firstMatch
-            if pull.waitForExistence(timeout: 8) { pull.tap() } else { putAway() }
-        }
+        // The pull request from the "…" (0.33), else from Changes.
+        sessionMenu().tap()
+        let pull = app.cells.buttons["Pull Request"].firstMatch
+        if pull.waitForExistence(timeout: 8) { pull.tap() } else { putAway() }
         if !element("pull-page").waitForExistence(timeout: 8) {
             guard openChanges() else { return XCTFail(app.debugDescription) }
             let line = app.buttons["changes-pull-request"].firstMatch
@@ -6498,16 +6605,10 @@ final class Flows: XCTestCase {
         capture("iPad, the list", fold: false)
         openPlayed("Draw less", chat: false)
         // The computer reached and the workspace's bar in place first.
-        let changes = app.buttons["changes-pill"].firstMatch
-        _ = changes.waitForExistence(timeout: 40)
+        _ = app.buttons["workspace-new-tab"].firstMatch.waitForExistence(timeout: 40)
         sleep(3)
         let segment = app.buttons["panel-changes"].firstMatch
-        if !segment.exists {
-            let toggle = app.buttons["toggle-panel"].firstMatch
-            if toggle.waitForExistence(timeout: 5) { toggle.tap() } else if changes.exists { changes.tap() }
-        } else {
-            segment.tap()
-        }
+        if !segment.exists { openChanges() } else { segment.tap() }
         sleep(4)
         print("MEASURE iPad column \(app.buttons["panel-changes"].firstMatch.exists ? "shown" : "not shown")")
         capture("iPad, Changes in the third column", fold: false)
@@ -6515,8 +6616,9 @@ final class Flows: XCTestCase {
         if pull.waitForExistence(timeout: 6) {
             pull.tap()
         } else {
-            let button = app.buttons["workspace-pull-column"].firstMatch
-            if button.waitForExistence(timeout: 4) { button.tap() }
+            sessionMenu().tap()
+            let item = app.cells.buttons["Pull Request"].firstMatch
+            if item.waitForExistence(timeout: 4) { item.tap() } else { putAway() }
         }
         sleep(4)
         capture("iPad, the pull request in the third column", fold: false)
@@ -6583,17 +6685,13 @@ final class Flows: XCTestCase {
             capture("A chat, written in while it works" + said, fold: false)
             keyboardDown()
         }
-        let count = app.buttons["workspace-tabs-count"].firstMatch
-        if count.waitForExistence(timeout: 5) {
-            count.tap()
-            sleep(2)
-            capture("The tabs and the workspace's places" + said, fold: false)
-            putAway()
-        }
+        // The session's "…": the workspace's places and the chat's own (0.33).
+        sessionMenu().tap()
+        sleep(2)
+        capture("The tabs and the workspace's places" + said, fold: false)
+        putAway()
         // The column beside the chat where the screen is wide.
-        let changes = app.buttons["changes-pill"].firstMatch
-        if changes.waitForExistence(timeout: 5) {
-            changes.tap()
+        if openChanges() {
             sleep(3)
             capture("Changes" + said, fold: false)
             if element("changes-file-").exists == false { putAway() }
@@ -6709,16 +6807,13 @@ final class Flows: XCTestCase {
         putAway()
     }
 
-    /// Changes of the workspace in front, by its pill or its button.
-    private func openChanges() -> Bool {
-        let pills = app.buttons.matching(identifier: "changes-pill")
-        _ = pills.firstMatch.waitForExistence(timeout: 10)
-        let window = app.windows.firstMatch.frame
-        guard
-            let pill = pills.allElementsBoundByIndex.first(where: { $0.isHittable })
-                ?? pills.allElementsBoundByIndex.first(where: { !$0.frame.isEmpty && window.contains($0.frame) })
-        else { return false }
-        pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    /// Changes of the workspace in front, from the session's "…" (0.33).
+    @discardableResult private func openChanges() -> Bool {
+        _ = app.buttons["workspace-new-tab"].firstMatch.waitForExistence(timeout: 10)
+        let more = sessionMenu()
+        guard more.exists else { return false }
+        more.tap()
+        menuButton("Changes").tap()
         return true
     }
 
@@ -6868,8 +6963,9 @@ final class Flows: XCTestCase {
     private func menuItem(_ id: String, _ words: String) -> XCUIElement? {
         for _ in 0..<2 {
             sleep(1)
-            guard app.buttons["workspace-menu"].firstMatch.waitForExistence(timeout: 4) else { return nil }
-            button("workspace-menu").tap()
+            let more = sessionMenu()
+            guard more.exists else { return nil }
+            more.tap()
             let item = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", id, words))
                 .firstMatch
             if item.waitForExistence(timeout: 4) { return item }
@@ -6934,7 +7030,7 @@ final class Flows: XCTestCase {
             capture("To-dos", fold: false)
             putAway()
         }
-        button("workspace-menu").tap()
+        sessionMenu().tap()
         sleep(1)
         capture("The chat's menu", fold: false)
         let shows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chats Show'")).firstMatch
@@ -6947,7 +7043,7 @@ final class Flows: XCTestCase {
                 everything.tap()
                 sleep(2)
                 capture("Chat, everything", fold: false)
-                button("workspace-menu").tap()
+                sessionMenu().tap()
                 if shows.waitForExistence(timeout: 3) {
                     shows.tap()
                     if app.buttons["chat-shows-hide"].firstMatch.waitForExistence(timeout: 3) {
@@ -7137,14 +7233,8 @@ final class Flows: XCTestCase {
                 }
             }
         }
-        // The inner screen keeps the pill in its side bar too: the one in sight.
-        let pills = app.buttons.matching(identifier: "changes-pill")
-        _ = pills.firstMatch.waitForExistence(timeout: 8)
-        let window = app.windows.firstMatch.frame
-        if let pill = pills.allElementsBoundByIndex.first(where: { $0.isHittable })
-            ?? pills.allElementsBoundByIndex.first(where: { !$0.frame.isEmpty && window.contains($0.frame) })
-        {
-            pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // Changes from the "…", on the cover and the inner screen alike.
+        if openChanges() {
             sleep(3)
             capture("Changes", fold: false)
             putAway()

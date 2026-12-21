@@ -148,7 +148,7 @@ enum ConversationForm: String {
         guard chat else { return "Stop and Continue as Chat" }
         return self == .chat ? "Stop and Show as Chat" : "Stop and Show Terminal"
     }
-    var symbol: String { self == .chat ? "bubble.left.and.text.bubble.right" : "apple.terminal" }
+    var symbol: String { self == .chat ? "bubble.left" : "apple.terminal" }
     /// Its one word on the bar (0.31): "Chat", "Terminal".
     var word: LocalizedStringKey { self == .chat ? "Chat" : "Terminal" }
 }
@@ -253,16 +253,18 @@ struct FormQuestion {
     let computer: UUID
     let terminal: TerminalID
     let form: ConversationForm
+    /// Asked from the switch: the question stands at it.
+    var atSwitch = false
 }
 
 extension Fleet {
     /// The conversation in a tab goes on in its other form. An agent at work
     /// is never stopped for it without a yes.
-    func changeForm(_ host: Computer, _ id: TerminalID) {
+    func changeForm(_ host: Computer, _ id: TerminalID, atSwitch: Bool = false) {
         guard host.canInteract, let form = host.otherForm(of: id) else { return }
         // A chat whose turn goes on through it changes at once.
         if host.atWork(id) && host.terminals[id]?.chatFeedKeepsItsTurn != true {
-            formQuestion = FormQuestion(computer: host.id, terminal: id, form: form)
+            formQuestion = FormQuestion(computer: host.id, terminal: id, form: form, atSwitch: atSwitch)
         } else {
             go(on: host, id, as: form)
         }
@@ -315,59 +317,170 @@ extension Fleet {
     }
 }
 
-/// In the bar over an agent's tab: the conversation's other form, a press away.
-struct FormButton: View {
+/// What a press of the Chat/Terminal switch does in a tab: the form it
+/// shows, and its words. A followed conversation changes only the view, at
+/// once and also offline; a chat or Claude Code in a Terminal goes on in
+/// its other form, asked first while the agent works.
+struct FormSwitch {
+    let form: ConversationForm
+    let followed: Bool
+    let words: LocalizedStringKey
+
+    @MainActor init?(host: Computer, terminal: Terminal) {
+        if let form = terminal.talkSwitch {
+            self.form = form
+            followed = true
+            words = form.shown
+        } else if let form = host.otherForm(of: terminal.id) {
+            self.form = form
+            followed = false
+            words = form.title(chat: terminal.chatID != nil)
+        } else {
+            return nil
+        }
+    }
+
+    /// The form the tab shows now.
+    var shown: ConversationForm { form == .chat ? .terminal : .chat }
+
+    @MainActor func enabled(_ host: Computer) -> Bool { followed || host.canInteract }
+
+    @MainActor func press(_ host: Computer, _ terminal: Terminal, fleet: Fleet) {
+        if followed {
+            host.showTalk(terminal.id, as: form)
+        } else {
+            fleet.changeForm(host, terminal.id, atSwitch: true)
+        }
+    }
+}
+
+/// One side of the switch in the bar's group at the foot of a Duo's column
+/// (0.33): Chat and Terminal, the one shown lit. A press on the other one
+/// changes the form.
+struct FormToggle: View {
+    let host: Computer
+    let terminal: Terminal
+    let side: ConversationForm
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        if let change = FormSwitch(host: host, terminal: terminal) {
+            let on = change.shown == side
+            Toggle(
+                isOn: Binding(
+                    get: { on },
+                    set: { if $0 && !on { change.press(host, terminal, fleet: fleet) } })
+            ) {
+                Label(side.word, systemImage: side.symbol)
+            }
+            .disabled(!on && !change.enabled(host))
+            // The lit side says what it is; the other what a press does.
+            .accessibilityLabel(on ? Text(side.word) : Text(change.words))
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier(on ? "form-shown" : "change-form")
+            .modifier(FormQuestionDialog(host: host, atSwitch: true, asks: !on))
+        }
+    }
+}
+
+/// The switch as one control, the other form's: pinned beside the keyboard
+/// on a Duo's cover while it is up.
+struct FormKey: View {
     let host: Computer
     let terminal: Terminal
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        let question = fleet.formQuestion.flatMap {
-            $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil
-        }
-        Group {
-            // A followed conversation: the view only, at once, also offline.
-            if let form = terminal.talkSwitch {
-                Button {
-                    host.showTalk(terminal.id, as: form)
-                } label: {
-                    FormWord(form: form)
-                }
-                .tint(.primary).accessibilityLabel(Text(form.shown))
-            } else if let form = host.otherForm(of: terminal.id) {
-                Button {
-                    fleet.changeForm(host, terminal.id)
-                } label: {
-                    FormWord(form: form)
-                }
-                .tint(.primary).disabled(!host.canInteract)
-                .accessibilityLabel(Text(form.title(chat: terminal.chatID != nil)))
+        if let change = FormSwitch(host: host, terminal: terminal) {
+            Button {
+                change.press(host, terminal, fleet: fleet)
+            } label: {
+                Label(change.form.word, systemImage: change.form.symbol)
             }
-        }
-        .accessibilityIdentifier("change-form")
-        // The menu's "Continue as Chat" asks here, too.
-        .confirmationDialog(
-            "\(AgentName.title(terminal.facts)) is not done yet.",
-            isPresented: Binding(get: { question != nil }, set: { if !$0 { fleet.formQuestion = nil } }),
-            titleVisibility: .visible, presenting: question
-        ) { question in
-            Button(question.form.stop(chat: terminal.chatID != nil)) { fleet.answer(question) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("This stops what it does now. The conversation goes on from there.")
+            .disabled(!change.enabled(host))
+            .accessibilityLabel(Text(change.words))
+            .accessibilityIdentifier("change-form")
+            .modifier(FormQuestionDialog(host: host, atSwitch: true))
         }
     }
 }
 
-/// A form's symbol and its word, as a bar's button shows them.
-private struct FormWord: View {
-    let form: ConversationForm
+/// The switch where no column holds the bar's items, as on an iPhone: a
+/// round control beside the foot of the work, the field's or the keys'.
+struct FormCircle: View {
+    let host: Computer
+    let terminal: Terminal
+    @Environment(Fleet.self) private var fleet
+
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: form.symbol)
-            Text(form.word)
+        if let change = FormSwitch(host: host, terminal: terminal) {
+            GlassCircle(Text(change.words), systemImage: change.form.symbol) {
+                change.press(host, terminal, fleet: fleet)
+            }
+            .disabled(!change.enabled(host))
+            .accessibilityIdentifier("change-form")
+            .modifier(FormQuestionDialog(host: host, atSwitch: true))
         }
-        .fixedSize()
+    }
+}
+
+/// A chat's foot where no column holds the switch, as on an iPhone: the
+/// round control left of the field, or of what stands in its place. With
+/// the field, the Keyboard key of a Duo's cover raises the keyboard.
+struct FormBeside: ViewModifier {
+    let host: Computer
+    let terminal: Terminal
+    var field: FocusState<Bool>.Binding?
+    @Environment(\.toolbarVerticalEdge) private var barEdge
+
+    func body(content: Content) -> some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            if barEdge == nil && FormSwitch(host: host, terminal: terminal) != nil {
+                // Level with the field's card, whose foot is 8 points up.
+                FormCircle(host: host, terminal: terminal).padding(.leading, Measure.margin).padding(.bottom, 12)
+            }
+            content
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .raiseChatField)) { note in
+            if (note.object as? Terminal) === terminal { field?.wrappedValue = true }
+        }
+    }
+}
+
+extension Notification.Name {
+    /// The Keyboard key of a Duo's cover, for a chat in front: its field
+    /// takes the keyboard. The object is the chat's Terminal.
+    static let raiseChatField = Notification.Name("raise-chat-field")
+}
+
+/// A change of form while the agent works stops what it does: the system's
+/// question first. Asked from the switch it stands at the switch; from a
+/// tab's menu, over the session.
+struct FormQuestionDialog: ViewModifier {
+    let host: Computer
+    /// The switch's own question, not the session's.
+    var atSwitch = false
+    /// Of the switch's two sides, only the one a press changes to asks.
+    var asks = true
+    @Environment(Fleet.self) private var fleet
+
+    func body(content: Content) -> some View {
+        let question = fleet.formQuestion.flatMap {
+            asks && $0.computer == host.id && $0.atSwitch == atSwitch ? $0 : nil
+        }
+        let facts = question.flatMap { host.terminals[$0.terminal]?.facts }
+        content.confirmationDialog(
+            "\(facts.map(AgentName.title) ?? "") is not done yet",
+            isPresented: Binding(get: { question != nil }, set: { if !$0 { fleet.formQuestion = nil } }),
+            titleVisibility: .visible, presenting: question
+        ) { question in
+            Button(question.form.stop(chat: host.terminals[question.terminal]?.chatID != nil), role: .destructive) {
+                fleet.answer(question)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This stops what it does now. The conversation goes on from there.")
+        }
     }
 }
 
@@ -391,10 +504,16 @@ extension Side {
 }
 
 extension Fleet {
-    func nextWaitingAgent() {
-        let waiting = computers.filter(\.online).flatMap { host in
+    /// The tabs that wait for the person on every computer reached, in their
+    /// order: Next Waiting goes through them, and its badge counts them.
+    var waitingAgents: [(Computer, TerminalID)] {
+        computers.filter(\.online).flatMap { host in
             host.layout.ordered.filter { host.facts[$0]?.attentionStatus == "blocked" }.map { (host, $0) }
         }
+    }
+
+    func nextWaitingAgent() {
+        let waiting = waitingAgents
         guard !waiting.isEmpty else {
             compactColumn = .sidebar
             return

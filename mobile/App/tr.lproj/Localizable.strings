@@ -108,7 +108,7 @@
 "Close find" = "Aramayı kapat";
 "Close now" = "Şimdi kapat";
 "Close search" = "Aramayı kapat";
-"Close tab" = "Sekmeyi kapat";
+"Close tab" = "Sekmeyi Kapat";
 "Closing terminal" = "Terminal kapatılıyor";
 "Closing this terminal may end running work." = "Terminali kapatırsanız çalışan işlemler sona erebilir.";
 "Code" = "Kod";
@@ -235,7 +235,7 @@
 "Font" = "Yazı tipi";
 "Forget on this device" = "Bu aygıtta unut";
 "Forward" = "İleri";
-"Full screen" = "Tam ekran";
+"Full screen" = "Tam Ekran";
 "Function keys" = "İşlev tuşları";
 "Generate device key" = "Aygıt anahtarı oluştur";
 "Go" = "Git";
@@ -346,7 +346,7 @@
 "Next tab" = "Sonraki sekme";
 "Next terminal" = "Sonraki terminal";
 "No Mosh response. Check UDP access or choose SSH." = "Mosh yanıt vermedi. UDP erişimini kontrol edin veya SSH seçin.";
-"Next waiting agent" = "Yanıt bekleyen sıradaki ajana git";
+"Next waiting agent" = "Sıradaki Bekleyen";
 "No changes" = "Değişiklik yok";
 "No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this terminal is connected." = "Geçmişte daha eski bir komut istemi bulunamadı. Kabuğun bu terminal bağlıyken OSC 133 istem işaretlerini göndermesi gerekiyor.";
 "No matches" = "Eşleşme yok";
@@ -927,8 +927,8 @@
 "Remove computer…" = "Bilgisayarı kaldır…";
 "Remove from list…" = "Listeden kaldır…";
 "Remove “%@” from the list?" = "“%@” listeden kaldırılsın mı?";
-"Rename tab" = "Sekmenin adını değiştir";
-"Rename tab…" = "Sekmenin adını değiştir…";
+"Rename tab" = "Sekmeyi Yeniden Adlandır";
+"Rename tab…" = "Yeniden Adlandır…";
 "Rename workspace" = "Çalışma alanının adını değiştir";
 "Return stays yours." = "Return tuşu sizde kalır.";
 "Scan a code" = "Kod tara";
@@ -1882,3 +1882,14 @@
 "Choose a row" = "Bir satır seçin";
 /* Carried from build 128: leaving the edit of a waiting message. */
 "Cancel Edit" = "Düzenlemekten Vazgeç";
+/* The session's top and its bar (0.33): New Tab, the "…" menu, the Chat/Terminal switch, renaming and closing a tab. */
+"Keyboard" = "Klavye";
+"Open with Options…" = "Seçeneklerle Aç…";
+"Resume a Conversation…" = "Konuşmayı Sürdür…";
+"Close “%@”?" = "“%@” kapatılsın mı?";
+"%@ is running." = "%@ çalışıyor.";
+"It has 1 helper." = "1 yardımcısı var.";
+"It has %lld helpers." = "%lld yardımcısı var.";
+"Close with Its Helpers" = "Yardımcılarıyla Birlikte Kapat";
+"“%@” is closing" = "“%@” kapatılıyor";
+"%@ is not done yet" = "%@ henüz bitirmedi";

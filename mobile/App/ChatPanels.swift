@@ -380,10 +380,14 @@ struct ChatMenuItems: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    /// Where About stands of its own, as in the session's "…", it is left out.
+    var about = true
 
     var body: some View {
-        Button("About This Conversation", systemImage: "info.circle") { feed.sheet = .about }
-            .accessibilityIdentifier("chat-menu-about")
+        if about {
+            Button("About This Conversation", systemImage: "info.circle") { feed.sheet = .about }
+                .accessibilityIdentifier("chat-menu-about")
+        }
         let panels = ChatPanel.offered(feed)
         if !panels.isEmpty {
             Menu("Panels", systemImage: "rectangle.stack") {

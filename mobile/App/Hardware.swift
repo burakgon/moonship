@@ -159,6 +159,11 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
     required init?(coder: NSCoder) { fatalError() }
 
     override var canBecomeFirstResponder: Bool { true }
+    // It takes the keys' commands, never words: a menu that opens (its
+    // type-to-select) reloads the first responder's input views, and the
+    // system would raise its keyboard for this controller.
+    override var inputView: UIView? { noKeyboard }
+    private let noKeyboard = UIView(frame: .zero)
 
     // The size class is the system's (0.32): a Duo's cover is compact, its
     // inner screen regular, as a tablet's window is.

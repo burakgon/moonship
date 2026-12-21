@@ -24,7 +24,11 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
     func body(content: Content) -> some View {
         if isOn {
             content
-                .contentMargins(.top, clear, for: .scrollContent)
+                // The tabs take the top as a bar would: what scrolls from the
+                // top runs under them, what does not (a Terminal's screen)
+                // starts below, and a row that scrolls sideways lower down (the
+                // keys, a field's attachments) keeps its own top.
+                .safeAreaPadding(.top, clear)
                 .scrollEdgeEffectHidden(true, for: .top)
                 .mask {
                     VStack(spacing: 0) {

@@ -27,21 +27,19 @@ extension Computer {
     }
 }
 
-/// The strip of tabs under the title, as the desktop's: an icon that says
-/// what goes on there, and the name. "+" stays at its end while it scrolls.
+/// The workspace's tabs as one slim strip (0.33): in the bar's row, or in
+/// the first row of a Duo's cover. Each tab its sign and its name; a long
+/// press offers what the tab's menu has. New Tab and the workspace's places
+/// are the bar's "+" and "…".
 struct TabStrip: View {
     let host: Computer
-    /// A short screen: the line is the top, thinner.
-    var short = false
     @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
-    @State private var choosing = false
-    @State private var showingTabs = false
-    @State private var after: (() -> Void)?
-    /// How wide the column of the tabs is: the popover is no wider.
-    @State private var column: CGFloat = 400
-    /// The strip of a wide window, where the work is a card (0.32).
-    private var wide: Bool { fleet.wide }
+
+    /// A Terminal's tab (a Split's on a wide screen), or a file's.
+    private enum Chip: Hashable {
+        case terminal(TerminalID)
+        case file(UUID)
+    }
 
     private struct Tab: Identifiable {
         let id: TerminalID
@@ -82,152 +80,75 @@ struct TabStrip: View {
         }
     }
 
-    private struct Front: Equatable {
-        let id: TerminalID
-        let name: String
-    }
-    private var front: Front? {
-        guard let tab = tabs.first(where: { $0.target == host.selected }), let terminal = host.terminals[tab.target]
-        else { return nil }
-        return Front(id: tab.id, name: title(tab, terminal))
+    private var chips: [TabChips<Chip>.Item] {
+        let terminals = tabs.compactMap { tab -> TabChips<Chip>.Item? in
+            guard let terminal = host.terminals[tab.target] else { return nil }
+            let facts = terminal.facts
+            let state = host.state(of: tab.target)
+            // A Terminal with no agent in it: its own symbol, as on the desktop.
+            let shell =
+                state == .quiet && host.layout.chats[tab.target] == nil && facts.status.isEmpty && !facts.conversation
+            return TabChips<Chip>.Item(
+                id: .terminal(tab.id), title: title(tab, terminal), sign: StatusGlyph.State(state), shell: shell,
+                testID: "workspace-tab-\(tab.id)", value: host.subtitle(of: tab.target))
+        }
+        return terminals
+            + files.map { file in
+                let name = (file.draft.file.path as NSString).lastPathComponent
+                return TabChips<Chip>.Item(
+                    id: .file(file.draft.id), title: ReviewSource.visible(name),
+                    testID: "workspace-file-" + file.draft.file.path,
+                    symbol: file.draft.changed ? "pencil.circle.fill" : "doc.text")
+            }
     }
 
-    /// The line's height: thinner on a short screen, where every row of the
-    /// terminal counts.
-    private var line: CGFloat { short ? 40 : 44 }
-    private var chip: CGFloat { short ? 30 : 34 }
+    /// The tab in front: a file shown in a tab, else the Terminal's.
+    private var selection: Binding<Chip> {
+        Binding(
+            get: {
+                if let document = host.activeDocument { return .file(document.id) }
+                let tab = tabs.first { $0.target == host.selected }
+                return .terminal(tab?.id ?? host.selected ?? 0)
+            },
+            set: { chip in
+                switch chip {
+                case .terminal(let id):
+                    guard let tab = tabs.first(where: { $0.id == id }), host.terminals[tab.target] != nil else {
+                        return
+                    }
+                    fleet.select(host, tab.target)
+                case .file(let id):
+                    guard let file = files.first(where: { $0.id == id }) else { return }
+                    host.showDocument(file.draft, in: file.terminal)
+                }
+            })
+    }
 
     var body: some View {
-        if wide { strip } else { phoneLine }
-    }
-
-    /// A phone's line (0.31): back, the tab in front with its whole name
-    /// cut only at its end, "N tabs" for the rest and the workspace's
-    /// places, and the chat's and the tab's menu.
-    private var phoneLine: some View {
-        let count = tabs.count
-        return HStack(spacing: 0) {
-            if let tab = tabs.first(where: { $0.target == host.selected }), let terminal = host.terminals[tab.target] {
-                // The tab in front, by its name: a press opens the tabs too.
-                Button {
-                    host.selectedTerminal?.keyboard = false
-                    showingTabs = true
-                } label: {
-                    HStack(spacing: 7) {
-                        TabIcon(host: host, id: terminal.id)
-                        Text(verbatim: title(tab, terminal)).lineLimit(1).truncationMode(.tail)
-                    }
-                    .font(.subheadline.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .padding(.leading, 14).frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(Text(verbatim: host.subtitle(of: terminal.id)))
-                .accessibilityAddTraits(.isSelected)
-                .accessibilityIdentifier("workspace-tab-\(tab.id)")
-            } else {
-                Spacer(minLength: 0)
-            }
+        HStack(spacing: 0) {
+            TabChips(tabs: chips, selected: selection, menu: { chip in AnyView(menu(chip)) })
+                .accessibilityIdentifier("workspace-tabs")
             if host.selectedTerminal?.pendingOpen != nil || host.workspaceOpening != nil {
-                ProgressView().controlSize(.small).frame(width: 36, height: line)
+                ProgressView().controlSize(.small).frame(width: 36, height: 36)
                     .accessibilityLabel("Opening workspace").accessibilityIdentifier("terminal-opening")
             }
-            Button {
-                host.selectedTerminal?.keyboard = false
-                showingTabs = true
-            } label: {
-                Text(count == 1 ? "1 tab" : "\(count) tabs").font(.subheadline.weight(.medium))
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .padding(.horizontal, 12).frame(height: chip)
-                    .background(theme.onGround, in: .capsule)
-                    .frame(minHeight: line).contentShape(.rect)
-            }
-            .buttonStyle(.plain).padding(.horizontal, 4)
-            .accessibilityHint(Text("The workspace's tabs and its places"))
-            .accessibilityIdentifier("workspace-tabs-count")
         }
-        .frame(height: line)
-        .sheet(isPresented: $showingTabs, onDismiss: {
-            let next = after
-            after = nil
-            next?()
-        }) {
-            WorkspaceTabsSheet(host: host) { after = $0 }
-        }
-        .sheet(isPresented: $choosing) {
-            NewTabSheet(host: host, popover: nil) { next in
-                after = next
-                choosing = false
-            }
-            .onDisappear {
-                let next = after
-                after = nil
-                next?()
-            }
-        }
-        .onChange(of: fleet.newTabRequested) { _, asked in
-            guard asked else { return }
-            fleet.newTabRequested = false
-            if host.profile.mode == .moonship { choosing = true } else { fleet.newTerminal(on: host) }
-        }
+        // The row keeps its height: past xxxLarge a tab's name is read in the menus and the list.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    private var strip: some View {
-        HStack(spacing: 0) {
-            ScrollViewReader { reader in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 4) {
-                        ForEach(tabs) { tab($0).id($0.id) }
-                        ForEach(files) { fileTab($0).id($0.id) }
-                    }
-                    .padding(.horizontal, 10)
-                }
-                .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-                .scrollEdgeEffectHidden(true, for: .all)
-                .accessibilityIdentifier("workspace-tabs")
-                // The tab in front, also when it joins the strip after it is chosen.
-                .onChange(of: front, initial: true) { was, now in
-                    // In the middle: its width changes with what goes on there.
-                    // The last one cannot stand there, so one that got another
-                    // name is brought back whole.
-                    if let now { reader.scrollTo(now.id, anchor: was?.id == now.id && was != now ? nil : .center) }
-                }
+    /// A long press on a tab: the tab's own menu, as the list's rows have it.
+    @ViewBuilder private func menu(_ chip: Chip) -> some View {
+        switch chip {
+        case .terminal(let id):
+            if let tab = tabs.first(where: { $0.id == id }), host.terminals[tab.target] != nil {
+                TerminalMenu(host: host, id: tab.target)
             }
-            // Always in sight, however many tabs there are.
-            if host.online { newTab.padding(.trailing, 4) }
-        }
-        .frame(height: line)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
-    }
-
-    @ViewBuilder private func tab(_ item: Tab) -> some View {
-        if let terminal = host.terminals[item.target] {
-            let selected = host.activeDocument == nil && host.selected == item.target
-            Button {
-                guard host.terminals[item.target] === terminal else { return }
-                fleet.select(host, item.target)
-            } label: {
-                HStack(spacing: 7) {
-                    TabIcon(host: host, id: terminal.id).foregroundStyle(selected ? .primary : Ink.secondary)
-                    Text(verbatim: title(item, terminal))
-                        .lineLimit(1).truncationMode(.tail).frame(maxWidth: 170, alignment: .leading)
-                }
-                .font(.subheadline.weight(selected ? .medium : .regular))
-                // The row is 44 high: past xxxLarge a press and hold shows the name large.
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(selected ? Color.primary : Ink.secondary)
-                .padding(.horizontal, 12).frame(height: chip)
-                .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
-                .frame(minHeight: line).contentShape(.rect)
+        case .file(let id):
+            if let file = files.first(where: { $0.id == id }) {
+                Button("Close file", systemImage: "xmark") { host.closeDocument(file.draft, in: file.terminal) }
+                    .disabled(file.draft.busy)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("workspace-tab-\(item.id)")
-            .accessibilityShowsLargeContentViewer {
-                Text(verbatim: title(item, terminal))
-            }
-            .accessibilityValue(Text(verbatim: host.subtitle(of: terminal.id)))
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .contextMenu { TerminalMenu(host: host, id: terminal.id) }
         }
     }
 
@@ -235,92 +156,17 @@ struct TabStrip: View {
         let name = TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder)
         return item.panes > 1 ? "\(name) +\(item.panes - 1)" : name
     }
-
-    private func fileTab(_ item: FileTab) -> some View {
-        let selected = host.activeDocument === item.draft
-        let name = (item.draft.file.path as NSString).lastPathComponent
-        return Button {
-            host.showDocument(item.draft, in: item.terminal)
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: item.draft.changed ? "pencil.circle.fill" : "doc.text").font(.system(size: 14))
-                Text(verbatim: ReviewSource.visible(name)).lineLimit(1).truncationMode(.middle)
-                    .frame(maxWidth: 150, alignment: .leading)
-            }
-            .font(.subheadline).foregroundStyle(selected ? Color.primary : Ink.secondary)
-            .padding(.horizontal, 12).frame(height: chip)
-            .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
-            .frame(minHeight: line).contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("workspace-file-" + item.draft.file.path)
-        .contextMenu {
-            Button("Close file", systemImage: "xmark") { host.closeDocument(item.draft, in: item.terminal) }
-                .disabled(item.draft.busy)
-        }
-    }
-
-    /// "+": a Terminal at once where the computer has no Moonship, else the
-    /// sheet New tab (a popover on a wide screen).
-    private var newTab: some View {
-        ZStack {
-            if host.selectedTerminal?.pendingOpen != nil || host.workspaceOpening != nil {
-                ProgressView().controlSize(.small).frame(width: 40, height: line)
-                    .accessibilityLabel("Opening workspace").accessibilityIdentifier("terminal-opening")
-            } else {
-                Button {
-                    if host.profile.mode == .moonship {
-                        // The keyboard goes down under "+", as for Compose:
-                        // a start asked first keeps Open in sight.
-                        host.selectedTerminal?.keyboard = false
-                        choosing = true
-                    } else {
-                        fleet.newTerminal(on: host)
-                    }
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Ink.secondary)
-                        .frame(width: 40, height: line).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .disabled(!host.canInteract)
-                .accessibilityLabel("New tab").accessibilityIdentifier("workspace-new-tab")
-            }
-        }
-        .popover(isPresented: $choosing, arrowEdge: .top) {
-            NewTabSheet(host: host, popover: wide ? min(400, max(280, column - 16)) : nil) { next in
-                after = next
-                choosing = false
-            }
-            .onDisappear {
-                // What was chosen opens once the sheet is away.
-                let next = after
-                after = nil
-                next?()
-            }
-        }
-    }
 }
 
-/// What goes on in a tab, the same marks as the list.
-struct TabIcon: View {
-    let host: Computer
-    let id: TerminalID
+/// A tab's name as the strip says it (0.31): a bare shell is named by its
+/// folder, "orbit zsh", never "sh" alone.
+enum TabNames {
+    static let shells: Set<String> = ["sh", "zsh", "bash", "fish", "dash", "ksh", "tcsh", "nu", "-zsh", "-bash"]
 
-    var body: some View {
-        let facts = host.facts[id] ?? Facts(id: id)
-        let state = host.state(of: id)
-        Group {
-            if state != .quiet {
-                WorkspaceSignal(state: state, size: 16)
-            } else if host.layout.chats[id] != nil {
-                Image(systemName: "bubble.left").font(.system(size: 13))
-            } else if !facts.status.isEmpty || facts.conversation {
-                Image(systemName: "sparkle").font(.system(size: 13))
-            } else {
-                Text(verbatim: "›_").font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .fixedSize()
-            }
-        }
-        .frame(minWidth: 16, minHeight: 16)
+    static func title(_ name: String, folder: String) -> String {
+        let bare = name.trimmingCharacters(in: .whitespaces)
+        guard shells.contains(bare) else { return name }
+        let place = (folder as NSString).lastPathComponent
+        return place.isEmpty || place == "/" ? bare.trimmingCharacters(in: CharacterSet(charactersIn: "-")) : place + " " + bare.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 }
