@@ -1,7 +1,7 @@
 import MoonshipBridge
 import SwiftUI
 
-/// What a computer's heading and its Usage sheet show of its accounts.
+/// What a computer's Usage sheet shows of its accounts.
 enum UsageList {
     /// One profile for each plan reading (0.27): two that sign in with one
     /// folder are one reading, named by the profile the other reads as.
@@ -18,7 +18,7 @@ enum UsageList {
         readings(profiles).filter { plans[$0.id].map { $0.problem == nil && !$0.windows.isEmpty } == true }
     }
 
-    /// The heading's rings: of the accounts shown, the first four.
+    /// The rings of a computer's accounts: of those shown, the first four.
     static func rings(_ profiles: [AgentProfile], plans: [String: PlanReading]) -> [AgentProfile] {
         Array(shown(profiles, plans: plans).filter { plans[$0.id]?.shown != nil }.prefix(4))
     }
@@ -41,46 +41,6 @@ enum UsageList {
     /// says is never younger than any of them.
     static func read(_ shown: [AgentProfile], plans: [String: PlanReading]) -> UInt64? {
         shown.compactMap { plans[$0.id]?.read }.min()
-    }
-}
-
-/// The rings in a computer's heading: one for each account that has a
-/// reading, in a capsule that opens its Usage sheet. Nothing where none
-/// has one.
-struct HeadingRings: View {
-    let host: Computer
-    let name: String
-    @State private var open = false
-    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
-
-    var body: some View {
-        let profiles = host.agentProfiles ?? []
-        let rings = UsageList.rings(profiles, plans: host.plans)
-        if host.online, !rings.isEmpty {
-            Button {
-                open = true
-            } label: {
-                HStack(spacing: 9) {
-                    ForEach(rings) { PlanRing(left: host.planLeft($0), size: 15 * min(scale, 1.6)) }
-                }
-                .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
-                .background(Ink.chip.opacity(open ? 1 : 0), in: .capsule)
-                .frame(minHeight: 34).contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Usage")
-            .accessibilityValue(
-                Text(verbatim: rings.map { [$0.title, PlanWords.row(host.plans[$0.id])?.words ?? ""].joined(separator: ", ") }
-                    .joined(separator: "; ")))
-            .accessibilityIdentifier("usage-rings")
-            .popover(isPresented: $open) {
-                UsageSheet(host: host, name: name)
-                    // As a popover on the tablet, also from the narrow list
-                    // beside a workspace: wide enough for its columns.
-                    .frame(idealWidth: 400, idealHeight: 560)
-                    .presentationCompactAdaptation(.sheet)
-            }
-        }
     }
 }
 

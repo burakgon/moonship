@@ -1380,7 +1380,7 @@
 "Unmute Notifications" = "Bildirimlerin Sesini Aç";
 "Mute Notifications" = "Bildirimleri Sustur";
 "Archive" = "Arşivle";
-"Snooze until" = "Ne zamana kadar";
+"Snooze until" = "Şuna kadar ertele";
 "Notifications" = "Bildirimler";
 "%lld unread" = "%lld okunmamış";
 "Nothing yet: what finishes, asks or fails on this computer comes here." = "Henüz bir şey yok: bu bilgisayarda biten, soru soran ya da başarısız olan her şey buraya gelir.";
@@ -1394,8 +1394,8 @@
 
 /* 0.29: list: the filter */
 "All" = "Tümü";
-"Needs You" = "Sizi Bekleyenler";
-"Archived" = "Arşivlenen";
+"Needs You" = "Seni Bekleyenler";
+"Archived" = "Arşivlenenler";
 
 /* 0.29: New Workspace */
 "Waiting for the Computer…" = "Bilgisayar Bekleniyor…";
@@ -1455,7 +1455,7 @@
 "Hide Done" = "Bitenleri Gizle";
 "Filter" = "Filtrele";
 "Hide list" = "Listeyi gizle";
-"Snoozed" = "Ertelendi";
+"Snoozed" = "Ertelenenler";
 
 /* 0.29 (2b): scheduled tasks, issues, a repository with no remote */
 "Issues" = "Issue’lar";
@@ -1882,7 +1882,7 @@
 "Choose a row" = "Bir satır seçin";
 /* Carried from build 128: leaving the edit of a waiting message. */
 "Cancel Edit" = "Düzenlemekten Vazgeç";
-/* The session's top and its bar (0.33): New Tab, the "…" menu, the Chat/Terminal switch, renaming and closing a tab. */
+/* The session's top and its bar: New Tab, the "…" menu, the Chat/Terminal switch, renaming and closing a tab. */
 "Keyboard" = "Klavye";
 "Open with Options…" = "Seçeneklerle Aç…";
 "Resume a Conversation…" = "Konuşmayı Sürdür…";
@@ -1893,3 +1893,15 @@
 "Close with Its Helpers" = "Yardımcılarıyla Birlikte Kapat";
 "“%@” is closing" = "“%@” kapatılıyor";
 "%@ is not done yet" = "%@ henüz bitirmedi";
+/* The home list: its empty computer, its row menus, its question before a delete, and an SSH computer's shells and sessions. */
+"No work yet" = "Henüz çalışma yok";
+"Open Folder…" = "Klasör Aç…";
+"Rename Workspace…" = "Yeniden Adlandır…";
+"New Workspace from Here…" = "Buradan Yeni Çalışma Alanı…";
+"Delete Workspace" = "Çalışma Alanını Sil";
+"Shells" = "Kabuklar";
+"New Shell" = "Yeni Kabuk";
+"New Session…" = "Yeni Oturum…";
+"Open Session" = "Oturum Aç";
+"list.shows.working" = "Çalışanlar";
+"list.away.done" = "Bitenler";

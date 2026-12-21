@@ -112,15 +112,6 @@ enum SnoozeChoice: CaseIterable, Identifiable {
 final class ListMarking {
     /// Each computer's pull requests by their workspaces (0.29).
     var pulls: [UUID: [String: PullNote]] = [:]
-    /// When a row was last swiped: the finger that swiped lifts inside the
-    /// row, and that is no tap that opens it.
-    @ObservationIgnored var swiped: ContinuousClock.Instant?
-
-    /// Whether a row's tap opens it: not at the end of a swipe.
-    func takesTap() -> Bool {
-        guard let swiped else { return true }
-        return ContinuousClock.now - swiped > .milliseconds(600)
-    }
     /// What was done last, said at the list's foot for a moment, with Undo.
     struct Said: Identifiable {
         let id = UUID()
@@ -178,13 +169,16 @@ final class ListMarking {
     }
 }
 
-/// The items of a row's menu that put it away or bring it back.
+/// The items of a row's menu that put it away or bring it back. In a menu
+/// the three ways to put it away stand in one row at its top.
 struct RowMarkItems: View {
     let host: Computer
     let row: MarkedRow
     let marking: ListMarking
-    /// A workspace can be archived; an agent's row in a project's own folder cannot.
-    var archives: Bool { if case .workspace = row { true } else { false } }
+    /// In one row, as a menu has them; apart, as VoiceOver's actions.
+    var grouped = true
+    /// Asks beside the row until when it is snoozed.
+    let snooze: () -> Void
 
     var body: some View {
         if host.keepsList {
@@ -211,160 +205,63 @@ struct RowMarkItems: View {
                     marking.restore(host, row, words: String(localized: "Restored to the list."))
                 }
             case nil:
-                Button("Done", systemImage: "checkmark.circle") { marking.done(host, row) }
-                    .accessibilityIdentifier("row-done")
-                Menu("Snooze", systemImage: "moon.zzz") {
-                    ForEach(SnoozeChoice.allCases) { choice in
-                        if choice.until() != nil {
-                            Button(choice.title) { marking.snooze(host, row, choice) }
-                        }
-                    }
-                }
-                .accessibilityIdentifier("row-snooze")
-                if archives {
-                    Button("Archive (Deletes Nothing)", systemImage: "archivebox") { marking.archive(host, row) }
-                        .accessibilityIdentifier("row-archive")
+                if grouped {
+                    ControlGroup { marks }
+                } else {
+                    marks
                 }
             }
-            let muted = host.layout.list?.muted.contains(row.word) == true
-            Button(muted ? "Unmute Notifications" : "Mute Notifications", systemImage: muted ? "bell" : "bell.slash") {
-                marking.mute(host, row, !muted)
-            }
-            Divider()
+        }
+    }
+
+    /// Done, Snooze and, for a workspace, Archive: none of them asks but
+    /// Snooze, until when.
+    @ViewBuilder private var marks: some View {
+        Button("Done", systemImage: "checkmark.circle") { marking.done(host, row) }
+            .accessibilityIdentifier("row-done")
+        Button("Snooze", systemImage: "moon.zzz", action: snooze)
+            .accessibilityIdentifier("row-snooze")
+        if row.isWorkspace {
+            Button("Archive", systemImage: "archivebox") { marking.archive(host, row) }
+                .accessibilityIdentifier("row-archive")
         }
     }
 }
 
-/// A row that a swipe moves aside: Done on its leading side, Snooze and
-/// Archive on its trailing one. A swipe shows the buttons; a press on one
-/// acts. Nothing is deleted by a swipe.
-struct SwipeMarks: ViewModifier {
+/// Mutes a row's notifications, or lets them ring again.
+struct MuteItem: View {
     let host: Computer
-    let row: MarkedRow?
+    let row: MarkedRow
     let marking: ListMarking
-    var archives = true
-    @State private var offset: CGFloat = 0
-    @State private var settled: CGFloat = 0
-    @State private var snoozing = false
-    private let button: CGFloat = 76
 
-    private var trailing: CGFloat { archives ? button * 2 : button }
-
-    func body(content: Content) -> some View {
-        if let row, host.keepsList, host.online, host.putAway(row) == nil {
-            content
-                // An open row closes with a tap, rather than opening.
-                .overlay {
-                    if offset != 0 { Color.clear.contentShape(.rect).onTapGesture { close() } }
-                }
-                .offset(x: offset)
-                .background(alignment: .leading) {
-                    if offset > 0 {
-                        action("Done", "checkmark", Ink.done, id: "swipe-done") {
-                            close()
-                            marking.done(host, row)
-                        }
-                        .frame(width: max(offset, 0))
-                    }
-                }
-                .background(alignment: .trailing) {
-                    if offset < 0 {
-                        HStack(spacing: 0) {
-                            action("Snooze", "moon.zzz", Ink.working, id: "swipe-snooze") { snoozing = true }
-                            if archives {
-                                action("Archive", "archivebox", Ink.waiting, id: "swipe-archive") {
-                                    close()
-                                    marking.archive(host, row)
-                                }
-                            }
-                        }
-                        .frame(width: max(-offset, 0))
-                    }
-                }
-                .clipped()
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                        .onChanged { drag in
-                            guard abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
-                            marking.swiped = .now
-                            offset = min(button * 1.4, max(-trailing * 1.2, settled + drag.translation.width))
-                        }
-                        .onEnded { drag in
-                            guard abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
-                            marking.swiped = .now
-                            withAnimation(.snappy) {
-                                if offset > button * 0.6 {
-                                    offset = button
-                                } else if offset < -trailing * 0.5 {
-                                    offset = -trailing
-                                } else {
-                                    offset = 0
-                                }
-                            }
-                            settled = offset
-                        }
-                )
-                .confirmationDialog("Snooze until", isPresented: $snoozing, titleVisibility: .visible) {
-                    ForEach(SnoozeChoice.allCases) { choice in
-                        if choice.until() != nil {
-                            Button(choice.title) {
-                                close()
-                                marking.snooze(host, row, choice)
-                            }
-                        }
-                    }
-                    Button("Cancel", role: .cancel) { close() }
-                }
-        } else {
-            content
+    var body: some View {
+        let muted = host.layout.list?.muted.contains(row.word) == true
+        Button(muted ? "Unmute Notifications" : "Mute Notifications", systemImage: muted ? "bell" : "bell.slash") {
+            marking.mute(host, row, !muted)
         }
-    }
-
-    private func close() {
-        withAnimation(.snappy) { offset = 0 }
-        settled = 0
-    }
-
-    private func action(_ title: LocalizedStringKey, _ image: String, _ ink: Color, id: String, act: @escaping () -> Void)
-        -> some View
-    {
-        Button(action: act) {
-            VStack(spacing: 3) {
-                Image(systemName: image).font(.system(size: 17, weight: .semibold))
-                Text(title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(ink)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(id)
     }
 }
 
-/// What was done last, at the list's foot, with Undo.
+extension MarkedRow {
+    /// A workspace's row, which can be archived; an agent's in a project's
+    /// own folder cannot.
+    var isWorkspace: Bool { if case .workspace = self { true } else { false } }
+}
+
+/// What was done last, at the list's foot for a moment, with Undo.
 struct ListSaid: View {
     let marking: ListMarking
-    @Environment(\.theme) private var theme
 
     var body: some View {
         if let said = marking.said {
-            HStack(spacing: 12) {
-                Text(verbatim: ChatWords.local(said.words)).font(.subheadline).lineLimit(2)
-                Spacer(minLength: 8)
-                if let undo = said.undo {
-                    Button("Undo", action: undo).font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("list-undo")
+            NoticeLine(Text(verbatim: ChatWords.local(said.words)), undoID: "list-undo", undo: said.undo)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("list-said")
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: said.id) {
+                    try? await Task.sleep(for: NoticeLine.shown)
+                    if !Task.isCancelled, marking.said?.id == said.id { withAnimation { marking.said = nil } }
                 }
-            }
-            .padding(.horizontal, 16).frame(minHeight: 48)
-            .background(Ink.card, in: .rect(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.rule) }
-            .padding(.horizontal, 12).padding(.bottom, 6)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .task(id: said.id) {
-                try? await Task.sleep(for: .seconds(6))
-                if !Task.isCancelled, marking.said?.id == said.id { withAnimation { marking.said = nil } }
-            }
-            .accessibilityIdentifier("list-said")
         }
     }
 }

@@ -294,6 +294,7 @@ struct MorePage: View {
     private func versionLine(_ host: Computer) -> Text {
         guard host.online else { return Text(host.statusLabel) }
         guard let version = versions[host.id] else {
+            if host.profile.mode != .moonship { return Text(verbatim: host.profile.mode.rawValue) }
             return host.doesWork ? Text(verbatim: "Moonship") : Text("Moonship before 0.29 · Update it there")
         }
         let phone = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""

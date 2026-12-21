@@ -1,185 +1,104 @@
 import SwiftUI
 
-/// Capture list navigation in the focused text field. Let the IME own
-/// navigation and Return while it is still composing marked text.
-struct CommandField: UIViewRepresentable {
-    @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.theme) private var theme
-    @Binding var search: String
-    @Binding var composing: Bool
-    let move: (Int) -> Void
-    let enter: () -> Void
-    let close: () -> Void
+/// A list's filter field. Marked text and the system's editing commands
+/// stay in it; Find selects what is typed, and Escape closes the search.
+final class FilterField: UITextField, UITextFieldDelegate {
+    var onEdit: ((String) -> Void)?
+    var onEnter: (() -> Void)?
+    var onClose: (() -> Void)?
+    var onFocus: ((Bool) -> Void)?
+    private var hintColor: UIColor?
+    private var offeredFocus = false
 
-    func makeUIView(context: Context) -> Field {
-        let field = Field()
-        field.accessibilityIdentifier = "command-search"
-        field.accessibilityLabel = String(localized: "Find a command or terminal")
-        field.configure()
-        field.clearButtonMode = .whileEditing
-        return field
+    func configure() {
+        textContentType = nil
+        autocorrectionType = .no
+        autocapitalizationType = .none
+        smartQuotesType = .no
+        smartDashesType = .no
+        spellCheckingType = .no
+        inlinePredictionType = .no
+        returnKeyType = .go
+        adjustsFontForContentSizeCategory = true
+        font = UIFont.preferredFont(forTextStyle: .body)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        delegate = self
+        addTarget(self, action: #selector(FilterField.changed), for: .editingChanged)
     }
 
-    func updateUIView(_ field: Field, context: Context) {
-        let prompt = type >= .xxLarge ? String(localized: "Find") : String(localized: "Find a command or terminal")
-        field.update(text: search, prompt: prompt, color: UIColor(theme.muted))
-        field.onMove = move
-        field.onEnter = enter
-        field.onClose = close
-        field.onEdit = { search = $0 }
-        field.onComposition = { composing = $0 }
+    func update(text value: String, prompt: String, color: UIColor) {
+        if placeholder != prompt || hintColor != color {
+            attributedPlaceholder = NSAttributedString(string: prompt, attributes: [.foregroundColor: color])
+            hintColor = color
+        }
+        if markedTextRange == nil, text != value { text = value }
     }
 
-    final class Field: UITextField, UITextFieldDelegate {
-        var onMove: ((Int) -> Void)?
-        var onEdit: ((String) -> Void)?
-        var onComposition: ((Bool) -> Void)?
-        var onEnter: (() -> Void)?
-        var onClose: (() -> Void)?
-        var filtering = false
-        var onFocus: ((Bool) -> Void)?
-        private var hintColor: UIColor?
-        func configure() {
-            textContentType = nil
-            autocorrectionType = .no
-            autocapitalizationType = .none
-            smartQuotesType = .no
-            smartDashesType = .no
-            spellCheckingType = .no
-            inlinePredictionType = .no
-            returnKeyType = .go
-            adjustsFontForContentSizeCategory = true
-            font = UIFont.preferredFont(forTextStyle: .body)
-            setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            delegate = self
-            addTarget(self, action: #selector(Field.changed), for: .editingChanged)
-        }
+    func textFieldDidBeginEditing(_ textField: UITextField) { onFocus?(true) }
+    func textFieldDidEndEditing(_ textField: UITextField) { onFocus?(false) }
 
-        func update(text value: String, prompt: String, color: UIColor) {
-            if placeholder != prompt || hintColor != color {
-                attributedPlaceholder = NSAttributedString(string: prompt, attributes: [.foregroundColor: color])
-                hintColor = color
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, !offeredFocus else { return }
+        offeredFocus = true
+        Task { @MainActor [weak self] in
+            guard let self, window != nil else { return }
+            becomeFirstResponder()
+        }
+    }
+
+    @objc func changed() {
+        guard markedTextRange == nil else { return }
+        onEdit?(text ?? "")
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        guard markedTextRange == nil else { return false }
+        // Return can arrive in the same event as the final edit.
+        changed()
+        onEnter?()
+        return false
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(navigate) {
+            return isFirstResponder && markedTextRange == nil
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if markedTextRange == nil, presses.count == 1, let key = presses.first?.key {
+            if key.keyCode == .keyboardF
+                && key.modifierFlags.intersection([.command, .shift, .alternate, .control]) == .command
+            {
+                selectAll(nil)
+                return
             }
-            if markedTextRange == nil, text != value { text = value }
-        }
-
-        func textFieldDidBeginEditing(_ textField: UITextField) { onFocus?(true) }
-        func textFieldDidEndEditing(_ textField: UITextField) { onFocus?(false) }
-
-        private var offeredFocus = false
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil, !offeredFocus else { return }
-            offeredFocus = true
-            Task { @MainActor [weak self] in
-                guard let self, window != nil else { return }
-                becomeFirstResponder()
-            }
-        }
-
-        @objc func changed() {
-            onComposition?(markedTextRange != nil)
-            guard markedTextRange == nil else { return }
-            onEdit?(text ?? "")
-        }
-
-        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            guard markedTextRange == nil else { return false }
-            // Return can arrive in the same event as the final edit.
-            changed()
-            onEnter?()
-            return false
-        }
-
-        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-            if action == #selector(navigate) {
-                return isFirstResponder && markedTextRange == nil
-            }
-            return super.canPerformAction(action, withSender: sender)
-        }
-
-        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            if markedTextRange == nil, presses.count == 1, let key = presses.first?.key {
-                if filtering {
-                    if key.keyCode == .keyboardF
-                        && key.modifierFlags.intersection([.command, .shift, .alternate, .control]) == .command
-                    {
-                        selectAll(nil)
-                        return
-                    }
-                    if key.keyCode == .keyboardEscape {
-                        onClose?()
-                        return
-                    }
-                    super.pressesBegan(presses, with: event)
-                    return
-                }
-                switch key.keyCode {
-                case .keyboardP
-                where key.modifierFlags.intersection([.command, .shift, .alternate, .control]) == [.command, .shift]:
-                    onClose?()
-                    return
-                case .keyboardReturnOrEnter, .keypadEnter:
-                    _ = textFieldShouldReturn(self)
-                    return
-                case .keyboardEscape:
-                    onClose?()
-                    return
-                case .keyboardDownArrow:
-                    onMove?(1)
-                    return
-                case .keyboardUpArrow:
-                    onMove?(-1)
-                    return
-                case .keyboardPageDown:
-                    onMove?(6)
-                    return
-                case .keyboardPageUp:
-                    onMove?(-6)
-                    return
-                case .keyboardTab:
-                    onMove?(key.modifierFlags.contains(.shift) ? -1 : 1)
-                    return
-                default: break
-                }
-            }
-            super.pressesBegan(presses, with: event)
-        }
-
-        override var keyCommands: [UIKeyCommand]? {
-            guard markedTextRange == nil else { return super.keyCommands }
-            let keys: [(String, UIKeyModifierFlags)]
-            if filtering {
-                keys = [("f", .command), (UIKeyCommand.inputEscape, [])]
-            } else {
-                keys = [
-                    (UIKeyCommand.inputUpArrow, []), (UIKeyCommand.inputDownArrow, []),
-                    (UIKeyCommand.inputPageUp, []), (UIKeyCommand.inputPageDown, []),
-                    ("\t", []), ("\t", .shift), (UIKeyCommand.inputEscape, []),
-                    ("\r", []), ("p", [.command, .shift]),
-                ]
-            }
-            return keys.map { input, flags in
-                let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(navigate))
-                command.wantsPriorityOverSystemBehavior = true
-                return command
+            if key.keyCode == .keyboardEscape {
+                onClose?()
+                return
             }
         }
+        super.pressesBegan(presses, with: event)
+    }
 
-        @objc private func navigate(_ key: UIKeyCommand) {
-            guard markedTextRange == nil else { return }
-            switch key.input {
-            case "f" where filtering: selectAll(nil)
-            case UIKeyCommand.inputEscape, "p": onClose?()
-            case "\r": _ = textFieldShouldReturn(self)
-            case UIKeyCommand.inputPageUp: onMove?(-6)
-            case UIKeyCommand.inputPageDown: onMove?(6)
-            case UIKeyCommand.inputUpArrow: onMove?(-1)
-            case UIKeyCommand.inputDownArrow: onMove?(1)
-            case "\t": onMove?(key.modifierFlags.contains(.shift) ? -1 : 1)
-            default: break
-            }
+    override var keyCommands: [UIKeyCommand]? {
+        guard markedTextRange == nil else { return super.keyCommands }
+        let keys: [(String, UIKeyModifierFlags)] = [("f", .command), (UIKeyCommand.inputEscape, [])]
+        return keys.map { input, flags in
+            let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(navigate))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+    }
+
+    @objc private func navigate(_ key: UIKeyCommand) {
+        guard markedTextRange == nil else { return }
+        switch key.input {
+        case "f": selectAll(nil)
+        case UIKeyCommand.inputEscape: onClose?()
+        default: break
         }
     }
 }
@@ -307,9 +226,8 @@ private struct FilterInput: UIViewRepresentable {
     @Binding var focused: Bool
     let close: () -> Void
 
-    func makeUIView(context: Context) -> CommandField.Field {
-        let field = CommandField.Field()
-        field.filtering = true
+    func makeUIView(context: Context) -> FilterField {
+        let field = FilterField()
         field.configure()
         field.returnKeyType = .search
         field.accessibilityIdentifier = id + "-field"
@@ -318,14 +236,14 @@ private struct FilterInput: UIViewRepresentable {
         return field
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: CommandField.Field, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FilterField, context: Context) -> CGSize? {
         // A UIKit input accepts the whole proposed sheet height by default.
         // Keep a full-height tap target even at the smallest text size.
         guard let width = proposal.width, width.isFinite else { return nil }
         return CGSize(width: width, height: max(44, uiView.intrinsicContentSize.height))
     }
 
-    func updateUIView(_ field: CommandField.Field, context: Context) {
+    func updateUIView(_ field: FilterField, context: Context) {
         let hint = type >= .xxLarge ? String(localized: "Find") : String(localized: prompt)
         field.update(text: text, prompt: hint, color: UIColor(theme.muted))
         field.onEdit = { text = $0 }
@@ -340,7 +258,7 @@ private struct FilterInput: UIViewRepresentable {
         }
     }
 
-    static func dismantleUIView(_ field: CommandField.Field, coordinator: ()) {
+    static func dismantleUIView(_ field: FilterField, coordinator: ()) {
         field.onFocus = nil
         field.resignFirstResponder()
     }

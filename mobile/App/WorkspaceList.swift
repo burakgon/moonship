@@ -221,29 +221,38 @@ struct ListMetrics {
     /// The person's text size: 1 at the standard one.
     let scale: CGFloat
     var signs: CGFloat { min(scale, 1.5) }
-    var heading: CGFloat { (beside ? 36 : 40) * scale }
-    var tile: CGFloat { (beside ? 22 : 26) * signs }
-    var project: CGFloat { (beside ? 15 : 17) * scale }
-    var branch: CGFloat { (beside ? 13 : 14) * scale }
-    /// Two lines, as dense as a mail app's.
-    var tall: CGFloat { (beside ? 48 : 52) * scale }
-    var short: CGFloat { (beside ? 36 : 44) * scale }
-    var mark: CGFloat { (beside ? 17 : 20) * signs }
-    var name: CGFloat { (beside ? 15 : 16) * scale }
-    var line: CGFloat { (beside ? 13 : 14) * scale }
-    var age: CGFloat { (beside ? 12 : 13) * scale }
-    var sign: CGFloat { (beside ? 18 : 20) * signs }
-    var helper: CGFloat { (beside ? 32 : 36) * scale }
-    var helperMark: CGFloat { (beside ? 13 : 14) * signs }
-    var helperWords: CGFloat { (beside ? 13 : 14) * scale }
-    var helperSign: CGFloat { (beside ? 14 : 16) * signs }
+    var heading: CGFloat { 40 * scale }
+    var tile: CGFloat { 28 * signs }
+    var project: CGFloat { 20 * scale }
+    var branch: CGFloat { 15 * scale }
+    /// Two lines, a name over what it says, as the system's lists have it.
+    var tall: CGFloat { 54 * scale }
+    var short: CGFloat { 44 * scale }
+    /// One line by a name, a shell's or a session's, as the system's own rows stand.
+    var single: CGFloat { 52 * scale }
+    var mark: CGFloat { 20 * signs }
+    var name: CGFloat { 17 * scale }
+    var line: CGFloat { 15 * scale }
+    var age: CGFloat { 12 * scale }
+    var sign: CGFloat { 20 * signs }
+    var helper: CGFloat { 34 * scale }
+    var helperMark: CGFloat { 15 * signs }
+    var helperWords: CGFloat { 15 * scale }
+    var helperSign: CGFloat { 16 * signs }
     var step: CGFloat { (beside ? 24 : 30) * signs }
-    var between: CGFloat { beside ? 4 : 8 }
+    /// Above a project after another one's rows, as sections stand apart.
+    var between: CGFloat { 22 }
     /// The column of signs, and the room between it and the words.
     var column: CGFloat { 30 * signs }
-    let gap: CGFloat = 12
+    let gap: CGFloat = 10
+    /// Between a row's words and the column of its state and age at its end.
+    let aside: CGFloat = 32
+    /// The narrowest that column stands: an age of two numbers.
+    var ageColumn: CGFloat { 30 * scale }
+    /// From the list's edge to the face of the row in front, and from that
+    /// face to the row's signs: together the margin of the search above.
     let outside: CGFloat = 8
-    let inside: CGFloat = 12
+    let inside: CGFloat = 8
 }
 
 /// The sign at the start of a row: the agent's maker's mark, in one ink,
@@ -301,16 +310,53 @@ struct HelperLine: Layout {
     }
 }
 
+/// What the filter shows, by name: the rows it keeps, as a group.
+extension ListShows {
+    fileprivate var named: Text {
+        switch self {
+        // "Working" alone says a row's state.
+        case .working: Text(verbatim: String(localized: "list.shows.working", defaultValue: "Working"))
+        default: Text(title)
+        }
+    }
+}
+
+/// A question asked beside one row of the list: of which computer's row.
+private struct RowAsk: Hashable {
+    let host: UUID
+    let row: MarkedRow
+}
+
+/// What the list shows of one computer.
+private struct Listed {
+    let host: Computer
+    let name: String
+    /// Its workspaces and agents; none for an SSH computer.
+    let page: ListPage?
+    var talks: [Conversation] = []
+    /// An SSH computer's shells, and its multiplexer's sessions.
+    var shells: [TerminalID] = []
+    var sessions: [String] = []
+    /// In the list at all: all of it is while nothing is typed; while
+    /// something is, what that finds.
+    let shown: Bool
+    /// It has a row to show.
+    var any: Bool { !(page?.rows.isEmpty ?? true) || !talks.isEmpty || !shells.isEmpty || !sessions.isEmpty }
+}
+
 struct WorkspaceList: View {
     /// In the column beside the work, not the phone's page.
     var beside = false
     @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @State private var query = ""
-    @FocusState private var searching: Bool
+    /// The search is in use: the system shows it over the list.
+    @State private var searching = false
+    /// Its field has the keyboard.
+    @FocusState private var typing: Bool
     @State private var renaming: (Computer, ProjectWorkspace)?
     @State private var title = ""
     /// The projects folded on this phone: a line for each, its computer and
@@ -320,8 +366,6 @@ struct WorkspaceList: View {
     /// What the list shows, kept; Done rows hidden or shown at each project's foot.
     @AppStorage("list-filter") private var filterWord = ListShows.all.rawValue
     @AppStorage("list-hide-done") private var hideDone = false
-    /// The list said once that a row swipes away (0.31).
-    @AppStorage("list-swipe-told") private var swipeTold = false
     /// The Done and Snoozed lines opened on this phone.
     @State private var openedAway: Set<String> = []
     @State private var marking = ListMarking()
@@ -329,6 +373,19 @@ struct WorkspaceList: View {
     /// Ages go on once a minute while the list is seen.
     @State private var minute = Date.now
     @State private var width: CGFloat = 0
+    /// The row asked, beside it, until when it is snoozed.
+    @State private var snoozing: RowAsk?
+    /// The workspace asked, beside its row, whether it is deleted.
+    @State private var deleting: RowAsk?
+    /// The multiplexer whose sessions each SSH computer shows.
+    @State private var tools: [UUID: Multiplexer] = [:]
+    /// What each SSH computer's multiplexer was last read to hold.
+    @State private var sessions: [UUID: ShellSessions] = [:]
+    /// Asks the multiplexers anew.
+    @State private var sessionsAsked = UUID()
+    /// The SSH computer a session is opened on by its name.
+    @State private var naming: UUID?
+    @State private var sessionName = ""
 
     private var size: ListMetrics { ListMetrics(beside: beside, scale: scale) }
     /// The computers whose plans can be asked now.
@@ -349,50 +406,23 @@ struct WorkspaceList: View {
         return folded
     }
 
+    /// The one computer the list is of, where it holds one: its name is the
+    /// list's title.
+    private var lone: Computer? { fleet.computers.count == 1 ? fleet.computers.first : nil }
+
     var body: some View {
         let search = CommandSearch(query)
         let folded = search.isEmpty ? folded : [:]
         let _ = minute
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                head
-                ForEach(fleet.computers) { host in
-                    let name = fleet.computerName(host)
-                    let page = ListPage(
-                        host.listing.entries(now: host.clock()), folded: folded[host.id] ?? [], search: search,
-                        computer: name, found: { found(host, $0, search) }, put: { host.putAway($0) },
-                        opened: openedAway, filter: host.keepsList ? filter : .all, hideDone: hideDone)
-                    let talks = conversations(on: host, search)
-                    if !page.rows.isEmpty || !talks.isEmpty || search.isEmpty || search.score(name) != nil {
-                        // One computer is named by the head; several each by its heading.
-                        if fleet.computers.count > 1 || !host.online { heading(host, name: name) }
-                        ForEach(page.rows) { row in
-                            listed(row, of: page, on: host, folded: folded[host.id]?.contains(page.entries[row.entry].root) == true)
-                        }
-                        if host.online, host.profile.mode == .moonship, page.entries.isEmpty, search.isEmpty {
-                            Button("Open folder…", systemImage: "folder.badge.plus") {
-                                fleet.panel = .addProject(host.id)
-                            }
-                            .font(.subheadline).padding(.horizontal, beside ? 12 : 20).frame(minHeight: 44)
-                            // Whoever closed everything yesterday starts here.
-                            if host.resumes {
-                                Button("Resume a conversation…", systemImage: "clock.arrow.circlepath") {
-                                    fleet.panel = .resume(host.id)
-                                }
-                                .font(.subheadline).padding(.horizontal, beside ? 12 : 20).frame(minHeight: 44)
-                            }
-                        }
-                        if !talks.isEmpty {
-                            Text("Conversations").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
-                                .padding(.horizontal, beside ? 12 : 20).padding(.top, 8).frame(minHeight: 28)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(talks, id: \.key) { conversation($0, on: host) }
-                        }
-                    }
-                }
+        let all = fleet.computers.map { contents(of: $0, search, folded) }
+        List {
+            ForEach(all, id: \.host.id) { item in
+                if item.shown { rows(of: item, search, folded: folded) }
             }
-            .padding(.bottom, 12)
         }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 1)
+        .overlay { emptiness(all, search) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { seen = true }
         .onDisappear { seen = false }
@@ -422,48 +452,48 @@ struct WorkspaceList: View {
                 try? await Task.sleep(for: .seconds(300))
             }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .background(theme.backdrop)
-        // No large title: the rows have the height. On a short screen no
-        // title at all, the computer's heading says where; the bar goes away
-        // as the list is read down.
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        // The head is the list's own first line (0.31): the computer's name
-        // and Filter, in sight on every screen, with no empty bar over them.
-        .toolbar(.hidden, for: .navigationBar)
-        .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
-        // A short screen with a side bar: no bar over the list, its buttons
-        // in the first computer's heading.
-
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                ListSaid(marking: marking)
-                if !swipeTold, fleet.computers.contains(where: { !$0.listing.entries(now: $0.clock()).isEmpty }) {
-                    Button {
-                        swipeTold = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "hand.draw")
-                            Text("Swipe a row to put it away").frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "xmark").font(.caption.weight(.semibold))
-                        }
-                        .font(.subheadline).foregroundStyle(Ink.secondary)
-                        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 34).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .background(theme.backdrop)
-                    .accessibilityHint(Text("Hides this line"))
-                    .accessibilityIdentifier("list-swipe-told")
-                }
-                if filter != .all, fleet.computers.contains(where: \.keepsList) { filterLine }
-                searchBar
+        // Each SSH computer's sessions: when the list comes into sight, when
+        // another multiplexer is chosen, when another session comes to the
+        // front, and when asked again.
+        .task(id: SessionsAsking(seen: seen && phase == .active, asked: sessionsAsked, computers: shellKeys)) {
+            guard seen && phase == .active else { return }
+            for host in fleet.computers where host.profile.mode != .moonship && host.canInteract {
+                let tool = tool(of: host)
+                if sessions[host.id]?.tool != tool { sessions[host.id] = ShellSessions(tool: tool) }
+                sessions[host.id]?.loading = true
+                let read = await ShellSessions.read(host, tool: tool)
+                guard !Task.isCancelled else { return }
+                if let read { sessions[host.id] = read } else { sessions[host.id]?.loading = false }
             }
-            .animation(.snappy, value: marking.said?.id)
-            .onChange(of: marking.said?.id) { if marking.said != nil { swipeTold = true } }
         }
-        .tint(.primary)
-        .onChange(of: fleet.searchRequested) { searching = true }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaBar(edge: .bottom, spacing: 0) { foot }
+        // The title is the computer's name, a menu of the computers; of
+        // several, the place's name, each computer named by its heading.
+        .navigationTitle(Text(verbatim: lone.map { fleet.computerName($0) } ?? String(localized: "Agents")))
+        .navigationSubtitle(subtitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if fleet.computers.contains(where: \.keepsList) { filterMenu }
+                newButton
+            }
+        }
+        .searchable(
+            text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always),
+            prompt: Text("Search")
+        )
+        .searchFocused($typing)
+        .background {
+            SearchFieldName(id: "workspace-search").frame(width: 0, height: 0)
+            // The one computer's name is the menu of the computers; several
+            // stand in the list under their own names, and the title is plain.
+            if lone != nil { Color.clear.frame(width: 0, height: 0).toolbarTitleMenu { computerMenu } }
+        }
+        .onChange(of: fleet.searchRequested) {
+            searching = true
+            typing = true
+        }
         // The conversations of each computer are read when the search is
         // first used, and again when it is used anew after a minute; a
         // computer that comes while it is used is read as it comes.
@@ -482,6 +512,164 @@ struct WorkspaceList: View {
             .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.utf8.count > 512)
             Button("Cancel", role: .cancel) {}
         }
+        // A session by its name: attached to where it is on the computer,
+        // made where it is not.
+        .alert(
+            Text("Open Session"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+            presenting: naming
+        ) { id in
+            TextField("Session name", text: $sessionName).literalInput()
+            Button("Cancel", role: .cancel) {}
+            Button("Open") {
+                guard let host = fleet.computers.first(where: { $0.id == id }) else { return }
+                host.newShell(.init(program: tool(of: host), session: sessionName), create: true)
+            }
+            // The question's own answer, once the name can be a session's.
+            .keyboardShortcut(.defaultAction)
+            .disabled(!Multiplexer.valid(sessionName))
+        }
+    }
+
+    /// What the list holds of a computer, with what is typed.
+    private func contents(of host: Computer, _ search: CommandSearch, _ folded: [UUID: Set<String>]) -> Listed {
+        let name = fleet.computerName(host)
+        // Its name finds all of it.
+        let whole = search.isEmpty || search.score(name) != nil
+        if host.profile.mode != .moonship {
+            let tool = tool(of: host)
+            let names = sessions[host.id].flatMap { $0.tool == tool ? $0.names : nil } ?? []
+            let shells = host.layout.ordered.filter { id in
+                guard let target = host.shells.targets[id] else { return false }
+                // A session listed is open in its own row.
+                if target.program == tool, names.contains(target.session) { return false }
+                return whole || found(host, id, search)
+            }
+            let matched = host.online ? names.filter { whole || search.score($0) != nil } : []
+            return Listed(
+                host: host, name: name, page: nil, shells: shells, sessions: matched,
+                shown: whole || !shells.isEmpty || !matched.isEmpty)
+        }
+        let page = ListPage(
+            host.listing.entries(now: host.clock()), folded: folded[host.id] ?? [], search: search, computer: name,
+            found: { found(host, $0, search) }, put: { host.putAway($0) }, opened: openedAway,
+            filter: host.keepsList ? filter : .all, hideDone: hideDone)
+        let talks = conversations(on: host, search)
+        return Listed(
+            host: host, name: name, page: page, talks: talks, shown: !page.rows.isEmpty || !talks.isEmpty || whole)
+    }
+
+    /// One computer's rows: its heading where the list holds several, then
+    /// its projects, or an SSH computer's shells and sessions; then the
+    /// conversations what is typed finds.
+    @ViewBuilder private func rows(of item: Listed, _ search: CommandSearch, folded: [UUID: Set<String>]) -> some View {
+        let host = item.host
+        if fleet.computers.count > 1 { heading(host, name: item.name).listLine() }
+        if let page = item.page {
+            ForEach(page.rows) { row in
+                listed(row, of: page, on: host, folded: folded[host.id]?.contains(page.entries[row.entry].root) == true)
+                    .listLine()
+            }
+            // An empty computer among several: the two ways to begin, under its name.
+            if fleet.computers.count > 1, host.online, page.entries.isEmpty, search.isEmpty {
+                Button("Open Folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
+                    .font(.subheadline).padding(.horizontal, size.outside + size.inside).frame(minHeight: 44)
+                    .listLine()
+                if host.resumes {
+                    Button("Resume a Conversation…", systemImage: "clock.arrow.circlepath") {
+                        fleet.panel = .resume(host.id)
+                    }
+                    .font(.subheadline).padding(.horizontal, size.outside + size.inside).frame(minHeight: 44)
+                    .listLine()
+                }
+            }
+            if !item.talks.isEmpty {
+                Text("Conversations").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, size.outside + size.inside).padding(.top, 12).frame(minHeight: 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .listLine()
+                ForEach(item.talks, id: \.key) { conversation($0, on: host).listLine() }
+            }
+        } else {
+            if !item.shells.isEmpty {
+                Text("Shells").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, size.outside + size.inside).padding(.top, 12).padding(.bottom, 5)
+                    .frame(minHeight: 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .listLine()
+                ForEach(item.shells, id: \.self) { shell($0, on: host).listLine() }
+            }
+            if host.online {
+                SessionRows(
+                    host: host, read: sessions[host.id], names: item.sessions,
+                    tool: Binding(get: { tool(of: host) }, set: { tools[host.id] = $0 }), searching: !search.isEmpty,
+                    size: size, apart: !item.shells.isEmpty
+                ) {
+                    sessionsAsked = UUID()
+                }
+            }
+        }
+    }
+
+    /// What stands where the list has no row: what to do on an empty
+    /// computer, that the search found nothing, or that the filter did.
+    @ViewBuilder private func emptiness(_ all: [Listed], _ search: CommandSearch) -> some View {
+        if !search.isEmpty {
+            if !all.contains(where: { $0.shown && $0.any }) { ContentUnavailableView.search(text: query) }
+        } else if let host = lone, host.online, host.profile.mode == .moonship, let page = all.first?.page {
+            if page.entries.isEmpty, host.projects.catalog != nil {
+                // A computer with no work yet: the two ways to begin.
+                ContentUnavailableView {
+                    Label("No work yet", systemImage: "sparkle")
+                } actions: {
+                    Button("Open Folder…") { fleet.panel = .addProject(host.id) }
+                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
+                        .controlSize(.large).padding(.top, 10)
+                        .accessibilityIdentifier("list-open-folder")
+                    // Whoever closed everything yesterday starts here.
+                    if host.resumes {
+                        Button("Resume a Conversation…") { fleet.panel = .resume(host.id) }
+                            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+                            .accessibilityIdentifier("list-resume")
+                    }
+                }
+            } else if page.rows.isEmpty, filter != .all, host.keepsList {
+                ContentUnavailableView {
+                    Label("Nothing to show", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    filter.named
+                } actions: {
+                    Button("Show All") { filterWord = ListShows.all.rawValue }
+                        .accessibilityIdentifier("list-filter-all")
+                }
+            }
+        }
+    }
+
+    /// Under the title: where the one computer is not reached, the filter
+    /// that holds, or how an SSH computer is reached.
+    private var subtitle: Text {
+        if let host = lone {
+            if host.state == .dialing { return Text("Connecting") }
+            if !host.online { return Text("Offline") }
+            if host.profile.mode != .moonship { return Text(verbatim: host.profile.mode.rawValue) }
+        }
+        if filter != .all, fleet.computers.contains(where: \.keepsList) { return filter.named }
+        return Text(verbatim: "")
+    }
+
+    /// The list's foot: what was done last, with Undo; where the one
+    /// computer is not reached, the way to reach it.
+    private var foot: some View {
+        VStack(spacing: 0) {
+            ListSaid(marking: marking).padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
+            if let host = lone, !host.online {
+                MainAction("Connect", busy: host.state == .dialing) { fleet.connect(host) }
+                    .accessibilityIdentifier("list-connect")
+            }
+        }
+        .animation(.snappy, value: marking.said?.id)
     }
 
     /// Folds a project on this phone, or shows what is under it again.
@@ -512,34 +700,34 @@ struct WorkspaceList: View {
     private func conversation(_ talk: Conversation, on host: Computer) -> some View {
         let detail = AgentName.title(talk.agent) + " · " + ConversationPlaces(host).name(of: talk.folder)
         return Button {
-            searching = false
+            // The search stays as it was typed; only its keyboard goes.
+            typing = false
             fleet.resume(talk, on: host) { fleet.notice = $0 }
         } label: {
-            HStack(spacing: beside ? 10 : 13) {
-                Image(systemName: "clock.arrow.circlepath").font(.system(size: beside ? 15 : 17))
-                    .foregroundStyle(Ink.secondary).frame(width: beside ? 30 : 38)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: talk.title).font(.callout.weight(.semibold))
+            HStack(spacing: 0) {
+                ListMark(program: talk.agent, size: size.mark).foregroundStyle(Ink.secondary).frame(width: size.column)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: talk.title).font(.system(size: size.name, weight: .medium))
                         .foregroundStyle(talk.elsewhere ? Ink.secondary : .primary)
-                    Text(verbatim: detail).font(.subheadline).foregroundStyle(Ink.secondary)
+                    Text(verbatim: detail).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
                 }
                 .lineLimit(type.isAccessibilitySize ? 2 : 1)
+                .padding(.leading, size.gap)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Group {
                     if talk.terminal != nil {
-                        Text(String(localized: "conversation.open", defaultValue: "Open")).foregroundStyle(theme.interfaceTint)
+                        Text(String(localized: "conversation.open", defaultValue: "Open"))
                     } else if talk.running {
-                        Text("Running").foregroundStyle(Ink.secondary)
+                        Text("Running")
                     } else {
                         Text(verbatim: ConversationAge.words(used: talk.used)).monospacedDigit()
-                            .foregroundStyle(Ink.secondary)
                     }
                 }
-                .font(.footnote).fixedSize()
+                .font(.system(size: size.line)).foregroundStyle(Ink.secondary).fixedSize()
             }
-            .padding(.horizontal, beside ? 8 : 12).frame(minHeight: beside ? 52 : 64).contentShape(.rect)
+            .padding(.horizontal, size.inside).frame(minHeight: size.tall).contentShape(.rect)
         }
-        .buttonStyle(.plain).padding(.horizontal, 8)
+        .buttonStyle(.plain).padding(.horizontal, size.outside)
         .disabled(host.workspaceOpening != nil || !host.canInteract)
         .accessibilityLabel(Text(verbatim: talk.title + ", " + detail))
         .accessibilityIdentifier("listed-conversation-" + talk.title)
@@ -551,138 +739,109 @@ struct WorkspaceList: View {
         }
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass").font(.system(size: 18)).foregroundStyle(Ink.secondary)
-                TextField("Search", text: $query).focused($searching).autocorrectionDisabled()
-                    .textInputAutocapitalization(.never).submitLabel(.search)
-                    .accessibilityIdentifier("workspace-search")
-                if !query.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
-                        .foregroundStyle(Ink.secondary)
-                }
+    /// New: a workspace, as the field of a new one asks it; on the one
+    /// computer reached by SSH, a shell or a session.
+    @ViewBuilder private var newButton: some View {
+        if let host = lone, host.profile.mode != .moonship {
+            Menu {
+                shellItems(host)
+            } label: {
+                Label("New", systemImage: "plus")
             }
-            .font(.body).padding(.horizontal, 16).frame(minHeight: 48)
-            .background(Ink.field, in: .capsule)
+            .disabled(!host.canInteract)
+            .accessibilityIdentifier("new-workspace")
+        } else {
             Button {
                 if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.panel = .connections }
             } label: {
-                Label("New", systemImage: "plus").labelStyle(.titleAndIcon)
-                    .font(.body.weight(.semibold)).foregroundStyle(Ink.buttonLabel)
-                    .padding(.horizontal, 16).frame(height: 48).background(Ink.button, in: .capsule)
+                Label("New workspace", systemImage: "plus")
             }
-            .accessibilityLabel("New workspace").accessibilityIdentifier("new-workspace")
+            .accessibilityIdentifier("new-workspace")
             .keyboardShortcut("n", modifiers: .command)
         }
-        .buttonStyle(.plain).padding(.horizontal, beside ? 12 : 20).padding(.top, 8).padding(.bottom, 4)
-        .background(theme.backdrop)
     }
 
-    /// The filter's name while it holds, with the way back to All.
-    private var filterLine: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal.decrease.circle.fill").foregroundStyle(Ink.working)
-            Text(filter.title).font(.subheadline.weight(.semibold))
-            Spacer()
-            Button("Show All") { filterWord = ListShows.all.rawValue }.font(.subheadline)
-                .accessibilityIdentifier("list-filter-all")
+    /// What can be opened on an SSH computer: a shell, a session by its
+    /// name, and a tab in the session in front.
+    @ViewBuilder private func shellItems(_ host: Computer) -> some View {
+        Button("New Shell", systemImage: "apple.terminal") {
+            host.newShell(.init(program: nil, session: ""), create: true)
         }
-        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 36)
+        Button("New Session…", systemImage: "rectangle.stack") {
+            sessionName = ""
+            naming = host.id
+        }
+        if let front = ShellSessions.front(host) {
+            Section(front.session) {
+                Button("New Tab", systemImage: "plus") {
+                    Task {
+                        do {
+                            try await ShellSessions.select(nil, in: front, on: host)
+                            sessionsAsked = UUID()
+                        } catch {
+                            fleet.notice = error.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The multiplexer whose sessions a computer's list shows: the one
+    /// chosen there, else the one it is reached with.
+    private func tool(of host: Computer) -> Multiplexer {
+        tools[host.id] ?? host.profile.mode.multiplexer ?? .tmux
+    }
+
+    /// When each SSH computer's sessions are read anew.
+    private var shellKeys: [SessionsAsking.Key] {
+        fleet.computers.filter { $0.profile.mode != .moonship }.map { host in
+            SessionsAsking.Key(
+                id: host.id, tool: tool(of: host), online: host.canInteract,
+                front: ShellSessions.front(host)?.session, open: host.shells.targets.count)
+        }
     }
 
     /// What the list shows: All, Needs You, Working, Archived, and Hide Done.
+    /// Its sign is filled while any of it holds.
     private var filterMenu: some View {
-        Menu {
+        let on = filter != .all || hideDone
+        return Menu {
             Picker("Show", selection: $filterWord) {
-                ForEach(ListShows.allCases) { choice in Text(choice.title).tag(choice.rawValue) }
+                ForEach(ListShows.allCases) { choice in choice.named.tag(choice.rawValue) }
             }
+            .pickerStyle(.inline)
             Toggle("Hide Done", isOn: $hideDone)
         } label: {
-            Label {
-                Text(filter == .all ? "Filter" : filter.title)
-            } icon: {
-                Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-            }
-            .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-            .frame(minHeight: 34).contentShape(.rect)
+            Label("Filter", systemImage: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         }
+        .tint(on ? Brand.blue : nil)
         .accessibilityLabel(Text("Filter"))
-        .accessibilityValue(Text(filter.title))
+        .accessibilityValue(filter.named)
         .accessibilityIdentifier("list-filter")
     }
 
-    /// The list's head: the computer's name, its usage rings where there is
-    /// one computer, and Filter.
-    private var head: some View {
-        HStack(spacing: 8) {
-            computerMenu
-            if fleet.computers.count == 1, let host = fleet.computers.first {
-                HeadingRings(host: host, name: fleet.computerName(host))
-            }
-            Spacer(minLength: 8)
-            if fleet.computers.contains(where: \.keepsList) { filterMenu }
-            if beside {
-                headButton("Hide list", "sidebar.left", "hide-list") { fleet.visibility = .detailOnly }
-            }
-        }
-        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 44).padding(.top, 4)
-    }
-
-    /// The computer in front, by its name: a press chooses another, or
-    /// adds one. Its name is never put away to make room.
-    private var computerMenu: some View {
-        let front = fleet.current ?? fleet.computers.first
-        return Menu {
-            Picker("Computer", selection: Binding(
-                get: { front?.id }, set: { id in if let host = fleet.computers.first(where: { $0.id == id }) { fleet.show(host) } }
-            )) {
-                ForEach(fleet.computers) { host in Text(verbatim: fleet.computerName(host)).tag(Optional(host.id)) }
+    /// The computers to choose from, and adding one: the title's menu where
+    /// the list is of one computer.
+    @ViewBuilder private var computerMenu: some View {
+        if let front = lone {
+            Picker(
+                "Computer",
+                selection: Binding(
+                    get: { front.id },
+                    set: { id in if let host = fleet.computers.first(where: { $0.id == id }) { fleet.show(host) } })
+            ) {
+                ForEach(fleet.computers) { host in Text(verbatim: fleet.computerName(host)).tag(host.id) }
             }
             Divider()
             Button("Add a Computer…", systemImage: "plus") { fleet.panel = .pairing }
-        } label: {
-            HStack(spacing: 6) {
-                Text(verbatim: front.map { fleet.computerName($0) } ?? String(localized: "Moonship"))
-                    .font(.headline).lineLimit(1)
-                if let front {
-                    Circle().fill(front.online ? Ink.done : Ink.tertiary).frame(width: 7, height: 7)
-                }
-                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Ink.secondary)
-            }
-            .foregroundStyle(.primary).frame(minHeight: 34).contentShape(.rect)
         }
-        .accessibilityLabel(Text("Computer"))
-        .accessibilityValue(Text(verbatim: front.map { fleet.computerName($0) } ?? ""))
-        .accessibilityIdentifier("list-computer")
     }
 
-    private func headButton(
-        _ title: LocalizedStringKey, _ image: String, _ id: String, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: image).font(.system(size: 17)).foregroundStyle(.primary)
-                .frame(width: 36, height: 34).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityLabel(Text(title)).accessibilityIdentifier(id)
-    }
-
-    /// A computer's name and whether it is connected; at its end, the rings
-    /// of what its accounts have left, a button of their own. The first
-    /// carries the list's buttons where no bar stands over the list.
+    /// A computer's name over its rows, where the list holds several, and
+    /// whether it is connected: one that is not says so, with the way to
+    /// reach it.
     private func heading(_ host: Computer, name: String) -> some View {
-        let buttons = fleet.listBarHidden && host.id == fleet.computers.first?.id
-        return HStack(spacing: buttons ? 4 : 8) {
-            // The name first: the rings and the buttons have their own size.
-            title(host, name: name).layoutPriority(1)
-            HeadingRings(host: host, name: name)
-
-        }
-        .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
-        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 32).padding(.top, 8)
-    }
-
-    private func title(_ host: Computer, name: String) -> some View {
         HStack(spacing: 8) {
             Text(verbatim: name).lineLimit(1).truncationMode(.middle)
             if host.online {
@@ -692,11 +851,12 @@ struct WorkspaceList: View {
                 Text(host.state == .dialing ? "Connecting" : "Offline").fontWeight(.regular)
                 Spacer(minLength: 0)
                 if host.state != .dialing {
-                    Button("Connect") { fleet.connect(host) }.fontWeight(.semibold).foregroundStyle(theme.tint)
-                        .frame(minHeight: 34)
+                    Button("Connect") { fleet.connect(host) }.buttonStyle(.borderless)
+                        .fontWeight(.semibold).foregroundStyle(Brand.blue).frame(minHeight: 34)
                 }
             }
         }
+        .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
         .frame(minHeight: 34).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .contextMenu {
@@ -704,12 +864,14 @@ struct WorkspaceList: View {
                 Button("New workspace…", systemImage: "plus") {
                     fleet.panel = .newWorkspace(host.id, host.projects.start())
                 }
-                Button("Open folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
+                Button("Open Folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
                 if host.resumes {
-                    Button("Resume a conversation…", systemImage: "clock.arrow.circlepath") {
+                    Button("Resume a Conversation…", systemImage: "clock.arrow.circlepath") {
                         fleet.panel = .resume(host.id)
                     }
                 }
+            } else if host.online {
+                shellItems(host)
             }
             if host.online {
                 Button("Disconnect", systemImage: "bolt.horizontal.circle") { host.disconnect() }
@@ -718,13 +880,16 @@ struct WorkspaceList: View {
             }
             Button("Computer settings…", systemImage: "gearshape") { fleet.panel = .computer(host.id) }
         }
+        .padding(.horizontal, size.outside + size.inside).padding(.top, 10)
     }
 
     @ViewBuilder private func listed(_ row: ListRow, of page: ListPage, on host: Computer, folded: Bool) -> some View {
         let entry = page.entries[row.entry]
         switch row.kind {
         case .project:
-            project(row.entry, of: page, on: host, folded: folded).padding(.top, row.entry == 0 ? 0 : size.between)
+            // Apart from the rows above it, or from its computer's name.
+            project(row.entry, of: page, on: host, folded: folded)
+                .padding(.top, row.entry == 0 && fleet.computers.count < 2 ? 0 : size.between)
         case .task: task(entry, row, of: page, on: host)
         case .agent(let n): agent(entry.agents[n], row, of: page, on: host)
         case .helper(let n): helper(entry.helpers[n], row, of: page, on: host)
@@ -740,16 +905,22 @@ struct WorkspaceList: View {
                 if open { openedAway.remove(row.id) } else { openedAway.insert(row.id) }
             }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 Image(systemName: kind == .done ? "checkmark.circle" : "moon.zzz")
-                    .font(.system(size: 14 * size.signs)).frame(width: size.column)
-                Text(kind == .done ? "Done" : "Snoozed").font(.system(size: size.line, weight: .medium))
-                Text(verbatim: "\(count)").font(.system(size: size.line)).monospacedDigit()
-                Image(systemName: "chevron.right").font(.system(size: 11 * size.signs, weight: .semibold))
-                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .font(.system(size: 15 * size.signs)).foregroundStyle(Ink.secondary).frame(width: size.column)
+                HStack(spacing: 8) {
+                    // Those done: "Done" alone says a row's state.
+                    (kind == .done ? Text(verbatim: String(localized: "list.away.done", defaultValue: "Done"))
+                        : Text("Snoozed"))
+                        .font(.system(size: size.name, weight: .medium)).foregroundStyle(Ink.secondary)
+                    Text(verbatim: "\(count)").font(.system(size: size.name)).monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.leading, size.gap)
                 Spacer(minLength: 0)
+                Image(systemName: open ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 13 * size.signs, weight: .semibold)).foregroundStyle(.tertiary)
             }
-            .foregroundStyle(Ink.secondary)
             .padding(.horizontal, size.inside).frame(minHeight: size.short).contentShape(.rect)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -762,6 +933,12 @@ struct WorkspaceList: View {
     private func marked(_ entry: ListEntry, agent: TerminalID? = nil) -> MarkedRow? {
         if let agent { return entry.own ? .terminal(agent) : nil }
         return entry.own ? nil : entry.row.workspace.map { .workspace($0.id.word) }
+    }
+
+    /// Until when a snoozed row is put away, in its line's place.
+    private func until(_ host: Computer, _ row: MarkedRow?) -> String? {
+        guard let row, case .snoozed(let until)? = host.mark(row)?.put else { return nil }
+        return String(localized: "Snoozed until \(ProfileWords.when(until, now: host.clockNow))")
     }
 
     /// Whether a row is of what the work beside the list shows: an agent's
@@ -782,9 +959,10 @@ struct WorkspaceList: View {
         }
     }
 
-    /// The soft face under the row open beside the work.
+    /// The soft face under the row open beside the work, as a sidebar marks
+    /// the one chosen.
     private func face(_ lit: Bool) -> some View {
-        RoundedRectangle(cornerRadius: beside ? 11 : 18).fill(lit ? Ink.focus : .clear)
+        RoundedRectangle(cornerRadius: 12).fill(lit ? Color.primary.opacity(0.12) : .clear)
     }
 
     /// How a name is cut where it has no room: in its middle where another
@@ -797,9 +975,10 @@ struct WorkspaceList: View {
             ? .middle : .tail
     }
 
-    /// The room a row's name has before its sign, `deep` steps in.
+    /// The room a row's name has before its state and age, `deep` steps in.
     private func room(_ deep: Int) -> CGFloat {
-        width - 2 * (size.outside + size.inside) - CGFloat(deep) * size.step - size.column - size.gap - size.sign - 8
+        width - 2 * (size.outside + size.inside) - CGFloat(deep) * size.step - size.column - size.gap
+            - max(size.sign, size.ageColumn) - size.aside
     }
 
     /// `stopped`: its agent's shell holds it stopped with Ctrl-Z, more than
@@ -830,6 +1009,7 @@ struct WorkspaceList: View {
         if let sum {
             told += [String(localized: "\(sum.agents) agents"), sum.state.spoken ?? ""]
         }
+        let acts = host.online && entry.own && entry.start == nil
         return HStack(spacing: 0) {
             Button {
                 if !host.online {
@@ -845,12 +1025,14 @@ struct WorkspaceList: View {
                 }
             } label: {
                 HStack(spacing: 0) {
-                    ProjectTile(letters: entry.letters, hue: entry.hue, closed: closed, edge: size.tile)
-                        .frame(width: size.column)
+                    ProjectBadge(
+                        letters: entry.letters, hue: entry.hue, dark: scheme == .dark, closed: closed, size: size.tile
+                    )
+                    .frame(width: size.column)
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
                             name.fixedSize()
-                            Text(verbatim: branch).font(.system(size: size.branch)).foregroundStyle(Ink.tertiary)
+                            Text(verbatim: branch).font(.system(size: size.branch)).foregroundStyle(.tertiary)
                                 .fixedSize()
                         }
                         name
@@ -865,7 +1047,7 @@ struct WorkspaceList: View {
                                 .frame(minWidth: 20 * size.signs, minHeight: 18 * size.signs)
                                 .background(Ink.chip, in: .capsule).padding(.trailing, 8)
                         }
-                        if host.online { WorkspaceSignal(state: sum.state, size: size.sign) }
+                        if host.online { StatusGlyph(state: .init(sum.state), size: size.sign) }
                     }
                 }
                 .padding(.leading, size.inside).padding(.trailing, folds ? 0 : size.inside)
@@ -877,24 +1059,25 @@ struct WorkspaceList: View {
             .accessibilityIdentifier("workspace-row-" + entry.project)
             .accessibilityActions {
                 if folds { Button(foldWord, action: fold) }
-                if host.online, entry.own, entry.start == nil { actions(entry, host) }
+                if acts { actions(entry, host, heading: true) }
             }
             .contextMenu {
-                if host.online, entry.own, entry.start == nil {
-                    actions(entry, host)
-                    if folds { Divider() }
-                }
+                if acts { actions(entry, host, heading: true) }
                 if folds {
-                    Button(
-                        folded ? String(localized: "Show project") : String(localized: "Fold project"),
-                        systemImage: folded ? "chevron.right" : "chevron.down", action: fold)
+                    Section {
+                        Button(
+                            folded ? String(localized: "Show project") : String(localized: "Fold project"),
+                            systemImage: folded ? "chevron.right" : "chevron.down", action: fold)
+                    }
                 }
             }
             if folds {
                 Button(action: fold) {
+                    // At the end of the row, over the signs of the rows under it.
                     Image(systemName: folded ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 13 * size.signs, weight: .semibold)).foregroundStyle(Ink.tertiary)
-                        .frame(width: 44, height: size.heading).contentShape(.rect)
+                        .font(.system(size: 13 * size.signs, weight: .semibold)).foregroundStyle(.quaternary)
+                        .frame(width: size.sign, alignment: .trailing).padding(.trailing, size.inside)
+                        .frame(width: 44 + size.inside, height: size.heading, alignment: .trailing).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(foldWord)
@@ -905,45 +1088,55 @@ struct WorkspaceList: View {
         }
         .background(face(inFront(ListRow(kind: .project, entry: first, deep: 0, id: ""), of: page, on: host, folded: folded)))
         .opacity(host.online ? 1 : 0.6)
+        // More room above a project than under it, before its rows.
+        .padding(.top, 6)
         .padding(.horizontal, size.outside)
+        .modifier(DeletionQuestion(host: host, item: entry.own ? entry.row.workspace : nil, asked: asked(host, entry)))
     }
 
     /// A row under a project: at the left who, at the right how it goes. One
-    /// at rest steps back behind those with news.
+    /// at rest steps back behind those with news; one snoozed is quiet until
+    /// its time, its line saying until when, with no sign.
     private func lines(
         mark: ListMark, name: String, shared: Int, apart: Bool, line: String, age: Int?, state: WorkspaceState,
-        ink: Color, deep: Int, online: Bool, pull: PullNote? = nil
+        ink: Color, deep: Int, online: Bool, snoozed: Bool = false, pull: PullNote? = nil
     ) -> some View {
-        let rests = state == .quiet
+        let rests = state == .quiet || snoozed
         let room = room(deep) - (apart ? 18 : 0)
         let mode = cut(name, shared: shared, room: room, size: size.name, weight: .medium)
         let limit = type.isAccessibilitySize ? 2 : 1
-        return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 0) {
-                mark.foregroundStyle(Ink.secondary).frame(width: size.column)
+        return HStack(spacing: 0) {
+            mark.foregroundStyle(Ink.secondary).frame(width: size.column)
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(verbatim: name).font(.system(size: size.name, weight: .medium))
                         .foregroundStyle(rests ? Ink.secondary : .primary).truncationMode(mode)
                     if apart {
                         Image(systemName: "arrow.triangle.branch").font(.system(size: 12 * size.signs))
-                            .foregroundStyle(Ink.tertiary).accessibilityHidden(true)
+                            .foregroundStyle(.tertiary).accessibilityHidden(true)
                     }
                 }
-                .lineLimit(limit).padding(.leading, size.gap)
-                Spacer(minLength: 8)
-                if let pull { PullMark(note: pull, size: size.signs) }
-                if online { WorkspaceSignal(state: state, size: size.sign) }
+                .lineLimit(limit)
+                if !line.isEmpty {
+                    Text(verbatim: line).font(.system(size: size.line)).foregroundStyle(snoozed ? Ink.secondary : ink)
+                        .lineLimit(limit)
+                }
             }
-            if !line.isEmpty || age != nil {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: line).font(.system(size: size.line)).foregroundStyle(ink).lineLimit(limit)
-                    Spacer(minLength: 0)
-                    if let age {
-                        Text(verbatim: ConversationAge.words(seconds: age)).font(.system(size: size.age))
-                            .monospacedDigit().foregroundStyle(Ink.tertiary).fixedSize()
+            .padding(.leading, size.gap)
+            Spacer(minLength: size.aside)
+            // How it goes over since when, a column of their own at the end,
+            // so that every row's words end at the same place.
+            VStack(alignment: .trailing, spacing: 3) {
+                if pull != nil || (online && !snoozed) {
+                    HStack(spacing: 6) {
+                        if let pull { PullMark(note: pull, size: size.signs) }
+                        if online && !snoozed { StatusGlyph(state: .init(state), size: size.sign) }
                     }
                 }
-                .padding(.leading, size.column + size.gap)
+                if let age {
+                    Text(verbatim: ConversationAge.words(seconds: age)).font(.system(size: size.age))
+                        .monospacedDigit().foregroundStyle(.tertiary).fixedSize()
+                }
             }
         }
         .padding(.leading, size.inside + CGFloat(deep) * size.step).padding(.trailing, size.inside)
@@ -963,10 +1156,11 @@ struct WorkspaceList: View {
         let one = entry.one
         let says = entry.says
         let state = entry.spreads ? WorkspaceState.quiet : entry.state
-        let line = says ? entry.line : ""
-        let age = says ? entry.ago : nil
+        let mark = entry.start == nil ? marked(entry) : nil
+        let until = row.away == .snoozed ? until(host, mark) : nil
+        let line = until ?? (says ? entry.line : "")
+        let age = until == nil && says ? entry.ago : nil
         return Button {
-            guard marking.takesTap() else { return }
             if let start = entry.start {
                 if start.failure != nil { fleet.reopen(start, on: host) }
             } else if !host.online {
@@ -979,7 +1173,7 @@ struct WorkspaceList: View {
                 mark: ListMark(program: one?.mark, branch: one == nil, size: size.mark), name: entry.name, shared: 0,
                 apart: one != nil, line: line, age: age, state: state,
                 ink: lineInk(state, failed: entry.start?.failure != nil, stopped: says && one?.stopped == true),
-                deep: row.deep, online: host.online,
+                deep: row.deep, online: host.online, snoozed: row.away == .snoozed,
                 pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
             )
             .background(face(inFront(row, of: page, on: host)))
@@ -993,30 +1187,18 @@ struct WorkspaceList: View {
         .filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(told(state, line, age))
         .accessibilityIdentifier("workspace-row-" + entry.name)
-        .accessibilityActions { menu(entry, host) }
+        .accessibilityActions { menu(entry, host, grouped: false) }
         .contextMenu { menu(entry, host) }
         .opacity(row.away == nil ? 1 : 0.7)
-        .modifier(SwipeMarks(host: host, row: entry.start == nil ? marked(entry) : nil, marking: marking))
+        .modifier(rowMarks(host, mark))
+        .modifier(
+            DeletionQuestion(
+                host: host, item: entry.start == nil ? entry.row.workspace : nil, asked: asked(host, entry)))
     }
 
-    @ViewBuilder private func menu(_ entry: ListEntry, _ host: Computer) -> some View {
-        if entry.start == nil, host.online, let row = marked(entry) {
-            RowMarkItems(host: host, row: row, marking: marking)
-        }
-        if entry.start == nil, host.online, host.readsPulls, let workspace = entry.row.workspace,
-            let pull = marking.pulls[host.id]?[workspace.id.word], let tab = workspace.terminals.first
-        {
-            Button {
-                fleet.panel = .pull(host.id, tab)
-            } label: {
-                Label {
-                    Text("Pull Request #\(pull.number)")
-                    Text(verbatim: PullMark.spoken(pull))
-                } icon: {
-                    Image(systemName: "arrow.triangle.pull")
-                }
-            }
-        }
+    /// A workspace's menu: how to put it away, the row itself, what starts
+    /// from it, and taking it away; one on its way, trying it again.
+    @ViewBuilder private func menu(_ entry: ListEntry, _ host: Computer, grouped: Bool = true) -> some View {
         if let start = entry.start {
             if start.failure != nil {
                 Button("Try again…", systemImage: "arrow.counterclockwise") { fleet.reopen(start, on: host) }
@@ -1025,21 +1207,25 @@ struct WorkspaceList: View {
                 }
             }
         } else if host.online {
-            actions(entry, host)
+            if let row = marked(entry) {
+                RowMarkItems(host: host, row: row, marking: marking, grouped: grouped) { ask(host, row) }
+            }
+            actions(entry, host, mute: marked(entry))
         }
     }
 
     private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
         let maker = agent.maker
+        let mark = marked(page.entries[row.entry], agent: agent.id)
+        let until = row.away == .snoozed ? until(host, mark) : nil
         return Button {
-            guard marking.takesTap() else { return }
             if host.online { fleet.select(host, agent.id) } else { fleet.connect(host) }
         } label: {
             lines(
                 mark: ListMark(program: agent.mark, size: size.mark), name: agent.name, shared: agent.shared,
-                apart: false, line: agent.line, age: agent.ago, state: agent.state,
+                apart: false, line: until ?? agent.line, age: until == nil ? agent.ago : nil, state: agent.state,
                 ink: lineInk(agent.state, stopped: agent.stopped),
-                deep: row.deep, online: host.online
+                deep: row.deep, online: host.online, snoozed: row.away == .snoozed
             )
             .background(face(inFront(row, of: page, on: host)))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
@@ -1047,23 +1233,35 @@ struct WorkspaceList: View {
         .buttonStyle(.plain).padding(.horizontal, size.outside)
         .accessibilityLabel(Text(verbatim: [agent.name, maker == agent.name ? nil : maker].compactMap { $0 }
             .joined(separator: ", ")))
-        .accessibilityValue(told(agent.state, agent.line, agent.ago))
+        .accessibilityValue(told(agent.state, until ?? agent.line, until == nil ? agent.ago : nil))
         .accessibilityIdentifier("agent-row-\(agent.id)")
-        .accessibilityActions {
-            if let marked = marked(page.entries[row.entry], agent: agent.id) {
-                RowMarkItems(host: host, row: marked, marking: marking)
-            }
-            if host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) }
-        }
-        .contextMenu {
-            if host.online, let marked = marked(page.entries[row.entry], agent: agent.id) {
-                RowMarkItems(host: host, row: marked, marking: marking)
-            }
-            if host.online, host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) }
-        }
+        .accessibilityActions { tabMenu(host, agent.id, mark: mark, grouped: false) }
+        .contextMenu { tabMenu(host, agent.id, mark: mark) }
         .opacity(row.away == nil ? 1 : 0.7)
-        .modifier(
-            SwipeMarks(host: host, row: marked(page.entries[row.entry], agent: agent.id), marking: marking, archives: false))
+        .modifier(rowMarks(host, mark))
+    }
+
+    /// An agent's or a Helper's menu: how to put it away where it is a
+    /// project's own, then its tab's name and closing it.
+    @ViewBuilder private func tabMenu(_ host: Computer, _ id: TerminalID, mark: MarkedRow?, grouped: Bool = true)
+        -> some View
+    {
+        if host.online {
+            if let mark {
+                RowMarkItems(host: host, row: mark, marking: marking, grouped: grouped) { ask(host, mark) }
+            }
+            if host.terminals[id] != nil {
+                Section {
+                    Button("Rename Tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
+                    if let mark, host.keepsList { MuteItem(host: host, row: mark, marking: marking) }
+                }
+                Section {
+                    Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
+                }
+            } else if let mark, host.keepsList {
+                MuteItem(host: host, row: mark, marking: marking)
+            }
+        }
     }
 
     /// A Helper, one line under the agent that opened it.
@@ -1074,7 +1272,7 @@ struct WorkspaceList: View {
         } label: {
             HStack(spacing: 0) {
                 ListMark(program: helper.mark, size: size.helperMark).foregroundStyle(Ink.secondary)
-                    .frame(width: size.column)
+                    .frame(width: size.helperMark).padding(.leading, (size.column - size.helperMark) / 2)
                 HelperLine(gap: 8) {
                     Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
                     if !helper.line.isEmpty {
@@ -1085,7 +1283,9 @@ struct WorkspaceList: View {
                 }
                 .font(.system(size: size.helperWords)).lineLimit(1).padding(.leading, size.gap)
                 Spacer(minLength: 8)
-                if host.online { WorkspaceSignal(state: helper.state, size: size.helperSign).frame(width: size.sign) }
+                if host.online {
+                    StatusGlyph(state: .init(helper.state), size: size.helperSign).frame(width: size.sign)
+                }
             }
             .padding(.leading, size.inside + deep * size.step).padding(.trailing, size.inside)
             .frame(minHeight: size.helper)
@@ -1102,48 +1302,180 @@ struct WorkspaceList: View {
         .accessibilityLabel(Text(verbatim: helper.name))
         .accessibilityValue(told(helper.state, helper.line, nil))
         .accessibilityIdentifier("helper-\(helper.id)")
-        .accessibilityActions { if host.terminals[helper.id] != nil { TerminalMenu(host: host, id: helper.id) } }
-        .contextMenu { if host.online, host.terminals[helper.id] != nil { TerminalMenu(host: host, id: helper.id) } }
+        .accessibilityActions { tabMenu(host, helper.id, mark: nil, grouped: false) }
+        .contextMenu { tabMenu(host, helper.id, mark: nil) }
     }
 
-    @ViewBuilder private func actions(_ entry: ListEntry, _ host: Computer) -> some View {
+    /// A shell of an SSH computer, by the name of its tab.
+    private func shell(_ id: TerminalID, on host: Computer) -> some View {
+        let terminal = host.terminals[id]
+        let name = terminal.map { $0.menuName.isEmpty ? $0.facts.displayName : $0.menuName } ?? "SSH"
+        let state = host.state(of: id)
+        let lit = beside && fleet.expanded && host === fleet.current && host.selected == id
+        return Button {
+            if host.online { fleet.select(host, id) } else { fleet.connect(host) }
+        } label: {
+            HStack(spacing: 0) {
+                Image(systemName: "apple.terminal").font(.system(size: size.mark * 0.85)).foregroundStyle(Ink.secondary)
+                    .frame(width: size.column)
+                Text(verbatim: name).font(.system(size: size.name)).lineLimit(1)
+                    .padding(.leading, size.gap)
+                Spacer(minLength: 8)
+                if host.online { StatusGlyph(state: .init(state), size: size.sign) }
+            }
+            .padding(.horizontal, size.inside).frame(minHeight: size.single)
+            .background(face(lit))
+            .contentShape(.rect).opacity(host.online ? 1 : 0.6)
+        }
+        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(Text(verbatim: state.spoken ?? ""))
+        .accessibilityIdentifier("shell-row-\(id)")
+        .accessibilityActions { tabMenu(host, id, mark: nil, grouped: false) }
+        .contextMenu { tabMenu(host, id, mark: nil) }
+    }
+
+    /// What a workspace's row offers past its marks: the row itself, what
+    /// starts from it, and taking it away. A project's heading also offers
+    /// its issues.
+    @ViewBuilder private func actions(
+        _ entry: ListEntry, _ host: Computer, heading: Bool = false, mute: MarkedRow? = nil
+    ) -> some View {
         let row = entry.row
         if let item = row.workspace {
-            Button("New tab", systemImage: "plus") { fleet.openProject(item, on: host) }
-            if host.projects.canStart(in: item) {
-                Button("New workspace from here…", systemImage: "arrow.triangle.branch") {
-                    fleet.panel = .newWorkspace(host.id, item)
+            Section {
+                if let id = row.terminals.first(where: { host.terminals[$0] != nil }) {
+                    let pinned = entry.pinned
+                    Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
+                        let pins = host.layout.pins
+                        for target in row.terminals where pins.contains(target) || (!pinned && target == id) {
+                            host.perform(.pin(target, !pinned))
+                        }
+                    }
                 }
-            }
-            if host.doesWork, item.isGit {
-                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, item.root) }
-            }
-            Divider()
-            if host.projects.catalog?.workspaceTasks == true {
-                Button("Rename…", systemImage: "pencil") {
-                    title = item.name
-                    renaming = (host, item)
+                if host.projects.catalog?.workspaceTasks == true {
+                    Button("Rename Workspace…", systemImage: "pencil") {
+                        title = item.name
+                        renaming = (host, item)
+                    }
                 }
+                if let mute, host.keepsList { MuteItem(host: host, row: mute, marking: marking) }
             }
-            if let id = row.terminals.first(where: { host.terminals[$0] != nil }) {
-                let pinned = entry.pinned
-                Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
-                    for target in row.terminals where host.layout.pins.contains(target) || (!pinned && target == id) {
-                        host.perform(.pin(target, !pinned))
+            Section {
+                Button("New Tab", systemImage: "plus") { fleet.openProject(item, on: host) }
+                if host.projects.canStart(in: item) {
+                    Button("New Workspace from Here…", systemImage: "arrow.triangle.branch") {
+                        fleet.panel = .newWorkspace(host.id, item)
+                    }
+                }
+                if heading, host.doesWork, item.isGit {
+                    Button("Issues", systemImage: "smallcircle.filled.circle") {
+                        fleet.panel = .issues(host.id, item.root)
                     }
                 }
             }
-            Divider()
-            if item.canDelete {
-                Button("Delete…", systemImage: "trash", role: .destructive) { fleet.panel = .delete(host.id, item) }
-            } else {
-                Button("Remove from list…", systemImage: "minus.circle", role: .destructive) {
-                    fleet.panel = .delete(host.id, item)
+            Section {
+                // Asked beside the row, with what goes and what stays.
+                if item.canDelete {
+                    Button("Delete…", systemImage: "trash", role: .destructive) {
+                        deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
+                    }
+                } else {
+                    Button("Remove from list…", systemImage: "minus.circle", role: .destructive) {
+                        deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
+                    }
                 }
             }
         } else {
-            Button("New tab", systemImage: "plus") { fleet.newTerminal(on: host) }
+            Button("New Tab", systemImage: "plus") { fleet.newTerminal(on: host) }
         }
+    }
+
+    /// Asks beside a row until when it is snoozed.
+    private func ask(_ host: Computer, _ row: MarkedRow) {
+        snoozing = RowAsk(host: host.id, row: row)
+    }
+
+    /// Whether a workspace's row is asked whether it is deleted.
+    private func asked(_ host: Computer, _ entry: ListEntry) -> Binding<Bool> {
+        let ask = entry.row.workspace.map { RowAsk(host: host.id, row: .workspace($0.id.word)) }
+        return Binding(get: { ask != nil && deleting == ask }, set: { if !$0, deleting == ask { deleting = nil } })
+    }
+
+    /// A row's swipes and its question of when to snooze it.
+    private func rowMarks(_ host: Computer, _ row: MarkedRow?) -> RowSwipes {
+        RowSwipes(
+            host: host, row: row, marking: marking,
+            snoozing: Binding(
+                get: { row.flatMap { snoozing == RowAsk(host: host.id, row: $0) ? $0 : nil } },
+                set: { if $0 == nil, let row, snoozing == RowAsk(host: host.id, row: row) { snoozing = nil } }),
+            ask: { ask(host, $0) })
+    }
+}
+
+/// A row's swipes: Done on its leading side, the whole way across too;
+/// Snooze, and for a workspace Archive, on its trailing one. Nothing asks
+/// but Snooze, beside the row, until when.
+private struct RowSwipes: ViewModifier {
+    let host: Computer
+    let row: MarkedRow?
+    let marking: ListMarking
+    @Binding var snoozing: MarkedRow?
+    let ask: (MarkedRow) -> Void
+
+    private var swipes: MarkedRow? {
+        guard let row, host.keepsList, host.online, host.putAway(row) == nil else { return nil }
+        return row
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                if let row = swipes {
+                    Button {
+                        marking.done(host, row)
+                    } label: {
+                        Label("Done", systemImage: "checkmark")
+                    }
+                    .tint(Ink.done)
+                    .accessibilityIdentifier("swipe-done")
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if let row = swipes {
+                    if row.isWorkspace {
+                        Button {
+                            marking.archive(host, row)
+                        } label: {
+                            Label("Archive", systemImage: "archivebox")
+                        }
+                        .tint(Color(white: 0.42))
+                        .accessibilityIdentifier("swipe-archive")
+                    }
+                    Button {
+                        ask(row)
+                    } label: {
+                        Label("Snooze", systemImage: "moon.zzz")
+                    }
+                    .tint(.indigo)
+                    .accessibilityIdentifier("swipe-snooze")
+                }
+            }
+            .askBeside(Text("Snooze until"), item: $snoozing) { row in
+                ForEach(SnoozeChoice.allCases) { choice in
+                    if choice.until() != nil {
+                        Button(choice.title) { marking.snooze(host, row, choice) }
+                    }
+                }
+            }
+    }
+}
+
+extension View {
+    /// A row as the list draws it: edge to edge, with no line under it, on
+    /// the list's own ground.
+    fileprivate func listLine() -> some View {
+        listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
 }
 
@@ -1152,4 +1484,67 @@ struct WorkspaceList: View {
 private struct PlanAsking: Equatable {
     let seen: Bool
     let computers: Set<UUID>
+}
+
+/// When the list reads the SSH computers' sessions anew.
+private struct SessionsAsking: Equatable {
+    struct Key: Equatable {
+        let id: UUID
+        let tool: Multiplexer
+        let online: Bool
+        /// The session in front, whose tabs are shown.
+        let front: String?
+        /// How many tabs are open on this phone: one more may be a new session.
+        let open: Int
+    }
+    let seen: Bool
+    let asked: UUID
+    let computers: [Key]
+}
+
+/// Names the search field in the bar over the list, so the tests can find
+/// it by name as they find every other control.
+private struct SearchFieldName: UIViewRepresentable {
+    let id: String
+
+    func makeUIView(context: Context) -> Probe { Probe(id: id) }
+    func updateUIView(_ probe: Probe, context: Context) { probe.name() }
+
+    final class Probe: UIView {
+        let id: String
+
+        init(id: String) {
+            self.id = id
+            super.init(frame: .zero)
+            isHidden = true
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            name()
+            // The bar takes its field once it is laid out.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                self?.name()
+            }
+        }
+
+        func name() {
+            var next: UIResponder? = self
+            while let responder = next {
+                if let controller = responder as? UIViewController {
+                    let items = [controller.navigationItem, controller.parent?.navigationItem]
+                    if let field = items.lazy.compactMap({ $0?.searchController?.searchBar.searchTextField }).first {
+                        if field.accessibilityIdentifier != id { field.accessibilityIdentifier = id }
+                        return
+                    }
+                }
+                next = responder.next
+            }
+        }
+    }
 }

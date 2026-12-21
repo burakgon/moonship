@@ -3655,6 +3655,14 @@ final class Flows: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
     }
 
+    /// The list's title in the bar over its search: the one computer's
+    /// name, which opens the menu of the computers. The system names the bar
+    /// by its title, and gives the title no identifier of ours.
+    private func listTitle() -> XCUIElement {
+        let bar = app.navigationBars.containing(.searchField, identifier: "workspace-search").firstMatch
+        return bar.buttons.matching(NSPredicate(format: "label == %@", bar.identifier)).firstMatch
+    }
+
     private var helperRows: XCUIElementQuery {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'helper-'"))
     }
@@ -3734,21 +3742,22 @@ final class Flows: XCTestCase {
         // A long press on the heading offers what it did, and folding.
         orbit.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Fold project"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["New tab"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["New Tab"].exists, app.debugDescription)
         capture("The project's menu", fold: false)
         app.buttons["Fold project"].tap()
         counted(agentRows, 1)
         button("fold-orbit").tap()
         counted(agentRows, 5)
-        // An agent's, never opened on this phone: its tab's own menu.
+        // An agent's, never opened on this phone: how to put it away, its
+        // tab's name, and closing it.
         let resting = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Why do frames drop'")).firstMatch
         let restingID = resting.identifier
         resting.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Rename tab…"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["Close tab"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["Rename Tab…"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Close Tab"].exists, app.debugDescription)
         capture("An agent's menu", fold: false)
         // Renamed from there, the row is called so.
-        app.buttons["Rename tab…"].tap()
+        app.buttons["Rename Tab…"].tap()
         let field = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Tab name'")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         field.tap()
@@ -3774,10 +3783,19 @@ final class Flows: XCTestCase {
         let rows = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
-        // The computer at the list's head, the five places the system draws (0.32).
-        XCTAssertTrue(element("list-computer").exists && place("more").exists, app.debugDescription)
-        XCTAssertTrue(element("workspace-search").exists)
+        // The computer's name is the list's title, a menu of the computers;
+        // the search stands under it; the five places the system draws (0.32).
+        XCTAssertTrue(listTitle().exists && place("more").exists, app.debugDescription)
+        let search = element("workspace-search")
+        XCTAssertTrue(search.exists, app.debugDescription)
         capture("Workspaces", fold: false)
+        // The filter's menu raises no keyboard, open or once chosen from.
+        button("list-filter").tap()
+        let all = app.buttons["All"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, app.debugDescription)
+        all.tap()
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), app.debugDescription)
         rows.firstMatch.tap()
         let top = element("workspace-tabs")
         XCTAssertTrue(top.waitForExistence(timeout: 8), app.debugDescription)
@@ -3791,6 +3809,25 @@ final class Flows: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.45))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)))
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// ⌘P is the list's search, ready to be typed in, and the system's own
+    /// button puts it away (0.32).
+    func testCommandPOpensTheListsSearch() throws {
+        try start(list: true)
+        let search = element("workspace-search")
+        XCTAssertTrue(search.waitForExistence(timeout: 8), app.debugDescription)
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: .command)
+        var typing = false
+        for _ in 0..<10 where !typing {
+            typing = (search.value(forKey: "hasKeyboardFocus") as? Bool) == true
+            if !typing { usleep(300_000) }
+        }
+        XCTAssertTrue(typing, app.debugDescription)
+        let close = app.navigationBars.buttons["Close"].firstMatch
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), app.debugDescription)
     }
 
     func testWorkspaceMenuAndNewTabHoldWhatTheyShould() throws {
@@ -5421,52 +5458,21 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(chip, "Haiku 5.5"), chip.debugDescription)
     }
 
-    /// The list's heading rings each profile with a reading; Usage shows
-    /// both Claude profiles' windows and why the others are left out; Refresh asks
-    /// anew, past what the computer keeps (MS_TEST_PROFILES=2).
-    func testTheHeadingRingsOpenUsageAndRefreshAsksAnew() throws {
+    /// The list's head holds no rings (0.32): what each profile's plan has
+    /// left stands in More, both Claude profiles' and Codex's
+    /// (MS_TEST_PROFILES=2).
+    func testTheListLeavesUsageToMore() throws {
         try startProfiles(plans: "2")
         showList()
-        let rings = element("usage-rings")
-        XCTAssertTrue(rings.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(holds(rings, "Claude Code · Work, Week 81% left"), rings.debugDescription)
-        XCTAssertTrue(holds(rings, "Claude Code, Week 24% left"), rings.debugDescription)
-        XCTAssertTrue(holds(rings, "Codex, Week used up"), rings.debugDescription)
-        // Second signs in as Work does: one reading, one ring (0.27;
-        // MS_TEST_SECOND=1, and a program that says whose reading is whose).
-        if ProcessInfo.processInfo.environment["MS_TEST_SECOND"] == "1" {
-            let said = rings.value as? String ?? ""
-            XCTAssertTrue(!said.contains("Second") && said.components(separatedBy: "; ").count == 3, said)
+        XCTAssertFalse(element("usage-rings").exists, app.debugDescription)
+        homeTab("more")
+        for words in ["Week 81% left", "Week 24% left", "Week used up"] {
+            XCTAssertTrue(said(words).waitForExistence(timeout: 20), words)
         }
-        capture("The list's rings", fold: false)
-        rings.tap()
-        XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
-        for words in ["5 hours", "90% left", "Opus week", "94% left", "Month", "29% left", "Fable week"] {
-            XCTAssertTrue(said(words).exists, words)
-        }
-        XCTAssertTrue(element("usage-codex").exists && element("usage-claude").exists)
-        XCTAssertFalse(element("usage-claude@second").exists, app.debugDescription)
-        XCTAssertEqual(element("usage-left-out").label, "Pi runs on its own key.")
-        let age = element("usage-age")
-        XCTAssertTrue(age.label.hasPrefix("Usage, ") && age.label.contains(" · "), age.label)
-        capture("Usage", fold: false)
-        // Use is changed behind the computer's back: what it keeps is told
-        // until Refresh reads it anew.
-        app.swipeDown(velocity: .fast)
-        XCTAssertTrue(element("usage-claude").waitForNonExistence(timeout: 5), app.debugDescription)
-        openShellWorkspace()
-        XCTAssertTrue(computer("echo 60 >~/.claude/used && echo found=used", shows: "found=used"))
-        showList()
-        rings.tap()
-        XCTAssertTrue(element("usage-claude").waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(said("40% left").exists, app.debugDescription)
-        button("usage-refresh").tap()
-        XCTAssertTrue(said("40% left").waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertTrue(age.label.contains("just now"), age.label)
-        capture("Usage, asked anew", fold: false)
+        capture("More, usage", fold: false)
     }
 
-    /// Every screen of 0.27, for the pictures: the list's rings and Usage,
+    /// Every screen of 0.27, for the pictures: the list,
     /// "+" and Asked first, the New workspace chip and its picker, a chat's
     /// chip and its sheet (MS_TEST_PROFILES=2 MS_TEST_PROJECTS=1).
     private func lookAtThePickers(_ name: String, turkish: Bool = false, large: Bool = false) throws {
@@ -5499,24 +5505,11 @@ final class Flows: XCTestCase {
         _ = app.staticTexts[turkish ? "Pro planı" : "Pro plan"].waitForExistence(timeout: 10)
         capture(name + ", chat starts with", fold: false)
         button("chat-start-done").tap()
-        // The list: the rings, Usage.
+        // The list, with no rings in its head: what each account has left
+        // stands in More.
         showList()
-        let rings = element("usage-rings")
-        XCTAssertTrue(rings.waitForExistence(timeout: 20), app.debugDescription)
-        holds(rings, "Codex")
+        XCTAssertFalse(element("usage-rings").exists, app.debugDescription)
         capture(name + ", list", fold: false)
-        rings.tap()
-        XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
-        capture(name + ", usage", fold: false)
-        // By its grabber: at the largest type it goes to the lower detent
-        // first, and on a small phone a swipe in it scrolls. On the tablet
-        // it is a popover: a tap beside it.
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.45)).tap()
-        } else {
-            putAway(above: element("usage-age"), until: element("usage-claude@work"))
-        }
-        XCTAssertTrue(element("usage-claude@work").waitForNonExistence(timeout: 5), app.debugDescription)
         // A new workspace: the chip, and its picker.
         button("new-workspace").tap()
         let task = element("new-workspace-task")
@@ -5762,7 +5755,10 @@ final class Flows: XCTestCase {
             alert.debugDescription)
         capture("Refused from the list", fold: false)
         alert.buttons["OK"].tap()
-        button("Clear").tap()
+        // The search stays as it was typed, until the system's own button closes it.
+        XCTAssertEqual(search.value as? String, "socket", app.debugDescription)
+        app.navigationBars.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(listed.waitForNonExistence(timeout: 5), app.debugDescription)
 
         openShellWorkspace()
         openResumeSheet(picture: "New tab")
@@ -5906,7 +5902,7 @@ final class Flows: XCTestCase {
 
     /// Every screen, for the pictures that measure where space goes
     /// (MS_TEST_SCENE=list MS_TEST_PROFILES=2 MS_TEST_PROJECTS=1): the
-    /// list, searching, Usage, New workspace and its picker, a workspace, "+"
+    /// list, searching, New workspace and its picker, a workspace, "+"
     /// and its options, a terminal with the keyboard up and down, Changes,
     /// Files, the browser, a chat with its field, Computers and Settings.
     func testEveryScreenForItsSpace() throws {
@@ -5943,19 +5939,9 @@ final class Flows: XCTestCase {
             sleep(1)
             capture("02 List, searching", fold: false)
             app.typeText("\n")
-            let list = app.scrollViews.firstMatch
+            let list = app.collectionViews.firstMatch
             list.swipeDown(velocity: .slow)
             sleep(1)
-        }
-
-        let rings = element("usage-rings")
-        if rings.waitForExistence(timeout: 15) {
-            rings.tap()
-            if element("usage-sheet").waitForExistence(timeout: 8) {
-                sleep(2)
-                capture("03 Usage", fold: false)
-            }
-            putAway()
         }
 
         button("new-workspace").tap()

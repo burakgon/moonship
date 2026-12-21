@@ -1,6 +1,86 @@
 import MoonshipBridge
 import SwiftUI
 
+/// Asks beside a workspace's row whether to delete it, or to take it off
+/// the list where the computer keeps its folder: first what goes and what
+/// stays, read from the computer that has its folder. The key of that
+/// answer deletes exactly it.
+struct DeletionQuestion: ViewModifier {
+    let host: Computer
+    /// The workspace of the row; none where the row has none to delete.
+    let item: ProjectWorkspace?
+    @Binding var asked: Bool
+    @Environment(Fleet.self) private var fleet
+    @State private var preview: DeletionPreview?
+    @State private var connection: UUID?
+
+    func body(content: Content) -> some View {
+        if let item {
+            let name = ReviewSource.visible(item.name)
+            content
+                .task(id: asked) {
+                    preview = nil
+                    guard asked else { return }
+                    connection = host.connectionID
+                    guard let bridge = host.bridge, host.canInteract else {
+                        asked = false
+                        fleet.notice = WorkspaceIssue.offline.localizedDescription
+                        return
+                    }
+                    do {
+                        let read = try await bridge.previewDeletion(item.id)
+                        if !Task.isCancelled, asked { preview = read }
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        asked = false
+                        fleet.notice = error.localizedDescription
+                    }
+                }
+                .confirmationDialog(
+                    item.canDelete ? Text("Delete “\(name)”?") : Text("Remove “\(name)” from the list?"),
+                    isPresented: Binding(get: { asked && preview != nil }, set: { if !$0 { asked = false } }),
+                    titleVisibility: .visible, presenting: preview
+                ) { plan in
+                    Button(role: .destructive) {
+                        delete(plan)
+                    } label: {
+                        item.canDelete ? Text("Delete Workspace") : Text("Remove")
+                    }
+                    .accessibilityIdentifier("confirm-delete-workspace")
+                    Button("Cancel", role: .cancel) {}
+                } message: { plan in
+                    // One paragraph: each line is a sentence of its own.
+                    Text(verbatim: WorkspaceDeletion.lines(plan, on: host).map(\.1).joined(separator: " "))
+                }
+        } else {
+            content
+        }
+    }
+
+    private func delete(_ plan: DeletionPreview) {
+        asked = false
+        guard connection == host.connectionID, let bridge = host.bridge else {
+            fleet.notice = WorkspaceIssue.offline.localizedDescription
+            return
+        }
+        Task {
+            do {
+                let done = try await bridge.delete(plan)
+                host.projects.refresh(on: host)
+                // What it kept, where it kept something.
+                let kept = [done.stash, done.branch].filter { !$0.isEmpty }
+                if !kept.isEmpty {
+                    fleet.notice = ([String(localized: "Kept on the computer")] + kept).joined(separator: "\n")
+                }
+            } catch {
+                // Never again by itself: the list says what happened.
+                host.projects.refresh(on: host)
+                fleet.notice = error.localizedDescription
+            }
+        }
+    }
+}
+
 /// What deleting a workspace takes away and what it keeps, read from the
 /// computer that has its folder. The key of this answer deletes exactly it.
 struct WorkspaceDeletion: View {
@@ -14,11 +94,11 @@ struct WorkspaceDeletion: View {
     @State private var connection: UUID?
     @State private var kept: DeletedWorkspace?
 
-    private enum Tone { case lost, busy, plain }
+    enum Tone { case lost, busy, plain }
 
     /// In the order of what matters: what is lost, what still works there,
     /// and then what becomes of the rest. The desktop's words (`upkeep.rs`).
-    private func lines(_ plan: DeletionPreview) -> [(Tone, String)] {
+    @MainActor static func lines(_ plan: DeletionPreview, on host: Computer) -> [(Tone, String)] {
         var lines = [(Tone, String)]()
         if !plan.lost.isEmpty {
             let shown = plan.lost.prefix(4).map(ReviewSource.visible).joined(separator: ", ")
@@ -74,7 +154,7 @@ struct WorkspaceDeletion: View {
                     Text(verbatim: line).font(.subheadline).textSelection(.enabled)
                 }
             } else if let preview {
-                ForEach(Array(lines(preview).enumerated()), id: \.offset) { _, line in
+                ForEach(Array(Self.lines(preview, on: host).enumerated()), id: \.offset) { _, line in
                     Text(verbatim: line.1).font(.subheadline)
                         .foregroundStyle(
                             line.0 == .lost ? Ink.failed : line.0 == .busy ? Ink.waitingText : Ink.secondary
