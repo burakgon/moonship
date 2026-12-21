@@ -1,5 +1,50 @@
 # Moonship release notes
 
+## 0.32.0 · 2026-12-21
+
+- In the window: every page that opens in its middle has the same head, with the page’s name, its tools, one blue button for what Return does, and a cross that closes it.
+- In a chat: one line over the field while the agent works, messages that wait at the end of the conversation, and the agent’s question over the field.
+- In a pull request: one blue button that follows where it stands, and find in a diff as a row.
+- New workspace: the project in its heading, and where the work goes in one card beside the agent.
+- In Settings: one card, each page on the same head, and a computer’s form over Settings, which stays as it was.
+- On the iPhone: five places in the system’s tab bar, a new list of your work and a new top for a session.
+
+### The window’s pages
+
+- Scheduled Tasks, Pull Requests, Issues, a pull request, a diff, New Workspace and Settings share one head: the page’s name, its own tools, at most one blue button, and a cross that closes the page. The blue button is what Return does, and its keys are drawn inside it.
+- The head of one pull request or issue gives its name more room and keeps its controls on the name’s line.
+
+### Chat
+
+- While an agent works, one line over the field says what it is doing. Words typed meanwhile can be sent at once or put in the queue, and queued messages wait at the end of the conversation.
+- An agent’s question stands over the field, and notices take one kind of line.
+- The side panels are named in the head’s menu. Stop and Esc stop the agent while words are typed.
+
+### Pull requests and diffs
+
+- A pull request’s tab has one blue button that follows its state, such as Squash and Merge when it can be merged, or Ask Claude Code to Fix the Checks when they fail.
+- Its questions are asked in its head, find in a diff is a row under the head, and notes on lines have a head of their own.
+- The form of a new pull request has the same head.
+
+### New workspace
+
+- The heading says New Workspace in, with the project as a chip that changes it.
+- Beside the agent’s chip, a chip says where the work goes, such as New branch from main, and opens one card with Goes In, Start From, Branch Name, Name and Setup. ⌘E opens it at Setup, and Esc closes it.
+- The project’s recent conversations stand right under the field, with All Conversations ⌘Y beside them.
+
+### Settings
+
+- Settings is one card with the same head, and each choice’s sentence is in its menu.
+- Agents, Projects, Keyboard Shortcuts, Browser, and Computers and Phones keep their buttons in the head. Projects has seven tabs, and Keyboard Shortcuts finds a key from its head, with All, Changed and Without Keys.
+- Actions and a computer’s form open over Settings, and Settings is as it was when they close.
+- Removing a project from Moonship and resetting every key ask first.
+
+### On the iPhone
+
+- Five places in the system’s tab bar. On the Duo’s open screen the list and the session stand side by side.
+- The list has the computer’s name as its title with your computers in its menu, search always there, the filter and New together, and Done, Snooze and Archive by a swipe, with Undo.
+- A session’s tabs stand in the cover’s first row, and New Tab and the session’s menu are the system’s menus. A menu no longer raises the keyboard.
+
 ## 0.31.1 · 2026-12-20
 
 ### Put right
