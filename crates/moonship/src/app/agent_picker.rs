@@ -74,6 +74,7 @@ use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 /// What is chosen: a profile, and the model and effort it starts with this
 /// time.
@@ -527,6 +528,10 @@ enum Part {
     SetUp,
 }
 
+/// How long after its rows moved a press is still meant for what stood
+/// there before.
+const SETTLE: Duration = Duration::from_millis(350);
+
 /// What the agent column holds, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Line {
@@ -646,6 +651,8 @@ pub struct AgentPicker {
     hover: Option<Part>,
     /// The profiles as the computer tells them now: asked as it opens.
     asked: Option<mpsc::Receiver<Option<Vec<Profile>>>>,
+    /// When what the computer told moved its rows last.
+    moved: Option<Instant>,
     /// In *fixed*, the chat as the window last read it; and of its model
     /// and effort, what was chosen here and not told back by it yet, with
     /// the value it told before.
@@ -785,6 +792,7 @@ impl AgentPicker {
             own: None,
             hover: None,
             asked: None,
+            moved: None,
             held: RefCell::new(None),
             sent: RefCell::new([None, None]),
             thinking_sent: RefCell::new(None),
@@ -949,7 +957,11 @@ impl AgentPicker {
         let new = ids(&offers) != ids(&self.offers);
         let held = self.id_of(self.at);
         let untouched = self.opens() && self.account(self.at).is_some_and(|profile| set_up(profile) == (self.model.clone(), self.effort.clone()));
+        let places = self.places();
         self.offers = offers;
+        if self.places() != places {
+            self.moved = Some(Instant::now());
+        }
         self.at = match held {
             Some(id) => self.row_of(&id).unwrap_or(Row::Shell),
             None if self.rows().contains(&self.at) => self.at,
@@ -1110,6 +1122,20 @@ impl AgentPicker {
             }
             Use::Fixed => vec![],
         }
+    }
+
+    /// Its rows have only just moved.
+    fn settling(&self) -> bool {
+        self.moved.is_some_and(|at| at.elapsed() < SETTLE)
+    }
+
+    /// What stands in each place of the agent column, by its name.
+    fn places(&self) -> Vec<String> {
+        let name = |line| match line {
+            Line::Row(row) => self.id_of(row).unwrap_or_else(|| format!("{row:?}")),
+            line => format!("{line:?}"),
+        };
+        self.lines().into_iter().map(name).collect()
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -2096,6 +2122,8 @@ impl AgentPicker {
                 Outcome::Stay
             }
             MouseKind::Down if !layout.card.contains(mouse.x, mouse.y) => Outcome::Close,
+            // The rows have only just moved: it was meant for another.
+            MouseKind::Down if self.settling() => Outcome::Stay,
             // In *fixed* a model is the first step, an effort the last.
             MouseKind::Down if mouse.button == 0 && self.use_ == Use::Fixed => match part {
                 Some(Part::Model(value)) => {
@@ -2654,6 +2682,9 @@ impl AgentPicker {
             Use::Fixed => "fixed",
         };
         let mut out = format!("agent-picker {use_} {} {}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" });
+        if self.settling() {
+            out.push_str("picker-settling\n");
+        }
         match &self.setting {
             Some(Setting::Fallback(of)) => out += &format!("profiles picker-fallback-of {of}\n"),
             Some(Setting::Carry { from, .. }) => out += &format!("profiles picker-carry {from}\n"),
@@ -3310,6 +3341,27 @@ mod tests {
         let mut picker = AgentPicker::new(connection, offers, Use::Open { wide: false }, Rect { x: 1200, y: 88, width: 56, height: 56 });
         picker.at = Row::Account(0);
         picker
+    }
+
+    #[test]
+    fn a_press_just_as_the_rows_move_starts_nothing_and_one_after_it_what_stands_there() {
+        let size = (2720, 1700);
+        let mut picker = under_plus();
+        let all = picker.offers.clone();
+        // Before the computer told that it has conversations to resume.
+        picker.take_listed(Offers { resume: false, ..all.clone() });
+        let place = |picker: &AgentPicker, row: Row| picker.lay_out(size, 2.).rows.iter().find(|(at, _)| *at == row).unwrap().1;
+        let r = place(&picker, Row::Browser);
+        let press = window::Mouse { kind: MouseKind::Down, button: 0, x: f64::from(r.x + 40), y: f64::from(r.y + r.height / 2), modifiers: 0, clicks: 1 };
+        picker.take_listed(all.clone());
+        assert_eq!(place(&picker, Row::Resume).y, r.y);
+        let layout = picker.lay_out(size, 2.);
+        assert!(matches!(picker.mouse(&press, &layout, 2.), Outcome::Stay));
+        // The same again moves nothing, and holds no press.
+        picker.moved = None;
+        picker.take_listed(all);
+        assert!(picker.moved.is_none());
+        assert!(!matches!(picker.mouse(&press, &layout, 2.), Outcome::Stay));
     }
 
     /// The lines of its scene that begin so.

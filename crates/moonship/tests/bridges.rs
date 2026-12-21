@@ -1845,12 +1845,24 @@ impl App {
         loop {
             let answer = self.answer(&command);
             if answer.starts_with("ok") {
+                // The card takes no press just as its rows move: again then.
+                if what.contains("picker-") && self.settling() {
+                    continue;
+                }
                 return;
             }
             let waits = answer.starts_with("error missing ") && std::time::Instant::now() < deadline;
             assert!(waits, "{command}: {}", answer.replace("\\n", "\n"));
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+    /// Whether the rows of the card have only just moved, which takes no
+    /// press meanwhile; waits until they stand still.
+    #[track_caller]
+    fn settling(&mut self) -> bool {
+        let settling = self.scene().contains("\npicker-settling\n");
+        until(|| !self.scene().contains("\npicker-settling\n"));
+        settling
     }
     /// Stops the window where it is, or lets it go on.
     fn hold(&self, held: bool) {
@@ -1962,13 +1974,20 @@ impl App {
     /// presses it.
     #[track_caller]
     fn pick(&mut self, reads: &str) {
-        let press = self.press_on_pick(reads);
-        self.ask(&press);
+        loop {
+            let press = self.press_on_pick(reads);
+            self.ask(&press);
+            // The card takes no press just as its rows move: again then.
+            if !self.settling() {
+                return;
+            }
+        }
     }
     /// The line that presses the row that reads so, once it is there.
     #[track_caller]
     fn press_on_pick(&mut self, reads: &str) -> String {
         let deadline = patience();
+        self.settling();
         let wanted = |row: &String| row.trim_start_matches('*').strip_prefix(reads).is_some_and(|rest| rest.is_empty() || rest.starts_with(" | "));
         let at = loop {
             if let Some(at) = self.picks().iter().filter(|row| !row.starts_with('[')).position(wanted) {
