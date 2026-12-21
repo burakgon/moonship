@@ -765,10 +765,11 @@ impl Changes {
             c.button(Action::Open(at), &format!("open-file {at}"), small(right, width), "Open File", None, None, Look::Quiet);
             right -= c.px(4.);
         }
-        if self.stages_file(at) {
-            let width = c.button_wide("Stage File", false, None) - c.px(8.);
+        if let Some(out) = self.stages_file(at) {
+            let (words, name) = if out { ("Unstage File", "unstage-file") } else { ("Stage File", "stage-file") };
+            let width = c.button_wide(words, false, None) - c.px(8.);
             right -= width;
-            c.button(Action::StageFile(at), &format!("stage-file {at}"), small(right, width), "Stage File", None, None, Look::Quiet);
+            c.button(Action::StageFile(at), &format!("{name} {at}"), small(right, width), words, None, None, Look::Quiet);
             right -= c.px(4.);
         }
         let matches = self.find.in_file(at);

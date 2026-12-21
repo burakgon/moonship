@@ -594,6 +594,7 @@ impl Changes {
             Action::CollapseAll => "Fold every file to its head",
             Action::Fold(_) => "Fold or open this file",
             Action::StageHunk(_) => "Stage these lines (git add -p)",
+            Action::StageFile(at) if self.stages_file(at) == Some(true) => "Take this file out of the commit",
             Action::StageFile(_) => "Stage this file",
             Action::Viewed(_) => "Mark the file as viewed on GitHub",
             Action::Add(_) if self.given.as_ref().is_some_and(|given| given.comments) => "Comment on this line",

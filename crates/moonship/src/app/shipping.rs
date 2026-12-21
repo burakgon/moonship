@@ -1829,8 +1829,14 @@ impl Shipping {
         let Some(work) = self.work_mut() else { return Outcome::Stay };
         let path = staging.path;
         match staging.patch {
-            // The whole file, as the panel stages it.
-            None => work.run(view, Some(Doing::Stage), move |connection, id| onward::stage(connection, id, "stage", &[path])),
+            // The whole file, as the panel stages it: both names of one
+            // that was renamed.
+            None => {
+                let row = work.state.as_ref().and_then(|state| state.files.iter().find(|row| row.path == path));
+                let paths = row.map_or_else(|| vec![path], |row| row.paths().map(str::to_owned).collect());
+                let verb = if staging.out { "unstage" } else { "stage" };
+                work.run(view, Some(Doing::Stage), move |connection, id| onward::stage(connection, id, verb, &paths));
+            }
             // One change: from its `@@` line to its end, as the diff showed it.
             Some(patch) => {
                 let at = if patch.starts_with("@@ ") { Some(0) } else { patch.find("\n@@ ").map(|at| at + 1) };
@@ -1844,11 +1850,17 @@ impl Shipping {
         Outcome::Stay
     }
 
-    /// Which files of the workspace in front have nothing staged yet (0.31,
-    /// for the diff's "Stage this change").
-    pub fn staging(&self) -> Vec<(String, bool)> {
+    /// How much of each file of the workspace in front is staged (0.31, for
+    /// the diff's Stage).
+    pub fn staging(&self) -> Vec<(String, super::changes::Staged)> {
+        use super::changes::Staged;
         let Some(state) = self.work().and_then(|work| work.state.as_ref()) else { return Vec::new() };
-        state.files.iter().map(|row| (row.path.clone(), !row.staged)).collect()
+        let of = |row: &state::Row| match (row.staged, row.unstaged) {
+            (false, _) => Staged::Nothing,
+            (true, true) => Staged::Part,
+            (true, false) => Staged::Whole,
+        };
+        state.files.iter().map(|row| (row.path.clone(), of(row))).collect()
     }
 
     /// A paused merge, rebase, cherry-pick or revert as the conflict view

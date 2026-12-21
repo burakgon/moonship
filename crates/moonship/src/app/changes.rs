@@ -208,6 +208,14 @@ pub enum Outcome {
     Notes(crate::app::line_notes::head::Press),
 }
 
+/// How much of a file is staged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Staged {
+    Nothing,
+    Part,
+    Whole,
+}
+
 /// One file, or one change of it, for the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Staging {
@@ -216,6 +224,8 @@ pub struct Staging {
     /// One file's unified diff holding the one change, as Git printed it;
     /// none for the whole file.
     pub patch: Option<String>,
+    /// The whole file out of the index again.
+    pub out: bool,
 }
 
 /// What the menu offers.
@@ -405,7 +415,7 @@ pub struct Changes {
     picker: Option<sources::Open>,
     /// The person's files of the source, as the panel tells them: which
     /// can have one change staged.
-    staging: Vec<(String, bool)>,
+    staging: Vec<(String, Staged)>,
     /// The view of a paused merge, rebase or cherry-pick, in place of the
     /// diff while it is open.
     merge: Option<conflicts::Merge>,
@@ -510,10 +520,10 @@ impl Changes {
         }
     }
 
-    /// The files of the workspace in front as the panel tells them, and
-    /// whether each has nothing staged yet: only those have a change staged
-    /// alone.
-    pub fn set_staging(&mut self, files: Vec<(String, bool)>) {
+    /// The files of the workspace in front as the panel tells them, and how
+    /// much of each is staged: only one with nothing staged has a change
+    /// staged alone.
+    pub fn set_staging(&mut self, files: Vec<(String, Staged)>) {
         if self.staging != files {
             self.staging = files;
             self.dirty = true;
@@ -1150,14 +1160,14 @@ impl Changes {
                 }
             }
             StageFile(at) => {
-                if let Some(section) = self.sections.get(at) {
-                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), patch: None });
+                if let (Some(section), Some(out)) = (self.sections.get(at), self.stages_file(at)) {
+                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), patch: None, out });
                 }
             }
             StageHunk(spot) => {
                 if let Some(patch) = self.hunk_patch(spot) {
                     let path = self.sections.get(spot.file as usize).map(|section| section.file.path.clone()).unwrap_or_default();
-                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path, patch: Some(patch) });
+                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path, patch: Some(patch), out: false });
                 }
             }
             Viewed(at) => {
@@ -1318,14 +1328,22 @@ impl Changes {
     fn stages_hunks(&self, at: usize) -> bool {
         let Some(section) = self.sections.get(at) else { return false };
         self.source.is_none() && self.given.is_none() && self.side.is_none() && !matches!(section.file.status, '?' | 'A' | 'U' | 'D')
-            && self.staging.iter().any(|(path, clean)| *path == section.file.path && *clean)
+            && self.staged(&section.file.path) == Some(Staged::Nothing)
     }
 
-    /// Whether file `at` can go into the index whole from its head.
-    fn stages_file(&self, at: usize) -> bool {
-        let Some(section) = self.sections.get(at) else { return false };
-        self.source.is_none() && self.given.is_none() && self.side.is_none() && section.file.status != 'U'
-            && self.staging.iter().any(|(path, clean)| *path == section.file.path && (!clean || matches!(section.file.status, '?' | 'A' | 'D')))
+    fn staged(&self, path: &str) -> Option<Staged> {
+        self.staging.iter().find(|(of, _)| of == path).map(|(_, staged)| *staged)
+    }
+
+    /// What the head of file `at` does with the whole of it: into the
+    /// index, or, where all of it is there, out of it again (true). None
+    /// where it does neither.
+    fn stages_file(&self, at: usize) -> Option<bool> {
+        let section = self.sections.get(at)?;
+        if self.source.is_some() || self.given.is_some() || self.side.is_some() || section.file.status == 'U' {
+            return None;
+        }
+        self.staged(&section.file.path).map(|staged| staged == Staged::Whole)
     }
 
     /// What the tab is called: what its page is of.

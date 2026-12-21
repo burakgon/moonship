@@ -648,7 +648,7 @@ impl Editor {
                         ..r
                     },
                     2.,
-                    tint(theme.selection, 255),
+                    if focused { tint(theme.selection, 255) } else { theme.selected_idle() },
                 );
             }
             if i == focus && focused {

@@ -546,6 +546,18 @@ fn the_first_commit_of_a_workspace_goes_by_its_name_and_only_what_is_staged_is_c
     until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Draw much faster |")));
     assert_eq!(git_in(&folder, &ship.host.0, &["show", "HEAD:src/draw.rs"]), "two", "what was staged of it");
     assert_eq!(git_in(&folder, &ship.host.0, &["log", "-1", "--format=%s"]), "Draw much faster");
+    // A name of one word, as a branch's is, is no message: the field is
+    // left empty and says who writes it then.
+    ship.host.ok(&["projects", "create", &id, "tidy"]);
+    ship.host.ok(&["focus", "3"]);
+    until(|| ship.app.row("local.tidy").is_some_and(|row| row.front));
+    let list = ship.host.ok(&["projects", "list"]);
+    let folder = list.split("\"folder\":\"").find(|part| part.split('"').next().is_some_and(|f| f.ends_with("/tidy"))).unwrap().split('"').next().unwrap().to_owned();
+    std::fs::write(Path::new(&folder).join("README.md"), "three\n").unwrap();
+    git_in(Path::new(&folder), &ship.host.0, &["add", "README.md"]);
+    ship.host.ok(&["write", "3", "/bin/sleep 0.1\r"]);
+    ship.see(" Commit 1 File\n");
+    assert_eq!(ship.message(), "");
 }
 
 #[test]

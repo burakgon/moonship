@@ -48,7 +48,8 @@ pub struct Chrome {
     /// A card on the Sidebar, as the Attention strip's, and the cards shown
     /// over the window: opaque.
     pub card: Rgb,
-    /// The chosen segment of a segmented control, as AppKit draws it.
+    /// The chosen segment of a segmented control on a dark theme, and the
+    /// ground of a chip while its card is open.
     pub chosen: Rgb,
 }
 
@@ -658,6 +659,13 @@ impl Theme {
             (true, true) => [0xff, 0xff, 0xff, 0x12],
             (true, false) => [0xff, 0xff, 0xff, 0x0f],
         }
+    }
+
+    /// What is selected in a field that does not have the keys: gray, as the
+    /// system draws it, so that the field with the keys is the one in color.
+    pub fn selected_idle(&self) -> Rgba {
+        let [r, g, b] = self.chrome.label;
+        [r, g, b, if self.is_dark() { 0x30 } else { 0x1f }]
     }
 
     /// What dims the window behind a dialog or a page.

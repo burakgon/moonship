@@ -63,7 +63,10 @@ fn run_in(mut core: UnixStream, action: &str, id: &str, rest: &[&str], folder: &
             if p.staged.paths.len().max(p.unstaged.len()) > 10_000 {
                 return Err("Commit a smaller group of files.".into());
             }
+            // The workspace's name, where it is words: a branch's name says
+            // less than nothing at all, which the agent can write from.
             let name = if p.first { super::exchange(&mut core, false, &["ship-name", id])? } else { String::new() };
+            let name = if name.trim().contains(char::is_whitespace) { name } else { String::new() };
             let list = |paths: &[String]| paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",");
             Ok(format!(
                 r#"{{"version":1,"key":"{}","branch":{},"head":"{}","paths":[{}],"unstaged":[{}],"message":{},"hooks":{},"signed":{}}}"#,

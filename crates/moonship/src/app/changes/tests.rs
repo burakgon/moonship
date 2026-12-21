@@ -287,13 +287,32 @@ fn what_has_no_lines_is_said_in_words() {
     assert!(said.contains(" This file has no lines to show.\n"), "{said}");
 }
 
+/// Every file that is not committed says in its head what a press does
+/// with all of it: into the commit, or out of it where all of it is there.
+#[test]
+fn a_files_head_stages_it_or_takes_it_out_again() {
+    let mut ui = sample();
+    let said = words(&mut ui);
+    assert!(!said.contains("Stage File") && !said.contains("Unstage File"), "nothing is told of what is staged: {said}");
+    ui.set_staging(vec![("README.md".into(), Staged::Nothing), ("src/İş.rs".into(), Staged::Part), ("src/pane.rs".into(), Staged::Whole)]);
+    let heads = |ui: &mut Changes| (0..3).map(|at| ui.stages_file(at)).collect::<Vec<_>>();
+    assert_eq!(heads(&mut ui), [Some(false), Some(false), Some(true)]);
+    let said = words(&mut ui);
+    for name in ["change stage-file 0 ", "change stage-file 1 "] {
+        assert!(said.lines().any(|line| line.starts_with(name) && line.ends_with(" Stage File")), "{name} {said}");
+    }
+    assert!(said.lines().any(|line| line.starts_with("change unstage-file 2 ") && line.ends_with(" Unstage File")), "{said}");
+    // One change goes alone only where nothing of its file is staged.
+    assert_eq!((0..3).map(|at| ui.stages_hunks(at)).collect::<Vec<_>>(), [true, false, false]);
+}
+
 /// A press acts on what was drawn under it: where the list of files was
 /// made anew between the frame and the press, nothing is pressed, as it
 /// could stage or tick another file than the one the person saw.
 #[test]
 fn a_press_reaches_only_the_file_that_was_drawn_under_it() {
     let mut ui = sample();
-    ui.staging = vec![("README.md".into(), true), ("src/İş.rs".into(), true), ("src/pane.rs".into(), true)];
+    ui.staging = ["README.md", "src/İş.rs", "src/pane.rs"].map(|path| (path.to_owned(), Staged::Nothing)).into();
     ui.dirty = true;
     let g = lay_out(&mut ui, 1200, 800, 1.);
     let scene = ui.scene(&g, &OLED, true, false);
