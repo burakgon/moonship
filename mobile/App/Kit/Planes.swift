@@ -1,0 +1,60 @@
+import SwiftUI
+
+/// The few grounds the rebuilt screens draw that the system does not: the
+/// screen's own ground, a card raised on it, a field, and a hairline.
+///
+/// Each is the theme's text colour mixed into the screen's ground
+/// (`Theme.backdropRGB`), so it follows the colours the person chose: on OLED
+/// black the shares give whites of 0.085, 0.115 and 0.19, on Daylight
+/// a grey a little darker than the page, on Midnight and an imported theme the
+/// same step from their own ground. With Increase Contrast the step is larger.
+/// The theme comes from `\.theme`, which the window sets from `Preferences`.
+enum Plane: ShapeStyle {
+    /// The screen's ground: what a foot fades into (`FootGround`).
+    case ground
+    /// A card on the ground: the plane above the field, a line of state.
+    case raised
+    /// A field, and the chosen chip of a strip.
+    case field
+    /// A hairline between two things.
+    case line
+
+    /// How much of the text colour goes into the ground.
+    fileprivate var share: Double {
+        switch self {
+        case .ground: 0
+        case .raised: 0.094
+        case .field: 0.127
+        case .line: 0.21
+        }
+    }
+
+    func resolve(in environment: EnvironmentValues) -> Color.Resolved {
+        environment.theme.planeResolved(self, contrast: environment.colorSchemeContrast)
+    }
+}
+
+extension Theme {
+    /// A plane of this theme as a colour, for the places that need a `Color`
+    /// rather than a style (a gradient's stop, a UIKit view).
+    func plane(_ plane: Plane, contrast: ColorSchemeContrast = .standard) -> Color {
+        Color(planeResolved(plane, contrast: contrast))
+    }
+
+    fileprivate func planeResolved(_ plane: Plane, contrast: ColorSchemeContrast) -> Color.Resolved {
+        let share = Float(min(1, plane.share * (contrast == .increased ? 1.5 : 1)))
+        func channel(_ shift: UInt32) -> Float {
+            let ground = Float((backdropRGB >> shift) & 255) / 255
+            let ink = Float((foreground >> shift) & 255) / 255
+            return ground + (ink - ground) * share
+        }
+        return Color.Resolved(colorSpace: .sRGB, red: channel(16), green: channel(8), blue: channel(0))
+    }
+}
+
+/// The brand's blue: only for the thing selected, a link, and a screen's one
+/// main action. It is the product's working blue (`Ink.working`), #4F7DFF in
+/// the dark and a deeper blue in the light, so the two never differ.
+enum Brand {
+    static let blue = Ink.working
+}

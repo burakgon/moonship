@@ -591,7 +591,7 @@
 "Update Moonship on the computer to review changes over Direct." = "Değişiklikleri Direct üzerinden incelemek için bilgisayardaki Moonship’i güncelleyin.";
 "Update not confirmed. Refresh before trying again." = "Güncelleme doğrulanamadı. Yeniden denemeden önce yenileyin.";
 "Unavailable" = "Kullanılamıyor";
-"Undo" = "Geri al";
+"Undo" = "Geri Al";
 "Unlock Moonship" = "Moonship kilidini aç";
 "Unpin" = "Sabitlemeyi kaldır";
 "Up" = "Yukarı";
@@ -1873,3 +1873,6 @@
 "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays." = "Ajan şu an bunu sormuyor. Yeniden sorunca yanıtlayın; seçtikleriniz ve yazdıklarınız kalır.";
 "A limit renewed" = "Bir sınır yenilendi";
 "A banked reset is about to end" = "Biriktirilmiş bir sıfırlama bitmek üzere";
+/* The shared kit (App/Kit): the words its pieces carry themselves. */
+"Rename Tab…" = "Yeniden Adlandır…";
+"Close Tab" = "Sekmeyi Kapat";

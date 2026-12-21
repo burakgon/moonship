@@ -6,7 +6,15 @@ struct MoonshipApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var delegate
     var body: some Scene {
         WindowGroup(id: "workspace", for: WorkspaceTarget.self) { target in
-            HostContainer(target: target.wrappedValue).ignoresSafeArea()
+            #if DEBUG && targetEnvironment(simulator)
+                if KitGallery.asked {
+                    KitGallery()
+                } else {
+                    HostContainer(target: target.wrappedValue).ignoresSafeArea()
+                }
+            #else
+                HostContainer(target: target.wrappedValue).ignoresSafeArea()
+            #endif
 
         }
     }

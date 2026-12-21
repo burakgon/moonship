@@ -1,0 +1,62 @@
+import SwiftUI
+
+/// The tight top of a session on a Duo's cover: the tabs stand in the
+/// screen's first row, which the system leaves empty there because the
+/// clock and the bar's items are in the vertical column. What scrolls runs
+/// to the top under them and fades in just below the tabs.
+///
+/// This is the one hand-placed piece of the design. Turn it on only where
+/// that row is empty: `toolbarVerticalEdge != nil` and a compact width.
+/// Elsewhere the strip belongs in the bar (`ToolbarItem(.principal)`).
+struct FirstRowStrip<Strip: View>: ViewModifier {
+    let isOn: Bool
+    /// Whether the strip shows; without it (the keyboard is up) what scrolls runs to the screen's top.
+    let showsStrip: Bool
+    /// The middle of the first row, from the screen's top.
+    var rowMiddle: CGFloat = 20
+    @ViewBuilder let strip: Strip
+
+    /// Where the words beneath become whole: under the strip, or near the top.
+    private var clear: CGFloat { showsStrip ? rowMiddle + 26 : 14 }
+    /// Where they begin to show: just under the strip's tabs.
+    private var from: CGFloat { showsStrip ? (rowMiddle + 15) / clear : 0 }
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content
+                .contentMargins(.top, clear, for: .scrollContent)
+                .scrollEdgeEffectHidden(true, for: .top)
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            stops: [.init(color: .clear, location: from), .init(color: .black, location: 1)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: clear)
+                        Rectangle()
+                    }
+                }
+                .ignoresSafeArea(.container, edges: .top)
+                .overlay(alignment: .top) {
+                    if showsStrip {
+                        // The first tab's sign stands on the margin the words beneath keep.
+                        strip
+                            .padding(.leading, Measure.margin - 10)
+                            .frame(height: 36).offset(y: rowMiddle - 18)
+                            .ignoresSafeArea(.container, edges: .top)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Puts `strip` in the screen's first row (see `FirstRowStrip`).
+    func firstRowStrip(
+        _ isOn: Bool, showsStrip: Bool = true, rowMiddle: CGFloat = 20, @ViewBuilder strip: () -> some View
+    ) -> some View {
+        modifier(FirstRowStrip(isOn: isOn, showsStrip: showsStrip, rowMiddle: rowMiddle, strip: strip))
+    }
+}
