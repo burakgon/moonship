@@ -1,0 +1,1281 @@
+//! The pieces every page is built of (0.32): one head, at most one row of
+//! tools under it, and notices of one line. Each is laid out by one
+//! function and drawn by another from that layout, and the drawing says
+//! every part it draws, where, in words, through the page's `say`, so that
+//! what is drawn, where a press lands and what the seams read never differ
+//! (the rule of `shipping/scene.rs`).
+//!
+//! A page maps `Part` onto its own spots in one `match`, and passes its
+//! seam names the same way: the closure it gives as `say` writes its own
+//! ids (`pr merge`, `button Refresh`, …), so the tests' names stay.
+#![allow(dead_code, reason = "the pages adopt these one group at a time; the look sheet shows them all")]
+
+use super::{
+    card::{Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    look::{self, CLOSE_TIP, Kind, State},
+    renderer::Align,
+    sidebar::Rect,
+    theme::{Rgb, Rgba, Theme, scale},
+};
+
+/// A head of one line; of two, its state under its name; a file's.
+pub const HEAD: f64 = 40.;
+pub const HEAD_TWO: f64 = 56.;
+pub const HEAD_FILE: f64 = 32.;
+/// The row of tools; the list pages' row of tabs.
+pub const ROW: f64 = 38.;
+pub const TAB_ROW: f64 = 40.;
+/// A notice.
+pub const NOTICE: f64 = 34.;
+/// Between two controls.
+pub const GAP: f64 = 8.;
+/// Inside a head or a row, at its left and at its right.
+const LEFT: f64 = 18.;
+const RIGHT: f64 = 14.;
+/// A control in a row of tools and a notice's button are a little lower
+/// than the head's.
+const LOW: f64 = 26.;
+
+/// A part of a head, a row or a notice, the same for every page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// What is drawn and read, not pressed.
+    Tile,
+    Name,
+    Number,
+    Tag,
+    /// The `n`th of the state's bits.
+    Bit(usize),
+    /// A question's or a notice's sentence; the row's quiet words at its end.
+    Words,
+    End,
+    /// The source chip in place of a name ("This Branch ⌄").
+    Lead,
+    /// A control the page draws itself in room the head keeps for it.
+    Slot(usize),
+    Search,
+    Plain(usize),
+    Main,
+    MainArrow,
+    More,
+    Close,
+    Cancel,
+    Go,
+    Tab(usize),
+    /// The tabs that have no room, behind one "…".
+    MoreTabs,
+    Select(usize),
+    Filters,
+    Link,
+    NoticeButton(usize),
+}
+
+impl Part {
+    /// Whether a press on it does something.
+    pub fn presses(self) -> bool {
+        !matches!(self, Part::Tile | Part::Name | Part::Number | Part::Tag | Part::Bit(_) | Part::Words | Part::End)
+    }
+
+    /// A seam name for a page that has none of its own yet.
+    pub fn name(self) -> String {
+        match self {
+            Part::Tile => "tile".into(),
+            Part::Name => "name".into(),
+            Part::Number => "number".into(),
+            Part::Tag => "tag".into(),
+            Part::Bit(n) => format!("state-{n}"),
+            Part::Words => "words".into(),
+            Part::End => "end".into(),
+            Part::Lead => "lead".into(),
+            Part::Slot(n) => format!("slot-{n}"),
+            Part::Search => "search".into(),
+            Part::Plain(n) => format!("button-{n}"),
+            Part::Main => "main".into(),
+            Part::MainArrow => "main-arrow".into(),
+            Part::More => "more".into(),
+            Part::Close => "close".into(),
+            Part::Cancel => "cancel".into(),
+            Part::Go => "go".into(),
+            Part::Tab(n) => format!("tab-{n}"),
+            Part::MoreTabs => "more-tabs".into(),
+            Part::Select(n) => format!("select-{n}"),
+            Part::Filters => "filters".into(),
+            Part::Link => "link".into(),
+            Part::NoticeButton(n) => format!("notice-button-{n}"),
+        }
+    }
+}
+
+/// Where the seams are told what is drawn: the part, where, its words.
+pub type Say<'s> = dyn FnMut(Part, Rect, &str) + 's;
+
+/// The page's `say` when nothing listens.
+pub fn quiet(_: Part, _: Rect, _: &str) {}
+
+/// Which part the pointer is over, which is held down, and which has the
+/// keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lit {
+    pub hover: Option<Part>,
+    pub pressed: Option<Part>,
+    pub keys: Option<Part>,
+}
+
+impl Lit {
+    pub fn hover(hover: Option<Part>) -> Lit {
+        Lit { hover, ..Lit::default() }
+    }
+
+    fn state(&self, part: Part) -> State {
+        State { hover: self.hover == Some(part), pressed: self.pressed == Some(part), off: false, focus: self.keys == Some(part) }
+    }
+}
+
+/// Where the parts of a piece lie, and what those drawn without words say
+/// under the pointer.
+#[derive(Clone, Debug, Default)]
+pub struct Spots {
+    pub parts: Vec<(Part, Rect)>,
+    /// A tip with its key in brackets, as the window's tips take it
+    /// ("Close (Esc)").
+    pub tips: Vec<(Part, String)>,
+}
+
+impl Spots {
+    pub fn rect(&self, part: Part) -> Option<Rect> {
+        self.parts.iter().find(|(at, _)| *at == part).map(|(_, r)| *r)
+    }
+
+    /// The part a press at a pixel lands on.
+    pub fn at(&self, x: i32, y: i32) -> Option<Part> {
+        self.parts.iter().rev().find(|(part, r)| part.presses() && inside(*r, x, y)).map(|(part, _)| *part)
+    }
+
+    /// What the part under a pixel says in its tip.
+    pub fn tip(&self, x: i32, y: i32) -> Option<String> {
+        let part = self.at(x, y)?;
+        self.tips.iter().find(|(at, _)| *at == part).map(|(_, tip)| tip.clone())
+    }
+
+    /// A part with no room is left out, never laid at no width.
+    fn put(&mut self, part: Part, r: Rect) {
+        if r.width > 0 && r.height > 0 {
+            self.parts.push((part, r));
+        }
+    }
+}
+
+/// What a page's mouse-move gives the window: the tip of a head's, a
+/// row's or a notice's part under the pointer.
+pub fn tip_at(spots: &Spots, x: i32, y: i32) -> Option<String> {
+    spots.tip(x, y)
+}
+
+fn inside(r: Rect, x: i32, y: i32) -> bool {
+    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+}
+
+fn wide(style: Style, text: &str, scale_: f64) -> i32 {
+    (style.wide(text) * scale_).ceil() as i32
+}
+
+/// Words cut at their end with an ellipsis where they do not fit `room`
+/// pixels; nothing where not even the ellipsis does.
+fn cut(style: Style, text: &str, room: i32, scale_: f64) -> String {
+    if wide(style, text, scale_) <= room {
+        return text.to_owned();
+    }
+    let mut kept: String = text.to_owned();
+    loop {
+        kept.pop();
+        let shown = format!("{}…", kept.trim_end());
+        if kept.is_empty() {
+            return if wide(style, "…", scale_) <= room { "…".into() } else { String::new() };
+        }
+        if wide(style, &shown, scale_) <= room {
+            return shown;
+        }
+    }
+}
+
+/// What a notice or a bit of a head's state is about: given where it is
+/// raised, never guessed from its words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Plain,
+    Good,
+    Warn,
+    Bad,
+}
+
+impl Tone {
+    /// The ink of its icon.
+    pub fn ink(self, theme: &Theme) -> Rgb {
+        match self {
+            Tone::Plain => theme.chrome.secondary,
+            Tone::Good => theme.status_label("done"),
+            Tone::Warn => theme.status_label("blocked"),
+            Tone::Bad => theme.status_label("error"),
+        }
+    }
+
+    /// Its icon where the caller gives none.
+    pub fn icon(self) -> Icon {
+        match self {
+            Tone::Plain => Icon::Info,
+            Tone::Good => Icon::Complete,
+            Tone::Warn => Icon::Warn,
+            Tone::Bad => Icon::Problem,
+        }
+    }
+
+    /// The ground of a notice in a box: faintly its colour, or the
+    /// group's.
+    fn ground(self, theme: &Theme) -> Rgba {
+        let alpha = if theme.is_dark() { 0x17 } else { 0x1f };
+        match self {
+            Tone::Warn => tint(theme.chrome.status[2], alpha),
+            Tone::Bad => tint(theme.chrome.status[4], alpha),
+            Tone::Plain | Tone::Good => theme.over(),
+        }
+    }
+}
+
+/// A bit of a head's state: words, perhaps an icon and a tone; how it may
+/// give room when the head narrows.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Bit<'a> {
+    pub words: &'a str,
+    pub icon: Option<Icon>,
+    /// Its icon's ink; the words stay in the state's.
+    pub tone: Tone,
+    /// In the fixed-width face: a branch, a path.
+    pub mono: bool,
+    /// The head's tail: it goes first when there is no room ("by dev ·
+    /// updated 6h ago").
+    pub tail: bool,
+    /// It may be shortened before what follows it goes (a branch).
+    pub short: bool,
+}
+
+impl<'a> Bit<'a> {
+    pub fn new(words: &'a str) -> Bit<'a> {
+        Bit { words, ..Bit::default() }
+    }
+    pub fn icon(self, icon: Icon, tone: Tone) -> Bit<'a> {
+        Bit { icon: Some(icon), tone, ..self }
+    }
+    pub fn mono(self) -> Bit<'a> {
+        Bit { mono: true, ..self }
+    }
+    pub fn tail(self) -> Bit<'a> {
+        Bit { tail: true, ..self }
+    }
+    pub fn short(self) -> Bit<'a> {
+        Bit { short: true, ..self }
+    }
+}
+
+/// A plain button of a head: words, or an icon alone with its tip.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Button<'a> {
+    pub words: &'a str,
+    pub icon: Option<Icon>,
+    /// What it says under the pointer; an icon alone must have one.
+    pub tip: &'a str,
+    /// Its keys, said in the tip's cap.
+    pub key: &'a str,
+    pub off: bool,
+}
+
+impl<'a> Button<'a> {
+    pub fn words(words: &'a str) -> Button<'a> {
+        Button { words, ..Button::default() }
+    }
+    pub fn icon(icon: Icon, tip: &'a str) -> Button<'a> {
+        Button { icon: Some(icon), tip, ..Button::default() }
+    }
+}
+
+/// The one blue action of a head.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Main<'a> {
+    pub words: &'a str,
+    pub icon: Option<Icon>,
+    /// A chevron at its end offers others of its kind.
+    pub arrow: bool,
+    /// What the chevron says under the pointer.
+    pub arrow_tip: &'a str,
+    /// Red, for what destroys or overrides.
+    pub danger: bool,
+    pub off: bool,
+    /// Its keys, said in a tip.
+    pub key: &'a str,
+}
+
+impl<'a> Main<'a> {
+    pub fn new(words: &'a str) -> Main<'a> {
+        Main { words, ..Main::default() }
+    }
+}
+
+/// A search field at a head's right: its hint and key, the room it wants
+/// and the least it can do with, in points.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Search<'a> {
+    pub hint: &'a str,
+    /// What is typed is drawn by the page, in `search_inner`.
+    pub typed: bool,
+    pub key: &'a str,
+    pub wide: f64,
+    pub least: f64,
+}
+
+/// A question asked in the head itself: it stands in for the state and the
+/// buttons until it is answered.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Question<'a> {
+    pub words: &'a str,
+    pub cancel: &'a str,
+    pub go: &'a str,
+    /// Red words and a red Go, for what destroys or overrides.
+    pub danger: bool,
+}
+
+/// A page's head: at its left the page's name and one line of its state;
+/// at its right one blue main action and "…"; × where the page is closed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Head<'a> {
+    /// An icon on a tile of its ink, before the name (a pull request's).
+    pub tile: Option<(Icon, Rgb)>,
+    /// A source chip in place of the name.
+    pub lead: Option<&'a str>,
+    pub name: &'a str,
+    /// "#128", in the name's size and the second ink.
+    pub number: Option<&'a str>,
+    /// A pill in its ink: "Open", "Draft", "Merged".
+    pub tag: Option<(&'a str, Rgb)>,
+    /// One line, in the second ink, joined by " · ", no final period.
+    pub state: &'a [Bit<'a>],
+    /// The state on a second line, under the name.
+    pub second: bool,
+    /// Room in points for controls the page draws itself, before the
+    /// search field.
+    pub slots: &'a [f64],
+    pub search: Option<Search<'a>>,
+    /// At most two named plain buttons, or icons with tips.
+    pub plain: &'a [Button<'a>],
+    pub main: Option<Main<'a>>,
+    pub more: bool,
+    /// × (pages in the middle; a tab's own × closes a tab).
+    pub close: bool,
+    pub question: Option<Question<'a>>,
+    /// A line under it.
+    pub rule: bool,
+}
+
+impl Head<'_> {
+    /// How high it is, in points.
+    pub fn high(&self) -> f64 {
+        if self.second { HEAD_TWO } else { HEAD }
+    }
+}
+
+/// Where a head's parts lie.
+#[derive(Clone, Debug, Default)]
+pub struct HeadLaid {
+    pub rect: Rect,
+    pub spots: Spots,
+    /// What has no room and belongs under "…": `Plain`, `Slot` and
+    /// `Search`. "…" is shown when anything is here, asked for or not.
+    pub folded: Vec<Part>,
+    /// The words shown, as cut.
+    words: Vec<(Part, String)>,
+}
+
+impl HeadLaid {
+    /// The words a part shows, as cut to its room.
+    pub fn shown(&self, part: Part) -> Option<&str> {
+        self.words.iter().find(|(at, _)| *at == part).map(|(_, words)| words.as_str())
+    }
+}
+
+/// Where what is typed goes in a head's search field.
+pub fn search_inner(r: Rect, scale_: f64) -> Rect {
+    let px = |n: f64| (n * scale_).round() as i32;
+    Rect { x: r.x + px(30.), width: (r.width - px(38.)).max(0), ..r }
+}
+
+fn button_of(b: &Button<'_>, ctl: i32, scale_: f64) -> i32 {
+    if b.words.is_empty() { ctl } else { look::button_wide(b.words, b.icon.is_some(), scale_) }
+}
+
+fn with_key(words: &str, key: &str) -> String {
+    if key.is_empty() { words.to_owned() } else { format!("{words} ({key})") }
+}
+
+/// The state's bits, laid from `x` in `room` pixels on `line`: the tail
+/// goes first, then what may be short is shortened, then the rest is cut
+/// at its end. The first bit always shows as much as it can.
+fn lay_bits(bits: &[Bit<'_>], line: Rect, room: i32, style: Style, scale_: f64) -> Vec<(usize, Rect, String)> {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let sep = wide(style, " · ", scale_);
+    let icon_w = px(14. + 5.);
+    let style_of = |b: &Bit<'_>| if b.mono { Style::Mono } else { style };
+    let mut widths: Vec<i32> = bits.iter().map(|b| wide(style_of(b), b.words, scale_) + if b.icon.is_some() { icon_w } else { 0 }).collect();
+    let mut kept: Vec<bool> = vec![true; bits.len()];
+    let total = |widths: &[i32], kept: &[bool]| widths.iter().zip(kept).filter(|(_, k)| **k).map(|(w, _)| w + sep).sum::<i32>() - sep;
+    // The tail, from its end.
+    for i in (1..bits.len()).rev() {
+        if total(&widths, &kept) <= room {
+            break;
+        }
+        if bits[i].tail {
+            kept[i] = false;
+        }
+    }
+    // What may be short, down to 40 points.
+    for (i, b) in bits.iter().enumerate() {
+        let over = total(&widths, &kept) - room;
+        if over > 0 && kept[i] && b.short {
+            widths[i] = (widths[i] - over).max(px(40.).min(widths[i]));
+        }
+    }
+    let mut x = line.x;
+    let end = line.x + room;
+    let mut laid = Vec::new();
+    for (i, b) in bits.iter().enumerate() {
+        if !kept[i] {
+            continue;
+        }
+        if !laid.is_empty() {
+            x += sep;
+        }
+        let left = end - x;
+        if left < px(24.) && !laid.is_empty() {
+            break;
+        }
+        let w = widths[i].min(left.max(0));
+        let words_room = w - if b.icon.is_some() { icon_w } else { 0 };
+        laid.push((i, Rect { x, width: w, ..line }, cut(style_of(b), b.words, words_room, scale_)));
+        x += w;
+    }
+    laid
+}
+
+/// Lays a head out in `r`, as high as `Head::high`.
+pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let (gap, ctl) = (px(GAP), px(scale::CONTROL_HIGH));
+    let mid = r.y + r.height / 2;
+    let at = |x: i32, width: i32| Rect { x, y: mid - ctl / 2, width, height: ctl };
+    let left = r.x + px(LEFT);
+    let mut right = r.x + r.width - px(RIGHT);
+    let mut laid = HeadLaid { rect: r, ..HeadLaid::default() };
+    if h.close {
+        right -= ctl;
+        laid.spots.put(Part::Close, at(right, ctl));
+        laid.spots.tips.push((Part::Close, CLOSE_TIP.into()));
+        right -= gap;
+    }
+    // The name's least room, with its number and tag, and the state's on
+    // the same line: plain buttons fold before the name is cut.
+    let named = h.lead.map_or_else(|| wide(Style::Headline, h.name, scale_), |lead| look::select_wide(lead, scale_));
+    let tagged = h.number.map_or(0, |n| wide(Style::Task, n, scale_) + px(10.)) + h.tag.map_or(0, |(t, _)| wide(Style::Count, t, scale_) + px(16. + 10.));
+    let mut floor = left + if h.tile.is_some() { px(28. + 10.) } else { 0 } + named.min(px(200.)) + tagged;
+    if !h.second && (!h.state.is_empty() || h.question.is_some()) {
+        floor += px(10. + 60.);
+    }
+    if let Some(q) = &h.question {
+        let kind_w = |words: &str| look::button_wide(words, false, scale_);
+        let go_w = kind_w(q.go);
+        right -= go_w;
+        laid.spots.put(Part::Go, at(right, go_w));
+        right -= gap;
+        let cancel_w = kind_w(q.cancel);
+        right -= cancel_w;
+        laid.spots.put(Part::Cancel, at(right, cancel_w));
+        right -= gap;
+    } else {
+        // What wants room at the right, and what gives it up first.
+        let mut main_w = h.main.map_or(0, |m| look::button_wide(m.words, m.icon.is_some(), scale_) + if m.arrow { ctl } else { 0 });
+        let plain_w: Vec<i32> = h.plain.iter().map(|b| button_of(b, ctl, scale_)).collect();
+        let slot_w: Vec<i32> = h.slots.iter().map(|&w| px(w)).collect();
+        let mut search_w = h.search.map_or(0, |s| px(s.wide));
+        let mut plain_on = vec![true; plain_w.len()];
+        let mut slot_on = vec![true; slot_w.len()];
+        let mut more = h.more;
+        let budget = right - floor;
+        let need = |more: bool, plain_on: &[bool], slot_on: &[bool], search_w: i32| {
+            let some = |w: &[i32], on: &[bool]| w.iter().zip(on).filter(|(_, on)| **on).map(|(w, _)| w + gap).sum::<i32>();
+            (if more { ctl + gap } else { 0 }) + if main_w > 0 { main_w + gap } else { 0 } + some(&plain_w, plain_on) + some(&slot_w, slot_on) + if search_w > 0 { search_w + gap } else { 0 }
+        };
+        loop {
+            if need(more, &plain_on, &slot_on, search_w) <= budget {
+                break;
+            }
+            // Plain buttons first, the first of them first; then the
+            // page's own controls, the last first; then the search field
+            // narrows, then it goes too.
+            if let Some(i) = plain_on.iter().position(|on| *on) {
+                plain_on[i] = false;
+                laid.folded.push(Part::Plain(i));
+            } else if let Some(i) = slot_on.iter().rposition(|on| *on) {
+                slot_on[i] = false;
+                laid.folded.push(Part::Slot(i));
+            } else if let Some(s) = h.search.filter(|s| search_w > px(s.least)) {
+                let over = need(more, &plain_on, &slot_on, search_w) - budget;
+                search_w = (search_w - over).max(px(s.least));
+            } else if search_w > 0 {
+                search_w = 0;
+                laid.folded.push(Part::Search);
+            } else {
+                break;
+            }
+            more = true;
+        }
+        // Where nothing else can give, the main action's words are cut.
+        let over = need(more, &plain_on, &slot_on, search_w) - budget;
+        if let Some(m) = h.main.filter(|_| over > 0) {
+            main_w = (main_w - over).max(px(72.) + if m.arrow { ctl } else { 0 });
+        }
+        if more {
+            right -= ctl;
+            laid.spots.put(Part::More, at(right, ctl));
+            laid.spots.tips.push((Part::More, "More".into()));
+            right -= gap;
+        }
+        if let Some(m) = &h.main {
+            right -= main_w;
+            let whole = at(right, main_w);
+            if m.arrow {
+                laid.spots.put(Part::Main, Rect { width: main_w - ctl, ..whole });
+                laid.spots.put(Part::MainArrow, Rect { x: whole.x + main_w - ctl, width: ctl, ..whole });
+                laid.spots.tips.push((Part::MainArrow, if m.arrow_tip.is_empty() { "Other Ways".into() } else { m.arrow_tip.into() }));
+            } else {
+                laid.spots.put(Part::Main, whole);
+            }
+            if !m.key.is_empty() {
+                laid.spots.tips.push((Part::Main, with_key(m.words, m.key)));
+            }
+            right -= gap;
+        }
+        for (i, b) in h.plain.iter().enumerate().rev() {
+            if !plain_on[i] {
+                continue;
+            }
+            right -= plain_w[i];
+            laid.spots.put(Part::Plain(i), at(right, plain_w[i]));
+            debug_assert!(!b.words.is_empty() || !b.tip.is_empty(), "an icon alone needs a tip");
+            if !b.tip.is_empty() || !b.key.is_empty() {
+                let tip = if b.tip.is_empty() { b.words } else { b.tip };
+                laid.spots.tips.push((Part::Plain(i), with_key(tip, b.key)));
+            }
+            right -= gap;
+        }
+        if let Some(s) = h.search.filter(|_| search_w > 0) {
+            right -= search_w;
+            laid.spots.put(Part::Search, at(right, search_w));
+            laid.words.push((Part::Search, s.hint.into()));
+            right -= gap;
+        }
+        for (i, w) in slot_w.iter().enumerate().rev() {
+            if slot_on[i] {
+                right -= w;
+                laid.spots.put(Part::Slot(i), at(right, *w));
+                right -= gap;
+            }
+        }
+    }
+    // The left: what is cut before any control.
+    let limit = (right + gap - px(12.)).max(left);
+    let (line1, line2) = if h.second {
+        let top = r.y + (r.height - px(39.)) / 2;
+        (Rect { x: left, y: top, width: 0, height: px(20.) }, Some(Rect { x: left, y: top + px(23.), width: 0, height: px(16.) }))
+    } else {
+        (Rect { x: left, y: r.y, width: 0, height: r.height }, None)
+    };
+    let mut x = left;
+    if h.tile.is_some() && limit - x >= px(28.) {
+        let side = px(28.);
+        laid.spots.put(Part::Tile, Rect { x, y: mid - side / 2, width: side, height: side });
+        x += side + px(10.);
+    }
+    let line2 = line2.map(|line| Rect { x, ..line });
+    if let Some(lead) = h.lead {
+        let w = look::select_wide(lead, scale_).min(limit - x).max(0);
+        laid.spots.put(Part::Lead, Rect { x, y: line1.y + line1.height / 2 - ctl / 2, width: w, height: ctl });
+        laid.words.push((Part::Lead, cut(Style::Quiet, lead, w - px(11. + 8. + 12. + 8.), scale_)));
+        x += w + px(10.);
+    }
+    let number_w = h.number.map_or(0, |n| wide(Style::Task, n, scale_) + px(10.));
+    let tag_w = h.tag.map_or(0, |(t, _)| wide(Style::Count, t, scale_) + px(16. + 10.));
+    let after = if h.second || h.state.is_empty() && h.question.is_none() { 0 } else { px(10. + 60.) };
+    let room = (limit - x - number_w - tag_w - after).max(px(40.)).min((limit - x).max(0));
+    if !h.name.is_empty() && room >= px(24.) {
+        let w = wide(Style::Headline, h.name, scale_).min(room);
+        laid.spots.put(Part::Name, Rect { x, width: w, ..line1 });
+        laid.words.push((Part::Name, cut(Style::Headline, h.name, w, scale_)));
+        x += w + px(10.);
+    }
+    if let Some(n) = h.number.filter(|_| x + number_w - px(10.) <= limit) {
+        let w = number_w - px(10.);
+        laid.spots.put(Part::Number, Rect { x, width: w, ..line1 });
+        laid.words.push((Part::Number, n.into()));
+        x += number_w;
+    }
+    if let Some((t, _)) = h.tag.filter(|_| x + tag_w - px(10.) <= limit) {
+        let w = tag_w - px(10.);
+        let high = px(20.);
+        laid.spots.put(Part::Tag, Rect { x, y: line1.y + (line1.height - high) / 2, width: w, height: high });
+        laid.words.push((Part::Tag, t.into()));
+        x += tag_w;
+    }
+    let (state_line, style) = match line2 {
+        Some(line) => (line, Style::Message),
+        None => (Rect { x, ..line1 }, Style::Quiet),
+    };
+    let room = limit - state_line.x;
+    if let Some(q) = &h.question {
+        let w = wide(Style::Quiet, q.words, scale_).min(room.max(0));
+        laid.spots.put(Part::Words, Rect { width: w, ..state_line });
+        laid.words.push((Part::Words, cut(Style::Quiet, q.words, w, scale_)));
+    } else if room > 0 {
+        for (i, at, words) in lay_bits(h.state, state_line, room, style, scale_) {
+            laid.spots.put(Part::Bit(i), at);
+            laid.words.push((Part::Bit(i), words));
+        }
+    }
+    laid
+}
+
+/// Draws a head as `head_at` laid it out, and says each part.
+pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, theme: &Theme, say: &mut Say<'_>) {
+    let c = &theme.chrome;
+    let r = laid.rect;
+    if h.rule {
+        p.fill(Rect { y: r.y + r.height - p.px(1.).max(1), height: p.px(1.).max(1), ..r }, 0., theme.edge());
+    }
+    let shown = |part: Part| laid.shown(part).unwrap_or("");
+    let state_style = if h.second { Style::Message } else { Style::Quiet };
+    for &(part, at) in &laid.spots.parts {
+        match part {
+            Part::Tile => {
+                if let Some((icon, ink)) = h.tile {
+                    p.fill(at, 8., tint(ink, 0x26));
+                    p.sized(at, icon, 15., ink);
+                    say(part, at, "");
+                }
+            }
+            Part::Lead => {
+                look::select(p, at, shown(part), lit.state(part), theme);
+                say(part, at, h.lead.unwrap_or(""));
+            }
+            Part::Name => {
+                p.text(at, shown(part), Style::Headline, Align::Start, c.label);
+                say(part, at, h.name);
+            }
+            Part::Number => {
+                p.text(Rect { width: at.width + 1, ..at }, shown(part), Style::Task, Align::Start, c.secondary);
+                say(part, at, shown(part));
+            }
+            Part::Tag => {
+                if let Some((words, ink)) = h.tag {
+                    p.fill(at, 10., tint(ink, 0x29));
+                    p.text(at, words, Style::Count, Align::Center, ink);
+                    say(part, at, words);
+                }
+            }
+            Part::Bit(i) => {
+                let Some(b) = h.state.get(i) else { continue };
+                let mut x = at.x;
+                if laid.spots.parts.iter().any(|(other, o)| matches!(other, Part::Bit(j) if *j < i) && o.y == at.y) {
+                    let sep = wide(state_style, " · ", p.scale);
+                    p.text(Rect { x: at.x - sep, width: sep, ..at }, "·", state_style, Align::Center, c.tertiary);
+                }
+                if let Some(icon) = b.icon {
+                    p.sized(Rect { x, width: p.px(14.), ..at }, icon, 13., b.tone.ink(theme));
+                    x += p.px(14. + 5.);
+                }
+                let style = if b.mono { Style::Mono } else { state_style };
+                p.text(Rect { x, width: at.x + at.width - x + 1, ..at }, shown(part), style, Align::Start, c.secondary);
+                say(part, at, b.words);
+            }
+            Part::Words => {
+                if let Some(q) = &h.question {
+                    p.text(Rect { width: at.width + 1, ..at }, shown(part), Style::Quiet, Align::Start, if q.danger { theme.danger() } else { c.label });
+                    say(part, at, q.words);
+                }
+            }
+            Part::Slot(_) => say(part, at, ""),
+            Part::Search => {
+                if let Some(s) = &h.search {
+                    look::search(p, at, s.hint, s.typed, s.key, lit.state(part), theme);
+                    say(part, at, s.hint);
+                }
+            }
+            Part::Plain(i) => {
+                let Some(b) = h.plain.get(i) else { continue };
+                let state = lit.state(part).off(b.off);
+                if b.words.is_empty() {
+                    look::button(p, at, "", None, Kind::Quiet, state, theme);
+                    if let Some(icon) = b.icon {
+                        p.sized(at, icon, 15., if state.hover { c.label } else { c.secondary });
+                    }
+                } else {
+                    look::button(p, at, b.words, b.icon, Kind::Plain, state, theme);
+                }
+                say(part, at, if b.words.is_empty() { b.tip } else { b.words });
+            }
+            Part::Main => {
+                let Some(m) = &h.main else { continue };
+                let kind = if m.danger { Kind::DangerMain } else { Kind::Primary };
+                let over = lit.hover == Some(Part::Main) || lit.hover == Some(Part::MainArrow);
+                let state = State { hover: over, ..lit.state(part) }.off(m.off);
+                match laid.spots.rect(Part::MainArrow) {
+                    Some(arrow) => look::split(p, Rect { width: arrow.x + arrow.width - at.x, ..at }, arrow.width, m.words, kind, state, theme),
+                    None => look::button(p, at, m.words, m.icon, kind, state, theme),
+                }
+                say(part, at, m.words);
+            }
+            Part::MainArrow => say(part, at, ""),
+            Part::More => {
+                let state = lit.state(part);
+                look::button(p, at, "", None, Kind::Quiet, state, theme);
+                p.sized(at, Icon::More, 16., if state.hover { c.label } else { c.secondary });
+                say(part, at, "");
+            }
+            Part::Close => {
+                look::close(p, at, lit.hover == Some(part), theme);
+                say(part, at, "");
+            }
+            Part::Cancel | Part::Go => {
+                let Some(q) = &h.question else { continue };
+                let (words, kind) = match part {
+                    Part::Cancel => (q.cancel, Kind::Plain),
+                    _ => (q.go, if q.danger { Kind::DangerMain } else { Kind::Primary }),
+                };
+                look::button(p, at, words, None, kind, lit.state(part), theme);
+                say(part, at, words);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The tip of a head's part under a pixel.
+pub fn head_tip(laid: &HeadLaid, x: i32, y: i32) -> Option<String> {
+    laid.spots.tip(x, y)
+}
+
+/// A tab of a row: its words and a count after them, red where it counts
+/// what failed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tab<'a> {
+    pub words: &'a str,
+    pub count: Option<u32>,
+    pub bad: bool,
+}
+
+/// A select of a row; a set one has a blue edge.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Select<'a> {
+    pub words: &'a str,
+    pub set: bool,
+}
+
+/// The row of tools under a head: tabs at the left; selects, a link and
+/// quiet words at the right.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Row<'a> {
+    pub tabs: &'a [Tab<'a>],
+    pub chosen: Option<usize>,
+    pub selects: &'a [Select<'a>],
+    /// "Save This View", shown only while a select is set.
+    pub link: Option<&'a str>,
+    /// Quiet words at the right end ("Reading atlas…").
+    pub end: Option<&'a str>,
+}
+
+/// Where a row's parts lie.
+#[derive(Clone, Debug, Default)]
+pub struct RowLaid {
+    pub rect: Rect,
+    pub spots: Spots,
+    /// The selects with no room of their own: they are in "Filters".
+    pub folded: Vec<usize>,
+    /// The tabs with no room: they are behind "…".
+    pub tabs_folded: Vec<usize>,
+    /// The link had no room; "Filters" offers it.
+    pub link_folded: bool,
+}
+
+fn tab_wide(tab: &Tab<'_>, scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    wide(Style::Title, tab.words, scale_) + tab.count.map_or(0, |n| px(6.) + count_wide(n, scale_))
+}
+
+fn count_wide(n: u32, scale_: f64) -> i32 {
+    wide(Style::Count, &n.to_string(), scale_) + (12. * scale_).round() as i32
+}
+
+/// Lays a row out in `r` (`ROW` or `TAB_ROW` high). Selects that do not
+/// fit fold, from the last, into one "Filters" select; then tabs, from
+/// the last, behind "…"; nothing vanishes.
+pub fn row_at(r: Rect, row: &Row<'_>, scale_: f64) -> RowLaid {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let (gap, tab_gap, high) = (px(GAP), px(18.), px(LOW));
+    let mid = r.y + r.height / 2;
+    let at = |x: i32, width: i32| Rect { x, y: mid - high / 2, width, height: high };
+    let left = r.x + px(LEFT);
+    let mut right = r.x + r.width - px(RIGHT);
+    let mut laid = RowLaid { rect: r, ..RowLaid::default() };
+    if let Some(end) = row.end {
+        let w = wide(Style::Message, end, scale_) + 1;
+        right -= w;
+        laid.spots.put(Part::End, Rect { x: right, width: w, ..r });
+        right -= px(12.);
+    }
+    let tab_w: Vec<i32> = row.tabs.iter().map(|t| tab_wide(t, scale_)).collect();
+    let tabs_need = |on: &[bool], more: bool| tab_w.iter().zip(on).filter(|(_, on)| **on).map(|(w, _)| w + tab_gap).sum::<i32>() + if more { px(scale::CONTROL_HIGH) + tab_gap } else { 0 };
+    let select_w: Vec<i32> = row.selects.iter().map(|s| look::select_wide(s.words, scale_)).collect();
+    let filters_w = look::select_wide("Filters", scale_);
+    let link_w = row.link.map_or(0, |l| wide(Style::Title, l, scale_) + px(8.));
+    let mut tab_on = vec![true; row.tabs.len()];
+    let mut kept = row.selects.len();
+    let mut link = row.link.is_some();
+    let selects_need = |kept: usize, link: bool| {
+        select_w[..kept].iter().map(|w| w + gap).sum::<i32>() + if kept < select_w.len() { filters_w + gap } else { 0 } + if link { link_w + gap } else { 0 }
+    };
+    let room = right - left;
+    loop {
+        let more = tab_on.iter().any(|on| !on);
+        if tabs_need(&tab_on, more) + selects_need(kept, link) <= room + tab_gap {
+            break;
+        }
+        if link {
+            link = false;
+            laid.link_folded = true;
+        } else if kept > 0 {
+            kept -= 1;
+        } else if let Some(i) = (0..row.tabs.len()).rev().find(|&i| tab_on[i] && Some(i) != row.chosen && tab_on.iter().filter(|on| **on).count() > 1) {
+            tab_on[i] = false;
+            laid.tabs_folded.insert(0, i);
+        } else {
+            break;
+        }
+    }
+    laid.folded = (kept..row.selects.len()).collect();
+    // The right, from its end.
+    if kept < row.selects.len() {
+        right -= filters_w;
+        laid.spots.put(Part::Filters, at(right, filters_w));
+        right -= gap;
+    }
+    for i in (0..kept).rev() {
+        right -= select_w[i];
+        laid.spots.put(Part::Select(i), at(right, select_w[i]));
+        right -= gap;
+    }
+    if link {
+        right -= link_w;
+        laid.spots.put(Part::Link, at(right, link_w));
+    }
+    // The tabs, from the left, as high as the row for their line.
+    let mut x = left;
+    for (i, w) in tab_w.iter().enumerate() {
+        if tab_on[i] {
+            laid.spots.put(Part::Tab(i), Rect { x, width: *w, ..r });
+            x += w + tab_gap;
+        }
+    }
+    if !laid.tabs_folded.is_empty() {
+        let side = px(scale::CONTROL_HIGH);
+        laid.spots.put(Part::MoreTabs, Rect { x, y: mid - side / 2, width: side, height: side });
+        laid.spots.tips.push((Part::MoreTabs, "More Tabs".into()));
+    }
+    laid
+}
+
+/// Draws a row as `row_at` laid it out, a line under it, and says each
+/// part.
+pub fn row(p: &mut Paint<'_, '_>, laid: &RowLaid, row: &Row<'_>, lit: Lit, theme: &Theme, say: &mut Say<'_>) {
+    let c = &theme.chrome;
+    let r = laid.rect;
+    let line = p.px(1.).max(1);
+    p.fill(Rect { y: r.y + r.height - line, height: line, ..r }, 0., theme.edge());
+    for &(part, at) in &laid.spots.parts {
+        match part {
+            Part::Tab(i) => {
+                let Some(tab) = row.tabs.get(i) else { continue };
+                let on = row.chosen == Some(i);
+                let ink = if on || lit.hover == Some(part) { c.label } else { c.secondary };
+                let words_w = wide(Style::Title, tab.words, p.scale) + 1;
+                p.text(Rect { width: words_w, ..at }, tab.words, Style::Title, Align::Start, ink);
+                if let Some(n) = tab.count {
+                    let w = count_wide(n, p.scale);
+                    let pill = Rect { x: at.x + at.width - w, y: at.y + (at.height - p.px(16.)) / 2, width: w, height: p.px(16.) };
+                    let (ground, ink) = if tab.bad { (tint(theme.danger(), 0x2e), theme.danger()) } else { (tint(c.label, if theme.is_dark() { 0x1c } else { 0x14 }), c.secondary) };
+                    p.fill(pill, 8., ground);
+                    p.text(pill, &n.to_string(), Style::Count, Align::Center, ink);
+                }
+                if on {
+                    p.fill(Rect { y: at.y + at.height - p.px(2.), height: p.px(2.), ..at }, 0., tint(theme.accent(), 0xff));
+                }
+                let words = tab.count.map_or_else(|| tab.words.to_owned(), |n| format!("{} {n}", tab.words));
+                say(part, at, &if on { format!("{words} chosen") } else { words });
+            }
+            Part::MoreTabs => {
+                let state = lit.state(part);
+                look::button(p, at, "", None, Kind::Quiet, state, theme);
+                p.sized(at, Icon::More, 16., if state.hover { c.label } else { c.secondary });
+                let folded: Vec<&str> = laid.tabs_folded.iter().filter_map(|&i| row.tabs.get(i).map(|t| t.words)).collect();
+                say(part, at, &folded.join(", "));
+            }
+            Part::Select(i) => {
+                let Some(s) = row.selects.get(i) else { continue };
+                select(p, at, s.words, s.set, lit.state(part), theme);
+                say(part, at, &if s.set { format!("{} set", s.words) } else { s.words.to_owned() });
+            }
+            Part::Filters => {
+                let set = laid.folded.iter().any(|&i| row.selects.get(i).is_some_and(|s| s.set));
+                select(p, at, "Filters", set, lit.state(part), theme);
+                let folded: Vec<&str> = laid.folded.iter().filter_map(|&i| row.selects.get(i).map(|s| s.words)).collect();
+                say(part, at, &folded.join(", "));
+            }
+            Part::Link => {
+                let Some(link) = row.link else { continue };
+                let ink = if lit.hover == Some(part) { c.label } else { look::link_ink(theme) };
+                p.text(at, link, Style::Title, Align::Center, ink);
+                say(part, at, link);
+            }
+            Part::End => {
+                let Some(end) = row.end else { continue };
+                p.text(at, end, Style::Message, Align::End, c.tertiary);
+                say(part, at, end);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A select of a row: set, its edge in the accent.
+fn select(p: &mut Paint<'_, '_>, r: Rect, words: &str, set: bool, state: State, theme: &Theme) {
+    look::select(p, r, words, state, theme);
+    if set && !state.focus {
+        look::edge(p, r, scale::CONTROL, tint(theme.accent(), 0x8c));
+    }
+}
+
+/// A notice: one line, its tone in its icon, up to two named buttons.
+/// In a box, as the chat has it, or as a band across a page.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Notice<'a> {
+    pub tone: Tone,
+    /// Its icon, where the tone's is not the one.
+    pub icon: Option<Icon>,
+    pub words: &'a str,
+    /// Named and plain, at most two.
+    pub buttons: &'a [&'a str],
+    /// A box of its own, faintly in its tone (the chat's); a band with a
+    /// line over it otherwise.
+    pub boxed: bool,
+}
+
+/// Where a notice's parts lie.
+#[derive(Clone, Debug, Default)]
+pub struct NoticeLaid {
+    pub rect: Rect,
+    pub spots: Spots,
+    /// Its words as shown: one line, cut at the end.
+    pub shown: String,
+    icon: Rect,
+}
+
+/// Lays a notice out in `r`, `NOTICE` high: one line, cut with "…" before
+/// its buttons, never wrapped.
+pub fn notice_at(r: Rect, n: &Notice<'_>, scale_: f64) -> NoticeLaid {
+    let px = |n: f64| (n * scale_).round() as i32;
+    debug_assert!(n.buttons.len() <= 2, "a notice has at most two buttons");
+    let (start, end) = if n.boxed { (12., 4.) } else { (LEFT, RIGHT) };
+    let high = px(LOW);
+    let mid = r.y + r.height / 2;
+    let mut right = r.x + r.width - px(end);
+    let mut laid = NoticeLaid { rect: r, ..NoticeLaid::default() };
+    for (i, words) in n.buttons.iter().enumerate().take(2).rev() {
+        let w = look::button_wide(words, false, scale_);
+        right -= w;
+        laid.spots.put(Part::NoticeButton(i), Rect { x: right, y: mid - high / 2, width: w, height: high });
+        right -= px(6.);
+    }
+    let x = r.x + px(start);
+    laid.icon = Rect { x, y: r.y, width: px(15.), height: r.height };
+    let words_x = x + px(15. + 9.);
+    let room = (right - px(6.) - words_x).max(0);
+    laid.shown = cut(Style::Entry, n.words, room, scale_);
+    laid.spots.parts.insert(0, (Part::Words, Rect { x: words_x, width: room, ..r }));
+    laid
+}
+
+/// Draws a notice as `notice_at` laid it out, and says each part.
+pub fn notice(p: &mut Paint<'_, '_>, laid: &NoticeLaid, n: &Notice<'_>, lit: Lit, theme: &Theme, say: &mut Say<'_>) {
+    let c = &theme.chrome;
+    let r = laid.rect;
+    if n.boxed {
+        p.fill(r, 10., n.tone.ground(theme));
+    } else {
+        p.fill(Rect { height: p.px(1.).max(1), ..r }, 0., theme.edge());
+    }
+    p.sized(laid.icon, n.icon.unwrap_or(n.tone.icon()), 14., n.tone.ink(theme));
+    for &(part, at) in &laid.spots.parts {
+        match part {
+            Part::Words => {
+                p.text(at, &laid.shown, Style::Entry, Align::Start, c.label);
+                say(part, at, n.words);
+            }
+            Part::NoticeButton(i) => {
+                let words = n.buttons.get(i).copied().unwrap_or("");
+                look::button(p, at, words, None, Kind::Plain, lit.state(part), theme);
+                say(part, at, words);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::renderer::Mark;
+    use crate::app::theme::{DARK, LIGHT, OLED};
+
+    const SCALE: f64 = 2.;
+
+    fn px(n: f64) -> i32 {
+        (n * SCALE).round() as i32
+    }
+
+    fn overlaps(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+
+    fn within(inner: Rect, outer: Rect) -> bool {
+        inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
+    }
+
+    const STATE: [Bit<'static>; 4] = [
+        Bit { words: "ms/skip-idle-frames into main", icon: Some(Icon::Branch), tone: Tone::Plain, mono: true, tail: false, short: true },
+        Bit { words: "1 of 3 checks failed", icon: Some(Icon::Problem), tone: Tone::Bad, mono: false, tail: false, short: false },
+        Bit { words: "Changes asked for by sam", icon: None, tone: Tone::Plain, mono: false, tail: true, short: false },
+        Bit { words: "by dev · updated 6h ago", icon: None, tone: Tone::Plain, mono: false, tail: true, short: false },
+    ];
+    const PLAIN: [Button<'static>; 2] = [
+        Button { words: "Refresh", icon: None, tip: "", key: "", off: false },
+        Button { words: "", icon: Some(Icon::Browser), tip: "Open on GitHub", key: "", off: false },
+    ];
+
+    /// Every head the pages will have, as full as they come.
+    fn heads() -> Vec<Head<'static>> {
+        let main = Main { words: "Ask an Agent to Fix the Checks", arrow: true, arrow_tip: "Other Ways to Fix", ..Main::default() };
+        vec![
+            Head { tile: Some((Icon::PullRequest, [0x30, 0xd1, 0x58])), name: "Skip the frames nothing changed in", number: Some("#128"), tag: Some(("Open", [0x30, 0xd1, 0x58])), state: &STATE, second: true, plain: &PLAIN, main: Some(main), more: true, ..Head::default() },
+            Head { name: "Pull Requests", state: &STATE[2..], search: Some(Search { hint: "Filter, or label:bug author:sam", wide: 290., least: 120., ..Search::default() }), plain: &PLAIN[..1], close: true, ..Head::default() },
+            Head { lead: Some("This Branch"), state: &STATE[..2], slots: &[120., 236.], main: Some(Main::new("Commit and Push")), more: true, ..Head::default() },
+            Head { name: "Issues", state: &STATE[3..], main: Some(Main::new("New Issue")), close: true, ..Head::default() },
+            Head { name: "Close #128?", question: Some(Question { words: "It closes without merging; its branch stays.", cancel: "Cancel", go: "Close Pull Request", danger: true }), close: true, ..Head::default() },
+        ]
+    }
+
+    #[test]
+    fn a_head_never_overlaps_itself_from_300_to_1736_points() {
+        for h in heads() {
+            for width in (300..=1736).step_by(4) {
+                let r = Rect { x: 40, y: 20, width: px(f64::from(width)), height: px(h.high()) };
+                let laid = head_at(r, &h, SCALE);
+                let parts = &laid.spots.parts;
+                for (i, (a, ra)) in parts.iter().enumerate() {
+                    assert!(within(*ra, r), "{width}: {a:?} {ra} out of {r}");
+                    for (b, rb) in &parts[i + 1..] {
+                        assert!(!overlaps(*ra, *rb), "{width}: {a:?} {ra} over {b:?} {rb} in {}", h.name);
+                    }
+                }
+                // The main action stays; the name too, wherever a page
+                // can be that narrow.
+                assert!(h.main.is_none() || laid.spots.rect(Part::Main).is_some(), "{width}");
+                assert!(width < 480 || h.name.is_empty() || laid.spots.rect(Part::Name).is_some(), "{width} {}", h.name);
+            }
+        }
+    }
+
+    #[test]
+    fn the_main_action_is_the_last_control_before_more() {
+        for h in heads().into_iter().filter(|h| h.main.is_some()) {
+            for width in [300., 640., 1100., 1736.] {
+                let laid = head_at(Rect { x: 0, y: 0, width: px(width), height: px(h.high()) }, &h, SCALE);
+                let main = laid.spots.rect(Part::Main).unwrap();
+                let main_end = laid.spots.rect(Part::MainArrow).unwrap_or(main);
+                let after: Vec<Part> = laid.spots.parts.iter().filter(|(part, r)| part.presses() && r.x > main_end.x).map(|(part, _)| *part).collect();
+                assert!(after.iter().all(|part| matches!(part, Part::More | Part::Close)), "{width}: {after:?}");
+                for (part, r) in &laid.spots.parts {
+                    if matches!(part, Part::Plain(_) | Part::Search | Part::Slot(_)) {
+                        assert!(r.x < main.x, "{width}: {part:?} after the main action");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_state_is_cut_before_any_button_and_its_tail_goes_first() {
+        let h = &heads()[0];
+        for width in (300..=1736).step_by(8) {
+            let laid = head_at(Rect { x: 0, y: 0, width: px(f64::from(width)), height: px(h.high()) }, h, SCALE);
+            let first_control = laid.spots.parts.iter().filter(|(part, _)| part.presses()).map(|(_, r)| r.x).min().unwrap();
+            for (part, r) in &laid.spots.parts {
+                if matches!(part, Part::Bit(_) | Part::Name | Part::Number | Part::Tag) {
+                    assert!(r.x + r.width <= first_control, "{width}: {part:?} {r} runs under a control at {first_control}");
+                }
+            }
+            // A tail never shows while something before it is cut.
+            let shown: Vec<usize> = laid.spots.parts.iter().filter_map(|(part, _)| if let Part::Bit(i) = part { Some(*i) } else { None }).collect();
+            if shown.contains(&3) {
+                assert!(shown.contains(&2) && laid.shown(Part::Bit(1)) == Some(STATE[1].words), "{width}: {shown:?}");
+            }
+        }
+        // Wide, it all shows; narrow, the tail is gone and the branch is short.
+        let wide_laid = head_at(Rect { x: 0, y: 0, width: px(1736.), height: px(HEAD_TWO) }, h, SCALE);
+        assert!((0..4).all(|i| wide_laid.shown(Part::Bit(i)) == Some(STATE[i].words)));
+        let narrow = head_at(Rect { x: 0, y: 0, width: px(700.), height: px(HEAD_TWO) }, h, SCALE);
+        assert!(narrow.shown(Part::Bit(3)).is_none() && narrow.shown(Part::Bit(0)).is_some(), "{:?}", narrow.words);
+    }
+
+    #[test]
+    fn plain_buttons_fold_into_more_before_the_main_action_moves() {
+        let h = &heads()[0];
+        let wide_laid = head_at(Rect { x: 0, y: 0, width: px(1736.), height: px(HEAD_TWO) }, h, SCALE);
+        assert!(wide_laid.folded.is_empty());
+        let narrow = head_at(Rect { x: 0, y: 0, width: px(560.), height: px(HEAD_TWO) }, h, SCALE);
+        assert!(narrow.folded.contains(&Part::Plain(0)) && narrow.spots.rect(Part::Plain(0)).is_none(), "{:?}", narrow.folded);
+        assert!(narrow.spots.rect(Part::More).is_some());
+        // A head with no "…" of its own gets one for what it folds.
+        let list = &heads()[1];
+        let narrow = head_at(Rect { x: 0, y: 0, width: px(420.), height: px(HEAD) }, list, SCALE);
+        assert!(!narrow.folded.is_empty() && narrow.spots.rect(Part::More).is_some(), "{:?}", narrow.folded);
+    }
+
+    #[test]
+    fn every_icon_only_part_has_a_tip() {
+        let rows = [Tab { words: "Needs You", count: Some(3), bad: false }, Tab { words: "Open", count: Some(8), bad: false }, Tab { words: "Review Requested", count: Some(2), bad: false }, Tab { words: "Closed", count: None, bad: false }];
+        let row_ = Row { tabs: &rows, chosen: Some(1), ..Row::default() };
+        let mut all: Vec<Spots> = Vec::new();
+        for h in heads() {
+            for width in [300., 900., 1736.] {
+                all.push(head_at(Rect { x: 0, y: 0, width: px(width), height: px(h.high()) }, &h, SCALE).spots);
+            }
+        }
+        all.push(row_at(Rect { x: 0, y: 0, width: px(260.), height: px(TAB_ROW) }, &row_, SCALE).spots);
+        for spots in &all {
+            for (part, r) in &spots.parts {
+                let icon_only = matches!(part, Part::More | Part::Close | Part::MainArrow | Part::MoreTabs) || matches!(part, Part::Plain(i) if PLAIN.get(*i).is_some_and(|b| b.words.is_empty()));
+                if icon_only {
+                    let tip = spots.tip(r.x + 1, r.y + 1);
+                    assert!(tip.as_deref().is_some_and(|tip| !tip.is_empty()), "{part:?} has no tip");
+                }
+            }
+        }
+        let laid = head_at(Rect { x: 0, y: 0, width: px(900.), height: px(HEAD) }, &heads()[1], SCALE);
+        let close = laid.spots.rect(Part::Close).unwrap();
+        assert_eq!(head_tip(&laid, close.x + 2, close.y + 2).as_deref(), Some("Close (Esc)"));
+    }
+
+    const TABS: [Tab<'static>; 7] = [
+        Tab { words: "Needs You", count: Some(3), bad: false },
+        Tab { words: "Open", count: Some(8), bad: false },
+        Tab { words: "Mine", count: Some(4), bad: false },
+        Tab { words: "Review Requested", count: Some(2), bad: false },
+        Tab { words: "Drafts", count: Some(1), bad: false },
+        Tab { words: "Closed", count: None, bad: false },
+        Tab { words: "Merged", count: None, bad: false },
+    ];
+    const SELECTS: [Select<'static>; 4] = [Select { words: "All Projects", set: false }, Select { words: "Labels", set: true }, Select { words: "Author", set: false }, Select { words: "Merge Readiness", set: false }];
+
+    #[test]
+    fn a_row_folds_its_selects_into_filters_and_never_drops_one() {
+        let row_ = Row { tabs: &TABS, chosen: Some(1), selects: &SELECTS, link: Some("Save This View"), end: None };
+        let mut folded_some = false;
+        for width in (300..=1736).step_by(4) {
+            let r = Rect { x: 0, y: 0, width: px(f64::from(width)), height: px(TAB_ROW) };
+            let laid = row_at(r, &row_, SCALE);
+            for i in 0..SELECTS.len() {
+                let shown = laid.spots.rect(Part::Select(i)).is_some();
+                let behind = laid.folded.contains(&i);
+                assert!(shown != behind, "{width}: select {i} shown {shown} folded {behind}");
+            }
+            assert_eq!(laid.spots.rect(Part::Filters).is_some(), !laid.folded.is_empty(), "{width}");
+            for i in 0..TABS.len() {
+                assert!(laid.spots.rect(Part::Tab(i)).is_some() != laid.tabs_folded.contains(&i), "{width}: tab {i}");
+            }
+            assert!(laid.spots.rect(Part::Tab(1)).is_some(), "{width}: the chosen tab stays");
+            // Tabs only fold once every select is in Filters.
+            assert!(laid.tabs_folded.is_empty() || laid.folded.len() == SELECTS.len(), "{width}");
+            let parts = &laid.spots.parts;
+            for (i, (a, ra)) in parts.iter().enumerate() {
+                for (b, rb) in &parts[i + 1..] {
+                    if laid.tabs_folded.len() < TABS.len() - 1 {
+                        assert!(!overlaps(*ra, *rb), "{width}: {a:?} {ra} over {b:?} {rb}");
+                    }
+                }
+            }
+            folded_some |= !laid.folded.is_empty() && laid.folded.len() < SELECTS.len();
+        }
+        assert!(folded_some, "somewhere only the last selects fold");
+        let wide_laid = row_at(Rect { x: 0, y: 0, width: px(1736.), height: px(TAB_ROW) }, &row_, SCALE);
+        assert!(wide_laid.folded.is_empty() && wide_laid.spots.rect(Part::Link).is_some());
+    }
+
+    #[test]
+    fn a_notice_is_one_line_cut_before_its_buttons() {
+        let words = "The agent in Terminal 3 is not a chat, so Moonship can't tell it of the last change, and it says so at length";
+        for boxed in [false, true] {
+            let n = Notice { tone: Tone::Warn, icon: None, words, buttons: &["Continue with Work", "Go On at 12:58"], boxed };
+            for width in [420., 520., 900., 1736.] {
+                let r = Rect { x: 0, y: 0, width: px(width), height: px(NOTICE) };
+                let laid = notice_at(r, &n, SCALE);
+                let text = laid.spots.rect(Part::Words).unwrap();
+                assert_eq!((text.y, text.height), (r.y, r.height), "one line, as high as the notice");
+                assert!(!laid.shown.contains('\n') && (Style::Entry.wide(&laid.shown) * SCALE).ceil() as i32 <= text.width, "{width}: {}", laid.shown);
+                assert!(laid.shown == words || laid.shown.ends_with('…') || laid.shown.is_empty(), "{}", laid.shown);
+                let first = laid.spots.rect(Part::NoticeButton(0)).unwrap();
+                assert!(text.x + text.width <= first.x && laid.spots.rect(Part::NoticeButton(1)).is_some());
+                let mut marks = Vec::new();
+                let mut said = String::new();
+                notice(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, &n, Lit::default(), &DARK, &mut |part, r, words| said.push_str(&format!("{} {r} {words}\n", part.name())));
+                assert_eq!(marks.iter().filter(|m| matches!(m, Mark::Label { .. })).count(), 3, "one line of words and two buttons");
+                assert!(said.contains(&format!("words {text} {words}\n")), "{said}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_head_says_what_it_draws_where_it_draws_it() {
+        let h = &heads()[0];
+        let laid = head_at(Rect { x: 0, y: 0, width: px(1400.), height: px(HEAD_TWO) }, h, SCALE);
+        let mut marks = Vec::new();
+        let mut said = Vec::new();
+        head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, h, Lit::default(), &OLED, &mut |part, r, words| said.push((part, r, words.to_owned())));
+        for (part, r) in &laid.spots.parts {
+            assert!(said.iter().any(|(p, at, _)| p == part && at == r), "{part:?} drawn but not said");
+        }
+        assert!(said.iter().any(|(p, _, w)| *p == Part::Main && w == "Ask an Agent to Fix the Checks"));
+        // The main action is the accent, with white words, in every look.
+        for theme in [DARK, LIGHT, OLED] {
+            let mut marks = Vec::new();
+            head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, h, Lit::default(), &theme, &mut quiet);
+            let main = laid.spots.rect(Part::Main).unwrap();
+            assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == main.x && color[..3] == theme.accent())), "{}", theme.name);
+        }
+    }
+}

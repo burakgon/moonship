@@ -1,6 +1,7 @@
 //! The sheet of the look: every control in every state, a menu with its
 //! sub-menu, a menu of choices that need saying, a dialog, a toast, a
-//! tooltip and a page of settings, drawn over the whole window by the
+//! tooltip, a page of settings, and the pieces every page is built of (a
+//! head, a row of tools, notices in each tone), drawn over the whole window by the
 //! window's `look-sheet` word, so the look can be judged in one picture
 //! beside the peers' and the drawing's. Reached only through the seam.
 use super::{
@@ -8,6 +9,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     look::{self, Kind, State, Toast},
+    page::{self, Bit, Button, Head, Lit, Main, Notice, Question, Search, Select, Tab, Tone},
     popup::{Anchor, Layout, Line, Popup, Row, What, draw_lines},
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -114,9 +116,16 @@ pub fn draw(size: (usize, usize), scale_: f64, theme: &Theme, marks: &mut Vec<Ma
     // The controls, each in its states.
     controls(&mut p, Rect { x: px(24.), y: page.y + page.height + px(18.), width: px(860.), height: size.1 as i32 - page.y - page.height - px(24.) }, size, theme);
 
+    // The pieces of a page, under the controls and beside them.
+    let pieces_top = page.y + page.height + px(18. + 5. * 34. + 28. + 12. + 38. + 16.);
+    let left = Rect { x: px(24.), y: pieces_top, width: px(860.), height: size.1 as i32 - pieces_top - px(24.) };
+    let right = Rect { x: px(908.), y: pieces_top, width: size.0 as i32 - px(908. + 24.), height: left.height };
+    pieces(&mut p, left, right, theme);
+
     // A dialog over the window it dims.
     let dim_top = place_layout.rect.y + place_layout.rect.height + px(16.);
-    let dim = Rect { x: px(908.), y: dim_top, width: size.0 as i32 - px(908. + 24.), height: size.1 as i32 - dim_top - px(24.) };
+    // Clear of the row of main and red buttons, which reaches under it.
+    let dim = Rect { x: px(948.), y: dim_top, width: size.0 as i32 - px(948. + 24.), height: pieces_top - dim_top - px(16.) };
     p.fill(dim, scale::MENU, theme.scrim());
     let dialog = Rect { x: dim.x + (dim.width - px(420.)) / 2, y: dim.y + (dim.height - px(150.)) / 2, width: px(420.), height: px(150.) };
     dialog_face(&mut p, dialog, theme);
@@ -296,8 +305,9 @@ fn controls(p: &mut Paint<'_, '_>, area: Rect, size: (usize, usize), theme: &The
     for (words, icon, kind, state) in [
         ("Add a Computer…", None, Kind::Primary, State::REST),
         ("Add a Computer…", None, Kind::Primary, State::hover(true)),
+        ("Add a Computer…", None, Kind::Primary, State::REST.off(true)),
+        ("Close Pull Request", None, Kind::DangerMain, State::REST),
         ("Delete…", Some(Icon::Trash), Kind::Danger, State::REST),
-        ("Delete…", Some(Icon::Trash), Kind::Danger, State::hover(true)),
         ("Cancel", None, Kind::Quiet, State::hover(true)),
     ] {
         let w = look::button_wide(words, icon.is_some(), p.scale);
@@ -369,4 +379,96 @@ fn controls(p: &mut Paint<'_, '_>, area: Rect, size: (usize, usize), theme: &The
     let w = look::toast_wide(&toast, p.scale);
     let r = Rect { x: area.x + area.width - w, y: y + high + px(12.), width: w, height: px(38.) };
     look::toast(p, r, &toast, false, theme);
+}
+
+/// The pieces every page is built of: at the left, a page in the middle
+/// with its head of two lines, its row of tabs and selects (those without
+/// room in "Filters"), a band and a head of one line; at the right, a head
+/// that asks, and a notice in each tone as the chat has them.
+fn pieces(p: &mut Paint<'_, '_>, left: Rect, right: Rect, theme: &Theme) {
+    let scale_ = p.scale;
+    let px = move |n: f64| (n * scale_).round() as i32;
+    let say = &mut page::quiet;
+    look::middle(p, left, theme);
+    let mut y = left.y;
+    let green = theme.status_label("done");
+    let state = [
+        Bit::new("ms/skip-idle-frames into main").icon(Icon::Branch, Tone::Plain).mono().short(),
+        Bit::new("1 of 3 checks failed").icon(Icon::Problem, Tone::Bad),
+        Bit::new("Changes asked for by sam").tail(),
+        Bit::new("by dev · updated 6h ago").tail(),
+    ];
+    let plain = [Button::icon(Icon::Browser, "Open on GitHub")];
+    let pr = Head {
+        tile: Some((Icon::PullRequest, green)),
+        name: "Skip the frames nothing changed in",
+        number: Some("#128"),
+        tag: Some(("Open", green)),
+        state: &state,
+        second: true,
+        plain: &plain,
+        main: Some(Main { words: "Ask an Agent to Fix the Checks", arrow: true, ..Main::default() }),
+        more: true,
+        rule: true,
+        ..Head::default()
+    };
+    let r = Rect { x: left.x, y, width: left.width, height: px(pr.high()) };
+    let laid = page::head_at(r, &pr, scale_);
+    page::head(p, &laid, &pr, Lit::hover(Some(page::Part::Main)), theme, say);
+    y += r.height;
+    let tabs = [
+        Tab { words: "Needs You", count: Some(3), bad: false },
+        Tab { words: "Open", count: Some(8), bad: false },
+        Tab { words: "Mine", count: Some(4), bad: false },
+        Tab { words: "Checks", count: Some(1), bad: true },
+        Tab { words: "Drafts", count: Some(1), bad: false },
+        Tab { words: "Closed", count: None, bad: false },
+    ];
+    let selects = [Select { words: "All Projects", set: false }, Select { words: "Labels", set: true }, Select { words: "Author", set: false }, Select { words: "Merge Readiness", set: false }];
+    let tools = page::Row { tabs: &tabs, chosen: Some(1), selects: &selects, link: None, end: None };
+    let r = Rect { x: left.x, y, width: left.width, height: px(page::TAB_ROW) };
+    let laid = page::row_at(r, &tools, scale_);
+    page::row(p, &laid, &tools, Lit::hover(Some(page::Part::Tab(0))), theme, say);
+    y += r.height;
+    let band = Notice { tone: Tone::Warn, icon: None, words: "2 comments come from people outside the repository", buttons: &["Read Them"], boxed: false };
+    let r = Rect { x: left.x, y, width: left.width, height: px(page::NOTICE) };
+    page::notice(p, &page::notice_at(r, &band, scale_), &band, Lit::default(), theme, say);
+    y += r.height;
+    let refresh = [Button::words("Refresh")];
+    let list = Head {
+        name: "Pull Requests",
+        state: &[Bit::new("harbor is not on GitHub"), Bit::new("Read just now").tail()],
+        search: Some(Search { hint: "Filter, or label:bug author:sam", wide: 260., least: 120., ..Search::default() }),
+        plain: &refresh,
+        close: true,
+        rule: false,
+        ..Head::default()
+    };
+    let r = Rect { x: left.x, y: y + p.px(1.).max(1), width: left.width, height: px(list.high()) };
+    p.fill(Rect { y, height: p.px(1.).max(1), ..r }, 0., theme.edge());
+    let laid = page::head_at(r, &list, scale_);
+    page::head(p, &laid, &list, Lit::hover(Some(page::Part::Close)), theme, say);
+
+    // A head that asks, then the chat's notices.
+    let ask = Head {
+        name: "Close #128?",
+        question: Some(Question { words: "It closes without merging; its branch stays.", cancel: "Cancel", go: "Close Pull Request", danger: true }),
+        close: true,
+        ..Head::default()
+    };
+    let r = Rect { height: px(ask.high()), ..right };
+    look::middle(p, r, theme);
+    let laid = page::head_at(r, &ask, scale_);
+    page::head(p, &laid, &ask, Lit::default(), theme, say);
+    let mut y = r.y + r.height + px(8.);
+    for notice in [
+        Notice { tone: Tone::Warn, icon: Some(Icon::Clock), words: "Claude Code's plan is used up until 12:58.", buttons: &["Continue with Work", "Go On at 12:58"], boxed: true },
+        Notice { tone: Tone::Plain, icon: Some(Icon::User), words: "Claude Code is not signed in on this computer.", buttons: &["Sign In in Terminal"], boxed: true },
+        Notice { tone: Tone::Bad, icon: None, words: "The last turn failed. 3 waiting, held until you say.", buttons: &["Clear All", "Resume"], boxed: true },
+        Notice { tone: Tone::Good, icon: None, words: "Pushed to origin/ms/skip-idle-frames.", buttons: &[], boxed: true },
+    ] {
+        let r = Rect { y, height: px(page::NOTICE), ..right };
+        page::notice(p, &page::notice_at(r, &notice, scale_), &notice, Lit::default(), theme, say);
+        y += r.height + px(6.);
+    }
 }

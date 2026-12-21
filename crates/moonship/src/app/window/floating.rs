@@ -446,7 +446,7 @@ impl Viewer {
 /// A tip's words and its key, where it says one in brackets, as "Show the
 /// sidebar (⌘B)": the key goes in a cap at its end.
 fn split_tip(text: &str) -> (String, &str) {
-    let keyish = |key: &str| key.contains(['⌘', '⌥', '⌃', '⇧']) || ["Ctrl+", "Alt+", "Shift+"].iter().any(|held| key.starts_with(held)) || key.starts_with('F') && (2..=3).contains(&key.len());
+    let keyish = |key: &str| key == "Esc" || key.contains(['⌘', '⌥', '⌃', '⇧']) || ["Ctrl+", "Alt+", "Shift+"].iter().any(|held| key.starts_with(held)) || key.starts_with('F') && (2..=3).contains(&key.len());
     if !text.contains('\n') {
         let mut from = 0;
         while let Some(open) = text[from..].find(" (").map(|at| from + at) {
@@ -471,6 +471,8 @@ mod tests {
         assert_eq!(split_tip("What changed in this workspace (Ctrl+Alt+Shift+G)"), ("What changed in this workspace".into(), "Ctrl+Alt+Shift+G"));
         assert_eq!(split_tip("Split to the right (⌘D) · Right-click to split down"), ("Split to the right · Right-click to split down".into(), "⌘D"));
         assert_eq!(split_tip("Claude Code (beta)"), ("Claude Code (beta)".into(), ""));
+        // A page's close says the key that closes it too.
+        assert_eq!(split_tip("Close (Esc)"), ("Close".into(), "Esc"));
         assert_eq!(split_tip("Two (lines)\nhere (⌘B)"), ("Two (lines)\nhere (⌘B)".into(), ""));
     }
 }

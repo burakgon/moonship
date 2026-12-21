@@ -13,6 +13,7 @@ mod line_notes;
 mod keys;
 mod look;
 mod look_sheet;
+mod page;
 mod pane;
 mod popup;
 mod picker;
