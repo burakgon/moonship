@@ -724,7 +724,15 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// The card, where it stands among the cards; its form over Settings
+    /// is drawn after Settings, by `draw_over_settings`.
     pub(super) fn draw_computers(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        if self.over_settings() != Some(setting_card::Over::Computer) {
+            self.draw_computers_card(view, marks);
+        }
+    }
+
+    pub(super) fn draw_computers_card(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let Some(card) = &self.computers else { return };
         let machines = self.fleet.machines(&self.connection);
         if let Some(at) = card.draw(&machines, self.size, self.glyphs.scale, &self.theme, marks) {

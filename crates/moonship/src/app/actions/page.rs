@@ -7,9 +7,10 @@ use super::super::{
     card::{self, Paint},
     glyphs::Style,
     icons::Icon,
+    look::{self as the, Kind, State},
+    page::{self as shared, Bit, Button, Head, Main, Question, Tone},
     renderer::{Align, Mark},
     sidebar::Rect,
-    look::{self as the, Kind, State},
     text_field::{TextField, visible},
     theme::{Rgb, Theme, scale},
 };
@@ -21,7 +22,8 @@ use std::time::Instant;
 
 const WIDE: f64 = 820.;
 const HIGH: f64 = 600.;
-const HEAD: f64 = 60.;
+/// The air between the head, or its notice, and the list and form.
+const UNDER_HEAD: f64 = 12.;
 const ROW: f64 = 46.;
 const FIELD: f64 = 30.;
 const MARGIN: f64 = 24.;
@@ -38,6 +40,9 @@ pub enum Choice {
     Key,
     When,
     Kept,
+    /// The head's "…": Remove, and the button of the chosen action's state
+    /// where the head has no room for it.
+    More,
 }
 
 /// A field of the form.
@@ -47,9 +52,9 @@ enum Field {
     Command,
 }
 
-/// What is chosen in the list.
+/// What is chosen in the list; what the sheet opens on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Chosen {
+pub enum Chosen {
     Action(String),
     Proposal(String),
     New,
@@ -59,6 +64,10 @@ enum Chosen {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Spot {
     Close,
+    /// The head's Add Action: a new action, or on its form, keeping it.
+    Main,
+    /// The head's "…".
+    More,
     Row(String),
     Proposal(String),
     Tick(String),
@@ -113,15 +122,20 @@ pub struct Page {
     choose_name: Option<String>,
     pointer: Option<(f64, f64)>,
     held: Option<Spot>,
-    /// Remove was pressed: the form asks before it goes.
+    /// Remove was chosen: the head asks before it goes.
     removing: bool,
     /// The repository's keys this sheet showed, told to its computer.
     seen: BTreeSet<String>,
+    /// A tip of the sheet is shown.
+    pub tipped: bool,
 }
 
 /// The parts of the sheet, where they are.
 struct Layout {
     sheet: Rect,
+    head: shared::HeadLaid,
+    /// The repository's file that cannot be read, said under the head.
+    notice: Option<shared::NoticeLaid>,
     list: Rect,
     spots: Vec<(Spot, Rect)>,
     /// Words, each with its place, style and ink.
@@ -140,7 +154,10 @@ enum Ink {
 }
 
 impl Page {
-    pub fn new(root: String, project: String, workspace: String, chosen: Option<String>) -> Page {
+    /// The sheet of a project, on what is `chosen`: an action, or a new
+    /// one with its name to type; else on the first there is.
+    pub fn new(root: String, project: String, workspace: String, chosen: Option<Chosen>) -> Page {
+        let focus = (chosen == Some(Chosen::New)).then_some(Field::Name);
         Page {
             root,
             project,
@@ -148,10 +165,10 @@ impl Page {
             told: None,
             says: None,
             waiting: true,
-            chosen: chosen.map(Chosen::Action),
+            chosen,
             name: TextField::default(),
             command: TextField::default(),
-            focus: None,
+            focus,
             ticks: BTreeSet::new(),
             saved: None,
             keeping: None,
@@ -160,6 +177,7 @@ impl Page {
             held: None,
             removing: false,
             seen: BTreeSet::new(),
+            tipped: false,
         }
     }
 
@@ -199,13 +217,19 @@ impl Page {
         self.fill();
     }
 
-    /// Opened again, on the action of `id`.
-    pub fn choose(&mut self, id: Option<String>) {
-        if let Some(id) = id {
-            self.removing = false;
-            self.focus = None;
-            self.chosen = Some(Chosen::Action(id));
-            self.fill();
+    /// Opened again, on what is `chosen`: as a press on its row does.
+    pub fn choose(&mut self, chosen: Option<Chosen>) {
+        match chosen {
+            Some(Chosen::New) => {
+                let _ = self.press(Spot::New);
+            }
+            Some(chosen) => {
+                self.removing = false;
+                self.focus = None;
+                self.chosen = Some(chosen);
+                self.fill();
+            }
+            None => {}
         }
     }
 
@@ -231,20 +255,91 @@ impl Page {
         Outcome::Ask(vec![vec!["seen".into(), mark]])
     }
 
-    /// What the form says under the key of `action`, and in which ink:
-    /// where an action of the person's own holds the same key, which one
-    /// it runs, in the caution ink.
-    fn key_says(&self, action: &Action) -> (String, Ink) {
-        let Some(actions) = self.told.as_ref().map(|t| &t.actions).filter(|actions| actions.held(action)) else {
-            return ("Runs it from anywhere in the window.".into(), Ink::Tertiary);
-        };
+    /// What the form says under the key of `action`, in the caution ink,
+    /// where an action of the person's own holds the same key: which one
+    /// it runs. The key's name says the rest.
+    fn key_says(&self, action: &Action) -> Option<String> {
+        let actions = self.told.as_ref().map(|t| &t.actions).filter(|actions| actions.held(action))?;
         let key = key_words(action.key);
         let own = actions.list.iter().find(|a| a.own() && a.key == action.key).map(|a| a.name.trim()).filter(|name| !name.is_empty());
-        let says = match own {
+        Some(match own {
             Some(name) => format!("{key} runs your own action “{name}”, so it does not run this one."),
             None => format!("{key} runs an action of your own, so it does not run this one."),
-        };
-        (says, Ink::Blocked)
+        })
+    }
+
+    /// The chosen action's state, as the head says it, whether it waits
+    /// for the person, and the button that changes it: the setup's, and a
+    /// repository's own moment.
+    fn state(&self) -> Option<(&'static str, bool, Spot)> {
+        let action = self.action()?;
+        if action.setup() {
+            return Some(if action.on { (SETUP_ON, false, Spot::Setup) } else { (SETUP_OFF, false, Spot::Setup) });
+        }
+        if action.shared() && !action.when.is_empty() {
+            return Some(if action.on { (ALLOWED, false, Spot::Deny) } else { (WAITS, true, Spot::Allow) });
+        }
+        None
+    }
+
+    /// What the notice under the head says where the repository's file
+    /// cannot be read.
+    fn broken(&self) -> Option<String> {
+        let told = self.told.as_ref().filter(|t| t.broken)?;
+        let file = if told.file.is_empty() { ".moonship/actions.json" } else { told.file.as_str() };
+        Some(format!("{file} cannot be read: its actions are left out, and nothing is written over it."))
+    }
+
+    /// The question Remove asks, of the chosen action.
+    fn asks(&self) -> Option<String> {
+        let action = self.action().filter(|_| self.removing)?;
+        Some(if action.shared() { format!("Remove {} from the repository for everyone?", action.name) } else { format!("Remove {}? Its key goes with it.", action.name) })
+    }
+
+    /// The sheet's head: its name and the project; the chosen action's
+    /// setup or repository state with the button that changes it; Add
+    /// Action, the one blue; "…" with Remove; ×. Remove's question stands
+    /// in it while it is asked.
+    fn with_head<R>(&self, f: impl FnOnce(&Head<'_>) -> R) -> R {
+        let state = self.state();
+        let words = state.as_ref().map(|(_, _, spot)| self.button_words(spot)).unwrap_or_default();
+        let bits: Vec<Bit<'_>> = state.iter().map(|(says, waits, _)| if *waits { Bit::new(says).icon(Tone::Warn.icon(), Tone::Warn) } else { Bit::new(says) }).collect();
+        let plain: Vec<Button<'_>> = state.iter().map(|_| Button::words(&words)).collect();
+        let asks = self.asks();
+        f(&Head {
+            name: "Actions",
+            number: Some(&self.project),
+            state: &bits,
+            plain: &plain,
+            main: Some(Main { icon: Some(Icon::Plus), off: self.told.is_none(), ..Main::new("Add Action") }),
+            more: self.action().is_some_and(|a| !a.setup()),
+            close: true,
+            question: asks.as_deref().map(|words| Question { words, cancel: "Cancel", go: "Remove", danger: true }),
+            rule: true,
+            ..Head::default()
+        })
+    }
+
+    /// What a part of the head is, as a press lands on it.
+    fn head_spot(&self, part: shared::Part) -> Option<Spot> {
+        match part {
+            shared::Part::Close => Some(Spot::Close),
+            shared::Part::Main => Some(Spot::Main),
+            shared::Part::More => Some(Spot::More),
+            shared::Part::Plain(0) => self.state().map(|(_, _, spot)| spot),
+            shared::Part::Cancel => Some(Spot::RemoveNo),
+            shared::Part::Go => Some(Spot::RemoveYes),
+            _ => None,
+        }
+    }
+
+    /// The tip under the pointer: the head's icons, and a proposal's tick.
+    pub fn tip(&self, size: (usize, usize), scale: f64, x: f64, y: f64) -> Option<String> {
+        let l = self.lay_out(size, scale);
+        if let Some(tip) = shared::head_tip(&l.head, x as i32, y as i32) {
+            return Some(tip);
+        }
+        l.spots.iter().any(|(spot, r)| matches!(spot, Spot::Tick(_)) && r.contains(x, y)).then(|| TICK_TIP.to_owned())
     }
 
     /// What went wrong, said where the form is.
@@ -347,6 +442,16 @@ impl Page {
         let Some(action) = self.action().cloned() else { return Outcome::Stay };
         let mut asks = vec![];
         let flag = match choice {
+            Choice::More => {
+                let spot = match value {
+                    "remove" => Spot::Remove,
+                    "setup" => Spot::Setup,
+                    "allow" => Spot::Allow,
+                    "deny" => Spot::Deny,
+                    _ => return Outcome::Stay,
+                };
+                return self.press(spot);
+            }
             Choice::Icon => "--icon",
             Choice::Key => {
                 // A key another action has moves to this one.
@@ -393,7 +498,26 @@ impl Page {
                 ("On This Computer".to_owned(), "own".to_owned(), !action.shared()),
                 ("In the Repository".to_owned(), "repository".to_owned(), action.shared()),
             ],
+            Choice::More => vec![],
         }
+    }
+
+    /// The head's "…": the button of the chosen action's state where the
+    /// head had no room for it, then Remove.
+    fn more_menu(&self, layout: &Layout) -> Vec<(String, String, bool)> {
+        let mut items = vec![];
+        if let Some((_, _, spot)) = self.state().filter(|_| layout.head.folded.contains(&shared::Part::Plain(0))) {
+            let value = match spot {
+                Spot::Setup => "setup",
+                Spot::Allow => "allow",
+                _ => "deny",
+            };
+            items.push((self.button_words(&spot), value.to_owned(), false));
+        }
+        if let Some(action) = self.action().filter(|a| !a.setup()) {
+            items.push((if action.shared() { "Remove from Repository…" } else { "Remove Action…" }.to_owned(), "remove".to_owned(), false));
+        }
+        items
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
@@ -516,6 +640,14 @@ impl Page {
                     let r = layout.spots.iter().find(|(s, _)| *s == Spot::Select(choice)).map(|(_, r)| *r).unwrap_or_default();
                     return Outcome::Menu(choice, self.menu(choice), r);
                 }
+                if spot == Some(Spot::More) {
+                    let left = self.leave();
+                    if !matches!(left, Outcome::Stay) {
+                        return left;
+                    }
+                    let r = layout.spots.iter().find(|(s, _)| *s == Spot::More).map(|(_, r)| *r).unwrap_or_default();
+                    return Outcome::Menu(Choice::More, self.more_menu(layout), r);
+                }
                 self.held = spot;
                 Outcome::Stay
             }
@@ -572,7 +704,11 @@ impl Page {
                 }
                 Outcome::Stay
             }
-            Spot::New => {
+            // Add Action, the head's blue, does what Return does: on the
+            // new action's form it keeps it.
+            Spot::Main if self.told.is_none() => Outcome::Stay,
+            Spot::Main if self.chosen == Some(Chosen::New) => self.add(),
+            Spot::New | Spot::Main => {
                 self.removing = false;
                 self.chosen = Some(Chosen::New);
                 self.name = TextField::default();
@@ -631,7 +767,7 @@ impl Page {
             }
             Spot::Setup => Outcome::Setup,
             Spot::Retry => self.ask(Spot::Retry, vec![vec![]]),
-            Spot::Field(_) | Spot::Select(_) => Outcome::Stay,
+            Spot::Field(_) | Spot::Select(_) | Spot::More => Outcome::Stay,
         }
     }
 
@@ -662,23 +798,21 @@ impl Page {
         let sheet_w = p(WIDE).min(w - p(32.)).max(p(320.).min(w));
         let sheet_h = p(HIGH).min(h - p(32.)).max(p(300.).min(h));
         let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
-        let mut l = Layout { sheet, list: Rect::default(), spots: vec![], words: vec![], icons: vec![] };
-        // The head: its title, the project, and the cross.
-        let head = Rect { x: sheet.x + p(MARGIN), y: sheet.y + p(14.), width: sheet.width - p(2. * MARGIN + 30.), height: p(22.) };
-        l.words.push(("Actions".into(), head, Style::Dialog, Ink::Label));
-        let wide_title = (Style::Dialog.wide("Actions") * scale).ceil() as i32 + p(10.);
-        l.words.push((self.project.clone(), Rect { x: head.x + wide_title, width: head.width - wide_title, ..head }, Style::Task, Ink::Secondary));
-        // Its close, as Settings has it: Esc in a cap.
-        let close_w = super::super::look::close_wide(scale);
-        l.spots.push((Spot::Close, Rect { x: sheet.x + sheet.width - p(MARGIN - 4.) - close_w, y: sheet.y + p(13.), width: close_w, height: p(24.) }));
-        let mut top = sheet.y + p(HEAD);
-        // The repository's file that cannot be read, said across the sheet.
-        if let Some(told) = self.told.as_ref().filter(|t| t.broken) {
-            let file = if told.file.is_empty() { ".moonship/actions.json" } else { told.file.as_str() };
-            let line = Rect { x: sheet.x + p(MARGIN), y: top - p(14.), width: sheet.width - p(2. * MARGIN), height: p(16.) };
-            l.words.push((format!("{file} cannot be read: its actions are left out, and nothing is written over it."), line, Style::Note, Ink::Blocked));
-            top += p(14.);
+        let head = self.with_head(|head| shared::head_at(Rect { height: p(head.high()), ..sheet }, head, scale));
+        let mut l = Layout { sheet, head, notice: None, list: Rect::default(), spots: vec![], words: vec![], icons: vec![] };
+        for &(part, r) in &l.head.spots.parts {
+            if let Some(spot) = self.head_spot(part) {
+                l.spots.push((spot, r));
+            }
         }
+        let mut top = l.head.rect.y + l.head.rect.height;
+        // The repository's file that cannot be read, said under the head.
+        if let Some(words) = self.broken() {
+            let notice = shared::notice_at(Rect { y: top, height: p(shared::NOTICE), ..sheet }, &shared::Notice { tone: Tone::Bad, words: &words, ..shared::Notice::default() }, scale);
+            top = notice.rect.y + notice.rect.height;
+            l.notice = Some(notice);
+        }
+        top += p(UNDER_HEAD);
         let list_w = (sheet.width * 34 / 100).clamp(p(180.), p(280.));
         let list = Rect { x: sheet.x + p(12.), y: top, width: list_w - p(12.), height: sheet.y + sheet.height - top - p(12.) };
         l.list = list;
@@ -794,18 +928,20 @@ impl Page {
             l.spots.push((Spot::Add, Rect { x: r.x, y, width: p(140.), height: p(30.) }));
             return;
         }
-        // A new action: its name and command, and Add.
+        // A new action: its name and command. The head's Add Action, as
+        // Return does, keeps it.
         if self.chosen == Some(Chosen::New) {
             l.words.push(("New Action".into(), Rect { x: r.x, y, width: r.width, height: p(24.) }, Style::Dialog, Ink::Label));
             y += p(40.);
-            for (field, title, words) in [(Field::Name, "Name", NAME_SAYS), (Field::Command, "Command", COMMAND_SAYS)] {
+            for (field, title, says) in [(Field::Name, "Name", None), (Field::Command, "Command", Some(COMMAND_SAYS))] {
                 caption(l, &mut y, r.x, r.width, title);
                 l.spots.push((Spot::Field(field), Rect { x: r.x, y, width: r.width, height: p(FIELD) }));
                 y += p(FIELD);
-                note(l, &mut y, r.x, r.width, words, Ink::Tertiary);
+                match says {
+                    Some(says) => note(l, &mut y, r.x, r.width, says, Ink::Tertiary),
+                    None => y += p(BETWEEN),
+                }
             }
-            y += p(6.);
-            l.spots.push((Spot::Add, Rect { x: r.x, y, width: p(120.), height: p(30.) }));
             return;
         }
         let Some(action) = self.action() else {
@@ -813,81 +949,60 @@ impl Page {
             l.words.push((words.into(), Rect { x: r.x, y, width: r.width, height: p(20.) }, Style::Message, Ink::Secondary));
             return;
         };
-        // Its icon and name, and where it is kept.
+        // Its icon and name. The setup's state and a repository's own
+        // moment are said in the head, with their buttons.
         l.icons.push((action.glyph(), Rect { x: r.x, y, width: p(20.), height: p(24.) }, Ink::Label));
         l.words.push((action.name.clone(), Rect { x: r.x + p(30.), y, width: r.width - p(30.), height: p(24.) }, Style::Dialog, Ink::Label));
         y += p(40.);
         if action.setup() {
             caption(l, &mut y, r.x, r.width, "Command");
             l.words.push((first_line(&action.command), Rect { x: r.x, y, width: r.width, height: p(20.) }, Style::Mono, Ink::Label));
-            y += p(28.);
-            let on = if action.on { "Runs in each new workspace before its agent starts." } else { "Is off: new workspaces start without it." };
-            l.words.push((on.into(), Rect { x: r.x, y, width: r.width, height: p(16.) }, Style::Note, Ink::Secondary));
-            y += p(30.);
-            l.spots.push((Spot::Setup, Rect { x: r.x, y, width: p(130.), height: p(30.) }));
             return;
         }
-        for (field, title, words) in [(Field::Name, "Name", NAME_SAYS), (Field::Command, "Command", COMMAND_SAYS)] {
+        // A label says what its control is; a sentence only what it
+        // cannot: where the command runs, and whose action a key runs.
+        for (field, title, says) in [(Field::Name, "Name", None), (Field::Command, "Command", Some(COMMAND_SAYS))] {
             caption(l, &mut y, r.x, r.width, title);
             l.spots.push((Spot::Field(field), Rect { x: r.x, y, width: r.width, height: p(FIELD) }));
             y += p(FIELD);
-            note(l, &mut y, r.x, r.width, words, Ink::Tertiary);
+            match says {
+                Some(says) => note(l, &mut y, r.x, r.width, says, Ink::Tertiary),
+                None => y += p(BETWEEN),
+            }
         }
         // Two choices to a row.
         let half = (r.width - p(16.)) / 2;
-        let (key_says, key_ink) = self.key_says(action);
-        for pair in [[(Choice::Icon, "Icon", "The mark beside its name.", Ink::Tertiary), (Choice::Key, "Key", key_says.as_str(), key_ink)], [(Choice::When, "Runs", WHEN_SAYS, Ink::Tertiary), (Choice::Kept, "Kept", KEPT_SAYS, Ink::Tertiary)]] {
+        let key_says = self.key_says(action);
+        for pair in [[(Choice::Icon, "Icon", None), (Choice::Key, "Key", key_says.as_deref())], [(Choice::When, "Runs", None), (Choice::Kept, "Kept", None)]] {
             let mut bottom = y;
-            for (at, (choice, title, words, ink)) in pair.into_iter().enumerate() {
+            for (at, (choice, title, says)) in pair.into_iter().enumerate() {
                 let x = r.x + at as i32 * (half + p(16.));
                 let mut yy = y;
                 caption(l, &mut yy, x, half, title);
                 l.spots.push((Spot::Select(choice), Rect { x, y: yy, width: half, height: p(FIELD) }));
                 yy += p(FIELD);
-                note(l, &mut yy, x, half, words, ink);
+                match says {
+                    Some(says) => note(l, &mut yy, x, half, says, Ink::Blocked),
+                    None => yy += p(BETWEEN),
+                }
                 bottom = bottom.max(yy);
             }
             y = bottom;
-        }
-        // A moment the repository asks for waits for the person's yes.
-        if action.shared() && !action.when.is_empty() {
-            let (words, spot) = if action.on { ("You allowed it to run by itself.", Spot::Deny) } else { ("From the repository: it runs by itself only once you allow it.", Spot::Allow) };
-            l.words.push((words.into(), Rect { x: r.x, y, width: r.width - p(140.), height: p(28.) }, Style::Note, if action.on { Ink::Secondary } else { Ink::Blocked }));
-            l.spots.push((spot, Rect { x: r.x + r.width - p(130.), y, width: p(130.), height: p(28.) }));
-            y += p(38.);
         }
         let opens = Rect { x: r.x, y, width: r.width, height: p(24.) };
         l.spots.push((Spot::Opens, opens));
         l.icons.push((if action.opens { Icon::Check } else { Icon::Unchecked }, Rect { x: r.x, width: p(20.), ..opens }, if action.opens { Ink::Ticked } else { Ink::Secondary }));
         l.words.push(("Open its address in the browser when it is up".into(), Rect { x: r.x + p(28.), width: r.width - p(28.), ..opens }, Style::Message, Ink::Label));
-        y += p(24.);
-        note(l, &mut y, r.x + p(28.), r.width - p(28.), "Moonship watches what it prints for a local address, as a dev server says it.", Ink::Tertiary);
-        let at = (r.y + r.height - p(56.)).max(y);
-        if self.removing {
-            let asks = if action.shared() { format!("Remove {} from the repository for everyone?", action.name) } else { format!("Remove {}? Its key goes with it.", action.name) };
-            let (yes_w, no_w) = (p(96.), p(86.));
-            let yes = Rect { x: r.x + r.width - yes_w, y: at, width: yes_w, height: p(28.) };
-            l.words.push((asks, Rect { x: r.x, y: at + p(6.), width: r.width - yes_w - no_w - p(24.), height: p(16.) }, Style::Note, Ink::Label));
-            l.spots.push((Spot::RemoveNo, Rect { x: yes.x - p(8.) - no_w, width: no_w, ..yes }));
-            l.spots.push((Spot::RemoveYes, yes));
-        } else {
-            // The red button of what removes, in line with the form.
-            let words = if action.shared() { "Remove from Repository" } else { "Remove Action" };
-            let wide = the::button_wide(words, false, scale);
-            l.spots.push((Spot::Remove, Rect { x: r.x, y: at, width: wide, height: p(28.) }));
-        }
     }
 
     /// Words a button says.
     fn button_words(&self, spot: &Spot) -> String {
         match spot {
             Spot::Keep => format!("Keep {} Ticked", self.ticks.len()),
-            Spot::Add if self.proposal().is_some() => "Keep This Action".into(),
-            Spot::Add => "Add Action".into(),
+            Spot::Add => "Keep This Action".into(),
+            Spot::Main => "Add Action".into(),
             Spot::Allow => "Allow".into(),
             Spot::Deny => "Stop Allowing".into(),
-            Spot::Remove if self.action().is_some_and(Action::shared) => "Remove from Repository".into(),
-            Spot::Remove => "Remove Action".into(),
             Spot::RemoveYes => "Remove".into(),
             Spot::RemoveNo => "Cancel".into(),
             Spot::Setup => "Edit Setup…".into(),
@@ -905,6 +1020,7 @@ impl Page {
             Choice::Key => (None, key_words(action.key)),
             Choice::When => (None, WHEN.iter().find(|(w, ..)| *w == action.when).map_or("When Pressed", |(_, title, _)| title).to_owned()),
             Choice::Kept => (None, if action.shared() { "In the Repository" } else { "On This Computer" }.to_owned()),
+            Choice::More => (None, String::new()),
         }
     }
 
@@ -914,6 +1030,17 @@ impl Page {
         let mut p = Paint { marks, scale };
         the::page(&mut p, size, l.sheet, theme);
         let over = |r: &Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        // The head, lit where the pointer is and as it is pressed.
+        let part_of = |spot: &Spot| l.head.spots.parts.iter().find(|(part, _)| self.head_spot(*part).as_ref() == Some(spot)).map(|(part, _)| *part);
+        let lit = shared::Lit {
+            hover: self.pointer.and_then(|(x, y)| l.head.spots.at(x as i32, y as i32)),
+            pressed: self.held.as_ref().and_then(part_of),
+            keys: None,
+        };
+        self.with_head(|head| shared::head(&mut p, &l.head, head, lit, theme, &mut shared::quiet));
+        if let (Some(laid), Some(words)) = (&l.notice, self.broken()) {
+            shared::notice(&mut p, laid, &shared::Notice { tone: Tone::Bad, words: &words, ..shared::Notice::default() }, shared::Lit::default(), theme, &mut shared::quiet);
+        }
         // Rows chosen and under the pointer, under their words.
         for (spot, r) in &l.spots {
             let chosen = match spot {
@@ -929,7 +1056,6 @@ impl Page {
         let mut caret = None;
         for (spot, r) in &l.spots {
             match spot {
-                Spot::Close => the::close(&mut p, *r, over(r), theme),
                 Spot::Field(field) => {
                     let focused = self.focus == Some(*field);
                     let inner = the::field(&mut p, *r, State::REST.focused(focused), theme);
@@ -953,17 +1079,11 @@ impl Page {
                         None => the::select(&mut p, *r, &words, State::hover(over(r)), theme),
                     }
                 }
-                Spot::Keep | Spot::Add | Spot::Allow | Spot::Deny | Spot::Remove | Spot::RemoveYes | Spot::RemoveNo | Spot::Setup | Spot::Retry => {
+                // Plain: Add Action in the head is the sheet's one blue.
+                Spot::Keep | Spot::Add | Spot::Retry => {
                     let words = self.button_words(spot);
                     let state = State { hover: over(r), pressed: self.held.as_ref() == Some(spot), ..State::REST };
-                    // The one the sheet is for in the label's ink, what
-                    // removes in red.
-                    let kind = match spot {
-                        Spot::Keep | Spot::Add => Kind::Primary,
-                        Spot::RemoveYes | Spot::Remove => Kind::Danger,
-                        _ => Kind::Plain,
-                    };
-                    the::button(&mut p, *r, &words, None, kind, state, theme);
+                    the::button(&mut p, *r, &words, None, Kind::Plain, state, theme);
                 }
                 _ => {}
             }
@@ -1005,6 +1125,7 @@ impl Page {
         for (spot, r) in &l.spots {
             let _ = match spot {
                 Spot::Close => writeln!(out, "actions-button close {r}"),
+                Spot::More => writeln!(out, "actions-button more {r}"),
                 Spot::Row(id) => {
                     let action = self.told.as_ref().and_then(|t| t.actions.by_id(id));
                     let chosen = if self.chosen == Some(Chosen::Action(id.clone())) { " chosen" } else { "" };
@@ -1028,12 +1149,28 @@ impl Page {
                         Choice::Key => "key",
                         Choice::When => "runs",
                         Choice::Kept => "kept",
+                        Choice::More => "more",
                     };
                     writeln!(out, "actions-select {name} {r} | {}", self.select_words(*choice).1)
                 }
                 Spot::Opens => writeln!(out, "actions-opens {r} {}", self.action().is_some_and(|a| a.opens)),
                 other => writeln!(out, "actions-button {} {r} | {}", self.button_words(other).to_lowercase().replace(' ', "-").trim_end_matches('…'), self.button_words(other)),
             };
+        }
+        // The head's words: its name, the project, the chosen action's
+        // state, or the question it asks.
+        for &(part, r) in &l.head.spots.parts {
+            let name = match part {
+                shared::Part::Name => "name",
+                shared::Part::Number => "project",
+                shared::Part::Bit(_) => "state",
+                shared::Part::Words => "asks",
+                _ => continue,
+            };
+            let _ = writeln!(out, "actions-head {name} {r} | {}", l.head.shown(part).unwrap_or(""));
+        }
+        if let Some(laid) = &l.notice {
+            let _ = writeln!(out, "actions-notice {} | {}", laid.rect, laid.shown);
         }
         for (words, r, ..) in &l.words {
             let _ = writeln!(out, "actions-words {r} | {words}");
@@ -1048,10 +1185,16 @@ impl Page {
     }
 }
 
-const NAME_SAYS: &str = "What the button, its menu and Search call it.";
 const COMMAND_SAYS: &str = "Runs in the workspace’s folder in your shell, as you would type it.";
-const WHEN_SAYS: &str = "Or by itself, in each workspace.";
-const KEPT_SAYS: &str = "In the repository, your team has it too.";
+/// The air under a control with no sentence under it.
+const BETWEEN: f64 = 14.;
+/// The setup's state and a repository's own moment, as the head says them.
+const SETUP_ON: &str = "Runs in each new workspace before its agent starts";
+const SETUP_OFF: &str = "Is off: new workspaces start without it";
+const ALLOWED: &str = "You allowed it to run by itself";
+const WAITS: &str = "From the repository: it runs by itself only once you allow it";
+/// The tip of a proposal's tick.
+const TICK_TIP: &str = "Tick to Keep";
 
 /// The moments, as the file says them, as the form names them, and as a
 /// sentence ends with them.
@@ -1115,10 +1258,61 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
 mod tests {
     use super::*;
 
+    const TOLD: &str = r#"{"version":1,"root":"/w/orbit","actions":[{"id":"dev","name":"Dev","command":"pnpm dev","icon":"play","key":1,"opens":true,"source":"own","on":true},{"id":"test","name":"Test","command":"pnpm test","icon":"test","key":2,"source":"repository","when":"made","on":false}],"last":"dev","proposed":[{"id":"lint","name":"Lint","command":"pnpm lint","icon":"lint","from":"package.json"},{"id":"build","name":"Build","command":"pnpm build","icon":"build","from":"package.json"}],"file":".moonship/actions.json"}"#;
+
     fn page() -> Page {
         let mut page = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), None);
-        page.told(r#"{"version":1,"root":"/w/orbit","actions":[{"id":"dev","name":"Dev","command":"pnpm dev","icon":"play","key":1,"opens":true,"source":"own","on":true},{"id":"test","name":"Test","command":"pnpm test","icon":"test","key":2,"source":"repository","when":"made","on":false}],"last":"dev","proposed":[{"id":"lint","name":"Lint","command":"pnpm lint","icon":"lint","from":"package.json"},{"id":"build","name":"Build","command":"pnpm build","icon":"build","from":"package.json"}],"file":".moonship/actions.json"}"#);
+        page.told(TOLD);
         page
+    }
+
+    fn middle(r: Rect) -> (f64, f64) {
+        (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2))
+    }
+
+    #[test]
+    fn the_head_names_the_project_holds_add_action_and_asks_there_and_its_icons_have_tips() {
+        let (size, scale) = ((3472, 2200), 2.);
+        let mut page = page();
+        let spot = |l: &Layout, spot: Spot| l.spots.iter().find(|(s, _)| *s == spot).map(|(_, r)| *r);
+        // A repository's own moment that waits: its state in the head, and
+        // Allow beside it.
+        page.chosen = Some(Chosen::Action("test".into()));
+        let l = page.lay_out(size, scale);
+        assert_eq!((l.head.shown(shared::Part::Name), l.head.shown(shared::Part::Number), l.head.shown(shared::Part::Bit(0))), (Some("Actions"), Some("orbit"), Some(WAITS)));
+        assert_eq!(spot(&l, Spot::Allow), l.head.spots.rect(shared::Part::Plain(0)));
+        assert!(spot(&l, Spot::Main).is_some() && spot(&l, Spot::More).is_some());
+        // Its icons say what they are.
+        assert_eq!(page.tip(size, scale, middle(spot(&l, Spot::Close).unwrap()).0, middle(spot(&l, Spot::Close).unwrap()).1).as_deref(), Some(the::CLOSE_TIP));
+        assert_eq!(page.tip(size, scale, middle(spot(&l, Spot::More).unwrap()).0, middle(spot(&l, Spot::More).unwrap()).1).as_deref(), Some("More"));
+        let tick = spot(&l, Spot::Tick("lint".into())).unwrap();
+        assert_eq!(page.tip(size, scale, middle(tick).0, middle(tick).1).as_deref(), Some(TICK_TIP));
+        // Remove is in "…", and its question stands in the head.
+        page.chosen = Some(Chosen::Action("dev".into()));
+        assert_eq!(page.more_menu(&page.lay_out(size, scale)), [("Remove Action…".to_owned(), "remove".to_owned(), false)]);
+        assert!(matches!(page.chosen(Choice::More, "remove"), Outcome::Stay));
+        let l = page.lay_out(size, scale);
+        assert_eq!(l.head.shown(shared::Part::Words), Some("Remove Dev? Its key goes with it."));
+        assert_eq!(spot(&l, Spot::RemoveYes), l.head.spots.rect(shared::Part::Go));
+        let Outcome::Ask(asks) = page.press(Spot::RemoveYes) else { panic!("nothing asked") };
+        assert_eq!(asks, [vec!["remove", "dev"]]);
+    }
+
+    #[test]
+    fn add_action_opens_a_new_action_and_on_it_keeps_what_was_typed() {
+        // Opened on a new action, it stays on it once the list is read.
+        let mut new = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), Some(Chosen::New));
+        new.told(TOLD);
+        assert_eq!((new.chosen.clone(), new.focus), (Some(Chosen::New), Some(Field::Name)));
+        // On an action, Add Action opens a new one; on it, it keeps it.
+        let mut page = page();
+        assert_eq!(page.chosen, Some(Chosen::Action("dev".into())));
+        assert!(matches!(page.press(Spot::Main), Outcome::Stay));
+        assert_eq!((page.chosen.clone(), page.focus), (Some(Chosen::New), Some(Field::Name)));
+        page.name = TextField::new("Serve".into(), false);
+        page.command = TextField::new("pnpm serve".into(), false);
+        let Outcome::Ask(asks) = page.press(Spot::Main) else { panic!("nothing asked") };
+        assert_eq!(asks[0][..3], ["add", "Serve", "pnpm serve"]);
     }
 
     #[test]

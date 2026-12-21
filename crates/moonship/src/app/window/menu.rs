@@ -555,9 +555,14 @@ impl Viewer {
         }
         let mut menu = Menu::new();
         for (title, holds, name, value) in self.settings_choices(part) {
+            let line = self.settings_choice_line(part, &value);
             menu.choose(title, holds, Offer::Setting(name, value));
+            if let Some(line) = line {
+                menu.line(&line);
+            }
         }
         self.offer_at(view, menu, Some(under));
+        self.menu_of_a_setting(under);
     }
 
     /// What can be done to a computer of the card, under its "…".

@@ -16,8 +16,9 @@ use super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
-    look::{self as the, Cap, Kind, State},
+    look::{self as the, Kind, State},
     multiline,
+    page::{self, Head},
     renderer::{Align, Mark},
     rings::{AFTER, RINGS, WAYS, after_words, quiet_words, ring_name},
     sidebar::Rect,
@@ -44,7 +45,7 @@ pub enum Look {
 /// A control of the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
-    /// The Esc beside the title.
+    /// The × at the end of the head.
     Close,
     /// A control of Settings › Git and Pull Requests (0.31), as its row
     /// in `app/shipping/choices.rs` says.
@@ -73,13 +74,10 @@ pub enum Part {
     OpenAs,
     /// Whether this computer looks for newer agents.
     AgentUpdates,
-    /// New Work (0.30): for which projects the rows below are set; what
-    /// new work starts with and where it goes; a project's own taken off.
-    Scope,
+    /// What new work starts with and where it goes, for all projects or
+    /// one: menus of the Projects page, with Settings' choices.
     NewAgent,
     NewPlace,
-    ResetAgent,
-    ResetPlace,
     /// How wide a chat's column may be.
     ChatWidth,
     /// How much of an agent's work a chat shows.
@@ -231,9 +229,6 @@ enum Row {
     Updates,
     OpenAs,
     AgentUpdates,
-    Scope,
-    NewAgent,
-    NewPlace,
     ChatWidth,
     Steps,
     Return,
@@ -377,10 +372,10 @@ impl Section {
         self.title().to_lowercase().replace(' ', "-")
     }
 
-    /// Its groups, each a title and its rows.
+    /// Its groups, each a title and its rows: General's first has none.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("Updates", &[Row::Updates]), ("Sidebar rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
+            Section::General => &[("", &[Row::Updates]), ("Sidebar rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
@@ -446,30 +441,51 @@ impl Section {
 /// The group of what rings, headed by the ways' columns.
 const RINGING: &str = "Agents";
 
-/// Every row this computer has, in the order of the page.
 /// The fields of the pages Settings holds, for Search: the page's row, the
 /// field's name, where it is, and other words for it.
 const INSIDE: &[(Row, &str, &str, &str)] = &[
-    (Row::Projects, "Starts with", "Defaults for all projects, and each project's page, under New work", "agent profile new work default"),
-    (Row::Projects, "Goes in", "Defaults for all projects, and each project's page, under New work", "folder of its own branch worktree place"),
-    (Row::Projects, "Branch name", "Defaults for all projects, and each project's page, under New work", "pattern prefix ms/ name branches"),
-    (Row::Projects, "Starts from", "each project's page, under New work", "base branch default main origin"),
-    (Row::Projects, "Folder of new workspaces", "Defaults for all projects, and each project's page, under New work", "workspaces folder worktrees location"),
-    (Row::Projects, "Setup command", "each project's page, under Setup", "install pnpm npm setup script agent waits"),
-    (Row::Projects, "Copied into new workspaces", "each project's page, under Setup", "node_modules target copy link ignored bring along"),
-    (Row::Projects, "Variables", "each project's page", "environment env variable secret import .env key value"),
-    (Row::Projects, "Import .env…", "each project's page, under Variables", "dotenv env file import"),
-    (Row::Projects, "Actions", "each project's page", "dev test lint build run command key edit"),
-    (Row::Projects, "Git hooks", "each project's page", "hooks husky pre-commit hookspath allowed programs"),
-    (Row::Projects, "Cleanup", "Defaults for all projects, and each project's page; Clean up workspaces in the list", "untouched merged delete old workspaces room space"),
-    (Row::Projects, "Remove from Moonship", "each project's page, under Remove", "forget project delete remove"),
+    (Row::Projects, "Starts with", "Defaults for all projects, and each project, under New Work", "agent profile new work default"),
+    (Row::Projects, "Goes in", "Defaults for all projects, and each project, under New Work", "folder of its own branch worktree place"),
+    (Row::Projects, "Branch name", "Defaults for all projects, and each project, under New Work", "pattern prefix ms/ name branches"),
+    (Row::Projects, "Starts from", "each project, under New Work", "base branch default main origin"),
+    (Row::Projects, "Folder of new workspaces", "Defaults for all projects, and each project, under New Work", "workspaces folder worktrees location"),
+    (Row::Projects, "Setup command", "each project, under Setup", "install pnpm npm setup script agent waits"),
+    (Row::Projects, "Copied into new workspaces", "each project, under Setup", "node_modules target copy link ignored bring along"),
+    (Row::Projects, "Variables", "each project, under Variables", "environment env variable secret import .env key value"),
+    (Row::Projects, "Import .env…", "each project, under Variables", "dotenv env file import"),
+    (Row::Projects, "Actions", "each project, under Actions", "dev test lint build run command key edit"),
+    (Row::Projects, "Git hooks", "each project, under Git Hooks", "hooks husky pre-commit hookspath allowed programs"),
+    (Row::Projects, "Cleanup", "Defaults for all projects, and each project, under Cleanup; Clean up workspaces in the list", "untouched merged delete old workspaces room space"),
+    (Row::Projects, "Remove from Moonship", "each project's “…”", "forget project delete remove"),
     (Row::Projects, "Add project", "the list's foot: a folder, a clone, or a new project", "clone github repository new folder address"),
     (Row::Projects, "Projects go to", "Defaults for all projects, under Adding projects", "clone folder developer location ghq owner host"),
+    (Row::Profiles, "Sign-in", "each profile, under Profile: Sign In…, again or separately", "sign in login log in account auth keychain"),
+    (Row::Profiles, "Program", "each profile, under Profile", "program path binary executable claude codex"),
+    (Row::Profiles, "Model and effort", "each profile, under Starts with", "model effort reasoning thinking opus sonnet gpt"),
+    (Row::Profiles, "Arguments", "each profile, under Starts with", "arguments args flags options command line"),
+    (Row::Profiles, "Variables", "each profile, under Starts with: Add Variable and Paste .env…", "environment env variable secret key paste .env"),
+    (Row::Profiles, "Colour", "each profile, under Where it is named", "colour color mark tab picker"),
+    (Row::Profiles, "In pickers", "each profile, under Where it is named", "picker hide hidden offer show"),
+    (Row::Profiles, "When its plan is used up", "each profile: the profile that starts in its place", "plan used up limit quota fallback instead"),
+    (Row::Profiles, "New profile", "the list of each computer's profiles", "add new profile account second"),
+    (Row::Browser, "New pages", "each profile, under Pages: Open new pages in this profile", "default open new pages tab profile"),
+    (Row::Browser, "Projects", "each profile, under Pages: the projects whose pages open in it", "project pages agent open in"),
+    (Row::Browser, "New Private Page", "the private profile, under Pages", "private incognito page window"),
+    (Row::Browser, "Import Cookies…", "each profile, under Cookies: from Chrome, Safari or Firefox", "cookies import sign-ins login chrome safari firefox arc brave edge"),
+    (Row::Browser, "Clear Data…", "each profile, under Data", "clear data cookies cache storage forget"),
+    (Row::Browser, "Delete Profile…", "each profile, under Data", "delete remove profile"),
+    (Row::Shortcuts, "Find a command or keys", "the field at the top: a command by its name, or Record Keys for who has them", "find search command record keys who has"),
+    (Row::Shortcuts, "Changed", "the filters at the top: the keys the settings file changed", "changed custom own keybind"),
+    (Row::Shortcuts, "Without Keys", "the filters at the top: the commands that have none", "without keys unbound none no keys"),
+    (Row::Shortcuts, "Open Settings File", "beside the filters", "settings file keybind text edit"),
+    (Row::Shortcuts, "Reset All Keys", "the foot of the page", "reset all keys defaults restore"),
+    (Row::Shortcuts, "Take Over", "a command whose new keys another has", "conflict taken take over duplicate keys"),
     (Row::Computers, "Phones", "under the computers: each paired phone, with Revoke", "phone iphone ipad paired revoke access direct"),
     (Row::Computers, "Connect a Phone…", "at the foot of the list", "pair phone qr code direct"),
     (Row::Computers, "Add a Computer…", "at the foot of the list", "ssh remote computer host server"),
 ];
 
+/// Every row this computer has, in the order of the page.
 fn every_row() -> impl Iterator<Item = Row> {
     listed().into_iter().flat_map(|(section, _)| section.groups().iter().flat_map(|(_, rows)| rows.iter().copied())).filter(|row| row.here())
 }
@@ -526,9 +542,6 @@ impl Row {
             Row::AwakeScreen => "Let the screen sleep",
             Row::Sidebar(at) => crate::app::sidebar::named::Page::ALL.get(usize::from(at)).map_or("", |page| page.name()),
             Row::AgentUpdates => "Look for agent updates",
-            Row::Scope => "Project",
-            Row::NewAgent => "Starts with",
-            Row::NewPlace => "Goes in",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::ChatWidth => "Chat width",
@@ -591,9 +604,6 @@ impl Row {
             Row::AwakeScreen => "screen display sleep awake dim",
             Row::Sidebar(_) => "sidebar rows row pull requests issues scheduled tasks hide show list",
             Row::AgentUpdates => "agent updates versions newer claude codex check upgrade",
-            Row::Scope => "project projects all scope default defaults per project",
-            Row::NewAgent => "new work agent profile default start starts with model effort",
-            Row::NewPlace => "new work place folder branch worktree workspace default where goes",
             Row::Updates => "updates update version upgrade download install",
             Row::OpenAs => "chat terminal open as conversation agent",
             Row::ChatWidth => "chat width wide narrow column messages reading line length",
@@ -658,9 +668,6 @@ impl Row {
             Row::AwakeScreen => "Off, the screen stays on too while it is kept awake.".into(),
             Row::Sidebar(_) => "Stands under the list in the Sidebar. Hide from Sidebar in its right-click menu hides it too.".into(),
             Row::AgentUpdates => "Asks each agent's own source for a newer version, at most once an hour, and says so in Agents and in the bar.".into(),
-            Row::Scope => "All Projects, or one project: what a project sets comes before what All Projects does.".into(),
-            Row::NewAgent => "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts.".into(),
-            Row::NewPlace => "Where new work happens. Another place can still be chosen as it starts.".into(),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
@@ -676,10 +683,7 @@ impl Row {
             Row::Quiet if cfg!(target_os = "linux") => "From and to, such as 22:00-08:00: nothing sounds or comes up, and it is still counted. Empty for none.".into(),
             Row::Quiet => "From and to, such as 22:00-08:00: nothing sounds or comes up, and the Dock still counts. Empty for none.".into(),
             Row::Merged => "Unless an agent there works, asks or failed. Nothing is ever archived or deleted by itself.".into(),
-            Row::After => match settings.rings.done_after {
-                Some(days) => format!("A row whose agent finished is marked Done once it is left unopened for {days} days."),
-                None => "A row whose agent finished stays until you mark it Done.".into(),
-            },
+            Row::After => after_line(settings.rings.done_after),
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
@@ -698,8 +702,24 @@ impl Row {
         })
     }
 
-    /// Whether its control goes under its lines, as a field that wants the
-    /// row's width.
+    /// The line said under it in its section: how things stand, where the
+    /// row has a state of its own (who hears and what each needs, the
+    /// microphone's test, the language heard). Every other line is said
+    /// in its menu, under its choices, or once under its group, or is
+    /// only found by Search.
+    fn state_line(self, settings: &Settings) -> Option<String> {
+        match self {
+            Row::Hears(_) | Row::Microphone | Row::Language => self.line(settings),
+            _ => None,
+        }
+    }
+
+    /// Whether its line is the one its group says under it, as its rows'
+    /// names cannot say it.
+    fn foots(self) -> bool {
+        matches!(self, Row::Skill | Row::Theme | Row::Bar | Row::Folder | Row::GoOn | Row::Merged | Row::Voice | Row::Words | Row::Version)
+    }
+
     /// The field inside this row's page that `query` names, and where on
     /// the page it is: Search finds a page's fields, not only its name.
     fn inside(self, query: &str) -> Option<(&'static str, &'static str)> {
@@ -753,8 +773,6 @@ impl Row {
             "awake-screen" => Row::AwakeScreen,
             "sidebar-rows" => Row::Sidebar(0),
             "agent-updates" => Row::AgentUpdates,
-            "new-work-agent" => Row::NewAgent,
-            "new-work-place" => Row::NewPlace,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
             "chat-width" => Row::ChatWidth,
@@ -803,9 +821,6 @@ impl Row {
             Part::AwakeScreen => Row::AwakeScreen,
             Part::Sidebar(at) => Row::Sidebar(at),
             Part::AgentUpdates => Row::AgentUpdates,
-            Part::Scope => Row::Scope,
-            Part::NewAgent | Part::ResetAgent => Row::NewAgent,
-            Part::NewPlace | Part::ResetPlace => Row::NewPlace,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::ChatWidth => Row::ChatWidth,
@@ -843,7 +858,7 @@ impl Row {
             Part::CheckUpdates => Row::Version,
             Part::File => Row::File,
             Part::Licences => Row::Licences,
-            Part::Close | Part::Search | Part::Section(_) => return None,
+            Part::Close | Part::Search | Part::Section(_) | Part::NewAgent | Part::NewPlace => return None,
         })
     }
 }
@@ -893,7 +908,7 @@ fn updates_line(mode: Mode) -> &'static str {
 /// it is one as installed.
 fn writer_label(writer: &str) -> String {
     match writer {
-        "" => "The Workspace's Agent".into(),
+        "" => "The Workspace’s Agent".into(),
         _ => agents::Agent::named(writer).map_or_else(|| visible(writer), |agent| agent.title().to_owned()),
     }
 }
@@ -983,16 +998,61 @@ fn hears_line(row: Row, settings: &Settings) -> Option<String> {
             (false, None) if known.microphones.is_empty() && !cfg!(target_os = "macos") => "The system's own. Test records a sentence and shows what was heard.".into(),
             (false, None) => "Test records a sentence and shows what whoever hears made of it.".into(),
         },
-        Row::Tidy => match voice.tidy.as_str() {
-            "off" => "Written as heard, every word.".into(),
-            "fillers" => "Without “um”, “uh”, “ııı” and their like. Your words spelled your way.".into(),
-            other => {
-                let name = other.split_once(' ').and_then(|(id, _)| providers::of(id)).map_or("a model", |p| p.name);
-                format!("Rewritten by {name}: punctuation, numbers and spoken corrections. Shows what it changed; where it fails, the words are as heard.")
-            }
-        },
+        Row::Tidy => tidy_line(&voice.tidy),
         _ => return None,
     })
+}
+
+/// What a way of tidying the words does, in a sentence.
+fn tidy_line(tidy: &str) -> String {
+    match tidy {
+        "off" => "Written as heard, every word.".into(),
+        "fillers" => "Without “um”, “uh”, “ııı” and their like. Your words spelled your way.".into(),
+        other => {
+            let name = other.split_once(' ').and_then(|(id, _)| crate::hearing::providers::of(id)).map_or("a model", |p| p.name);
+            format!("Rewritten by {name}: punctuation, numbers and spoken corrections. Shows what it changed; where it fails, the words are as heard.")
+        }
+    }
+}
+
+/// When a finished row is marked Done by itself, in a sentence.
+fn after_line(days: Option<u16>) -> String {
+    match days {
+        Some(days) => format!("A row whose agent finished is marked Done once it is left unopened for {days} days."),
+        None => "A row whose agent finished stays until you mark it Done.".into(),
+    }
+}
+
+/// What a choice of a menu of the card does, said under its name in the
+/// open menu: the sentence its row said while it was the one chosen. None
+/// where its name says it all, or where several share one sentence.
+pub fn choice_line(part: Part, value: &str) -> Option<String> {
+    Some(match part {
+        Part::Updates => updates_line([Mode::Download, Mode::Check, Mode::Off].into_iter().find(|mode| mode.name() == value)?).into(),
+        Part::OpenAs => open_as_line(value == "chat").into(),
+        Part::Option => option_line(settings::OPTION_KEYS.iter().find(|(_, name)| *name == value)?.0),
+        Part::Steps => settings::Steps::ALL.into_iter().find(|steps| steps.word() == value)?.about().into(),
+        Part::Return => return_line(value == "waits").into(),
+        Part::PullTell => pull_tell_covers(value).into(),
+        Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
+        Part::Dark => match value.rsplit('/').next()? {
+            "oled" => "OLED is true black, for screens that switch pixels off.",
+            "slate" => "Slate is the blue-grey dark of before.",
+            _ => return None,
+        }
+        .into(),
+        Part::Git(row @ GitRow::Layout) if value == "split" => row.line().into(),
+        Part::Git(row @ GitRow::Colours) if value == "colour-blind" => row.line().into(),
+        Part::TalkKey => crate::app::voice::KeyMode::ALL.into_iter().find(|key| key.name() == value)?.line().into(),
+        Part::Silence if value == "off" => "Listening goes on until you stop it.".into(),
+        Part::Tidy => tidy_line(value),
+        _ => return None,
+    })
+}
+
+/// The face a field's words are in: a branch's start as code is.
+fn face(part: Part) -> Style {
+    if part == Part::Git(GitRow::Prefix) { Style::Mono } else { Style::Quiet }
 }
 
 /// What the model control of who hears shows.
@@ -1141,8 +1201,8 @@ fn skill_says(state: Option<&agents::SetUp>) -> (Option<(String, bool)>, &'stati
 
 fn updates_label(mode: Mode) -> &'static str {
     match mode {
-        Mode::Download => "Install by themselves",
-        Mode::Check => "Ask first",
+        Mode::Download => "Install by Themselves",
+        Mode::Check => "Ask First",
         Mode::Off => "Never",
     }
 }
@@ -1181,7 +1241,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1228,9 +1288,20 @@ enum Leave {
     Go,
 }
 
-/// Sizes, in points.
+/// Sizes, in points: the card, in every section; its head.
+const WIDE: f64 = 1140.;
 const CRUMB: f64 = 46.;
-const ROW: f64 = 52.;
+const ROW: f64 = 40.;
+/// The head's name stands this much further in than a page's.
+const INSET: f64 = 4.;
+/// Over the first group; a group's title, and the air under it; between
+/// groups; over the line under a group, and each of its lines.
+const TOP: f64 = 18.;
+const GROUP_TITLE: f64 = 17.;
+const UNDER_TITLE: f64 = 6.;
+const BETWEEN: f64 = 18.;
+const FOOT_AIR: f64 = 7.;
+const FOOT: f64 = 16.;
 /// A row with a line under its title: the air over the title, the title,
 /// a line, and the air under the last.
 const AIR: f64 = 9.;
@@ -1238,6 +1309,8 @@ const TITLE: f64 = 18.;
 const QUIET: f64 = 16.;
 const LINE: f64 = 16.;
 const CONTROL: f64 = 28.;
+/// The least width of a select, and of the short field of branch names.
+const SELECT: f64 = 108.;
 /// A way's column of what rings.
 const CELL: f64 = 64.;
 /// The list of sections, wide and as icons in a narrow window.
@@ -1309,6 +1382,9 @@ struct Laid {
     rule: Option<Rect>,
 }
 
+/// Words laid out, a rectangle a line.
+type Lines = Vec<(String, Rect)>;
+
 struct Form {
     card: Rect,
     nav: Rect,
@@ -1316,12 +1392,17 @@ struct Form {
     search: Rect,
     sections: Vec<(Section, Rect)>,
     captions: Vec<(&'static str, Rect)>,
+    /// The head's row, right of the list: the section's name and ×.
     crumb: Rect,
+    head: page::HeadLaid,
     close: Rect,
     /// What scrolls: all right of the list and under the crumb.
     view: Rect,
     heads: Vec<(&'static str, Rect)>,
     groups: Vec<Rect>,
+    /// The sentence a group says under it: the group's place among
+    /// `groups`, the row it is of, and a rectangle a line.
+    feet: Vec<(usize, Row, Lines)>,
     rows: Vec<Laid>,
     end: Vec<(String, Rect)>,
     /// Where it says that nothing answers the search.
@@ -1338,6 +1419,19 @@ impl Form {
     fn controls(&self) -> impl Iterator<Item = (Part, Rect)> + '_ {
         let rows = self.rows.iter().flat_map(|laid| laid.controls.iter().copied()).filter(|(_, r)| r.y >= self.view.y && r.y + r.height <= self.view.y + self.view.height);
         [(Part::Search, self.search)].into_iter().chain(self.sections.iter().map(|(section, r)| (Part::Section(*section), *r))).chain(rows)
+    }
+
+    /// Where the line under a group ends, where `row` is the group's last.
+    fn foot_after(&self, row: Row) -> Option<Rect> {
+        let laid = self.rows.iter().find(|laid| laid.row == row)?;
+        let end = laid.whole.y + laid.whole.height;
+        // The box it stands in, as its last row: nothing under it there but
+        // the box's edge.
+        let group = self.groups.iter().position(|group| {
+            let bottom = group.y + group.height;
+            group.y <= laid.whole.y && end <= bottom && !self.rows.iter().any(|other| other.whole.y >= end && other.whole.y < bottom)
+        })?;
+        self.feet.iter().find(|(of, ..)| *of == group)?.2.last().map(|(_, r)| *r)
     }
 
     fn rect(&self, part: Part) -> Option<Rect> {
@@ -1481,16 +1575,29 @@ impl SettingsScreen {
         self.query.select_all();
     }
 
-    /// The section shown, while nothing is searched for.
+    /// The head: the section's name, or Search's while a search shows, and
+    /// ×; in a narrow window the search field stands in for the name.
+    fn head(&self, narrow: bool) -> Head<'static> {
+        let name = if narrow {
+            ""
+        } else if self.query().is_some() {
+            "Search"
+        } else {
+            self.section.title()
+        };
+        Head { name, close: true, ..Head::default() }
+    }
+
     /// The section shown, where it is a page of its own, and where that is
-    /// drawn: right of the list and under the crumb.
+    /// drawn: right of the list, from the head's top; the head's room after
+    /// the section's name is the page's own.
     pub fn page(&self, now: &Now, size: (usize, usize), scale: f64) -> Option<(Section, Place)> {
         if self.query().is_some() || !self.section.page() {
             return None;
         }
         let form = self.form(now, size, scale);
-        // The crumb's row is the page's head: its controls between the
-        // crumb's words (or the search, in a narrow window) and Esc.
+        // The head's row is the page's head too: its controls between the
+        // section's name (or the search, in a narrow window) and ×.
         if form.narrow {
             // Under the crumb, as wide as the card: its own head first.
             let top = form.crumb.y + form.crumb.height + 1;
@@ -1498,12 +1605,8 @@ impl SettingsScreen {
             return Some((self.section, Place { area, head: (56. * scale).round() as i32, from: area.x, to: area.x + area.width - (6. * scale).round() as i32 }));
         }
         let area = Rect { x: form.crumb.x, y: form.crumb.y, width: form.crumb.width, height: (form.card.y + form.card.height - form.crumb.y).max(0) };
-        let from = if form.narrow {
-            form.search.x + form.search.width
-        } else {
-            let first = (Style::Quiet.wide("Settings") * scale).ceil() as i32;
-            form.crumb.x + (22. * scale).round() as i32 + first + (22. * scale).round() as i32 + (Style::Heading.wide(self.section.title()) * scale).ceil() as i32
-        };
+        // After the section's name in the head, up to the ×.
+        let from = form.head.spots.rect(page::Part::Name).map_or(form.crumb.x + (22. * scale).round() as i32, |name| name.x + name.width);
         Some((self.section, Place { area, head: form.crumb.height, from, to: form.close.x }))
     }
 
@@ -1603,7 +1706,7 @@ impl SettingsScreen {
         let (settings, chosen) = (now.settings, now.chosen);
         match part {
             Part::Git(row) => row.choices(&settings.git),
-            Part::Scope | Part::NewAgent | Part::NewPlace => work().menu(part, settings),
+            Part::NewAgent | Part::NewPlace => work().menu(part, settings),
             Part::Light | Part::Dark => {
                 let dark = part == Part::Dark;
                 let held = if dark { chosen.1 } else { chosen.0 };
@@ -1745,12 +1848,10 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Steps => settings.steps.name().into(),
-            Part::PullTell => PULL_TELL.into_iter().find(|(value, _)| *value == settings.pull_tell).map_or("Failures only", |(_, name)| name).into(),
+            Part::PullTell => PULL_TELL.into_iter().find(|(value, _)| *value == settings.pull_tell).map_or("Failures Only", |(_, name)| name).into(),
             Part::Writer => writer_label(&settings.writer),
-            Part::Scope => work().scope_name(),
             Part::NewAgent => work().agent_words(settings),
             Part::NewPlace => work().place_words(settings),
-            Part::ResetAgent | Part::ResetPlace => "Reset".into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Show".into(),
             Part::Computers => "Show".into(),
@@ -1855,10 +1956,9 @@ impl SettingsScreen {
         let wide = |style: Style, text: &str| (style.wide(text) * scale).ceil() as i32;
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(if w < px(700.) || h < px(500.) { 8. } else { 24. });
-        // A page of its own has the width it had as a card of its own
-        // beside the list.
-        let widest = if self.section.page() && self.query().is_none() { NAV + 908. } else { 1000. };
-        let width = (w - 2 * margin).min(px(widest)).max(0);
+        // One card for every section, the pages' and the rows': the list
+        // stands where it stands.
+        let width = (w - 2 * margin).min(px(WIDE)).max(0);
         let height = (h - 2 * margin).min(px(720.)).max(0);
         let card = Rect { x: (w - width) / 2, y: (h - height) / 2, width, height };
         let narrow = width < px(660.);
@@ -1868,8 +1968,9 @@ impl SettingsScreen {
         let nav = Rect { width: if bare { 0 } else { px(if narrow { NAV_NARROW } else { NAV }) }, ..card };
         let line = px(1.).max(1);
         let crumb = Rect { x: nav.x + nav.width + line, y: card.y, width: card.width - nav.width - line, height: px(CRUMB) };
-        let esc = the::caps_wide(&["Esc"], Cap::Small, scale);
-        let close = Rect { x: crumb.x + crumb.width - px(18.) - esc - px(4.), y: crumb.y + px(10.), width: esc + px(8.), height: px(26.) };
+        // The shared head, its name a little further in than a page's.
+        let head = page::head_at(Rect { x: crumb.x + px(INSET), width: crumb.width - px(INSET), ..crumb }, &self.head(narrow), scale);
+        let close = head.spots.rect(page::Part::Close).unwrap_or_default();
         // In a narrow window the search takes the crumb's place.
         let search = if narrow {
             Rect { x: crumb.x + px(12.), y: crumb.y + px(8.), width: close.x - crumb.x - px(24.), height: px(30.) }
@@ -1920,19 +2021,25 @@ impl SettingsScreen {
             texts.iter().flat_map(|text| wrapped(text, room)).collect()
         };
         // From the top of what scrolls, before it scrolls.
-        let mut y = px(22.);
-        let (mut heads, mut groups, mut rows, mut columns) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut y = px(TOP);
+        let (mut heads, mut groups, mut rows, mut columns, mut feet) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let shown = self.shown(now.settings);
+        let searching = self.query().is_some();
         // What rings: a cell a way, at the rows' right, named over the group.
         let cell = px(CELL);
         let cells = |at: u8| (0..WAYS.len()).map(move |way| (Part::Way(at, way as u8), Rect { x: right - (WAYS.len() - way) as i32 * cell, y: -px(CONTROL) / 2, width: cell, height: px(CONTROL) }));
         for (title, group) in &shown {
-            heads.push((*title, Rect { x: cx + px(2.), y, width: column, height: px(20.) }));
-            if group.iter().any(|row| matches!(row, Row::Ring(_))) && columns.is_empty() {
-                columns.extend(cells(0).zip(WAYS).map(|((_, r), (_, name))| (name, Rect { y, height: px(20.), ..r })));
+            // A group with no title (General's first) stands alone.
+            if !title.is_empty() {
+                heads.push((*title, Rect { x: cx + px(2.), y, width: column, height: px(GROUP_TITLE) }));
+                if group.iter().any(|row| matches!(row, Row::Ring(_))) && columns.is_empty() {
+                    columns.extend(cells(0).zip(WAYS).map(|((_, r), (_, name))| (name, Rect { y, height: px(GROUP_TITLE), ..r })));
+                }
+                y += px(GROUP_TITLE + UNDER_TITLE);
             }
-            y += px(28.);
+            // The box's edge, a hairline above and under its rows.
             let top = y;
+            y += line;
             for (i, &row) in group.iter().enumerate() {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
@@ -1945,7 +2052,7 @@ impl SettingsScreen {
                 // from how many lines its words take beside its controls.
                 let at = |end: i32, width: i32, height: f64| Rect { x: end - width, y: -px(height) / 2, width, height: px(height) };
                 let button = |part: Part| (part, at(right, the::button_wide(&self.button(part, now), false, scale), CONTROL));
-                let pop = |part: Part| (part, at(right, the::select_wide(&Self::shows(part, now), scale).max(px(120.)).min(room), CONTROL));
+                let pop = |part: Part| (part, at(right, the::select_wide(&Self::shows(part, now), scale).max(px(SELECT)).min(room), CONTROL));
                 let (mut controls, mut value, mut track) = (Vec::new(), None, None);
                 match row {
                     Row::Theme => {
@@ -2053,18 +2160,6 @@ impl SettingsScreen {
                     Row::Steps => controls.push(pop(Part::Steps)),
                     Row::PullTell => controls.push(pop(Part::PullTell)),
                     Row::Writer => controls.push(pop(Part::Writer)),
-                    Row::Scope => controls.push(pop(Part::Scope)),
-                    // A project's own has its Reset beside it.
-                    Row::NewAgent | Row::NewPlace => {
-                        let (part, reset, own) = if row == Row::NewAgent { (Part::NewAgent, Part::ResetAgent, work().own_agent().is_some()) } else { (Part::NewPlace, Part::ResetPlace, work().own_place().is_some()) };
-                        let chosen = pop(part);
-                        if own {
-                            let w = the::button_wide("Reset", false, scale);
-                            let r = Rect { x: chosen.1.x - px(8.) - w, ..chosen.1 };
-                            controls.push((reset, Rect { width: w, ..r }));
-                        }
-                        controls.push(chosen);
-                    }
                     Row::Command | Row::Folder => {
                         let part = if row == Row::Command { Part::Command } else { Part::Folder };
                         controls.push((part, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL)));
@@ -2072,7 +2167,7 @@ impl SettingsScreen {
                     Row::Git(git) => match git.kind() {
                         GitKind::Menu => controls.push(pop(Part::Git(git))),
                         GitKind::Switch => controls.push((Part::Git(git), the::switch_at(right, 0, scale))),
-                        GitKind::Field => controls.push((Part::Git(git), at(right, px(if git == GitRow::Prefix { 120. } else { 280. }).min(room), CONTROL))),
+                        GitKind::Field => controls.push((Part::Git(git), at(right, px(if git == GitRow::Prefix { SELECT } else { 280. }).min(room), CONTROL))),
                         GitKind::Button => controls.push(button(Part::Git(git))),
                     },
                 }
@@ -2089,8 +2184,13 @@ impl SettingsScreen {
                 }
                 // Where the words end: before the controls, or the row's end.
                 let end = if stack { x + inner + px(12.) } else { first };
-                // Found by a field inside its page: where that field is.
-                let said = self.query().and_then(|query| row.inside(query)).map(|(field, place)| format!("{field}: {place}")).or_else(|| row.line(now.settings));
+                // Found by a field inside its page: where that field is. A
+                // search's rows say their lines, as they are found by them;
+                // the section's say how things stand, where they do.
+                let said = match self.query() {
+                    Some(query) => row.inside(query).map(|(field, place)| format!("{field}: {place}")).or_else(|| row.line(now.settings)),
+                    None => row.state_line(now.settings),
+                };
                 let words = said.map(|said| wrap(vec![said], end - x - px(16.))).unwrap_or_default();
                 let lines_high = px(QUIET) * words.len() as i32;
                 let (tall, mid, dx) = if stack {
@@ -2117,12 +2217,25 @@ impl SettingsScreen {
                 rows.push(Laid { row, whole: Rect { x: cx, y, width: column, height: high }, label, lines, state, controls, value, track, says, rule });
                 y += high;
             }
+            y += line;
             groups.push(Rect { x: cx, y: top, width: column, height: y - top });
-            y += px(22.);
+            // The one sentence its rows need, in grey under it.
+            if !searching
+                && let Some((row, said)) = group.iter().find(|row| row.foots()).and_then(|row| Some((*row, row.line(now.settings)?)))
+            {
+                y += px(FOOT_AIR);
+                let lines = wrap(vec![said], column - 2 * pad).into_iter().map(|text| {
+                    let r = Rect { x: cx + pad, y, width: column - 2 * pad, height: px(FOOT) };
+                    y += px(FOOT);
+                    (text, r)
+                });
+                feet.push((groups.len() - 1, row, lines.collect::<Vec<_>>()));
+            }
+            y += px(BETWEEN);
         }
-        let none = (self.query().is_some() && shown.is_empty()).then(|| {
-            let r = Rect { x: cx, y: px(22.), width: column, height: px(20.) };
-            y = r.y + r.height + px(22.);
+        let none = (searching && shown.is_empty()).then(|| {
+            let r = Rect { x: cx, y: px(TOP), width: column, height: px(20.) };
+            y = r.y + r.height + px(BETWEEN);
             r
         });
         let end: Vec<_> = wrap(self.says(None), column).into_iter().enumerate().map(|(i, text)| (text, Rect { x: cx, y: y + px(LINE) * i as i32, width: column, height: px(LINE) })).collect();
@@ -2152,10 +2265,12 @@ impl SettingsScreen {
             sections,
             captions,
             crumb,
+            head,
             close,
             view,
             heads: heads.into_iter().map(|(name, r)| (name, place(r))).collect(),
             groups: groups.into_iter().map(place).collect(),
+            feet: feet.into_iter().map(|(group, row, lines)| (group, row, lines.into_iter().map(|(text, r)| (text, place(r))).collect())).collect(),
             rows,
             end: end.into_iter().map(|(text, r)| (text, place(r))).collect(),
             none: none.map(place),
@@ -2224,9 +2339,6 @@ impl SettingsScreen {
                     Row::Browser => vec![Part::Browser],
                     Row::Projects => vec![Part::Projects],
                     Row::Writer => vec![Part::Writer],
-                    Row::Scope => vec![Part::Scope],
-                    Row::NewAgent => vec![Part::ResetAgent, Part::NewAgent],
-                    Row::NewPlace => vec![Part::ResetPlace, Part::NewPlace],
                     Row::PullWatch => vec![Part::PullWatch],
                     Row::Profiles => vec![Part::Profiles],
                     Row::Skill => vec![Part::Agents],
@@ -2249,7 +2361,14 @@ impl SettingsScreen {
     /// Scrolls the control with the keyboard into sight.
     fn reveal(&mut self, now: &Now, size: (usize, usize), scale: f64) {
         let form = self.form(now, size, scale);
-        let Some(r) = self.focus.filter(|part| !matches!(part, Part::Search | Part::Section(_))).and_then(|part| form.rect(part)) else { return };
+        let Some(part) = self.focus.filter(|part| !matches!(part, Part::Search | Part::Section(_))) else { return };
+        let Some(r) = form.rect(part) else { return };
+        // The last row of a group comes into sight with the line its
+        // group says under it.
+        let r = match Row::of(part).and_then(|row| form.foot_after(row)) {
+            Some(foot) => Rect { height: foot.y + foot.height - r.y, ..r },
+            None => r,
+        };
         let (top, bottom) = (form.view.y + (12. * scale) as i32, form.view.y + form.view.height - (12. * scale) as i32);
         let by = if r.y < top { r.y - top } else if r.y + r.height > bottom { r.y + r.height - bottom } else { 0 };
         self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
@@ -2469,8 +2588,6 @@ impl SettingsScreen {
                 write("sidebar-rows", settings::sidebar_rows_value(rows))
             }
             Part::AgentUpdates => write("agent-updates", if settings.agent_updates { "off" } else { "check" }.into()),
-            Part::ResetAgent => write("project-new-work-agent", "none".into()),
-            Part::ResetPlace => write("project-new-work-place", "none".into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             // Git hooks are allowed per project: its page is in Projects.
             Part::Git(GitRow::Hooks) => {
@@ -2582,11 +2699,11 @@ impl SettingsScreen {
                 if self.typing.is_none() {
                     self.refused = None;
                 }
-                if let (Some(r), Some((_, text))) = (field, &mut self.typing)
+                if let (Some(r), Some((part, text))) = (field, &mut self.typing)
                     && r.contains(mouse.x, mouse.y)
                 {
                     let shift = mouse.modifiers & modifiers::SHIFT != 0;
-                    text.locate_in(Style::Quiet, mouse.x, Self::text_rect(r, scale), scale, shift, mouse.clicks);
+                    text.locate_in(face(*part), mouse.x, Self::text_rect(r, scale), scale, shift, mouse.clicks);
                     text.dragging = true;
                     return Answer::default();
                 }
@@ -2612,10 +2729,10 @@ impl SettingsScreen {
                 return answer;
             }
             MouseKind::Dragged => {
-                if let (Some(r), Some((_, text))) = (field, &mut self.typing)
+                if let (Some(r), Some((part, text))) = (field, &mut self.typing)
                     && text.dragging
                 {
-                    text.locate_in(Style::Quiet, mouse.x, Self::text_rect(r, scale), scale, true, 1);
+                    text.locate_in(face(*part), mouse.x, Self::text_rect(r, scale), scale, true, 1);
                 } else if self.query.dragging {
                     self.query.locate_in(Style::Quiet, mouse.x, Self::search_text(form.search, scale), scale, true, 1);
                 }
@@ -2650,11 +2767,12 @@ impl SettingsScreen {
     }
 
     /// What a section's icon says, where the sections show their icons
-    /// alone.
+    /// alone; what × does.
     pub fn tip(&self, now: &Now, size: (usize, usize), scale: f64, x: f64, y: f64) -> Option<&'static str> {
         let form = self.form(now, size, scale);
         match Self::at(&form, now, x, y) {
             Some(Part::Section(section)) if form.narrow => Some(section.title()),
+            Some(Part::Close) => Some(the::CLOSE_TIP),
             _ => None,
         }
     }
@@ -2815,7 +2933,10 @@ impl SettingsScreen {
         let mut p = Paint { marks, scale };
         let mut caret = None;
         the::scrim(&mut p, size, theme);
-        the::surface(&mut p, form.card, scale::GROUP, theme.plane(0), true, theme);
+        // Its shadow and its face; its edge is drawn once, after the list,
+        // so that it is one line all round.
+        the::shadow(&mut p, form.card, scale::GROUP, theme);
+        p.fill(form.card, scale::GROUP, tint(theme.plane(0), 0xff));
         // The list of sections, on the first plane, its corners the page's
         // at the left.
         let line = p.px(1.).max(1);
@@ -2856,24 +2977,14 @@ impl SettingsScreen {
                 p.text(Rect { x: r.x + p.px(34.), width: r.width - p.px(40.), ..r }, section.title(), Style::Quiet, Align::Start, ink);
             }
         }
-        // Where it is: Settings, and the section or the search.
-        if !form.narrow {
-            let at = Rect { x: form.crumb.x + p.px(22.), width: form.crumb.width - p.px(120.), ..form.crumb };
-            let first = (Style::Quiet.wide("Settings") * scale).ceil() as i32;
-            p.text(at, "Settings", Style::Quiet, Align::Start, c.secondary);
-            p.text(Rect { x: at.x + first + p.px(8.), width: p.px(12.), ..at }, "/", Style::Quiet, Align::Start, c.tertiary);
-            let shown = if self.query().is_some() { "Search" } else { self.section.title() };
-            p.text(Rect { x: at.x + first + p.px(22.), width: at.width - first - p.px(22.), ..at }, shown, Style::Heading, Align::Start, c.label);
-        }
-        if self.hover == Some(Part::Close) {
-            p.fill(form.close, scale::CONTROL, theme.over());
-        }
-        let end = form.close.x + form.close.width - p.px(4.);
-        the::caps(&mut p, end, form.close.y + form.close.height / 2, &["Esc"], theme);
+        // The head: the section's name, or the search in a narrow window,
+        // and ×.
+        let lit = page::Lit::hover((self.hover == Some(Part::Close)).then_some(page::Part::Close));
+        page::head(&mut p, &form.head, &self.head(form.narrow), lit, theme, &mut page::quiet);
         // The rows.
         p.marks.push(Mark::Clip(Some(form.view)));
         for (name, r) in &form.heads {
-            p.text(*r, name, Style::Headline, Align::Start, c.label);
+            p.text(*r, name, Style::Heading, Align::Start, c.label);
         }
         for (name, r) in &form.columns {
             p.text(*r, name, Style::Caption, Align::Center, c.secondary);
@@ -2933,6 +3044,9 @@ impl SettingsScreen {
                 }
             }
         }
+        for (text, r) in form.feet.iter().flat_map(|(.., lines)| lines) {
+            p.text(*r, text, Style::Message, Align::Start, c.secondary);
+        }
         if let Some(r) = form.none {
             let query = self.query().unwrap_or_default();
             p.text(r, &format!("No setting answers “{query}”."), Style::Quiet, Align::Start, c.secondary);
@@ -2975,7 +3089,8 @@ impl SettingsScreen {
                     Part::Command => "Login shell",
                     Part::Words => "None yet",
                     Part::SoundFile => "Moonship's tones",
-                    Part::Quiet => "None",
+                    // Its format, as its sentence gave it.
+                    Part::Quiet => "22:00-08:00",
                     _ => "~",
                 };
                 if let Some((_, field)) = typing {
@@ -2984,11 +3099,12 @@ impl SettingsScreen {
                         let masked = TextField::new("•".repeat(field.value.chars().count()), false);
                         return masked.paint_in(Style::Quiet, p, theme, text, true, empty);
                     }
-                    return field.paint_in(Style::Quiet, p, theme, text, true, empty);
+                    return field.paint_in(face(part), p, theme, text, true, empty);
                 }
                 let value = Self::shows(part, now);
+                let style = if value.is_empty() { Style::Quiet } else { face(part) };
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
-                p.text(text, &shown, Style::Quiet, Align::Start, ink);
+                p.text(text, &shown, style, Align::Start, ink);
             }
             Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
@@ -3013,7 +3129,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace | Part::AddKey(_) | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             Part::Pick(i) => {
@@ -3090,11 +3206,8 @@ impl SettingsScreen {
                 Part::Steps => "chat-steps".to_owned(),
                 Part::PullTell => "pull-tell".to_owned(),
                 Part::Writer => "writer".to_owned(),
-                Part::Scope => "new-work-scope".to_owned(),
                 Part::NewAgent => "new-work-agent".to_owned(),
                 Part::NewPlace => "new-work-place".to_owned(),
-                Part::ResetAgent => "reset-agent".to_owned(),
-                Part::ResetPlace => "reset-place".to_owned(),
                 Part::PullWatch => "pull-watch".to_owned(),
                 Part::Agents => "agents".to_owned(),
                 Part::Profiles => "agent-profiles".to_owned(),
@@ -3191,6 +3304,16 @@ impl SettingsScreen {
                 let _ = writeln!(out, "setting-skill state {r} {words}");
             }
         }
+        // What a group says under it, by the row it is of, where it is in
+        // sight.
+        for (_, row, lines) in &form.feet {
+            let shown: Vec<_> = lines.iter().filter(|(_, r)| r.y >= form.view.y && r.y + r.height <= form.view.y + form.view.height).collect();
+            if let (Some((_, first)), Some((_, last))) = (shown.first(), shown.last()) {
+                let r = Rect { height: last.y + last.height - first.y, width: shown.iter().map(|(_, r)| r.width).max().unwrap_or(0), ..*first };
+                let text: Vec<&str> = shown.iter().map(|(text, _)| text.as_str()).collect();
+                let _ = writeln!(out, "setting-line {} {r} {}", row.word(), text.join(" "));
+            }
+        }
         if let Some(part) = self.saved_now()
             && let Some(r) = form.rect(part)
         {
@@ -3283,10 +3406,6 @@ impl Work {
         self.projects.iter().find(|(at, ..)| at == root)
     }
 
-    pub fn scope_name(&self) -> String {
-        self.project().map_or_else(|| "All Projects".to_owned(), |(_, name, ..)| visible(name))
-    }
-
     /// The profile the project chosen starts with of its own.
     pub fn own_agent(&self) -> Option<&str> {
         self.project().and_then(|(_, _, agent, _)| agent.as_deref())
@@ -3337,11 +3456,6 @@ impl Work {
     /// computer, under names the window takes.
     pub fn menu(&self, part: Part, settings: &Settings) -> Vec<(String, bool, &'static str, String)> {
         match part {
-            Part::Scope => {
-                let mut all = vec![("All Projects".to_owned(), self.scope.is_none(), "new-work-scope", String::new())];
-                all.extend(self.projects.iter().map(|(root, name, ..)| (visible(name), self.scope.as_deref() == Some(root), "new-work-scope", root.clone())));
-                all
-            }
             Part::NewAgent => {
                 let mut all = Vec::new();
                 let project = self.scope.is_some();
@@ -3379,17 +3493,22 @@ impl Work {
 
 /// What the watcher may tell a workspace's agent of its pull requests, by
 /// the setting's word (0.31).
-const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures only"), ("everything", "Everything")];
+const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures Only"), ("everything", "Everything")];
 
 /// What each choice of "Tell the agent" covers, in words; an agent typed in
 /// a Terminal is never typed to.
 fn pull_tell_about(level: &str) -> String {
-    let covers = match level {
+    let covers = pull_tell_covers(level);
+    format!("{covers} Each pull request may choose otherwise in its own head. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
+}
+
+/// What a choice of "Tell the agent" covers, in a sentence.
+fn pull_tell_covers(level: &str) -> &'static str {
+    match level {
         "off" => "Nothing is told to the agent; the list's marks and the alerts stay.",
         "everything" => "Checks failed, changes asked for, new comments and conflicts with main; and checks passed, approved, left the merge queue, merged or closed.",
         _ => "Checks failed, changes asked for, new comments and conflicts with main. Everything adds checks passed, approved, left the merge queue, merged or closed.",
-    };
-    format!("{covers} Each pull request may choose otherwise in its own head. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
+    }
 }
 
 #[cfg(test)]
@@ -3412,22 +3531,32 @@ mod tests {
         let settings = Settings { theme: (LIGHT, OLED), ..Settings::default() };
         let now = now(&settings);
         let form = on(Section::Appearance).form(&now, (1360, 850), 1.);
-        // `look.html`: the list 232 wide with the search on it, the crumb
-        // 46 high, the column at most 720 wide in the middle of the rest.
-        assert_eq!(form.card, Rect { x: 180, y: 65, width: 1000, height: 720 });
+        // One card of 1140 by 720: the list 232 wide with the search on
+        // it, the head 46 high, the column at most 720 wide in the middle
+        // of the rest.
+        assert_eq!(form.card, Rect { x: 110, y: 65, width: 1140, height: 720 });
         assert_eq!((form.nav.width, form.crumb.height), (232, 46));
-        assert_eq!(form.search, Rect { x: 192, y: 77, width: 208, height: 30 });
+        assert_eq!(form.search, Rect { x: 122, y: 77, width: 208, height: 30 });
         assert!(form.heads.iter().map(|(name, _)| *name).eq(["Theme", "Text", "Window"]));
         let groups = &form.groups;
-        assert!(groups.iter().all(|r| r.width == 720 && r.x == 180 + 233 + (767 - 720) / 2), "{groups:?}");
+        assert!(groups.iter().all(|r| r.width == 720 && r.x == 110 + 233 + (907 - 720) / 2), "{groups:?}");
         // Every section this computer has in the list, under its caption.
         assert_eq!(form.sections.len(), listed().len());
         assert!(form.captions.iter().map(|(name, _)| *name).eq(["Agents", "Code", "Devices"]));
-        // A bare row is 52 high, its control in its middle at the right.
+        // A bare row is 40 high, its control in its middle at the right.
         let font = form.rows.iter().find(|laid| laid.row == Row::Font).unwrap();
         let select = font.controls[0].1;
-        assert_eq!((font.whole.height, select.y + select.height / 2), (52, font.whole.y + 26));
+        assert_eq!((font.whole.height, select.y + select.height / 2), (40, font.whole.y + 20));
         assert_eq!(select.x + select.width, font.whole.x + font.whole.width - 14);
+        // The card and its list stand where they stand in every section,
+        // a page's as a row section's; the head names the section, and
+        // its × closes Settings.
+        for (section, _) in listed() {
+            let form = on(section).form(&now, (1360, 850), 1.);
+            assert_eq!((form.card, form.search, &form.sections), (Rect { x: 110, y: 65, width: 1140, height: 720 }, Rect { x: 122, y: 77, width: 208, height: 30 }, &on(Section::Appearance).form(&now, (1360, 850), 1.).sections), "{section:?}");
+            assert_eq!(form.head.shown(page::Part::Name), Some(section.title()), "{section:?}");
+            assert_eq!((form.close.width, form.close.x + form.close.width), (28, form.card.x + form.card.width - 14), "{section:?}");
+        }
     }
 
     #[test]
@@ -3561,7 +3690,7 @@ mod tests {
         assert!(dark.iter().any(|item| *item == ("Dark".into(), false, "theme", "light/dark".into())), "{dark:?}");
         assert!(dark.iter().any(|item| *item == ("Slate".into(), false, "theme", "light/slate".into())), "{dark:?}");
         let updates: Vec<_> = card.menu(Part::Updates, &now).into_iter().map(|(title, holds, _, value)| (title, holds, value)).collect();
-        assert_eq!(updates, [("Install by themselves".into(), false, "download".into()), ("Ask first".into(), true, "check".into()), ("Never".into(), false, "off".into())]);
+        assert_eq!(updates, [("Install by Themselves".into(), false, "download".into()), ("Ask First".into(), true, "check".into()), ("Never".into(), false, "off".into())]);
         let option = card.menu(Part::Option, &now);
         assert_eq!(option.iter().filter(|item| item.1).map(|item| item.3.as_str()).collect::<Vec<_>>(), ["left-alt"]);
         let font = card.menu(Part::Font, &now);
@@ -3581,21 +3710,42 @@ mod tests {
             seen.dedup();
             assert_eq!(seen.len(), lines.len(), "{lines:?}");
         }
+        // Each says it in the open menu, under the choice's name.
+        assert_eq!(choice_line(Part::Updates, "off").as_deref(), Some("Moonship looks for a new version only when you choose Check for Updates."));
+        assert_eq!(choice_line(Part::Option, "left-alt"), Some(option_line(OptionKey::LeftAlt)));
+        assert!(choice_line(Part::OpenAs, "chat").unwrap().starts_with("A chat:"));
+        assert!(choice_line(Part::Dark, "light/oled").is_some() && choice_line(Part::Dark, "light/dark").is_none());
         // The rows whose titles say it all have none; every other row one,
-        // which follows the choice.
+        // which follows the choice, and Search still finds it by its words.
         let mut settings = Settings::default();
         // What rings is said by its columns' names.
         let bare = [Row::Light, Row::Font, Row::Size];
         for row in every_row().filter(|row| !matches!(row, Row::Ring(_))) {
             assert_eq!(row.line(&settings).is_none(), bare.contains(&row), "{row:?}");
         }
-        assert_eq!(Row::Updates.line(&settings).as_deref(), Some(updates_line(settings.updates)));
-        settings.updates = Mode::Off;
-        assert_eq!(Row::Updates.line(&settings).as_deref(), Some("Moonship looks for a new version only when you choose Check for Updates."));
         settings.option = OptionKey::LeftAlt;
         assert_eq!(Row::Option.line(&settings), Some(option_line(OptionKey::LeftAlt)));
-        settings.chat = true;
-        assert!(Row::OpenAs.line(&settings).unwrap().starts_with("A chat:"));
+        let mut card = on(Section::General);
+        card.query = TextField::new("left option".into(), false);
+        assert!(card.results(&settings).contains(&Row::Option));
+        // On the page a row says only what it holds now; what its name
+        // cannot say is one grey line under its group. General keeps one
+        // sentence, the skill's, and has no Updates title.
+        let settings = Settings::default();
+        for (section, _) in SECTIONS.into_iter().filter(|(section, _)| !section.page()) {
+            let form = on(section).form(&now(&settings), (1360, 3000), 1.);
+            for laid in &form.rows {
+                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::Microphone | Row::Language), "{:?}", laid.row);
+            }
+            for (_, row, lines) in &form.feet {
+                assert!(row.foots() && lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ") == row.line(&settings).unwrap(), "{row:?}");
+            }
+        }
+        let general = on(Section::General).form(&now(&settings), (1360, 3000), 1.);
+        assert!(general.feet.iter().map(|(_, row, _)| *row).eq([Row::Skill]), "{:?}", general.feet);
+        assert!(!general.heads.iter().any(|(name, _)| *name == "Updates"));
+        let git = on(Section::Git).form(&now(&settings), (1360, 3000), 1.);
+        assert!(git.feet.is_empty());
     }
 
     #[test]
@@ -3628,7 +3778,7 @@ mod tests {
         let settings = Settings::default();
         for section in SECTIONS.map(|(section, _)| section) {
             let card = on(section);
-            let form = card.form(&now(&settings), (1360, 850), 1.);
+            let form = card.form(&now(&settings), (1360, 3000), 1.);
             for laid in &form.rows {
                 for (n, (_, r)) in laid.lines.iter().enumerate() {
                     assert_eq!(r.y, laid.label.y + laid.label.height + 16 * n as i32, "{:?}", laid.row);
@@ -3637,6 +3787,20 @@ mod tests {
                 for (_, c) in &laid.controls {
                     assert!((c.y + c.height / 2 - (laid.whole.y + laid.whole.height / 2)).abs() <= 1, "{:?} {c:?}", laid.row);
                 }
+            }
+            // A group's line stands 7 under its box, at the box's text,
+            // a line every 16, before the next group's title.
+            for (group, row, lines) in &form.feet {
+                let r = form.groups[*group];
+                for (n, (_, line)) in lines.iter().enumerate() {
+                    assert_eq!((line.x, line.y), (r.x + 14, r.y + r.height + 7 + 16 * n as i32), "{row:?}");
+                }
+                let end = lines.last().map_or(0, |(_, line)| line.y + line.height);
+                assert!(form.heads.iter().all(|(_, head)| head.y + head.height <= r.y || head.y >= end), "{row:?}");
+                // The group's last row, brought into sight, brings the line
+                // with it.
+                let last = form.rows.iter().filter(|laid| laid.whole.y >= r.y && laid.whole.y < r.y + r.height).max_by_key(|laid| laid.whole.y).map(|laid| laid.row);
+                assert_eq!(last.and_then(|last| form.foot_after(last)), lines.last().map(|(_, line)| *line), "{row:?}");
             }
         }
     }

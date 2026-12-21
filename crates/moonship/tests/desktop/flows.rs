@@ -33,6 +33,8 @@ mod list;
 mod menus;
 #[path = "opening.rs"]
 mod opening;
+#[path = "over_settings.rs"]
+mod over_settings;
 #[path = "pages.rs"]
 mod pages;
 #[path = "parity.rs"]

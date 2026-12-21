@@ -114,7 +114,7 @@ impl Viewer {
     /// agent writes without a conversation.
     pub(super) fn writer_choices(&self) -> Vec<(String, bool, &'static str, String)> {
         let chosen = self.settings.writer.as_str();
-        let mut choices = vec![("The Workspace's Agent".to_owned(), chosen.is_empty(), "writer", String::new())];
+        let mut choices = vec![("The Workspace’s Agent".to_owned(), chosen.is_empty(), "writer", String::new())];
         let profiles = self.bar.as_ref().filter(|_| !self.connection.remote()).and_then(|bar| bar.projects.profiles.clone()).unwrap_or_default();
         for profile in profiles.iter().filter(|profile| crate::projects::writer::writes(profile.agent)) {
             choices.push((profile.title.clone(), profile.id == chosen, "writer", profile.id.clone()));

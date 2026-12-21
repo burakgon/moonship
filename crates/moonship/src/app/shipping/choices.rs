@@ -59,11 +59,12 @@ impl Style {
         }
     }
 
+    /// As Settings' menu names it, in title case.
     pub fn title(self) -> &'static str {
         match self {
-            Style::History => "Like this repository’s history",
+            Style::History => "Like This Repository’s History",
             Style::Conventional => "Conventional Commits",
-            Style::Own => "Own instructions",
+            Style::Own => "Own Instructions",
         }
     }
 }
@@ -90,11 +91,12 @@ impl OnDefault {
         }
     }
 
+    /// As Settings' menu names it, in title case.
     pub fn title(self) -> &'static str {
         match self {
-            OnDefault::Branch => "Make a branch first",
+            OnDefault::Branch => "Make a Branch First",
             OnDefault::Ask => "Ask",
-            OnDefault::Commit => "Just commit",
+            OnDefault::Commit => "Just Commit",
         }
     }
 }

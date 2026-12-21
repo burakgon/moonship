@@ -65,19 +65,22 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Edit… and Add action on a project's page: the Edit Actions sheet of
-    /// that project, over Settings, which goes.
-    pub(super) fn edit_actions_of(&mut self, view: View, root: String, project: String, workspace: String, id: Option<String>) {
-        self.close_projects_page(view);
-        self.close_settings(view, false);
+    /// Edit… and + Add Action on a project's page: the Edit Actions sheet
+    /// of that project, on the action or on a new one. From Settings it
+    /// stands over Settings, which is there again as it was once it closes.
+    pub(super) fn edit_actions_of(&mut self, view: View, root: String, project: String, workspace: String, chosen: crate::app::actions::page::Chosen) {
+        if self.screen.is_none() {
+            self.close_projects_page(view);
+        }
+        self.open_over_settings(setting_card::Over::Actions);
         if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
-            page.choose(id);
+            page.choose(Some(chosen));
             return self.page_asks(view, crate::app::actions::page::Outcome::Stay);
         }
         self.agents_card = None;
         self.usage_popover = None;
         self.finding = None;
-        self.desk.page = Some(crate::app::actions::page::Page::new(root, project, workspace, id));
+        self.desk.page = Some(crate::app::actions::page::Page::new(root, project, workspace, Some(chosen)));
         self.pressed = None;
         self.forget_pointer(view);
         self.page_asks(view, crate::app::actions::page::Outcome::Ask(vec![vec![]]));

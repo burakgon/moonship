@@ -19,42 +19,59 @@ fn says(scene: &str, prefix: &str) -> Option<String> {
     Some(line.splitn(5, ' ').nth(4).unwrap_or_default().to_owned())
 }
 
+/// What the open menu says under its row named `title`.
+fn menu_line(scene: &str, title: &str) -> Option<String> {
+    let at = scene.lines().find_map(|line| {
+        let rest = line.strip_prefix("menu-row ")?;
+        rest.ends_with(&format!(" {title}")).then(|| rest.split(' ').next().unwrap_or_default().to_owned())
+    })?;
+    scene.lines().find_map(|line| line.strip_prefix(&format!("menu-line {at} ")).map(str::to_owned))
+}
+
 #[test]
 fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
     let host = Client::new();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("settings terminal");
-    see(&mut app, "\nsetting-line new-terminals-run ");
+    see(&mut app, "\nsetting-line new-terminals-open-in ");
     let scene = app.scene();
-    assert_eq!(says(&scene, "setting-line new-terminals-run ").as_deref(), Some("A program with its arguments, such as /bin/zsh -l. Empty runs your login shell."));
+    // What the rows' names cannot say is one line under their group, at
+    // the rows' words; a field's format is in the field.
     assert_eq!(says(&scene, "setting-line new-terminals-open-in ").as_deref(), Some("The folder of a Terminal that belongs to no workspace."));
-    // The line is under its title, left of its control.
-    let (line, field) = (rect_of(&scene, "setting-line new-terminals-run "), rect_of(&scene, "setting command "));
-    assert!(line[0] + line[2] < field[0] && line[1] + line[3] / 2 > field[1] + field[3] / 2, "{scene}");
-    // The rows whose titles say it all stand bare.
+    assert!(!scene.contains("\nsetting-line new-terminals-run "), "{scene}");
+    let (line, row) = (rect_of(&scene, "setting-line new-terminals-open-in "), rect_of(&scene, "setting-row new-terminals-open-in "));
+    // 7 points under its box, whose edge is a point under the row, and
+    // 14 in, as the row is 40 high.
+    assert!(line[1] == row[1] + row[3] + row[3] * 8 / 40 && line[0] == row[0] + row[3] * 14 / 40, "{scene}");
+    // The rows whose titles say it all stand bare, and so does every row.
     app.ask("settings appearance");
     see(&mut app, "\nsetting-line theme ");
     let scene = app.scene();
     for bare in ["when-light", "font", "text-size"] {
         assert!(scene.contains(&format!("\nsetting-row {bare} ")) && !scene.contains(&format!("\nsetting-line {bare} ")), "{scene}");
     }
-    // It changes with the choice.
+    // A choice says what it does in its open menu, under its name.
     app.ask("settings general");
     app.click("setting updates");
+    until(|| menu_line(&app.scene(), "Never").is_some());
+    let scene = app.scene();
+    assert_eq!(menu_line(&scene, "Never").as_deref(), Some("Moonship looks for a new version only when you choose Check for Updates."));
+    assert!(menu_line(&scene, "Ask First").is_some_and(|line| line != menu_line(&scene, "Never").unwrap()), "{scene}");
     app.choose("Never");
-    until(|| says(&app.scene(), "setting-line updates ").as_deref() == Some("Moonship looks for a new version only when you choose Check for Updates."));
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|file| file.contains("updates = off")));
+    assert!(!app.scene().contains("\nsetting-line updates "));
     see(&mut app, "\nsetting agents-open-as ");
     app.click("setting agents-open-as");
+    until(|| menu_line(&app.scene(), "Chat").is_some_and(|line| line.starts_with("A chat: the conversation as messages")));
     app.choose("Chat");
-    until(|| says(&app.scene(), "setting-line agents-open-as ").is_some_and(|line| line.starts_with("A chat: the conversation as messages")));
     #[cfg(target_os = "macos")]
     {
         app.ask("command 1");
         app.ask("settings terminal");
         see(&mut app, "\nsetting option ");
         app.click("setting option");
+        until(|| menu_line(&app.scene(), "Works as Alt").as_deref() == Some("Option is Alt on every layout."));
         app.choose("Works as Alt");
-        until(|| says(&app.scene(), "setting-line option-key ").as_deref() == Some("Option is Alt on every layout."));
     }
 }
 

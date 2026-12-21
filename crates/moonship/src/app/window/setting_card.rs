@@ -3,6 +3,60 @@
 use super::*;
 use crate::app::settings_screen::{Answer, Now, Outcome, Part, Section, SettingsScreen};
 
+/// A card opened from Settings that stands over it: drawn over Settings
+/// and its page, with the scrim of its own between, and given every event
+/// before Settings. Closed (Cancel, Esc, ⌘W, or done), it leaves Settings
+/// as it was, at the same section and scroll; nothing opens again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Over {
+    /// Add a Computer… and a computer's Edit…, of Computers and Phones.
+    Computer,
+    /// A project's actions, from Edit… and + Add Action in Projects.
+    Actions,
+}
+
+impl Viewer {
+    /// The card over Settings now: one opened from Settings, still open,
+    /// with Settings still there under it.
+    pub(super) fn over_settings(&self) -> Option<Over> {
+        let over = self.over_settings.filter(|_| self.screen.is_some())?;
+        let open = match over {
+            Over::Computer => self.computers.as_ref().is_some_and(|card| !card.listing()),
+            Over::Actions => self.desk.page.is_some(),
+        };
+        open.then_some(over)
+    }
+
+    /// The card `over` opens from Settings, over it; with no Settings
+    /// shown, as a card of its own, as before.
+    pub(super) fn open_over_settings(&mut self, over: Over) {
+        self.over_settings = self.screen.is_some().then_some(over);
+    }
+
+    /// The card over Settings closed: Settings shows again as it was left,
+    /// and the page it was opened from reads again what the card changed.
+    pub(super) fn back_to_settings(&mut self, view: View, over: Over) {
+        self.over_settings = None;
+        if over == Over::Actions
+            && let Some(page) = &mut self.projects_page
+        {
+            page.read_actions_again(&view.waker());
+        }
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
+    /// Draws the card over Settings, after Settings and the page it shows.
+    /// The card's own scrim dims them.
+    pub(super) fn draw_over_settings(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        match self.over_settings() {
+            Some(Over::Actions) => self.draw_actions_sheet(view, marks),
+            Some(Over::Computer) => self.draw_computers_card(view, marks),
+            None => {}
+        }
+    }
+}
+
 impl Viewer {
     /// Shows the settings card, or puts it away as the user asked.
     pub(super) fn toggle_settings(&mut self, view: View) {
@@ -19,6 +73,7 @@ impl Viewer {
             bar.cancel_drag();
         }
         crate::app::settings_screen::BROWSER.store(self.has_browser(), std::sync::atomic::Ordering::Relaxed);
+        self.over_settings = None;
         let mut card = SettingsScreen::new();
         card.problems(&self.problems);
         card.read_skill(view.waker());
@@ -61,6 +116,8 @@ impl Viewer {
             _ => {}
         }
         self.screen = None;
+        // A card that stood over it stays, as a card of its own.
+        self.over_settings = None;
         // The pages it showed in its place go with it.
         self.tend_settings_pages(view);
         view.tool_tip(None);
@@ -448,5 +505,11 @@ impl Viewer {
         }
         let now = Now { settings: &self.settings, chosen: self.remembered };
         self.screen.as_mut().map(|card| card.menu(part, &now)).unwrap_or_default()
+    }
+
+    /// What a choice of a Settings menu does, said under its name: the
+    /// sentence its row no longer says.
+    pub(super) fn settings_choice_line(&self, part: Part, value: &str) -> Option<String> {
+        crate::app::settings_screen::choice_line(part, value)
     }
 }

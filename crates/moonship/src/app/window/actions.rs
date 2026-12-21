@@ -741,23 +741,31 @@ impl Viewer {
         }
         let (root, project, workspace) = (ws.root.clone(), ws.project.clone(), ws.id.clone());
         view.request_frame();
+        let chosen = id.map(crate::app::actions::page::Chosen::Action);
         if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
-            page.choose(id);
+            page.choose(chosen);
             return self.page_asks(view, Outcome::Stay);
         }
         self.agents_card = None;
         self.usage_popover = None;
         self.finding = None;
-        self.desk.page = Some(Page::new(root, project, workspace, id));
+        self.desk.page = Some(Page::new(root, project, workspace, chosen));
         self.pressed = None;
         self.forget_pointer(view);
         self.page_asks(view, Outcome::Ask(vec![vec![]]));
     }
 
     pub(super) fn close_actions_page(&mut self, view: View) {
-        if self.desk.page.take().is_some() {
+        let over = self.over_settings() == Some(setting_card::Over::Actions);
+        if let Some(page) = self.desk.page.take() {
+            if page.tipped {
+                view.tool_tip(None);
+            }
             native::set_pointer(Pointer::Arrow);
             view.request_frame();
+        }
+        if over {
+            self.back_to_settings(view, setting_card::Over::Actions);
         }
     }
 
@@ -807,7 +815,15 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::Setup => {
+                // New Workspace takes the window: Settings, under the
+                // sheet, goes with it.
+                if self.over_settings() == Some(setting_card::Over::Actions) {
+                    self.close_settings(view, true);
+                }
                 let Some(page) = self.desk.page.take() else { return };
+                if page.tipped {
+                    view.tool_tip(None);
+                }
                 self.setup_command(view, &page.workspace);
             }
         }
@@ -845,11 +861,32 @@ impl Viewer {
             _ => return false,
         }
         let outcome = page.input(view, event, self.size, self.glyphs.scale);
+        // The tip of the icon under the pointer: ×, "…" and a tick.
+        if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseKind::Moved
+        {
+            let tip = page.tip(self.size, self.glyphs.scale, mouse.x, mouse.y);
+            if tip.is_some() || page.tipped {
+                view.tool_tip(tip.as_deref());
+            }
+            page.tipped = tip.is_some();
+        } else if matches!(event, Event::Left) && page.tipped {
+            page.tipped = false;
+            view.tool_tip(None);
+        }
         self.page_asks(view, outcome);
         true
     }
 
+    /// The sheet, where it stands among the cards; over Settings it is
+    /// drawn after Settings' page, by `draw_over_settings`.
     pub(super) fn draw_actions_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if self.over_settings() != Some(setting_card::Over::Actions) {
+            self.draw_actions_sheet(view, over);
+        }
+    }
+
+    pub(super) fn draw_actions_sheet(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.desk.page
             && let Some(at) = page.draw(self.size, self.glyphs.scale, &self.theme, over)
         {

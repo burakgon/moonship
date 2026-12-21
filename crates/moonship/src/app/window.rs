@@ -529,6 +529,7 @@ fn open(
         problems,
         remembered,
         screen: None,
+        over_settings: None,
         told: false,
         upkeep: Default::default(),
         temp: Default::default(),
@@ -1186,6 +1187,9 @@ struct Viewer {
     /// The settings screen, while it shows; and the light and dark themes
     /// chosen last, for it to come back to from the other alone.
     screen: Option<SettingsScreen>,
+    /// The card opened from Settings and drawn over it, which gives
+    /// Settings back as it was when it closes.
+    over_settings: Option<setting_card::Over>,
     remembered: (Theme, Theme),
     /// The settings file, opened in the text editor: in control mode, only
     /// told.
@@ -3948,6 +3952,8 @@ impl Viewer {
         self.draw_agent_picker_over_page(view, &mut over);
         self.draw_browser_more(view, &mut over);
         self.draw_projects_page(view, &mut over);
+        // A card opened from Settings, over Settings and its pages.
+        self.draw_over_settings(view, &mut over);
         self.draw_usage(&mut over);
         self.draw_awake(&mut over);
         self.draw_tidy(view, &mut over);

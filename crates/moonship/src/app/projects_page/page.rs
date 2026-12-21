@@ -202,8 +202,9 @@ pub enum Outcome {
     /// `more_menu`.
     More(Rect),
     /// The Edit Actions sheet of a project of the computer in front: its
-    /// root, its name, its own folder's row, and the action to show.
-    Actions(String, String, String, Option<String>),
+    /// root, its name, its own folder's row, and what to show: an action,
+    /// or a new one.
+    Actions(String, String, String, crate::app::actions::page::Chosen),
     /// Import .env…: a file to choose.
     ImportEnv,
 }
@@ -1645,8 +1646,8 @@ impl ProjectsPage {
                     self.change(Some(root), "branch", vec!["--follow".into()], super::key_of(Control::Branch), waker);
                 }
             }
-            Act::EditAction(id) => return self.actions_outcome(Some(id)),
-            Act::AddAction => return self.actions_outcome(None),
+            Act::EditAction(id) => return self.actions_outcome(crate::app::actions::page::Chosen::Action(id)),
+            Act::AddAction => return self.actions_outcome(crate::app::actions::page::Chosen::New),
             Act::AddFound => self.add_found(waker),
             Act::ImportEnv => return Outcome::ImportEnv,
             Act::AddVariable => {

@@ -69,6 +69,9 @@ pub enum Line {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
     Under(Rect),
+    /// Under a select at the end of its row: its end at the select's end,
+    /// the menu reaching back over the row.
+    UnderEnd(Rect),
     At(i32, i32),
     /// Beside a row of the menu it belongs to.
     Beside(Rect),
@@ -105,6 +108,9 @@ pub struct Popup {
     /// How far it is scrolled, in pixels, where it is taller than the
     /// window.
     top: i32,
+    /// Whether a row's sentence too long for one line goes on to a second
+    /// rather than being cut: a setting's choices each say what they do.
+    pub two_lines: bool,
     pub opened: Instant,
     /// A press came inside it since it opened: a release then chooses.
     pressed: bool,
@@ -125,10 +131,33 @@ fn px(n: f64, scale_: f64) -> i32 {
     (n * scale_).round() as i32
 }
 
-/// The height of a line.
-fn high(line: &Line, scale_: f64) -> i32 {
+/// The widest a row's sentence stands on one line in a menu whose
+/// sentences go on to a second line.
+const LINE_MOST: f64 = 320.;
+
+/// A row's sentence in lines no wider than `room`: two at most, the second
+/// cut where it is longer still.
+fn wrapped(line: &str, room: i32, scale_: f64) -> Vec<String> {
+    let fits = |words: &str| (Style::Message.wide(words) * scale_).ceil() as i32 <= room;
+    match line.match_indices(' ').map(|(at, _)| at).rev().find(|&at| fits(&line[..at])).filter(|_| !fits(line)) {
+        Some(at) => vec![line[..at].to_owned(), line[at + 1..].to_owned()],
+        None => vec![line.to_owned()],
+    }
+}
+
+/// Where a row's sentence stands in a menu `width` wide.
+fn line_room(width: i32, lead: bool, scale_: f64) -> i32 {
+    width - 2 * px(scale::MENU_PAD, scale_) - px(if lead { 8. + 15. + 9. } else { 10. }, scale_) - px(10., scale_)
+}
+
+/// The height of a line: in a menu whose sentences go on to a second line,
+/// as many as its sentence needs in `room`.
+fn high(line: &Line, room: Option<i32>, scale_: f64) -> i32 {
     match line {
-        Line::Row(row) if !row.line.is_empty() => px(7. + 17. + 16. + 7., scale_),
+        Line::Row(row) if !row.line.is_empty() => {
+            let lines = room.map_or(1, |room| wrapped(&row.line, room, scale_).len());
+            px(7. + 17. + 7. + 16. * lines as f64, scale_)
+        }
         Line::Row(_) => px(scale::MENU_ROW, scale_),
         Line::Caption(_) => px(24., scale_),
         Line::Rule => px(9., scale_),
@@ -136,14 +165,14 @@ fn high(line: &Line, scale_: f64) -> i32 {
 }
 
 /// How wide the lines want the menu.
-fn wide(lines: &[Line], lead: bool, scale_: f64) -> i32 {
+fn wide(lines: &[Line], lead: bool, two_lines: bool, scale_: f64) -> i32 {
     let text = |style: Style, words: &str| (style.wide(words) * scale_).ceil() as i32;
     let mut most = px(180., scale_);
     for line in lines {
         let need = match line {
             Line::Row(row) => {
                 let title = text(Style::Quiet, &row.title);
-                let line = if row.line.is_empty() { 0 } else { text(Style::Message, &row.line).min(px(420., scale_)) };
+                let line = if row.line.is_empty() { 0 } else { text(Style::Message, &row.line).min(px(if two_lines { LINE_MOST } else { 420. }, scale_)) };
                 let end = if !row.sub.is_empty() { px(12. + 16., scale_) } else if row.key.is_empty() { 0 } else { text(Style::Message, &row.key) + px(24., scale_) };
                 let end = end + row.aside.as_ref().map_or(0, |(words, _)| text(Style::Message, words) + px(24., scale_));
                 let tick_end = if row.tick && row.icon.is_some() { px(24., scale_) } else { 0 };
@@ -159,7 +188,7 @@ fn wide(lines: &[Line], lead: bool, scale_: f64) -> i32 {
 
 impl Popup {
     pub fn new(lines: Vec<Line>, anchor: Anchor) -> Self {
-        Self { lines, anchor, on: None, sub: None, keys_in_sub: false, resting: None, typed: (String::new(), None), top: 0, opened: Instant::now(), pressed: false }
+        Self { lines, anchor, on: None, sub: None, keys_in_sub: false, resting: None, typed: (String::new(), None), top: 0, two_lines: false, opened: Instant::now(), pressed: false }
     }
 
 
@@ -170,9 +199,10 @@ impl Popup {
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(8., scale_);
         let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tick));
-        let width = wide(&self.lines, lead, scale_).min(w - 2 * margin).max(0);
+        let width = wide(&self.lines, lead, self.two_lines, scale_).min(w - 2 * margin).max(0);
         let pad = px(scale::MENU_PAD, scale_);
-        let natural = self.lines.iter().map(|line| high(line, scale_)).sum::<i32>() + 2 * pad;
+        let room = self.two_lines.then(|| line_room(width, lead, scale_));
+        let natural = self.lines.iter().map(|line| high(line, room, scale_)).sum::<i32>() + 2 * pad;
         let height = natural.min(h - 2 * margin).max(0);
         let gap = px(4., scale_);
         let (x, y) = match self.anchor {
@@ -180,6 +210,11 @@ impl Popup {
                 let below = r.y + r.height + gap;
                 let y = if below + height <= h - margin || r.y - gap - height < margin { below } else { r.y - gap - height };
                 (r.x, y)
+            }
+            Anchor::UnderEnd(r) => {
+                let below = r.y + r.height + gap;
+                let y = if below + height <= h - margin || r.y - gap - height < margin { below } else { r.y - gap - height };
+                (r.x + r.width - width, y)
             }
             Anchor::At(x, y) => {
                 let x = if x + width > w - margin && x - width >= margin { x - width } else { x };
@@ -203,7 +238,7 @@ impl Popup {
             .lines
             .iter()
             .map(|line| {
-                let r = Rect { x: x + pad, y: at, width: width - 2 * pad, height: high(line, scale_) };
+                let r = Rect { x: x + pad, y: at, width: width - 2 * pad, height: high(line, room, scale_) };
                 at += r.height;
                 r
             })
@@ -597,7 +632,11 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
     p.text(Rect { x, width: (end - x).max(0), ..top }, &row.title, Style::Quiet, Align::Start, ink);
     if two {
         let under = Rect { x, y: top.y + top.height, width: r.x + r.width - p.px(10.) - x, height: p.px(16.) };
-        p.text(under, &row.line, Style::Message, Align::Start, if row.off { c.tertiary } else { c.secondary });
+        // A row the menu gave room for two lines holds its sentence on two.
+        let lines = if r.height >= p.px(7. + 17. + 7. + 32.) { wrapped(&row.line, under.width, p.scale) } else { vec![row.line.clone()] };
+        for (i, words) in lines.iter().enumerate() {
+            p.text(Rect { y: under.y + p.px(16.) * i as i32, ..under }, words, Style::Message, Align::Start, if row.off { c.tertiary } else { c.secondary });
+        }
     }
 }
 
@@ -709,6 +748,43 @@ mod tests {
         let many: Vec<Line> = (0..80).map(|i| row(&format!("Row {i}"))).collect();
         let layout = Popup::new(many, Anchor::At(0, 0)).lay_out((400, 300), 1.);
         assert!(layout.most > 0 && layout.rect.height <= 300);
+    }
+
+    #[test]
+    fn a_settings_menu_stands_under_its_selects_end_and_its_sentences_go_on_to_a_second_line() {
+        let long = "A new version comes down by itself and installs when you quit or click it. Open work is kept.";
+        let says = |title: &str, line: &str, tick: bool| Line::Row(Row { title: title.into(), line: line.into(), tick, what: Some(What::Command(1)), ..Row::default() });
+        let lines = vec![says("Install by Themselves", long, false), says("Never", "Only when you choose.", true)];
+        for scale_ in [1., 2.] {
+            let size = ((1736. * scale_) as usize, (1100. * scale_) as usize);
+            let select = Rect { x: px(1222., scale_), y: px(262., scale_), width: px(108., scale_), height: px(28., scale_) };
+            // Any other menu: under its button's start, a sentence on one line.
+            let other = Popup::new(lines.clone(), Anchor::Under(select)).lay_out(size, scale_);
+            assert_eq!((other.rect.x, other.lines[0].height), (select.x, px(47., scale_)));
+            let mut menu = Popup::new(lines.clone(), Anchor::UnderEnd(select));
+            menu.two_lines = true;
+            let layout = menu.lay_out(size, scale_);
+            assert_eq!((layout.rect.x + layout.rect.width, layout.rect.y), (select.x + select.width, select.y + select.height + px(4., scale_)));
+            // The long one on two lines, each in the room the row gives it,
+            // and nothing of it lost; the short one on one.
+            let room = line_room(layout.rect.width, layout.lead, scale_);
+            let two = wrapped(long, room, scale_);
+            assert!(two.len() == 2 && two.join(" ") == long, "{two:?}");
+            assert!(two.iter().all(|line| (Style::Message.wide(line) * scale_).ceil() as i32 <= room), "{two:?} {room}");
+            assert_eq!((layout.lines[0].height, layout.lines[1].height), (px(7. + 17. + 7. + 32., scale_), px(47., scale_)));
+            assert!(layout.rect.width <= px(LINE_MOST + 8. + 15. + 9. + 10. + 2. * scale::MENU_PAD, scale_) + 1, "{}", layout.rect);
+            // Drawn so: the two lines in the setting's menu, the sentence
+            // whole on one in any other.
+            let theme = Theme::named("dark").unwrap();
+            let words = |popup: &Popup| {
+                let mut marks = vec![];
+                popup.draw(size, scale_, &theme, &mut marks);
+                marks.iter().filter_map(|mark| if let Mark::Label { text, .. } = mark { Some(text.to_string()) } else { None }).collect::<Vec<_>>()
+            };
+            let drawn = words(&menu);
+            assert!(two.iter().all(|line| drawn.contains(line)) && !drawn.iter().any(|text| text == long), "{drawn:?}");
+            assert!(words(&Popup::new(lines.clone(), Anchor::Under(select))).iter().any(|text| text == long));
+        }
     }
 
     #[test]

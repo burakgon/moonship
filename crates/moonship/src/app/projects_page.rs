@@ -637,6 +637,13 @@ impl ProjectsPage {
         }
     }
 
+    /// Asks again for the actions of the project shown: the Edit Actions
+    /// sheet over the page may have changed them.
+    pub fn read_actions_again(&mut self, waker: &Waker) {
+        let Pick::Project(root) = self.chosen.clone() else { return };
+        self.ask(self.tab, Asked::Actions(root.clone()), words(&["actions", &root]), waker);
+    }
+
     /// Asks the computer in front which workspaces can go now.
     fn look_again(&mut self, waker: &Waker) {
         let Pick::Cleanup(of) = self.chosen.clone() else { return };

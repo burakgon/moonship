@@ -147,6 +147,16 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// The menu shown is a setting's: it stands under the end of `under`,
+    /// the select at the end of its row, and reaches back over the row; and
+    /// each choice's sentence goes on to a second line rather than being cut.
+    pub(super) fn menu_of_a_setting(&mut self, under: Rect) {
+        if let Some(menu) = &mut self.floating.menu {
+            menu.anchor = Anchor::UnderEnd(under);
+            menu.two_lines = true;
+        }
+    }
+
     pub(super) fn close_menu(&mut self, view: View) {
         if self.floating.menu.take().is_some() {
             view.request_frame();
