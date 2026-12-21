@@ -282,7 +282,7 @@ pub fn danger_fill(theme: &Theme) -> Rgb {
 
 /// A button whose end, `more` wide, holds a chevron that offers others
 /// of its kind: two faces side by side, its words in the first and the
-/// chevron in the second, cut apart by a point of the page's ground.
+/// chevron in the second, parted by a line a point wide.
 pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind, state: State, theme: &Theme) {
     let main = Rect { width: r.width - more, ..r };
     let chevron = Rect { x: main.x + main.width, width: more, ..r };
@@ -299,7 +299,15 @@ pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind,
     };
     let (ink, style) = words_ink(ink, kind, state, theme);
     p.text(main, words, style, Align::Center, ink);
-    p.fill(Rect { x: chevron.x, width: p.px(1.).max(1), ..chevron }, 0., tint(theme.plane(0), 0xff));
+    // A filled face is cut apart by a point of the page's ground. One with an
+    // edge is parted by a line of that edge, which such a cut would break.
+    let line = p.px(1.).max(1);
+    let cut = Rect { x: chevron.x, width: line, ..chevron };
+    if matches!(kind, Kind::Plain | Kind::Danger) {
+        p.fill(Rect { y: cut.y + line, height: cut.height - 2 * line, ..cut }, 0., theme.edge());
+    } else {
+        p.fill(cut, 0., tint(theme.plane(0), 0xff));
+    }
     p.sized(chevron, Icon::Down, 14., ink);
 }
 
@@ -556,17 +564,34 @@ pub fn segments(words: &[&str], right: i32, mid: i32, scale_: f64) -> (Rect, Vec
     (whole, each)
 }
 
-/// A segmented control: an edge round all, the chosen one raised.
+/// The ground the segments of a segmented control stand in.
+pub fn segment_ground(p: &mut Paint<'_, '_>, whole: Rect, theme: &Theme) {
+    p.fill(whole, 8., theme.chrome.tile);
+}
+
+/// The chosen segment, raised from its control's ground: white on a light
+/// theme, as what lies on the window is there, with an edge to part them.
+pub fn segment_chosen(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
+    let c = &theme.chrome;
+    p.fill(Rect { y: r.y + p.px(1.), ..r }, scale::HIGHLIGHT, tint([0; 3], 0x20));
+    p.fill(r, scale::HIGHLIGHT, tint(if theme.is_dark() { c.chosen } else { c.card }, 0xff));
+    if !theme.is_dark() {
+        edge(p, r, scale::HIGHLIGHT, theme.edge());
+    }
+}
+
+/// A segmented control: the chosen one raised from the ground of all.
 #[allow(clippy::too_many_arguments)]
 pub fn segmented(p: &mut Paint<'_, '_>, whole: Rect, each: &[Rect], words: &[&str], chosen: Option<usize>, hover: Option<usize>, state: State, theme: &Theme) {
     let c = &theme.chrome;
-    face(p, whole, 8., theme.plane(2), State { hover: false, pressed: false, ..state }, theme);
+    segment_ground(p, whole, theme);
+    if state.focus {
+        ring(p, whole, 8., theme);
+    }
     for (at, (r, word)) in each.iter().zip(words).enumerate() {
         let on = chosen == Some(at);
         if on {
-            p.fill(*r, scale::HIGHLIGHT, theme.over());
-            p.fill(*r, scale::HIGHLIGHT, theme.over());
-            edge(p, *r, scale::HIGHLIGHT, theme.edge());
+            segment_chosen(p, *r, theme);
         } else if hover == Some(at) && !state.off {
             p.fill(*r, scale::HIGHLIGHT, theme.over());
         }
@@ -926,6 +951,37 @@ mod tests {
         assert_eq!(OLED.shadow_ink(), None);
         assert!(DARK.shadow_ink().is_some() && LIGHT.shadow_ink().is_some());
         assert_eq!(LIGHT.plane(2), [0xff; 3]);
+    }
+
+    #[test]
+    fn a_chosen_segment_is_raised_from_its_ground_in_every_look_and_a_split_button_keeps_its_edge_whole() {
+        let sum = |c: [u8; 4]| c[..3].iter().map(|&v| u32::from(v)).sum::<u32>();
+        for theme in [DARK, OLED, LIGHT] {
+            let mut marks = Vec::new();
+            let (whole, each) = segments(&["Chat", "Terminal"], 400, 40, 2.);
+            segmented(&mut Paint { marks: &mut marks, scale: 2. }, whole, &each, &["Chat", "Terminal"], Some(0), None, State::REST, &theme);
+            let face = |r: Rect| marks.iter().rev().find_map(|m| match m {
+                Mark::Rect { x, y, width, height, color, .. } if (*x, *y, i32::from(*width), i32::from(*height)) == (r.x, r.y, r.width, r.height) => Some(*color),
+                _ => None,
+            });
+            // The chosen one is opaque and lighter than the page; the other
+            // is the ground alone.
+            let raised = face(each[0]).unwrap();
+            assert!(raised[3] == 0xff && sum(raised) >= sum(tint(theme.plane(1), 0xff)), "{} {raised:?}", theme.name);
+            assert!(face(whole).is_some() && face(each[1]).is_none(), "{}", theme.name);
+            // The line between a split button's halves is inside its edge
+            // where it has one, and cuts through where it is filled.
+            let r = Rect { x: 0, y: 0, width: 300, height: 56 };
+            for (kind, inside) in [(Kind::Plain, true), (Kind::Main, false)] {
+                let mut marks = Vec::new();
+                split(&mut Paint { marks: &mut marks, scale: 2. }, r, 60, "Commit", kind, State::REST.off(true), &theme);
+                let line = marks.iter().find_map(|m| match m {
+                    Mark::Rect { x: 240, y, width: 2, height, .. } => Some((*y, i32::from(*height))),
+                    _ => None,
+                });
+                assert_eq!(line, Some(if inside { (2, 52) } else { (0, 56) }), "{} {kind:?}", theme.name);
+            }
+        }
     }
 
     #[test]

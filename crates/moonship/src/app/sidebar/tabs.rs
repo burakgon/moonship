@@ -582,7 +582,7 @@ impl Bar {
             }
         }
         if let Some(control) = self.forms_control() {
-            Paint { marks, scale: self.scale }.fill(control, 8., c.tile);
+            crate::app::look::segment_ground(&mut Paint { marks, scale: self.scale }, control, theme);
         }
         for &(button, r) in &self.tabs.actions {
             if button == Button::Sidebar && self.listed() {
@@ -610,11 +610,8 @@ impl Bar {
                 let chosen = self.form == Some(form);
                 let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
                 let mut p = Paint { marks, scale: self.scale };
-                // The one shown is lifted from the control, as AppKit
-                // draws a chosen segment.
                 if chosen {
-                    p.fill(Rect { y: r.y + p.px(1.), ..r }, 6., tint([0; 3], 0x20));
-                    p.fill(r, 6., tint(c.chosen, 0xff));
+                    crate::app::look::segment_chosen(&mut p, r, theme);
                 } else if over {
                     p.fill(r, 6., c.hover);
                 }

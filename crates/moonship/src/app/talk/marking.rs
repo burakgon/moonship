@@ -13,6 +13,7 @@ use crate::app::{
     attached::File,
     card::{Paint, tint},
     glyphs::Style,
+    look,
     renderer::{self, Align, Mark},
     sidebar::Rect,
     theme::Theme,
@@ -973,11 +974,11 @@ impl Talk {
         // The tools, as one control; the inks; Undo and Redo.
         if let (Some(first), Some(last)) = (places.tools.first(), places.tools.last()) {
             let group = Rect { x: first.x - px(2.), y: first.y - px(2.), width: last.x + last.width - first.x + px(4.), height: first.height + px(4.) };
-            p.fill(group, 8., c.group);
+            look::segment_ground(p, group, t);
         }
         for (n, (&r, tool)) in places.tools.iter().zip(TOOLS).enumerate() {
             if tool.0 == marking.tool {
-                p.fill(r, 6., tint(c.chosen, 0xff));
+                look::segment_chosen(p, r, t);
             } else if hover == Some(Spot::Tool(n)) {
                 p.fill(r, 6., tint(c.label, 0x10));
             }
