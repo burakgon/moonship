@@ -351,34 +351,6 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Who may hear, from the microphone of a field: each ready, the one
-    /// that hears now ticked; and Settings.
-    pub(super) fn voice_who_menu(&mut self, view: View, under: Rect) {
-        use crate::hearing::providers;
-        let choices = self.settings.voice.clone();
-        let mut menu = Menu::new();
-        menu.caption("Who hears your words");
-        if self.voice.recognizes() {
-            menu.choose("Apple Speech", choices.hears == talking::APPLE, Offer::Voice(vec![("voice-hears", talking::APPLE.into())]));
-        }
-        for p in providers::ALL.iter().filter(|p| self.voice.ready.contains(&p.id)) {
-            let model = choices.model(p.id).unwrap_or_else(|| p.models.first().map(|(m, _)| (*m).to_owned()).unwrap_or_default());
-            let shown = p.models.iter().find(|(m, _)| *m == model).map_or(model.clone(), |(_, name)| (*name).to_owned());
-            menu.choose(format!("{} · {shown}", p.name), choices.hears == p.id, Offer::Voice(vec![("voice-hears", p.id.into())]));
-        }
-        for computer in &self.voice.computers {
-            if let Some(what) = choices.model(&format!("@{computer}")) {
-                let (id, model) = what.split_once(' ').unwrap_or((what.as_str(), ""));
-                let shown = providers::of(id).map_or(id, |p| p.name);
-                let hears = format!("computer {computer}");
-                menu.choose(format!("{computer} · {shown} {model}"), choices.hears == hears, Offer::Voice(vec![("voice-hears", hears)]));
-            }
-        }
-        menu.rule();
-        menu.add("Voice Settings…", Offer::VoiceSettings);
-        self.offer_at(view, menu, Some(under));
-    }
-
     /// The models of who hears, by its place: a service's, as it lists
     /// them, or what each other computer offers.
     pub(super) fn voice_model_menu(&mut self, view: View, i: u8, under: Rect) {
@@ -660,11 +632,6 @@ impl Viewer {
                 let Some(held) = self.voice.pressed.take() else { return false };
                 match held {
                     Hit::Mic => self.voice.release(now, true),
-                    Hit::Who => {
-                        if let Some((Hit::Who, under)) = at {
-                            self.voice_who_menu(view, under);
-                        }
-                    }
                     hit if at.is_some_and(|(at, _)| at == hit) => {
                         let names = self.voice_names();
                         self.voice.hit(hit, None, &names, &view.waker(), now);

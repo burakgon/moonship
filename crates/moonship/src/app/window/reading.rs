@@ -1,5 +1,6 @@
-//! What reading a conversation asks of the window: the menu of how much of
-//! an agent's work chats show, and a conversation's new name.
+//! What reading a conversation asks of the window: the chat head's "…",
+//! which holds how much of an agent's work chats show and the agent's
+//! panels, and a conversation's new name.
 use super::*;
 use super::menu::{Menu, Offer, TalkDo};
 use crate::app::talk::Read;
@@ -7,16 +8,10 @@ use crate::app::talk::Read;
 impl Viewer {
     pub(super) fn reading_asks(&mut self, view: View, read: Read) {
         match read {
-            Read::Steps(under) => {
-                let mut menu = Menu::new();
-                for steps in crate::settings::Steps::ALL {
-                    menu.choose(steps.name(), steps == self.settings.steps, Offer::Setting("chat-steps", steps.word().into()));
-                }
-                self.offer_at(view, menu, Some(under));
-            }
             Read::More(id, under) => {
                 let mut menu = Menu::new();
                 self.head_items(&mut menu, id);
+                let under = self.right_under(&menu, under);
                 self.offer_at(view, menu, Some(under));
             }
             // As T3 Code's MarkdownTable offers a table: words to paste
@@ -28,7 +23,7 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, None);
             }
-            // The agent's panels the line folded into More (parity, 0.30).
+            // The agent's panels, from the name of the one open (parity).
             Read::Panels(id, under, panels) => {
                 let mut menu = Menu::new();
                 for (of, words, open) in panels {
@@ -82,6 +77,46 @@ impl Viewer {
         }
         if clear {
             menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
+        }
+        menu.rule();
+        self.head_subs(menu, id);
+    }
+
+    /// Where a menu goes so that it ends where its button ends, as the
+    /// chat head's "…" at the column's right end has it: the place it is
+    /// put under, moved left by what the menu is wider.
+    fn right_under(&self, menu: &Menu, under: Rect) -> Rect {
+        let wide = crate::app::popup::Popup::new(menu.lines(), crate::app::popup::Anchor::Under(under)).lay_out(self.size, self.glyphs.scale).rect.width;
+        Rect { x: under.x + under.width - wide.max(under.width), ..under }
+    }
+
+    /// The head's "…" ends with two menus beside their rows: how much of
+    /// the work shows, ticked, and the agent's panels.
+    fn head_subs(&self, menu: &mut Menu, id: u32) {
+        let mut steps = Menu::new();
+        for shows in crate::settings::Steps::ALL {
+            steps.choose(shows.name(), shows == self.settings.steps, Offer::Setting("chat-steps", shows.word().into()));
+        }
+        menu.sub("Steps", steps);
+        let panels = self.talks.panels(&self.connection, id);
+        if !panels.is_empty() {
+            let mut agent = Menu::new();
+            for (of, words, open) in panels {
+                agent.choose(words, open, Offer::TalkDo(id, TalkDo::Panel(of)));
+            }
+            menu.sub("Agent", agent);
+        }
+    }
+}
+
+impl Viewer {
+    /// Where the find card of a Pane begins: at its top, or in a chat under
+    /// its head, so that it never covers the head's controls.
+    pub(super) fn find_at(&self, pane: &Pane) -> (usize, usize) {
+        let Some(bar) = self.bar.as_ref().filter(|_| pane.talk) else { return pane.at };
+        match self.talks.head_foot(&self.connection, bar, pane.id, self.glyphs.scale).and_then(|y| usize::try_from(y).ok()) {
+            Some(y) if y > pane.at.1 => (pane.at.0, y),
+            _ => pane.at,
         }
     }
 }

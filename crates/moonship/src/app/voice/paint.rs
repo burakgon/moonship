@@ -19,20 +19,13 @@ use std::time::Duration;
 const MIC: f64 = 32.;
 const GAP: f64 = 6.;
 
-/// How much of a field's line the microphone takes, in points, with who
-/// hears beside it: none where there is no talking.
+/// How much of a field's line the microphone takes, in points: none
+/// where there is no talking. Who hears is chosen in Voice Settings.
 pub fn room() -> f64 {
-    let look = look();
-    if !look.offered {
+    if !look().offered {
         return 0.;
     }
-    MIC + GAP + who_wide(&look)
-}
-
-/// Who hears, as the field names it beside its microphone; and its width,
-/// in points, with its chevron and the gap after it.
-fn who_wide(look: &Look) -> f64 {
-    if look.who.is_empty() { 0. } else { Style::Message.wide(&look.who) + 2. + 4. + 14. + 4. }
+    MIC + GAP
 }
 
 /// Whether talking's strip covers a field's line of controls: while it
@@ -179,26 +172,13 @@ pub fn dock(p: &mut Paint<'_, '_>, t: &Theme, card: Rect, top: i32, send: Rect, 
         }
         let ink = if look.refused { c.status[2] } else if here && look.asking { t.accent() } else { c.tertiary };
         p.sized(mic, Icon::Mic, 16., ink);
-        // Who hears, named beside it: a press chooses another.
-        let wide = p.px(who_wide(&look));
-        if wide > 0 {
-            let who = Rect { x: mic.x - wide, width: wide - p.px(4.), ..mic };
-            let lit = look.hover == Some(Hit::Who);
-            if lit {
-                p.fill(Rect { y: who.y + p.px(4.), height: who.height - p.px(8.), ..who }, 6., tint(c.label, 0x10));
-            }
-            let words = Rect { x: who.x + p.px(4.), width: who.width - p.px(18.), ..who };
-            p.text(words, &look.who, Style::Message, Align::Start, if lit { c.secondary } else { c.tertiary });
-            p.sized(Rect { x: who.x + who.width - p.px(14.), width: p.px(12.), ..who }, Icon::Down, 9., c.tertiary);
-            drawn(Hit::Who, who);
-        }
     }
     drawn(Hit::Mic, mic);
     if here && let Some(said) = &look.note {
         // Over whatever stands there: the feed's last line.
         note(p, t, card.x + card.width / 2, top - p.px(10.), card.width - p.px(32.), said, look.hover == Some(Hit::Act));
     }
-    mic.x - p.px(who_wide(&look))
+    mic.x
 }
 
 /// Draws talking over the Terminal at `pane` (pixels), if it listens into

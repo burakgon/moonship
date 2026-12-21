@@ -36,9 +36,6 @@ impl Kind for Todos {
 
     fn took(&mut self, _answer: &J) {}
 
-    fn keys(&self) -> &'static str {
-        "⌃T puts it away"
-    }
 
     fn lines(&self) -> Vec<Line> {
         if self.steps.is_empty() {

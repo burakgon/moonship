@@ -59,7 +59,14 @@ fn place(word: &str) -> &'static str {
 
 impl Kind for Mcp {
     fn title(&self) -> String {
-        "MCP servers".into()
+        "MCP Servers".into()
+    }
+
+    /// How many of its servers are connected, beside its name.
+    fn said(&self) -> Option<String> {
+        let servers = self.servers.as_deref().filter(|s| !s.is_empty())?;
+        let on = servers.iter().filter(|s| s.str("state") == Some("on")).count();
+        Some(format!("{on} of {} connected", servers.len()))
     }
 
     fn look(&self) -> Option<J> {
@@ -74,10 +81,6 @@ impl Kind for Mcp {
         if answer.get("servers").is_some() {
             self.servers = Some(answer.arr("servers").to_vec());
         }
-    }
-
-    fn keys(&self) -> &'static str {
-        "↩ shows its tools"
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -102,8 +105,6 @@ impl Kind for Mcp {
             lines.push(Line::Say(how.into(), Tone::Quiet, vec![]));
             return lines;
         }
-        let on = servers.iter().filter(|s| s.str("state") == Some("on")).count();
-        lines.push(Line::Heading(format!("{on} of {} connected", servers.len())));
         for server in servers {
             let Some(name) = server.str("name") else { continue };
             let state = server.str("state").unwrap_or_default();

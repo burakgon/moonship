@@ -318,6 +318,56 @@ fn command_return_in_an_empty_field_sends_the_first_waiting_message_now_and_shif
     assert!(line_of("And the old numbers").contains(r#""state":"waiting""#), "{}", line_of("And the old numbers"));
 }
 
+/// The rects of the messages that wait, in the order they go, by their ids.
+fn waiting(app: &mut App) -> Vec<(String, [i32; 4])> {
+    app.scene()
+        .lines()
+        .filter_map(|l| l.strip_prefix("talk-waiting "))
+        .map(|rest| {
+            let words: Vec<&str> = rest.split(' ').collect();
+            (words[0].to_owned(), [1, 2, 3, 4].map(|n| words[n].parse().unwrap()))
+        })
+        .collect()
+}
+
+/// What waits stands at the conversation's end, under its last row and over
+/// the field, in the order it goes. The next to go says what can be done
+/// with it; another says so only while the pointer is over it, beside it,
+/// and nothing moves for that.
+#[test]
+fn waiting_messages_stand_at_the_conversations_end_in_the_order_they_go() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    for words in ["Then the changelog", "And the old numbers"] {
+        app.ask(&format!("commit {words}"));
+        press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+        until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{words}""#)));
+    }
+    until(|| waiting(&mut app).len() == 2);
+    let (scene, rows) = (app.scene(), waiting(&mut app));
+    let ((first, one), (second, two)) = (rows[0].clone(), rows[1].clone());
+    let says = |id: &str, words: &str| scene.lines().any(|l| l.starts_with(&format!("talk-waiting {id} ")) && l.ends_with(words));
+    assert!(says(&first, "Then the changelog") && says(&second, "And the old numbers"), "{scene}");
+    // In the conversation, under its last row, one under the other, over
+    // the field.
+    let (feed, step, field) = (rect_of(&scene, "talk-feed "), rect_of(&scene, "talk-step i3 "), rect_of(&scene, "talk-composer "));
+    assert!(step[1] + step[3] <= one[1] && one[1] + one[3] <= two[1] && two[1] + two[3] <= (feed[1] + feed[3]).min(field[1]), "{scene}");
+    // The next to go says what can be done with it, the other not.
+    for act in ["send-now", "edit", "unqueue"] {
+        assert!(scene.contains(&format!("\ntalk-dock {act}-{first} ")) && !scene.contains(&format!("\ntalk-dock {act}-{second} ")), "{scene}");
+    }
+    // The pointer over the other: it does, at its left, and nothing moves.
+    let [x, y, w, h] = two;
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    see(&mut app, &format!("\ntalk-dock unqueue-{second} "));
+    let [left, top, wide, high] = rect_of(&app.scene(), &format!("talk-dock unqueue-{second} "));
+    assert!(left + wide <= x && top >= y && top + high <= y + h, "{}", app.scene());
+    assert_eq!(waiting(&mut app), rows);
+}
+
 /// Words a part of Moonship gives are not the person's: while they wait
 /// their row in the queue names who sent them, and once they go a note
 /// over them says so, as a scheduled task's words do; `moonship chat read`
@@ -370,6 +420,92 @@ fn escape_stops_the_turn_and_up_brings_back_what_was_said() {
     assert_eq!(composer(&mut app), "Go on with the bench");
     press(&mut app, 0x7d, 0, ["\u{f701}"; 3]);
     assert_eq!(composer(&mut app), "");
+}
+
+/// While the agent works, words in the field leave Stop where it stands,
+/// beside what Return and ⌘Return do with them; Esc stops the turn with
+/// them written, and they stay.
+#[test]
+fn stop_and_escape_stop_the_turn_while_words_stand_in_the_field_and_the_words_stay() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-dock stop ");
+    app.ask("commit Keep these words");
+    see(&mut app, "\ntalk-dock other ");
+    let scene = app.scene();
+    let said = |name: &str| scene.lines().find(|l| l.starts_with(&format!("talk-dock {name} "))).map(|l| l.splitn(7, ' ').nth(6).unwrap_or_default().to_owned());
+    assert_eq!((said("stop"), said("other"), said("send")), (Some(String::new()), Some("Queue".to_owned()), Some("Send Now".to_owned())), "{scene}");
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-fold i2 ") && l.contains("Stopped")));
+    until(|| host.ok(&["chat", "read", &id]).contains("Stopped"));
+    assert_eq!(composer(&mut app), "Keep these words");
+}
+
+/// A turn at work with to-dos, a sub-agent and a command in the background.
+const BUSY: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Keep the query string and run the suite","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"i3","kind":"step","turn":"i2","verb":"agent","title":"Asking a sub-agent","what":"Survey the tests that log in","state":"doing"},{"id":"i4","kind":"step","turn":"i2","verb":"run","title":"Running","what":"cargo test --workspace","state":"doing","background":true,"stop":true},{"id":"i5","kind":"plan","turn":"i2","steps":[{"text":"Read the redirect","state":"done"},{"text":"Keep the query string","state":"doing"},{"text":"Run the suite","state":"todo"}]}]}
+{"after":60000,"set":[{"id":"i6","kind":"text","turn":"i2","text":"Done."}]}
+"#;
+
+/// Over the field stands one row at most: what goes on, while something
+/// does. Everything else of the field is in it; and a chat at rest has
+/// nothing over it.
+#[test]
+fn over_the_field_stands_one_row_at_most_and_none_while_the_chat_rests() {
+    let over = |scene: &str| -> Vec<(String, [i32; 4])> {
+        let field = rect_of(scene, "talk-composer ");
+        let waits = ["queued-", "unqueue-", "edit-", "send-now-", "send-all ", "more-queued "];
+        scene
+            .lines()
+            .filter(|l| l.starts_with("talk-line-") || l.starts_with("talk-dock ") && !waits.iter().any(|w| l["talk-dock ".len()..].starts_with(w)))
+            .map(|l| (l.split(' ').take(2).collect::<Vec<_>>().join(" "), [2, 3, 4, 5].map(|n| l.split(' ').nth(n).unwrap().parse::<i32>().unwrap())))
+            .filter(|(_, r)| r[1] < field[1])
+            .collect()
+    };
+    let host = Client::new();
+    play(&host, BUSY);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-line-todos ");
+    see(&mut app, "\ntalk-line-work ");
+    let scene = app.scene();
+    let (rows, field) = (over(&scene), rect_of(&scene, "talk-composer "));
+    assert!(rows.iter().all(|(name, r)| name.starts_with("talk-line-") && r[1] == rows[0].1[1] && r[1] + r[3] <= field[1]), "{rows:?}\n{scene}");
+    // At rest, once its conversation is read, nothing.
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    until(|| !app.scene().contains("\ntalk-line-reading "));
+    let scene = app.scene();
+    assert!(over(&scene).is_empty(), "{:?}\n{scene}", over(&scene));
+}
+
+/// The chat's "…" finds in it, holds what can be done with the conversation,
+/// and the steps shown and the agent's panels as menus of their own; the
+/// find card it opens stands under the head, never over its controls.
+#[test]
+fn the_chats_more_menu_finds_and_holds_the_steps_and_the_agents_panels() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    let chat = app.scene().lines().find_map(|l| l.strip_prefix("talk-more ")).and_then(|l| l.split(' ').next()).unwrap_or_default().to_owned();
+    app.click(&format!("talk-more {chat}"));
+    until(|| !app.menu().is_empty());
+    let (menu, scene) = (app.menu(), app.scene());
+    assert!(menu.first().is_some_and(|row| row == "Find…") && ["Compact", "New Conversation"].iter().all(|row| menu.iter().any(|m| m == row)), "{menu:?}");
+    let subs: Vec<&str> = scene.lines().filter_map(|l| l.strip_prefix("context-heading ")).map(|l| l.splitn(6, ' ').nth(5).unwrap_or_default()).collect();
+    assert!(subs.first() == Some(&"Steps") && subs.iter().all(|sub| ["Steps", "Agent"].contains(sub)), "{scene}");
+    app.choose("Find…");
+    see(&mut app, "\nfind bar ");
+    let (more, card) = (rect_of(&app.scene(), "talk-more "), rect_of(&app.scene(), "find bar "));
+    assert!(card[1] >= more[1] + more[3], "{}", app.scene());
 }
 
 #[test]
@@ -1200,8 +1336,12 @@ fn a_question_is_answered_by_its_numbers_one_at_a_time() {
     see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(app.scene().contains("question 1 "), "{}", app.scene());
-    // The composer gives its place to the question.
-    assert!(!app.scene().contains("talk-dock send"));
+    // The question stands over the field, which stays under it for words of
+    // one's own; nothing of the field sends while it asks.
+    see(&mut app, "\ntalk-card card ");
+    let scene = app.scene();
+    let ([_, top, _, high], field) = (rect_of(&scene, "talk-card card "), rect_of(&scene, "talk-composer "));
+    assert!(top + high <= field[1] && !scene.contains("talk-dock send"), "{scene}");
     press(&mut app, 0x12, 0, ["1", "1", "!"]);
     see(&mut app, "question 2 ");
     press(&mut app, 0x12, 0, ["1", "1", "!"]);
@@ -1637,10 +1777,13 @@ fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
     assert_eq!(unticked(held_values(&mut app, "effort")), ["Low", "Medium", "High"]);
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
     until(|| !app.scene().contains("\nagent-picker "));
-    // Planning first is the switch beside the field.
-    see(&mut app, "\ntalk-dock plan ");
+    // Planning first is a row of the access chip's menu, ticked while on.
+    see(&mut app, "\ntalk-dock access ");
     assert!(app.scene().contains("plan off"), "{}", app.scene());
-    app.click("talk-dock plan");
+    app.click("talk-dock access");
+    until(|| app.menu().iter().any(|row| row.starts_with("Plan First")));
+    assert!(!app.scene().lines().any(|l| l.starts_with("context-holds ") && l.contains(" Plan First")), "{}", app.scene());
+    app.choose("Plan First");
     see(&mut app, "plan on");
     answer(&mut app, "plan it", "Implement this plan?");
     see(&mut app, "You said: Implement the plan.");
@@ -1800,10 +1943,11 @@ fn one_question(host: &Client) -> (App, String) {
     (app, id)
 }
 
-/// One's own words have a field in the row after the choices. Nothing that
-/// was not chosen or written goes as an answer, which would stop the agent;
-/// and what was written before the question came is never its answer: the
-/// first Return sends it as a message that waits its turn (0.31).
+/// One's own words are written in the field under the card, after the
+/// choices. Nothing that was not chosen or written goes as an answer, which
+/// would stop the agent; and what was written before the question came is
+/// never its answer: the first Return sends it as a message that waits its
+/// turn (0.31).
 #[test]
 fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     let host = Client::new();
@@ -1823,14 +1967,14 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     let scene = app.scene();
     assert!(scene.contains("at 0 chosen  guarded true") && scene.lines().any(|l| l.starts_with("talk-composer ") && l.contains(" For latern") && l.ends_with("n1")), "{scene}");
     see(&mut app, "at 0 chosen  guarded false");
-    // Up to the row after the choices. The first Return sends what stood in
-    // the field to wait its turn, and chooses nothing.
+    // On past the choices, to one's own words. The first Return sends what
+    // stood in the field to wait its turn, and chooses nothing.
     let row = |app: &mut App| rect_of(&app.scene(), "talk-own ");
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
     press(&mut app, 0x24, 0, ["\r"; 3]);
     see(&mut app, "Your message waits its turn: it goes once this question is answered.");
     assert!(app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.ends_with(' ')) && app.scene().contains(" at 2 chosen  "), "{}", app.scene());
-    // Return then begins to write in the row, and sends nothing that is
+    // Return then begins to write one's own words, and sends nothing that is
     // empty. Nor does the button.
     for _ in 0..2 {
         press(&mut app, 0x24, 0, ["\r"; 3]);
@@ -1839,35 +1983,40 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     until(|| row(&mut app)[3] > 0);
     let [_, _, _, one] = row(&mut app);
     assert!(app.scene().contains(" written \n"), "{}", app.scene());
-    // As much as it needs, in as many lines as that takes.
+    // As much as it needs, in as many lines as that takes, in the field
+    // under the card.
     app.ask(&format!("commit {}", "Water, as cold as it can be had here, and a slice of lemon in it. ".repeat(3)));
     press(&mut app, 0x24, SHIFT, ["\r"; 3]);
     press(&mut app, 0x13, 0, ["2", "2", "\""]);
-    until(|| row(&mut app)[3] >= 4 * one);
-    let [x, y, _, high] = row(&mut app);
+    until(|| row(&mut app)[3] > one);
+    let [x, y, _, _] = row(&mut app);
     let [_, top, _, card] = rect_of(&app.scene(), "talk-card card ");
-    assert!(y >= top && y + high < top + card && app.scene().contains("lemon in it. ⏎2\n"), "{}", app.scene());
-    // A press in it puts the cursor there.
-    app.ask(&format!("click {} {}", x + 1, y + one / 2));
+    assert!(top + card <= y && app.scene().contains("lemon in it. ⏎2\n"), "{}", app.scene());
+    // A press in it puts the cursor there: on its first line, a quarter of
+    // the field at its smallest.
+    app.ask(&format!("click {} {}", x + 1, y + one / 4));
     press(&mut app, 0x2f, 0, [".", ".", ":"]);
     assert!(app.scene().contains(" written .Water, as cold"), "{}", app.scene());
-    // Over its first line are the choices; the words wait in their row.
+    // Up from its first line are the choices; the words wait in the field.
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
     assert!(app.scene().contains(" at 1 chosen ") && app.scene().contains(" left .Water, as cold"), "{}", app.scene());
+    // A press in the field writes in it again, where it was pressed.
     see(&mut app, "\ntalk-card own ");
-    app.ask("click-on talk-card own");
+    let [x, y, _, _] = rect_of(&app.scene(), "talk-card own ");
+    app.ask(&format!("click {} {}", x + 1, y + one / 4));
     assert!(app.scene().contains(" written .Water, as cold"), "{}", app.scene());
-    // Escape is out of the row, and no answer: Claude goes on asking.
+    // Escape leaves the words, and is no answer: Claude goes on asking.
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
     assert!(app.scene().contains(" at 2 chosen ") && app.scene().contains(" left .Water, as cold"), "{}", app.scene());
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(!log().contains("esc") && !log().contains("chose") && !log().contains("answers"), "{}", log());
-    // A letter begins to write; the button sends what is written.
+    // A letter begins to write, at the caret; the button sends what is
+    // written.
     press(&mut app, 0x2c, 0, ["!", "!", "?"]);
     let written = app.scene();
-    assert!(written.contains(" written ") && written.contains("!"), "{written}");
+    assert!(written.contains(" written !.Water, as cold"), "{written}");
     app.click("talk-card answer");
-    until(|| log().contains("answers Tea or coffee? = .!Water, as cold"));
+    until(|| log().contains("answers Tea or coffee? = !.Water, as cold"));
     assert!(!log().contains("esc"), "{}", log());
     // What was written before the question went as a message of its own.
     until(|| host.ok(&["chat", "read", &id]).contains("For latern"));

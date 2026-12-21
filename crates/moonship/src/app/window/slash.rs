@@ -44,7 +44,11 @@ impl Viewer {
                 "@copy" => menu.copy(),
                 "@add-to-chat" => menu.command("Add to Chat", Offer::Command(Command::AddToChat), "l", super::menu::SHIFTED),
                 _ if title.is_empty() => menu.rule(),
-                _ => menu.choose(title, holds, Offer::Pick(terminal, key)),
+                // A choice that needs saying says what it does under its name.
+                _ => match title.split_once('\n') {
+                    Some((name, line)) => menu.choose_with(name, line, holds, Offer::Pick(terminal, key)),
+                    None => menu.choose(title, holds, Offer::Pick(terminal, key)),
+                },
             }
         }
         self.offer_at(view, menu, Some(under));

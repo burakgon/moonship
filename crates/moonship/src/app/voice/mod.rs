@@ -427,8 +427,6 @@ pub enum Hit {
     Done,
     /// What a note offers: System Settings.
     Act,
-    /// Who hears, beside the microphone: a menu to choose another.
-    Who,
 }
 
 impl Hit {
@@ -441,7 +439,6 @@ impl Hit {
             Hit::Cancel => "Throw away what you said (Esc)".to_owned(),
             Hit::Done => format!("Stop and keep what you said ({KEY_SHOWN})"),
             Hit::Act => return None,
-            Hit::Who => "Who hears your words".to_owned(),
         })
     }
 
@@ -451,7 +448,6 @@ impl Hit {
             Hit::Cancel => "cancel",
             Hit::Done => "done",
             Hit::Act => "act",
-            Hit::Who => "who",
         }
     }
 }
@@ -588,8 +584,6 @@ pub struct Look {
     pub language: String,
     /// Heard elsewhere once stopped: the words come then, not as one talks.
     pub after: bool,
-    /// Who hears now, as the strip and the microphone's tip say it.
-    pub who: String,
 }
 
 /// What the settings show of talking: whether this Mac can, the
@@ -1801,8 +1795,6 @@ impl Voice {
             }
             Hit::Cancel => self.cancel(),
             Hit::Done => self.finish(false, now),
-            // The window offers its menu.
-            Hit::Who => {}
             Hit::Act => match self.note.take().and_then(|n| n.act) {
                 Some((_, RETRY)) => self.retry(names, waker, now),
                 Some((_, page)) => self.opening.push(page),
@@ -1851,8 +1843,7 @@ impl Voice {
             self.access = self.ear.as_ref().map(|e| (now, e.access()));
         }
         let refused = self.access.is_some_and(|(_, access)| matches!(access, (Access::Refused, _) | (_, Access::Refused)));
-        let who = self.hearer.as_ref().map(|h| h.name.clone()).unwrap_or_default();
-        let mut look = Look { offered: self.offered(), refused, hover: self.hover, who, ..Look::default() };
+        let mut look = Look { offered: self.offered(), refused, hover: self.hover, ..Look::default() };
         match &self.phase {
             Phase::Idle => {}
             Phase::Asking(_) => look.asking = true,

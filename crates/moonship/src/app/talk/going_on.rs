@@ -1,32 +1,23 @@
-//! The line above a chat's field while its plan stopped it and nothing
+//! The notice over a chat's field while its plan stopped it and nothing
 //! happened since: until when, and what can be done about it. Go On at the reset sends "continue"
 //! then, once, unless somebody writes first; Continue With starts another
 //! profile beside it now, handed what was said here, in its field to send.
 //! As T3 Code's usage-limit banner
 //! (`apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx`) and
 //! Orca's limit card (`native-chat/usage/NativeChatUsageLimitCard.tsx`),
-//! in Moonship's words. Said only where the agent told that its plan
-//! stopped the turn, and Go On only where it told when the plan starts
+//! in Moonship's words. Said where the agent told that its plan stopped
+//! the turn, or where the plan of the profile it runs in is used up as its
+//! computer reads it; Go On only where the agent told when the plan starts
 //! anew: Claude Code and Codex as chats; nothing is guessed of the rest.
 
-use super::text;
 use super::view::{Talk, Want};
-use crate::app::{
-    card::Paint,
-    glyphs::Style,
-    marks::{self, Tone},
-    renderer::Align,
-    sidebar::Rect,
-    theme::Theme,
-};
+use crate::app::sidebar::Rect;
 use crate::app::{connection::Connection, sidebar::Bar};
 use crate::chat::js::J;
 use desktop::window::{Mouse, MouseKind, Pointer, View};
 
 /// The words a chat goes on with, as its program sends them at a reset.
 const WORDS: &str = "continue";
-/// How high the line stands over the composer, in points.
-const HIGH: f64 = 40.;
 /// What is handed to the profile that goes on, at most, in bytes: what was
 /// said last is kept. T3 Code hands over 16,000 tokens at most
 /// (`packages/provider-core/src/server/handoffBudget.ts`); this is read
@@ -45,6 +36,9 @@ pub struct Plan {
     /// Now, in seconds since 1970, and the clock's offset.
     pub now: u64,
     pub offset: i64,
+    /// Its plan is used up as its computer reads it, until when where that
+    /// is told.
+    pub used_up: Option<Option<u64>>,
 }
 
 /// A control of the line.
@@ -60,16 +54,16 @@ pub enum Press {
     Carry,
 }
 
-/// The line's state between frames.
+/// The notice's state between frames.
 #[derive(Debug, Default)]
 pub struct Line {
     pub plan: Option<Plan>,
     /// Its buttons where they were drawn, with the words they said.
-    hits: Vec<(Press, Rect, String)>,
-    hover: Option<Press>,
+    pub(super) hits: Vec<(Press, Rect, String)>,
+    pub(super) hover: Option<Press>,
     pressed: Option<Press>,
     /// What it said last, for the description.
-    said: Option<(Rect, String)>,
+    pub(super) said: Option<(Rect, String)>,
 }
 
 /// The profile Terminal `id` runs in, as the window knows it now, with the
@@ -82,7 +76,8 @@ pub(super) fn plan_of(route: &Connection, bar: &Bar, id: u32) -> Option<Plan> {
     let fallback = new_tab::fallback_for(profiles, &profile.id, |id| route.reading(id), now)
         .and_then(|to| profiles.iter().find(|listed| listed.id == to))
         .map(|to| if to.agent == profile.agent { to.called().to_owned() } else { to.title.clone() });
-    Some(Plan { id: profile.id.clone(), name: profile.called().to_owned(), fallback, now, offset: new_tab::offset() })
+    let used_up = route.reading(&profile.id).as_ref().and_then(|told| new_tab::used_up(told, now));
+    Some(Plan { id: profile.id.clone(), name: profile.called().to_owned(), fallback, now, offset: new_tab::offset(), used_up })
 }
 
 impl Talk {
@@ -97,29 +92,38 @@ impl Talk {
         self.conv.state.get("goOn").and_then(|on| on.num("at"))
     }
 
-    /// Whether the line stands over the field: its plan stopped it, and
-    /// nothing runs or asks.
-    fn going_shown(&self) -> bool {
-        let quiet = self.conv.running().is_none() && !matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting");
-        quiet && !self.followed && (self.limit().is_some() || self.going_at().is_some())
+    /// That the plan of the profile it runs in is used up, as its computer
+    /// reads it, where the agent told nothing of it: no turn was stopped
+    /// for it yet, or it was told before this window began.
+    fn used_up_read(&self) -> Option<crate::plan_stop::PlanStop> {
+        use crate::plan_stop::{Case, PlanStop, called};
+        if self.limit().is_some() || self.going_at().is_some() {
+            return None;
+        }
+        let until = self.going.plan.as_ref()?.used_up?;
+        Some(PlanStop { case: Case::UsedUp, until, limit: called(None, None) })
     }
 
-    /// How high it stands, in points; none where it is not shown.
-    pub(super) fn going_height(&self) -> f64 {
-        if self.going_shown() { HIGH } else { 0. }
+    /// Whether the notice stands over the field: its plan stopped it, or is
+    /// used up, and nothing runs or asks.
+    pub(super) fn going_shown(&self) -> bool {
+        let quiet = self.conv.running().is_none() && !matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting");
+        quiet && !self.followed && (self.limit().is_some() || self.going_at().is_some() || self.used_up_read().is_some())
     }
 
     /// What it says, the same said shorter for a narrow column, and its
     /// controls with their words: the words of its plan's stop, as every
     /// place says them (`plan_stop`).
-    fn going_forms(&self) -> (String, String, Vec<(Press, String)>) {
+    pub(super) fn going_forms(&self) -> (String, String, Vec<(Press, String)>) {
         use crate::plan_stop::{Case, PlanStop};
         let plan = self.going.plan.clone().unwrap_or_default();
         let whose = if plan.name.is_empty() { "Its".to_owned() } else { format!("{}'s", plan.name) };
         let clock = |at: u64| crate::usage::when(at, plan.now, plan.offset);
-        let can = self.conv.state.arr("can").iter().any(|c| c.as_str() == Some("go-on"));
+        // Read, not told: nothing was stopped that could go on at the reset.
+        let read = self.used_up_read();
+        let can = read.is_none() && self.conv.state.arr("can").iter().any(|c| c.as_str() == Some("go-on"));
         let carry = (Press::Carry, plan.fallback.as_ref().map_or_else(|| "Continue With…".to_owned(), |to| format!("Continue with {to}")));
-        let Some(stop) = PlanStop::of_state(&self.conv.state) else { return (String::new(), String::new(), vec![carry]) };
+        let Some(stop) = PlanStop::of_state(&self.conv.state).or(read) else { return (String::new(), String::new(), vec![carry]) };
         let (now, until) = (plan.now, stop.until);
         let long = stop.long(now, &whose, &clock);
         let controls = match stop.case_at(now) {
@@ -141,65 +145,7 @@ impl Talk {
         (long, short, controls)
     }
 
-    /// Draws the line over the dock's top, `top`; where the dock's top is
-    /// then.
-    pub(super) fn paint_going(&mut self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32) -> i32 {
-        self.going.hits.clear();
-        self.going.said = None;
-        if !self.going_shown() {
-            return top;
-        }
-        let scale = p.scale;
-        let px = |v: f64| (v * scale).round() as i32;
-        let wide = |style: Style, words: &str| px(text::wide(style, words));
-        let c = &t.chrome;
-        let r = Rect { x: column.x, y: top - px(HIGH), width: column.width, height: px(HIGH - 6.) };
-        // A row of the window's, amber as the turn's line "Plan ran out" is
-        // (0.30): a plan used up is no failure, and nothing in it is red.
-        crate::app::look::group(p, r, t);
-        let amber = t.status_label("blocked");
-        p.fill(r, crate::app::theme::scale::GROUP, crate::app::card::tint(amber, 0x2e));
-        let (long, short, mut controls) = self.going_forms();
-        // The controls from the right. Where all does not fit, the words
-        // say it shorter first, then Continue says less, and last the
-        // words are cut.
-        let button = |words: &str| wide(Style::Quiet, words) + px(20.);
-        let room = |controls: &[(Press, String)]| controls.iter().map(|(_, words)| button(words) + px(6.)).sum::<i32>();
-        let fits = |words: &str, controls: &[(Press, String)]| px(12. + 14. + 8.) + wide(Style::Quiet, words) + px(8. + 5.) + room(controls) <= r.width;
-        let words = if fits(&long, &controls) { long } else { short };
-        if !fits(&words, &controls) {
-            for (press, words) in &mut controls {
-                if *press == Press::Carry {
-                    *words = "Continue…".to_owned();
-                }
-            }
-        }
-        let mut x = r.x + r.width - px(5.);
-        for (press, label) in controls.iter().rev() {
-            let w = button(label);
-            if x - w < r.x + px(30.) {
-                break;
-            }
-            x -= w;
-            let b = Rect { x, y: r.y + px(5.), width: w, height: r.height - px(10.) };
-            let lit = self.going.hover == Some(*press);
-            crate::app::look::button(p, b, label, None, crate::app::look::Kind::Plain, crate::app::look::State::hover(lit), t);
-            self.going.hits.push((*press, b, label.clone()));
-            x -= px(6.);
-        }
-        // The plan's ring, empty, then the words, as much as fits.
-        let ring = Rect { x: r.x + px(12.), y: r.y + (r.height - px(14.)) / 2, width: px(14.), height: px(14.) };
-        marks::ring(p, ring, 0., Tone::Warning, t);
-        let at = ring.x + ring.width + px(8.);
-        let room = (x - px(8.) - at).max(0);
-        if room > px(24.) {
-            p.text(Rect { x: at, y: r.y, width: room, height: r.height }, &words, Style::Quiet, Align::Start, c.label);
-        }
-        self.going.said = Some((r, words));
-        r.y
-    }
-
-    /// The line in words, for the description.
+    /// The notice in words, for the description.
     pub(super) fn describe_going(&self, out: &mut String) {
         use std::fmt::Write as _;
         let Some((r, words)) = &self.going.said else { return };

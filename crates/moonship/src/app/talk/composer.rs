@@ -114,11 +114,6 @@ pub struct Composer {
     /// Files of this computer a draft kept, to send on their way again.
     pub restore: Vec<J>,
     pub drag: Option<Drag>,
-    /// What the queue's cards can do, as the chat says, for the dock.
-    pub queue: QueueShown,
-    /// Whether the line over the queue has its room: a low window folds it
-    /// once every card is folded, unless it says why the queue is held.
-    pub queue_header: std::cell::Cell<bool>,
     /// Why the last send did not go.
     pub warning: Option<String>,
     /// What was sent and not yet answered, by its request's key: it comes
@@ -182,22 +177,6 @@ enum Written {
     Yes,
     Nowhere,
     Failed(String),
-}
-
-/// What the cards over the field can do, as the chat says now.
-#[derive(Debug, Clone, Default)]
-pub struct QueueShown {
-    /// The program sends one now, moves one, and takes one back into the
-    /// field to go back to its place (0.29).
-    pub moves: bool,
-    /// One sent now goes into the turn that runs, or begins one.
-    pub now: bool,
-    /// What each waiting message has besides words: files, pictures.
-    pub files: Vec<(usize, usize)>,
-    /// Return adds to the running turn (else it waits its turn), and the
-    /// agent works.
-    pub adds: bool,
-    pub working: bool,
 }
 
 /// Writes a draft's file whole, or not at all.
@@ -332,8 +311,6 @@ impl Composer {
             unkept: false,
             restore: vec![],
             drag: None,
-            queue: QueueShown::default(),
-            queue_header: std::cell::Cell::new(true),
             warning: None,
             in_flight: vec![],
             project: None,
@@ -652,22 +629,23 @@ impl Composer {
         true
     }
 
-    /// How high the dock is, in points: what stands over the composer, and
-    /// the composer. `most` cards of the queue are shown, the rest told in
-    /// a line; `held` says the queue's line over them.
-    pub fn height(&self, width: f64, queued: usize, most: usize, scale: f64) -> f64 {
-        self.card_height(width, scale) + super::queue::height(queued + usize::from(self.editing.as_ref().is_some_and(|e| e.id.is_none())), most, self.queue_open)
-    }
-
-    fn field_rows(&self, width: f64, scale: f64) -> f64 {
+    /// How many rows the field takes for `editor`'s words, `width` points
+    /// wide.
+    fn field_rows(editor: &Editor, width: f64, scale: f64) -> f64 {
         let px = (width - 26.) * scale;
-        (self.editor.rows(px.max(1.) as i32, scale) as f64).clamp(ROWS_LEAST, ROWS_MOST)
+        (editor.rows(px.max(1.) as i32, scale) as f64).clamp(ROWS_LEAST, ROWS_MOST)
     }
 
     /// The composer's card, in points.
     pub fn card_height(&self, width: f64, scale: f64) -> f64 {
+        self.card_height_with(width, scale, None)
+    }
+
+    /// The same, the field showing `field`'s words in place of its own.
+    pub fn card_height_with(&self, width: f64, scale: f64, field: Option<&Editor>) -> f64 {
         let quotes = super::queue::quotes_height(&self.quotes);
-        13. + if self.linked.is_some() { LINKED + LINKED_GAP } else { 0. } + if quotes > 0. { quotes + 9. } else { 0. } + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
+        let rows = Self::field_rows(field.unwrap_or(&self.editor), width, scale);
+        13. + if self.linked.is_some() { LINKED + LINKED_GAP } else { 0. } + if quotes > 0. { quotes + 9. } else { 0. } + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + rows * ROW + 8. + 32. + 10.
     }
 }
 
@@ -728,17 +706,14 @@ pub struct Dock {
     pub field: Rect,
     pub model: Rect,
     pub mode: Rect,
-    /// The permissions' chip and the plan switch.
+    /// What the agent may do, the chip whose menu has Plan First.
     pub access: Rect,
-    /// The top of what stands over the composer.
-    pub top: i32,
-    /// Where the cards of the queue begin and how high each is, for a drag.
-    pub queue_top: i32,
-    pub queue_row: i32,
     /// Whether the model's chip and what the agent may do are folded into
     /// "+", as on the phones, where the line under the field has no room
     /// for them.
     pub folded: bool,
+    /// What Send and the button beside it say, where they say it in words.
+    pub ways: [Option<&'static str>; 2],
 }
 
 /// What a press in the dock does.
@@ -748,7 +723,11 @@ pub enum Press {
     Plus,
     Model,
     Mode,
+    /// What Return does: send, or while the agent works and words are
+    /// written, into its turn or after it; the other way, as ⌘Return
+    /// does, beside it; and Stop.
     Send,
+    Other,
     Stop,
     /// A waiting message: its card, to change it, or to drag it; its
     /// buttons.
@@ -775,9 +754,8 @@ pub enum Press {
     Go,
     /// How full the conversation is: it only says so.
     Room,
-    /// What the agent may do, and planning first.
+    /// What the agent may do, and planning first in its menu.
     Access,
-    Plan,
     /// The drafts put aside in the project.
     Parked,
     /// The linked chip's ×, and the chip, to open it (0.31).
@@ -829,19 +807,22 @@ impl HeldBy {
 
 /// What the dock shows, as the chat knows it.
 pub struct Shown<'a> {
-    pub queued: Vec<(String, String)>,
     /// Each file's picture, where it is one and was made.
     pub thumbs: Vec<Option<u64>>,
-    /// How many queued rows there is room for.
-    pub queue_most: usize,
-    pub held: Option<String>,
     pub fresh: bool,
     pub can_send: bool,
+    /// The agent works and can be stopped: Stop stands at the line's end,
+    /// in Send's place while nothing is written, quiet beside it after.
     pub stop: bool,
+    /// While it works with words written: what Return does and what ⌘Return
+    /// does, by their names ("Send Now", "Queue"), where both can be done.
+    pub ways: Option<[&'static str; 2]>,
+    /// Words the field shows in place of its own: one's own answer to a
+    /// question the card over it asks.
+    pub field: Option<&'a Editor>,
     pub options: &'a J,
     /// The tokens the conversation holds, and how many it may.
     pub full: Option<(f64, f64)>,
-    pub lost: Option<&'a str>,
     pub placeholder: &'a str,
     /// Who it is held by, where that is known: the model chip shows the
     /// agent's tile, and the account and what it has left.
@@ -866,16 +847,17 @@ impl Composer {
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
         let width = f64::from(column.width) / scale;
-        let card_h = px(self.card_height(width, scale));
+        let card_h = px(self.card_height_with(width, scale, shown.field));
         let mut card = Rect { x: column.x, y: foot - card_h, width: column.width, height: card_h };
         if shown.fresh {
             card.y = foot - (foot - column.y) / 2 - card_h / 2 + px(20.);
         }
         let mut hits = vec![];
-        // The queue, over the composer, the next to go at its top.
-        let laid = super::queue::paint(p, t, self, column, card.y - px(6.), shown, hover);
-        hits.extend(laid.hits);
-        let top = laid.top;
+        // Over the card: what is said over the field stands higher. What
+        // waits stands at the conversation's end.
+        let top = card.y - px(6.);
+        // The field's words: its own, or one's own answer to a question.
+        let editor = shown.field.unwrap_or(&self.editor);
         // The composer's card.
         let dark = t.is_dark();
         p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
@@ -910,10 +892,10 @@ impl Composer {
             hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.picture() && !f.there && f.pasted.is_none())).map(|(n, tile)| (Press::MarkUp(n), tile)));
             inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
-        let rows = self.field_rows(width, scale);
+        let rows = Self::field_rows(editor, width, scale);
         let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(26.), height: px(rows * ROW) };
-        let caret = self.editor.draw_focused(p, field, t, "", focused);
-        if self.text().is_empty() && self.editor.field.composing.is_empty() && self.editor.heard.is_none() {
+        let caret = editor.draw_focused(p, field, t, "", focused);
+        if editor.field.value.is_empty() && editor.field.composing.is_empty() && editor.heard.is_none() {
             p.text(Rect { height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
         }
         hits.push((Press::Field, field));
@@ -962,7 +944,18 @@ impl Composer {
         let percent = full.map(|(used, of)| format!("{}%", (used / of * 100.).round().clamp(0., 100.)));
         let full_w = percent.as_deref().map_or(0., |n| 22. + 4. + text::wide(Style::Note, n) + 4.);
         let send_w = if self.starts { start_width() } else { 32. };
-        let room = f64::from(card.x + card.width - px(10. + send_w + 8. + full_w + crate::app::voice::room()) - x) / scale - parked_w;
+        // While the agent works with words written: Stop, quiet, then both
+        // ways by their names, the one Return takes in the accent; where
+        // they have no room, the quiet Stop and Send's arrow.
+        let typed_stop = shown.stop && shown.can_send;
+        let room_left = |right: f64| f64::from(card.x + card.width - px(10. + right + 8. + full_w + crate::app::voice::room()) - x) / scale - parked_w;
+        let ways = shown.ways.filter(|w| typed_stop && room_left(ways_width(w)) >= 0.);
+        let right_w = match ways {
+            Some(w) => ways_width(&w),
+            None if typed_stop => 32. + 8. + 32.,
+            None => send_w,
+        };
+        let room = room_left(right_w);
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -1020,13 +1013,11 @@ impl Composer {
             x += r.width + px(4.);
         }
         if let Some(access) = access.as_ref().filter(|_| !folded) {
-            let (r, plan) = access.paint(p, t, Rect { x, ..chip }, icon_mode, hover);
-            hits.push((Press::Access, r));
-            access_r = r;
-            x = r.x + r.width + px(4.);
-            if let Some(plan) = plan {
-                hits.push((Press::Plan, plan));
-                x = plan.x + plan.width + px(4.);
+            let r = access.paint(p, t, Rect { x, ..chip }, icon_mode, hover);
+            if r.width > 0 {
+                hits.push((Press::Access, r));
+                access_r = r;
+                x = r.x + r.width + px(4.);
             }
         }
         if let Some(o) = mode_o.as_ref().filter(|_| !folded) {
@@ -1050,9 +1041,12 @@ impl Composer {
             mode = r;
         }
         let send = Rect { x: card.x + card.width - px(10. + send_w), y: card.y + card.height - px(10. + 32.), width: px(send_w), height: px(32.) };
+        // Where the buttons at the line's end begin: the microphone and
+        // what else stands there go left of them.
+        let group = Rect { x: card.x + card.width - px(10. + right_w), ..send };
         // The microphone, left of Send; while it listens here, its strip
         // over the line of controls.
-        let here = self.editor.heard.is_some();
+        let here = editor.heard.is_some();
         // While one talks the chips stay in sight where the strip has room
         // after them (0.30): it begins where they end.
         let chips_end = [plus, model, mode, access_r].iter().filter(|r| r.width > 0).map(|r| r.x + r.width).max().unwrap_or(card.x);
@@ -1062,13 +1056,13 @@ impl Composer {
         // panels, and a draft's warning above talking's word: none lies
         // over another.
         let lifted = top - px(shown.over);
-        let right = crate::app::voice::dock(p, t, strip_from, lifted, send, here, tint(super::view::composer_face(t), 0xff));
+        let right = crate::app::voice::dock(p, t, strip_from, lifted, group, here, tint(super::view::composer_face(t), 0xff));
         let over_note = if crate::app::voice::noted(here) { px(44.) } else { 0 };
         // The ring and the parked drafts go left of the microphone, and
         // none of them is drawn or pressed under its strip.
         let covered = crate::app::voice::covers(here);
         if covered && !keeps {
-            hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode | Press::Access | Press::Plan));
+            hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode | Press::Access));
         }
         let mut right = right - px(6.);
         if let (Some((used, of)), Some(n)) = (full.filter(|_| !covered), percent.as_deref()) {
@@ -1098,30 +1092,36 @@ impl Composer {
             p.sized(Rect { x: r.x + px(8.), width: px(15.), ..r }, Icon::File, 14., ink);
             p.text(Rect { x: r.x + px(8. + 15. + 5.), width: r.width - px(8. + 15. + 5.), ..r }, &parked_words, Style::Quiet, Align::Start, ink);
             hits.push((Press::Parked, r));
-            right = r.x - px(4.);
         }
-        // What Return does now, while the agent works and words wait to go,
-        // where there is room for it.
-        // One line, always while it works (0.30): the placeholder says it
-        // no more.
-        if !covered && (runs || self.queue.working && self.editing.is_none() && !shown.fresh) {
-            let says = if runs {
-                "↩ runs it in the workspace"
-            } else if self.queue.adds {
-                "↩ adds to this turn · ⌘↩ sends after it"
-            } else if self.queue.now {
-                "↩ sends after it · ⌘↩ adds to this turn"
-            } else {
-                "↩ sends after it"
-            };
-            let w = px(text::wide(Style::Note, says));
-            if right - w - px(8.) > x {
-                p.text(Rect { x: right - w - px(4.), width: w + 2, ..chip }, says, Style::Note, Align::Start, c.tertiary);
-            }
-        }
-        if shown.stop {
+        let mut said = [None, None];
+        if let Some([main, other]) = ways {
+            // Stop, quiet; the other way; what Return does, in the accent.
+            let high = chip.height;
+            let main_w = px(super::asking::button_width(main, RETURN_KEY, true));
+            let main_r = Rect { x: card.x + card.width - px(10.) - main_w, y: chip.y, width: main_w, height: high };
+            let other_w = px(super::asking::button_width(other, OTHER_KEY, false));
+            let other_r = Rect { x: main_r.x - px(12.) - other_w, width: other_w, ..main_r };
+            let stop = Rect { x: other_r.x - px(12. + 32.), width: px(32.), ..send };
+            quiet_stop(p, t, stop, hover == Some(&Press::Stop));
+            hits.push((Press::Stop, stop));
+            super::asking::button(p, t, other_r, other, OTHER_KEY, crate::app::look::Kind::Plain, hover == Some(&Press::Other), false);
+            hits.push((Press::Other, other_r));
+            super::asking::button(p, t, main_r, main, RETURN_KEY, crate::app::look::Kind::Main, hover == Some(&Press::Send), false);
+            hits.push((Press::Send, main_r));
+            said = [Some(main), Some(other)];
+        } else if typed_stop {
+            // No room for their names: Stop, quiet, beside Send's arrow.
+            let stop = Rect { x: send.x - px(8. + 32.), width: px(32.), ..send };
+            quiet_stop(p, t, stop, hover == Some(&Press::Stop));
+            hits.push((Press::Stop, stop));
+            let accent = t.accent();
+            let ink = if hover == Some(&Press::Send) { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
+            p.fill(send, 16., tint(ink, 0xff));
+            p.sized(send, Icon::Send, 16., [0xff; 3]);
+            hits.push((Press::Send, send));
+        } else if shown.stop {
             p.fill(send, 16., tint(c.label, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
-            p.fill(Rect { x: send.x + px(10.), y: send.y + px(10.), width: px(12.), height: px(12.) }, 3., tint(t.background, 0xff));
+            p.fill(Rect { x: send.x + px(12.), y: send.y + px(12.), width: px(8.), height: px(8.) }, 2., tint(t.background, 0xff));
             hits.push((Press::Stop, send));
         } else if self.starts {
             // "Start" in words with its arrow, as the New workspace page
@@ -1149,14 +1149,15 @@ impl Composer {
             p.fill(send, 16., c.tile);
             p.sized(send, Icon::Send, 16., c.tertiary);
         }
-        if let Some(why) = shown.lost {
-            let r = Rect { x: card.x, y: lifted - over_note - px(24.), width: card.width, height: px(20.) };
-            p.text(r, why, Style::Message, Align::Center, c.tertiary);
-        } else if let Some(why) = &self.warning {
+        // The New workspace page says why over its field; a chat says it in
+        // the notice line over its own.
+        if self.starts
+            && let Some(why) = &self.warning
+        {
             let r = Rect { x: card.x, y: lifted - over_note - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.status[2]);
         }
-        (Dock { card, field, model, mode, access: access_r, top, queue_top: laid.cards_top, queue_row: laid.row, folded }, hits, focused.then_some(caret))
+        (Dock { card, field, model, mode, access: access_r, folded, ways: said }, hits, focused.then_some(caret))
     }
 
     /// The menu of files or commands floats over what stands there, so it
@@ -1180,6 +1181,23 @@ pub fn face(t: &Theme) -> [u8; 3] {
 /// How wide "Start" is with its arrow, in points.
 fn start_width() -> f64 {
     12. + text::wide(Style::Tab, "Start") + 6. + 14. + 12.
+}
+
+/// The keys the two ways are taken by, as their buttons say them.
+const RETURN_KEY: &str = "↩";
+const OTHER_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+↩" } else { "⌘↩" };
+
+/// How wide Stop and the two ways are together, in points.
+fn ways_width(ways: &[&str; 2]) -> f64 {
+    32. + 12. + super::asking::button_width(ways[1], OTHER_KEY, false) + 12. + super::asking::button_width(ways[0], RETURN_KEY, true)
+}
+
+/// Stop beside what is written: a quiet disc, its square in the label's
+/// ink.
+fn quiet_stop(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool) {
+    let c = &t.chrome;
+    p.fill(r, 16., tint(c.label, if lit { 0x26 } else { 0x16 }));
+    p.fill(Rect { x: r.x + p.px(12.), y: r.y + p.px(12.), width: p.px(8.), height: p.px(8.) }, 2., tint(c.label, 0xff));
 }
 
 /// The chip of what the work is linked to, from `x` on: an issue's or a
@@ -1407,7 +1425,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((40., crate::app::marks::Tone::Plain)) };
-            let shown = Shown { queued: vec![], thumbs: vec![], queue_most: 0, held: None, fresh: true, can_send: false, stop: false, options: &options, full: None, lost: None, placeholder: "", who: Some(who), over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
             let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
             let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false);
             let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;

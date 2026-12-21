@@ -74,6 +74,11 @@ pub trait Panel {
     fn tick(&mut self) -> (bool, Option<std::time::Instant>) {
         (false, None)
     }
+    /// What the part under the pointer at `x`, `y` (pixels) says in its
+    /// tip, where it is drawn with no words or with fewer than it does.
+    fn tip(&self, _x: f64, _y: f64) -> Option<String> {
+        None
+    }
     /// Lines for the control channel's `describe`, each beginning with its
     /// part's name, in pixels as every line is.
     fn describe(&self, r: Rect, out: &mut String);

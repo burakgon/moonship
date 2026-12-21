@@ -84,8 +84,6 @@ pub(super) enum Offer {
     /// A key for a service of another computer, typed next: the computer
     /// and the service.
     VoiceKey(String, String),
-    /// Settings, at talking.
-    VoiceSettings,
     /// A model deleted from this computer.
     VoiceDelete(String),
     /// The field of a model named by hand, by its place.
@@ -262,8 +260,12 @@ impl Menu {
         }
     }
 
+    /// Its rows as they are drawn: for where it goes.
+    pub(super) fn lines(&self) -> Vec<crate::app::popup::Line> {
+        floating::lines(&self.items, &self.looks)
+    }
+
     /// An item that opens `sub` beside it.
-    #[allow(dead_code)]
     pub(super) fn sub(&mut self, title: impl Into<String>, sub: Menu) {
         let offset = self.offers.len() as isize;
         let mut items = sub.items;
@@ -1079,7 +1081,6 @@ impl Viewer {
                 }
             }
             Offer::VoiceKey(computer, service) => self.voice_remote_key(view, computer, service),
-            Offer::VoiceSettings => drop(self.settings_section(view, "voice")),
             Offer::VoiceDelete(id) => self.voice_delete(view, &id),
             Offer::VoiceRemoteDownload(computer, id) => self.voice_remote_download(view, computer, id),
             Offer::VoiceTypeModel(i) => {

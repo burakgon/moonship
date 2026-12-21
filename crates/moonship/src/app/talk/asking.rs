@@ -11,6 +11,7 @@ use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
+    look::{Kind, State},
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::Theme,
@@ -39,13 +40,11 @@ const CLICK: Duration = Duration::from_millis(400);
 pub enum Pick {
     /// An approval's choice, by its id.
     Choice(String),
-    /// An option of the question shown, by its place; "Something else".
+    /// An option of the question shown, by its place. One's own words are
+    /// written in the field under the card.
     Option(usize),
-    Own,
     Skip,
     Answer,
-    /// The plan, opened or closed.
-    Plan,
     /// The agent's own program, to sign in in.
     SignIn,
 }
@@ -228,20 +227,6 @@ impl Talk {
         self.conv.state.arr("asks").iter().filter_map(|id| id.as_str()).find_map(|id| self.conv.get(id)).filter(|i| i.str("state") == "open")
     }
 
-    /// Whether the plan's line stands over the card.
-    pub fn plan_shown(&self) -> bool {
-        self.plan().is_some() && !self.plan_hidden.get()
-    }
-
-    /// The plan of the turn that runs, if it has one.
-    fn plan(&self) -> Option<&super::model::Item> {
-        if self.reading.holds_plan() {
-            return None;
-        }
-        let turn = self.conv.running()?.id.clone();
-        self.conv.items.iter().rev().find(|i| i.kind == "plan" && i.turn.as_deref() == Some(turn.as_str()))
-    }
-
     /// Keeps where the person is in the card asked now; a new card starts
     /// guarded when keys came just before it.
     /// The same question told anew, under another id or after a moment
@@ -385,14 +370,7 @@ impl Talk {
 
     /// How high the cards over the composer are, in points.
     pub fn cards_height(&self, width: f64, scale: f64) -> f64 {
-        let mut h = if self.conv.state.flag("signin") { 40. } else { 0. };
-        if let Some(plan) = self.plan().filter(|_| !self.plan_hidden.get()) {
-            h += if self.plan_open { 19. + 26. * plan.j.arr("steps").len() as f64 + 6. } else { 30. + 6. };
-        }
-        if let Some(ask) = self.open_ask() {
-            h += card_height(ask, self.asking.as_ref(), width, scale, self.code_room.get()) + 8.;
-        }
-        h
+        self.open_ask().map_or(0., |ask| card_height(ask, self.asking.as_ref(), width, scale, self.code_room.get()) + 8.)
     }
 
     /// Answers an approval with one of its choices. With a no goes what is
@@ -444,7 +422,7 @@ impl Talk {
     /// Whether a press on `pick` now is for the card as it is: not for the
     /// one before it, nor for one whose answer is on its way.
     pub(super) fn takes_press(&self, pick: &Pick) -> bool {
-        let elsewhere = matches!(pick, Pick::Plan | Pick::SignIn) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
+        let elsewhere = matches!(pick, Pick::SignIn) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
         elsewhere || !self.on_its_way() && !self.under_the_press()
     }
 
@@ -463,10 +441,8 @@ impl Talk {
                 }
             }
             Pick::Option(n) => self.option(*n),
-            Pick::Own => self.write_own(),
             Pick::Skip => self.skip_question(),
             Pick::Answer => self.answer_question(),
-            Pick::Plan => self.plan_open = !self.plan_open,
             Pick::SignIn => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
@@ -538,11 +514,11 @@ impl Talk {
         self.question_key(key, scale)
     }
 
-    /// Draws the plan and the card over the composer, upwards from `foot`;
-    /// what can be pressed, and the top of what was drawn. `card_only`
-    /// draws the card alone, again, over a Pane faded for not having the
-    /// keys: a card that waits stands out there too.
-    pub fn paint_cards(&mut self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, foot: i32, card_only: bool) -> (Vec<(Pick, Rect)>, i32) {
+    /// Draws the card over the composer, upwards from `foot`; what can be
+    /// pressed, and the top of what was drawn. It is drawn again, alone,
+    /// over a Pane faded for not having the keys: a card that waits stands
+    /// out there too.
+    pub fn paint_cards(&mut self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, foot: i32) -> (Vec<(Pick, Rect)>, i32) {
         let scale = p.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let c = t.chrome;
@@ -663,82 +639,30 @@ impl Talk {
                         p.text(Rect { x: inner.x, y: at + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Entry, Align::Start, c.secondary);
                     }
                 }
-                // The buttons at the foot: the main one first, then the no;
-                // when they do not go on one row, the others under them.
+                // The buttons at the foot, side by side: the main one first,
+                // the no last; when they do not go on one row, the main one
+                // and the no, and the others under them.
                 let choices = self.choices();
                 let mut top = f64::from(card.height) / scale - 14. - a.buttons();
                 let wrapped = a.rows.len() > 1;
+                let no = |n: &usize| choices.get(*n).is_some_and(|c| c.3);
                 for (ns, tall) in a.rows.iter().zip(&a.tall) {
                     let row = Rect { x: inner.x, y: card.y + px(top), width: inner.width, height: px(*tall) };
                     top += tall + 8.;
                     let mut x = row.x;
-                    for &n in ns {
+                    let order: Vec<usize> = if wrapped { ns.clone() } else { ns.iter().filter(|n| !no(n)).chain(ns.iter().filter(|n| no(n))).copied().collect() };
+                    for n in order {
                         let Some((id, name, main, is_no)) = choices.get(n).cloned() else { continue };
                         let (name, key) = if is_no { (no_name(&ask, &name), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
                         let w = px(button_width(&name, key, main)).min(row.width);
-                        // On one row the no stands at its end, whatever comes after.
-                        let end = is_no && !wrapped;
-                        let b = Rect { x: if end { row.x + row.width - w } else { x }, width: w, ..row };
-                        button(p, t, b, &name, key, main, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
+                        let b = Rect { x, width: w, ..row };
+                        button(p, t, b, &name, key, if main { Kind::Main } else { Kind::Plain }, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
                         hits.push((Pick::Choice(id), b));
-                        if !end {
-                            x = b.x + b.width + px(7.);
-                        }
+                        x = b.x + b.width + px(7.);
                     }
                 }
             } else if let Some(q) = question {
                 self.paint_question(p, t, &ask, &q, card, natural, &mut hits);
-            }
-        }
-        if card_only {
-            return (hits, y);
-        }
-        if self.conv.state.flag("signin") {
-            let r = Rect { x: column.x, y: y - px(6.) - px(34.), width: column.width, height: px(34.) };
-            p.fill(r, 11., tint(c.status[2], 0x1a));
-            let says = format!("{} is not signed in on this computer.", self.conv.agent_name());
-            let go = "Sign In in Terminal";
-            let gw = text::wide(Style::Heading, go) + 26.;
-            p.sized(Rect { x: r.x + px(12.), width: px(15.), ..r }, Icon::Question, 15., c.status[2]);
-            p.text(Rect { x: r.x + px(36.), width: r.width - px(36. + gw + 12.), ..r }, &says, Style::Quiet, Align::Start, c.label);
-            let b = Rect { x: r.x + r.width - px(gw + 4.), y: r.y + px(3.), width: px(gw), height: px(28.) };
-            button(p, t, b, go, "", false, hover.as_ref() == Some(&Pick::SignIn), false);
-            hits.push((Pick::SignIn, b));
-            y = r.y;
-        }
-        if let Some(plan) = self.plan().cloned().filter(|_| !self.plan_hidden.get()) {
-            let steps = plan.j.arr("steps");
-            let doing = steps.iter().position(|s| s.str("state") == Some("doing")).or_else(|| steps.iter().position(|s| s.str("state") != Some("done"))).unwrap_or(steps.len().saturating_sub(1));
-            if self.plan_open {
-                let h = px(19. + 26. * steps.len() as f64);
-                let r = Rect { x: column.x, y: y - px(6.) - h, width: column.width, height: h };
-                p.fill(r, 13., tint(c.label, 0x0d));
-                for (k, s) in steps.iter().enumerate() {
-                    let row = Rect { x: r.x + px(12.), y: r.y + px(9. + 26. * k as f64), width: r.width - px(24.), height: px(26.) };
-                    let state = s.str("state").unwrap_or_default();
-                    let icon = Rect { width: px(15.), ..row };
-                    match state {
-                        "done" => p.sized(icon, Icon::Complete, 15., c.tertiary),
-                        "doing" => p.sized(icon, Icon::Spinner(self.spin), 15., t.accent()),
-                        _ => p.sized(icon, Icon::Dot, 15., c.tertiary),
-                    }
-                    p.text(Rect { x: row.x + px(24.), width: row.width - px(24.), ..row }, s.str("text").unwrap_or_default(), Style::Quiet, Align::Start, if state == "done" { c.tertiary } else { c.label });
-                }
-                hits.push((Pick::Plan, r));
-                y = r.y;
-            } else {
-                let r = Rect { x: column.x, y: y - px(6.) - px(30.), width: column.width, height: px(30.) };
-                p.fill(r, 11., tint(c.label, if hover.as_ref() == Some(&Pick::Plan) { 0x14 } else { 0x0d }));
-                let icon = Rect { x: r.x + px(12.), width: px(14.), ..r };
-                p.sized(icon, Icon::Spinner(self.spin), 14., t.accent());
-                let words = steps.get(doing).and_then(|s| s.str("text")).unwrap_or_default();
-                let count = format!("{} of {}", doing + 1, steps.len());
-                let cw = px(text::wide(Style::Figure, &count));
-                p.text(Rect { x: r.x + px(35.), width: r.width - px(35. + 40.) - cw, ..r }, words, Style::Tab, Align::Start, c.label);
-                p.text(Rect { x: r.x + r.width - px(12. + 16.) - cw, width: cw + 2, ..r }, &count, Style::Figure, Align::Start, c.tertiary);
-                p.sized(Rect { x: r.x + r.width - px(12. + 12.), width: px(12.), ..r }, Icon::Right, 12., c.tertiary);
-                hits.push((Pick::Plan, r));
-                y = r.y;
             }
         }
         (hits, y)
@@ -759,8 +683,12 @@ impl Talk {
             if let Some(said) = asking.and_then(|a| a.said.as_deref()) {
                 let _ = writeln!(out, "talk-refused {} 0 0 0 0 {said}", ask.id);
             }
+            // One's own words, in the field under the card.
+            if let Some(r) = self.own_field().map(|_| self.dock.field).filter(|_| !self.writing_own()) {
+                let _ = writeln!(out, "talk-card own {} {} {} {}", r.x, r.y, r.width, r.height);
+            }
             if let Some((a, own)) = asking.and_then(|a| Some((a, a.own.get(question).filter(|own| own.on || !own.blank())?))) {
-                let r = self.own_place;
+                let r = self.dock.field;
                 let _ = writeln!(out, "talk-own {} {} {} {} {} {} {}", ask.id, r.x, r.y, r.width, r.height, if a.writing { "written" } else if own.on { "kept" } else { "left" }, own.words.field.value.replace('\n', "⏎"));
             }
         }
@@ -777,10 +705,8 @@ impl Talk {
             let name = match pick {
                 Pick::Choice(id) => format!("choice-{id}"),
                 Pick::Option(n) => format!("option-{}", n + 1),
-                Pick::Own => "own".into(),
                 Pick::Skip => "skip".into(),
                 Pick::Answer => "answer".into(),
-                Pick::Plan => "plan".into(),
                 Pick::SignIn => "sign-in".into(),
             };
             let _ = writeln!(out, "talk-card {name} {} {} {} {}", r.x, r.y, r.width, r.height);
@@ -802,14 +728,15 @@ fn no_name(ask: &super::model::Item, name: &str) -> String {
 
 /// How high a card is for a column `width` points wide, with room for
 /// at most `room` rows of an approval's command.
-fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, scale: f64, room: Option<usize>) -> f64 {
+/// How high a card is, in points: one's own words for a question are in
+/// the field under it, so the scale changes nothing of it.
+fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _scale: f64, room: Option<usize>) -> f64 {
     if ask.str("of") == "allow" {
         let a = Approval::of(ask, width);
         return a.height(a.shown(room));
     }
     let question = ask.j.arr("questions").get(asking.map_or(0, |a| a.question)).cloned().unwrap_or_default();
-    let own = question.flag("own").then(|| asking.and_then(|a| a.own.get(a.question)).map_or(1, |own| own.rows(width, scale)));
-    Laid::of(&question, width).height(own, said_lines(asking, width).len())
+    Laid::of(&question, width).height(said_lines(asking, width).len())
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main
@@ -890,17 +817,23 @@ fn name_lines(name: &str, width: f64) -> Vec<String> {
     if button_width(name, "", false) <= width { vec![name.to_owned()] } else { text::wrap_words(name, Style::Heading, width - 26.) }
 }
 
+/// A card's button: the answer the card is for is the blue main action
+/// (`Kind::Main`), white words on the accent; the others plain, or quiet
+/// as Skip is. Its words on two lines where one is too narrow, and its key
+/// after them, fainter.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key: &str, main: bool, lit: bool, guard: bool) {
+pub(super) fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key: &str, kind: Kind, lit: bool, guard: bool) {
     let c = &t.chrome;
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
-    // The window's button's face: the answer the card is for in the
-    // label's ink; its words on it, on two lines where one is too narrow.
-    use crate::app::look::{Kind, State};
+    let main = kind == Kind::Main;
     let state = State { hover: lit, off: main && guard, ..State::REST };
-    crate::app::look::button(p, r, "", None, if main { Kind::Primary } else { Kind::Plain }, state, t);
-    let (face, ink) = if main { (c.label, t.plane(0)) } else { (t.plane(2), c.label) };
+    crate::app::look::button(p, r, "", None, kind, state, t);
+    let (face, ink) = match kind {
+        Kind::Main => (t.accent(), [0xff; 3]),
+        Kind::Quiet => (t.plane(1), if lit { c.label } else { c.secondary }),
+        _ => (t.plane(2), c.label),
+    };
     let lines = name_lines(name, f64::from(r.width + 1) / scale);
     if key.is_empty() && lines.len() > 1 {
         let top = r.y + (r.height - px(17.) * lines.len() as i32) / 2;

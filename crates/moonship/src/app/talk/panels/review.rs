@@ -45,10 +45,6 @@ impl Kind for Review {
         }
     }
 
-    fn keys(&self) -> &'static str {
-        "↩ reviews it"
-    }
-
     fn lines(&self) -> Vec<Line> {
         let Some(told) = &self.told else { return vec![] };
         let mut lines = vec![];

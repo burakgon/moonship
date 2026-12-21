@@ -4,9 +4,9 @@
 //! review; its keys (⌥T for thinking, ⌃B to put a command in the
 //! background, ⌃T for the to-dos; Shift-Tab is the field's, `next_access`,
 //! which never lands on Full Access); and a line that begins
-//! with `!`, run in the workspace. Each panel opens from its name on the
-//! line above the field (0.30, `line`), from the `/` list and from the View
-//! menu's Agent heading (FOR-NEIGHBOURS.md of `parity`).
+//! with `!`, run in the workspace. Each panel opens from the chat head's
+//! "…", under Agent, from the `/` list and from the View menu's Agent
+//! heading (FOR-NEIGHBOURS.md of `parity`).
 
 mod agents;
 pub mod line;
@@ -330,6 +330,11 @@ impl crate::app::talk::Talks {
         Ok(())
     }
 
+    /// The agent's panels the chat of Terminal `id` has: for the head's
+    /// "…", each with its words, the open one ticked.
+    pub fn panels(&self, route: &crate::app::connection::Connection, id: u32) -> Vec<(&'static str, String, bool)> {
+        self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).map(Talk::agent_panels).unwrap_or_default()
+    }
 }
 
 /// The conversation is read (`ready`): a panel opened before is asked for
@@ -338,14 +343,4 @@ pub fn read(talk: &mut Talk) {
     let Some(of) = talk.panel.as_ref().filter(|o| o.reading).map(|o| o.of) else { return };
     talk.panel = None;
     open(talk, of);
-}
-
-/// An answer to a request of the chat's: how many MCP servers it names,
-/// kept for the line.
-pub fn heard(talk: &mut Talk, request: &J, answer: &J) {
-    if request.str("do") == Some("look") && request.str("at") == Some(MCP)
-        && let Some(n) = line::servers(answer)
-    {
-        talk.reading.mcp = Some(n);
-    }
 }

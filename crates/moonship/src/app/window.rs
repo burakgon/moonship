@@ -4153,7 +4153,7 @@ impl Viewer {
     /// The find bar of the Pane keys go to, laid out, if it is open.
     fn find_bar(&self) -> Option<FindBar> {
         let pane = self.panes.get(self.focused).filter(|pane| pane.finding().is_some() || pane.copying())?;
-        Some(FindBar::new(pane.at, pane.room, self.glyphs.scale))
+        Some(FindBar::new(self.find_at(pane), pane.room, self.glyphs.scale))
     }
 
     /// A key pressed while the find bar is open: return finds further up,

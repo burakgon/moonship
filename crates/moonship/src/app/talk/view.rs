@@ -171,19 +171,16 @@ pub struct Talk {
     pub(super) dock_pressed: Option<super::composer::Press>,
     /// When a key or a word was last typed in it.
     pub typed: Option<Instant>,
-    /// Where the person is in the card the agent asks with, whether the
-    /// plan is open, and what of them can be pressed.
+    /// Where the person is in the card the agent asks with, and what of
+    /// it can be pressed.
     pub(super) asking: Option<super::asking::Asking>,
     /// When a card was last answered here.
     pub(super) answer_sent: Option<Instant>,
-    pub(super) plan_open: bool,
     pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
     pub(super) card_hover: Option<super::asking::Pick>,
     pub(super) card_pressed: Option<(Option<String>, super::asking::Pick)>,
-    /// Where one's own words are written on a question's card, and the caret
-    /// there; and those told of an ask that is gone, should they be refused.
-    pub(super) own_place: Rect,
-    pub(super) own_caret: Option<Rect>,
+    /// One's own words told of an ask that is gone, should they be
+    /// refused.
     pub(super) own_told: Option<(String, String)>,
     /// The question shown last, a question the agent no longer shows that
     /// stays in sight a moment, and questions that went with what was
@@ -203,13 +200,13 @@ pub struct Talk {
     pub(super) card_scroll: f64,
     pub(super) card_rect: Option<Rect>,
     pub(super) card_full: std::cell::Cell<f64>,
-    pub(super) queue_most: std::cell::Cell<usize>,
-    /// How wide the column was measured, how many rows of an approval's
-    /// command there is room for, and whether the plan gave its place.
+    /// What waits, at the conversation's end, as it was drawn last.
+    pub(super) slot: super::queue::Slot,
+    /// How wide the column was measured, and how many rows of an
+    /// approval's command there is room for.
     pub(super) card_width: std::cell::Cell<f64>,
     pub(super) code_room: std::cell::Cell<Option<usize>>,
-    pub(super) plan_hidden: std::cell::Cell<bool>,
-    /// The line of the agent's panels gave way, in a window too low for it
+    /// The line over the field gave way, in a window too low for it
     /// beside what is asked at the foot (0.30).
     pub(super) line_dropped: std::cell::Cell<bool>,
     /// Where the cards were drawn last: their column and their foot.
@@ -220,6 +217,9 @@ pub struct Talk {
     pub(super) whole_got: Option<String>,
     page: Option<String>,
     pub lost: Option<String>,
+    /// The notices over the field as they were drawn last: what each
+    /// tells, where it stands and its words.
+    pub(super) notices_said: Vec<(&'static str, Rect, String)>,
     pub hover: Option<Hit>,
     /// The item the pointer is over, where it can be copied; and what was
     /// copied last, which says so for a moment.
@@ -272,6 +272,8 @@ pub struct Talk {
     /// pointer is, for it to light what it is over.
     pub panel: Option<super::panel::Open>,
     pub panel_pointer: Option<(f64, f64)>,
+    /// What the open panel's part under the pointer says in its tip.
+    pub panel_tip: Option<String>,
     /// A picture being marked up in the chat's place (0.29).
     pub marking: Option<Box<super::marking::Marking>>,
     /// What taking back keeps of this chat (0.29).
@@ -352,12 +354,9 @@ impl Talk {
             typed: None,
             asking: None,
             answer_sent: None,
-            plan_open: false,
             card_hits: vec![],
             card_hover: None,
             card_pressed: None,
-            own_place: Rect::default(),
-            own_caret: None,
             own_told: None,
             shown_ask: None,
             lingering: None,
@@ -369,10 +368,9 @@ impl Talk {
             card_scroll: 0.,
             card_rect: None,
             card_full: std::cell::Cell::new(0.),
-            queue_most: std::cell::Cell::new(3),
+            slot: super::queue::Slot::default(),
             card_width: std::cell::Cell::new(720.),
             code_room: std::cell::Cell::new(None),
-            plan_hidden: std::cell::Cell::new(false),
             line_dropped: std::cell::Cell::new(false),
             cards_place: None,
             whole_asked: None,
@@ -386,6 +384,7 @@ impl Talk {
             asked: vec![],
             page: None,
             lost: None,
+            notices_said: vec![],
             hover: None,
             over: None,
             copied: None,
@@ -418,6 +417,7 @@ impl Talk {
             files_failed: 0,
             panel: None,
             panel_pointer: None,
+            panel_tip: None,
             marking: None,
         }
     }
@@ -613,7 +613,8 @@ impl Talk {
             self.bring(frame, &id);
         }
         let width = frame.width();
-        let height = self.rows(width).height;
+        // What waits stands after the last row, in the feed's room.
+        let height = self.rows(width).height + self.slot_height();
         let room = frame.height();
         let end = (height - room).max(0.);
         if self.follow {
@@ -1112,6 +1113,8 @@ impl Talk {
             drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
         }
         self.found_drawn = drawn;
+        let rows_height = built.height;
+        self.paint_slot(frame, p, t, px(origin + rows_height));
         p.marks.push(Mark::Clip(None));
         self.paint_reading(frame, p, t, spin);
         if self.jump_shown(end) {
@@ -1182,6 +1185,7 @@ impl Talk {
             return;
         }
         self.describe_writing(out);
+        self.describe_slot(out);
         self.describe_cards(out);
         let Some((_, built)) = &self.built else { return };
         let scale = frame.scale;

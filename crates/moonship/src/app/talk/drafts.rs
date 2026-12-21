@@ -300,6 +300,13 @@ impl Panel for Drafts {
         }
     }
 
+    fn tip(&self, x: f64, y: f64) -> Option<String> {
+        match self.hits.iter().find(|(_, r)| r.contains(x, y)).map(|(spot, _)| spot)? {
+            Spot::Close => Some(crate::app::look::CLOSE_TIP.to_owned()),
+            _ => None,
+        }
+    }
+
     fn mouse(&mut self, m: &Mouse, _r: Rect) -> Reply {
         let spot = self.hits.iter().find(|(_, b)| b.contains(m.x, m.y)).map(|(s, _)| *s);
         match m.kind {

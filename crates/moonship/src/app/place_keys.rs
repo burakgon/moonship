@@ -222,13 +222,13 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
-        source: Source::Copied("app/talk/writing.rs:878 (Talk::key), app/talk/panels/mod.rs:178 (key)"),
+        source: Source::Copied("app/talk/writing.rs:909 (Talk::key), app/talk/panels/mod.rs:176 (key)"),
         rows: &[
             row(&[RET], "Send; while the agent works, wait its turn or go at once, as Settings say"),
             row(&[k(RETURN, SHIFT)], "Begin a new line"),
             row(&[k(RETURN, COMMAND)], "Do the other of Return: go at once, or wait its turn").when("while the agent works").ctrl(),
             row(&[ESC], "Close the menu, put back the message being changed or the one brought back"),
-            row(&[ESC], "Stop the agent").when("with nothing written, while it works"),
+            row(&[ESC], "Stop the agent; what is written stays").when("while it works"),
             row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask Before Edits, Accept Edits, Plan First, Auto").when("where the agent has them"),
             row(&ARROWS, "Bring back a message sent before, or after").when("on the field's first or last line"),
             row(&[k("s", COMMAND)], "Put the draft aside in the project's list").ctrl(),
@@ -241,7 +241,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "chat-menus",
         name: "The field's menus and panels",
-        source: Source::Copied("app/talk/writing.rs:955, app/talk/panels/sheet.rs:572"),
+        source: Source::Copied("app/talk/writing.rs:927, app/talk/panels/sheet.rs:585"),
         rows: &[
             row(&ARROWS, "Go through the menu's choices").when("with a menu of / or @ open"),
             row(&[k(TAB, 0), RET], "Take the choice; a command that needs nothing more runs").when("with a menu of / or @ open"),
@@ -255,7 +255,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "drafts",
         name: "Drafts put aside",
-        source: Source::Copied("app/talk/drafts.rs:330 (key), app/talk/writing.rs:895"),
+        source: Source::Copied("app/talk/drafts.rs:328 (key), app/talk/writing.rs:867"),
         rows: &[
             row(&ARROWS, "Go through the drafts"),
             row(&[RET], "Take the chosen draft up into the field"),
@@ -267,7 +267,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "waiting",
         name: "Waiting messages",
-        source: Source::Copied("app/talk/writing.rs:927, app/talk/writing.rs:963"),
+        source: Source::Copied("app/talk/writing.rs:899, app/talk/writing.rs:935"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Send the first waiting message now").when("with nothing written, while the agent works").ctrl(),
             row(&[k(UP, OPTION)], "Bring up the last waiting message to change it").when("with the field empty"),
@@ -288,7 +288,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "asking",
         name: "A card that asks",
-        source: Source::Copied("app/talk/asking.rs:415 (card_key), app/talk/question.rs:289 (question_key)"),
+        source: Source::Copied("app/talk/asking.rs:453 (card_key), app/talk/question.rs:328 (question_key)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow").ctrl(),
             row(&[k(RETURN, COMMAND | OPTION)], "Always Allow").when("when it asks to allow").ctrl(),
@@ -325,7 +325,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "conversation",
         name: "The conversation",
-        source: Source::Copied("app/talk.rs:535, app/talk/looking.rs:162, app/talk/reading.rs:782"),
+        source: Source::Copied("app/talk.rs:556, app/talk/looking.rs:162, app/talk/reading.rs:736"),
         rows: &[
             row(&[k(UP, OPTION), k(DOWN, OPTION)], "Go to your message before, or after").when("unless the field holds lines"),
             row(&[ESC], "Close the conversation's details").when("with the details open"),
@@ -626,7 +626,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "talking",
         name: "Talking",
-        source: Source::Copied("app/voice/mod.rs:915 (key)"),
+        source: Source::Copied("app/voice/mod.rs:1678 (key)"),
         rows: &[
             row(&[k(SPACE, COMMAND | SHIFT)], "Hold to listen until let go; press to listen until pressed again").mac_only().over(Over::Same("Talk")),
             row(&[RET], "Finish, and press Return once the words are in").when("while listening").mac_only(),

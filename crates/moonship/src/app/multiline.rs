@@ -36,9 +36,9 @@ const BODY: Look = Look { inset: (4., 2.), ..COMMIT };
 /// What a person writes to an agent in a chat: as it will read, and as much
 /// as a message may hold.
 const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), most: 1 << 20 };
-/// An answer of one's own, in the row after the choices of a question: as
-/// they read.
-const ANSWER: Look = Look { style: Style::Cell, line: 19., inset: (0., 0.), most: 1 << 16 };
+/// An answer of one's own to a question, written in the chat's field under
+/// its card: as the field's own words read, and as much as an answer holds.
+const ANSWER: Look = Look { most: 1 << 16, ..CHAT };
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -250,7 +250,7 @@ impl Editor {
     pub fn chat(text: String) -> Self {
         Self { look: CHAT, ..Self::new(text) }
     }
-    /// An answer of one's own to a question on a card.
+    /// An answer of one's own to a question on a card, in the chat's field.
     pub fn answer(text: String) -> Self {
         Self { look: ANSWER, ..Self::new(text) }
     }

@@ -5,7 +5,7 @@
 
 use super::chips::{self, Fill, Parked};
 use super::panel::{self, Panel};
-use super::composer::{Composer, Drag, Editing, File, Kept, Press, QueueShown, Shown};
+use super::composer::{Composer, Drag, Editing, File, Kept, Press, Shown};
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
@@ -19,8 +19,6 @@ const FEED_LEAST: f64 = 120.;
 /// What the feed keeps while an approval's command needs the room.
 const FEED_LEAST_ASKED: f64 = 60.;
 const CARD_LEAST: f64 = 116.;
-/// Queued rows shown, when there is room.
-const QUEUE_MOST: usize = super::queue::FEW;
 /// A draft is told to the chat's program once nothing was typed for so
 /// long.
 pub const SAY_DRAFT: Duration = Duration::from_millis(700);
@@ -87,92 +85,67 @@ fn remember_said(computer: &str, project: &str, text: &str) {
     let _ = crate::app::kept::put(&path, J::Arr(said.into_iter().map(J::Str).collect()).text().as_bytes());
 }
 
+/// The words over a new chat's field, "Claude Code in moonship", over the
+/// highest of what stands over it, `top`.
+fn head(p: &mut Paint<'_, '_>, t: &Theme, frame: &Frame, heading: Option<(Rect, String, String, i32, i32)>, top: i32) {
+    let Some((line, lead, name, a, b)) = heading else { return };
+    let line = Rect { y: line.y.min(top - frame.px(36.)), ..line };
+    let c = &t.chrome;
+    p.text(line, &lead, crate::app::glyphs::Style::Body, crate::app::renderer::Align::Start, c.secondary);
+    p.text(Rect { x: line.x + a, width: b + frame.px(4.), ..line }, &name, crate::app::glyphs::Style::Strong, crate::app::renderer::Align::Start, c.label);
+}
+
 impl Talk {
     /// How high the dock is for a column `width` points wide, `room`
-    /// points high. The feed keeps at least 120 points; where that is too
-    /// little, the queue is told in fewer rows first. An approval's command
-    /// then gets its room before the feed and the plan: the feed down to
-    /// 60, the plan away, and only then does the command scroll in its box.
-    /// A question is cut instead, its inside scrolling.
+    /// points high. The feed keeps at least 120 points. An approval's
+    /// command then gets its room before the feed and the line over the
+    /// field: the feed down to 60, the line away, and only then does the
+    /// command scroll in its box. A question is cut instead, its inside
+    /// scrolling.
     pub fn dock_height(&self, width: f64, scale: f64, room: f64) -> f64 {
-        let queue = self.queued().len();
-        // The line over the queue: why it is held, or what all of it can do.
-        let held = self.conv.state.get("held").is_some() && queue > 0;
-        // From the chat as it is now, as the paint that follows reads it.
-        let shown = QueueShown { moves: self.can("move"), now: self.can("steer"), working: self.working(), ..QueueShown::default() };
-        let header = std::cell::Cell::new(if super::queue::header(queue, held, &shown) { super::queue::HEADER } else { 0. });
-        self.composer.queue_header.set(true);
         self.card_width.set(width);
         self.code_room.set(None);
-        self.plan_hidden.set(false);
         self.card_cap.set(None);
         let card = self.card_natural(width, scale);
-        let question = self.question_shown();
         // Whether the line stands is decided anew below, from the room.
         self.line_dropped.set(false);
-        let total = |rows: usize, cut: f64| {
-            let cards = self.cards_height(width, scale);
-            if question {
-                // A question takes the composer's place.
-                cards - cut - 8. + header.get()
-            } else {
-                self.composer.height(width, queue, rows, scale) + header.get() + self.going_height() + cards - cut
-            }
-        };
+        let field = self.composer.card_height_with(width, scale, self.own_field());
+        let notices = self.notices_height();
+        let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
         self.card_full.set(card);
+        // The line of what goes on, right over the field (0.30).
+        let line = if self.line_shown() { super::panels::line::ROOM } else { 0. };
         // A panel over the field takes what it needs of what the feed can
         // spare, after the field itself.
-        let panel = self.panel.as_ref().filter(|_| !question).map_or(0., |o| {
-            let line = if self.line_shown() { super::panels::line::ROOM } else { 0. };
-            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header.get() - line).max(0.);
+        let panel = self.panel.as_ref().filter(|_| !self.question_shown()).map_or(0., |o| {
+            let spare = (room - FEED_LEAST - field - notices - line).max(0.);
             o.panel.height(width, (spare - PANEL_GAP).max(0.)).min(spare).max(0.) + PANEL_GAP
         });
-        // The line of the agent's panels over the field (parity, 0.30).
-        let line = if question || !self.line_shown() { 0. } else { super::panels::line::ROOM };
-        let total = |rows: usize, cut: f64| total(rows, cut) + panel + line;
-        let mut rows = if self.composer.queue_open { queue.max(QUEUE_MOST) } else { QUEUE_MOST };
+        let total = |cut: f64| total(cut) + panel + line;
         let mut most = (room - FEED_LEAST).max(0.);
-        let mut height = total(rows, 0.);
-        while height > most && !question && rows > 0 && queue > 0 && card > 0. {
-            rows = rows.min(queue) - 1;
-            height = total(rows, 0.);
-        }
-        // Every card folded and still too high: the line that offers to send
-        // them all goes too ("N more wait" stays); one that says they are
-        // held, with Resume, does not.
-        if height > most && rows == 0 && !held && header.get() > 0. && !question {
-            header.set(0.);
-            self.composer.queue_header.set(false);
-            height = total(rows, 0.);
-        }
-        self.queue_most.set(rows);
+        let mut height = total(0.);
         if let Some(approval) = self.approval() {
             if height > most {
                 most = (room - FEED_LEAST_ASKED).max(0.);
-            }
-            if height > most && self.plan_shown() {
-                self.plan_hidden.set(true);
-                height = total(rows, 0.);
             }
             let full = approval.shown(None);
             if height > most && full > super::asking::CODE_LEAST {
                 let over = ((height - most) / super::asking::ROW).ceil() as usize;
                 self.code_room.set(Some(full.saturating_sub(over)));
-                height = total(rows, 0.);
+                height = total(0.);
             }
-            // Still too high: the line of the agent's panels gives way, as
-            // the strip does, so that the feed keeps its least.
+            // Still too high: the line gives way, as the strip does, so
+            // that the feed keeps its least.
             if height > most && line > 0. {
                 self.line_dropped.set(true);
                 height -= line;
             }
             return height;
         }
-        let least = CARD_LEAST;
-        if height > most && card > least {
-            let cut = (height - most).min(card - least);
+        if height > most && card > CARD_LEAST {
+            let cut = (height - most).min(card - CARD_LEAST);
             self.card_cap.set(Some(card - cut));
-            height = total(rows, cut);
+            height = total(cut);
         }
         height
     }
@@ -196,7 +169,7 @@ impl Talk {
 
     /// What each waiting message has besides words: its files, and how
     /// many of them are pictures.
-    fn queued_files(&self) -> Vec<(usize, usize)> {
+    pub(super) fn queued_files(&self) -> Vec<(usize, usize)> {
         let of = |id: &J| {
             let files = id.as_str().and_then(|id| self.conv.get(id)).map(|item| item.j.arr("files").to_vec()).unwrap_or_default();
             (files.len(), files.iter().filter(|f| f.str("type").is_some_and(|t| t.starts_with("image/"))).count())
@@ -246,22 +219,30 @@ impl Talk {
         self.composer.follow(files.as_deref().map(|c| c.paths.as_slice()), &facts);
     }
 
-    /// Draws what stands at the foot: the queue and the composer. Where the
-    /// caret is, for the input method.
+    /// Whether Stop stands at the field's end and Esc stops, words written
+    /// or none: the agent works, and no card asks with keys of its own (an
+    /// approval's Esc is Don't Allow, a question's Skip).
+    pub(super) fn stops(&self) -> bool {
+        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
+        self.working() && !approval && !self.question_shown()
+    }
+
+    /// Draws what stands at the foot: the composer, the line over it, the
+    /// notices, a panel and what the agent asks. Where the caret is, for
+    /// the input method.
     pub fn paint_writing(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
         let fresh = self.conv.ready && self.conv.items.is_empty();
-        let working = self.working();
         let empty = self.composer.empty();
         let files_ready = self.composer.files.iter().all(File::ready);
-        let queued = self.queued();
-        let held = self.conv.state.str("held").map(str::to_owned).filter(|_| !queued.is_empty());
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
-        let adds = self.return_adds();
-        self.composer.queue = QueueShown { moves: self.can("move"), now: self.can("steer"), files: self.queued_files(), adds, working };
-        // What the field takes, without what this agent lacks (0.30): what
-        // Return does while it works is said beside Send.
+        // One's own answer to the question over the field, in the field,
+        // while nothing of the field's own stands there.
+        let own = self.own_field().is_some();
+        // What the field takes, without what this agent lacks (0.30).
         let asks = if self.can("shell") { "Ask anything · @ files · / commands · ! run a line" } else { "Ask anything · @ files · / commands" };
-        let placeholder = if approval && self.refusable() {
+        let placeholder = if own {
+            "Or answer in your own words"
+        } else if approval && self.refusable() {
             "Or tell it what to do instead"
         } else if self.composer.editing.is_some() {
             "Change what waits"
@@ -277,17 +258,24 @@ impl Talk {
             .iter()
             .map(|f| if f.picture() && !f.there { self.pictures.want(&self.waker, &super::pictures::Source::File(f.path.to_string_lossy().into_owned()), side, side, 6. * frame.scale) } else { None })
             .collect();
+        // While it works with words written, both ways by their names, the
+        // one Return takes first: where the agent reads a message meanwhile,
+        // for a message and not a line to run or one being changed.
+        let adds = self.return_adds();
+        let ways = (self.can("steer") && self.composer.editing.is_none() && !fresh && !super::panels::runs(&self.composer, &self.conv.state)).then_some(if adds { ["Send Now", "Queue"] } else { ["Queue", "Send Now"] });
+        // The field shows the caret where the keys write in it: one's own
+        // answer takes them once it is written in, or is the row the arrows
+        // are at.
+        let caret_here = !own || self.own_has_keys();
         let shown = Shown {
-            queued,
             thumbs,
-            queue_most: self.queue_most.get(),
-            held,
             fresh,
-            can_send: !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty()),
-            stop: working && empty && self.can("stop") && !approval,
+            can_send: !own && !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty()),
+            stop: self.stops() && self.can("stop"),
+            ways,
+            field: self.own_field(),
             options: &state,
             full: self.full(),
-            lost: self.lost.as_deref(),
             placeholder,
             who: self.held_by.as_ref().map(super::composer::HeldBy::who),
             over: if self.line_shown() { super::panels::line::ROOM } else { 0. },
@@ -306,40 +294,21 @@ impl Talk {
             let line = Rect { x, y: card_y - px(36.), width: px(a) + 2, height: px(22.) };
             heading = Some((line, lead, name, px(a), px(b)));
         }
-        // Drawn once the cards are, above the highest of them: a sign-in
-        // bar of an agent signed out stands where it would.
-        let head = |p: &mut Paint<'_, '_>, heading: Option<(Rect, String, String, i32, i32)>, top: i32| {
-            let Some((line, lead, name, a, b)) = heading else { return };
-            let line = Rect { y: line.y.min(top - frame.px(36.)), ..line };
-            let c = &t.chrome;
-            p.text(line, &lead, crate::app::glyphs::Style::Body, crate::app::renderer::Align::Start, c.secondary);
-            p.text(Rect { x: line.x + a, width: b + frame.px(4.), ..line }, &name, crate::app::glyphs::Style::Strong, crate::app::renderer::Align::Start, c.label);
-        };
         let foot = frame.dock.y + frame.dock.height - frame.px(18.);
-        if self.question_shown() {
-            // The question stands where the composer was; its own words are
-            // written in its row.
-            self.dock = Default::default();
-            self.dock_hits = vec![];
-            self.reading.line_row = None;
-            self.cards_place = Some((frame.column, foot + frame.px(8.)));
-            let (hits, top) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
-            head(p, heading, top);
-            self.card_hits = hits;
-            // The card on the screen now is the one followed.
-            if let Some(a) = self.asking.as_mut() {
-                a.drawn = true;
-            }
-            return self.own_caret;
-        }
-        let (dock, hits, caret) = self.composer.paint_parked(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
+        let (dock, hits, caret) = self.composer.paint_parked(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused && caret_here, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
         self.dock = dock;
         self.dock_hits = hits;
-        // The line of the agent's panels, right over the field; a panel
-        // over it, over the queue, under what the agent asks.
-        let field = self.dock.top;
+        // The line of what goes on, right over the field; the notices over
+        // it, a panel over them, and what the agent asks over all.
+        let field = self.dock.card.y;
         let mut over = self.paint_line_over(frame, p, t, field).unwrap_or(field);
-        if let Some(open) = &mut self.panel {
+        // The menu of files or commands floats over the line, and over a
+        // panel where one is open.
+        let mut menu_over = over;
+        let (top, picks) = self.paint_notices(p, t, frame.column, over);
+        over = top;
+        let question = self.question_shown();
+        if let Some(open) = self.panel.as_mut().filter(|_| !question) {
             let width = f64::from(self.dock.card.width) / frame.scale;
             let room = (f64::from(over - frame.feed.y) / frame.scale - FEED_LEAST - PANEL_GAP).max(0.);
             let h = frame.px(open.panel.height(width, room).min(room).max(0.));
@@ -348,20 +317,18 @@ impl Talk {
             open.panel.paint(p, t, r, pointer);
             open.place = r;
             over = r.y;
+            menu_over = r.y;
         }
-        self.cards_place = Some((frame.column, over + frame.px(6.)));
-        let (mut cards, top) = self.paint_cards(p, t, frame.column, over + frame.px(6.), false);
-        // The line of a plan used up stands over the cards, under the
-        // words over a new chat; with no card, as far over the field as a
-        // card would be.
-        let going = self.paint_going(p, t, frame.column, top.min(over));
-        let top = if self.going_height() > 0. { going } else { top };
-        head(p, heading, top);
-        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, over) {
+        self.cards_place = Some((frame.column, over));
+        let (mut cards, top) = self.paint_cards(p, t, frame.column, over);
+        cards.extend(picks);
+        head(p, t, frame, heading, top.min(over));
+        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, menu_over) {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
             cards.retain(|(_, card)| apart(card));
             self.dock_hits.retain(|(_, r)| apart(r));
+            self.going.hits.retain(|(_, r, _)| apart(r));
             self.dock_hits.splice(0..0, rows);
         }
         self.card_hits = cards;
@@ -371,7 +338,7 @@ impl Talk {
         {
             a.drawn = true;
         }
-        caret
+        caret.filter(|_| caret_here)
     }
 
     /// What of a card is at a point, in pixels.
@@ -400,12 +367,14 @@ impl Talk {
         if super::panels::runs(&self.composer, &self.conv.state) {
             let _ = writeln!(out, "parity-bang {} 0 0 0 0", self.terminal);
         }
-        for (press, r) in &self.dock_hits {
+        // What can be pressed of the dock, then of what waits in the feed.
+        for (press, r) in self.dock_hits.iter().chain(&self.slot.hits) {
             let name = match press {
                 Press::Plus => "plus".to_owned(),
                 Press::Model => "model".to_owned(),
                 Press::Mode => "mode".to_owned(),
                 Press::Send => "send".to_owned(),
+                Press::Other => "other".to_owned(),
                 Press::Stop => "stop".to_owned(),
                 Press::Queued(id) => format!("queued-{id}"),
                 Press::Unqueue(id) => format!("unqueue-{id}"),
@@ -423,7 +392,6 @@ impl Talk {
                 Press::Go => "go".to_owned(),
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
-                Press::Plan => "plan".to_owned(),
                 Press::Parked => "parked".to_owned(),
                 // The New workspace page's alone (0.31).
                 Press::Unlink | Press::Linked => "linked".to_owned(),
@@ -446,7 +414,10 @@ impl Talk {
                     }
                     said
                 }
-                Press::Access | Press::Plan => super::access::Access::of(&self.conv.state).map_or(String::new(), |a| format!("{} | plan {}", a.shown, a.plan.as_ref().map_or("none", |p| if p.1 { "on" } else { "off" }))),
+                Press::Access => super::access::Access::of(&self.conv.state).map_or(String::new(), |a| format!("{} | plan {}", a.shown, a.plan.as_ref().map_or("none", |p| if p.1 { "on" } else { "off" }))),
+                // What the worded buttons say, while the agent works.
+                Press::Send => self.dock.ways[0].unwrap_or_default().to_owned(),
+                Press::Other => self.dock.ways[1].unwrap_or_default().to_owned(),
                 Press::Room => self.fullness().unwrap_or_default(),
                 Press::Plus if self.dock.folded => "folded".to_owned(),
                 Press::Go => self.conv.state.str("held").unwrap_or_default().to_owned(),
@@ -458,6 +429,7 @@ impl Talk {
         if let Some(why) = &self.composer.warning {
             let _ = writeln!(out, "talk-warning {} 0 0 0 0 {why}", self.terminal);
         }
+        self.describe_notices(out);
         if let Some(open) = &self.panel {
             let r = open.place;
             let _ = writeln!(out, "write-panel {} {} {} {} {}", open.of, r.x, r.y, r.width, r.height);
@@ -478,9 +450,10 @@ impl Talk {
         self.full().map(|(used, of)| super::composer::fullness(used, of))
     }
 
-    /// What in the dock is at a point, in pixels.
+    /// What in the dock, or of what waits at the conversation's end, is at
+    /// a point, in pixels.
     pub fn dock_at(&self, x: f64, y: f64) -> Option<Press> {
-        self.dock_hits.iter().find(|(_, r)| r.contains(x, y)).map(|(press, _)| press.clone())
+        self.dock_hits.iter().chain(&self.slot.hits).find(|(_, r)| r.contains(x, y)).map(|(press, _)| press.clone())
     }
 
     /// Takes an answer to something asked; whether to draw again.
@@ -490,7 +463,6 @@ impl Talk {
         }
         let error = answer.str("error").map(str::to_owned);
         let key = request.str("key").unwrap_or_default().to_owned();
-        super::panels::heard(self, request, answer);
         // An answer to the panel's request is the panel's.
         if let Some(open) = self.panel.as_mut().filter(|o| o.keys.contains(&key)) {
             open.keys.retain(|k| *k != key);
@@ -1005,7 +977,8 @@ impl Talk {
                         self.put_back();
                     } else if let Some((_, draft)) = self.composer.recall.take() {
                         self.composer.set(&draft);
-                    } else if self.composer.empty() && self.working() {
+                    } else if self.stops() {
+                        // Words written stay in the field.
                         self.stop();
                     }
                     self.composer.keep();
@@ -1595,6 +1568,11 @@ impl Talk {
         match m.kind {
             MouseKind::Down if m.button == 0 => {
                 if at == Some(Press::Field) {
+                    // One's own answer the field shows is written in once
+                    // it is pressed.
+                    if self.own_field().is_some() && !self.writing_own() {
+                        self.write_own();
+                    }
                     self.field().mouse(m, place, scale);
                     self.dock_pressed = None;
                     return true;
@@ -1626,8 +1604,7 @@ impl Talk {
                 }
                 if let Some(drag) = self.composer.drag.take().filter(|d| d.moved) {
                     self.dock_pressed = None;
-                    let count = self.queued().len();
-                    let to = super::queue::landing(drag.y - (drag.from - f64::from(self.dock.queue_top)).rem_euclid(f64::from(self.dock.queue_row.max(1))) + f64::from(self.dock.queue_row) / 2., self.dock.queue_top, self.dock.queue_row, count);
+                    let to = self.slot_landing(&drag);
                     let from = self.queued().iter().position(|(id, _)| *id == drag.id);
                     if from != Some(to) {
                         self.ask(J::obj().with("do", "move").with("id", drag.id).with("place", to));
@@ -1669,23 +1646,27 @@ impl Talk {
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
             Press::Access => {
                 if let Some(access) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked) {
-                    let lines = access.menu().into_iter().map(|(title, holds, id)| (title, holds, format!("access:{id}"))).collect();
+                    let mut lines: Vec<(String, bool, String)> = access.menu().into_iter().map(|(title, holds, id)| (title, holds, format!("access:{id}"))).collect();
+                    lines.extend(access.plan_rows("fold:plan"));
                     self.wants.push(Want::Pick(self.terminal, lines, self.dock.access));
-                }
-            }
-            Press::Plan => {
-                if let Some((plan, on, back)) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked).and_then(|a| a.plan) {
-                    self.choose("mode", if on { &back } else { &plan });
                 }
             }
             Press::Parked => self.show_parked(),
             // The New workspace page's alone (0.31).
             Press::Unlink | Press::Linked => {}
+            // Over a question, words of the field's own wait their turn, as
+            // Return sends them there.
+            Press::Send if self.question_shown() => self.send_over_question(),
             Press::Send => {
                 if !self.instead() {
                     let adds = self.return_adds() || !self.working();
                     self.send(!adds);
                 }
+            }
+            // As ⌘Return does: the other way.
+            Press::Other => {
+                let adds = self.return_adds() || !self.working();
+                self.send(adds);
             }
             Press::Stop => self.stop(),
             Press::Queued(id) | Press::Edit(id) => self.edit_queued(&id),
@@ -1806,7 +1787,7 @@ impl Talk {
                 "files" => self.wants.push(Want::Choose),
                 "model" => self.wants.push(Want::Menu(self.terminal, "model".into(), self.hit_place(&Press::Plus))),
                 "mode" => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.hit_place(&Press::Plus))),
-                "plan" => self.dock_press(Press::Plan),
+                "plan" => self.toggle_plan(),
                 _ => {}
             },
             ("access", _) => {
@@ -1887,6 +1868,14 @@ impl Talk {
         // runs keeps what it had.
         if option == "mode" && self.working() && self.conv.hello.str("agent") == Some("codex") {
             self.composer.warning = Some("Codex takes this with your next message; what it does now keeps what it had.".to_owned());
+        }
+    }
+
+    /// Planning first, turned on or off, as its row in the access chip's
+    /// menu does.
+    fn toggle_plan(&mut self) {
+        if let Some((plan, on, back)) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked).and_then(|a| a.plan) {
+            self.choose("mode", if on { &back } else { &plan });
         }
     }
 

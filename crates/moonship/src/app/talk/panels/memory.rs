@@ -46,10 +46,6 @@ impl Kind for Memory {
         }
     }
 
-    fn keys(&self) -> &'static str {
-        "↩ opens it"
-    }
-
     fn lines(&self) -> Vec<Line> {
         let Some(told) = &self.told else { return vec![] };
         let mut lines = vec![Line::Heading(format!("Read by {}, in this order", self.agent))];

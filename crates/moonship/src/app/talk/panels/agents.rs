@@ -51,10 +51,6 @@ impl Kind for Agents {
         }
     }
 
-    fn keys(&self) -> &'static str {
-        "↩ opens it"
-    }
-
     fn lines(&self) -> Vec<Line> {
         let Some(told) = &self.told else { return vec![] };
         let all = told.arr("agents");

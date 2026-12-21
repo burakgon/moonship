@@ -37,18 +37,16 @@ const FILES_MOST: usize = 6;
 /// What the window does for reading.
 #[derive(Debug, Clone)]
 pub enum Read {
-    /// The menu of how much of the work shows, under a place.
-    Steps(Rect),
-    /// The head's "…": what can go on from the chat of a Terminal, under
-    /// a place (0.30).
+    /// The head's "…": what can go on from the chat of a Terminal, how
+    /// much of the work shows and the agent's panels, under a place.
     More(u32, Rect),
     /// A new name for the conversation: its Terminal's.
     Rename(u32, String),
     /// The ways of copying a table: as Markdown, CSV, tab-separated.
     Table(std::rc::Rc<[String; 3]>),
-    /// The agent's panels folded into the line's More (parity): the chat
-    /// of Terminal `id`, each by its name, the open one ticked, under a
-    /// place.
+    /// The agent's panels, from the name of the one open (parity): the
+    /// chat of Terminal `id`, each by its name, the open one ticked, under
+    /// a place.
     Panels(u32, Rect, Vec<(&'static str, String, bool)>),
 }
 
@@ -57,14 +55,11 @@ pub enum Read {
 pub enum Spot {
     /// The name at the head: the card about the conversation.
     Title,
-    /// How much of the work shows.
-    Shows,
     /// The head's "…".
     More,
     /// The rail, at the person's message of a number.
     Mark(usize),
-    /// A part of the line above the field (parity): a chip of what goes
-    /// on, a panel's name, More.
+    /// A chip of the line above the field: what goes on.
     Line(super::panels::line::Part),
     /// A row of the list: its step, brought into view.
     Work(String),
@@ -148,12 +143,8 @@ pub struct Reading {
     pub about: Option<Anchor>,
     /// The strip's list is open.
     pub listed: bool,
-    /// Where the line's More was drawn last: its menu opens over it.
-    pub line_more_at: Option<Rect>,
     /// Where the line over the field was put last (parity, 0.30).
     pub line_row: Option<Rect>,
-    /// How many MCP servers the agent named last (parity), for the line.
-    pub mcp: Option<usize>,
     pub hover: Option<Spot>,
     /// New words came while the view was away from the end.
     pub unseen: bool,
@@ -166,10 +157,8 @@ pub struct Reading {
     pub renaming: Option<TextField>,
     /// A step to bring into view once the feed's size is known.
     pub bring: Option<String>,
-    /// Where the control of how much shows was last drawn, for its menu;
-    /// where the caret of the name written anew was.
-    pub shows_at: Option<Rect>,
-    /// Where the head's "…" was drawn.
+    /// Where the head's "…" was drawn; where the caret of the name written
+    /// anew was.
     pub more_at: Option<Rect>,
     pub caret: Option<Rect>,
 }
@@ -187,12 +176,6 @@ impl Reading {
             self.planned = false;
         }
         self.unseen = !follow && !renewed;
-    }
-
-    /// The plan of the turn that runs stands in the strip (0.29), not over
-    /// the field.
-    pub fn holds_plan(&self) -> bool {
-        true
     }
 
     /// Whether a card of its own is open: the one about the conversation,
@@ -557,25 +540,23 @@ impl Talk {
         Some((card, rows, all))
     }
 
-    /// The head's parts: the name, how much shows, and "…" where it is
-    /// offered.
-    fn head_place(&self, frame: &Frame) -> Option<(Rect, Rect, Option<Rect>)> {
+    /// The head's parts: the name, and "…", which also holds how much of
+    /// the work shows and the agent's panels.
+    fn head_place(&self, frame: &Frame) -> Option<(Rect, Rect)> {
         if frame.head.height == 0 {
             return None;
         }
         let y = frame.head.y + (frame.head.height - frame.px(26.)) / 2;
-        let more = Some(Rect { x: frame.column.x + frame.column.width - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) });
-        let end = more.map_or(frame.column.x + frame.column.width, |m| m.x - frame.px(4.));
-        let words = self.reading_shows().name();
-        let shows_wide = frame.px(Style::Note.wide(words) + 50.);
-        let shows = Rect { x: end - shows_wide, y, width: shows_wide, height: frame.px(26.) };
-        let title_wide = frame.px(Style::Tab.wide(&self.reading.title) + 30.).min(shows.x - frame.column.x - frame.px(16.)).max(frame.px(80.));
-        let title = Rect { x: frame.column.x - frame.px(8.), y: shows.y, width: title_wide, height: shows.height };
-        Some((title, shows, more))
+        let more = Rect { x: frame.column.x + frame.column.width - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) };
+        let title_wide = frame.px(Style::Tab.wide(&self.reading.title) + 30.).min(more.x - frame.column.x - frame.px(16.)).max(frame.px(80.));
+        let title = Rect { x: frame.column.x - frame.px(8.), y, width: title_wide, height: frame.px(26.) };
+        Some((title, more))
     }
 
-    fn reading_shows(&self) -> crate::settings::Steps {
-        self.opened.shows
+    /// The bottom of the head, in pixels, where the chat has one: what
+    /// floats at the pane's top goes under it.
+    pub(super) fn head_foot(&self, frame: &Frame) -> Option<i32> {
+        (frame.head.height > 0).then_some(frame.head.y + frame.head.height)
     }
 
     /// What of these is at a point, in pixels.
@@ -636,14 +617,11 @@ impl Talk {
         if let Some((part, ..)) = self.lay_line(frame).parts.into_iter().find(|(_, r, _)| has(*r)) {
             return Some(Spot::Line(part));
         }
-        if let Some((title, shows, more)) = self.head_place(frame) {
+        if let Some((title, more)) = self.head_place(frame) {
             if has(title) && self.reading.renaming.is_none() {
                 return Some(Spot::Title);
             }
-            if has(shows) {
-                return Some(Spot::Shows);
-            }
-            if more.is_some_and(has) {
+            if has(more) {
                 return Some(Spot::More);
             }
         }
@@ -663,12 +641,6 @@ impl Talk {
     pub(super) fn read_press(&mut self, spot: &Spot) {
         match spot {
             Spot::Title => self.reading.toggle_about(Anchor::Head),
-            Spot::Shows => {
-                self.reading.close();
-                if let Some(r) = self.reading_head_rect() {
-                    self.wants.push(Want::Reading(Read::Steps(r)));
-                }
-            }
             Spot::More => {
                 self.reading.close();
                 if let Some(r) = self.reading.more_at {
@@ -690,18 +662,6 @@ impl Talk {
                 self.reading.about = None;
                 self.reading.listed = false;
                 self.reading.planned = !self.reading.planned;
-            }
-            Spot::Line(Part::Panel(of)) => {
-                self.reading.close();
-                self.toggle_panel(of);
-            }
-            Spot::Line(Part::More) => {
-                self.reading.close();
-                let under = self.reading.line_more_at;
-                if let Some(under) = under {
-                    let panels = self.more_panels();
-                    self.wants.push(Want::Reading(Read::Panels(self.terminal, under, panels)));
-                }
             }
             Spot::Work(id) => {
                 self.reading.listed = false;
@@ -731,12 +691,6 @@ impl Talk {
             Spot::Table(copies) => self.wants.push(Want::Reading(Read::Table(copies.clone()))),
             Spot::Card => {}
         }
-    }
-
-    /// Where the head's control of how much shows was last drawn: the menu
-    /// opens under it.
-    fn reading_head_rect(&self) -> Option<Rect> {
-        self.reading.shows_at
     }
 
     /// The name is written anew in its place, all of it selected.
@@ -823,9 +777,8 @@ impl Talk {
     pub(super) fn paint_reading(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, _spin: u8) {
         let c = &t.chrome;
         let hover = self.reading.hover.clone();
-        self.reading.shows_at = None;
         self.reading.more_at = None;
-        if let Some((title, shows, more)) = self.head_place(frame) {
+        if let Some((title, more)) = self.head_place(frame) {
             // Words that scroll under it fade out at its foot.
             p.fill(Rect { height: frame.head.height, ..frame.head }, 0., tint(t.background, 0xff));
             let band = Rect { y: frame.head.y + frame.head.height, height: p.px(10.), ..frame.head };
@@ -849,22 +802,11 @@ impl Talk {
                 let wide = p.px(Style::Tab.wide(name)).min(words.width);
                 p.sized(Rect { x: words.x + wide + p.px(4.), y: title.y + (title.height - p.px(14.)) / 2, width: p.px(14.), height: p.px(14.) }, Icon::Down, 11., c.tertiary);
             }
-            if hover == Some(Spot::Shows) {
-                p.fill(shows, 7., c.hover);
+            if hover == Some(Spot::More) {
+                p.fill(more, 7., c.hover);
             }
-            let eye = Rect { x: shows.x + p.px(8.), y: shows.y + (shows.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
-            p.sized(eye, Icon::Eye, 13., c.secondary);
-            let words = self.reading_shows().name();
-            p.text(Rect { x: eye.x + p.px(20.), width: shows.width - p.px(46.) + 2, ..shows }, words, Style::Note, Align::Start, c.secondary);
-            p.sized(Rect { x: shows.x + shows.width - p.px(20.), y: eye.y, width: p.px(14.), height: p.px(16.) }, Icon::Down, 11., c.tertiary);
-            self.reading.shows_at = Some(shows);
-            if let Some(more) = more {
-                if hover == Some(Spot::More) {
-                    p.fill(more, 7., c.hover);
-                }
-                p.sized(more, Icon::More, 14., c.secondary);
-                self.reading.more_at = Some(more);
-            }
+            p.sized(more, Icon::More, 14., c.secondary);
+            self.reading.more_at = Some(more);
         }
         if let Some(rail) = rail(frame, self.reading.marks.len()) {
             self.paint_rail(frame, p, t, &rail);
@@ -1112,13 +1054,10 @@ impl Talk {
     /// The head, the rail, the strip and the cards, in words.
     pub(super) fn describe_reading(&mut self, frame: &Frame, out: &mut String) {
         let id = self.terminal;
-        if let Some((title, shows, more)) = self.head_place(frame) {
-            if let Some(m) = more {
-                let _ = writeln!(out, "talk-more {id} {} {} {} {}", m.x, m.y, m.width, m.height);
-            }
+        if let Some((title, m)) = self.head_place(frame) {
+            let _ = writeln!(out, "talk-more {id} {} {} {} {}", m.x, m.y, m.width, m.height);
             let renaming = self.reading.renaming.as_ref().map_or(String::new(), |f| format!(" renaming {}", f.value));
             let _ = writeln!(out, "talk-head {id} {} {} {} {} {}{renaming}", title.x, title.y, title.width, title.height, self.reading.title);
-            let _ = writeln!(out, "talk-shows {id} {} {} {} {} {}", shows.x, shows.y, shows.width, shows.height, self.reading_shows().name());
         }
         if let Some(rail) = rail(frame, self.reading.marks.len()) {
             let top = self.top + 13.;

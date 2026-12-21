@@ -20,6 +20,7 @@ mod marking;
 pub mod markdown;
 mod model;
 mod named;
+mod notices;
 mod drafts;
 pub(crate) mod panel;
 mod question;
@@ -158,6 +159,15 @@ impl Talks {
     /// Where a chat's parts are in its Pane, its foot as high as it needs.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
         Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), |_| talk.line_height())
+    }
+
+    /// The bottom of the head of the chat Pane `id` shows, in pixels,
+    /// where it has one: the find card goes under it.
+    pub fn head_foot(&self, route: &Connection, bar: &Bar, id: u32, scale: f64) -> Option<i32> {
+        let shown = self.shown(route, bar).find(|s| s.id == id).copied()?;
+        let talks = self.talks.borrow();
+        let talk = talks.iter().find(|t| t.terminal == id && t.route.same(route))?;
+        talk.head_foot(&Self::frame(talk, &shown, scale))
     }
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
@@ -471,6 +481,11 @@ impl Talks {
                         talk.card_hover = card.clone();
                         view.request_frame();
                     }
+                    // A waiting message under the pointer shows what can be
+                    // done with it.
+                    if talk.slot_hover_at(m.x, m.y) {
+                        view.request_frame();
+                    }
                     let dock = talk.dock_at(m.x, m.y);
                     let hit = if dock.is_some() || card.is_some() { None } else { talk.hit(&frame, m.x, m.y) };
                     let read = match &hit {
@@ -493,18 +508,22 @@ impl Talks {
                     let lit = hit.filter(|h| !matches!(h, Hit::Text(_)));
                     let dock = dock.filter(|d| *d != composer::Press::Field);
                     let over = if dock.is_some() || in_dock { None } else { talk.over_at(&frame, m.x, m.y) };
-                    if talk.hover != lit || talk.dock_hover != dock {
+                    let panel_tip = if talk.panel_at(m.x, m.y) { talk.panel.as_ref().and_then(|open| open.panel.tip(m.x, m.y)) } else { None };
+                    if talk.hover != lit || talk.dock_hover != dock || talk.panel_tip != panel_tip {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {
+                            _ if panel_tip.is_some() => panel_tip.clone(),
                             (Some(composer::Press::Room), _) => talk.fullness(),
                             // Why the model cannot change here (write); else the
                             // chip's dot in words, where the plan runs low (profiles).
                             (Some(composer::Press::Model), _) => talk.model_tip().or_else(|| talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said))),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
-                            (_, Some(Hit::Read(reading::Spot::More))) => Some("More: fork, ask on the side, continue elsewhere".to_owned()),
+                            (_, Some(Hit::Read(reading::Spot::More))) => Some("More: find, fork, continue elsewhere, the steps shown and the agent's panels".to_owned()),
+                            (_, Some(Hit::Read(reading::Spot::Title))) => Some("What this conversation holds; a double click renames it".to_owned()),
+                            (_, Some(Hit::Read(reading::Spot::Rename))) => Some("Rename".to_owned()),
+                            (_, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
-                            (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
                             // The icon buttons say what they are, with
@@ -512,17 +531,19 @@ impl Talks {
                             (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
                             (Some(composer::Press::Plus), _) => Some("Add pictures or files".to_owned()),
                             (Some(composer::Press::Send), _) => Some(if cfg!(target_os = "linux") { "Send (Return)" } else { "Send (↩)" }.to_owned()),
-                            (Some(composer::Press::Stop), _) => Some("Stop (Esc with the field empty)".to_owned()),
+                            (Some(composer::Press::Stop), _) => Some("Stop (Esc)".to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
                             (Some(composer::Press::Edit(id)), _) if talk.queued().last().is_some_and(|(last, _)| last == id) => Some(format!("Change ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
                             (Some(composer::Press::Edit(_)), _) => Some("Change".to_owned()),
                             (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
+                            (Some(composer::Press::Unquote(_)), _) => Some("Remove this quote".to_owned()),
                             (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;
                         talk.dock_hover = dock;
+                        talk.panel_tip = panel_tip;
                         view.request_frame();
                     }
                     if talk.over != over {
@@ -831,7 +852,7 @@ impl Talks {
                 && talk.open_ask().is_some()
                 && let Some((column, foot)) = talk.cards_place
             {
-                talk.paint_cards(p, theme, column, foot, true);
+                talk.paint_cards(p, theme, column, foot);
             }
         }
     }

@@ -1,5 +1,5 @@
-//! A question of the agent's, on a card in the composer's place: its
-//! choices, and after them a row for words of one's own. One question at a
+//! A question of the agent's, on a card over the field: its choices, and
+//! words of one's own written in the field under it. One question at a
 //! time. Nothing goes as an answer that was not chosen or written: passing
 //! a question over is Skip's alone.
 
@@ -11,6 +11,7 @@ use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
+    look::Kind,
     multiline::Editor,
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -28,14 +29,13 @@ const SPACE: u16 = 0x31;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 
-/// A row's line in points; what stands beside the words of a row; and the
-/// most lines of one's own words in sight at once.
+/// A row's line in points, and what stands beside the words of a row.
 const LINE: f64 = 19.;
 const BESIDE: f64 = 67.;
-const OWN_MOST: usize = 6;
 
-/// Words of one's own for a question, and whether they are its answer:
-/// where another was chosen they wait in their row.
+/// Words of one's own for a question, written in the field under its card,
+/// and whether they are its answer: where another was chosen they wait
+/// there.
 #[derive(Debug)]
 pub struct Own {
     pub on: bool,
@@ -52,16 +52,6 @@ impl Own {
     pub fn blank(&self) -> bool {
         self.words.field.value.trim().is_empty()
     }
-
-    /// The lines they take in a card `width` points wide.
-    pub fn rows(&self, width: f64, scale: f64) -> usize {
-        if self.on || !self.blank() { self.words.rows(own_width(width, scale), scale).clamp(1, OWN_MOST) } else { 1 }
-    }
-}
-
-/// How wide the field for one's own words is in a card, in pixels.
-fn own_width(width: f64, scale: f64) -> i32 {
-    ((width - BESIDE) * scale).round() as i32
 }
 
 impl Asking {
@@ -84,11 +74,15 @@ impl Asking {
 const WAITS_HERE: &str = "Your message waits its turn: it goes once this question is answered.";
 
 /// A question laid out for a column `width` points wide: its title, and
-/// each choice's name and what it says of itself, in lines.
+/// each choice's name and what it says of itself, in lines; what it says
+/// stands beside the name while both go on one line.
 pub struct Laid {
     title: Vec<String>,
-    choices: Vec<(Vec<String>, Vec<String>)>,
+    choices: Vec<(Vec<String>, Vec<String>, bool)>,
 }
+
+/// The room between a choice's name and what it says beside it, in points.
+const ABOUT_APART: f64 = 11.;
 
 impl Laid {
     pub fn of(q: &J, width: f64) -> Laid {
@@ -99,25 +93,27 @@ impl Laid {
             .arr("choices")
             .iter()
             .map(|c| {
-                let about = c.str("about").unwrap_or_default();
-                (
-                    text::wrap_words(&super::asking::prose(c.str("name").unwrap_or_default()), Style::Cell, words),
-                    if about.is_empty() { vec![] } else { text::wrap_words(&super::asking::prose(about), Style::Entry, words) },
-                )
+                let about = super::asking::prose(c.str("about").unwrap_or_default());
+                let name = text::wrap_words(&super::asking::prose(c.str("name").unwrap_or_default()), Style::Cell, words);
+                let beside = !about.is_empty() && !about.contains('\n') && name.len() == 1 && text::wide(Style::Cell, &name[0]) + ABOUT_APART + text::wide(Style::Cell, &about) <= words;
+                if beside {
+                    (name, vec![about], true)
+                } else {
+                    (name, if about.is_empty() { vec![] } else { text::wrap_words(&about, Style::Entry, words) }, false)
+                }
             })
             .collect();
         Laid { title, choices }
     }
 
-    /// How high row `n` is; the one after the choices has `own` lines.
-    fn row(&self, n: usize, own: usize) -> f64 {
-        self.choices.get(n).map_or(18. + LINE * own as f64, |(name, about)| 18. + LINE * name.len().max(1) as f64 + 17. * about.len() as f64)
+    /// How high choice `n`'s row is.
+    fn row(&self, n: usize) -> f64 {
+        self.choices.get(n).map_or(0., |(name, about, beside)| 18. + LINE * name.len().max(1) as f64 + if *beside { 0. } else { 17. * about.len() as f64 })
     }
 
-    /// The whole card with `own` lines for one's own words, if it has a row
-    /// for them, and `said` lines that say why an answer did not go.
-    pub fn height(&self, own: Option<usize>, said: usize) -> f64 {
-        let rows: f64 = (0..self.choices.len() + usize::from(own.is_some())).map(|n| self.row(n, own.unwrap_or(1))).sum();
+    /// The whole card, with `said` lines that say why an answer did not go.
+    pub fn height(&self, said: usize) -> f64 {
+        let rows: f64 = (0..self.choices.len()).map(|n| self.row(n)).sum();
         15. + 20. * self.title.len().max(1) as f64 + 9. + rows + 12. + said_height(said) + 32. + 14.
     }
 }
@@ -165,11 +161,41 @@ impl Talk {
     }
 
     pub fn field_place(&self) -> Rect {
-        if self.writing_own() { self.own_place } else { self.dock.field }
+        self.dock.field
     }
 
-    /// Opens the row for words of one's own, if the question has one.
+    /// The words of one's own the field under the card shows: while the
+    /// question takes them and nothing of the field's own stands there.
+    pub(super) fn own_field(&self) -> Option<&Editor> {
+        self.question().filter(|q| q.flag("own"))?;
+        let a = self.asking.as_ref().filter(|_| self.composer.empty())?;
+        a.own.get(a.question).map(|own| &own.words)
+    }
+
+    /// Whether one's own answer the field shows has the keys: it is written
+    /// in, or the arrows are at it, after the choices.
+    pub(super) fn own_has_keys(&self) -> bool {
+        let choices = self.question().map_or(0, |q| q.arr("choices").len());
+        self.asking.as_ref().is_some_and(|a| a.writing || a.at >= choices)
+    }
+
+    /// Words of the field's own that stand under a question go to wait
+    /// their turn, and the card says so.
+    pub(super) fn send_over_question(&mut self) {
+        self.send(true);
+        if self.composer.empty()
+            && let Some(a) = &mut self.asking
+        {
+            a.said = Some(WAITS_HERE.to_owned());
+        }
+    }
+
+    /// Opens the field for words of one's own, if the question takes them
+    /// and nothing of the field's own stands there.
     pub(super) fn write_own(&mut self) {
+        if !self.composer.empty() {
+            return;
+        }
         let Some(q) = self.question().filter(|q| q.flag("own")) else { return };
         let Some(a) = &mut self.asking else { return };
         (a.at, a.reveal, a.writing) = (q.arr("choices").len(), true, true);
@@ -180,9 +206,10 @@ impl Talk {
     }
 
     /// Words that come over a question are an answer of one's own; but what
-    /// is typed on as its card comes is for the composer, as it was.
+    /// is typed on as its card comes is for the composer, as it was, and so
+    /// is what is typed to words of the field's own that stand there.
     pub fn over_question(&mut self) {
-        if self.question_shown() && !self.writing_own() && !self.held_back() && !self.on_its_way() && !self.under_the_press() {
+        if self.question_shown() && !self.writing_own() && !self.held_back() && !self.on_its_way() && !self.under_the_press() && self.composer.empty() {
             self.write_own();
         }
     }
@@ -299,20 +326,16 @@ impl Talk {
     /// A key while a question is shown; whether it took it. What it leaves
     /// is written: in the row for one's own words, or in the composer.
     pub(super) fn question_key(&mut self, key: &Key, scale: f64) -> bool {
-        let (back, place) = (self.held_back(), self.own_place);
-        // Words that stood in the field when the card came are a message of
-        // their own: Return sends them to wait their turn, and chooses
-        // nothing while they stand (0.31). What the card's own row holds
-        // stays there; the guard's first moment holds keys as ever.
+        let (back, place) = (self.held_back(), self.dock.field);
+        // Words of the field's own that stand there, written before the card
+        // came or typed on as it came, are a message of their own: Return
+        // sends them to wait their turn, and chooses nothing while they
+        // stand (0.31). One's own answer waits until they are gone; the
+        // guard's first moment holds keys as ever.
         let plain = matches!(key.code, RETURN | ENTER) && !key.composing && key.modifiers & modifiers::SHIFT == 0;
-        if plain && !back && self.asking.as_ref().is_some_and(|a| a.before) && !self.composer.empty() {
+        if plain && !back && !self.writing_own() && !self.composer.empty() {
             if !key.repeat {
-                self.send(true);
-                if self.composer.empty()
-                    && let Some(a) = &mut self.asking
-                {
-                    a.said = Some(WAITS_HERE.to_owned());
-                }
+                self.send_over_question();
             }
             return true;
         }
@@ -378,7 +401,8 @@ impl Talk {
                     }
                 } else if !command && !key.text.is_empty() && !key.text.chars().any(char::is_control) {
                     self.over_question();
-                    return !self.writing_own();
+                    // Typed to the field's own words, it is theirs.
+                    return !self.writing_own() && self.composer.empty();
                 }
             }
         }
@@ -417,37 +441,33 @@ impl Talk {
         let inside = Rect { x: card.x, y: head_end + px(2.), width: card.width, height: (said_y - px(8.) - head_end).max(0) };
         let choices = q.arr("choices");
         let many = q.flag("many");
-        let count = choices.len() + usize::from(q.flag("own"));
-        let mine = asking.own.get(asking.question);
-        let all = mine.map_or(1, |own| own.rows(width, scale));
+        let count = choices.len();
         let cut = self.card_cap.get().filter(|cap| *cap < natural).map(|cap| natural - cap);
-        // One's own words never take more than the card shows: the rest of
-        // them moves in their row.
-        let room = ((f64::from(inside.height) / scale - 18.) / LINE).max(1.) as usize;
-        let lines = if cut.is_some() { all.min(room) } else { all };
-        let cut = cut.map(|most| most - LINE * (all - lines) as f64);
         let mut scroll = cut.map_or(0., |most| self.card_scroll.min(most));
-        if let Some(most) = cut.filter(|_| asking.reveal) {
-            let top = 9. + (0..asking.at).map(|n| laid.row(n, lines)).sum::<f64>();
-            let least = top + laid.row(asking.at, lines) + 4. - f64::from(inside.height) / scale;
+        if let Some(most) = cut.filter(|_| asking.reveal && asking.at < count) {
+            let top = 9. + (0..asking.at).map(|n| laid.row(n)).sum::<f64>();
+            let least = top + laid.row(asking.at) + 4. - f64::from(inside.height) / scale;
             scroll = scroll.max(least).min(top - 4.).clamp(0., most);
         }
         if cut.is_some() {
             p.marks.push(Mark::Clip(Some(inside)));
         }
-        let (mut place, mut written, mut caret) = (Rect::default(), false, None);
         let mut oy = head_end - px(scroll) + px(9.);
         for n in 0..count {
-            let own = mine.filter(|_| n == choices.len());
-            let r = Rect { x: inner.x - px(8.), y: oy, width: inner.width + px(16.), height: px(laid.row(n, lines)) };
+            let r = Rect { x: inner.x - px(8.), y: oy, width: inner.width + px(16.), height: px(laid.row(n)) };
             oy += r.height;
-            let pick = if n == choices.len() { Pick::Own } else { Pick::Option(n) };
-            let chosen = own.map_or_else(|| choices.get(n).and_then(|c| c.str("id")).is_some_and(|id| asking.chosen.get(asking.question).is_some_and(|l| l.iter().any(|c| c == id))), |own| own.on);
+            let pick = Pick::Option(n);
+            let chosen = choices.get(n).and_then(|c| c.str("id")).is_some_and(|id| asking.chosen.get(asking.question).is_some_and(|l| l.iter().any(|c| c == id)));
             if n == asking.at || hover.as_ref() == Some(&pick) {
                 p.fill(r, 11., tint(c.label, 0x12));
             }
             let badge = Rect { x: r.x + px(10.), y: r.y + px(9.), width: px(20.), height: px(20.) };
-            p.fill(badge, 6., if chosen { tint(t.accent(), 0xff) } else { tint(c.label, 0x1a) });
+            // Its number in an outline, filled once it is chosen.
+            if chosen {
+                p.fill(badge, 6., tint(t.accent(), 0xff));
+            } else {
+                p.marks.push(Mark::Edge { x: badge.x, y: badge.y, width: badge.width as u16, height: badge.height as u16, radius: px(6.) as u16, line: px(1.).max(1) as u16, color: tint(c.label, 0x2e) });
+            }
             if chosen && many {
                 p.sized(badge, Icon::Check, 12., [0xff; 3]);
             } else if n < 9 {
@@ -455,38 +475,17 @@ impl Talk {
             }
             let words = Rect { x: badge.x + px(31.), y: r.y + px(9.), width: r.width - px(51.), height: px(LINE) };
             let seen = if cut.is_some() { meet(r, inside) } else { r };
-            if own.is_some() && asking.writing {
-                // As wide as it is laid out, also where it is out of sight.
-                place = Rect { width: own_width(width, scale), height: px(LINE * lines as f64), ..words };
-                written = seen.height == r.height;
+            let Some((name, about, beside)) = laid.choices.get(n) else { continue };
+            for (k, l) in name.iter().enumerate() {
+                p.text(Rect { y: words.y + px(LINE * k as f64), ..words }, l, Style::Cell, Align::Start, c.label);
             }
-            match own {
-                Some(own) if written => {
-                    if own.words.field.value.is_empty() && own.words.field.composing.is_empty() {
-                        p.text(Rect { x: words.x + px(3.), ..words }, "Your own words", Style::Cell, Align::Start, c.tertiary);
-                    }
-                    let at = own.words.draw_focused(p, place, t, "", self.focused);
-                    caret = self.focused.then_some(at);
-                    if cut.is_some() {
-                        p.marks.push(Mark::Clip(Some(inside)));
-                    }
-                    continue;
-                }
-                Some(own) if own.on || !own.blank() => {
-                    for (k, line) in text::wrap_words(&own.words.field.value, Style::Cell, width - BESIDE).iter().take(lines).enumerate() {
-                        p.text(Rect { y: words.y + px(LINE * k as f64), ..words }, line, Style::Cell, Align::Start, if own.on { c.label } else { c.secondary });
-                    }
-                }
-                Some(_) => p.text(words, "Something else…", Style::Cell, Align::Start, c.tertiary),
-                None => {
-                    let Some((name, about)) = laid.choices.get(n) else { continue };
-                    for (k, l) in name.iter().enumerate() {
-                        p.text(Rect { y: words.y + px(LINE * k as f64), ..words }, l, Style::Cell, Align::Start, c.label);
-                    }
-                    let below = words.y + px(LINE * name.len().max(1) as f64);
-                    for (k, l) in about.iter().enumerate() {
-                        p.text(Rect { y: below + px(17. * k as f64), height: px(17.), ..words }, l, Style::Entry, Align::Start, c.secondary);
-                    }
+            if *beside {
+                let after = px(text::wide(Style::Cell, &name[0]) + ABOUT_APART);
+                p.text(Rect { x: words.x + after, width: (words.width - after).max(0), ..words }, &about[0], Style::Cell, Align::Start, c.secondary);
+            } else {
+                let below = words.y + px(LINE * name.len().max(1) as f64);
+                for (k, l) in about.iter().enumerate() {
+                    p.text(Rect { y: below + px(17. * k as f64), height: px(17.), ..words }, l, Style::Entry, Align::Start, c.secondary);
                 }
             }
             if seen.height > 0 {
@@ -502,26 +501,22 @@ impl Talk {
         let aw = button_width(answer, "⏎", true);
         let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
         // It answers once there is an answer.
-        button(p, t, b, answer, "⏎", true, hover.as_ref() == Some(&Pick::Answer), guard || !asking.given());
+        button(p, t, b, answer, "⏎", Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.given());
         hits.push((Pick::Answer, b));
         // With nothing to go on to, passing it over stops the agent.
         let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };
         let sw = button_width(skip, "", false);
         let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
-        button(p, t, s, skip, "", false, hover.as_ref() == Some(&Pick::Skip), guard);
+        button(p, t, s, skip, "", Kind::Quiet, hover.as_ref() == Some(&Pick::Skip), guard);
         hits.push((Pick::Skip, s));
         // Once an answer did not go: the way to where it can.
         if let Some((id, name, ..)) = choices_of(ask).into_iter().find(|c| c.0 == TERMINAL) {
             let pick = Pick::Choice(id);
             let w = Rect { width: px(button_width(&name, "", false)).min(s.x - row.x - px(7.)), ..row };
-            button(p, t, w, &name, "", false, hover.as_ref() == Some(&pick), false);
+            button(p, t, w, &name, "", Kind::Plain, hover.as_ref() == Some(&pick), false);
             hits.push((pick, w));
         }
         self.card_scroll = scroll;
-        (self.own_place, self.own_caret) = (place, caret);
-        if written {
-            self.dock_hits = vec![(super::composer::Press::Field, place)];
-        }
         if let Some(a) = &mut self.asking {
             a.reveal = false;
         }

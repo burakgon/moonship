@@ -1,8 +1,8 @@
 //! One control for what an agent may do, in the same words for every
 //! agent: Ask Before Edits, Accept Edits, Auto, Full Access, those the agent has,
-//! each with a line of what it means for that agent; and beside it Plan
-//! First, a switch, for an agent that plans. Both are the agent's own
-//! modes, as its chat's program names them.
+//! each with a line of what it means for that agent; and under them in its
+//! menu Plan First, ticked while it holds, for an agent that plans. Both
+//! are the agent's own modes, as its chat's program names them.
 
 use super::composer::Press;
 use super::text;
@@ -34,13 +34,14 @@ pub struct Access {
     /// Planning first: the choice that is, whether it is on, and what
     /// turning it off chooses.
     pub plan: Option<(String, bool, String)>,
+    /// What planning first means for this agent, as its program says it.
+    pub plan_about: String,
     pub locked: bool,
 }
 
-/// The switch's words: shorter where the field is narrow.
-fn plan_words(narrow: bool) -> &'static str {
-    if narrow { "Plan" } else { "Plan First" }
-}
+/// What the chip says of planning first while it holds, after the one it
+/// goes back to, as the phones say it.
+const PLANNING: &str = " · Plan First";
 
 /// A mode as a person reads it everywhere, whatever the agent's own
 /// program calls it (0.30): "Ask before edits" is "Ask Before Edits", as
@@ -91,35 +92,52 @@ impl Access {
             current,
             shown,
             plan: plan.and_then(|p| Some((p.str("id")?.to_owned(), planning, back.clone()))),
+            plan_about: plan.and_then(|p| p.str("about")).unwrap_or_default().to_owned(),
             locked: mode.flag("locked"),
         })
     }
 
-    /// How wide its chip and switch are, in points.
-    pub fn width(&self, narrow: bool) -> f64 {
-        let chip = if self.choices.is_empty() { 0. } else if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &self.shown) + if self.locked { 0. } else { 7. + 10. } + 8. } + 4.;
-        let plan = if self.plan.is_some() { 8. + crate::app::theme::scale::SWITCH.0 + 6. + text::wide(Style::Quiet, plan_words(narrow)) + 8. } else { 0. };
-        chip + plan
+    /// Whether it plans first now.
+    pub fn planning(&self) -> bool {
+        self.plan.as_ref().is_some_and(|(_, on, _)| *on)
     }
 
-    /// Draws the chip from `chip`'s start and the switch after it; where
-    /// each is.
-    pub fn paint(&self, p: &mut Paint<'_, '_>, t: &Theme, chip: Rect, narrow: bool, hover: Option<&Press>) -> (Rect, Option<Rect>) {
+    /// What its chip says: the one in force, and planning first while it
+    /// holds.
+    pub fn said(&self) -> String {
+        if self.planning() { format!("{}{PLANNING}", self.shown) } else { self.shown.clone() }
+    }
+
+    /// Whether it has a chip: choices to make, or planning to turn on.
+    fn chipped(&self) -> bool {
+        !self.choices.is_empty() || self.plan.is_some()
+    }
+
+    /// How wide its chip is, in points, with the room after it.
+    pub fn width(&self, narrow: bool) -> f64 {
+        if !self.chipped() {
+            return 0.;
+        }
+        (if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &self.said()) + if self.locked { 0. } else { 7. + 10. } + 8. }) + 4.
+    }
+
+    /// Draws the chip from `chip`'s start; where it is.
+    pub fn paint(&self, p: &mut Paint<'_, '_>, t: &Theme, chip: Rect, narrow: bool, hover: Option<&Press>) -> Rect {
         let scale = p.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
-        let mut x = chip.x;
+        let x = chip.x;
         let mut r = Rect { width: 0, ..chip };
-        if !self.choices.is_empty() {
-            let wide = if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &self.shown) + if self.locked { 0. } else { 7. + 10. } + 8. };
+        if self.chipped() {
+            let said = self.said();
+            let wide = if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &said) + if self.locked { 0. } else { 7. + 10. } + 8. };
             r = Rect { x, width: px(wide), ..chip };
             let lit = hover == Some(&Press::Access) && !self.locked;
-            // The window's chip: the control's face and its edge.
-            p.fill(r, crate::app::theme::scale::CONTROL, t.over());
+            // Words on the card's own ground, as the line under the field
+            // has them; the control's face under the pointer.
             if lit {
                 p.fill(r, crate::app::theme::scale::CONTROL, t.over());
             }
-            crate::app::look::edge(p, r, crate::app::theme::scale::CONTROL, t.edge());
             // A dot in the colour of how much it may do unasked.
             let ink = match self.current {
                 Some("full") => c.status[4],
@@ -131,37 +149,30 @@ impl Access {
             let mut at = dot.x + dot.width;
             if !narrow {
                 at += px(7.);
-                let w = px(text::wide(Style::Quiet, &self.shown));
-                p.text(Rect { x: at, width: w + 1, ..r }, &self.shown, Style::Quiet, Align::Start, if self.locked { c.secondary } else { c.label });
+                let w = px(text::wide(Style::Quiet, &said));
+                p.text(Rect { x: at, width: w + 1, ..r }, &said, Style::Quiet, Align::Start, if self.locked { c.secondary } else { c.label });
                 at += w;
             }
             if !self.locked {
                 p.sized(Rect { x: at + px(7.), width: px(10.), ..r }, Icon::Down, 10., c.tertiary);
             }
-            x = r.x + r.width + px(4.);
         }
-        let plan = self.plan.as_ref().map(|(_, on, _)| {
-            let words = plan_words(narrow);
-            let w = text::wide(Style::Quiet, words);
-            let side = crate::app::theme::scale::SWITCH.0;
-            let s = Rect { x, width: px(8. + side + 6. + w + 8.), ..chip };
-            let lit = hover == Some(&Press::Plan) && !self.locked;
-            if lit {
-                p.fill(s, crate::app::theme::scale::CONTROL, t.over());
-            }
-            // The window's switch.
-            let track = crate::app::look::switch_at(s.x + px(8. + side), s.y + s.height / 2, scale);
-            crate::app::look::switch(p, track, *on, crate::app::look::State::hover(lit).off(self.locked), t);
-            p.text(Rect { x: track.x + track.width + px(6.), width: px(w) + 2, ..s }, words, Style::Quiet, Align::Start, if *on { c.label } else { c.secondary });
-            s
-        });
-        (r, plan)
+        r
     }
 
-    /// The choices of its menu: Moonship's word and what it means here,
-    /// whether it holds, and the choice's id.
+    /// The choices of its menu: Moonship's word and, on a line under it,
+    /// what it means here; whether it holds, and the choice's id.
     pub fn menu(&self) -> Vec<(String, bool, String)> {
-        self.choices.iter().map(|(id, kind, name, about)| (if about.is_empty() { (*name).to_owned() } else { format!("{name}: {about}") }, self.current == Some(*kind), id.clone())).collect()
+        self.choices.iter().map(|(id, kind, name, about)| (if about.is_empty() { (*name).to_owned() } else { format!("{name}\n{about}") }, self.current == Some(*kind), id.clone())).collect()
+    }
+
+    /// Planning first as a row of a menu, under a rule, ticked while it
+    /// holds; its key turns it on or off.
+    pub fn plan_rows(&self, key: &str) -> Vec<(String, bool, String)> {
+        let Some((_, on, _)) = &self.plan else { return vec![] };
+        let title = if self.plan_about.is_empty() { "Plan First".to_owned() } else { format!("Plan First\n{}", self.plan_about) };
+        let rule = (String::new(), false, "-".to_owned());
+        if self.choices.is_empty() { vec![(title, *on, key.to_owned())] } else { vec![rule, (title, *on, key.to_owned())] }
     }
 }
 

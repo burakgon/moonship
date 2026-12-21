@@ -152,16 +152,14 @@ impl NewWorkspace {
     /// What the composer shows. The one place it is told so.
     pub(super) fn shown<'a>(&'a self, options: &'a J, placeholder: &'a str, scale: f64, can_send: bool) -> Shown<'a> {
         Shown {
-            queued: vec![],
             thumbs: self.thumbs(scale),
-            queue_most: 0,
-            held: None,
             fresh: false,
             can_send,
             stop: false,
+            ways: None,
+            field: None,
             options,
             full: None,
-            lost: None,
             placeholder,
             who: self.who(),
             over: 0.,

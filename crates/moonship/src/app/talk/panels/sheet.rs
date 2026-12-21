@@ -1,5 +1,6 @@
 //! The look every panel of the agent's own has over the chat's field
-//! (0.29): its title with Refresh and Close, then lines that scroll: a
+//! (0.29): its head (its name, which offers the agent's other panels,
+//! what it holds, Refresh and Close), then lines that scroll: a
 //! heading, a row with what it is and what it holds and its buttons, a
 //! line of words, a meter, choices and a field to write in. What it shows
 //! is its `Kind`'s; the sheet asks the chat's program for it, says that it
@@ -11,6 +12,7 @@ use crate::app::{
     card::{Paint, ring, tint},
     glyphs::Style,
     icons::Icon,
+    look::{self, Kind as Look, State},
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::TextField,
@@ -145,14 +147,17 @@ pub trait Kind {
         None
     }
     fn state(&mut self, _state: &J) {}
-    /// Keys at the title's right, as "↩ opens it".
-    fn keys(&self) -> &'static str {
-        ""
+    /// What it holds now, in a few words beside its name ("2 of 3
+    /// connected"); none where it has nothing to count.
+    fn said(&self) -> Option<String> {
+        None
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Spot {
+    /// Its name: the agent's other panels.
+    Name,
     Close,
     Refresh,
     Row(usize),
@@ -343,41 +348,36 @@ impl Panel for Sheet {
         crate::app::card::small(r, 12., scale, t, p.marks);
         self.hits.clear();
         let over = |b: Rect| pointer.is_some_and(|(x, y)| b.contains(x, y));
-        // The title's line: what it is, its keys, Refresh and Close.
+        // The title's line: its name, which offers the agent's other
+        // panels, what it holds, Refresh and Close.
         let head = Rect { x: r.x, y: r.y, width: r.width, height: px(HEAD) };
-        let close = Rect { x: r.x + r.width - px(8. + 24.), y: head.y + (head.height - px(24.)) / 2, width: px(24.), height: px(24.) };
-        if over(close) {
-            p.fill(close, 7., tint(c.label, 0x14));
-        }
-        p.sized(close, Icon::Close, 12., if over(close) { c.label } else { c.secondary });
+        let control = px(26.);
+        let close = Rect { x: r.x + r.width - px(8.) - control, y: head.y + (head.height - control) / 2, width: control, height: control };
+        look::cross(p, close, over(close), t);
         self.hits.push((Spot::Close, close));
-        let mut right = close.x - px(4.);
+        let mut right = close.x - px(2.);
         if self.kind.look().is_some() {
-            let refresh = Rect { x: right - px(24.), width: px(24.), ..close };
-            if over(refresh) {
-                p.fill(refresh, 7., tint(c.label, 0x14));
-            }
-            p.sized(refresh, Icon::Refresh, 13., if self.asking { c.tertiary } else if over(refresh) { c.label } else { c.secondary });
+            let w = look::button_wide("Refresh", false, scale) - px(8.);
+            let refresh = Rect { x: right - w, width: w, ..close };
+            look::button(p, refresh, "Refresh", None, Look::Quiet, State::hover(over(refresh)).off(self.asking), t);
             self.hits.push((Spot::Refresh, refresh));
             right = refresh.x - px(4.);
         }
         let title = self.kind.title();
-        let tw = px(text::wide(Style::Section, &title)).min(right - r.x - px(2. * SIDE));
-        p.text(Rect { x: r.x + px(SIDE), width: tw + 2, ..head }, &title, Style::Section, Align::Start, c.label);
-        // What it is, in the words of its name's tip on the line (0.30);
-        // its keys where there is room for both.
-        let about = super::line::about(self.of);
-        let aw = px(text::wide(Style::Note, about));
-        let ax = r.x + px(SIDE) + tw + px(12.);
-        let mut end = right - px(6.);
-        let keys = if self.writing { "↩ to save · esc to leave" } else { self.kind.keys() };
-        let kw = px(text::wide(Style::Note, keys));
-        if !keys.is_empty() && ax + aw + px(16.) + kw < end {
-            p.text(Rect { x: end - kw, width: kw + 2, ..head }, keys, Style::Note, Align::Start, c.tertiary);
-            end -= kw + px(16.);
+        let tw = px(text::wide(Style::Section, &title)).min(right - r.x - px(2. * SIDE + 18.)).max(0);
+        let name = Rect { x: r.x + px(SIDE - 6.), y: close.y, width: px(6.) + tw + px(4. + 12. + 6.), height: close.height };
+        if over(name) {
+            p.fill(name, 7., t.over());
         }
-        if !about.is_empty() && ax + aw <= end {
-            p.text(Rect { x: ax, width: (end - ax).min(aw + 2), ..head }, about, Style::Note, Align::Start, c.tertiary);
+        p.text(Rect { x: r.x + px(SIDE), width: tw + 2, ..head }, &title, Style::Section, Align::Start, c.label);
+        p.sized(Rect { x: r.x + px(SIDE) + tw + px(4.), width: px(12.), ..head }, Icon::Down, 10., c.tertiary);
+        self.hits.push((Spot::Name, name));
+        // What it holds, or what it is where it counts nothing.
+        let said = self.kind.said().unwrap_or_else(|| super::line::about(self.of).to_owned());
+        let sx = name.x + name.width + px(6.);
+        let sw = px(text::wide(Style::Note, &said));
+        if !said.is_empty() && sx + sw <= right - px(6.) {
+            p.text(Rect { x: sx, width: sw + 2, ..head }, &said, Style::Note, Align::Start, c.tertiary);
         }
         p.fill(Rect { x: r.x + px(1.), y: head.y + head.height, width: r.width - px(2.), height: px(1.).max(1) }, 0., tint(c.label, 0x14));
         // The lines, scrolled within the room under it.
@@ -542,6 +542,15 @@ impl Panel for Sheet {
         p.marks.push(Mark::Clip(None));
     }
 
+    fn tip(&self, x: f64, y: f64) -> Option<String> {
+        match self.hits.iter().find(|(_, r)| r.contains(x, y)).map(|(spot, _)| spot)? {
+            Spot::Name => Some("The agent's other panels".to_owned()),
+            Spot::Refresh => Some("Ask the agent again".to_owned()),
+            Spot::Close => Some(look::CLOSE_TIP.to_owned()),
+            _ => None,
+        }
+    }
+
     fn mouse(&mut self, m: &Mouse, _r: Rect) -> Reply {
         let spot = self.hits.iter().find(|(_, b)| b.contains(m.x, m.y)).map(|(s, _)| s.clone());
         match m.kind {
@@ -563,6 +572,10 @@ impl Panel for Sheet {
                     return Reply::taken();
                 }
                 match spot.filter(|s| Some(s) == pressed.as_ref()) {
+                    Some(Spot::Name) => {
+                        let under = self.hits.iter().find(|(s, _)| *s == Spot::Name).map(|(_, r)| *r).unwrap_or_default();
+                        Reply::taken().and(Do::Then(Box::new(move |talk| talk.offer_panels(under))))
+                    }
                     Some(Spot::Close) => Reply::taken().and(Do::Close),
                     Some(Spot::Refresh) => self.again(),
                     Some(Spot::Row(n)) => {
@@ -740,6 +753,7 @@ impl Panel for Sheet {
         }
         for (spot, b) in &self.hits {
             let name = match spot {
+                Spot::Name => "parity-name".to_owned(),
                 Spot::Close => "parity-close".to_owned(),
                 Spot::Refresh => "parity-refresh".to_owned(),
                 Spot::Row(n) => format!("parity-row-{n}"),
