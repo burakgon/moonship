@@ -42,8 +42,7 @@
 # iPhone instead of the Duo.
 #
 # OUT (default $PWD/pictures) is where pictures go. The hinge's posture is
-# kept in one file, $STATE/posture, as the prototype's shoot.sh does: the
-# Duo is one device. STATE is /private/tmp/ms-pictures-$UID unless set.
+# kept in one file, $STATE/posture: the Duo is one device. STATE is /private/tmp/ms-pictures-$UID unless set.
 # Only two booted simulators are used, found by name ("iPhone Duo" and
 # "iPhone 17"; MS_DUO and MS_PHONE give others by UDID); the lab binds
 # 127.0.0.1 only.
@@ -65,13 +64,15 @@ limit() {
 sc() { limit "${SIMCTL_TIMEOUT:-40}" xcrun simctl "$@"; }
 container() { sc get_app_container "$1" "$2" data 2>/dev/null; }
 
-# A booted simulator's UDID by its name.
+# A booted simulator's UDID by its name; nothing when none is booted or
+# simctl does not answer. Each command asks only for the simulators it
+# uses, so `down` ends the lab whatever has become of them.
 booted() {
-    sc list devices booted 2>/dev/null | sed -n "s/^ *$1 (\([0-9A-F-]\{36\}\)) (Booted).*/\1/p" | head -1
+    { sc list devices booted 2>/dev/null || true; } | sed -n "s/^ *$1 (\([0-9A-F-]\{36\}\)) (Booted).*/\1/p" | head -1
 }
-duo=${MS_DUO:-$(booted 'iPhone Duo')}
-phone=${MS_PHONE:-$(booted 'iPhone 17')}
-[[ -n $duo && -n $phone ]] || die "boot an iPhone Duo and an iPhone 17 simulator first (or set MS_DUO and MS_PHONE)"
+duo=${MS_DUO:-$(booted 'iPhone Duo' || true)}
+phone=${MS_PHONE:-$(booted 'iPhone 17' || true)}
+need() { [[ -n $1 ]] || die "no booted $2 simulator: boot one, or set $3"; }
 
 # The card of the lab in an app's tmp, wherever its container is now.
 wire() {
@@ -86,6 +87,7 @@ posture() {
     local device=$1 wanted
     case $device in
     cover | inner)
+        need "$duo" "iPhone Duo" MS_DUO
         wanted=$([[ $device == cover ]] && echo 0 || echo 180)
         if [[ "$(cat "$state/posture" 2>/dev/null)" != "$wanted" ]]; then
             "$hub" "$duo" hinge timeline "$wanted:.34:.57" >/dev/null 2>&1
@@ -94,7 +96,10 @@ posture() {
         fi
         sim=$duo display=$([[ $device == cover ]] && echo 1 || echo 3)
         ;;
-    phone) sim=$phone display= ;;
+    phone)
+        need "$phone" "iPhone 17" MS_PHONE
+        sim=$phone display=
+        ;;
     *) die "cover, inner or phone" ;;
     esac
 }
@@ -123,6 +128,7 @@ up() {
         esac
     done
     [[ ! -e "$state/lab.pid" ]] || die "a lab is up ($state); run down first"
+    need "$first" "$([[ $first == "$phone" ]] && echo 'iPhone 17' || echo 'iPhone Duo')" "MS_DUO or MS_PHONE"
     [[ "$bin" == /* && -x "$bin" ]] || die "pass --bin with the absolute path of a desktop moonship"
     [[ -x "$tree/mobile/Scripts/integration.sh" ]] || die "no harness in $tree"
     local -a vars=(MS_TEST_SCENE=list MS_TEST_CHAT_AGENT=1 MS_TEST_TASKS=1 MS_TEST_CHAT_PLAY=round)
@@ -136,7 +142,7 @@ up() {
     if [[ -n $app ]]; then
         [[ -d "$app" ]] || die "no app at $app"
         sc install "$first" "$app" || die "could not install on $first"
-        sc install "$second" "$app" || echo "pictures.sh: could not install on $second" >&2
+        [[ -z $second ]] || sc install "$second" "$app" || echo "pictures.sh: could not install on $second" >&2
         local products
         products=$(cd "$(dirname "$app")/.." && pwd)
         ls "$products"/MoonshipFlows_*.xctestrun >/dev/null 2>&1 &&
@@ -170,7 +176,7 @@ up() {
     done
     [[ -s "$card" ]] || die "the lab gave no TestHost.json; see $state/lab.log"
     install -m 600 "$card" "$state/TestHost.json"
-    (wire "$second") || echo "pictures.sh: $second is not wired" >&2
+    [[ -z $second ]] || (wire "$second") || echo "pictures.sh: $second is not wired" >&2
     # What would run a chat: only the stand-ins.
     local dir
     dir=$(cat "$state/lab.dir")
@@ -289,6 +295,7 @@ down() {
         if kill -0 "$lab" 2>/dev/null; then kill -TERM -- "-$lab" 2>/dev/null || true; sleep 2; fi
     fi
     for sim in "$duo" "$phone"; do
+        [[ -n $sim ]] || continue
         SIMCTL_TIMEOUT=15 sc terminate "$sim" $bundle >/dev/null 2>&1 || true
         local card
         if ! card="$(SIMCTL_TIMEOUT=15 container "$sim" $bundle)/tmp/TestHost.json"; then
