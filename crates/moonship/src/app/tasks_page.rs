@@ -180,8 +180,8 @@ enum Answer {
     Listed(usize, Result<String, String>),
     History(usize, String, Result<String, String>),
     Did(String, Result<String, String>),
-    /// A form's save, by the stamp it was sent with.
-    Saved(u64, Result<String, String>),
+    /// The save of a form gone since made or changed a task.
+    Saved,
     Preview(u64, Result<String, String>),
     Conversations(usize, Result<String, String>),
     Now(NowKey, Result<String, String>),
@@ -259,9 +259,9 @@ pub struct Form {
     /// Why the last save did not go; and when one went, for Saved.
     refused: Option<String>,
     saved: Option<Instant>,
-    sending: bool,
-    /// The stamp of its save on its way: its answer is this form's alone.
-    sent: u64,
+    /// Its save on its way: the answer comes to this form alone, wherever
+    /// it is kept meanwhile.
+    sending: Option<mpsc::Receiver<Result<String, String>>>,
     /// A task being changed changed again while its save was on its way:
     /// it is saved again once that one is answered.
     again: bool,
@@ -314,8 +314,7 @@ impl Form {
             asked_preview: 0,
             refused: None,
             saved: None,
-            sending: false,
-            sent: 0,
+            sending: None,
             again: false,
             scroll: 0,
             leaving: false,
@@ -324,6 +323,89 @@ impl Form {
             off: true,
             paused_after: false,
         }
+    }
+
+    /// What it cannot be sent without: a new workspace is made in a project,
+    /// and none is chosen before its computer's are known.
+    fn lacks(&self) -> Option<&'static str> {
+        (self.new_workspace && self.project.is_empty()).then_some("Choose the project it works in.")
+    }
+
+    /// Sends it to its computer, its files first. `tell` hears of what a
+    /// form gone since made or changed.
+    fn send(&mut self, connection: Connection, tell: Option<mpsc::Sender<Answer>>, waker: &Waker) {
+        let (answer, sending) = mpsc::channel();
+        self.sending = Some(sending);
+        self.refused = None;
+        let kept = if self.editing.is_some() { self.kept.clone() } else { Vec::new() };
+        let added = self.added.clone();
+        // The words are read now: the files go first.
+        let mut args = self.args(&[]);
+        let waker = waker.clone();
+        let _ = std::thread::Builder::new().name("tasks-save".into()).spawn(move || {
+            let result = (|| {
+                let mut files = kept;
+                if !added.is_empty() {
+                    let there = if connection.remote() { super::sending::over(&connection, &added, &|_, _| {})? } else { added };
+                    files.extend(there);
+                }
+                for file in files {
+                    args.extend(["--file".to_owned(), file]);
+                }
+                let words: Vec<&str> = args.iter().map(String::as_str).collect();
+                super::projects::request(&connection, &words)
+            })();
+            let done = result.is_ok();
+            if answer.send(result).is_err() && done && let Some(tell) = tell {
+                let _ = tell.send(Answer::Saved);
+            }
+            waker.wake();
+        });
+    }
+
+    /// The answer to its save on its way, once it is here.
+    fn answered(&mut self) -> Option<Result<String, String>> {
+        let result = match self.sending.as_ref()?.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("The save stopped before it was answered.".into()),
+        };
+        self.sending = None;
+        Some(result)
+    }
+
+    /// Of a form that is gone: whether it goes once more, for what was
+    /// changed while its save was on its way; none until that is answered.
+    fn once_more(&mut self) -> Option<bool> {
+        let result = self.answered()?;
+        let again = std::mem::take(&mut self.again);
+        Some(match result {
+            Ok(text) => {
+                self.stamped(J::parse(&text).as_ref().and_then(|told| told.get("task")));
+                again
+            }
+            // Changed elsewhere since: what is there now stays.
+            Err(why) => again && why != crate::tasks::CHANGED_ELSEWHERE,
+        })
+    }
+
+    /// Takes the stamp of the task as it was saved: the next change goes
+    /// over it.
+    fn stamped(&mut self, task: Option<&J>) {
+        if let Some(task) = task {
+            self.edited = task.str("edited").unwrap_or_default().to_owned();
+        }
+    }
+
+    /// Whether it was refused by a Moonship before 0.31, which makes no task
+    /// off: it goes again without that, and the task is switched off once
+    /// made.
+    fn off_unknown(&mut self, why: &str) -> bool {
+        let unknown = self.off && why.starts_with("--off is not an option");
+        if unknown {
+            (self.off, self.paused_after) = (false, true);
+        }
+        unknown
     }
 
     /// The form of a task as its computer told it.
@@ -489,8 +571,6 @@ pub struct TasksPage {
     notice: Option<(String, Tone, Instant)>,
     /// The task Delete… asks about, by its computer and id, while it asks.
     deleting: Option<(usize, String)>,
-    /// The stamp of the last save sent.
-    saves: u64,
     list_scroll: i32,
     detail_scroll: i32,
     pressed: Option<Spot>,
@@ -730,11 +810,28 @@ thread_local! {
     /// computer's name: New Task brings it back, also after the page
     /// closed.
     static UNMADE: std::cell::RefCell<Option<(String, Form)>> = const { std::cell::RefCell::new(None) };
+    /// Forms of tasks being changed that went while a save was on its way,
+    /// changed once more since: that change is saved too (`settle`).
+    static LEFT: std::cell::RefCell<Vec<(Connection, Form)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Saves what was changed last in a form that went while the save before it
+/// was on its way, once that one is answered; also after the page closed.
+pub fn settle(waker: &Waker) {
+    LEFT.with(|left| {
+        left.borrow_mut().retain_mut(|(connection, form)| {
+            let once_more = form.once_more();
+            if once_more == Some(true) {
+                form.send(connection.clone(), None, waker);
+            }
+            once_more != Some(false)
+        });
+    });
 }
 
 impl Drop for TasksPage {
     fn drop(&mut self) {
-        self.set_aside();
+        self.let_go();
     }
 }
 
@@ -759,7 +856,6 @@ impl TasksPage {
             asked: None,
             notice: None,
             deleting: None,
-            saves: 0,
             list_scroll: 0,
             detail_scroll: 0,
             pressed: None,
@@ -874,75 +970,7 @@ impl TasksPage {
                     }
                     self.ask(&waker);
                 }
-                Answer::Saved(stamp, result) => {
-                    // The answer is the form's that was sent, and of no
-                    // other opened since.
-                    let Some(form) = self.form.as_mut().filter(|form| form.sent == stamp) else {
-                        // Of a form gone since: what it made or changed is
-                        // listed.
-                        if result.is_ok() {
-                            self.ask(&waker);
-                        }
-                        continue;
-                    };
-                    form.sending = false;
-                    let again = std::mem::take(&mut form.again);
-                    match result {
-                        // Changed again while it went: it goes again, as
-                        // it is now, over the task as saved.
-                        Ok(text) if again => {
-                            form.refused = None;
-                            if let Some(task) = J::parse(&text).as_ref().and_then(|t| t.get("task")) {
-                                form.edited = task.str("edited").unwrap_or_default().to_owned();
-                            }
-                            self.save(&waker);
-                        }
-                        Ok(text) => {
-                            form.refused = None;
-                            form.added.clear();
-                            let told = J::parse(&text);
-                            let task = told.as_ref().and_then(|t| t.get("task"));
-                            if let Some(task) = task {
-                                form.kept = task.arr("filePaths").iter().filter_map(J::as_str).map(str::to_owned).collect();
-                                form.edited = task.str("edited").unwrap_or_default().to_owned();
-                            }
-                            if form.editing.is_some() {
-                                form.saved = Some(Instant::now());
-                                waker.wake_after(card::SAVED_FOR + Duration::from_millis(5));
-                            } else {
-                                let (at, pause) = (form.section, form.paused_after);
-                                self.form = None;
-                                self.chosen = task.and_then(|t| t.str("id")).map(|id| (at, id.to_owned()));
-                                if pause && let Some((at, id)) = self.chosen.clone() && let Some(section) = self.sections.get(at) {
-                                    self.send(&waker, section.connection.clone(), vec!["tasks".into(), "pause".into(), id], |result| Answer::Did("pause".into(), result));
-                                }
-                            }
-                            self.ask(&waker);
-                        }
-                        // A Moonship before 0.31 makes no task off: the
-                        // form is sent again without it, and the task
-                        // switched off once made.
-                        Err(why) if why.starts_with("--off is not an option") && form.off => {
-                            form.off = false;
-                            form.paused_after = true;
-                            self.save(&waker);
-                        }
-                        // Refused, and changed since: what it is now goes
-                        // in its place.
-                        Err(why) if again && why != crate::tasks::CHANGED_ELSEWHERE => self.save(&waker),
-                        Err(why) => {
-                            // Changed elsewhere: it takes the task as it is
-                            // once listed, with what is being typed.
-                            form.stale = why == crate::tasks::CHANGED_ELSEWHERE;
-                            // Said under the title: brought into sight.
-                            form.refused = Some(why);
-                            form.scroll = 0;
-                            if form.stale {
-                                self.ask(&waker);
-                            }
-                        }
-                    }
-                }
+                Answer::Saved => self.ask(&waker),
                 Answer::Preview(stamp, result) => {
                     let Some(form) = &mut self.form else { continue };
                     if stamp != form.asked_preview {
@@ -981,16 +1009,119 @@ impl TasksPage {
                 }
             }
         }
+        if let Some(result) = self.form.as_mut().and_then(Form::answered) {
+            view.request_frame();
+            self.saved(&waker, result);
+        }
+        if self.settle_aside(&waker) {
+            view.request_frame();
+        }
         // The question goes once another task is chosen: by a listing
         // without the one asked about, a copy made, a new one saved.
         if self.deleting.is_some() && self.deleting != self.chosen {
             self.deleting = None;
         }
         self.now_if_wanted(&waker);
-        if self.asked.is_none_or(|at| at.elapsed() >= AGAIN) && self.form.as_ref().is_none_or(|form| form.editing.is_none() || !form.sending) {
+        if self.asked.is_none_or(|at| at.elapsed() >= AGAIN) && self.form.as_ref().is_none_or(|form| form.editing.is_none() || form.sending.is_none()) {
             self.ask(&waker);
         }
         self.preview_if_changed(&waker);
+    }
+
+    /// Takes the answer to the open form's save.
+    fn saved(&mut self, waker: &Waker, result: Result<String, String>) {
+        let Some(form) = &mut self.form else { return };
+        let again = std::mem::take(&mut form.again);
+        match result {
+            // Changed again while it went: it goes again, as it is now,
+            // over the task as saved.
+            Ok(text) if again => {
+                form.refused = None;
+                form.stamped(J::parse(&text).as_ref().and_then(|told| told.get("task")));
+                self.save(waker);
+            }
+            Ok(text) => {
+                form.refused = None;
+                form.added.clear();
+                let told = J::parse(&text);
+                let task = told.as_ref().and_then(|told| told.get("task"));
+                if let Some(task) = task {
+                    form.kept = task.arr("filePaths").iter().filter_map(J::as_str).map(str::to_owned).collect();
+                }
+                form.stamped(task);
+                if form.editing.is_some() {
+                    form.saved = Some(Instant::now());
+                    waker.wake_after(card::SAVED_FOR + Duration::from_millis(5));
+                } else {
+                    let (at, pause) = (form.section, form.paused_after);
+                    self.form = None;
+                    self.chosen = task.and_then(|t| t.str("id")).map(|id| (at, id.to_owned()));
+                    if pause && let Some((at, id)) = self.chosen.clone() {
+                        self.switch_off(waker, at, id);
+                    }
+                }
+                self.ask(waker);
+            }
+            Err(why) if form.off_unknown(&why) => self.save(waker),
+            // Refused, and changed since: what it is now goes in its place.
+            Err(why) if again && why != crate::tasks::CHANGED_ELSEWHERE => self.save(waker),
+            Err(why) => {
+                // Changed elsewhere: it takes the task as it is once
+                // listed, with what is being typed.
+                form.stale = why == crate::tasks::CHANGED_ELSEWHERE;
+                // Said under the title: brought into sight.
+                form.refused = Some(why);
+                form.scroll = 0;
+                if form.stale {
+                    self.ask(waker);
+                }
+            }
+        }
+    }
+
+    /// Takes the answer to a new task's form that was set aside while it was
+    /// being saved: made, it is not brought back to be made twice; refused,
+    /// the page says why, and New Task brings it back to be sent again. True
+    /// where there was one.
+    fn settle_aside(&mut self, waker: &Waker) -> bool {
+        let Some((computer, mut form, result)) = UNMADE.with(|kept| {
+            let mut kept = kept.borrow_mut();
+            let result = kept.as_mut().and_then(|(_, form)| form.answered())?;
+            kept.take().map(|(computer, form)| (computer, form, result))
+        }) else {
+            return false;
+        };
+        let at = self.sections.iter().position(|section| section.computer == computer);
+        match (result, at) {
+            (Ok(text), at) => {
+                if form.paused_after
+                    && let Some(at) = at
+                    && let Some(id) = J::parse(&text).as_ref().and_then(|told| told.get("task")?.str("id").map(str::to_owned))
+                {
+                    self.switch_off(waker, at, id);
+                }
+                self.ask(waker);
+                return true;
+            }
+            (Err(why), Some(at)) if form.off_unknown(&why) => {
+                if let Some(section) = self.sections.get(at) {
+                    form.send(section.connection.clone(), Some(self.tell.clone()), waker);
+                }
+            }
+            (Err(why), _) => {
+                self.say(&format!("The new task was not made. {why}"), Tone::Bad);
+                form.refused = Some(why);
+            }
+        }
+        UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form)));
+        true
+    }
+
+    /// Switches a task just made off, where its computer could not make it so.
+    fn switch_off(&self, waker: &Waker, at: usize, id: String) {
+        if let Some(section) = self.sections.get(at) {
+            self.send(waker, section.connection.clone(), vec!["tasks".into(), "pause".into(), id], |result| Answer::Did("pause".into(), result));
+        }
     }
 
     /// The conversation whose words a run would add to, of the form or of
@@ -1073,24 +1204,34 @@ impl TasksPage {
         }
     }
 
-    /// Opens the form for a new task, on the computer of the task chosen
-    /// or the first.
-    /// A new task's form with words in it goes aside, not away, for New
-    /// Task to bring back; true if it did.
-    fn set_aside(&mut self) -> bool {
+    /// The form goes: a new task's with words in it goes aside, not away,
+    /// for New Task to bring back; true if it did. A task's last change
+    /// that waits for the save before it is saved without its form.
+    fn let_go(&mut self) -> bool {
         let Some(form) = self.form.take() else { return false };
-        let typed = !form.name.value.trim().is_empty() || !form.words.field.value.trim().is_empty() || !form.added.is_empty();
-        if form.editing.is_some() || !typed {
+        let section = self.sections.get(form.section);
+        if form.editing.is_some() {
+            if form.again && form.sending.is_some() && let Some(section) = section {
+                LEFT.with(|left| left.borrow_mut().push((section.connection.clone(), form)));
+            }
             return false;
         }
-        let computer = self.sections.get(form.section).map(|s| s.computer.clone()).unwrap_or_default();
+        let typed = !form.name.value.trim().is_empty() || !form.words.field.value.trim().is_empty() || !form.added.is_empty();
+        if !typed {
+            return false;
+        }
+        let computer = section.map(|section| section.computer.clone()).unwrap_or_default();
         UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form)));
         true
     }
 
+    /// Opens the form for a new task, on the computer of the task chosen
+    /// or the first.
     pub fn new_task(&mut self, waker: &Waker, words: Option<Repeat>) {
-        // What was written for one before and left comes back first.
-        self.set_aside();
+        // What was written for one before and left comes back first, unless
+        // it was made since.
+        self.let_go();
+        self.settle_aside(waker);
         if words.is_none() && let Some((computer, mut form)) = UNMADE.with(|kept| kept.borrow_mut().take()) {
             match self.sections.iter().position(|s| s.computer == computer) {
                 Some(at) => {
@@ -1144,6 +1285,16 @@ impl TasksPage {
         layout.head.folded.iter().filter_map(|part| Top::spot(*part)).collect()
     }
 
+    /// Leaves the form for the task it was opened from.
+    fn leave(&mut self, waker: &Waker) {
+        // A new task's form left by its own Cancel is not kept.
+        if self.form.as_ref().is_some_and(|form| form.editing.is_some()) {
+            self.let_go();
+        }
+        self.form = None;
+        self.ask(waker);
+    }
+
     /// Switches a task on or off.
     fn switch(&mut self, waker: &Waker, at: usize, id: String) {
         let on = self.sections.get(at).and_then(|s| s.task(&id)).is_some_and(|t| t.flag("on"));
@@ -1162,7 +1313,7 @@ impl TasksPage {
     fn edit(&mut self, waker: &Waker) {
         if let Some((at, task)) = self.chosen_task() {
             let form = Form::of(at, task, &today());
-            if self.set_aside() {
+            if self.let_go() {
                 self.say(KEPT, Tone::Plain);
             }
             self.form = Some(form);
@@ -1193,39 +1344,17 @@ impl TasksPage {
     fn save(&mut self, waker: &Waker) {
         let Some(form) = &mut self.form else { return };
         let Some(section) = self.sections.get(form.section) else { return };
-        if form.sending {
+        if form.sending.is_some() {
             // A task being changed is saved again, with this too, once the
             // save on its way is answered.
             form.again = form.editing.is_some();
             return;
         }
-        self.saves += 1;
-        let stamp = self.saves;
-        form.sending = true;
-        form.sent = stamp;
-        form.refused = None;
-        let connection = section.connection.clone();
-        let (form_kept, added) = (form.kept.clone(), form.added.clone());
-        let editing = form.editing.is_some();
-        // The words are read now: the files go first.
-        let mut args = form.args(&[]);
-        let (tell, waker) = (self.tell.clone(), waker.clone());
-        let _ = std::thread::Builder::new().name("tasks-save".into()).spawn(move || {
-            let result = (|| {
-                let mut files = if editing { form_kept } else { Vec::new() };
-                if !added.is_empty() {
-                    let there = if connection.remote() { super::sending::over(&connection, &added, &|_, _| {})? } else { added };
-                    files.extend(there);
-                }
-                for file in files {
-                    args.extend(["--file".to_owned(), file]);
-                }
-                let words: Vec<&str> = args.iter().map(String::as_str).collect();
-                super::projects::request(&connection, &words)
-            })();
-            let _ = tell.send(Answer::Saved(stamp, result));
-            waker.wake();
-        });
+        if let Some(why) = form.lacks() {
+            (form.refused, form.scroll) = (Some(why.into()), 0);
+            return;
+        }
+        form.send(section.connection.clone(), Some(self.tell.clone()), waker);
     }
 
     /// What a menu of the form chose, as `kind:value`.
@@ -2007,7 +2136,7 @@ impl TasksPage {
         // Its head stays in sight: its name, Saved, and Cancel and Save, or
         // Done.
         let top = l.detail.y + p(8.);
-        let inner = Inner::Form { editing: form.editing.is_some(), saved: form.saved.is_some_and(|at| at.elapsed() < card::SAVED_FOR), sending: form.sending };
+        let inner = Inner::Form { editing: form.editing.is_some(), saved: form.saved.is_some_and(|at| at.elapsed() < card::SAVED_FOR), sending: form.sending.is_some() };
         let r = Self::inner_rect(l, top, page::HEAD);
         l.inner = Some((inner.with(|h| page::head_at(r, h, scale)), inner));
         let head_end = top + p(page::HEAD + 6.);
@@ -2459,8 +2588,7 @@ impl TasksPage {
                             form.scroll = 0;
                             return Outcome::Stay;
                         }
-                        self.form = None;
-                        self.ask(&waker);
+                        self.leave(&waker);
                         return Outcome::Stay;
                     }
                     return Outcome::Close;
@@ -2622,7 +2750,7 @@ impl TasksPage {
             Spot::Close => return Outcome::Close,
             Spot::New => self.new_task(&waker, None),
             Spot::Row(at, id) => {
-                if self.set_aside() {
+                if self.let_go() {
                     self.say(KEPT, Tone::Plain);
                 }
                 self.deleting = None;
@@ -2659,7 +2787,7 @@ impl TasksPage {
                 self.opened = if self.opened == id { None } else { id };
             }
             Spot::Template(n) => {
-                if self.set_aside() {
+                if self.let_go() {
                     self.say(KEPT, Tone::Plain);
                 }
                 let at = self.chosen.as_ref().map_or(0, |(at, _)| *at).min(self.sections.len().saturating_sub(1));
@@ -2730,10 +2858,7 @@ impl TasksPage {
                 self.changed(&waker);
             }
             Spot::Save => self.save(&waker),
-            Spot::Cancel => {
-                self.form = None;
-                self.ask(&waker);
-            }
+            Spot::Cancel => self.leave(&waker),
         }
         Outcome::Stay
     }
@@ -3362,5 +3487,66 @@ mod tests {
         page.form = Some(Form::new(0, "2026-12-21"));
         page.form.as_mut().unwrap().refused = Some("A task needs a name.".into());
         assert!(page.describe(room(), SCALE).contains("tasks notice Bad "));
+    }
+
+    /// A form whose save is on its way, and where its answer goes.
+    fn sent(mut form: Form) -> (Form, mpsc::Sender<Result<String, String>>) {
+        let (answer, sending) = mpsc::channel();
+        form.sending = Some(sending);
+        (form, answer)
+    }
+
+    #[test]
+    fn a_forms_save_is_answered_to_it_wherever_it_is_kept_and_one_that_stopped_says_so() {
+        let mut page = page(TASKS);
+        let mut form = Form::new(0, "2026-12-22");
+        form.name = TextField::new("Weekly notes".into(), false);
+        let (form, answer) = sent(form);
+        page.form = Some(form);
+        // The page closes over it: the form waits for New Task, its save
+        // still its own.
+        drop(page);
+        let kept = || UNMADE.with(|kept| kept.borrow_mut().as_mut().and_then(|(_, form)| form.answered()));
+        assert_eq!(kept(), None);
+        answer.send(Err("Its folder is gone.".into())).unwrap();
+        assert_eq!(kept(), Some(Err("Its folder is gone.".into())));
+        let (_, form) = UNMADE.with(|kept| kept.borrow_mut().take()).unwrap();
+        assert!(form.sending.is_none());
+        let (mut form, answer) = sent(form);
+        drop(answer);
+        assert!(form.answered().is_some_and(|result| result.is_err()) && form.sending.is_none());
+    }
+
+    #[test]
+    fn a_new_workspace_is_not_asked_for_before_a_project_is_chosen() {
+        let mut form = Form::new(0, "2026-12-22");
+        assert_eq!(form.lacks(), Some("Choose the project it works in."));
+        form.new_workspace = false;
+        assert_eq!(form.lacks(), None);
+        (form.new_workspace, form.project) = (true, "/p/orbit".into());
+        assert_eq!(form.lacks(), None);
+    }
+
+    #[test]
+    fn a_task_left_while_a_save_is_on_its_way_goes_once_more_only_for_what_was_changed_since() {
+        let left = || LEFT.with(|left| left.borrow_mut().pop()).map(|(_, form)| form);
+        let mut page = page(TASKS);
+        let mut leave = |again: bool| {
+            let (mut form, answer) = sent(Form::of(0, page.sections[0].task("t1").unwrap(), "2026-12-22"));
+            form.again = again;
+            page.form = Some(form);
+            assert!(!page.let_go() && page.form.is_none());
+            answer
+        };
+        drop(leave(false));
+        assert!(left().is_none());
+        for (answer, goes) in [(Ok(r#"{"task":{"id":"t1","edited":"7"}}"#), true), (Err("It is busy."), true), (Err(crate::tasks::CHANGED_ELSEWHERE), false)] {
+            let tell = leave(true);
+            let mut form = left().unwrap();
+            assert_eq!(form.once_more(), None);
+            tell.send(answer.map(str::to_owned).map_err(str::to_owned)).unwrap();
+            assert_eq!(form.once_more(), Some(goes));
+            assert_eq!(form.edited == "7", answer.is_ok());
+        }
     }
 }

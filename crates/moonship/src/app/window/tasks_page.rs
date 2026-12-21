@@ -63,6 +63,9 @@ impl Viewer {
     }
 
     pub(super) fn tasks_input(&mut self, view: View, event: &Event) -> bool {
+        if matches!(event, Event::Wake) {
+            crate::app::tasks_page::settle(&view.waker());
+        }
         if self.tasks_page.is_none() {
             return false;
         }

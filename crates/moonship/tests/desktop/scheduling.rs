@@ -46,8 +46,7 @@ fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
     crate::made_up::claude(&host.0);
     orbit(&host);
     let mut app = window(&host);
-    app.ask("command 401");
-    see(&mut app, "\ntasks field Name ");
+    new_form(&mut app);
     // The name has the keys first; the words are pressed into.
     app.ask("commit Nightly review");
     see(&mut app, "Nightly review\n");
@@ -65,8 +64,7 @@ fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
     }
     assert_eq!(listed.matches(r#""id":"#).count(), 1, "{listed}");
     // A new one left for another goes aside, and New Task brings it back.
-    app.ask("command 401");
-    see(&mut app, "\ntasks field Name ");
+    new_form(&mut app);
     app.ask("commit Weekly notes");
     see(&mut app, "Weekly notes\n");
     app.click("tasks row Nightly review");
@@ -82,8 +80,7 @@ fn a_task_is_switched_from_its_head_and_deleted_by_the_question_asked_there() {
     crate::made_up::claude(&host.0);
     orbit(&host);
     let mut app = window(&host);
-    app.ask("command 401");
-    see(&mut app, "\ntasks field Name ");
+    new_form(&mut app);
     app.ask("commit Nightly review");
     see(&mut app, "Nightly review\n");
     app.click("tasks field Words");
@@ -200,8 +197,13 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     std::fs::create_dir_all(host.0.join("state")).unwrap();
     std::fs::write(host.0.join("state/claude-hook"), "no\n").unwrap();
     let mut app = window_on(&host, 2);
-    // Its menu has what its row has, then Repeat This….
-    let menu = app.menu_of("talk-said i1");
+    // Its menu has what its row has, then Repeat This…, once the window
+    // knows which agents a task's messages go to.
+    let mut menu = Vec::new();
+    until(|| {
+        menu = app.menu_of("talk-said i1");
+        menu.iter().any(|said| said == "Repeat This…")
+    });
     let at = |item: &str| menu.iter().position(|said| said == item);
     assert!(at("Copy") == Some(0) && at("Reply") < at("Repeat This…") && at("Repeat This…").is_some(), "{menu:?}");
     app.choose("Repeat This…");
@@ -221,6 +223,13 @@ fn task(host: &Client, name: &str, when: &str) -> String {
     let told = host.ok(&["tasks", "add", name, "--when", when, "--words", "Look at what changed.", "--project", folder.to_str().unwrap()]);
     let id = told.split_once(r#""id":""#).and_then(|(_, rest)| rest.split_once('"')).map(|(id, _)| id.to_owned());
     id.unwrap_or_else(|| panic!("{told}"))
+}
+
+/// Opens the form of a new task, once it knows the project it works in.
+fn new_form(app: &mut App) {
+    app.ask("command 401");
+    see(app, "\ntasks field Name ");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks select Project ") && line.ends_with(" Orbit")));
 }
 
 /// Opens Scheduled Tasks on the task named.
@@ -294,14 +303,59 @@ fn a_change_made_while_a_save_is_on_its_way_is_saved_after_it() {
     until(|| host.ok(&["tasks", "list"]).contains(r#""when":"weekly mon,wed,fri 09:00""#));
 }
 
+/// What was changed last in a task's form that closed while the save before
+/// it was on its way is saved too: closed by Done, and with the whole page.
+#[test]
+fn a_change_made_just_before_the_form_closes_is_saved_too() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "weekly mon 09:00");
+    let mut app = window(&host);
+    for (closes, days) in [("click-on tasks button Done", "mon,wed,fri"), ("command 7", "mon")] {
+        tasks_on(&mut app, "Backup");
+        app.click("tasks button Edit");
+        see(&mut app, "\ntasks day Wed ");
+        app.at_once(&["click-on tasks day Wed".to_owned(), "click-on tasks day Fri".to_owned(), closes.to_owned()]);
+        until(|| host.ok(&["tasks", "list"]).contains(&format!(r#""when":"weekly {days} 09:00""#)));
+        app.ask("command 7");
+    }
+}
+
+/// A new task left for another while it is being made is made once: New Task
+/// does not bring it back. Refused, it does, with why.
+#[test]
+fn a_new_task_set_aside_while_it_is_being_made_is_not_brought_back_once_made() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "weekly mon 09:00");
+    let mut app = window(&host);
+    tasks_on(&mut app, "Backup");
+    let write = |app: &mut App, name: &str| {
+        new_form(app);
+        app.ask(&format!("commit {name}"));
+        app.click("tasks field Words");
+        app.ask("commit Sum up the week.");
+        see(app, "Sum up the week.");
+        app.at_once(&["click-on tasks button Save".to_owned(), "click-on tasks row Backup".to_owned()]);
+    };
+    let named = |scene: &str, name: &str| scene.lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(name));
+    write(&mut app, "Weekly notes");
+    until(|| app.scene().contains("\ntasks row Weekly notes "));
+    new_form(&mut app);
+    let scene = app.scene();
+    assert!(!named(&scene, " Weekly notes") && !scene.contains("What you wrote before is back"), "{scene}");
+    assert_eq!(host.ok(&["tasks", "list"]).matches(r#""name":"Weekly notes""#).count(), 1);
+}
+
 #[test]
 fn a_saves_answer_leaves_a_new_tasks_form_opened_since_as_it_is() {
     let host = Client::new();
     crate::made_up::claude(&host.0);
     orbit(&host);
     let mut app = window(&host);
-    app.ask("command 401");
-    see(&mut app, "\ntasks field Name ");
+    new_form(&mut app);
     app.ask("commit Weekly notes");
     app.click("tasks field Words");
     app.ask("commit Sum up the week.");
