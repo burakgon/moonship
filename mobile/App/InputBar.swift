@@ -1,109 +1,225 @@
 import MoonshipBridge
 import SwiftUI
 
-/// Keep a stable height through a short interruption. When the computer
-/// is unavailable, offer a local draft without storing keystrokes.
+/// The Terminal's foot: one row of one height, whatever stands in it, so the
+/// screen above does not move. The keys; the history's row while it is read;
+/// what is done with marked words; or the field a longer command is written
+/// in. Over it, only while something is in the way, one line says so with its
+/// one way on.
 struct InputBar: View {
     let host: Computer
     let terminal: Terminal
-    @Environment(Fleet.self) private var fleet
-    @State private var showStatus = false
-    @Environment(\.dynamicTypeSize) private var type
+    /// The Chat/Terminal switch leads the row, where no column holds it.
+    let circle: Bool
+    /// The keyboard's key stands in the row, not in the column of a Duo's cover.
+    let keyboardKey: Bool
+    /// Nothing could be typed for a moment. Most of what is in the way passes
+    /// before anyone could read of it.
+    @State private var late = false
+    /// How many characters of a pasted command do not show.
+    @State private var hidden = 0
+    @State private var upload = LineUpload()
 
-    @ViewBuilder
-    private var warning: some View {
-        if let issue = terminal.inputIssue {
-            let title: LocalizedStringKey = issue == .unconfirmed ? "Check the last line" : "Input wasn’t sent"
-            let detail: LocalizedStringKey =
-                issue == .unconfirmed
-                ? "Input may have arrived. Check the terminal." : "Input wasn’t sent"
-            Text(title).font(.subheadline.weight(.medium))
-                .foregroundStyle(StatusInk.waiting.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(Text(detail))
-                .accessibilityIdentifier("input-status")
-        }
-    }
-
-    @ViewBuilder
-    private var waiting: some View {
-        if terminal.pendingOpen != nil {
-            Text("Opening workspace").font(.subheadline.weight(.medium))
-        } else if host.online && !terminal.raw && !host.checking {
-            Button {
-                terminal.refreshScreen()
-            } label: {
-                Label(
-                    terminal.needsScreenRefresh ? "Refresh terminal" : "Updating terminal…",
-                    systemImage: "arrow.clockwise"
-                )
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2).minimumScaleFactor(0.8)
-                .frame(minHeight: 44)
-            }.accessibilityIdentifier("refresh-terminal-screen")
-                .accessibilityHint("Request a fresh screen without sending keys.")
-        } else {
-            Button {
-                fleet.panel = .connections
-            } label: {
-                Label(host.checking ? "Checking connection…" : "Waiting for connection", systemImage: "wifi")
-                    .font(.subheadline).lineLimit(2).minimumScaleFactor(0.8).frame(minHeight: 44)
-            }.accessibilityIdentifier("terminal-connection")
-        }
-    }
-
-    private var status: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if type >= .xLarge { warning }
-            HStack(spacing: 8) {
-                if terminal.inputRejected {
-                    if type < .xLarge { warning }
-                    if terminal.inputReady {
-                        Button("Resume typing", action: terminal.resumeTyping)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .buttonStyle(.bordered).frame(minHeight: 44).layoutPriority(1)
-                            .accessibilityIdentifier("resume-typing")
-                    } else if terminal.needsScreenRefresh {
-                        Button("Refresh terminal", systemImage: "arrow.clockwise") {
-                            terminal.refreshScreen()
-                        }.labelStyle(.iconOnly).buttonStyle(IconAction())
-                            .accessibilityIdentifier("refresh-terminal-screen")
-                    }
-                } else {
-                    waiting
-                }
-                Spacer(minLength: 0)
-                Button("Compose", systemImage: "square.and.pencil") {
-                    terminal.inputIssue = nil
-                    terminal.keyboard = false
-                    fleet.panel = .compose(host.id, terminal.id)
-                }.labelStyle(.iconOnly).buttonStyle(IconAction()).accessibilityIdentifier("compose")
-                if terminal.keyboard {
-                    Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
-                        terminal.keyboard = false
-                    }.labelStyle(.iconOnly).buttonStyle(IconAction()).accessibilityIdentifier("keyboard")
-                }
+    var body: some View {
+        VStack(spacing: Measure.gap) {
+            if terminal.inputRejected || terminal.needsScreenRefresh || late && terminal.saysWait || hidden > 0 {
+                line.modifier(BesideHinge())
+            }
+            if terminal.composing {
+                ComposeRow(terminal: terminal).modifier(BesideHinge())
+            } else if terminal.holdsKeys {
+                row
+            } else if circle {
+                FormCircle(host: host, terminal: terminal).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .frame(minHeight: 54).background(.bar)
+        .modifier(LineUploadQuestions(upload: upload, host: host, terminal: terminal))
+        .task(id: terminal.canType) {
+            late = false
+            guard !terminal.canType else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            if !Task.isCancelled { late = true }
+        }
+        .task(id: terminal.composing ? terminal.draft : "") {
+            let words = terminal.composing ? terminal.draft : ""
+            // A long paste is looked through beside the typing, not in it.
+            let found = await Task.detached { HiddenCharacters.count(in: words) }.value
+            if !Task.isCancelled, hidden != found { hidden = found }
+        }
     }
+
+    private var row: some View {
+        HStack(spacing: Measure.gap) {
+            if circle { FormCircle(host: host, terminal: terminal) }
+            if terminal.selection != nil {
+                SelectionRow(terminal: terminal).modifier(BesideHinge())
+                hide
+            } else if let position = terminal.historyPosition, terminal.canType {
+                HistoryControls(terminal: terminal, position: position).id(ObjectIdentifier(terminal))
+                hide
+            } else {
+                KeyStrip(
+                    host: host, terminal: terminal, session: terminal.keyBarSession, upload: upload,
+                    keyboardKey: keyboardKey, resting: late && !terminal.canType)
+            }
+        }
+        .frame(height: Measure.target)
+    }
+
+    /// The keyboard can be put away from every row, not only from the keys'.
+    @ViewBuilder private var hide: some View {
+        if terminal.keyboard && keyboardKey {
+            GlassCircle("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") { terminal.toggleKeyboard() }
+                .accessibilityIdentifier("keyboard")
+        }
+    }
+
+    // MARK: The line
+
+    /// The most pressing first: words that did not get through, the
+    /// connection, what the screen waits for, what a paste hides.
+    @ViewBuilder private var line: some View {
+        if let issue = terminal.inputIssue {
+            rejected(issue)
+        } else if terminal.pendingOpen != nil {
+            NetLine(.dialing, text: Text("Opening workspace"))
+        } else if !host.online {
+            ConnectionLine(host: host, id: "terminal-connection")
+        } else if host.checking && !terminal.canType {
+            NetLine(.dialing, text: Text("Checking connection"))
+        } else if terminal.needsScreenRefresh {
+            refresh(.failed, Text("Terminal isn’t updating"))
+        } else if !terminal.canType {
+            refresh(.dialing, Text("Updating terminal"))
+        } else {
+            NetLine(
+                .failed, text: hidden == 1 ? Text("1 hidden character") : Text("\(hidden) hidden characters"),
+                textID: "compose-hidden", actionTitle: Text("Remove"), actionID: "compose-hidden-remove"
+            ) {
+                terminal.draft = HiddenCharacters.removed(from: terminal.draft)
+            }
+        }
+    }
+
+    private func refresh(_ state: NetLine.State, _ text: Text) -> some View {
+        NetLine(
+            state, text: text, actionTitle: terminal.raw ? nil : Text("Refresh"), actionID: "refresh-terminal-screen",
+            action: terminal.refreshScreen)
+    }
+
+    /// Typed words that did not get through. The way on is to type again, or
+    /// first whatever brings the program back.
+    @ViewBuilder private func rejected(_ issue: Terminal.InputIssue) -> some View {
+        let text =
+            issue == .unconfirmed
+            ? Text("Check the last line").accessibilityLabel(Text("Input may have arrived. Check the terminal."))
+            : Text("Input wasn’t sent")
+        if terminal.inputReady {
+            NetLine(
+                .failed, text: text, textID: "input-status", actionTitle: Text("Keep Typing"),
+                actionID: "resume-typing", action: terminal.resumeTyping)
+        } else if host.online {
+            NetLine(
+                .failed, text: text, textID: "input-status",
+                actionTitle: terminal.needsScreenRefresh ? Text("Refresh") : nil,
+                actionID: "refresh-terminal-screen", action: terminal.refreshScreen)
+        } else {
+            ConnectionLine(host: host, id: "terminal-connection", rejected: text)
+        }
+    }
+}
+
+extension Terminal {
+    /// Worth a line when nothing can be typed. A tab's first screen is on its
+    /// way without one.
+    fileprivate var saysWait: Bool { !canType && (keepsControls || host?.online == false) }
+}
+
+/// What the keys' row shows of the history and of marked words, over the work
+/// itself where no foot stands: in full screen, while Find is open, over a
+/// program that has ended, in a pane beside the one in front. The screen under
+/// it keeps its size.
+struct WorkControls: View {
+    let terminal: Terminal
+    /// The pane fills the screen, with its way out in the corner.
+    let full: Bool
 
     var body: some View {
         Group {
-            if terminal.inputRejected || (showStatus || terminal.needsScreenRefresh) && !terminal.canType {
-                status
-            } else {
-                KeyStrip(terminal: terminal, session: terminal.keyBarSession)
-                    .disabled(!terminal.canType)
+            if terminal.selection != nil {
+                if !terminal.hasFoot { row { SelectionRow(terminal: terminal) } }
+            } else if let position = terminal.historyPosition {
+                if !terminal.hasFoot, full, terminal.canType, !terminal.isFinding {
+                    row { HistoryControls(terminal: terminal, position: position, over: true) }
+                } else if !terminal.hasFoot || terminal.composing || !terminal.canType {
+                    row {
+                        GlassCircle("Live output", systemImage: "arrow.down") { terminal.bottom() }
+                            .accessibilityIdentifier("live-output")
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
             }
         }
-        .task(id: terminal.canType) {
-            showStatus = false
-            guard !terminal.canType else { return }
-            try? await Task.sleep(for: .milliseconds(450))
-            if !Task.isCancelled { showStatus = true }
+        .frame(maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private func row(@ViewBuilder _ content: () -> some View) -> some View {
+        let exit = ExitTerminalFullScreen.room
+        return content()
+            .padding(.leading, full ? exit.width : Measure.gap)
+            // Level with the way out, and beside it.
+            .padding(.trailing, full ? exit.width + Measure.target + Measure.gap : Measure.gap)
+            .padding(.bottom, full ? exit.height : Measure.gap)
+    }
+}
+
+/// What the connection to a computer says over the foot of its work, with its
+/// one way on: "Studio is offline" with Connect, "Sign-in needed" with Sign In.
+struct ConnectionLine: View {
+    let host: Computer
+    /// What the tests find the way on by.
+    let id: String
+    /// Typed words that did not get through, said instead of the connection's own.
+    var rejected: Text?
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        switch host.state {
+        case .dialing: line(.dialing, Text("Connecting to \(host.profile.name)"), action: nil)
+        case .login: line(.needsYou, Text("Sign-in needed"), action: "Sign In")
+        case .verify, .replaced: line(.needsYou, Text(host.statusLabel), action: "Connect")
+        case .stopped: line(.failed, Text("\(host.profile.name) is offline"), action: "Connect")
+        default: line(.offline, Text("\(host.profile.name) is offline"), action: "Connect")
         }
+    }
+
+    private func line(_ state: NetLine.State, _ text: Text, action: LocalizedStringKey?) -> some View {
+        NetLine(
+            rejected == nil ? state : .failed, text: rejected ?? text, textID: rejected == nil ? nil : "input-status",
+            actionTitle: action.map { Text($0) }, actionID: id
+        ) {
+            fleet.connect(host)
+        }
+    }
+}
+
+/// Keeps what cannot be divided on the longer side of a fold.
+private struct BesideHinge: ViewModifier {
+    @State private var hinge: DisplayDivision?
+
+    private var first: Bool { hinge.map { $0.firstEnd >= $0.length(first: false) } ?? true }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, first ? 0 : hinge?.secondStart ?? 0)
+            .padding(.trailing, first ? hinge.map { $0.total - $0.firstEnd } ?? 0 : 0)
+            .background {
+                GeometryReader { proxy in
+                    let found = DisplayDivision.active(in: proxy, minimum: CGSize(width: 100, height: 100))
+                    Color.clear.onChange(of: found?.horizontal == true ? found : nil, initial: true) { _, now in
+                        hinge = now
+                    }
+                }
+            }
     }
 }

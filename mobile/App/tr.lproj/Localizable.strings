@@ -7,7 +7,6 @@
 "%lld ms" = "%lld ms";
 "1" = "1";
 "A copy can’t overwrite an existing file." = "Kopya mevcut bir dosyanın üzerine yazılamaz.";
-"A shell may execute pasted lines immediately." = "Kabuk, yapıştırılan satırları hemen çalıştırabilir.";
 "About Moonship" = "Moonship hakkında";
 "Above" = "Üstüne";
 "Access expires" = "Erişim bitişi";
@@ -17,7 +16,6 @@
 "Add a comment" = "Yorum ekle";
 "Add a computer" = "Bilgisayar ekle";
 "Add a note" = "Not ekle";
-"Add attachment" = "Ek iliştir";
 "Add computer" = "Bilgisayar ekle";
 "Add or remove keys" = "Tuş ekle veya kaldır";
 "Add the public key to ~/.ssh/authorized_keys on this computer. Import supports unencrypted Ed25519 OpenSSH and P-256 PEM keys." = "Açık anahtarı bilgisayarınızdaki ~/.ssh/authorized_keys dosyasına ekleyin. Şifrelenmemiş Ed25519 OpenSSH ve P-256 PEM anahtarlarını içe aktarabilirsiniz.";
@@ -63,11 +61,9 @@
 "Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup." = "Bu Mac’te Moonship ile 90 güne kadar eşleştirin. Gerekirse SSH ile de bağlanabilirsiniz.";
 "Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
 "Scan again" = "Yeniden tara";
-"Show key bar" = "Tuş çubuğunu göster";
 "Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokunun, tekrarlamak için sürükleyin.";
 "Terminal folder changed. Reopen Changes from the terminal." = "Terminalin klasörü değişti. Değişiklikler’i terminalden yeniden açın.";
 "Cancel" = "Vazgeç";
-"Cancel upload" = "Yüklemeyi iptal et";
 "Can’t preserve the file permissions. Save a copy instead." = "Dosya izinleri korunamıyor. Bir kopya kaydedin.";
 "Center pointer" = "İmleci ortala";
 "Change Moonship lock" = "Moonship kilidini değiştir";
@@ -100,7 +96,6 @@
 "Clarified" = "Açıklığa kavuştu";
 "Clear" = "Temizle";
 "Clear search" = "Aramayı temizle";
-"Clear selection" = "Seçimi temizle";
 "Click" = "Tıkla";
 "Close" = "Kapat";
 "Close a browser tab to make room." = "Yer açmak için tarayıcı sekmelerinden birini kapatın.";
@@ -115,7 +110,6 @@
 "Collapsed" = "Daraltıldı";
 "Command" = "Komut";
 "Command exited with code %lld." = "Komut %lld koduyla sonlandı.";
-"Compose" = "Yaz";
 "Computers" = "Bilgisayarlar";
 "Closing will discard local drafts for these files." = "Kapatırsanız bu dosyalardaki yerel taslaklar silinir.";
 "Connect" = "Bağlan";
@@ -203,11 +197,9 @@
 "Error" = "Hata";
 "Escape" = "Escape";
 "Essentials" = "Temel tuşlar";
-"Exit full screen" = "Tam ekrandan çık";
 "Exited" = "Sonlandı";
 "Expanded" = "Genişletildi";
 "Failed" = "Başarısız";
-"File" = "Dosya";
 "File name" = "Dosya adı";
 "File options" = "Dosya seçenekleri";
 "File uploaded" = "Dosya yüklendi";
@@ -258,7 +250,7 @@
 "Ink" = "Mürekkep";
 "Input may have arrived. Check the terminal." = "İletilmiş olabilir. Terminali kontrol edin.";
 "Input wasn’t confirmed. Check the shared window before repeating it." = "Giriş onaylanmadı. Yinelemeden önce paylaşılan pencereyi denetleyin.";
-"Input wasn’t sent" = "Tuş iletilmedi.";
+"Input wasn’t sent" = "Girdi gönderilmedi";
 "Insert" = "Ekle";
 "Insert path" = "Yolu ekle";
 "Insert path in terminal" = "Yolu terminale ekle";
@@ -395,10 +387,7 @@
 "Pane options" = "Bölme seçenekleri";
 "Password" = "Parola";
 "Paste" = "Yapıştır";
-"Paste anyway" = "Yine de yapıştır";
 "Paste image" = "Görüntü yapıştır";
-"Paste into the terminal and press Return." = "Metni terminale yapıştırır ve Enter tuşuna basar.";
-"Paste into the terminal without pressing Return." = "Metni terminale yapıştırır, Enter tuşuna basmaz.";
 "Paste on Mac" = "Mac’te yapıştır";
 "Paused" = "Duraklatıldı";
 "Pen" = "Kalem";
@@ -450,10 +439,8 @@
 "Restore saved layout" = "Kayıtlı yerleşimi geri yükle";
 "Resume draft" = "Taslağa dön";
 "Resume live view" = "Canlı görüntüyü sürdür";
-"Resume typing" = "Devam et";
 "Return" = "Return";
 "Review" = "İncele";
-"Review %lld lines" = "%lld satırı incele";
 "Review new terminals" = "Yeni terminalleri incele";
 "Review terminals" = "Terminalleri incele";
 "Revocation wasn’t confirmed. Check the device list on the Mac." = "Erişimin iptal edildiği doğrulanamadı. Mac’teki aygıt listesini denetleyin.";
@@ -490,10 +477,8 @@
 "Select a running development server or connect with SSH for other ports." = "Çalışan bir geliştirme sunucusu seçin veya diğer portlar için SSH ile bağlanın.";
 "Select a verified SSH jump host." = "Doğrulanmış bir SSH ara sunucusu seçin.";
 "Select all" = "Tümünü seç";
-"Selected text" = "Seçili metin";
 "Selection" = "Seçim";
 "Send" = "Gönder";
-"Send anyway" = "Yine de gönder";
 "Session detached." = "Oturumdan ayrıldınız.";
 "Session name" = "Oturum adı";
 "Sessions" = "Oturumlar";
@@ -510,7 +495,6 @@
 "Show hidden files" = "Gizli dosyaları göster";
 "Show keyboard" = "Klavyeyi göster";
 "Show trackpad" = "İzleme dörtgenini göster";
-"Shows connection details" = "Bağlantı ayrıntılarını gösterir";
 "Sign in" = "Giriş yap";
 "Sign in required" = "Giriş gerekli";
 "Sign in to your jump host first." = "Önce ara sunucuda giriş yapın.";
@@ -522,7 +506,6 @@
 "Staged" = "Hazır";
 "Standby connection" = "Yedek bağlantı";
 "Standby switches" = "Yedeğe geçiş sayısı";
-"Start selection" = "Seçime başla";
 "Start with SSH, then carry terminal traffic over UDP. Requires mosh-server on the computer. Use a named session to keep programs running after the app closes." = "Bağlantı SSH ile başlar, terminal verileri UDP üzerinden iletilir. Bilgisayarınızda mosh-server kurulu olmalı. Uygulama kapandıktan sonra da programların çalışmasını istiyorsanız adlandırılmış bir oturum kullanın.";
 "Starting…" = "Başlatılıyor…";
 "Stop" = "Durdur";
@@ -623,7 +606,6 @@
 "View only" = "Yalnızca izle";
 "View only · QUIC" = "Yalnızca izleme · QUIC";
 "View or control · QUIC" = "İzleme ve kontrol · QUIC";
-"Visible terminal text" = "Görünen terminal metni";
 "Wait for your current message to finish." = "Gönderilen iletinin tamamlanmasını bekleyin.";
 "Waiting for you" = "Yanıtınızı bekliyor";
 "Where should this file go?" = "Dosya nereye yüklensin?";
@@ -633,7 +615,6 @@
 "Working tree" = "Çalışma ağacı";
 "Workspace" = "Çalışma alanı";
 "Wrap lines" = "Satırları kaydır";
-"Write a command or paste text" = "Komut yazın veya metin yapıştırın";
 "You’ll verify the computer before signing in." = "Giriş yapmadan önce bilgisayarın kimliğini doğrulayacaksınız.";
 "a" = "a";
 "e.g. sam" = "Örn. deniz";
@@ -717,11 +698,6 @@
 "Update Moonship on the computer to use Workspaces." = "Çalışma alanlarını kullanmak için bilgisayardaki Moonship’i güncelleyin.";
 "Use a short name with letters or numbers." = "Harf veya rakam içeren kısa bir ad kullanın.";
 "The conversation changed. Review the latest message before sending." = "Sohbet değişti. Göndermeden önce son mesajı gözden geçirin.";
-"Refresh terminal" = "Terminali yenile";
-"Updating terminal…" = "Terminal güncelleniyor…";
-"Checking connection…" = "Bağlantı denetleniyor…";
-"Waiting for connection" = "Bağlantı bekleniyor";
-"Request a fresh screen without sending keys." = "Tuş göndermeden güncel görüntüyü alır.";
 "Silence before last interruption" = "Son kesinti öncesinde yanıtsız geçen süre";
 "Interrupted terminal views" = "Görüntüsü kesilen terminal sayısı";
 "Restored terminal views" = "Görüntüsü geri gelen terminal sayısı";
@@ -1694,7 +1670,6 @@
 "The first message did not reach the chat: %@" = "İlk mesaj sohbete ulaşmadı: %@";
 
 /* 0.31 wave 2: the tabs, the chat as drawn, the key bar, the third column, Changes, the pull request and the words pass */
-"attach.files" = "Ekle";
 "%@ tells nothing of itself here." = "%@ burada kendisi hakkında bir şey söylemiyor.";
 "%lld comments wait in your review." = "İncelemende %lld yorum bekliyor.";
 "%lld needs you" = "%lld seni bekliyor";
@@ -1765,14 +1740,12 @@
 "In Moonship there: Computers ▸ Connect a Phone…" = "Oradaki Moonship’te: Bilgisayarlar ▸ Telefon Bağla…";
 "Inbox" = "Gelen";
 "It stays on GitHub, closed; it can be opened again there." = "GitHub’da kapalı olarak kalır; orada yeniden açılabilir.";
-"Key Bar…" = "Tuş Çubuğu…";
 "Last: %@" = "Son: %@";
 "Make and Switch" = "Oluştur ve Geç";
 "Moonship %@ · Update it there" = "Moonship %@ · Orada güncelleyin";
 "Moonship %@ · up to date" = "Moonship %@ · güncel";
 "Moonship before 0.29 · Update it there" = "0.29’dan eski Moonship · Orada güncelleyin";
 "More for %@" = "%@ için diğerleri";
-"More keys" = "Diğer tuşlar";
 "Move" = "Taşı";
 "Nearby, or an address, an account and a key" = "Yakında ya da bir adres, bir hesap ve bir anahtarla";
 "Needs you" = "Seni bekliyor";
@@ -1937,3 +1910,16 @@
 "Open on %@" = "%@ Üzerinde Aç";
 "Opened on %@" = "%@ üzerinde açıldı";
 "Copy Link" = "Bağlantıyı Kopyala";
+/* The Terminal's foot: Add, the field a longer command is written in, marked words, what is in the way of typing, and full screen's way out. */
+"Compose…" = "Yaz…";
+"compose.insert" = "Satıra Koy";
+"1 hidden character" = "1 gizli karakter";
+"%lld hidden characters" = "%lld gizli karakter";
+"Keep Typing" = "Yazmayı Sürdür";
+"Checking connection" = "Bağlantı denetleniyor";
+"Updating terminal" = "Terminal güncelleniyor";
+"Terminal isn’t updating" = "Terminal güncellenmiyor";
+"Copy Mode" = "Kopyalama Modu";
+"Start Selection" = "Seçime Başla";
+"Clear Selection" = "Seçimi Temizle";
+"Exit Full Screen" = "Tam Ekrandan Çık";

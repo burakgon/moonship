@@ -25,7 +25,7 @@ struct TerminalCanvas: UIViewRepresentable {
         view.input.pasteText = paste
         view.input.holdsFocus = active && terminal.keepsControls
         view.input.enabledForInput = active && terminal.canType
-        view.setKeyboard(active && terminal.keyboard && terminal.keepsControls && !terminal.isFinding)
+        view.setKeyboard(active && terminal.takesKeys)
     }
 
     static func dismantleUIView(_ view: GridView, coordinator: ()) { view.releaseInput() }
@@ -171,7 +171,8 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         DispatchQueue.main.async { [weak self, weak terminal] in
             guard let self, let terminal, terminal.inputOwner === self, !self.isFirstResponder else { return }
             terminal.inputOwner = nil
-            if terminal.keyboard { terminal.keyboard = false }
+            // The field over the keys took it: the keyboard is still up.
+            if terminal.keyboard && !terminal.composing { terminal.keyboard = false }
         }
     }
 
@@ -407,11 +408,11 @@ final class GridView: UIView {
     func configure(terminal: Terminal, active: Bool, theme: Theme, type: TypeSettings) {
         if self.terminal !== terminal {
             let transfer =
-                active && terminal.keyboard && terminal.keepsControls && !terminal.isFinding
-                && input.isFirstResponder && self.terminal?.host === terminal.host
+                active && terminal.takesKeys && input.isFirstResponder && self.terminal?.host === terminal.host
             releaseInput(keepingKeyboard: transfer)
             self.terminal = terminal
             input.terminal = terminal
+            terminal.input = input
             if transfer {
                 terminal.inputOwner = input
                 input.holdsFocus = true
@@ -468,6 +469,7 @@ final class GridView: UIView {
         scrollSurface.clear()
         wantsKeyboard = false
         if terminal?.inputOwner === input { terminal?.inputOwner = nil }
+        if terminal?.input === input { terminal?.input = nil }
         // Detach before dropping marked text. A partially composed
         // character must never leak to a different terminal.
         input.terminal = nil
@@ -577,7 +579,7 @@ final class GridView: UIView {
 
     override func accessibilityActivate() -> Bool {
         activate?()
-        terminal?.keyboard.toggle()
+        terminal?.toggleKeyboard()
         return true
     }
 
@@ -617,6 +619,10 @@ final class GridView: UIView {
                 activate?()
                 return
             }
+            if terminal.composing {
+                showOrHideKeyboard(terminal)
+                return
+            }
             if screen.tracksMouse && !terminal.showingHistory {
                 terminal.send(screen.mouse(0, hit.cell, hit.x, hit.y) + screen.mouse(1, hit.cell, hit.x, hit.y))
                 return
@@ -626,9 +632,20 @@ final class GridView: UIView {
             activate?()
             return
         }
+        if terminal.composing {
+            showOrHideKeyboard(terminal)
+            return
+        }
         guard terminal.keepsControls else { return }
         terminal.reclaimSize()
         if !Preferences.shared.keyBar.manual { terminal.keyboard = true }
+    }
+
+    /// While a command is written in the field over the keys, a tap here is
+    /// not the program's: it puts the keyboard away, to read more of the
+    /// screen, or brings it back.
+    private func showOrHideKeyboard(_ terminal: Terminal) {
+        if terminal.keyboard || !Preferences.shared.keyBar.manual { terminal.toggleKeyboard() }
     }
 
     @objc private func held(_ hold: UILongPressGestureRecognizer) {

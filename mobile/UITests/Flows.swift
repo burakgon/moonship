@@ -36,7 +36,7 @@ final class Flows: XCTestCase {
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
         openShellWorkspace()
-        // The keyboard command lives inside More. Wait for a key on the strip itself.
+        // The keys come once the terminal takes them.
         XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -46,10 +46,10 @@ final class Flows: XCTestCase {
         button("list-computers").tap()
     }
 
-    /// Compose is in the key bar's + menu.
-    private func openCompose() {
+    /// Compose… is in the menu of the "+" beside the keys; the field opens in their place.
+    private func openCompose(turkish: Bool = false) {
         button("key-bar-add").tap()
-        button("compose-from-key-bar").tap()
+        menuButton(turkish ? "Yaz…" : "Compose…").tap()
     }
 
     /// Into the test shell's workspace, at the test shell, wherever the app is.
@@ -301,7 +301,7 @@ final class Flows: XCTestCase {
             (grid.value as? String ?? "").components(separatedBy: "\n")
         }
         let toggle = button("keyboard")
-        let bottom = toggle.frame.maxY
+        let row = toggle.frame.midY
         let initial = lines().count
         XCTAssertGreaterThan(initial, 12)
         toggle.tap()
@@ -325,13 +325,16 @@ final class Flows: XCTestCase {
         toggle.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
         XCTAssertTrue(position.isHittable)
-        XCTAssertEqual(toggle.frame.maxY, bottom, accuracy: 2)
+        XCTAssertEqual(position.frame.midY, row, accuracy: 2)
         let restored = NSPredicate { _, _ in lines().count >= initial }
         wait(for: [expectation(for: restored, evaluatedWith: grid)], timeout: 4)
         capture("Keyboard dismissed in history")
         XCTAssertEqual(lines().first, short.first)
         button("history-live").tap()
         wait(for: [expectation(for: end, evaluatedWith: grid)], timeout: 5)
+        // The keys are back where they were.
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        XCTAssertEqual(toggle.frame.midY, row, accuracy: 2)
         endTestTerminal(grid)
     }
 
@@ -377,7 +380,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(message.waitForExistence(timeout: 4))
         message.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
-        button("Close").tap()
+        button("compose-close").tap()
+        toggle.tap()
         restored(on: grid)
         open()
         button("BackButton").tap()
@@ -540,7 +544,7 @@ final class Flows: XCTestCase {
         message.tap()
         let text = "echo cold-start-review"
         message.typeText(text)
-        button("Close").tap()
+        button("compose-close").tap()
         XCTAssertTrue(button("terminal-overview").exists)
         app.terminate()
         try start()
@@ -552,7 +556,7 @@ final class Flows: XCTestCase {
         capture("Review draft")
         restore.tap()
         waitForValue(text, of: message)
-        button("Close").tap()
+        button("compose-close").tap()
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         XCTAssertFalse(try XCTUnwrap(grid.value as? String).contains("cold-start-review"))
@@ -687,6 +691,7 @@ final class Flows: XCTestCase {
         let tail = NSPredicate(format: "value CONTAINS %@", "401")
         wait(for: [expectation(for: tail, evaluatedWith: grid)], timeout: 5)
         let liveFrame = grid.frame
+        connectSimulatedKeyboard()
         app.typeKey(.upArrow, modifierFlags: .command)
         let slider = app.sliders["history-position"].firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 4), app.debugDescription)
@@ -925,71 +930,67 @@ final class Flows: XCTestCase {
         endTestTerminal(grid)
     }
 
-    func testInsertSeveralLinesWaitsForApprovalBeforeTheShellRuns() throws {
+    /// Where each line would run by itself, Insert waits for a program that
+    /// takes several as one; Send, the blue one, runs them all.
+    func testInsertWaitsWhereEveryLineWouldRunAtOnce() throws {
         try start()
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
         openCompose()
         let editor = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
-        let draft = "echo early$((40+2))\necho second"
         editor.tap()
-        editor.typeText(draft)
+        editor.typeText("echo early$((40+2))")
+        XCTAssertTrue(button("insert-command").isEnabled)
+        editor.typeText("\necho second")
+        let draft = "echo early$((40+2))\necho second"
         XCTAssertEqual(editor.value as? String, draft)
-        capture("Draft before insert")
-        button("insert-command").tap()
-        let cancel = app.buttons["Cancel"].firstMatch
-        let warned = cancel.waitForExistence(timeout: 2)
-        if warned {
-            XCTAssertTrue(cancel.isHittable)
-            XCTAssertTrue(button("Paste anyway").isHittable)
-            capture("Shell may run lines", fold: false, fullDisplay: true)
-            cancel.tap()
-            XCTAssertEqual(editor.value as? String, draft)
-            button("insert-command").tap()
-            XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 4))
-            connectSimulatedKeyboard()
-            app.typeKey(.return, modifierFlags: [])
-            // Return may dismiss the sheet or leave it open. It must
-            // never authorize sending the text or change the draft.
-            if !cancel.waitForNonExistence(timeout: 1) {
-                capture("Return preserves the review", fold: false, fullDisplay: true)
-                cancel.tap()
-            }
-            XCTAssertEqual(editor.value as? String, draft)
-            button("Close").tap()
-        }
-        XCTAssertTrue(grid.waitForExistence(timeout: 4))
-        capture("Terminal after insert without approval")
+        XCTAssertTrue(button("insert-command").wait(for: \.isEnabled, toEqual: false, timeout: 3))
+        XCTAssertTrue(button("send-command").isEnabled)
+        capture("Several lines wait to be read")
         let output = try XCTUnwrap(grid.value as? String)
-        XCTAssertFalse(output.contains("early$"), "The command reached the shell before approval.")
-        XCTAssertFalse(output.contains("early42"), "The shell ran the first line before approval. \(output)")
-        XCTAssertTrue(warned)
+        XCTAssertFalse(output.contains("early"), "The command reached the shell before it was sent. \(output)")
+        // Closed, the field keeps the words for the next time.
+        button("compose-close").tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        openCompose()
+        waitForValue(draft, of: editor)
+        XCTAssertFalse(try XCTUnwrap(grid.value as? String).contains("early"))
+        button("send-command").tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        let ran = NSPredicate { _, _ in
+            let output = grid.value as? String ?? ""
+            return output.contains("early42") && output.contains("second")
+        }
+        wait(for: [expectation(for: ran, evaluatedWith: grid)], timeout: 5)
     }
 
-    func testMultiLineSendInTurkishOnlyRunsAfterConfirmation() throws {
+    func testSendSeveralLinesInTurkishAtTheLargestText() throws {
         try start(turkish: true, large: true)
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        openCompose()
+        openCompose(turkish: true)
         let editor = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
         let draft = "echo first$((31+11))\necho second$((30+13))"
         editor.tap()
         editor.typeText(draft)
-        button("send-command").tap()
-        XCTAssertTrue(button("Vazgeç").isHittable)
-        capture("Gönderme onayı", fold: false, fullDisplay: true)
-        button("Yine de gönder").tap()
+        let send = button("send-command")
+        XCTAssertEqual(send.label, "Gönder")
+        XCTAssertEqual(button("insert-command").label, "Satıra Koy")
+        XCTAssertTrue(send.isHittable && button("compose-close").isHittable)
+        capture("Yazılan iki satır", fold: false, fullDisplay: true)
+        send.tap()
         let delivered = NSPredicate { _, _ in
             let output = grid.value as? String ?? ""
             return output.contains("first42") && output.contains("second43")
         }
         wait(for: [expectation(for: delivered, evaluatedWith: grid)], timeout: 5)
-        capture("Onaylanan iki satır", fold: false, fullDisplay: true)
-        openCompose()
+        capture("Çalışan iki satır", fold: false, fullDisplay: true)
+        openCompose(turkish: true)
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
         XCTAssertFalse(button("send-command").isEnabled)
+        button("compose-close").tap()
     }
 
     func testSingleLineAndBracketedPasteReachTheShellWithoutExtraReturn() throws {
@@ -1003,8 +1004,12 @@ final class Flows: XCTestCase {
             editor.tap()
             editor.typeText(draft)
             XCTAssertEqual(editor.value as? String, draft)
-            button(send ? "send-command" : "insert-command").tap()
+            let answer = button(send ? "send-command" : "insert-command")
+            XCTAssertTrue(answer.wait(for: \.isEnabled, toEqual: true, timeout: 3), app.debugDescription)
+            answer.tap()
             XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+            // The keyboard goes on for the terminal.
+            XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
         }
         func expect(_ text: String) {
             let match = NSPredicate { _, _ in
@@ -1015,11 +1020,8 @@ final class Flows: XCTestCase {
         compose("echo once$((4+7))")
         expect("echoonce$((4+7))")
         XCTAssertFalse((grid.value as? String ?? "").contains("once11"))
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
         app.typeText("\n")
         expect("once11")
-        button("keyboard").tap()
         // Ask the test shell to advertise bracketed paste, then read the
         // two markers and seven payload bytes without the tty rewriting LF.
         // The answer ends its line, so the prompt that follows can't draw over it.
@@ -1030,6 +1032,7 @@ final class Flows: XCTestCase {
         compose("ONE\nTWO")
         expect("1b5b3230307e4f4e450a54574f1b5b3230317e")
         capture("Bracketed paste on the wire", fold: false, fullDisplay: true)
+        button("keyboard").tap()
     }
 
     func testBackspaceAndDeleteEachEraseOneCharacter() throws {
@@ -1195,9 +1198,11 @@ final class Flows: XCTestCase {
         expect("A4 W0 K0")
         XCTAssertTrue(button("arrow-key-2").isHittable)
         capture("The direction key, opened")
-        button("close-arrow-keys").tap()
+        // Pressed again, it gives the keys their place back.
+        pad.tap()
         let enter = button("strip-key-2")
-        if !enter.isHittable { app.scrollViews.containing(.button, identifier: "strip-key-1").firstMatch.swipeLeft() }
+        let bar = app.scrollViews.containing(.button, identifier: "strip-key-1").firstMatch
+        for _ in 0..<4 where !enter.isHittable { bar.swipeLeft() }
         enter.tap()
         expect("A4 W0 K1")
         button("keyboard").tap()
@@ -1298,7 +1303,7 @@ final class Flows: XCTestCase {
         capture("Keyboard")
         if visible {
             for key in ["p", "w", "d"] { app.keys[key].tap() }
-            // The keyboard's own; the key bar above it has a Return too.
+            // The keyboard's own; the keys over it have a Return too.
             app.keyboards.buttons["Return"].tap()
         } else {
             app.typeText("pwd\n")
@@ -1325,9 +1330,99 @@ final class Flows: XCTestCase {
         XCTAssertGreaterThanOrEqual(send.frame.height, 44)
         capture("Ready draft", fold: false)
         send.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        // The keyboard stays up, for the terminal again.
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertTrue(button("keyboard").isHittable)
-        let result = try XCTUnwrap(grid.value as? String).filter { !$0.isWhitespace }
-        XCTAssertTrue(result.contains("echoduo-compose-17duo-compose-17"), result)
+        let ran = NSPredicate { _, _ in
+            (grid.value as? String ?? "").filter { !$0.isWhitespace }.contains("echoduo-compose-17duo-compose-17")
+        }
+        wait(for: [expectation(for: ran, evaluatedWith: grid)], timeout: 5)
+    }
+
+    /// The field's words belong to their terminal: another tab, the keyboard
+    /// put away, the app left for a while or the field closed loses none.
+    func testComposedWordsWaitWithTheirTerminal() throws {
+        try start()
+        openCompose()
+        let editor = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        editor.tap()
+        let draft = "echo waits-here"
+        editor.typeText(draft)
+        button("workspace-tab-3").tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        button("workspace-tab-1").tap()
+        waitForValue(draft, of: editor)
+        capture("Words back with their terminal", fold: false)
+        backgroundAndReturn()
+        waitForValue(draft, of: editor)
+        button("compose-close").tap()
+        XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 4))
+        XCTAssertFalse(editor.exists)
+        openCompose()
+        waitForValue(draft, of: editor)
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertFalse(try XCTUnwrap(grid.value as? String).contains("waits-here"))
+    }
+
+    /// Full screen leaves the work and its one way out: no tabs, no bar and
+    /// no place, and with the keyboard up the way out stands over no key.
+    /// Left, the session has what it had, also from another tab.
+    func testFullScreenHoldsTheWorkAloneAndGivesItBack() throws {
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertTrue(button("keyboard").waitForExistence(timeout: 4), app.debugDescription)
+        let height = grid.frame.height
+        // Alone on a narrow screen, with a way back, the work has the places' room.
+        let places = place("tasks")
+        let alone = app.buttons["BackButton"].firstMatch.exists
+        XCTAssertNotEqual(places.exists && places.isHittable, alone, app.debugDescription)
+        let exit = app.buttons["pane-restore"].firstMatch
+        func fill() {
+            sessionMenu().tap()
+            menuButton("Full screen").tap()
+            XCTAssertTrue(exit.waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        }
+        func leave() {
+            let typing = app.keyboards.firstMatch.exists
+            exit.tap()
+            XCTAssertTrue(exit.waitForNonExistence(timeout: 4), app.debugDescription)
+            XCTAssertTrue(button("keyboard").wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+            XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 4), app.debugDescription)
+            // The places of a wide screen lie under its keyboard.
+            XCTAssertEqual(places.exists && places.isHittable, !alone && !typing, app.debugDescription)
+        }
+        fill()
+        XCTAssertFalse(element("workspace-tabs").exists)
+        XCTAssertFalse(app.buttons["workspace-new-tab"].firstMatch.exists)
+        XCTAssertFalse(places.exists && places.isHittable, app.debugDescription)
+        XCTAssertGreaterThanOrEqual(grid.frame.height, height)
+        capture("Full screen")
+        grid.tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        let pad = element("arrow-pad")
+        XCTAssertTrue(pad.waitForExistence(timeout: 4) && pad.isHittable, app.debugDescription)
+        XCTAssertTrue(exit.isHittable && exit.frame.maxY <= pad.frame.minY, app.debugDescription)
+        capture("Full screen, keyboard")
+        button("keyboard").tap()
+        XCTAssertTrue(pad.waitForNonExistence(timeout: 4))
+        leave()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(grid.frame.height, height, accuracy: 1)
+        // With the keyboard up all the while, and left from another tab.
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        fill()
+        leave()
+        fill()
+        connectSimulatedKeyboard()
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(element("terminal-canvas-2").waitForExistence(timeout: 4), app.debugDescription)
+        leave()
+        capture("Out of full screen, from another tab", fold: false)
     }
 
     func testSignInOnCover() throws {
@@ -3368,7 +3463,7 @@ final class Flows: XCTestCase {
             field.tap()
         }
         capture("Return to draft")
-        button("Close").tap()
+        button("compose-close").tap()
         XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), title.label)
         let grid = app.descendants(matching: .any)["terminal-canvas-3"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
@@ -3560,7 +3655,7 @@ final class Flows: XCTestCase {
         device.orientation = .portrait
         waitForValue(message, of: field)
         captureDisplay("Rotate upright")
-        button("Close").tap()
+        button("compose-close").tap()
         XCTAssertTrue(button("workspace-tab-1").isSelected)
         capture("Rotated workspace")
         device.orientation = .landscapeLeft
@@ -3628,10 +3723,13 @@ final class Flows: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
         editor.tap()
         editor.typeText("Review")
+        // The words wait with their own terminal.
         app.typeKey("2", modifierFlags: .command)
-        XCTAssertTrue(editor.exists)
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
         XCTAssertEqual(editor.value as? String, "Review")
-        button("Close").tap()
+        button("compose-close").tap()
         XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
     }
 
@@ -6487,21 +6585,15 @@ final class Flows: XCTestCase {
         if element("tasks-page").exists { putAway() }
     }
 
-    /// The terminal with the keyboard up (0.31): the key bar with the
-    /// direction key in sight, and its More opened.
+    /// The terminal with the keyboard up: its keys with the direction key in
+    /// sight, the arrows in their place, and what the "+" beside them adds.
     private func keyPictures() {
         backToList()
         openPlayed("sh", chat: false)
         sleep(2)
         let grid = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'terminal-'")).firstMatch
-        if !app.keyboards.firstMatch.exists {
-            let more = app.buttons["key-bar-more"].firstMatch
-            if more.waitForExistence(timeout: 6) {
-                more.tap()
-                let show = app.buttons["keyboard"].firstMatch
-                if show.waitForExistence(timeout: 3) { show.tap() }
-            }
-        }
+        let show = app.buttons["keyboard"].firstMatch
+        if !app.keyboards.firstMatch.exists, show.waitForExistence(timeout: 6) { show.tap() }
         if !app.keyboards.firstMatch.waitForExistence(timeout: 6), grid.exists { grid.tap() }
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
         sleep(2)
@@ -6510,11 +6602,15 @@ final class Flows: XCTestCase {
         print("MEASURE direction key \(pad.exists && pad.isHittable && window.contains(pad.frame) ? "in sight" : "not in sight"), keyboard \(app.keyboards.firstMatch.exists ? "up" : "down")")
         XCTAssertTrue(pad.exists && pad.isHittable, app.debugDescription)
         capture("A terminal, the keyboard up", fold: false)
-        let more = app.buttons["key-bar-more"].firstMatch
-        if more.waitForExistence(timeout: 4) {
-            more.tap()
+        pad.tap()
+        sleep(1)
+        capture("The arrows in the keys' place", fold: false)
+        pad.tap()
+        let add = app.buttons["key-bar-add"].firstMatch
+        if add.waitForExistence(timeout: 4) {
+            add.tap()
             sleep(1)
-            capture("The key bar's More", fold: false)
+            capture("What the keys' Add offers", fold: false)
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
             sleep(1)
         }
@@ -6730,24 +6826,18 @@ final class Flows: XCTestCase {
         backToList()
         openPlayed("sh", chat: false)
         sleep(2)
-        if !app.keyboards.firstMatch.exists {
-            let more = app.buttons["key-bar-more"].firstMatch
-            if more.waitForExistence(timeout: 6) {
-                more.tap()
-                let show = app.buttons["keyboard"].firstMatch
-                if show.waitForExistence(timeout: 3) { show.tap() }
-            }
-        }
+        let show = app.buttons["keyboard"].firstMatch
+        if !app.keyboards.firstMatch.exists, show.waitForExistence(timeout: 6) { show.tap() }
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
         sleep(2)
         let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
         print("MEASURE direction key \(pad.exists && pad.isHittable ? "in sight" : "not in sight")")
         capture("A terminal, the keyboard up" + said, fold: false)
-        let more = app.buttons["key-bar-more"].firstMatch
-        if more.waitForExistence(timeout: 4) {
-            more.tap()
+        let add = app.buttons["key-bar-add"].firstMatch
+        if add.waitForExistence(timeout: 4) {
+            add.tap()
             sleep(1)
-            capture("The key bar's More" + said, fold: false)
+            capture("What the keys' Add offers" + said, fold: false)
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
         }
     }
@@ -6840,7 +6930,7 @@ final class Flows: XCTestCase {
         return true
     }
 
-    /// A plain Terminal with the keyboard up: the bar above the keyboard
+    /// A plain Terminal with the keyboard up: the row over the keyboard
     /// keeps the direction key in sight beside its keys, which scroll where
     /// they are more than the width holds.
     private func terminalPictures() {

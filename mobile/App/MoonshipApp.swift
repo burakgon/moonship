@@ -47,6 +47,9 @@ struct WindowRoot: View {
         if presented == nil { fleet.panelDismissed?() }
     }
 
+    /// A pane in sight fills the whole screen, the clock's and the home bar's part too.
+    private var immersive: Bool { fleet.showsDetail && fleet.current?.immersive == true }
+
     private var expectingWorkspace: Bool {
         guard opening, fleet.panel == nil, let host = fleet.current, host.state == .dialing else { return false }
         return host.profile.mode == .moonship && host.selected != nil && host.profile.keeper != nil
@@ -151,12 +154,17 @@ struct WindowRoot: View {
         let column = Binding(
             get: { fleet.homeTab == place ? fleet.compactColumn : .sidebar },
             set: { if fleet.homeTab == place { fleet.compactColumn = $0 } })
+        // The session stands alone on a narrow screen, as `hidesPlaces` says of it.
+        let alone = horizontal == .compact && column.wrappedValue == .detail
         return PlaceSplit(visibility: $fleet.visibility, column: column, hinge: listToHinge) {
             list()
         } detail: {
             // The session's own pages, as a chat's About, push over it.
             if fleet.homeTab == place { NavigationStack { detail } }
         }
+        // Said of the whole place too: beside a list a session's own word for
+        // its pane on the whole screen is not heard.
+        .toolbarVisibility(immersive || alone ? .hidden : .automatic, for: .tabBar)
     }
 
     @ViewBuilder private var detail: some View {
@@ -246,6 +254,9 @@ struct WindowRoot: View {
         .environment(\.theme, theme)
         .preferredColorScheme(preferences.choice == "System" ? nil : theme.isDark ? .dark : .light)
         .tint(Color.primary)
+        // Said here: the system asks no page inside the places for its clock.
+        .statusBarHidden(immersive)
+        .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .task {
             if phase != .background && UIApplication.shared.isProtectedDataAvailable { fleet.start() }
             // Avoid building and immediately discarding an empty split view
@@ -374,7 +385,6 @@ struct PanelContent: View {
         case .settings: PreferencesView()
         // Asked by the system's questions (`TabQuestions`), never in a sheet.
         case .rename, .close: EmptyView()
-        case .compose(let h, let id): if let t = host(h)?.terminals[id] { Composer(terminal: t) } else { unavailable }
         case .keyBar: KeyBarSettings()
         case .project(let h, let id):
             if let c = host(h), let t = c.terminals[id] {

@@ -54,13 +54,14 @@ kalacaksa Listeden kaldır…) çıkar.
 ## Ajanı yanıtla
 
 Bekleyen satıra dokun: çalışma alanı o ajanın sekmesinde açılır, geri
-düğmesi bekleyen diğerlerini sayar. Terminale yaz veya tuş çubuğunu kullan:
-esc, tab, ctrl ve Return önce gelir, gerisi kaydırınca; **+** Yaz,
-Fotoğraf, Dosya ve Yapıştır’ı açar. Oklar, hep görünen tek bir tuştadır:
-istediğin yöne sürükle, uzağa çektikçe hızlanır; kenarına dokun veya
-basılı tut; ortasına dokununca büyük ok tuşları açılır. Birden çok satır
-yapıştırmak önce sorar. Ajanlar arası bir konuşma (`moonship ask`) okunup yanıtlanan
-bir sekmedir.
+düğmesi bekleyen diğerlerini sayar. Terminale yaz veya altındaki tuşları
+kullan: önce Yapıştır, Dosya, Fotoğraf ve Yaz’ı açan **+**, sonra esc, tab,
+ctrl, gerisi kaydırınca. ctrl’ye iki kez dokunmak onu kilitler. Oklar, hep
+görünen tek bir tuştadır: istediğin yöne sürükle, uzağa çektikçe hızlanır;
+kenarına dokun veya basılı tut; ortasına dokununca dört ok tuşların yerine
+gelir. Yapıştırdığın birden çok satır, sen gönderene kadar orada bir alanda
+bekler. Ajanlar arası bir konuşma (`moonship ask`) okunup yanıtlanan bir
+sekmedir.
 
 Sekmeler üstte dizilir. Sondaki **+** bir sayfa açar: terminal, o
 bilgisayarda kurulu ajanlar ve her birinin planında kalan, Konuşmayı

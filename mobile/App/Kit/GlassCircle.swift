@@ -29,20 +29,26 @@ struct GlassCircle: View {
 struct GlassCircleMenu<Items: View>: View {
     let name: Text
     let symbol: String
+    /// What was chosen from it is under way: its sign turns meanwhile.
+    var busy = false
     @ViewBuilder let items: Items
 
-    init(_ name: Text, systemImage symbol: String, @ViewBuilder items: () -> Items) {
+    init(_ name: Text, systemImage symbol: String, busy: Bool = false, @ViewBuilder items: () -> Items) {
         self.name = name
         self.symbol = symbol
+        self.busy = busy
         self.items = items()
     }
 
-    init(_ name: LocalizedStringKey, systemImage symbol: String, @ViewBuilder items: () -> Items) {
-        self.init(Text(name), systemImage: symbol, items: items)
+    init(
+        _ name: LocalizedStringKey, systemImage symbol: String, busy: Bool = false,
+        @ViewBuilder items: () -> Items
+    ) {
+        self.init(Text(name), systemImage: symbol, busy: busy, items: items)
     }
 
     var body: some View {
-        Menu { items } label: { GlassCircleFace(symbol: symbol) }
+        Menu { items } label: { GlassCircleFace(symbol: symbol, busy: busy) }
             .buttonStyle(.plain)
             .accessibilityLabel(name)
     }
@@ -51,9 +57,12 @@ struct GlassCircleMenu<Items: View>: View {
 /// What both circles draw: the symbol at the body's size on interactive glass.
 private struct GlassCircleFace: View {
     let symbol: String
+    var busy = false
 
     var body: some View {
         Image(systemName: symbol).font(.body).imageScale(.large)
+            .opacity(busy ? 0 : 1)
+            .overlay { if busy { ProgressView().controlSize(.small) } }
             // The circle keeps its size: past xxxLarge the sign would stand out of it.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: Measure.target, height: Measure.target)

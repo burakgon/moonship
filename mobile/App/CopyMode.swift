@@ -34,7 +34,14 @@ final class CopySession {
         guard let screen = terminal.visible else { return }
         let frame = screen.frame
         let first = frame.first
-        enqueue(.go(Position(first &+ UInt64(frame.row), UInt32(frame.column))))
+        // Opened over marked words it goes on from them, beyond the screen too.
+        if let (from, to) = terminal.selection {
+            enqueue(.go(Position(first &+ UInt64(from.row), UInt32(from.col))))
+            enqueue(.mark)
+            enqueue(.go(Position(first &+ UInt64(to.row), UInt32(to.col))))
+        } else {
+            enqueue(.go(Position(first &+ UInt64(frame.row), UInt32(frame.column))))
+        }
     }
 
     func close() {
@@ -279,9 +286,9 @@ struct CopyModeView: View {
                     session.enqueue(.mark)
                 } label: {
                     if session.anchor == nil {
-                        Label("Start selection", systemImage: "text.cursor")
+                        Label("Start Selection", systemImage: "text.cursor")
                     } else {
-                        Label("Clear selection", systemImage: "xmark")
+                        Label("Clear Selection", systemImage: "xmark")
                     }
                 }
                 Spacer()
@@ -293,7 +300,7 @@ struct CopyModeView: View {
         .toolbar {
             if counting || character || search {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
+                    Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") {
                         counting = false
                         character = false
                         search = false
@@ -378,5 +385,74 @@ struct CopyModeView: View {
     private func find(_ backward: Bool) {
         focus = true
         session.enqueue(.search(session.query, backward))
+    }
+}
+
+/// What is done with the words marked in the Terminal, in the keys' place:
+/// copy or share them, go on marking in copy mode, or let them go.
+struct SelectionRow: View {
+    let terminal: Terminal
+    @Environment(Fleet.self) private var fleet
+
+    private var marked: String {
+        guard let (from, to) = terminal.selection else { return "" }
+        return terminal.visible?.copy(from, to) ?? ""
+    }
+
+    var body: some View {
+        // Both by name where the row has the room; Share's sign alone says it too.
+        ViewThatFits(in: .horizontal) {
+            row(inset: Measure.margin)
+            row(inset: 10)
+            row(inset: Measure.margin, sharesByName: false)
+            row(inset: 8, sharesByName: false)
+        }
+        .frame(height: Measure.target)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func row(inset: CGFloat, sharesByName: Bool = true) -> some View {
+        let words = marked
+        return HStack(spacing: Measure.gap) {
+            Button {
+                UIPasteboard.general.string = words
+                terminal.selection = nil
+            } label: {
+                named("Copy", symbol: "doc.on.doc", inset: inset)
+            }
+            .buttonStyle(.plain).disabled(words.isEmpty)
+            .accessibilityIdentifier("selection-copy")
+            ShareLink(item: words) {
+                if sharesByName {
+                    named("Share", symbol: "square.and.arrow.up", inset: inset)
+                } else {
+                    Image(systemName: "square.and.arrow.up").font(.body)
+                        .frame(width: Measure.target, height: Measure.target).contentShape(.circle)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                }
+            }
+            .buttonStyle(.plain).disabled(words.isEmpty)
+            .accessibilityLabel("Share")
+            .accessibilityIdentifier("selection-share")
+            Spacer(minLength: 0)
+            if let host = terminal.host {
+                GlassCircle("Copy Mode", systemImage: "text.viewfinder") {
+                    fleet.panel = .copyMode(host.id, terminal.id)
+                }
+                .accessibilityIdentifier("selection-copy-mode")
+            }
+            GlassCircle("Clear Selection", systemImage: "xmark") { terminal.selection = nil }
+                .accessibilityIdentifier("selection-clear")
+        }
+    }
+
+    private func named(_ name: LocalizedStringKey, symbol: String, inset: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+            Text(name).lineLimit(1)
+        }
+        .font(.subheadline.weight(.semibold)).fixedSize()
+        .padding(.horizontal, inset).frame(height: Measure.target).contentShape(.capsule)
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 }

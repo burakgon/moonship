@@ -72,6 +72,10 @@ struct AnswerPair: View {
     var plainRole: ButtonRole?
     /// Whether the leading answer can be given yet (Allow waits until the end of the change was seen).
     var mainEnabled = true
+    /// Whether the other one can be.
+    var plainEnabled = true
+    /// The leading answer from a keyboard, where Return means something else.
+    var mainShortcut: KeyboardShortcut?
     /// The accessibility identifiers the tests find each answer by.
     var plainID: String?
     var mainID: String?
@@ -80,6 +84,7 @@ struct AnswerPair: View {
 
     init(
         plain: Text, main: Text, plainRole: ButtonRole? = nil, mainEnabled: Bool = true,
+        plainEnabled: Bool = true, mainShortcut: KeyboardShortcut? = nil,
         plainID: String? = nil, mainID: String? = nil,
         onPlain: @escaping () -> Void, onMain: @escaping () -> Void
     ) {
@@ -87,6 +92,8 @@ struct AnswerPair: View {
         self.main = main
         self.plainRole = plainRole
         self.mainEnabled = mainEnabled
+        self.plainEnabled = plainEnabled
+        self.mainShortcut = mainShortcut
         self.plainID = plainID
         self.mainID = mainID
         self.onPlain = onPlain
@@ -113,12 +120,14 @@ struct AnswerPair: View {
     private func plainButton(beside: Bool) -> some View {
         Button(role: plainRole, action: onPlain) { label(plain, other: main, beside: beside) }
             .buttonStyle(PlainAnswer())
+            .disabled(!plainEnabled)
             .identified(plainID)
     }
 
     private func mainButton(beside: Bool) -> some View {
         Button(action: onMain) { label(main, other: plain, beside: beside) }
             .buttonStyle(.borderedProminent).tint(Brand.blue)
+            .keyboardShortcut(mainShortcut)
             .disabled(!mainEnabled)
             .identified(mainID)
     }

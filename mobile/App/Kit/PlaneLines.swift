@@ -83,17 +83,20 @@ struct NetLine: View {
 
     let state: State
     let text: Text
+    /// What the tests find the words by.
+    var textID: String?
     var actionTitle: Text?
     var actionID: String?
     var action: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
 
     init(
-        _ state: State, text: Text, actionTitle: Text? = nil, actionID: String? = nil,
+        _ state: State, text: Text, textID: String? = nil, actionTitle: Text? = nil, actionID: String? = nil,
         action: (() -> Void)? = nil
     ) {
         self.state = state
         self.text = text
+        self.textID = textID
         self.actionTitle = actionTitle
         self.actionID = actionID
         self.action = action
@@ -107,7 +110,7 @@ struct NetLine: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: Measure.gap) {
                         sign.frame(width: 20)
-                        text.font(.subheadline.weight(.medium)).lineLimit(4)
+                        text.font(.subheadline.weight(.medium)).lineLimit(4).identified(textID)
                     }
                     button.padding(.leading, 20 + Measure.gap)
                 }
@@ -116,7 +119,7 @@ struct NetLine: View {
             } else {
                 HStack(spacing: Measure.gap) {
                     sign.frame(width: 20)
-                    text.font(.subheadline.weight(.medium)).lineLimit(2)
+                    text.font(.subheadline.weight(.medium)).lineLimit(2).identified(textID)
                     Spacer(minLength: 6)
                     button
                 }

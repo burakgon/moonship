@@ -60,13 +60,18 @@ struct ControlTravel {
     let division: DisplayDivision?
     let measured: CGSize
 
-    init(view: CGSize, measured: CGSize, division: DisplayDivision?) {
+    /// What the controls keep from the view's edges while they rest.
+    static let room = EdgeInsets(top: 108, leading: 10, bottom: 10, trailing: 10)
+
+    init(view: CGSize, measured: CGSize, division: DisplayDivision?, room: EdgeInsets = Self.room) {
         self.measured = measured
         self.division = division
         let x = max(0, view.width - measured.width)
         let y = max(0, view.height - measured.height)
-        let top = min(108, y * 0.4)
-        area = CGRect(x: min(10, x / 2), y: top, width: max(0, x - 20), height: max(0, y - top - 10))
+        let top = min(room.top, y * 0.4)
+        area = CGRect(
+            x: min(room.leading, x / 2), y: top, width: max(0, x - room.leading - room.trailing),
+            height: max(0, y - top - room.bottom))
     }
 
     func origin(_ anchor: UnitPoint) -> CGPoint {
@@ -88,17 +93,28 @@ struct ControlTravel {
 /// Full screen controls have to stay reachable without permanently
 /// covering a web link or a button on the remote surface.
 struct FloatingControls<Content: View>: View {
-    @ViewBuilder let content: Content
-    @State private var anchor = UnitPoint(x: 1, y: 0.12)
+    private let room: EdgeInsets
+    private let content: Content
+    @State private var anchor: UnitPoint
     @State private var measured = CGSize(width: 44, height: 44)
     @GestureState private var translation = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// `start` is where they rest until they are dragged elsewhere.
+    init(
+        start: UnitPoint = UnitPoint(x: 1, y: 0.12), room: EdgeInsets = ControlTravel.room,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.room = room
+        self.content = content()
+        _anchor = State(initialValue: start)
+    }
 
     var body: some View {
         GeometryReader { proxy in
             let split = DisplayDivision.active(
                 in: proxy, minimum: CGSize(width: measured.width + 22, height: measured.height + 60))
-            let travel = ControlTravel(view: proxy.size, measured: measured, division: split)
+            let travel = ControlTravel(view: proxy.size, measured: measured, division: split, room: room)
             let origin = travel.origin(anchor)
             let area = travel.area
             content

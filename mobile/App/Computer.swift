@@ -108,11 +108,7 @@ final class Computer: Identifiable {
     /// A Sidebar of this computer carried `talks` while the app runs: it
     /// follows conversations, and never takes one over without being asked.
     @ObservationIgnored var followsConversations = false
-    var selected: TerminalID? {
-        didSet {
-            if oldValue != selected, let oldValue { terminals[oldValue]?.pasteReview = nil }
-        }
-    }
+    var selected: TerminalID?
     private var documentID: UUID?
     var activeDocument: ProjectDraft? {
         guard let documentID else { return nil }
@@ -237,6 +233,8 @@ final class Computer: Identifiable {
     }
 
     var selectedTerminal: Terminal? { selected.flatMap { terminals[$0] } }
+    /// A pane has the whole screen: no bar, no place and no clock beside it.
+    var immersive: Bool { fullScreen && selectedTerminal != nil }
     // The window, not the last way the user entered a pane, determines
     // how many terminals can be presented. Keep the desktop tree intact.
     var canShowPanes: Bool { expanded && roomForPanes && !limitedByPreview }
@@ -1341,7 +1339,6 @@ final class Computer: Identifiable {
             if showing != oldValue { fitOnShow = showing }
             bridge?.interactive = showing
             if !showing {
-                selectedTerminal?.pasteReview = nil
                 selectionCheck?.cancel()
                 cancelUpgrade()
                 waitingForGrid = nil

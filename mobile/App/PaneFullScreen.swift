@@ -34,18 +34,27 @@ struct PaneFullScreenButton: View {
     }
 }
 
+/// The one control of full screen, low at the side where a thumb is and
+/// never over the keys. It can be dragged off what it covers.
 struct ExitTerminalFullScreen: View {
     let host: Computer
     let terminal: Terminal
+
+    /// From the work's side and its foot, clear of the home bar.
+    static let room = CGSize(width: 21, height: 24)
+
     var body: some View {
-        FloatingControls {
-            Button("Exit full screen", systemImage: "arrow.down.right.and.arrow.up.left") {
+        FloatingControls(
+            start: .bottomTrailing,
+            room: EdgeInsets(
+                top: Self.room.height, leading: Self.room.width,
+                bottom: terminal.hasFoot ? Measure.gap : Self.room.height, trailing: Self.room.width)
+        ) {
+            GlassCircle("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") {
                 host.toggleFullScreen(terminal.id)
-            }.labelStyle(.iconOnly).foregroundStyle(.white).buttonStyle(IconAction())
-                .background(.black.opacity(0.72), in: .circle)
-                .overlay(Circle().strokeBorder(.white.opacity(0.23)).allowsHitTesting(false))
-                .accessibilityIdentifier("pane-restore")
-                .accessibilityValue(Text(verbatim: terminal.facts.displayName))
+            }
+            .accessibilityIdentifier("pane-restore")
+            .accessibilityValue(Text(verbatim: terminal.facts.displayName))
         }
     }
 }

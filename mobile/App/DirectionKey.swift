@@ -4,7 +4,8 @@ import UIKit
 
 /// The arrows in one key that is always in sight. A drag goes that way and
 /// goes on, faster the further the finger is. A tap on an edge is one step,
-/// and goes on when it is held. A tap on the middle opens keys of full size.
+/// and goes on when it is held. A tap on the middle opens the four arrows,
+/// and while they are open a tap anywhere on it closes them.
 struct DirectionKey: View {
     enum Way: UInt16, CaseIterable {
         case left = 7
@@ -19,9 +20,10 @@ struct DirectionKey: View {
             self = across > along ? (pull.width < 0 ? .left : .right) : (pull.height < 0 ? .up : .down)
         }
 
-        /// The edge under a finger, measured from the middle of a key 56 by
-        /// 44. The middle is small but worth more than its size: a miss
-        /// there would send an arrow that nobody asked for.
+        /// The edge under a finger, measured from the middle of a key taken
+        /// as 56 by 44, whatever its size on screen. The middle is small but
+        /// worth more than its size: a miss there would send an arrow that
+        /// nobody asked for.
         init?(at place: CGSize) {
             let (x, y) = (place.width, place.height)
             guard (x / 12) * (x / 12) + (y / 8) * (y / 8) > 1 else { return nil }
@@ -60,11 +62,12 @@ struct DirectionKey: View {
     let terminal: Terminal
     let session: UInt64
     let height: CGFloat
+    /// The four arrows stand open beside it.
+    var open = false
     /// The composer moves its own insertion point. It must never send
     /// a key to the program underneath a chat.
     var moveCursor: ((Way) -> Void)? = nil
     let expand: () -> Void
-    @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
@@ -80,23 +83,13 @@ struct DirectionKey: View {
     @State private var moved = false
     @State private var going: Task<Void, Never>?
 
-    private var scale: CGFloat { height / 44 }
-    private var size: CGSize { CGSize(width: 56 * scale, height: max(39, height - 5)) }
-    /// A finger has the whole height of the bar: on a short screen the
-    /// bar is no taller than a key's touch.
-    private var room: CGFloat { fleet.short ? height : max(52, height + 8) }
+    private var size: CGSize { CGSize(width: height + 4, height: height) }
     private var available: Bool { moveCursor != nil || terminal.acceptsKeyBar(in: fleet, session: session) }
-    /// The finger is followed a little way, as a stick would be.
-    private var stick: CGSize {
-        guard !still else { return .zero }
-        let far = max(1, hypot(pull.width, pull.height))
-        let reach = min(far * 0.3, 6 * scale)
-        return CGSize(width: pull.width / far * reach, height: pull.height / far * reach)
-    }
 
     var body: some View {
         key
             .accessibilityElement().accessibilityLabel("Arrow keys").accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("arrow-pad")
             .accessibilityHint("Tap for separate keys or drag to repeat.")
             .accessibilityAction { expand() }
@@ -104,17 +97,18 @@ struct DirectionKey: View {
             .accessibilityAction(named: "Right") { step(.right) }
             .accessibilityAction(named: "Up") { step(.up) }
             .accessibilityAction(named: "Down") { step(.down) }
-            .accessibilityShowsLargeContentViewer {
-                Label("Arrow keys", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
-            }
+            .accessibilityShowsLargeContentViewer { Label("Arrow keys", systemImage: "dpad") }
     }
 
+    /// The side it goes to is filled, and the key lit, for as long as it is touched.
     private var key: some View {
-        face
+        Image(systemName: (way ?? edge).map { "dpad." + $0.name + ".filled" } ?? "dpad")
+            .font(.body).imageScale(.large).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(width: height - 8, height: height - 8)
+            .background(Color.primary.opacity(touched || open ? 0.16 : 0), in: .circle)
             .frame(width: size.width, height: size.height)
-            .background(touched ? theme.held : theme.onGround, in: .rect(cornerRadius: 11))
             .overlay { if let way { callout(way) } }
-            .frame(height: room).contentShape(.rect)
+            .contentShape(.rect)
             .modifier(TouchDrag(enabled: available, changed: dragged, ended: ended, cancelled: stop))
             .animation(still ? nil : .snappy(duration: 0.16), value: way)
             .animation(still ? nil : .easeOut(duration: 0.2), value: touched)
@@ -122,34 +116,12 @@ struct DirectionKey: View {
             .onChange(of: session) { stop() }
     }
 
-    private var face: some View {
-        ZStack {
-            ForEach(Way.allCases, id: \.self) { side in chevron(side) }
-            Circle().fill(Color.primary.opacity(touched ? 0.9 : 0.32))
-                .frame(width: 7 * scale, height: 7 * scale)
-                .offset(stick)
-        }
-    }
-
-    private func chevron(_ side: Way) -> some View {
-        let aim = way ?? edge
-        let strength: Double = aim == nil ? 0.7 : aim == side ? 1 : 0.25
-        let place = CGSize(width: side.side.width * 18 * scale, height: side.side.height * 12.5 * scale)
-        return Image(systemName: "chevron." + side.name)
-            .font(.system(size: 10 * scale, weight: .bold))
-            .foregroundStyle(Color.primary.opacity(strength))
-            .offset(place)
-    }
-
     /// The finger covers the key: where it goes stands above the finger.
     private func callout(_ way: Way) -> some View {
         Image(systemName: "arrow." + way.name).font(.system(size: 23, weight: .semibold))
             .contentTransition(still ? .identity : .symbolEffect(.replace))
             .frame(width: 56, height: 56)
-            .background(theme.sheet, in: .rect(cornerRadius: 17))
-            .background(theme.held, in: .rect(cornerRadius: 17))
-            .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(theme.held, lineWidth: 0.5) }
-            .shadow(color: .black.opacity(0.25), radius: 14, y: 5)
+            .glassEffect(.regular, in: .circle)
             .offset(x: pull.width * 0.35, y: -74 + min(0, pull.height) * 0.9)
             .transition(.opacity)
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -170,8 +142,9 @@ struct DirectionKey: View {
     }
 
     private func land(_ point: CGPoint) {
-        let place = CGSize(width: point.x - size.width / 2, height: point.y - room / 2)
-        edge = Way(at: CGSize(width: place.width / scale, height: place.height / scale))
+        let place = CGSize(width: point.x - size.width / 2, height: point.y - size.height / 2)
+        // Open, it has no edges: a tap anywhere closes the arrows.
+        edge = open ? nil : Way(at: CGSize(width: place.width * 56 / size.width, height: place.height * 44 / size.height))
         touched = true
         guard let edge else { return }
         going = Task {

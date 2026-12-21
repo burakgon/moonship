@@ -20,6 +20,18 @@ struct KeyBarTests {
         #expect(KeyBandMetrics(available: 188, minimum: 44).visible == 4)
     }
 
+    @Test func keysInTheCapsuleStandSideBySideAndNeverShareLessThanAFingersWidth() {
+        for space in stride(from: CGFloat(44), through: 900, by: 0.5) {
+            let keys = KeyBandMetrics(available: space, minimum: 44, gap: 0)
+            guard keys.visible >= 1, keys.width >= 44, abs(CGFloat(keys.visible) * keys.width - space) < 0.01 else {
+                Issue.record("Keys do not fill a capsule of \(space) pt")
+                return
+            }
+        }
+        // A cover's row shows five: esc, tab, shift-tab, ctrl and ^C.
+        #expect(KeyBandMetrics(available: 234, minimum: 44, gap: 0).visible == 5)
+    }
+
     @Test func theDirectionKeyKeepsItsWayAndGoesFasterTheFurtherItIsPulled() {
         func way(_ x: CGFloat, _ y: CGFloat, from now: DirectionKey.Way? = nil) -> DirectionKey.Way? {
             DirectionKey.Way(CGSize(width: x, height: y), from: now)
@@ -61,9 +73,9 @@ struct KeyBarTests {
 
     @Test func defaultKeysPutEscTabShiftTabControlAndControlCInSight() throws {
         let bar = KeyBarLayout.standard
-        // As drawn for 0.31: shift-tab changes Claude Code's mode; the rest under "More".
-        #expect(bar.keys(leftSide: true).map { $0.cap(symbols: false) } == ["esc", "tab", "⇧tab", "ctrl", "⌃C"])
-        #expect(bar.keys(leftSide: false).map { $0.cap(symbols: false) }.joined() == "↩opt⇧⌃D⌃Z⌃L/-|~:_$\u{60}\\&*!={}")
+        // Shift-tab changes Claude Code's mode; the rest follow by scrolling.
+        #expect(bar.keys(leftSide: true).map { $0.cap(symbols: false) } == ["esc", "tab", "⇧tab", "ctrl", "^C"])
+        #expect(bar.keys(leftSide: false).map { $0.cap(symbols: false) }.joined() == "↩opt⇧^D^Z^L/-|~:_$\u{60}\\&*!={}")
         #expect(bar == bar.validated())
         // The row a person kept untouched from 0.18 to 0.30 becomes this one; nothing is lost from it.
         var before = try #require(
@@ -88,6 +100,24 @@ struct KeyBarTests {
         #expect(!StripKey.code(1).repeats && !StripKey.code(3).repeats)
         #expect(StripKey.code(7).repeats && StripKey.code(4).repeats)
     }
+
+    @Test func signsThatABuildTurnedOnByItselfGiveWayToNamesOnceAndAChoiceStays() throws {
+        func read(_ mark: Bool?) throws -> KeyBarLayout {
+            var saved = try #require(
+                JSONSerialization.jsonObject(with: JSONEncoder().encode(KeyBarLayout.standard)) as? [String: Any])
+            saved["symbols"] = true
+            saved["symbolDefaultApplied"] = mark
+            return try JSONDecoder().decode(KeyBarLayout.self, from: JSONSerialization.data(withJSONObject: saved))
+                .validated()
+        }
+        #expect(try read(nil).symbols)
+        var bar = try read(true)
+        #expect(!bar.symbols && bar == .standard)
+        bar.symbols = true
+        let kept = try JSONDecoder().decode(KeyBarLayout.self, from: JSONEncoder().encode(bar)).validated()
+        #expect(kept.symbols)
+    }
+
     @Test @MainActor func editingAndNavigationSymbolsExistAndKeepTheirNames() {
         for key in StripKey.common + StripKey.navigation {
             for symbols in [true, false] {
@@ -102,6 +132,10 @@ struct KeyBarTests {
         #expect(StripKey.code(1).icon(symbols: false) == nil)
         #expect(StripKey.modifier(4).icon(symbols: true) == "control")
         #expect(StripKey.control("C").icon(symbols: true) == nil)
+        for way in DirectionKey.Way.allCases {
+            #expect(UIImage(systemName: "dpad." + way.name + ".filled") != nil)
+            #expect(UIImage(systemName: "arrow." + way.name) != nil)
+        }
     }
 
     @Test func addingMovingAndResettingRevealOnlyTheIntendedKey() {

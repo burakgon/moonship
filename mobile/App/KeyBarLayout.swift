@@ -64,7 +64,7 @@ enum StripKey: Hashable, Identifiable {
         case .modifier(4): symbols ? "⌃" : "ctrl"
         case .modifier(2): symbols ? "⌥" : "opt"
         case .modifier: "⇧"
-        case .control(let letter): "⌃" + letter
+        case .control(let letter): "^" + letter
         case .character(let text): text == " " ? "␣" : text
         case .backTab: "⇧tab"
         case .code(1) where symbols: "⎋"
@@ -106,15 +106,19 @@ enum StripKey: Hashable, Identifiable {
         if case .code(let code) = self { return code == 4 || (6...12).contains(code) }
         return false
     }
+    /// Up, Down and the pages go at the speed of up and down; the rest along the line.
+    var vertical: Bool {
+        if case .code(let code) = self { return (9...12).contains(code) }
+        return false
+    }
 }
 
 struct KeyBarLayout: Equatable, Codable {
     static let standard = Self()
-    /// What a person reaches for first. The rest come by scrolling. The
-    /// arrows have a key of their own beside the row, always in sight
-    /// (``DirectionKey``); one that is wanted in the row can be added.
-    /// In sight (0.31): esc, tab, shift-tab, ctrl and ^C; the rest are
-    /// under "More ›" on a phone, beside them where the screen is wide.
+    /// What a person reaches for first: esc, tab, shift-tab, ctrl and ^C.
+    /// The rest follow in the same row, by scrolling. The arrows have a key
+    /// of their own beside the row, always in sight (``DirectionKey``); one
+    /// that is wanted in the row can be added.
     private(set) var left =
         [StripKey.code(1), .code(3), .backTab, .modifier(4), .control("C")].map(\.id)
     private(set) var right =
@@ -126,6 +130,10 @@ struct KeyBarLayout: Equatable, Codable {
         right: "CDZL".map { StripKey.control(String($0)).id } + StripKey.characters.prefix(15).map(\.id)
     )
     var symbols = false
+    /// Some builds turned the signs on by themselves and left this mark. It
+    /// is read once: the keys go back to their names, and a choice made in
+    /// settings from then on stays.
+    private var symbolDefaultApplied: Bool?
     var keepKeyboard = false
     var manual = false
     var delay = 330
@@ -171,6 +179,8 @@ struct KeyBarLayout: Equatable, Codable {
             copy.left = Self.standard.left
             copy.right = Self.standard.right
         }
+        if symbolDefaultApplied == true { copy.symbols = false }
+        copy.symbolDefaultApplied = nil
         copy.delay = min(800, max(150, delay))
         copy.horizontal = min(220, max(30, horizontal))
         copy.vertical = min(220, max(30, vertical))

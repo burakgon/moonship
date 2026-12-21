@@ -29,10 +29,10 @@ final class WindowTests: XCTestCase {
         terminal.rawPipe = pipe
         terminal.ingest(.attached(45, 21, 0))
 
-        func preview(in view: UIView) -> UITextView? {
-            if view.accessibilityIdentifier == "paste-preview" { return view as? UITextView }
+        func field(in view: UIView) -> ComposeView? {
+            if let found = view as? ComposeView { return found }
             for child in view.subviews {
-                if let text = preview(in: child) { return text }
+                if let found = field(in: child) { return found }
             }
             return nil
         }
@@ -46,28 +46,30 @@ final class WindowTests: XCTestCase {
         }
         for large in [false, true] {
             window.traitOverrides.preferredContentSizeCategory = large ? .accessibilityExtraExtraLarge : .large
-            let content = Color.clear
-                .modifier(PasteConfirmation(terminal: terminal, source: .draft))
+            let sample = "echo one\recho two\r\necho \u{202E}last"
+            terminal.draft = ""
+            let pasted = large ? sample : String(repeating: "echo abcdefghij\n", count: 65_536) + sample
+            XCTAssertTrue(terminal.paste(pasted, source: .clipboard))
+            XCTAssertTrue(terminal.composing)
+            let content = ComposeRow(terminal: terminal).padding(16)
+                .frame(maxHeight: .infinity, alignment: .bottom)
                 .environment(fleet)
                 .environment(\.locale, Locale(identifier: large ? "tr" : "en"))
                 .preferredColorScheme(large ? .light : .dark)
-            let host = UIHostingController(rootView: content)
-            window.rootViewController = host
+            window.rootViewController = UIHostingController(rootView: content)
             window.makeKeyAndVisible()
-            let sample = "echo one\recho two\r\necho \u{202E}last"
-            terminal.draft = large ? sample : String(repeating: "echo abcdefghij\n", count: 65_536) + sample
-            XCTAssertFalse(terminal.paste(terminal.draft, source: .draft))
             for _ in 0..<24 {
                 try await Task.sleep(for: .milliseconds(100))
-                if host.presentedViewController?.transitionCoordinator == nil, preview(in: window) != nil { break }
+                if field(in: window) != nil { break }
             }
-            let text = try XCTUnwrap(preview(in: window))
-            XCTAssertFalse(text.isEditable)
-            XCTAssertGreaterThan(text.bounds.height, 45)
-            XCTAssertTrue(text.text.hasSuffix("echo one\necho two\necho ⟨U+202E⟩last"))
-            text.scrollRangeToVisible(NSRange(location: text.text.utf16.count - 1, length: 1))
+            let text = try XCTUnwrap(field(in: window))
             try await Task.sleep(for: .milliseconds(500))
-            XCTAssertGreaterThanOrEqual(text.bounds.maxY + 12, text.contentSize.height)
+            XCTAssertTrue(text.isEditable)
+            XCTAssertTrue(text.text.hasSuffix(sample))
+            XCTAssertGreaterThanOrEqual(text.bounds.height, 44)
+            XCTAssertLessThanOrEqual(text.bounds.height, ComposeField.tallest)
+            // Its end is in sight, and nothing stands below it.
+            XCTAssertGreaterThanOrEqual(text.bounds.maxY + 1, text.contentSize.height)
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
@@ -75,11 +77,90 @@ final class WindowTests: XCTestCase {
             attachment.name = large ? "Large type paste" : "Last line of long paste"
             attachment.lifetime = .keepAlways
             add(attachment)
-            terminal.pasteReview = nil
             XCTAssertTrue(pipe.received.isEmpty)
             XCTAssertTrue(terminal.draft.hasSuffix(sample))
-            host.dismiss(animated: false)
         }
+    }
+
+    func testTheFieldOverTheKeysAndTheProgramHandTheKeyboardToEachOther() async throws {
+        let scene = try await windowScene()
+        let window = UIWindow(windowScene: scene)
+        let previous = scene.keyWindow
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        terminal.keyboard = true
+        terminal.ready = true
+        let grid = GridView()
+        grid.frame = root.view.bounds
+        root.view.addSubview(grid)
+        grid.configure(terminal: terminal, active: true, theme: .dark, type: TypeSettings())
+        grid.input.holdsFocus = true
+        XCTAssertTrue(grid.input.becomeFirstResponder())
+        func drainFocusEvents() async {
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        }
+        let hand = ComposeField.Coordinator()
+        defer { withExtendedLifetime(hand) {} }
+        func field() -> ComposeView {
+            let view = ComposeView()
+            view.delegate = hand
+            view.terminal = terminal
+            view.take(terminal.draft)
+            view.frame = CGRect(x: 0, y: 0, width: 200, height: 44)
+            view.followKeyboard()
+            root.view.addSubview(view)
+            return view
+        }
+
+        // Opened over a raised keyboard, it has it at once and types nothing into the program.
+        terminal.openCompose()
+        let cover = field()
+        XCTAssertTrue(cover.isFirstResponder)
+        grid.setKeyboard(terminal.takesKeys)
+        await drainFocusEvents()
+        XCTAssertTrue(terminal.keyboard && cover.isFirstResponder)
+        cover.insertText("git log")
+        XCTAssertEqual(terminal.draft, "git log")
+
+        // A fold takes the field out of its window and shows another: the
+        // words are there, a word still being composed with them, and so is
+        // the keyboard.
+        cover.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertEqual(terminal.draft, "git logに")
+        cover.removeFromSuperview()
+        await drainFocusEvents()
+        XCTAssertTrue(terminal.keyboard && terminal.composing)
+        let interior = field()
+        XCTAssertTrue(interior.isFirstResponder)
+        XCTAssertEqual(interior.text, "git logに")
+        await drainFocusEvents()
+
+        // Put away by hand, the field and its words stay.
+        XCTAssertTrue(interior.resignFirstResponder())
+        await drainFocusEvents()
+        XCTAssertFalse(terminal.keyboard)
+        XCTAssertTrue(terminal.composing)
+        XCTAssertEqual(terminal.draft, "git logに")
+        XCTAssertTrue(interior.becomeFirstResponder())
+        XCTAssertTrue(terminal.keyboard)
+
+        // Closed, the program has the keyboard before the field is gone.
+        terminal.closeCompose()
+        XCTAssertTrue(grid.input.isFirstResponder)
+        XCTAssertTrue(terminal.inputOwner === grid.input)
+        interior.removeFromSuperview()
+        await drainFocusEvents()
+        XCTAssertTrue(terminal.keyboard && terminal.takesKeys)
+        XCTAssertEqual(terminal.draft, "git logに")
     }
 
     func testKeyboardHandoffWhenTwoCanvasesOverlap() async throws {

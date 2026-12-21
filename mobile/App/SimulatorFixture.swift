@@ -166,6 +166,8 @@
         /// - `sheet:settings|computers|address|computer|pairing|code|discover|keys|tasks|issues|
         ///   resume|new-workspace|add-project|browser|screens|new-task`.
         ///   `discover` browses the network around (Bonjour): not for the lab.
+        /// - `net:connecting|offline|sign-in`: what the computer in front says
+        ///   of its connection, for a picture: the connection itself stands.
         /// - `wait:MS`: a pause between two steps.
         ///
         /// A step that cannot be taken writes why to the app's tmp/MoonshipRoute.txt.
@@ -253,7 +255,10 @@
                 case "project": panel = .project(host.id, id)
                 case "pull": panel = .pull(host.id, id)
                 case "sessions": panel = .sessions(host.id, id, nil)
-                case "compose": panel = .compose(host.id, id)
+                case "compose":
+                    // The field over the keys, in their place.
+                    guard let terminal = host.terminals[id], !terminal.showsChatView else { return "no Terminal in front" }
+                    terminal.openCompose()
                 case "send": panel = .send(host.id, id)
                 case "rename": panel = .rename(host.id, id)
                 case "close": panel = .close(host.id, id)
@@ -294,6 +299,13 @@
                 terminal.query = value
                 // As typing does: the field is new, so its words were not typed there.
                 terminal.find(fresh: true)
+            case "net":
+                switch value {
+                case "connecting": host.state = .dialing
+                case "offline": host.state = .stopped("")
+                case "sign-in": host.state = .login
+                default: return "no connection \(value)"
+                }
             case "wait": break
             default: return "no step \(word)"
             }

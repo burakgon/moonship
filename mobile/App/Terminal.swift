@@ -105,6 +105,21 @@ final class Screen {
     func copy(_ start: CellPoint, _ end: CellPoint) -> String {
         ms_copy(handle, start.row, start.col, end.row, end.col).string
     }
+    /// Where marks of an earlier screen stand on this one: the keyboard, coming
+    /// or going, changes the height and shifts every row. Nil where the same
+    /// words are no longer there.
+    func place(_ marks: (CellPoint, CellPoint), of old: Screen) -> (CellPoint, CellPoint)? {
+        guard columns == old.columns, !alternate, !old.alternate else { return nil }
+        let (before, now) = (old.frame.first, frame.first)
+        func shifted(_ cell: CellPoint) -> CellPoint? {
+            let line = before &+ UInt64(cell.row)
+            guard line >= now, line - now < UInt64(rows) else { return nil }
+            return CellPoint(row: UInt16(line - now), col: cell.col)
+        }
+        guard let from = shifted(marks.0), let to = shifted(marks.1), copy(from, to) == old.copy(marks.0, marks.1)
+        else { return nil }
+        return (from, to)
+    }
     func key(_ code: UInt16, _ modifiers: UInt8, _ text: String, _ action: UInt8) -> Data {
         Data(text.utf8).borrowed { ms_key(handle, code, modifiers, action, $0).bytes }
     }
@@ -140,7 +155,24 @@ final class Terminal: Identifiable {
     var match: Match?
     var clipboard: String?
     @ObservationIgnored let recovery = DraftWriter()
-    var draft = "" { didSet { scheduleDraft(.command) } }
+    /// The words of the field over the keys, kept while the tab exists.
+    var draft = "" {
+        didSet {
+            if draft.isEmpty { handed = [] }
+            scheduleDraft(.command)
+        }
+    }
+    /// The field over the keys is open: what is typed goes into `draft` until
+    /// it is put in the line or sent. The Terminal holds this and not a view,
+    /// so a fold, another tab or a lost connection takes neither the field
+    /// nor its words.
+    private(set) var composing = false { didSet { readPasteMode(soon: false) } }
+    /// The program takes a paste of several lines as one, so none of them is
+    /// a Return. Followed while the field is open.
+    private(set) var takesLines = false
+    @ObservationIgnored private var modeReading: Task<Void, Never>?
+    /// Who gave the draft's words, told once they are with the program.
+    @ObservationIgnored private var handed = [() -> Void]()
     var fileDraft: FileDraft?
     var projectDrafts = [ProjectDraft]()
     var recentFiles = RecentProjectFiles()
@@ -222,6 +254,17 @@ final class Terminal: Identifiable {
     }
 
     @ObservationIgnored weak var inputOwner: TerminalInput?
+    /// The input of the canvas in front, whether or not it has the keyboard.
+    @ObservationIgnored weak var input: TerminalInput?
+    /// The keyboard writes into the program, not into Find or the field over the keys.
+    var takesKeys: Bool { keyboard && keepsControls && !isFinding && !composing }
+
+    /// The keyboard's own key, on the strip and in the column of a Duo's cover.
+    func toggleKeyboard() {
+        if !keyboard { reclaimSize() }
+        keyboard.toggle()
+    }
+
     enum InputIssue { case unsent, unconfirmed }
     var inputIssue: InputIssue? {
         didSet {
@@ -248,6 +291,25 @@ final class Terminal: Identifiable {
         return !raw || roaming != nil || host.shells.targets[id]?.program != nil
     }
 
+    /// The keys keep their place at the foot for as long as the program may go
+    /// on, whatever its connection does, so the screen over them does not move.
+    var holdsKeys: Bool {
+        if keepsControls { return true }
+        guard !isClosing, facts.exitStatus == nil, shellIssue == nil, let host else { return false }
+        return !raw || roaming != nil || !host.online || host.shells.targets[id]?.program != nil
+    }
+
+    /// The foot of the work is this Terminal's now: its keys, what stands in
+    /// their place, or the line that says its computer is away. In full screen
+    /// only while something is typed or in the way.
+    var hasFoot: Bool {
+        guard let host, host.selectedTerminal === self, !isFinding, !talkInView,
+            chatForm == "terminal" || !showingChat && chatID == nil
+        else { return false }
+        if composing || !host.online && !keepsControls { return true }
+        return holdsKeys && (!host.fullScreen || keyboard || inputRejected || needsScreenRefresh)
+    }
+
     func rejectInput() {
         if keyboard, !inputReady, inputIssue == nil { inputIssue = .unsent }
     }
@@ -258,6 +320,7 @@ final class Terminal: Identifiable {
         keyboard = true
     }
     var modifiers: UInt8 = 0
+    @ObservationIgnored private var heldWith: UInt8 = 0
     var locked: UInt8 = 0
     var grid: GridSize?
     @ObservationIgnored var paneFrame: CGRect?
@@ -498,7 +561,6 @@ final class Terminal: Identifiable {
     }
 
     func detach() {
-        pasteReview = nil
         pendingOpen = nil
         endKeyPresses()
         stopRetry()
@@ -596,6 +658,7 @@ final class Terminal: Identifiable {
                     let replies = live.replies
                     if !replies.isEmpty { try? rawPipe?.writeInput(replies) }
                 }
+                if composing && modeReading == nil { readPasteMode(soon: true) }
                 if previewOnly || history == nil { drawWhenReady(live) }
             }
         case .exited, .done:
@@ -626,7 +689,12 @@ final class Terminal: Identifiable {
         } else {
             landing = nil
         }
+        let marked: (CellPoint, CellPoint)? =
+            if let live, let selection, historyTop == nil, evictedTop == nil {
+                next?.place(selection, of: live)
+            } else { nil }
         live = next
+        readPasteMode(soon: false)
         claimed = false
         next = nil
         ready = true
@@ -643,7 +711,7 @@ final class Terminal: Identifiable {
             repairStart = nil
         }
         host?.receivedGrid(id)
-        selection = nil
+        selection = marked
         if evictedTop != nil, live?.alternate == true { bottom() }
         if !previewOnly, let top = historyTop ?? evictedTop { scroll(to: top) } else { pages.warm(self) }
         redraw()
@@ -841,93 +909,110 @@ final class Terminal: Identifiable {
 
     func key(_ code: UInt16, text: String = "", extra: UInt8 = 0, action: UInt8 = 0) {
         guard let live else { return }
-        let mods = modifiers | extra
+        // A key that is held goes on with the modifier it went down with.
+        if action == 0 { heldWith = modifiers }
+        let mods = heldWith | extra
         let chars = mods & 1 != 0 && text.count == 1 ? text.uppercased() : text
-        if send(live.key(code, mods, chars, action)), action != 2 { modifiers = locked }
+        if send(live.key(code, mods, chars, action)), action == 0 { modifiers = locked }
     }
 
     func type(_ text: String) {
         switch text {
-        case "\n", "\r": key(2)
+        case "\n", "\r", "\r\n": key(2)
         case "\t": key(3)
         case "\u{7f}", "\u{8}": key(4)
         default:
-            if text.count == 1 && text != "\r\n" { key(0, text: text) } else { paste(text) }
+            if text.count == 1 { key(0, text: text) } else { paste(text) }
         }
     }
 
-    // Without bracketed paste a line break is itself a Return. Keep the
-    // exact input and its destination together while the user decides.
-    enum PasteSource {
-        case terminal, clipboard, draft, shortcut
-    }
+    enum PasteSource { case terminal, clipboard }
 
-    @MainActor final class PasteReview: Identifiable {
-        let text: String
-        let enter: Bool
-        let source: PasteSource
-        let preview: PastePreview
-        let destination: String
-        /// Called once the reviewed text has gone to the program.
-        var written: (() -> Void)?
-        fileprivate let input: UInt64
-        fileprivate weak var connection: AnyObject?
-
-        fileprivate init(
-            _ text: String, enter: Bool, source: PasteSource, terminal: Terminal, host: Computer, connection: AnyObject
-        ) {
-            self.text = text
-            self.enter = enter
-            self.source = source
-            preview = PastePreview(text)
-            self.connection = connection
-            input = terminal.inputGeneration
-            let name = terminal.menuName.isEmpty ? terminal.facts.displayName : terminal.menuName
-            destination = host.profile.name + " · " + name + " #" + String(terminal.id)
-        }
-    }
-
-    var pasteReview: PasteReview?
-
-    private var inputConnection: AnyObject? {
-        if raw { return rawPipe }
-        return host?.bridge
-    }
-
+    /// Take pasted words; false when nothing can take them now. One line goes
+    /// in as it is, and several do where the program takes them as one paste.
+    /// Several from the clipboard, or where each line break would be a
+    /// Return, wait in the field over the keys: nothing runs until they are
+    /// sent. `written` is called once the words are with the program.
     @discardableResult
-    func paste(_ text: String, enter: Bool = false, source: PasteSource = .terminal) -> Bool {
-        guard let live, !text.isEmpty, pasteReview == nil else { return false }
-        if text.utf8.contains(where: { $0 == 10 || $0 == 13 }),
-            source == .clipboard || live.frame.bracketedPaste == 0
-        {
-            guard canType, let host, host.selectedTerminal === self, let inputConnection else { return false }
-            pasteReview = PasteReview(
-                text, enter: enter, source: source, terminal: self, host: host, connection: inputConnection)
-            return false
+    func paste(_ text: String, source: PasteSource = .terminal, written: (() -> Void)? = nil) -> Bool {
+        guard let live, canType, !text.isEmpty else { return false }
+        let whole = live.frame.bracketedPaste != 0
+        if text.hasSeveralLines && (source == .clipboard || !whole) {
+            compose(adding: text, written: written)
+            return true
         }
-        return writePaste(text, enter: enter)
-    }
-
-    func canApprovePaste(_ review: PasteReview) -> Bool {
-        guard let connection = review.connection, connection === inputConnection,
-            pasteReview === review, host?.selectedTerminal === self, canType, inputGeneration == review.input
-        else { return false }
-        return review.source != .draft || draft.utf8.elementsEqual(review.text.utf8)
-    }
-
-    func approvePaste(_ review: PasteReview) -> Bool {
-        guard canApprovePaste(review) else { return false }
-        pasteReview = nil
-        guard writePaste(review.text, enter: review.enter) else { return false }
-        review.written?()
+        // A copied line often brings its line break. Where that would be a
+        // Return it stays the person's to press.
+        guard write(whole ? text : text.withoutLastBreak, enter: false) else { return false }
+        written?()
         return true
     }
 
-    private func writePaste(_ text: String, enter: Bool) -> Bool {
-        guard let live else { return false }
-        var data = live.paste(text)
+    private func write(_ text: String, enter: Bool) -> Bool {
+        guard let live, enter || !text.isEmpty else { return false }
+        var data = text.isEmpty ? Data() : live.paste(text)
         if enter { data.append(live.key(2, 0, "", 0)) }
         return send(data)
+    }
+
+    /// The field over the keys, to write in: with the keyboard.
+    func openCompose() {
+        inputIssue = nil
+        composing = true
+        keyboard = true
+    }
+
+    /// Words that wait in the field to be read, after what is written there.
+    /// The keyboard stays as it is.
+    func compose(adding text: String, written: (() -> Void)? = nil) {
+        if let written { handed.append(written) }
+        let between = draft.isEmpty || draft.withoutLastBreak != draft ? "" : "\n"
+        draft += between + text.withoutLastBreak
+        composing = true
+    }
+
+    /// The keys come back and the words stay. The program's own input takes
+    /// the keyboard before the field leaves with it.
+    func closeCompose() {
+        composing = false
+        if keyboard, input?.becomeFirstResponder() != true { keyboard = false }
+    }
+
+    /// Insert leaves the words in the line and runs nothing, so it needs a
+    /// program that takes several lines as one, or a single line.
+    var canInsertDraft: Bool { canType && !draft.isEmpty && (takesLines || !draft.hasSeveralLines) }
+
+    /// Put the field's words in the line, or send them with Return at the end.
+    /// They leave the field only once they are with the program.
+    @discardableResult
+    func sendDraft(enter: Bool) -> Bool {
+        readPasteMode(soon: false)
+        guard canType, !draft.isEmpty, enter || canInsertDraft else { return false }
+        // The line break at the end is the Return itself.
+        guard write(enter || !takesLines ? draft.withoutLastBreak : draft, enter: enter) else { return false }
+        let told = handed
+        draft = ""
+        closeCompose()
+        for tell in told { tell() }
+        return true
+    }
+
+    /// Programs turn it on and off as their prompt comes and goes. Reading it
+    /// goes through the whole screen, so output is followed a moment behind.
+    private func readPasteMode(soon: Bool) {
+        modeReading?.cancel()
+        modeReading = nil
+        guard composing else { return }
+        guard soon else {
+            let now = live.map { $0.frame.bracketedPaste != 0 } ?? false
+            if takesLines != now { takesLines = now }
+            return
+        }
+        modeReading = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            self?.readPasteMode(soon: false)
+        }
     }
 
     /// History commands must never become keyboard input to a program
@@ -1241,4 +1326,14 @@ final class Terminal: Identifiable {
         historyPosition = ScrollbackPosition(start: raw ? live.start : min(firstKnown, top), top: top, end: live.first)
         redraw()
     }
+}
+
+extension String {
+    /// Without the line break at its end, where it has one.
+    var withoutLastBreak: String {
+        guard let last, last == "\n" || last == "\r" || last == "\r\n" else { return self }
+        return String(dropLast())
+    }
+    /// A line break with something after it.
+    var hasSeveralLines: Bool { withoutLastBreak.utf8.contains { $0 == 10 || $0 == 13 } }
 }

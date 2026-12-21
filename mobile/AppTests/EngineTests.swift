@@ -567,7 +567,7 @@ struct EngineTests {
         let second = try #require(keys.first { $0.shortcut == "⌘2" })
         second.action()
         #expect(host.selected == 7)
-        fleet.panel = .compose(host.id, 7)
+        fleet.panel = .copyMode(host.id, 7)
         #expect(fleet.workspaceKeys().isEmpty)
         fleet.panel = nil
         fleet.locked = true
@@ -671,7 +671,8 @@ struct EngineTests {
         func close() { active = false }
     }
 
-    @Test func handedTextCountsAsWrittenOnlyAfterItsReviewIsApproved() throws {
+    /// A shell without bracketed paste, in front and ready for keys.
+    private func shell() -> (Computer, Terminal, CapturePipe) {
         let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
         host.state = .online
         let terminal = Terminal(id: 1, host: host)
@@ -680,72 +681,167 @@ struct EngineTests {
         host.selected = 1
         terminal.rawPipe = pipe
         terminal.ingest(.attached(45, 21, 0))
+        return (host, terminal, pipe)
+    }
+
+    @Test func aHeldKeyGoesOnWithTheModifierItWentDownWith() throws {
+        let (host, terminal, pipe) = shell()
+        terminal.modifiers = 4
+        for action: UInt8 in [0, 1, 1] { terminal.key(8, action: action) }
+        #expect(terminal.modifiers == 0)
+        terminal.key(8)
+        terminal.modifiers = 4
+        terminal.locked = 4
+        terminal.key(0, text: "a")
+        terminal.key(0, text: "b")
+        let word = Data("\u{1b}[1;5C".utf8)
+        #expect(pipe.received == [word, word, word, Data("\u{1b}[C".utf8), Data([1]), Data([2])])
+        withExtendedLifetime(host) {}
+    }
+
+    @Test func handedWordsWaitInTheFieldAndCountAsWrittenOnlyOnceSent() throws {
+        let (host, terminal, pipe) = shell()
         terminal.draft = "my draft"
         var written = 0
-        #expect(!terminal.paste("one\rtwo", source: .terminal))
-        #expect(pipe.received.isEmpty)
-        let request = try #require(terminal.pasteReview)
-        request.written = { written += 1 }
-        #expect(written == 0)
-        #expect(terminal.approvePaste(request))
-        #expect(pipe.received == [Data("one\rtwo".utf8)] && written == 1)
-        #expect(!terminal.approvePaste(request) && written == 1)
-        #expect(terminal.draft == "my draft")
+        // Each line break would be a Return here, so nothing is typed yet.
+        #expect(terminal.paste("one\rtwo") { written += 1 })
+        #expect(terminal.composing && terminal.draft == "my draft\none\rtwo")
+        #expect(!terminal.canInsertDraft && !terminal.sendDraft(enter: false))
+        #expect(pipe.received.isEmpty && written == 0)
+        #expect(terminal.sendDraft(enter: true))
+        #expect(pipe.received == [Data("my draft\rone\rtwo\r".utf8)] && written == 1)
+        #expect(!terminal.composing && terminal.draft.isEmpty)
+        #expect(!terminal.sendDraft(enter: true) && pipe.received.count == 1 && written == 1)
+        // Words that are taken away again count as written for nobody.
+        #expect(terminal.paste("three\nfour") { written += 1 })
+        terminal.draft = ""
+        terminal.draft = "other"
+        #expect(terminal.sendDraft(enter: false))
+        #expect(pipe.received.last == Data("other".utf8) && written == 1)
+        // One line goes in as it is, and counts at once.
+        #expect(terminal.paste("five") { written += 1 })
+        #expect(pipe.received.last == Data("five".utf8) && written == 2 && !terminal.composing)
+        // Nothing can take them: neither the program nor the field.
+        host.state = .dialing
+        #expect(!terminal.paste("six\nseven") { written += 1 } && !terminal.paste("eight") { written += 1 })
+        #expect(!terminal.composing && terminal.draft.isEmpty && written == 2)
     }
 
-    @Test func pasteReviewShowsHiddenLineBreaksAndDirectionMarksWithoutChangingInput() throws {
-        let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
-        host.state = .online
-        let terminal = Terminal(id: 1, host: host)
-        host.terminals[1] = terminal
-        host.selected = 1
-        let pipe = CapturePipe()
-        terminal.rawPipe = pipe
-        terminal.ingest(.attached(45, 21, 0))
+    @Test func severalPastedLinesWaitToBeReadAndRunNothing() throws {
+        let (host, terminal, pipe) = shell()
+        defer { withExtendedLifetime(host) {} }
         let text = "one\rtwo\r\nthree\nfour\u{202E}abc\u{2066}L"
-        terminal.paste(text, source: .clipboard)
-        let request = try #require(terminal.pasteReview)
-        #expect(request.preview.lines == 4)
-        #expect(request.preview.text == "one\ntwo\nthree\nfour⟨U+202E⟩abc⟨U+2066⟩L")
+        #expect(terminal.paste(text, source: .clipboard))
+        #expect(terminal.composing && terminal.draft.utf8.elementsEqual(text.utf8))
         #expect(pipe.received.isEmpty)
-        #expect(request.text.utf8.elementsEqual(text.utf8))
-        #expect(terminal.approvePaste(request))
-        #expect(pipe.received == [Data("one\rtwo\rthree\rfour\u{202E}abc\u{2066}L".utf8)])
-        #expect(!terminal.approvePaste(request))
+        #expect(HiddenCharacters.count(in: terminal.draft) == 2)
+        #expect(HiddenCharacters.removed(from: text) == "one\rtwo\r\nthree\nfourabcL")
+        #expect(HiddenCharacters.count(in: "ş 👨‍👩‍👧 \t\r\n") == 0 && HiddenCharacters.count(in: "a\u{1b}[31m\u{2028}") == 2)
+        // What is sent is what was pasted, with the one Return that was pressed.
+        #expect(terminal.sendDraft(enter: true))
+        #expect(pipe.received == [Data("one\rtwo\rthree\rfour\u{202E}abc\u{2066}L\r".utf8)])
+        // A line break by itself is the key.
         terminal.type("\r\n")
-        #expect(terminal.pasteReview?.preview.lines == 2)
-        #expect(pipe.received.count == 1)
+        #expect(pipe.received.last == Data("\r".utf8) && !terminal.composing)
+        // One copied line leaves the Return at its end to the person.
+        #expect(terminal.paste("git status\n", source: .clipboard))
+        #expect(pipe.received.last == Data("git status".utf8) && !terminal.composing)
+        #expect(!terminal.paste("\n", source: .clipboard))
+        pipe.received.removeAll()
+
+        // A program that takes several lines as one paste gets them so. From
+        // the clipboard they are read first there too.
+        terminal.ingest(.output(Data("\u{1b}[?2004h".utf8)))
+        #expect(terminal.paste("one\ntwo"))
+        #expect(pipe.received == [Data("\u{1b}[200~one\ntwo\u{1b}[201~".utf8)] && !terminal.composing)
+        #expect(terminal.paste("three\nfour\n", source: .clipboard))
+        #expect(terminal.composing && terminal.draft == "three\nfour" && pipe.received.count == 1)
+        #expect(terminal.takesLines && terminal.canInsertDraft)
+        #expect(terminal.sendDraft(enter: false))
+        #expect(pipe.received.last == Data("\u{1b}[200~three\nfour\u{1b}[201~".utf8))
+        terminal.draft = "five\n"
+        terminal.openCompose()
+        #expect(terminal.sendDraft(enter: true))
+        #expect(pipe.received.last == Data("\u{1b}[200~five\u{1b}[201~\r".utf8))
     }
 
-    @Test func approvalCannotFollowAnotherTerminalOrConnectionOrOverwriteANewDraft() throws {
-        let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
-        host.state = .online
-        let terminal = Terminal(id: 1, host: host)
-        let first = CapturePipe()
-        let replacement = CapturePipe()
-        host.terminals[1] = terminal
-        host.terminals[2] = Terminal(id: 2, host: host)
-        host.selected = 1
-        terminal.rawPipe = first
-        terminal.ingest(.attached(45, 21, 0))
+    @Test func insertFollowsWhetherTheProgramTakesSeveralLinesAsOne() async throws {
+        let (host, terminal, _) = shell()
+        defer { withExtendedLifetime(host) {} }
+        terminal.openCompose()
         terminal.draft = "one\ntwo"
-        func review() throws -> Terminal.PasteReview {
-            #expect(!terminal.paste(terminal.draft, enter: true, source: .draft))
-            return try #require(terminal.pasteReview)
+        #expect(!terminal.takesLines && !terminal.canInsertDraft)
+        func waits(for wanted: Bool) async throws {
+            for _ in 0..<100 where terminal.takesLines != wanted { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(terminal.takesLines == wanted && terminal.canInsertDraft == wanted)
         }
-        let beforeSwitch = try review()
+        terminal.ingest(.output(Data("\u{1b}[?2004h".utf8)))
+        try await waits(for: true)
+        terminal.ingest(.output(Data("\u{1b}[?2004l".utf8)))
+        // Asked in the moment before it is known, it is read again.
+        #expect(!terminal.sendDraft(enter: false) && terminal.draft == "one\ntwo")
+        try await waits(for: false)
+        terminal.draft = "one\n"
+        #expect(terminal.canInsertDraft)
+    }
+
+    @Test func composedWordsStayWithTheirTerminalAndWaitForItsConnection() throws {
+        let (host, terminal, first) = shell()
+        host.terminals[2] = Terminal(id: 2, host: host)
+        terminal.keyboard = true
+        #expect(terminal.takesKeys)
+        terminal.openCompose()
+        #expect(terminal.composing && terminal.keyboard && !terminal.takesKeys && terminal.hasFoot)
+        terminal.draft = "one\ntwo"
         host.selected = 2
+        #expect(!terminal.hasFoot && terminal.composing)
+        #expect(host.terminals[2]?.composing == false && host.terminals[2]?.draft == "")
         host.selected = 1
-        #expect(!terminal.approvePaste(beforeSwitch))
-        let beforeReconnect = try review()
+        #expect(terminal.hasFoot)
+        // While its computer is away the field stays and nothing is sent.
+        host.state = .dialing
+        #expect(terminal.hasFoot && !terminal.canInsertDraft && !terminal.sendDraft(enter: true))
+        #expect(terminal.composing && terminal.draft == "one\ntwo" && first.received.isEmpty)
+        let replacement = CapturePipe()
         terminal.rawPipe = replacement
-        #expect(!terminal.approvePaste(beforeReconnect))
-        terminal.pasteReview = nil
-        let beforeEdit = try review()
-        terminal.draft += " edited"
-        #expect(!terminal.approvePaste(beforeEdit))
-        #expect(first.received.isEmpty && replacement.received.isEmpty)
-        #expect(terminal.draft == "one\ntwo edited")
+        host.state = .online
+        #expect(terminal.sendDraft(enter: true))
+        #expect(first.received.isEmpty && replacement.received == [Data("one\rtwo\r".utf8)])
+        // Closing the field keeps what is in it.
+        terminal.openCompose()
+        terminal.draft = "later"
+        terminal.closeCompose()
+        #expect(!terminal.composing && terminal.draft == "later")
+        terminal.openCompose()
+        #expect(terminal.draft == "later")
+    }
+
+    @Test func marksStayOnTheirWordsWhenTheKeyboardChangesTheHeight() throws {
+        let terminal = Terminal(id: 1, host: sample())
+        func show(_ lines: Range<Int>, columns: UInt16 = 12, said: String = "line") {
+            let text = lines.map { "\(said) \($0)" }.joined(separator: "\r\n")
+            terminal.ingest(.attached(columns, UInt16(lines.count), UInt64(text.utf8.count)))
+            terminal.ingest(.numbered(UInt64(lines.lowerBound)))
+            terminal.ingest(.output(Data(text.utf8)))
+        }
+        func marked() -> [CellPoint] { terminal.selection.map { [$0.0, $0.1] } ?? [] }
+        show(0..<6)
+        terminal.selection = (CellPoint(row: 4, col: 0), CellPoint(row: 5, col: 3))
+        show(2..<6)
+        #expect(marked() == [CellPoint(row: 2, col: 0), CellPoint(row: 3, col: 3)])
+        show(0..<6)
+        #expect(marked() == [CellPoint(row: 4, col: 0), CellPoint(row: 5, col: 3)])
+        // Another width sets the lines anew, and other words are not the marked ones.
+        show(0..<6, columns: 14)
+        #expect(marked().isEmpty)
+        terminal.selection = (CellPoint(row: 4, col: 0), CellPoint(row: 4, col: 3))
+        show(2..<6, columns: 14, said: "else")
+        #expect(marked().isEmpty)
+        // Words above the top of a shorter screen are out of sight.
+        show(0..<6)
+        terminal.selection = (CellPoint(row: 1, col: 0), CellPoint(row: 4, col: 3))
+        show(2..<6)
+        #expect(marked().isEmpty)
     }
 
     @Test func backspaceKeepsRepeatingWithoutHoldingTheUsersText() throws {

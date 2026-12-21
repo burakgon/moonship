@@ -16,20 +16,14 @@ extension Computer {
 
     /// Bring the Agent to the front and put the words in its prompt once its
     /// screen is there. Nothing is sent when the Agent waits for an answer.
-    /// `written` runs once the bytes went to the program, after a review of
-    /// the lines where its prompt would take each line as Return.
+    /// Where its prompt would take each line as Return they wait in the field
+    /// over its keys. `written` runs once the bytes went to the program.
     func hand(_ text: String, to agent: Terminal, written: @escaping () -> Void) async -> Bool {
         guard terminals[agent.id] === agent, agent.facts.attentionStatus != "blocked" else { return false }
         select(agent.id)
         for _ in 0..<40 {
             if agent.canType, selectedTerminal === agent {
-                if agent.paste(text, source: .terminal) {
-                    written()
-                    return true
-                }
-                guard let review = agent.pasteReview, review.text == text else { return false }
-                review.written = written
-                return true
+                return agent.paste(text, written: written)
             }
             try? await Task.sleep(for: .milliseconds(100))
             guard terminals[agent.id] === agent, selected == agent.id else { return false }

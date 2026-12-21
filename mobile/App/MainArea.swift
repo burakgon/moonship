@@ -8,7 +8,7 @@ struct MainArea: View {
     /// In a wide window's card, beside the panel.
     var wide = false
     var panel: Binding<Bool> = .constant(false)
-    private var immersive: Bool { host.fullScreen && host.selectedTerminal != nil }
+    private var immersive: Bool { host.immersive }
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var phase
@@ -21,6 +21,8 @@ struct MainArea: View {
     /// the question stands at the switch, which stays where it was meanwhile.
     @State private var keyboardHeld: Bool?
     private var keyboardUp: Bool { keyboardHeld ?? keyboardShown }
+    /// What the system keeps free under the work: the home bar's room, or the keyboard.
+    @State private var below: CGFloat = 0
     /// The project's actions of the workspace in front, for "…".
     @State private var work = WorkspaceWork()
     /// New Tab's sheet, where a start can be asked first.
@@ -46,6 +48,12 @@ struct MainArea: View {
     private var placesHidden: Bool {
         immersive || widthClass == .compact && fleet.compactColumn == .detail
     }
+    /// The bar with the tabs. The second column of an opened Duo keeps what
+    /// it was last told while it was in sight, full screen or not: once it
+    /// has the session it is told anew, with a word that differs.
+    private var topBar: Visibility {
+        immersive ? (footAway ? .automatic : .hidden) : (footAway ? .visible : .automatic)
+    }
     /// Another tab than the one in front waits for the person.
     private var othersWait: Bool {
         fleet.waitingAgents.contains { !($0.0 === host && $0.1 == host.selected) }
@@ -70,21 +78,17 @@ struct MainArea: View {
     /// More than one pane is in sight.
     private var several: Bool { host.activeDocument == nil && (host.group?.ids.count ?? 0) > 1 }
 
-    /// The keys' bar belongs to the terminal, not a chat.
-    private func showsKeys(_ terminal: Terminal) -> Bool {
-        terminal.keepsControls && !terminal.isFinding
-            && !terminal.talkInView
-            && (terminal.chatForm == "terminal" || !terminal.showingChat && terminal.chatID == nil)
-            && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
-                || terminal.showingHistory || terminal.needsScreenRefresh)
+    /// The room under the work's foot.
+    private var footRoom: CGFloat {
+        immersive && below < 50 ? edge : Measure.foot(below: below, column: fleet.sideBar)
     }
+
+    /// In full screen the page itself reaches the screen's edge, and its
+    /// corners are round: what it shows keeps as far from it as a foot does.
+    private var edge: CGFloat { fleet.sideBar ? 24 : 21 }
 
     var body: some View {
         VStack(spacing: 0) {
-            // A chat says it on the plane over its field.
-            if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls, !terminal.showsChatView {
-                ConnectionBar(host: host)
-            }
             VStack(spacing: 0) {
                 if let document = host.activeDocument, let terminal = host.selectedTerminal {
                     ProjectEditor(terminal: terminal, host: host, draft: document, inTab: true)
@@ -113,35 +117,45 @@ struct MainArea: View {
             // A tab that closes says so at the foot of the work, over the keys;
             // over a chat at its top, where it covers neither field nor card.
             .overlay(alignment: host.selectedTerminal?.showsChatView == true ? .top : .bottom) { closing }
-            if host.activeDocument == nil, host.group != nil, let terminal = host.selectedTerminal {
-                let circle = !column && FormSwitch(host: host, terminal: terminal) != nil
-                if terminal.isFinding {
-                    // Find stands where the keys or the field were.
-                    FindBar(terminal: terminal).id(terminal.id)
-                        .padding(.horizontal, Measure.margin).padding(.vertical, Measure.gap)
-                } else if showsKeys(terminal) {
-                    HStack(spacing: 0) {
-                        // Where no column holds the switch, it stands left of the keys.
-                        if circle { FormCircle(host: host, terminal: terminal).padding(.leading, Measure.margin) }
-                        InputBar(host: host, terminal: terminal).id(ObjectIdentifier(terminal))
-                    }
-                } else if circle && !terminal.showsChatView && !immersive {
-                    // No keys now: the switch alone at the foot.
-                    FormCircle(host: host, terminal: terminal)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Measure.margin).padding(.vertical, Measure.gap)
+            .overlay {
+                if immersive, let terminal = host.selectedTerminal {
+                    ExitTerminalFullScreen(host: host, terminal: terminal)
                 }
             }
+            // A narrow screen keeps its clock's room at the top by itself.
+            .padding(.top, immersive && widthClass == .regular ? edge : 0)
+            .padding(.bottom, immersive && host.selectedTerminal.map { !$0.hasFoot && !$0.isFinding } == true ? edge : 0)
+            if host.activeDocument == nil, host.group != nil, let terminal = host.selectedTerminal {
+                let circle = !column && FormSwitch(host: host, terminal: terminal) != nil
+                Group {
+                    if terminal.isFinding {
+                        // Find stands where the keys or the field were.
+                        FindBar(terminal: terminal).id(terminal.id)
+                    } else if terminal.hasFoot {
+                        InputBar(
+                            host: host, terminal: terminal, circle: circle && !immersive,
+                            // The column of a Duo's cover holds it while the keyboard is down.
+                            keyboardKey: !firstRow || typing
+                        )
+                        .id(ObjectIdentifier(terminal))
+                    } else if circle && !terminal.showsChatView && !immersive {
+                        // No keys now: the switch alone at the foot.
+                        FormCircle(host: host, terminal: terminal).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, Measure.margin)
+                // A short screen keeps no room over the row while someone
+                // types: one more line of the Terminal is worth more. Several
+                // panes have an edge of their own, which touches no key.
+                .padding(.top, typing && fleet.short && !several ? 0 : 6)
+                .padding(.bottom, footRoom)
+            }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { below = $0 }
         // On a Duo's cover the tabs stand in the screen's first row, and
         // leave it while the keyboard is up.
         .firstRowStrip(stripFirst, showsStrip: !typing) { TabStrip(host: host) }
         .fullScreenSurface(immersive)
-        .overlay {
-            if immersive, let terminal = host.selectedTerminal {
-                ExitTerminalFullScreen(host: host, terminal: terminal)
-            }
-        }
         // Several panes stand on one ground with the tabs over them.
         .background(several ? theme.backdrop : Color(rgb: theme.background))
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
@@ -149,10 +163,9 @@ struct MainArea: View {
         .tint(.primary)
         // A pane zoomed to the whole screen hides every bar, its foot's too,
         // and the places as the session in front of a narrow window does.
-        .toolbar(immersive ? .hidden : .automatic, for: .navigationBar, .bottomBar)
+        .toolbar(topBar, for: .navigationBar)
+        .toolbar(immersive ? .hidden : .automatic, for: .bottomBar)
         .toolbarVisibility(placesHidden ? .hidden : .automatic, for: .tabBar)
-        .statusBarHidden(immersive)
-        .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .toolbar { bar }
         .modifier(SessionQuestions(host: host, work: work))
         .sheet(isPresented: $choosing) {
@@ -245,7 +258,8 @@ struct MainArea: View {
                         FormToggle(host: host, terminal: terminal, side: .terminal)
                     }
                 }
-                if firstRow {
+                // Not over a file, which is typed in by a tap on its text.
+                if firstRow && host.activeDocument == nil {
                     ToolbarSpacer(.fixed, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) { keyboardKey(terminal) }
                 }
@@ -256,14 +270,15 @@ struct MainArea: View {
     /// The keyboard, from the foot of a Duo cover's column: the terminal's,
     /// or the field in use, the chat's or Find's.
     private func keyboardKey(_ terminal: Terminal) -> some View {
-        Button("Keyboard", systemImage: "keyboard") {
-            if terminal.showsChatView || terminal.isFinding {
+        let field = terminal.showsChatView || terminal.isFinding
+        return Button("Keyboard", systemImage: "keyboard") {
+            if field {
                 NotificationCenter.default.post(name: .raiseChatField, object: terminal)
             } else {
-                terminal.keyboard.toggle()
+                terminal.toggleKeyboard()
             }
         }
-        .accessibilityIdentifier("bar-keyboard")
+        .accessibilityIdentifier(field ? "bar-keyboard" : "keyboard")
     }
 }
 
@@ -388,25 +403,6 @@ struct SessionMenu: View, Equatable {
 private struct WorkReading: Equatable {
     let folder: String
     let online: Bool
-}
-
-struct ConnectionBar: View {
-    let host: Computer
-    @Environment(Fleet.self) private var fleet
-    var body: some View {
-        Button {
-            if host.state == .login { fleet.panel = .login(host.id) } else { fleet.panel = .connections }
-        } label: {
-            HStack {
-                StatusDot(color: host.statusColor)
-                Text(host.statusLabel)
-                Spacer()
-                Image(systemName: "chevron.right")
-            }.font(.subheadline).foregroundStyle(.primary).padding(.horizontal, 12).frame(minHeight: 44).contentShape(
-                .rect)
-        }
-        .accessibilityHint("Shows connection details")
-    }
 }
 
 struct ComputerState: View {
@@ -684,7 +680,6 @@ struct PaneView: View {
                     .allowsHitTesting(false)
             }
         }
-        .modifier(PasteConfirmation(terminal: terminal, source: .terminal))
     }
 
     /// The head of one of several panes, as slim as the strip of tabs: the
@@ -729,31 +724,7 @@ struct PaneView: View {
             } action: {
                 terminal.paneFrame = $0.frame
             }
-            if terminal.selection != nil {
-                HStack(spacing: 16) {
-                    Button("Copy", systemImage: "doc.on.doc") {
-                        if let (a, b) = terminal.selection {
-                            UIPasteboard.general.string = terminal.visible?.copy(a, b)
-                        }
-                        terminal.selection = nil
-                    }
-                    if let (a, b) = terminal.selection, let text = terminal.visible?.copy(a, b), !text.isEmpty {
-                        ShareLink(item: text)
-                    }
-                    Button("Cancel", systemImage: "xmark") { terminal.selection = nil }.labelStyle(.iconOnly)
-                }
-                .font(.subheadline).padding(14).glassEffect().padding(.bottom, 8)
-            } else if terminal.historyPosition != nil,
-                !active || !terminal.canType || terminal.inputRejected || terminal.isFinding
-            {
-                HStack {
-                    Spacer()
-                    Button("Live output", systemImage: "arrow.down.to.line") {
-                        terminal.bottom()
-                    }
-                    .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                }.padding(8)
-            }
+            WorkControls(terminal: terminal, full: host.fullScreen)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

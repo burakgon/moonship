@@ -25,7 +25,6 @@ enum Panel: Identifiable {
     case browser(UUID)
     case live(UUID, SharedSurface.Kind?)
     case send(UUID, TerminalID)
-    case compose(UUID, TerminalID)
     case rename(UUID, TerminalID)
     case close(UUID, TerminalID)
     case connections
@@ -59,7 +58,7 @@ enum Panel: Identifiable {
 
     var ownsNavigation: Bool {
         switch self {
-        case .compose, .live, .changes: true
+        case .live, .changes: true
         default: false
         }
     }

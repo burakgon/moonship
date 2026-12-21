@@ -32,10 +32,14 @@ struct ScrollbackPosition: Equatable {
     }
 }
 
+/// Reading the history, in the keys' place: to the prompt before or after,
+/// or a page where the program marks none, anywhere at once on the slider,
+/// and back to what comes in live.
 struct HistoryControls: View {
     let terminal: Terminal
     let position: ScrollbackPosition
-    @Environment(\.theme) private var theme
+    /// Over the work's own lines, where the slider needs a ground too.
+    var over = false
     @State private var tracking: ScrollbackPosition?
     @State private var progress: Double?
 
@@ -44,141 +48,122 @@ struct HistoryControls: View {
         let range = tracking ?? position
         return range.end - range.row(at: fraction)
     }
+    private var prompts: Bool { terminal.previousPrompt(before: position.end) != nil }
 
     var body: some View {
         GeometryReader { proxy in
-            if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 88, height: 100)),
+            if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 100, height: 100)),
                 hinge.horizontal
             {
+                // The slider in the longer half, the steps in the other.
                 let leading = hinge.firstEnd >= hinge.length(first: false)
                 HStack(spacing: 0) {
-                    if leading {
-                        timeline.frame(width: hinge.firstEnd)
-                    } else {
-                        steps.frame(width: hinge.firstEnd)
-                    }
+                    Group { if leading { timeline } else { steps } }
+                        .frame(width: hinge.firstEnd, alignment: .leading)
                     Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
-                    if leading {
-                        steps.frame(width: hinge.length(first: false))
-                    } else {
-                        timeline.frame(width: hinge.length(first: false))
-                    }
+                    Group { if leading { steps } else { timeline } }
+                        .frame(width: hinge.length(first: false), alignment: .trailing)
                 }
             } else {
-                timeline.frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack(spacing: Measure.gap) {
+                    steps
+                    timeline
+                }
             }
         }
+        .frame(height: Measure.target)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var steps: some View {
         HStack(spacing: 0) {
-            Button {
-                terminal.historyPage(forward: false)
-            } label: {
-                ToolIcon(name: "chevron.up", label: "Previous page")
-            }.accessibilityIdentifier("history-previous")
-            ViewThatFits(in: .horizontal) {
-                Text("\(Int(clamping: offset)) lines back").font(.caption).monospacedDigit().fixedSize()
-                EmptyView()
-            }
-            Button {
-                terminal.historyPage(forward: true)
-            } label: {
-                ToolIcon(name: "chevron.down", label: "Next page")
-            }.accessibilityIdentifier("history-next")
+            step(forward: false)
+            step(forward: true)
         }
-        .glassEffect()
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private func step(forward: Bool) -> some View {
+        let symbol = forward ? "chevron.down.2" : "chevron.up.2"
+        let name: LocalizedStringKey =
+            prompts ? (forward ? "Next prompt" : "Previous prompt") : (forward ? "Next page" : "Previous page")
+        let ended = prompts ? terminal.previousPrompt(before: position.top) == nil : position.top <= position.start
+        return Button {
+            if prompts { terminal.jumpPrompt(forward: forward) } else { terminal.historyPage(forward: forward) }
+        } label: {
+            Image(systemName: symbol).font(.callout.weight(.medium))
+                .frame(width: 42, height: Measure.target).contentShape(.rect)
+        }
+        .disabled(!forward && ended)
+        .accessibilityLabel(name)
+        .accessibilityIdentifier("history-" + (forward ? "next" : "previous") + (prompts ? "-prompt" : ""))
+        .accessibilityShowsLargeContentViewer { Label(name, systemImage: symbol) }
     }
 
     private var timeline: some View {
-        ViewThatFits(in: .horizontal) {
-            if terminal.previousPrompt(before: position.end) != nil {
-                bar(compact: false, prompts: true)
-                bar(compact: true, prompts: true)
+        HStack(spacing: Measure.gap) {
+            slider
+            Button {
+                terminal.bottom()
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Live").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Image(systemName: "arrow.down").font(.footnote.weight(.bold))
+                }
+                .fixedSize()
+                .padding(.horizontal, Measure.margin).frame(height: Measure.target)
+                .contentShape(.capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
-            bar(compact: false)
-            bar(compact: true)
-            liveButton.labelStyle(.iconOnly).buttonStyle(.glass)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Live")
+            .accessibilityIdentifier("history-live")
+            .accessibilityShowsLargeContentViewer { Label("Live", systemImage: "arrow.down") }
         }
-        .padding(.horizontal, 4)
     }
 
-    private func promptButton(forward: Bool) -> some View {
-        Button {
-            terminal.jumpPrompt(forward: forward)
-        } label: {
-            ToolIcon(
-                name: forward ? "chevron.down.2" : "chevron.up.2",
-                label: forward ? "Next prompt" : "Previous prompt")
-        }.disabled(!forward && terminal.previousPrompt(before: position.top) == nil)
-            .accessibilityIdentifier(forward ? "history-next-prompt" : "history-previous-prompt")
-    }
-
-    private func bar(compact: Bool, prompts: Bool = false) -> some View {
-        HStack(spacing: compact && prompts ? 0 : 4) {
-            if !compact {
-                Button {
-                    terminal.earliestOutput()
-                } label: {
-                    ToolIcon(name: "arrow.up.to.line", label: "Earliest output")
-                }.accessibilityIdentifier("history-first")
-            }
-            if prompts { promptButton(forward: false) }
-            Slider(
-                value: Binding(
-                    get: { fraction },
-                    set: { progress = $0 }
-                ),
-                onEditingChanged: { editing in
-                    if editing {
-                        terminal.stopMomentum()
-                        tracking = position
-                    } else {
-                        if let progress { terminal.seek(progress, within: tracking ?? position) }
-                        progress = nil
-                        tracking = nil
-                    }
-                }
-            )
-            .tint(theme.tint)
-            .frame(
-                minWidth: compact ? 70 : 106, idealWidth: compact ? 72 : 124,
-                maxWidth: 258, minHeight: 44
-            )
-            .accessibilityLabel("Terminal history")
-            .accessibilityValue(Text("\(Int(clamping: offset)) lines back"))
-            .accessibilityIdentifier("history-position")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: terminal.historyPage(forward: true)
-                case .decrement: terminal.historyPage(forward: false)
-                @unknown default: break
+    private var slider: some View {
+        Slider(
+            value: Binding(
+                get: { fraction },
+                set: { progress = $0 }
+            ),
+            onEditingChanged: { editing in
+                if editing {
+                    terminal.stopMomentum()
+                    tracking = position
+                } else {
+                    if let progress { terminal.seek(progress, within: tracking ?? position) }
+                    progress = nil
+                    tracking = nil
                 }
             }
-            .overlay(alignment: .top) {
-                if tracking != nil {
-                    Text("\(Int(clamping: offset)) lines back")
-                        .font(.caption.weight(.medium)).monospacedDigit()
-                        .fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.regularMaterial, in: .capsule).offset(y: -36)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
+        )
+        // Where it stands, not something chosen: grey, as a page's own scroll bar.
+        .tint(Color(white: 0.55))
+        .frame(minWidth: 64, minHeight: Measure.target)
+        .padding(.horizontal, over ? 14 : 0)
+        .glassEffect(over ? .regular : .identity, in: .capsule)
+        .accessibilityLabel("Terminal history")
+        .accessibilityValue(Text("\(Int(clamping: offset)) lines back"))
+        .accessibilityIdentifier("history-position")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: terminal.historyPage(forward: true)
+            case .decrement: terminal.historyPage(forward: false)
+            @unknown default: break
             }
-            if prompts { promptButton(forward: true) }
-            if compact { liveButton.labelStyle(.iconOnly) } else { liveButton }
         }
-        .buttonStyle(.plain).font(.subheadline.weight(.medium))
-        .padding(.leading, compact && !prompts ? 14 : 3)
-        .padding(.trailing, compact ? 4 : 13)
-        .glassEffect()
-    }
-
-    private var liveButton: some View {
-        Button {
-            terminal.bottom()
-        } label: {
-            Label("Live", systemImage: "arrow.down").fixedSize()
-                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
-        }.accessibilityIdentifier("history-live")
+        .overlay(alignment: .top) {
+            if tracking != nil {
+                Text("\(Int(clamping: offset)) lines back")
+                    .font(.caption.weight(.medium)).monospacedDigit()
+                    .fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.regularMaterial, in: .capsule).offset(y: -36)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
     }
 }
