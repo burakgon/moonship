@@ -223,6 +223,9 @@ pub struct Form {
     says: Option<Trouble>,
     /// The computer it waits for.
     sent: Option<String>,
+    /// The name and the route it tried last to add: saved for the try, it
+    /// leaves the list again in a moment if that failed.
+    tried: Option<(String, String)>,
     /// The saved computer was connected: saving connects it again.
     reconnect: bool,
 }
@@ -230,7 +233,7 @@ pub struct Form {
 impl Form {
     fn adding() -> Self {
         let field = || TextField::new(String::new(), false);
-        Self { editing: None, address: field(), name: field(), named: false, says: None, sent: None, reconnect: false }
+        Self { editing: None, address: field(), name: field(), named: false, says: None, sent: None, tried: None, reconnect: false }
     }
 
     fn editing(machine: &Machine) -> Self {
@@ -241,6 +244,7 @@ impl Form {
             named: true,
             says: None,
             sent: None,
+            tried: None,
             reconnect: machine.link.connected(),
         }
     }
@@ -324,7 +328,8 @@ impl Form {
         if name.is_empty() {
             return Err("Give it a name for the list.".into());
         }
-        if self.editing.as_deref() != Some(&name) && machines.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
+        let own = |m: &Machine| self.tried.as_ref().is_some_and(|(name, route)| (&m.name, &m.route) == (name, route));
+        if self.editing.as_deref() != Some(&name) && machines.iter().any(|m| m.name.eq_ignore_ascii_case(&name) && !own(m)) {
             return Err(format!("There is a computer called {name} already. Give this one another name."));
         }
         crate::bridge::check(&name, &route).map_err(|why| match why {
@@ -1356,6 +1361,7 @@ impl Computers {
                 match form.editing.clone() {
                     None => {
                         form.sent = Some(name.clone());
+                        form.tried = Some((name.clone(), route.clone()));
                         Outcome::Add { name, route, then }
                     }
                     Some(_) if !failed && machines.iter().any(|m| m.name == name && m.route == route) => {
@@ -1940,6 +1946,11 @@ mod tests {
         form.address = TextField::new("dev@lab.local   --port 2222".into(), false);
         assert!(check(&form).unwrap_err().contains("name"));
         form.name = TextField::new("studio".into(), false);
+        assert!(check(&form).unwrap_err().contains("already"));
+        // The one it tried itself is no other, while the list still has it.
+        form.tried = Some(("studio".into(), machine("studio", Link::Online).route));
+        assert!(check(&form).is_ok());
+        form.tried = Some(("studio".into(), "dev@elsewhere.local".into()));
         assert!(check(&form).unwrap_err().contains("already"));
         form.name = TextField::new("lab".into(), false);
         assert_eq!(check(&form), Ok(("lab".into(), "dev@lab.local --port 2222".into())));
