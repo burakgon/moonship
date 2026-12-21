@@ -138,7 +138,8 @@ pub fn cross(p: &mut Paint<'_, '_>, r: Rect, hover: bool, theme: &Theme) {
     if hover {
         p.fill(square, scale::CONTROL, theme.over());
     }
-    p.sized(square, Icon::Close, 14., if hover { c.label } else { c.secondary });
+    // A cross of 8.5 across.
+    p.sized(square, Icon::Close, 17., if hover { c.label } else { c.secondary });
 }
 
 /// A group of rows on a page: the first plane, its edge, no shadow.
@@ -281,8 +282,32 @@ pub fn button_wide(words: &str, icon: bool, scale_: f64) -> i32 {
     (Style::Heading.wide(words) * scale_).ceil() as i32 + px(22.) + if icon { px(21.) } else { 0 }
 }
 
+/// How wide a button is with its keys after its words ("Save ⌘⏎"); as
+/// `button_wide` where it has none.
+pub fn keyed_wide(words: &str, icon: bool, key: &str, scale_: f64) -> i32 {
+    button_wide(words, icon, scale_) + key_wide(key, scale_)
+}
+
+/// The room keys take after a button's words, with the gap before them.
+fn key_wide(key: &str, scale_: f64) -> i32 {
+    if key.is_empty() { 0 } else { (Style::Message.wide(key) * scale_).ceil() as i32 + (7. * scale_).round() as i32 }
+}
+
+/// The keys of Return and of ⌘Return as a button shows them after its
+/// words, as this computer writes them.
+pub const RETURN_KEY: &str = "⏎";
+pub const COMMAND_RETURN_KEY: &str = if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" };
+
 /// A button: 28 points high, 13-point words.
 pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, kind: Kind, state: State, theme: &Theme) {
+    keyed(p, r, words, icon, "", kind, state, theme);
+}
+
+/// A button with its keys after its words, in their ink a quarter faded
+/// into the face ("Save ⌘⏎", the blue's in white): the keys go first where
+/// the button has no room for them.
+#[allow(clippy::too_many_arguments)]
+pub fn keyed(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, key: &str, kind: Kind, state: State, theme: &Theme) {
     let c = &theme.chrome;
     let radius = scale::CONTROL;
     let ink = match kind {
@@ -292,8 +317,11 @@ pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, k
         Kind::Danger => theme.danger(),
         Kind::Quiet => if state.hover { c.label } else { c.secondary },
     };
-    match kind {
-        Kind::Plain | Kind::Danger => face(p, r, radius, theme.plane(2), state, theme),
+    let under = match kind {
+        Kind::Plain | Kind::Danger => {
+            face(p, r, radius, theme.plane(2), state, theme);
+            theme.plane(2)
+        }
         Kind::Primary | Kind::Main | Kind::DangerMain => {
             let fill = match kind {
                 Kind::Main => theme.accent(),
@@ -305,6 +333,7 @@ pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, k
             if state.focus {
                 ring(p, r, radius, theme);
             }
+            fill
         }
         Kind::Quiet => {
             if !state.off && (state.hover || state.pressed) {
@@ -313,18 +342,28 @@ pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, k
             if state.focus {
                 ring(p, r, radius, theme);
             }
+            theme.plane(1)
         }
-    }
+    };
     let (ink, style) = words_ink(ink, kind, state, theme);
-    match icon {
-        Some(icon) => {
-            let words_wide = (style.wide(words) * p.scale).ceil() as i32;
-            let all = p.px(15.) + p.px(6.) + words_wide;
-            let x = r.x + (r.width - all) / 2;
-            p.sized(Rect { x, width: p.px(15.), ..r }, icon, 15., ink);
-            p.text(Rect { x: x + p.px(21.), width: words_wide + 1, ..r }, words, style, Align::Start, ink);
-        }
-        None => p.text(r, words, style, Align::Center, ink),
+    let key = if keyed_wide(words, icon.is_some(), key, p.scale) <= r.width { key } else { "" };
+    if icon.is_none() && key.is_empty() {
+        p.text(r, words, style, Align::Center, ink);
+        return;
+    }
+    let words_wide = (style.wide(words) * p.scale).ceil() as i32;
+    let icon_wide = if icon.is_some() { p.px(15.) + p.px(6.) } else { 0 };
+    let keys = key_wide(key, p.scale);
+    let x = r.x + (r.width - icon_wide - words_wide - keys) / 2;
+    if let Some(icon) = icon {
+        p.sized(Rect { x, width: p.px(15.), ..r }, icon, 15., ink);
+    }
+    let words_at = if icon.is_some() { x + p.px(21.) } else { x };
+    p.text(Rect { x: words_at, width: words_wide + 1, ..r }, words, style, Align::Start, ink);
+    if !key.is_empty() {
+        let faded: Rgb = std::array::from_fn(|i| ((u16::from(ink[i]) * 3 + u16::from(under[i])) / 4) as u8);
+        let gap = p.px(7.);
+        p.text(Rect { x: words_at + words_wide + gap, width: keys - gap + 1, ..r }, key, Style::Message, Align::Start, faded);
     }
 }
 

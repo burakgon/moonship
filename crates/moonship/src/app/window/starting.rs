@@ -250,13 +250,7 @@ impl Viewer {
         if std::mem::take(&mut self.starting.auto) {
             self.starting.declined = self.bar.as_ref().is_some_and(Bar::nothing);
         }
-        if let Some(mut card) = self.starting.card.take() {
-            card.settle();
-            if card.kept()
-                && let Some(bar) = &mut self.bar
-            {
-                bar.projects.refresh();
-            }
+        if let Some(card) = self.starting.card.take() {
             self.starting.files = card.paths();
             // What is linked goes with the words, and is a chip again.
             self.starting.draft = card.draft_words();
@@ -852,12 +846,6 @@ impl Viewer {
         let changed = self.starting.card.as_mut().is_some_and(|card| card.wake(view)) | self.starting.folders.as_mut().is_some_and(Folders::wake);
         if changed {
             view.request_frame();
-        }
-        // A setup that was changed is so in the list, for the next card.
-        if self.starting.card.as_mut().is_some_and(NewWorkspace::kept)
-            && let Some(bar) = &mut self.bar
-        {
-            bar.projects.refresh();
         }
         if let Some((.., answer)) = &self.starting.adding {
             let answer = match answer.try_recv() {

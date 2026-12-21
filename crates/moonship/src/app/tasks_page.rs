@@ -575,17 +575,17 @@ impl Inner {
                 let run = if *running { Button::words("Stop Run") } else { Button { icon: Some(Icon::Play), ..Button::words("Run Now") } };
                 let plain = [run, Button::words("Edit")];
                 let question = asking.as_deref().map(|words| Question { words, cancel: "Cancel", go: "Delete", danger: true });
-                f(&Head { name, state: &bits, second: true, ahead: SWITCH, plain: &plain, more: true, question, ..Head::default() })
+                f(&Head { name, state: &bits, second: true, ahead: SWITCH, plain: &plain, more: true, question, item: true, ..Head::default() })
             }
             // A task being changed is saved as it changes: Done leaves.
             Inner::Form { editing: true, saved, .. } => {
                 let bits = [Bit::new("Saved").icon(Icon::Complete, Tone::Good)];
-                f(&Head { name: "Edit Task", state: if *saved { &bits } else { &[] }, main: Some(Main::new("Done")), ..Head::default() })
+                f(&Head { name: "Edit Task", state: if *saved { &bits } else { &[] }, main: Some(Main::new("Done")), item: true, ..Head::default() })
             }
             Inner::Form { sending, .. } => {
                 let plain = [Button { quiet: true, ..Button::words("Cancel") }];
-                let main = Main { off: *sending, key: "⌘↩", ..Main::new(if *sending { "Saving…" } else { "Save" }) };
-                f(&Head { name: "New Task", plain: &plain, main: Some(main), ..Head::default() })
+                let main = Main { off: *sending, key: super::look::COMMAND_RETURN_KEY, ..Main::new(if *sending { "Saving…" } else { "Save" }) };
+                f(&Head { name: "New Task", plain: &plain, main: Some(main), item: true, ..Head::default() })
             }
         }
     }
@@ -3286,12 +3286,13 @@ mod tests {
         let narrowest = Rect { width: px(300., SCALE), ..room() };
         let layout = page.lay_out(narrowest, SCALE);
         assert!(layout.head.folded.is_empty() && layout.head.spots.rect(page::Part::More).is_none(), "{:?}", layout.head.folded);
-        // The task's head with no room for its switch: its "…" offers it.
+        // The task's head folds its controls into its "…", and its switch
+        // keeps its room in the state's line under them.
         page.search.value.clear();
         let layout = page.lay_out(narrowest, SCALE);
         let (laid, _) = layout.inner.as_ref().unwrap();
-        assert!(laid.spots.rect(page::Part::Ahead).is_none());
-        let more = laid.spots.rect(page::Part::More).unwrap();
+        let (switch, more) = (laid.spots.rect(page::Part::Ahead).unwrap(), laid.spots.rect(page::Part::More).unwrap());
+        assert!(!laid.folded.is_empty() && more.y + more.height <= switch.y, "{switch} {more} {:?}", laid.folded);
         assert_eq!(page.at(&layout, center(more).0, center(more).1), Some(Spot::Actions));
     }
 

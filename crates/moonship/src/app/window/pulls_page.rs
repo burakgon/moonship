@@ -61,9 +61,8 @@ impl Viewer {
     /// Opens the page of pull requests; asked again, it goes.
     pub(super) fn open_pulls_page(&mut self, view: View) {
         view.request_frame();
-        if self.pulls_page.take().is_some() {
-            native::set_pointer(Pointer::Arrow);
-            return;
+        if self.pulls_page.is_some() {
+            return self.close_pulls_page(view);
         }
         let Some(projects) = self.pulls_projects() else {
             return self.opening_failed(view, "Update Moonship on this computer to see its pull requests here.");
@@ -145,10 +144,27 @@ impl Viewer {
         if let Some(bar) = &self.bar {
             page.workspaces = Self::on_branches(bar);
         }
+        // A tip of the page goes when the pointer leaves it.
+        if page.tipped && (matches!(event, Event::Mouse(_)) && !mine || matches!(event, Event::Left)) {
+            page.tipped = false;
+            view.tool_tip(None);
+        }
         if !mine {
             return false;
         }
-        match page.input(view, &mut self.pulls, event, room, self.glyphs.scale) {
+        let outcome = page.input(view, &mut self.pulls, event, room, self.glyphs.scale);
+        // The tip of what is under the pointer: ×, a saved view, the keys.
+        if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseKind::Moved
+            && let Some(page) = &mut self.pulls_page
+        {
+            let tip = page.tip(&self.pulls, room, self.glyphs.scale, mouse.x, mouse.y);
+            if tip.is_some() || page.tipped {
+                view.tool_tip(tip.as_deref());
+            }
+            page.tipped = tip.is_some();
+        }
+        match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_pulls_page(view),
             Outcome::Open(row, review) => {
@@ -169,6 +185,7 @@ impl Viewer {
                 let mut menu = Menu::new();
                 for item in items {
                     match item {
+                        Some((title, _, word)) if word.is_empty() => menu.heading(title),
                         Some((title, ticked, word)) => menu.choose(title, ticked, Offer::Pull(format!("list:{word}"))),
                         None => menu.rule(),
                     }

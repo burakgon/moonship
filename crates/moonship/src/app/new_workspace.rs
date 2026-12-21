@@ -780,15 +780,6 @@ impl NewWorkspace {
         true
     }
 
-    /// Nothing the page changes waits to be kept any more (0.31): the
-    /// project's page in Settings keeps the setup.
-    pub fn settle(&mut self) {}
-
-    /// Whether a change was kept since this was asked last: none is, here.
-    pub fn kept(&mut self) -> bool {
-        false
-    }
-
     /// Whether the setup's line can be there: where something new is made,
     /// on a computer that runs one.
     fn setting_up(&self) -> bool {

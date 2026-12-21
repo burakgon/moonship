@@ -2,7 +2,7 @@
 //! and where what is done on it goes.
 use super::*;
 use super::menu::{Menu, Offer};
-use crate::app::issues_page::{IssuesPage, Outcome, Project, Which, Workspace};
+use crate::app::issues_page::{IssuesPage, Line, Outcome, Project, Which, Workspace};
 
 impl Viewer {
     /// Opens the page on the project in front, or the first of the
@@ -71,6 +71,7 @@ impl Viewer {
     pub(super) fn close_issues_page(&mut self, view: View) {
         self.issues_page = None;
         native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
         view.request_frame();
     }
 
@@ -132,20 +133,48 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
+        // A tip of the page goes when the pointer leaves it.
+        if page.tipped && (matches!(event, Event::Mouse(_)) && !mine || matches!(event, Event::Left)) {
+            page.tipped = false;
+            view.tool_tip(None);
+        }
         if !mine {
             return false;
         }
-        match page.input(view, event, room, self.glyphs.scale) {
+        let outcome = page.input(view, event, room, self.glyphs.scale);
+        // The tip of what is under the pointer: ×, "…", the keys of what
+        // has them, a title cut to its room.
+        if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseKind::Moved
+        {
+            let tip = page.tip(room, self.glyphs.scale, mouse.x, mouse.y);
+            if tip.is_some() || page.tipped {
+                view.tool_tip(tip.as_deref());
+            }
+            page.tipped = tip.is_some();
+        }
+        self.issues_outcome(view, outcome);
+        true
+    }
+
+    /// What the page asked of the window, from a press or a menu's line.
+    fn issues_outcome(&mut self, view: View, outcome: Outcome) {
+        let Some(page) = &mut self.issues_page else { return };
+        match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_issues_page(view),
             Outcome::Menu(which, under) => {
                 let mut menu = Menu::new();
-                let choices = page.choices(which);
-                if choices.is_empty() {
+                let lines = page.choices(which);
+                if lines.is_empty() {
                     menu.heading(if which == Which::Labels || which == Which::Label { "The repository has no labels" } else { "Nothing to choose" });
                 }
-                for (words, value, holds) in choices {
-                    menu.choose(words, holds, Offer::IssueChoice(which, value));
+                for line in lines {
+                    match line {
+                        Line::Heading(words) => menu.heading(words),
+                        Line::Rule => menu.rule(),
+                        Line::Choice(words, value, holds) => menu.choose(words, holds, Offer::IssueChoice(which, value)),
+                    }
                 }
                 self.offer_at(view, menu, Some(under));
             }
@@ -172,13 +201,13 @@ impl Viewer {
                 self.visit_terminal(view, &route, terminal);
             }
         }
-        true
     }
 
     pub(super) fn issue_choice(&mut self, view: View, which: Which, value: &str) {
         if let Some(page) = &mut self.issues_page {
-            page.pick(&view.waker(), which, value);
+            let outcome = page.pick(&view.waker(), which, value);
             view.request_frame();
+            self.issues_outcome(view, outcome);
         }
     }
 

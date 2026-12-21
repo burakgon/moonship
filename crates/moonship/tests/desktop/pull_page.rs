@@ -1,7 +1,9 @@
 //! The page of a pull request, over the window: what it sends to GitHub
 //! is what the person chose, for the thread, the head and the run they
-//! saw. A stand-in for gh answers from files and writes down what it was
-//! asked to do; no test reaches GitHub.
+//! saw. The page of them all stands on one head with one row of tools
+//! under it, and Esc clears its search before it closes it. A stand-in for
+//! gh answers from files and writes down what it was asked to do; no test
+//! reaches GitHub.
 use super::*;
 use std::path::Path;
 
@@ -220,4 +222,124 @@ fn the_pull_requests_tab_gives_the_front_away_and_comes_back_as_it_was() {
     }
     app.ask("command 2");
     back(&mut app, "a new Terminal");
+}
+
+/// A stand-in for gh with the open pull requests of team/Orbit, for the
+/// page of them all; none is closed or merged, and it knows nothing else.
+const LIST_GH: &str = r#"#!/bin/sh
+[ "$1 $2" = "auth status" ] && exit 0
+input=$(cat)
+case "$input" in
+    *'pullRequests(states:'*'"states":["OPEN"]'*) cat "$HOME/list" ;;
+    *'pullRequests(states:'*) echo '{"data":{"viewer":{"login":"alex"},"repository":{"nameWithOwner":"team/Orbit","pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}' ;;
+    *) echo '{"errors":[{"message":"the stand-in does not know this query"}]}' ;;
+esac
+"#;
+
+/// Two open pull requests of Orbit that wait on alex: one of theirs with a
+/// check failed, and one of sam's that asks their review.
+fn pull_json(number: u32, title: &str, author: &str, checks: &str, review: &str, asked: bool) -> String {
+    let asked = if asked { r#"{"requestedReviewer":{"__typename":"User","login":"alex"}}"# } else { "" };
+    format!(
+        r#"{{"number":{number},"title":"{title}","url":"https://github.com/team/Orbit/pull/{number}","state":"OPEN","isDraft":false,"createdAt":"2026-12-18T09:00:00Z","updatedAt":"2026-12-19T10:00:00Z","mergedAt":null,"closedAt":null,"additions":4,"deletions":2,"headRefName":"topic-{number}","baseRefName":"main","isCrossRepository":false,"headRepositoryOwner":{{"login":"team"}},"labels":{{"nodes":[]}},"author":{{"login":"{author}"}},"reviewDecision":"{review}","reviewRequests":{{"nodes":[{asked}]}},"commits":{{"nodes":[{{"commit":{{"statusCheckRollup":{{"state":"{checks}"}}}}}}]}}}}"#
+    )
+}
+
+/// The rectangle a line of the scene that starts so names.
+#[track_caller]
+fn rect_of(scene: &str, start: &str) -> [i32; 4] {
+    let line = scene.lines().find(|line| line.starts_with(start)).unwrap_or_else(|| panic!("no {start}in {scene}"));
+    let numbers: Vec<i32> = line[start.len()..].split(' ').take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("{line}"))).collect();
+    [numbers[0], numbers[1], numbers[2], numbers[3]]
+}
+
+/// The Pull Requests page: its name, when it was read, the search, Refresh
+/// and × in one head, the tabs and selects in one row under it, the list
+/// under that. Save This View shows while a select narrows the list; the
+/// chosen row offers Open with its key; Esc clears the search before it
+/// closes the page, and ⌘W and the page's own command close it too.
+#[test]
+fn the_pull_requests_page_stands_on_one_head_and_esc_clears_its_search_before_it_closes() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(host.0.join(".gitconfig"), "[user]\nname = Alex\nemail = alex@example.invalid\n[init]\ndefaultBranch = main\n").unwrap();
+    git(&folder, &host.0, &["init", "-q"]);
+    git(&folder, &host.0, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
+    install_in(&host, "gh", LIST_GH);
+    let rows = [pull_json(128, "Draw less", "alex", "FAILURE", "CHANGES_REQUESTED", false), pull_json(119, "Bump the renderer", "sam", "SUCCESS", "REVIEW_REQUIRED", true)];
+    let list = format!(
+        r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"team/Orbit","pullRequests":{{"totalCount":2,"pageInfo":{{"hasNextPage":false,"endCursor":null}},"nodes":[{}]}}}}}}}}"#,
+        rows.join(",")
+    );
+    std::fs::write(host.0.join("list"), list).unwrap();
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    // As wide as the row needs for all its tools; narrower, the row folds
+    // them into "Filters", which the page's own tests pin.
+    app.ask("resize 1736 1133");
+    app.ask("focus in");
+    // The page opens once the window knows the computer's projects.
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    app.ask("command 121");
+    see(&mut app, "\npulls row #128 ");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls says ") && line.contains(" Read ")));
+    let scene = app.scene();
+    // One head, one row of tools under it, the list under that.
+    let head = ["pulls title Pull Requests ", "pulls field Filter ", "pulls button Refresh ", "pulls button Close "].map(|start| rect_of(&scene, start));
+    let row = ["pulls filter-needs ", "pulls filter-open ", "pulls filter-merged ", "pulls picker-project "].map(|start| rect_of(&scene, start));
+    let list = ["pulls group ", "pulls row #119 ", "pulls row #128 "].map(|start| rect_of(&scene, start));
+    let bottom = |rects: &[[i32; 4]]| rects.iter().map(|r| r[1] + r[3]).max().unwrap();
+    let top = |rects: &[[i32; 4]]| rects.iter().map(|r| r[1]).min().unwrap();
+    assert!(bottom(&head) <= top(&row) && bottom(&row) <= top(&list), "{scene}");
+    // The name at the left; the search, Refresh and × at the right, in
+    // that order; the tabs from the left, the selects at the right.
+    let [title, field, refresh, close] = head;
+    assert!(title[0] + title[2] <= field[0] && field[0] + field[2] <= refresh[0] && refresh[0] + refresh[2] <= close[0], "{scene}");
+    // The selects with no room are in "Filters", after the others.
+    let mut selects: Vec<[i32; 4]> = scene.lines().filter(|line| line.starts_with("pulls picker-")).map(|line| rect_of(line, &format!("{} ", line.splitn(3, ' ').take(2).collect::<Vec<_>>().join(" ")))).collect();
+    selects.sort();
+    let [needs, open, merged, _] = row;
+    assert!(needs[0] + needs[2] <= open[0] && merged[0] + merged[2] <= selects[0][0], "{scene}");
+    assert!(selects.windows(2).all(|two| two[0][0] + two[0][2] <= two[1][0]) && selects.iter().all(|s| s[0] + s[2] <= close[0] + close[2]), "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("pulls filter-open ") && line.ends_with(" chosen 2")), "{scene}");
+    // The projects read are not named in the head.
+    assert!(scene.lines().filter(|line| line.starts_with("pulls says ")).all(|line| !line.contains("Orbit")), "{scene}");
+    // Save This View shows while a select narrows the list.
+    assert!(!scene.contains("\npulls button Save This View "), "{scene}");
+    app.click("pulls picker-project");
+    app.choose("Orbit");
+    see(&mut app, "\npulls button Save This View ");
+    assert!(app.scene().lines().any(|line| line.starts_with("pulls picker-project ") && line.ends_with(" Orbit set")), "{}", app.scene());
+    app.click("pulls picker-project");
+    app.choose("All Projects");
+    until(|| !app.scene().contains("\npulls button Save This View "));
+    // ↓ chooses the first that waits on the reader: its actions stand in
+    // its row, Open first with its key, and no sentence tells the keys.
+    app.ask("key down 7d 0 ef9c81 ef9c81 ef9c81");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls row #119 ") && line.contains(" chosen ")));
+    let scene = app.scene();
+    let chosen = rect_of(&scene, "pulls row #119 ");
+    let actions = ["pulls action Open ", "pulls action Start a Workspace on This Branch ", "pulls action Review ", "pulls action Open on GitHub "].map(|start| rect_of(&scene, start));
+    assert!(actions.windows(2).all(|two| two[0][0] + two[0][2] <= two[1][0]), "{scene}");
+    assert!(actions.iter().all(|a| a[1] >= chosen[1] && a[1] + a[3] <= chosen[1] + chosen[3]), "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("pulls action Open ") && line.ends_with(" ⏎")), "{scene}");
+    assert!(scene.lines().filter(|line| line.starts_with("pulls ")).all(|line| !line.contains("Return")), "{scene}");
+    // Esc clears the search first, then closes the page.
+    app.ask("paste zz");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls field Filter ") && line.ends_with(" zz")));
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls field Filter ") && !line.ends_with("zz")));
+    assert!(app.scene().contains("\npulls page "), "{}", app.scene());
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("\npulls page "));
+    // ⌘W closes it, and so does its own command.
+    for close in ["command 7", "command 121"] {
+        app.ask("command 121");
+        see(&mut app, "\npulls page ");
+        app.ask(close);
+        until(|| !app.scene().contains("\npulls page "));
+    }
 }

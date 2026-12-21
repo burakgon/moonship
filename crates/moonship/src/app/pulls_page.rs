@@ -1,15 +1,18 @@
 //! The page of pull requests: a place to work from (0.31, drawing
 //! `10d-pulls.html` 2). The pull requests of every project on GitHub of the
-//! computer in front, chosen by seven filters with their counts (Needs you,
-//! Open, Mine, Review requested, Drafts, Closed, Merged), searched with
-//! `label:`, `author:` and `project:`, narrowed by the pickers, sorted six
-//! ways, kept as saved views; a row tells its number, title, labels, branch
-//! into base, checks and review in words, its size and age, the workspace
-//! it is in, the pull request it is stacked on, and whose fork it is from.
-//! The chosen row offers Open, "Start a workspace on this branch", Review
-//! and Open on GitHub. Each project is asked off the main thread on its
-//! computer (`issues pulls FOLDER --state …`), and what has not come yet,
-//! or could not, says so with the way on.
+//! computer in front, chosen by seven tabs with their counts (Needs You,
+//! Open, Mine, Review Requested, Drafts, Closed, Merged) and the saved
+//! views after them, searched with `label:`, `author:` and `project:`,
+//! narrowed by the selects, sorted six ways; a row tells its number,
+//! title, labels, branch into base, checks and review in words, its size
+//! and age, the workspace it is in, the pull request it is stacked on, and
+//! whose fork it is from. The chosen row offers Open, "Start a Workspace on
+//! This Branch", Review and Open on GitHub. The page has the shared head
+//! (`page.rs`): its name, the projects left out and when the list was
+//! read, the search, Refresh and ×; and one row of tools under it. Each
+//! project is asked off the main thread on its computer (`issues pulls
+//! FOLDER --state …`), and what has not come yet, or could not, says so
+//! with the way on.
 //!
 //! Read from T3 Code's page of pull requests
 //! (`apps/web/src/components/pullRequest/PullRequestsPage.tsx`,
@@ -22,6 +25,7 @@ use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
 use super::look::{self as the, State};
+use super::page::{self, Bit, Button, Head, Lit, Notice, Search, Select, Tab, Tone};
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::tasks_page::{fit, px, wide};
@@ -33,11 +37,24 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const HEAD: f64 = 56.;
+/// A row: its two lines; the chosen one's actions under them; where its
+/// words start; the page's margin; a group's caption over its rows.
 const ROW: f64 = 58.;
+const ACTIONS: f64 = 41.;
+const TEXT: f64 = 46.;
+const PAD: f64 = 18.;
 const GROUP: f64 = 34.;
-const PAD: f64 = 24.;
-const BUTTON: f64 = 30.;
+const BUTTON: f64 = 28.;
+/// The room of a view's name being kept, with its Save and Cancel.
+const NAMING: f64 = 340.;
+const TITLE: &str = "Pull Requests";
+const START: &str = "Start a Workspace on This Branch";
+const START_GO: &str = "Start a Workspace";
+const MORE: &str = "Show More";
+const SAVE_VIEW: &str = "Save This View";
+/// The row's selects, in their order, and the names that head them in
+/// "Filters".
+const PICKERS: [(&str, &str); 4] = [("project", "Project"), ("label", "Label"), ("author", "Author"), ("sort", "Sort")];
 /// How often the list is read by itself, for the Sidebar's count, while the
 /// window is the key one and the row is shown; at once when the window
 /// becomes key with a list older than `STALE`. An open page reads it again
@@ -138,33 +155,34 @@ impl Row {
         self.open() && (self.asked || self.mine && (self.checks == "failing" || self.review == "changes"))
     }
 
-    /// Its checks in words, with the ink they are told in.
-    fn checks_words(&self) -> Option<(String, &'static str)> {
+    /// Its checks in words.
+    fn checks_said(&self) -> Option<Said> {
         if !self.open() {
             return None;
         }
         match self.checks.as_str() {
-            "failing" => Some(("Checks failing".into(), "error")),
-            "running" => Some(("Checks running".into(), "working")),
-            "passing" => Some(("Checks passing".into(), "done")),
+            "failing" => Some(Said { words: "Checks failing", mark: Some((Icon::Problem, "error")), asks: true }),
+            "running" => Some(Said { words: "Checks running", mark: Some((Icon::Spinner(0), "working")), asks: false }),
+            "passing" => Some(Said { words: "Checks passing", mark: Some((Icon::Complete, "done")), asks: false }),
             _ => None,
         }
     }
 
     /// Its review in words: what waits first, as T3 Code orders them.
-    fn review_words(&self) -> Option<(&'static str, &'static str)> {
+    fn review_said(&self) -> Option<Said> {
+        let said = |words: &'static str| Some(Said { words, mark: None, asks: false });
         match self.state.as_str() {
-            "merged" => return Some(("Merged", "")),
-            "closed" => return Some(("Closed", "")),
+            "merged" => return said("Merged"),
+            "closed" => return said("Closed"),
             _ => {}
         }
         if self.asked {
-            return Some(("Your review is asked", "working"));
+            return Some(Said { words: "Your review is asked", mark: None, asks: true });
         }
         match self.review.as_str() {
-            "changes" => Some(("Changes asked for", "blocked")),
-            "approved" => Some(("Approved", "done")),
-            "required" => Some(("Review required", "")),
+            "changes" => Some(Said { words: "Changes asked for", mark: Some((Icon::Warn, "blocked")), asks: true }),
+            "approved" => said("Approved"),
+            "required" => said("Review required"),
             _ => None,
         }
     }
@@ -182,6 +200,17 @@ impl Row {
             _ => 3,
         }
     }
+}
+
+/// A line at a row's right, its checks or its review: its words; the icon
+/// that carries its colour, with the status whose colour it is; and
+/// whether it asks something of the reader, in the label's ink. The words
+/// themselves are never coloured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Said {
+    words: &'static str,
+    mark: Option<(Icon, &'static str)>,
+    asks: bool,
 }
 
 /// What a search says: its words, and `label:`, `author:` and `project:`.
@@ -218,11 +247,11 @@ impl Query {
     }
 }
 
-/// The seven filters, in their order.
-pub const FILTERS: [(&str, &str); 7] = [("needs", "Needs you"), ("open", "Open"), ("mine", "Mine"), ("review", "Review requested"), ("drafts", "Drafts"), ("closed", "Closed"), ("merged", "Merged")];
+/// The seven filters, in their order: the row's first tabs.
+pub const FILTERS: [(&str, &str); 7] = [("needs", "Needs You"), ("open", "Open"), ("mine", "Mine"), ("review", "Review Requested"), ("drafts", "Drafts"), ("closed", "Closed"), ("merged", "Merged")];
 
 /// The six sorts, in their order.
-pub const SORTS: [(&str, &str); 6] = [("ready", "Merge readiness"), ("blocked", "Blocked on me"), ("updated", "Recently updated"), ("newest", "Newest"), ("oldest", "Oldest"), ("largest", "Largest")];
+pub const SORTS: [(&str, &str); 6] = [("ready", "Merge Readiness"), ("blocked", "Blocked on Me"), ("updated", "Recently Updated"), ("newest", "Newest"), ("oldest", "Oldest"), ("largest", "Largest")];
 
 /// What the list is narrowed to: a saved view keeps it whole.
 #[derive(Clone, Debug, PartialEq)]
@@ -521,11 +550,17 @@ pub enum Spot {
     Close,
     Refresh,
     Search,
+    /// The head's "…": what it had no room for.
+    PageMore,
     /// The empty state's buttons, by their words.
     Way(String),
     Filter(&'static str),
-    /// The pickers: projects, labels, author, sort.
+    /// The selects: projects, labels, author, sort.
     Picker(&'static str),
+    /// The selects with no room, in one; the tabs with no room, behind
+    /// "…".
+    Filters,
+    MoreTabs,
     View(usize),
     SaveView,
     ViewName,
@@ -584,7 +619,8 @@ pub enum Outcome {
     Start(Box<Row>),
     Url(String),
     /// A menu under a control: each item its title, whether it is ticked,
-    /// and the word `pick` takes; None is a rule.
+    /// and the word `pick` takes; a title with no word heads the items
+    /// under it, and None is a rule.
     Menu(Rect, Vec<Option<(String, bool, String)>>),
     /// `gh auth login` in a Terminal of the project's computer.
     SignIn(String),
@@ -595,18 +631,79 @@ pub enum Outcome {
 /// Buttons in words, with where they stand.
 type Buttons = Vec<(Spot, Rect, String)>;
 
+/// A menu's items, as `Outcome::Menu` takes them.
+type Items = Vec<Option<(String, bool, String)>>;
+
+/// The page's head as it is now: the projects left out and when the list
+/// was read; the search, Refresh and ×.
+#[derive(Clone, Debug, Default)]
+struct Top {
+    /// The projects not on GitHub, in words; or the computer, where it
+    /// has none. It gives way to `when` where both do not fit whole.
+    left: Option<String>,
+    /// When the list was read, or that it is being read.
+    when: String,
+    typed: bool,
+    /// The search is too narrow for its whole hint.
+    short: bool,
+    /// The page is narrow: its row folds its selects, and the search
+    /// stands at a width for a word or two.
+    narrow: bool,
+    /// The search has the keys or holds words in a head too narrow for
+    /// it beside the name: the name gives way.
+    nameless: bool,
+    /// Not even then is there room for the search.
+    searchless: bool,
+}
+
+impl Top {
+    const HINT: &str = "Filter, or label:bug author:sam project:atlas";
+
+    fn bits(&self) -> Vec<&str> {
+        self.left.as_deref().into_iter().chain((!self.when.is_empty()).then_some(self.when.as_str())).collect()
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&Head<'_>) -> R) -> R {
+        let bits: Vec<Bit<'_>> = self.bits().into_iter().map(Bit::new).collect();
+        let refresh = [Button { tip: "Read the pull requests from GitHub again", ..Button::words("Refresh") }];
+        f(&Head {
+            name: if self.nameless { "" } else { TITLE },
+            state: &bits,
+            search: (!self.searchless).then_some(Search { hint: if self.short { "Filter" } else { Self::HINT }, typed: self.typed, key: "", wide: if self.narrow { 150. } else { 330. }, least: if self.nameless { 96. } else { 120. } }),
+            plain: &refresh,
+            close: true,
+            rule: true,
+            ..Head::default()
+        })
+    }
+
+    /// Whether its state shows whole, each bit uncut.
+    fn whole(&self, laid: &page::HeadLaid) -> bool {
+        self.bits().iter().enumerate().all(|(i, words)| laid.shown(page::Part::Bit(i)) == Some(*words))
+    }
+
+    fn spot(part: page::Part) -> Option<Spot> {
+        match part {
+            page::Part::Plain(0) => Some(Spot::Refresh),
+            page::Part::Close => Some(Spot::Close),
+            page::Part::Search => Some(Spot::Search),
+            page::Part::More => Some(Spot::PageMore),
+            _ => None,
+        }
+    }
+}
+
 struct Layout {
     sheet: Rect,
-    title: Rect,
-    refresh: Rect,
-    close: Rect,
-    filters: Vec<(&'static str, Rect)>,
-    search: Rect,
-    pickers: Vec<(&'static str, Rect, String)>,
-    views: Vec<(usize, Rect)>,
-    save_view: Rect,
-    view_field: Option<(Rect, Rect, Rect)>,
+    top: Top,
+    head: page::HeadLaid,
+    row: page::RowLaid,
+    /// The name of a view being kept, its Save and its Cancel, where the
+    /// row's link stands.
+    naming: Option<(Rect, Rect, Rect)>,
     list: Rect,
+    /// Why the views could not be kept, at the page's foot.
+    says: Option<page::NoticeLaid>,
     /// Group captions with their words, the rows, and the chosen row's
     /// actions under it.
     groups: Vec<(String, Rect)>,
@@ -636,15 +733,21 @@ pub struct PullsPage {
     pub workspaces: Vec<(String, String, String)>,
     /// The sheet of "Start a workspace on this branch", while it is open.
     pub start: Option<Start>,
+    /// A tip of the page is shown.
+    pub tipped: bool,
 }
 
 impl PullsPage {
     pub fn new(computer: String) -> PullsPage {
+        Self::with_views(computer, read_views())
+    }
+
+    fn with_views(computer: String, views: Vec<(String, Scope)>) -> PullsPage {
         PullsPage {
             computer,
             search: TextField::new(String::new(), false),
             scope: Scope::default(),
-            views: read_views(),
+            views,
             naming: None,
             says: None,
             chosen: None,
@@ -654,6 +757,7 @@ impl PullsPage {
             scroll: 0,
             workspaces: Vec::new(),
             start: None,
+            tipped: false,
         }
     }
 
@@ -686,7 +790,7 @@ impl PullsPage {
     }
 
     /// Where the sheet's parts stand: the sheet, the name's field, the
-    /// agent's select, the tick, Cancel and Start workspace.
+    /// agent's select, the tick, Cancel and Start a Workspace.
     fn sheet(&self, room: Rect, scale: f64) -> Option<[Rect; 6]> {
         self.start.as_ref()?;
         let p = |n: f64| px(n, scale);
@@ -699,7 +803,7 @@ impl PullsPage {
         let name = Rect { x, y: card.y + p(86.), width: inner, height: p(34.) };
         let agent = Rect { x, y: card.y + p(256.), width: inner, height: p(34.) };
         let tell = Rect { x, y: card.y + p(306.), width: inner, height: p(44.) };
-        let go_w = the::button_wide("Start workspace", false, scale);
+        let go_w = the::button_wide(START_GO, false, scale);
         let go = Rect { x: card.x + card.width - p(24.) - go_w, y: card.y + card.height - p(54.), width: go_w, height: p(32.) };
         let cancel_w = the::button_wide("Cancel", false, scale);
         let cancel = Rect { x: go.x - p(8.) - cancel_w, width: cancel_w, ..go };
@@ -707,13 +811,8 @@ impl PullsPage {
     }
 
     fn sheet_at(&self, room: Rect, scale: f64, x: f64, y: f64) -> Option<Spot> {
-        let [card, name, agent, tell, cancel, go] = self.sheet(room, scale)?;
-        for (spot, r) in [(Spot::StartName, name), (Spot::StartAgent, agent), (Spot::StartTell, tell), (Spot::StartCancel, cancel), (Spot::StartGo, go)] {
-            if r.contains(x, y) {
-                return Some(spot);
-            }
-        }
-        card.contains(x, y).then_some(Spot::StartName).filter(|_| false)
+        let [_, name, agent, tell, cancel, go] = self.sheet(room, scale)?;
+        [(Spot::StartName, name), (Spot::StartAgent, agent), (Spot::StartTell, tell), (Spot::StartCancel, cancel), (Spot::StartGo, go)].into_iter().find(|(_, r)| r.contains(x, y)).map(|(spot, _)| spot)
     }
 
     /// The agents offered for the start, as a menu.
@@ -863,7 +962,7 @@ impl PullsPage {
         let said = start.failed.clone().unwrap_or_else(|| format!("In {}, on {}", start.row.project, self.computer));
         p.text(wher, &fit(&said, Style::Note, wher.width, scale), Style::Note, Align::Start, if start.failed.is_some() { theme.danger() } else { c.tertiary });
         the::button(p, cancel, "Cancel", None, the::Kind::Quiet, State::hover(lit(&Spot::StartCancel)), theme);
-        the::button(p, go, if start.working { "Starting…" } else { "Start workspace" }, None, the::Kind::Primary, State::hover(lit(&Spot::StartGo)), theme);
+        the::button(p, go, if start.working { "Starting…" } else { START_GO }, None, the::Kind::Main, State::hover(lit(&Spot::StartGo)), theme);
         caret
     }
 
@@ -943,160 +1042,202 @@ impl PullsPage {
         list.open_rows().iter().find(|other| other.root == row.root && other.branch == row.base && other.number != row.number).map(|other| other.number)
     }
 
+    /// The row of tools: the seven filters with their counts and the saved
+    /// views after them; the selects, set ones ringed; and "Save This
+    /// View" while a select is set and no view holds what is shown, or the
+    /// name of the view being kept in its place.
+    fn with_row<R>(&self, list: &PullList, f: impl FnOnce(&page::Row<'_>) -> R) -> R {
+        let mut tabs: Vec<Tab<'_>> = FILTERS.iter().map(|(word, name)| Tab { words: name, count: Self::count(list, word).map(|n| n as u32), bad: false }).collect();
+        tabs.extend(self.views.iter().map(|(name, _)| Tab { words: name.as_str(), count: None, bad: false }));
+        let sort = SORTS.iter().find(|(word, _)| *word == self.scope.sort).map_or("Merge Readiness", |(_, name)| name);
+        let selects = [
+            Select { words: self.scope.project.as_deref().unwrap_or("All Projects"), set: self.scope.project.is_some() },
+            Select { words: self.scope.label.as_deref().unwrap_or("Labels"), set: self.scope.label.is_some() },
+            Select { words: self.scope.author.as_deref().unwrap_or("Author"), set: self.scope.author.is_some() },
+            Select { words: sort, set: false },
+        ];
+        let set = selects.iter().any(|s| s.set);
+        let chosen = self.chosen_tab();
+        f(&page::Row {
+            tabs: &tabs,
+            chosen: Some(chosen),
+            selects: &selects,
+            link: (set && chosen < FILTERS.len() && self.naming.is_none()).then_some(SAVE_VIEW),
+            slot: if self.naming.is_some() { NAMING } else { 0. },
+            ..page::Row::default()
+        })
+    }
+
+    /// The tab chosen: the saved view that holds what is shown, else the
+    /// filter.
+    fn chosen_tab(&self) -> usize {
+        let shown = Scope { search: self.search.value.clone(), ..self.scope.clone() };
+        match self.views.iter().position(|(_, scope)| *scope == shown) {
+            Some(n) => FILTERS.len() + n,
+            None => FILTERS.iter().position(|(word, _)| *word == self.scope.filter).unwrap_or(1),
+        }
+    }
+
+    fn row_spot(part: page::Part) -> Option<Spot> {
+        match part {
+            page::Part::Tab(i) => Some(FILTERS.get(i).map_or(Spot::View(i.saturating_sub(FILTERS.len())), |(word, _)| Spot::Filter(word))),
+            page::Part::MoreTabs => Some(Spot::MoreTabs),
+            page::Part::Select(i) => PICKERS.get(i).map(|(which, _)| Spot::Picker(which)),
+            page::Part::Filters => Some(Spot::Filters),
+            page::Part::Link => Some(Spot::SaveView),
+            page::Part::Slot(_) => Some(Spot::ViewName),
+            _ => None,
+        }
+    }
+
+    /// Which part of the head or the row the pointer is over, which is
+    /// held down and which has the keys.
+    fn lit(&self, spots: &page::Spots, spot_of: impl Fn(page::Part) -> Option<Spot>) -> Lit {
+        let find = |want: &Option<Spot>| want.as_ref().and_then(|want| spots.parts.iter().map(|(part, _)| *part).find(|part| spot_of(*part).as_ref() == Some(want)));
+        Lit { hover: find(&self.hover), pressed: find(&self.pressed), keys: find(&self.focus) }
+    }
+
     fn lay_out(&self, list: &PullList, room: Rect, scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
         // The page stands in the window's middle, in its room (0.31).
         let sheet = room;
-        let title = Rect { x: sheet.x + p(PAD), y: sheet.y, width: p(500.), height: p(HEAD) };
-        let side = p(28.);
-        let close = Rect { x: sheet.x + sheet.width - p(PAD) + p(6.) - side, y: sheet.y + (p(HEAD) - side) / 2, width: side, height: side };
-        let refresh_w = the::button_wide("Refresh", true, scale);
-        let refresh = Rect { x: close.x - p(10.) - refresh_w, y: sheet.y + (p(HEAD) - p(BUTTON)) / 2, width: refresh_w, height: p(BUTTON) };
-        // The filters, each with its count.
-        let mut y = sheet.y + p(HEAD) + p(6.);
-        let mut x = sheet.x + p(PAD);
-        let mut filters = Vec::new();
-        for (word, name) in FILTERS {
-            let count = Self::count(list, word).map(|n| format!(" {n}")).unwrap_or_default();
-            let w = wide(Style::Tab, &format!("{name}{count}"), scale) + p(22.);
-            filters.push((word, Rect { x, y, width: w, height: p(30.) }));
-            x += w + p(4.);
+        // The head: the projects not on GitHub, and when the list was
+        // read; a computer with no project names itself.
+        let left = match list.left_out.as_slice() {
+            [] => list.projects.is_empty().then(|| self.computer.clone()),
+            [one] => Some(format!("{} is not on GitHub", list.name_of(one))),
+            more => Some(format!("{} are not on GitHub", more.iter().map(|root| list.name_of(root)).collect::<Vec<_>>().join(", "))),
+        };
+        let when = if list.reading() {
+            "Reading…".to_owned()
+        } else {
+            // A second at least: in its first, "Read in a moment".
+            list.read_at.map(|at| format!("Read {}", crate::tasks::schedule::from_now(now() - at.elapsed().as_secs().max(1) as i64, now()))).unwrap_or_default()
+        };
+        let head_r = Rect { height: p(page::HEAD), ..sheet };
+        let row_r = Rect { y: head_r.y + head_r.height, height: p(page::TAB_ROW), ..sheet };
+        let row = self.with_row(list, |row| page::row_at(row_r, row, scale));
+        // A narrow page says only when it was read, as its row folds.
+        let narrow = !row.folded.is_empty();
+        let left = left.filter(|_| !narrow || when.is_empty());
+        let mut top = Top { left, when, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), narrow, ..Top::default() };
+        let mut head = top.with(|h| page::head_at(head_r, h, scale));
+        // Where the two do not both show whole, when it was read stays.
+        if top.left.is_some() && !top.when.is_empty() && !top.whole(&head) {
+            top.left = None;
+            head = top.with(|h| page::head_at(head_r, h, scale));
         }
-        y += p(40.);
-        // The search and the pickers.
-        let search = Rect { x: sheet.x + p(PAD), y, width: (sheet.width / 3).clamp(p(220.), p(380.)), height: p(30.) };
-        let mut x = search.x + search.width + p(10.);
-        let mut pickers = Vec::new();
-        let sort = SORTS.iter().find(|(word, _)| *word == self.scope.sort).map_or("Merge readiness", |(_, name)| name);
-        for (which, words) in [
-            ("project", self.scope.project.clone().unwrap_or_else(|| "All projects".into())),
-            ("label", self.scope.label.clone().unwrap_or_else(|| "Labels".into())),
-            ("author", self.scope.author.clone().unwrap_or_else(|| "Author".into())),
-            ("sort", sort.to_owned()),
-        ] {
-            let w = (wide(Style::Quiet, &words, scale) + p(48.)).clamp(p(96.), p(220.));
-            if x + w > sheet.x + sheet.width - p(PAD) {
-                break;
+        if head.folded.contains(&page::Part::Search) {
+            let searching = Top { nameless: true, ..top.clone() };
+            if searching.with(|h| page::head_at(head_r, h, scale)).spots.rect(page::Part::Search).is_none() {
+                // No room for it even without the name: no "…" that
+                // offers nothing.
+                top.searchless = true;
+            } else if top.typed || self.focus == Some(Spot::Search) {
+                top.nameless = true;
             }
-            pickers.push((which, Rect { x, y, width: w, height: p(30.) }, words));
-            x += w + p(8.);
+            head = top.with(|h| page::head_at(head_r, h, scale));
         }
-        y += p(40.);
-        // The saved views, and "+ Save this view".
-        let mut x = sheet.x + p(PAD) + wide(Style::Note, "Views", scale) + p(12.);
-        let mut views = Vec::new();
-        for (n, (name, _)) in self.views.iter().enumerate() {
-            let w = wide(Style::Note, name, scale) + p(20.);
-            if x + w > sheet.x + sheet.width - p(200.) {
-                break;
-            }
-            views.push((n, Rect { x, y, width: w, height: p(26.) }));
-            x += w + p(6.);
-        }
-        let view_field = self.naming.as_ref().map(|_| {
-            let field = Rect { x, y, width: p(220.), height: p(26.) };
-            let keep = Rect { x: field.x + field.width + p(6.), y, width: the::button_wide("Save", false, scale), height: p(26.) };
-            let cancel = Rect { x: keep.x + keep.width + p(4.), y, width: the::button_wide("Cancel", false, scale), height: p(26.) };
-            (field, keep, cancel)
+        // A search too narrow for its whole hint says less.
+        top.short = head.spots.rect(page::Part::Search).is_some_and(|r| wide(Style::Quiet, Top::HINT, scale) > r.width - p(36.));
+        let naming = row.spots.rect(page::Part::Slot(0)).filter(|_| self.naming.is_some()).map(|slot| {
+            let cancel_w = the::button_wide("Cancel", false, scale);
+            let keep_w = the::button_wide("Save", false, scale);
+            let cancel = Rect { x: slot.x + slot.width - cancel_w, width: cancel_w, ..slot };
+            let keep = Rect { x: cancel.x - p(6.) - keep_w, width: keep_w, ..slot };
+            (Rect { width: (keep.x - p(6.) - slot.x).max(0), ..slot }, keep, cancel)
         });
-        let save_view = Rect { x, y, width: if self.naming.is_some() { 0 } else { wide(Style::Note, "+ Save this view", scale) + p(18.) }, height: p(26.) };
-        y += p(36.);
-        let list_r = Rect { x: sheet.x, y, width: sheet.width, height: sheet.y + sheet.height - y - p(14.) };
-        let mut y = list_r.y + p(8.) - self.scroll;
+        let top_y = row_r.y + row_r.height;
+        let mut list_r = Rect { x: sheet.x, y: top_y, width: sheet.width, height: (sheet.y + sheet.height - top_y).max(0) };
+        let says = self.says.as_ref().map(|words| {
+            list_r.height = (list_r.height - p(page::NOTICE)).max(0);
+            let r = Rect { y: list_r.y + list_r.height, height: p(page::NOTICE), ..list_r };
+            page::notice_at(r, &Notice { tone: Tone::Bad, words, ..Notice::default() }, scale)
+        });
+        let mut y = list_r.y - self.scroll;
         let mut notes = Vec::new();
         let set = list.set(self.state_of());
         for (root, why) in set.map_or(&[][..], |set| set.failed.as_slice()) {
             let name = list.name_of(root);
             let signed_out = why.contains(SIGNED_OUT);
             let words = if signed_out { format!("{name} could not be read: gh is signed out.") } else { format!("{name} could not be read: {why}") };
-            let row = Rect { x: list_r.x + p(PAD), y, width: list_r.width - 2 * p(PAD), height: p(30.) };
+            let row = Rect { x: list_r.x + p(PAD), y: y + p(8.), width: list_r.width - 2 * p(PAD), height: p(30.) };
             let mut buttons = Vec::new();
             let mut bx = row.x + row.width;
-            for (spot, label) in [(Spot::Again, "Try again"), (Spot::SignIn(root.clone()), "Sign in to GitHub…")] {
+            for (spot, label) in [(Spot::Again, "Try Again"), (Spot::SignIn(root.clone()), "Sign In to GitHub…")] {
                 if spot != Spot::Again && !signed_out {
                     continue;
                 }
                 let bw = the::button_wide(label, false, scale);
                 bx -= bw;
-                buttons.push((spot, Rect { x: bx, y: row.y, width: bw, height: p(28.) }, label.to_owned()));
+                buttons.push((spot, Rect { x: bx, y: row.y + p(1.), width: bw, height: p(BUTTON) }, label.to_owned()));
                 bx -= p(8.);
             }
             notes.push((words, row, buttons));
-            y += p(36.);
+            y += p(38.);
         }
         let mut groups = Vec::new();
         let mut rows = Vec::new();
         let mut actions = Vec::new();
         let chosen = self.chosen_at(list);
         for (name, members) in self.grouped(list) {
-            y += p(6.);
-            groups.push((format!("{name} · {}", members.len()), Rect { x: list_r.x + p(PAD), y, width: list_r.width - 2 * p(PAD), height: p(GROUP - 6.) }));
-            y += p(GROUP - 6.);
+            groups.push((format!("{name} · {}", members.len()), Rect { x: list_r.x + p(PAD), y, width: list_r.width - 2 * p(PAD), height: p(GROUP) }));
+            y += p(GROUP);
             for (at, row) in members {
                 let open = chosen == Some(at);
-                let high = p(ROW) + if open { p(44.) } else { 0 };
-                let r = Rect { x: list_r.x + p(PAD) - p(8.), y, width: list_r.width - 2 * p(PAD) + p(16.), height: high };
+                let r = Rect { x: list_r.x, y, width: list_r.width, height: p(ROW) + if open { p(ACTIONS) } else { 0 } };
                 rows.push((at, r));
                 if open {
-                    let mut bx = r.x + p(40.);
-                    let by = r.y + p(ROW);
-                    let mut items = vec![(Spot::Open, "Open".to_owned())];
+                    let mut items = vec![(Spot::Open, "Open", false, the::RETURN_KEY)];
                     if row.open() {
-                        items.push((Spot::Start, "Start a workspace on this branch".to_owned()));
-                        items.push((Spot::Review, "Review".to_owned()));
+                        items.push((Spot::Start, START, true, the::COMMAND_RETURN_KEY));
+                        items.push((Spot::Review, "Review", false, ""));
                     }
-                    items.push((Spot::Site, "Open on GitHub".to_owned()));
-                    for (spot, label) in items {
-                        let bw = the::button_wide(&label, spot == Spot::Start, scale);
-                        actions.push((spot, Rect { x: bx, y: by, width: bw, height: p(30.) }, label));
-                        bx += bw + p(8.);
+                    items.push((Spot::Site, "Open on GitHub", false, ""));
+                    // Where the row is too narrow for them all, the keys go
+                    // first.
+                    let room = r.width - p(TEXT) - p(PAD);
+                    let widths = |keys: bool| items.iter().map(|(_, words, icon, key)| the::keyed_wide(words, *icon, if keys { key } else { "" }, scale)).collect::<Vec<i32>>();
+                    let gaps = p(8.) * (items.len() as i32 - 1);
+                    let mut each = widths(true);
+                    if each.iter().sum::<i32>() + gaps > room {
+                        each = widths(false);
+                    }
+                    let mut bx = r.x + p(TEXT);
+                    for ((spot, words, ..), w) in items.into_iter().zip(each) {
+                        actions.push((spot, Rect { x: bx, y: r.y + p(ROW + 2.), width: w, height: p(BUTTON) }, words.to_owned()));
+                        bx += w + p(8.);
                     }
                 }
-                y += high + p(2.);
+                y += r.height;
             }
         }
         let read = self.rows_of(list).len();
         let total = set.map_or(read, |set| set.totals.values().sum::<usize>().max(read));
         let more = set.is_some_and(|s| !s.next.is_empty()).then(|| {
             let words = format!("{read} of {total} shown");
-            let row = Rect { x: list_r.x + p(PAD), y: y + p(8.), width: list_r.width - 2 * p(PAD), height: p(30.) };
-            let button = Rect { x: row.x + wide(Style::Note, &words, scale) + p(16.), y: row.y, width: the::button_wide("Load more", false, scale), height: p(28.) };
+            let row = Rect { x: list_r.x + p(PAD), y: y + p(10.), width: list_r.width - 2 * p(PAD), height: p(BUTTON) };
+            let button = Rect { x: row.x + wide(Style::Message, &words, scale) + p(12.), y: row.y, width: the::button_wide(MORE, false, scale), height: p(BUTTON) };
             (row, button, words)
         });
         if more.is_some() {
             y += p(48.);
         }
-        Layout { sheet, title, refresh, close, filters, search, pickers, views, save_view, view_field, list: list_r, groups, rows, actions, notes, more, bottom: y + self.scroll }
+        Layout { sheet, top, head, row, naming, list: list_r, says, groups, rows, actions, notes, more, bottom: y + self.scroll }
     }
 
     fn at(&self, list: &PullList, l: &Layout, x: f64, y: f64, scale: f64) -> Option<Spot> {
-        if l.close.contains(x, y) {
-            return Some(Spot::Close);
+        let (xi, yi) = (x as i32, y as i32);
+        if let Some(part) = l.head.spots.at(xi, yi) {
+            return Top::spot(part);
         }
-        if l.refresh.contains(x, y) {
-            return Some(Spot::Refresh);
+        if let Some((field, keep, cancel)) = l.naming
+            && let Some((spot, _)) = [(Spot::ViewName, field), (Spot::ViewKeep, keep), (Spot::ViewCancel, cancel)].into_iter().find(|(_, r)| r.contains(x, y))
+        {
+            return Some(spot);
         }
-        if l.search.contains(x, y) {
-            return Some(Spot::Search);
-        }
-        if let Some((word, _)) = l.filters.iter().find(|(_, r)| r.contains(x, y)) {
-            return Some(Spot::Filter(word));
-        }
-        if let Some((which, _, _)) = l.pickers.iter().find(|(_, r, _)| r.contains(x, y)) {
-            return Some(Spot::Picker(which));
-        }
-        if let Some((n, _)) = l.views.iter().find(|(_, r)| r.contains(x, y)) {
-            return Some(Spot::View(*n));
-        }
-        if let Some((field, keep, cancel)) = l.view_field {
-            for (spot, r) in [(Spot::ViewName, field), (Spot::ViewKeep, keep), (Spot::ViewCancel, cancel)] {
-                if r.contains(x, y) {
-                    return Some(spot);
-                }
-            }
-        }
-        if l.save_view.width > 0 && l.save_view.contains(x, y) {
-            return Some(Spot::SaveView);
+        if let Some(part) = l.row.spots.at(xi, yi) {
+            return Self::row_spot(part);
         }
         if !l.list.contains(x, y) {
             return None;
@@ -1151,7 +1292,7 @@ impl PullsPage {
                     (true, _) => format!("No pull request matches “{}”.", fit(self.search.value.trim(), Style::Quiet, 600, 1.)),
                     (false, "needs") => "No pull requests need you".into(),
                     (false, "open") => "No open pull requests".into(),
-                    (false, word) => format!("No pull requests in {}", if word == "review" { "Review requested".to_owned() } else { filter.to_owned() }),
+                    (false, _) => format!("No pull requests in {filter}"),
                 },
                 true,
             ));
@@ -1170,17 +1311,17 @@ impl PullsPage {
                 more => lines.push((format!("{} have no GitHub remote, so they are left out.", more.join(", ")), false)),
             }
             if typed {
-                ways.push((Spot::Way("clear".into()), "Clear the search".into()));
+                ways.push((Spot::Way("clear".into()), "Clear the Search".into()));
             }
             if self.scope.filter != "open"
                 && let Some(open) = Self::count(list, "open").filter(|n| *n > 0)
             {
-                ways.push((Spot::Way("open".into()), format!("Show all open ({open})")));
+                ways.push((Spot::Way("open".into()), format!("Show All Open ({open})")));
             }
             if self.scope.filter != "merged" {
-                ways.push((Spot::Way("merged".into()), "Show merged".into()));
+                ways.push((Spot::Way("merged".into()), "Show Merged".into()));
             }
-            ways.push((Spot::Way("changes".into()), "Open a pull request from Changes".into()));
+            ways.push((Spot::Way("changes".into()), "Open a Pull Request from Changes".into()));
         }
         let p = |n: f64| px(n, scale);
         let below = l.notes.last().map_or(l.list.y, |(_, r, _)| r.y + r.height + p(6.));
@@ -1191,7 +1332,7 @@ impl PullsPage {
         let mut x = l.list.x + (l.list.width - all) / 2;
         let by = top + p(38.) + p(24.) * lines.len() as i32 + p(16.);
         let buttons = ways.into_iter().zip(widths).map(|((spot, words), w)| {
-            let r = Rect { x, y: by, width: w, height: p(30.) };
+            let r = Rect { x, y: by, width: w, height: p(BUTTON) };
             x += w + p(8.);
             (spot, r, words)
         }).collect();
@@ -1244,24 +1385,82 @@ impl PullsPage {
         }
     }
 
-    fn tip(spot: &Spot) -> Option<&'static str> {
-        match spot {
-            Spot::Close => Some("Close (Esc)"),
-            Spot::Refresh => Some("Read the pull requests from GitHub again"),
-            Spot::Start => Some("A workspace on its branch, with an agent: ⌘Return"),
-            Spot::SaveView => Some("Keep these filters, this search and this sort under a name"),
-            Spot::View(_) => Some("Right-click to rename or delete"),
-            _ => None,
+    /// What the part under the pointer says in a tip: the head's and the
+    /// row's icons and keys, a saved view's menu, the way to keep one, and
+    /// what starting a workspace on a branch brings.
+    pub fn tip(&self, list: &PullList, room: Rect, scale: f64, x: f64, y: f64) -> Option<String> {
+        if self.start.is_some() {
+            return None;
         }
+        let l = self.lay_out(list, room, scale);
+        let own = match self.at(list, &l, x, y, scale) {
+            Some(Spot::View(_)) => Some("Right-click to rename or delete".to_owned()),
+            Some(Spot::SaveView) => Some("Keep these filters, this search and this sort under a name".to_owned()),
+            Some(Spot::Start) => Some(format!("A workspace on its branch, with an agent ({})", the::COMMAND_RETURN_KEY)),
+            _ => None,
+        };
+        let (xi, yi) = (x as i32, y as i32);
+        own.or_else(|| page::tip_at(&l.head.spots, xi, yi)).or_else(|| page::tip_at(&l.row.spots, xi, yi))
     }
 
-    /// The menus of the pickers: projects, labels, authors, sorts.
-    fn picker_menu(&self, list: &PullList, which: &str) -> Vec<Option<(String, bool, String)>> {
+    /// What the head's "…" offers: what it had no room for.
+    fn page_menu(l: &Layout) -> Items {
+        l.head
+            .folded
+            .iter()
+            .filter_map(|part| match Top::spot(*part) {
+                Some(Spot::Refresh) => Some(Some(("Refresh".to_owned(), false, "refresh".to_owned()))),
+                Some(Spot::Search) => Some(Some(("Filter".to_owned(), false, "search".to_owned()))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What "Filters" offers: each select it holds, under its name, and
+    /// the way to keep the view where the row had no room for it.
+    fn filters_menu(&self, list: &PullList, row: &page::RowLaid) -> Items {
+        let mut items = Vec::new();
+        for &i in &row.folded {
+            let Some((which, name)) = PICKERS.get(i) else { continue };
+            if !items.is_empty() {
+                items.push(None);
+            }
+            items.push(Some(((*name).to_owned(), false, String::new())));
+            items.extend(self.picker_menu(list, which));
+        }
+        if row.link_folded {
+            items.push(None);
+            items.push(Some((SAVE_VIEW.to_owned(), false, "save-view".to_owned())));
+        }
+        items
+    }
+
+    /// What the row's "…" offers: the tabs it had no room for, the chosen
+    /// one ticked.
+    fn tabs_menu(&self, list: &PullList, row: &page::RowLaid) -> Items {
+        let chosen = self.chosen_tab();
+        row.tabs_folded
+            .iter()
+            .filter_map(|&i| {
+                let (words, word) = match FILTERS.get(i) {
+                    Some((word, name)) => (Self::count(list, word).map_or_else(|| (*name).to_owned(), |n| format!("{name} ({n})")), format!("filter:{word}")),
+                    None => {
+                        let n = i - FILTERS.len();
+                        (self.views.get(n)?.0.clone(), format!("view:{n}"))
+                    }
+                };
+                Some(Some((words, i == chosen, word)))
+            })
+            .collect()
+    }
+
+    /// The menus of the selects: projects, labels, authors, sorts.
+    fn picker_menu(&self, list: &PullList, which: &str) -> Items {
         let rows = self.rows_of(list);
         let mut items = Vec::new();
         match which {
             "project" => {
-                items.push(Some(("All projects".to_owned(), self.scope.project.is_none(), "project:".to_owned())));
+                items.push(Some(("All Projects".to_owned(), self.scope.project.is_none(), "project:".to_owned())));
                 for project in &list.projects {
                     let left = list.left_out.contains(&project.root);
                     items.push(Some((if left { format!("{} · not on GitHub", project.name) } else { project.name.clone() }, self.scope.project.as_deref() == Some(&project.name), format!("project:{}", project.name))));
@@ -1271,7 +1470,7 @@ impl PullsPage {
                 let mut names: Vec<String> = rows.iter().flat_map(|r| r.labels.iter().map(|(name, _)| name.clone())).collect();
                 names.sort();
                 names.dedup();
-                items.push(Some(("Any label".to_owned(), self.scope.label.is_none(), "label:".to_owned())));
+                items.push(Some(("Any Label".to_owned(), self.scope.label.is_none(), "label:".to_owned())));
                 items.extend(names.into_iter().map(|name| Some((name.clone(), self.scope.label.as_deref() == Some(&name), format!("label:{name}")))));
             }
             "author" => {
@@ -1312,9 +1511,43 @@ impl PullsPage {
         {
             self.views.remove(n);
             self.says = write_views(&self.views).err();
+        } else if let Some(filter) = word.strip_prefix("filter:").and_then(|value| FILTERS.iter().find(|(w, _)| *w == value)).map(|(w, _)| *w) {
+            self.set_filter(waker, list, filter);
+        } else if let Some(n) = word.strip_prefix("view:").and_then(|n| n.parse::<usize>().ok()) {
+            self.use_view(waker, list, n);
+        } else {
+            // What the head's "…" and "Filters" hold besides the selects.
+            match word {
+                "refresh" => list.ask(waker),
+                "search" => self.focus = Some(Spot::Search),
+                "save-view" => self.name_view(),
+                _ => {}
+            }
+            return;
         }
-        let _ = (waker, list);
         self.scroll = 0;
+    }
+
+    /// Shows what a saved view keeps.
+    fn use_view(&mut self, waker: &Waker, list: &mut PullList, n: usize) {
+        if let Some((_, scope)) = self.views.get(n).cloned() {
+            self.search = TextField::new(scope.search.clone(), false);
+            let filter = scope.filter;
+            self.scope = scope;
+            self.set_filter(waker, list, filter);
+        }
+    }
+
+    /// Opens the field of a view's name, named after what narrows it.
+    fn name_view(&mut self) {
+        let name = [self.scope.label.clone(), self.scope.project.clone(), self.scope.author.clone()]
+            .into_iter()
+            .flatten()
+            .next()
+            .or_else(|| FILTERS.iter().find(|(w, _)| *w == self.scope.filter).map(|(_, n)| (*n).to_owned()))
+            .unwrap_or_default();
+        self.naming = Some(TextField::new(name, true));
+        self.focus = Some(Spot::ViewName);
     }
 
     fn set_filter(&mut self, waker: &Waker, list: &mut PullList, filter: &'static str) {
@@ -1343,17 +1576,17 @@ impl PullsPage {
                             Some(_) => Pointer::Link,
                             None => Pointer::Arrow,
                         });
-                        view.tool_tip(spot.as_ref().and_then(Self::tip));
                         self.hover = spot;
                     }
                     MouseKind::Down if m.button == 0 => {
                         if !l.sheet.contains(m.x, m.y) {
                             return Outcome::Close;
                         }
-                        if spot == Some(Spot::Search) {
+                        if spot == Some(Spot::Search)
+                            && let Some(r) = l.head.spots.rect(page::Part::Search)
+                        {
                             self.focus = Some(Spot::Search);
-                            let line = Rect { x: l.search.x + px(30., scale), width: l.search.width - px(38., scale), ..l.search };
-                            self.search.locate_in(Style::Quiet, m.x, line, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                            self.search.locate_in(Style::Quiet, m.x, page::search_inner(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
                             return Outcome::Stay;
                         }
                         if spot == Some(Spot::ViewName) {
@@ -1365,9 +1598,9 @@ impl PullsPage {
                     MouseKind::Down if m.button == 1 => {
                         // A saved view's own menu.
                         if let Some(Spot::View(n)) = spot
-                            && let Some((_, r)) = l.views.iter().find(|(at, _)| *at == n)
+                            && let Some(r) = l.row.spots.rect(page::Part::Tab(FILTERS.len() + n))
                         {
-                            return Outcome::Menu(*r, vec![Some(("Rename…".into(), false, format!("view-rename:{n}"))), Some(("Delete".into(), false, format!("view-delete:{n}")))]);
+                            return Outcome::Menu(r, vec![Some(("Rename…".into(), false, format!("view-rename:{n}"))), Some(("Delete".into(), false, format!("view-delete:{n}")))]);
                         }
                     }
                     MouseKind::Up => {
@@ -1456,7 +1689,6 @@ impl PullsPage {
             }
             Event::Left => {
                 self.hover = None;
-                view.tool_tip(None);
                 Outcome::Stay
             }
             _ => Outcome::Stay,
@@ -1465,36 +1697,21 @@ impl PullsPage {
 
     fn press(&mut self, view: View, list: &mut PullList, spot: Spot, l: &Layout, room: Rect, scale: f64) -> Outcome {
         let waker = view.waker();
-        let place = |spot: &Spot| -> Rect {
-            match spot {
-                Spot::Picker(which) => l.pickers.iter().find(|(w, _, _)| w == which).map(|(_, r, _)| *r).unwrap_or_default(),
-                _ => Rect::default(),
-            }
-        };
+        let under = |spots: &page::Spots, part: page::Part| spots.rect(part).unwrap_or_default();
         match spot {
             Spot::Close => return Outcome::Close,
             Spot::Refresh | Spot::Again => list.ask(&waker),
             Spot::Search => self.focus = Some(Spot::Search),
+            Spot::PageMore => return Outcome::Menu(under(&l.head.spots, page::Part::More), Self::page_menu(l)),
             Spot::Filter(word) => self.set_filter(&waker, list, word),
-            Spot::Picker(which) => return Outcome::Menu(place(&Spot::Picker(which)), self.picker_menu(list, which)),
-            Spot::View(n) => {
-                if let Some((_, scope)) = self.views.get(n).cloned() {
-                    self.search = TextField::new(scope.search.clone(), false);
-                    let filter = scope.filter;
-                    self.scope = scope;
-                    self.set_filter(&waker, list, filter);
-                }
+            Spot::Picker(which) => {
+                let at = PICKERS.iter().position(|(w, _)| *w == which).unwrap_or_default();
+                return Outcome::Menu(under(&l.row.spots, page::Part::Select(at)), self.picker_menu(list, which));
             }
-            Spot::SaveView => {
-                let name = [self.scope.label.clone(), self.scope.project.clone(), self.scope.author.clone()]
-                    .into_iter()
-                    .flatten()
-                    .next()
-                    .or_else(|| FILTERS.iter().find(|(w, _)| *w == self.scope.filter).map(|(_, n)| (*n).to_owned()))
-                    .unwrap_or_default();
-                self.naming = Some(TextField::new(name, true));
-                self.focus = Some(Spot::ViewName);
-            }
+            Spot::Filters => return Outcome::Menu(under(&l.row.spots, page::Part::Filters), self.filters_menu(list, &l.row)),
+            Spot::MoreTabs => return Outcome::Menu(under(&l.row.spots, page::Part::MoreTabs), self.tabs_menu(list, &l.row)),
+            Spot::View(n) => self.use_view(&waker, list, n),
+            Spot::SaveView => self.name_view(),
             Spot::ViewName => self.focus = Some(Spot::ViewName),
             Spot::ViewKeep => {
                 if let Some(field) = self.naming.take() {
@@ -1570,103 +1787,29 @@ impl PullsPage {
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let mut caret = None;
-        // The head: the page, where it looked and when, Refresh, and close.
-        let heading = "Pull requests";
-        p.text(Rect { width: wide(Style::Dialog, heading, scale) + p.px(4.), ..l.title }, heading, Style::Dialog, Align::Start, c.label);
-        let looked: Vec<String> = list.projects.iter().filter(|p| !list.left_out.contains(&p.root)).map(|p| p.name.clone()).collect();
-        let mut said = looked.join(", ");
-        match list.left_out.as_slice() {
-            [] => {}
-            [one] => said += &format!(" · {} is not on GitHub", list.name_of(one)),
-            more => said += &format!(" · {} are not on GitHub", more.iter().map(|r| list.name_of(r)).collect::<Vec<_>>().join(", ")),
-        }
-        if said.is_empty() {
-            said.clone_from(&self.computer);
-        }
-        let x = l.title.x + wide(Style::Dialog, heading, scale) + p.px(12.);
-        let when = if list.reading() {
-            "Reading…".to_owned()
-        } else {
-            list.read_at.map(|at| format!("Read {}", crate::tasks::schedule::from_now(now() - at.elapsed().as_secs() as i64, now()))).unwrap_or_default()
-        };
-        let when_w = wide(Style::Message, &when, scale);
-        let room = l.refresh.x - x - when_w - p.px(24.);
-        p.text(Rect { x, width: room, ..l.title }, &fit(&said, Style::Message, room, scale), Style::Message, Align::Start, c.tertiary);
-        p.text(Rect { x: l.refresh.x - when_w - p.px(12.), width: when_w + 2, ..l.title }, &when, Style::Message, Align::Start, c.tertiary);
-        the::button(&mut p, l.refresh, "Refresh", Some(Icon::Refresh), the::Kind::Plain, State::hover(lit(&Spot::Refresh)), theme);
-        if lit(&Spot::Close) {
-            p.fill(l.close, the_scale::CONTROL, theme.over());
-        }
-        let cross = Rect { x: l.close.x + (l.close.width - p.px(14.)) / 2, y: l.close.y + (l.close.height - p.px(14.)) / 2, width: p.px(14.), height: p.px(14.) };
-        p.sized(cross, Icon::Close, 12., if lit(&Spot::Close) { c.label } else { c.secondary });
-        // The filters, each with its count.
-        for (word, r) in &l.filters {
-            let chosen = self.scope.filter == *word;
-            let name = FILTERS.iter().find(|(w, _)| w == word).map_or("", |(_, n)| n);
-            if chosen {
-                p.fill(*r, 8., tint(c.label, if theme.is_dark() { 0x1c } else { 0x14 }));
-            } else if lit(&Spot::Filter(word)) {
-                p.fill(*r, 8., theme.over());
-            }
-            let nw = wide(Style::Tab, name, scale);
-            p.text(Rect { x: r.x + p.px(11.), width: nw + 2, ..*r }, name, Style::Tab, Align::Start, if chosen { c.label } else { c.secondary });
-            if let Some(n) = Self::count(list, word) {
-                let ink = if *word == "needs" && n > 0 { theme.status_label("blocked") } else { c.tertiary };
-                p.text(Rect { x: r.x + p.px(15.) + nw, width: r.width, ..*r }, &n.to_string(), Style::Tab, Align::Start, ink);
-            }
-        }
-        // The search, and the pickers.
-        let focused = self.focus == Some(Spot::Search);
-        the::search(&mut p, l.search, "", true, "", State::REST.focused(focused), theme);
-        let inner = Rect { x: l.search.x + p.px(30.), width: l.search.width - p.px(38.), ..l.search };
-        if let Some(at) = self.search.paint_in(Style::Quiet, &mut p, theme, inner, focused, "Filter, or label:bug author:sam project:atlas") {
-            caret = Some(at);
-        }
-        p.marks.push(Mark::Clip(None));
-        for (which, r, words) in &l.pickers {
-            let set = match *which {
-                "project" => self.scope.project.is_some(),
-                "label" => self.scope.label.is_some(),
-                "author" => self.scope.author.is_some(),
-                _ => false,
-            };
-            let shown = fit(words, Style::Quiet, r.width - p.px(37.), scale);
-            the::select(&mut p, *r, &shown, State::hover(lit(&Spot::Picker(which))), theme);
-            if set {
-                let dot = p.px(6.);
-                p.fill(Rect { x: r.x + r.width - p.px(30.), y: r.y + (r.height - dot) / 2, width: dot, height: dot }, 3., tint(theme.accent(), 0xff));
-            }
-        }
-        // The saved views.
-        let views_y = l.save_view.y;
-        p.text(Rect { x: l.sheet.x + p.px(PAD), y: views_y, width: p.px(60.), height: p.px(26.) }, "Views", Style::Note, Align::Start, c.tertiary);
-        for (n, r) in &l.views {
-            let Some((name, scope)) = self.views.get(*n) else { continue };
-            let on = *scope == Scope { search: self.search.value.clone(), ..self.scope.clone() };
-            p.fill(*r, 13., if on { tint(theme.accent(), 0x26) } else if lit(&Spot::View(*n)) { c.hover } else { theme.over() });
-            p.text(*r, name, Style::Note, Align::Center, if on { theme.accent() } else { c.secondary });
-        }
-        if let (Some(field), Some((r, keep, cancel))) = (&self.naming, l.view_field) {
-            the::field(&mut p, r, State::REST.focused(self.focus == Some(Spot::ViewName)), theme);
-            let inside = Rect { x: r.x + p.px(8.), width: r.width - p.px(16.), ..r };
-            if let Some(at) = field.paint_in(Style::Note, &mut p, theme, inside, self.focus == Some(Spot::ViewName), "This view's name") {
+        // The head, with what is typed in its search; the row of tools.
+        l.top.with(|h| page::head(&mut p, &l.head, h, self.lit(&l.head.spots, Top::spot), theme, &mut page::quiet));
+        if let Some(r) = l.head.spots.rect(page::Part::Search) {
+            let has = self.focus == Some(Spot::Search);
+            if (has || !self.search.value.is_empty() || !self.search.composing.is_empty())
+                && let Some(at) = self.search.paint_in(Style::Quiet, &mut p, theme, page::search_inner(r, scale), has, "")
+            {
                 caret = Some(at);
             }
-            p.marks.push(Mark::Clip(None));
-            the::button(&mut p, keep, "Save", None, the::Kind::Primary, State::hover(lit(&Spot::ViewKeep)), theme);
-            the::button(&mut p, cancel, "Cancel", None, the::Kind::Quiet, State::hover(lit(&Spot::ViewCancel)), theme);
-        } else {
-            if lit(&Spot::SaveView) {
-                p.fill(l.save_view, 13., c.hover);
+        }
+        self.with_row(list, |row| page::row(&mut p, &l.row, row, self.lit(&l.row.spots, Self::row_spot), theme, &mut page::quiet));
+        if let (Some(field), Some((r, keep, cancel))) = (&self.naming, l.naming) {
+            let has = self.focus == Some(Spot::ViewName);
+            the::field(&mut p, r, State::REST.focused(has), theme);
+            let inside = Rect { x: r.x + p.px(8.), width: r.width - p.px(16.), ..r };
+            if let Some(at) = field.paint_in(Style::Note, &mut p, theme, inside, has, "This view's name") {
+                caret = Some(at);
             }
-            p.text(l.save_view, "+ Save this view", Style::Note, Align::Center, c.secondary);
+            the::button(&mut p, keep, "Save", None, the::Kind::Plain, State::hover(lit(&Spot::ViewKeep)), theme);
+            the::button(&mut p, cancel, "Cancel", None, the::Kind::Quiet, State::hover(lit(&Spot::ViewCancel)), theme);
         }
-        if let Some(says) = &self.says {
-            p.text(Rect { x: l.save_view.x + l.save_view.width + p.px(12.), y: views_y, width: p.px(400.), height: p.px(26.) }, says, Style::Note, Align::Start, theme.danger());
-        }
-        let hair = p.px(1.).max(1);
-        p.fill(Rect { x: l.sheet.x, y: l.list.y, width: l.sheet.width, height: hair }, 0., theme.edge());
         // The list.
+        let hair = p.px(1.).max(1);
         p.marks.push(Mark::Clip(Some(l.list)));
         for (words, r, buttons) in &l.notes {
             p.sized(Rect { x: r.x, y: r.y + (r.height - p.px(14.)) / 2, width: p.px(14.), height: p.px(14.) }, Icon::Problem, 13., theme.danger());
@@ -1676,8 +1819,9 @@ impl PullsPage {
                 the::button(&mut p, *b, label, None, the::Kind::Plain, State::hover(lit(spot)), theme);
             }
         }
+        // A group's caption stands at the foot of its room, over its rows.
         for (words, r) in &l.groups {
-            p.text(*r, words, Style::Caption, Align::Start, c.secondary);
+            p.text(Rect { y: r.y + p.px(11.), height: p.px(17.), ..*r }, words, Style::Branch, Align::Start, c.secondary);
         }
         let rows = self.rows_of(list);
         let chosen = self.chosen_at(list);
@@ -1685,51 +1829,56 @@ impl PullsPage {
             let Some(row) = rows.get(*at) else { continue };
             let spot = Spot::Row(row.root.clone(), row.number);
             if chosen == Some(*at) {
-                p.fill(*r, the_scale::HIGHLIGHT, tint(c.label, if theme.is_dark() { 0x12 } else { 0x0c }));
+                p.fill(*r, 0., tint(c.label, if theme.is_dark() { 0x12 } else { 0x0c }));
             } else if lit(&spot) {
-                p.fill(*r, the_scale::HIGHLIGHT, theme.over());
+                p.fill(*r, 0., theme.over());
             }
-            let mark = Rect { x: r.x + p.px(8.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
+            let mark = Rect { x: r.x + p.px(PAD), y: r.y + p.px(11.), width: p.px(16.), height: p.px(16.) };
             let ink = match row.state.as_str() {
                 "merged" => [0xa3, 0x71, 0xf7],
                 "closed" => theme.danger(),
-                "draft" => c.tertiary,
+                "draft" => c.secondary,
                 _ => theme.status_label("done"),
             };
             p.sized(mark, Icon::PullRequest, 14., ink);
-            // At the right: its checks over its review, in words.
-            let right = r.x + r.width - p.px(10.);
-            let mut words_w = 0;
-            let tone = |name: &str| if name.is_empty() { c.secondary } else { theme.status_label(name) };
-            for (line, words) in [(0, row.checks_words()), (1, row.review_words().map(|(w, n)| (w.to_owned(), n)))] {
-                if let Some((words, name)) = words {
-                    let w = wide(Style::Message, &words, scale);
-                    words_w = words_w.max(w);
-                    p.text(Rect { x: right - w, y: r.y + p.px(if line == 0 { 7. } else { 30. }), width: w + p.px(2.), height: p.px(18.) }, &words, Style::Message, Align::Start, tone(name));
+            // At the right: its checks over its review, in words; the icon
+            // before them carries the colour.
+            let right = r.x + r.width - p.px(PAD);
+            let mut said_w = 0;
+            for (top, said) in [(9., row.checks_said()), (32., row.review_said())] {
+                let Some(said) = said else { continue };
+                let w = wide(Style::Message, said.words, scale);
+                let line = Rect { x: right - w, y: r.y + p.px(top), width: w + p.px(2.), height: p.px(20.) };
+                p.text(line, said.words, Style::Message, Align::Start, if said.asks { c.label } else { c.secondary });
+                let mut whole = w;
+                if let Some((icon, status)) = said.mark {
+                    p.sized(Rect { x: line.x - p.px(6. + 14.), width: p.px(14.), ..line }, icon, 13., theme.status_label(status));
+                    whole += p.px(6. + 14.);
                 }
+                said_w = said_w.max(whole);
             }
-            let tx = r.x + p.px(32.);
-            let room = right - words_w - p.px(16.) - tx;
+            let tx = r.x + p.px(TEXT);
+            let room = right - said_w - p.px(16.) - tx;
             // Its title, its draft word and its labels on the first line.
             let mut tags: Vec<(String, Rgb)> = row.labels.clone();
             if row.draft {
                 tags.insert(0, ("Draft".to_owned(), c.secondary));
             }
-            let tags_w: i32 = tags.iter().map(|(name, _)| wide(Style::Note, name, scale) + p.px(20.)).sum::<i32>().min(room / 2);
+            let tags_w: i32 = tags.iter().map(|(name, _)| wide(Style::Count, name, scale) + p.px(14. + 6.)).sum::<i32>().min(room / 2);
             let title_room = room - tags_w;
-            let title = fit(&row.title, Style::Quiet, title_room, scale);
-            p.text(Rect { x: tx, y: r.y + p.px(6.), width: title_room, height: p.px(20.) }, &title, Style::Quiet, Align::Start, c.label);
-            let mut lx = tx + wide(Style::Quiet, &title, scale) + p.px(10.);
+            let title = fit(&row.title, Style::Title, title_room, scale);
+            p.text(Rect { x: tx, y: r.y + p.px(9.), width: title_room, height: p.px(20.) }, &title, Style::Title, Align::Start, c.label);
+            let mut lx = tx + wide(Style::Title, &title, scale) + p.px(9.);
             for (name, ink) in &tags {
-                let w = wide(Style::Note, name, scale) + p.px(14.);
+                let w = wide(Style::Count, name, scale) + p.px(14.);
                 if lx + w > tx + room {
                     break;
                 }
-                let pill = Rect { x: lx, y: r.y + p.px(7.), width: w, height: p.px(18.) };
+                let pill = Rect { x: lx, y: r.y + p.px(10.), width: w, height: p.px(18.) };
                 p.fill(pill, 9., tint(*ink, if theme.is_dark() { 0x38 } else { 0x30 }));
                 let label = if theme.is_dark() { ink.map(|v| v.saturating_add(0x30)) } else { ink.map(|v| v / 2) };
-                p.text(pill, name, Style::Note, Align::Center, label);
-                lx += w + p.px(4.);
+                p.text(pill, name, Style::Count, Align::Center, label);
+                lx += w + p.px(6.);
             }
             // Its number, branch into base, project, who, when, size; and
             // the workspace it is in, the one it is stacked on, its fork.
@@ -1745,34 +1894,36 @@ impl PullsPage {
                 second += &format!(" · +{} −{}", row.added, row.removed);
             }
             let extra = if let Some(name) = self.working(row) {
-                Some((format!("in {name}"), theme.accent()))
+                Some((format!("in {name}"), the::link_ink(theme)))
             } else if let Some(number) = Self::stacked_on(list, row) {
-                Some((format!("Stacked on #{number}"), theme.status_label("blocked")))
+                Some((format!("Stacked on #{number}"), c.secondary))
             } else if !row.owner.is_empty() {
                 Some((format!("from {}'s fork", row.owner), c.tertiary))
             } else {
                 None
             };
-            let extra_w = extra.as_ref().map_or(0, |(words, _)| wide(Style::Message, words, scale) + p.px(12.));
+            let extra_w = extra.as_ref().map_or(0, |(words, _)| wide(Style::Message, words, scale) + p.px(8.));
             let second_room = room - extra_w;
             let second = fit(&second, Style::Message, second_room, scale);
-            p.text(Rect { x: tx, y: r.y + p.px(30.), width: second_room, height: p.px(18.) }, &second, Style::Message, Align::Start, c.tertiary);
+            let line = Rect { x: tx, y: r.y + p.px(33.), width: second_room, height: p.px(18.) };
+            p.text(line, &second, Style::Message, Align::Start, c.tertiary);
             if let Some((words, ink)) = extra {
-                p.text(Rect { x: tx + wide(Style::Message, &second, scale) + p.px(10.), y: r.y + p.px(30.), width: extra_w, height: p.px(18.) }, &words, Style::Message, Align::Start, ink);
+                p.text(Rect { x: tx + wide(Style::Message, &second, scale) + p.px(8.), width: extra_w, ..line }, &words, Style::Message, Align::Start, ink);
             }
         }
-        // The chosen row's actions, in words, and its keys.
+        // The chosen row's actions: Open the blue one, each with its keys
+        // where it has them.
         for (spot, r, label) in &l.actions {
-            let kind = if *spot == Spot::Open { the::Kind::Primary } else { the::Kind::Plain };
-            the::button(&mut p, *r, label, (*spot == Spot::Start).then_some(Icon::Plus), kind, State::hover(lit(spot)), theme);
-        }
-        if let Some((_, last, _)) = l.actions.last() {
-            let keys = "Return opens · ⌘Return starts a workspace";
-            p.text(Rect { x: last.x + last.width + p.px(16.), width: p.px(360.), ..*last }, keys, Style::Note, Align::Start, c.tertiary);
+            let (kind, icon, key) = match spot {
+                Spot::Open => (the::Kind::Main, None, the::RETURN_KEY),
+                Spot::Start => (the::Kind::Plain, Some(Icon::Plus), the::COMMAND_RETURN_KEY),
+                _ => (the::Kind::Plain, None, ""),
+            };
+            the::keyed(&mut p, *r, label, icon, key, kind, State::hover(lit(spot)), theme);
         }
         if let Some((row, button, words)) = &l.more {
-            p.text(*row, words, Style::Note, Align::Start, c.tertiary);
-            the::button(&mut p, *button, "Load more", None, the::Kind::Plain, State::hover(lit(&Spot::LoadMore)), theme);
+            p.text(Rect { width: button.x - row.x, ..*row }, words, Style::Message, Align::Start, c.tertiary);
+            the::button(&mut p, *button, MORE, None, the::Kind::Plain, State::hover(lit(&Spot::LoadMore)), theme);
         }
         p.marks.push(Mark::Clip(None));
         // Where it ends with more below, a fade and a rule.
@@ -1800,6 +1951,9 @@ impl PullsPage {
                 the::button(&mut p, *r, label, None, the::Kind::Plain, State::hover(lit(spot)), theme);
             }
         }
+        if let (Some(laid), Some(words)) = (&l.says, &self.says) {
+            page::notice(&mut p, laid, &Notice { tone: Tone::Bad, words, ..Notice::default() }, Lit::default(), theme, &mut page::quiet);
+        }
         if let Some(at) = self.draw_sheet(l.sheet, scale, theme, &mut p) {
             caret = Some(at);
         }
@@ -1813,23 +1967,45 @@ impl PullsPage {
         let mut out = String::new();
         let rows = self.rows_of(list);
         let _ = writeln!(out, "pulls page {} {} {}{}", l.sheet, self.scope.filter, rows.len(), if list.reading() { " reading" } else { "" });
-        let _ = writeln!(out, "pulls button Refresh {}", l.refresh);
-        let _ = writeln!(out, "pulls button Close {}", l.close);
-        for (word, r) in &l.filters {
-            let _ = writeln!(out, "pulls filter-{word} {r}{} {}", if self.scope.filter == *word { " chosen" } else { "" }, Self::count(list, word).map(|n| n.to_string()).unwrap_or_default());
-        }
-        let _ = writeln!(out, "pulls field Filter {} {}", l.search, self.search.value);
-        for (which, r, words) in &l.pickers {
-            let _ = writeln!(out, "pulls picker-{which} {r} {words}");
-        }
-        for (n, r) in &l.views {
-            let _ = writeln!(out, "pulls view-{n} {r} {}", self.views.get(*n).map_or("", |(name, _)| name.as_str()));
-        }
-        if l.save_view.width > 0 {
-            let _ = writeln!(out, "pulls button Save this view {}", l.save_view);
-        }
-        if let (Some(field), Some((r, _, _))) = (&self.naming, l.view_field) {
+        let mut marks = Vec::new();
+        let mut p = Paint { marks: &mut marks, scale };
+        let theme = &super::theme::DARK;
+        l.top.with(|h| {
+            page::head(&mut p, &l.head, h, Lit::default(), theme, &mut |part, r, words| {
+                let _ = match part {
+                    page::Part::Name => writeln!(out, "pulls title {words} {r}"),
+                    page::Part::Bit(_) => writeln!(out, "pulls says {r} {words}"),
+                    page::Part::Search => writeln!(out, "pulls field Filter {r} {}", self.search.value),
+                    page::Part::Plain(_) => writeln!(out, "pulls button {words} {r}"),
+                    page::Part::Close => writeln!(out, "pulls button Close {r}"),
+                    page::Part::More => writeln!(out, "pulls button More {r}"),
+                    _ => Ok(()),
+                };
+            });
+        });
+        self.with_row(list, |row| {
+            page::row(&mut p, &l.row, row, Lit::default(), theme, &mut |part, r, words| {
+                let (words, chosen) = words.strip_suffix(" chosen").map_or((words, ""), |w| (w, " chosen"));
+                let _ = match part {
+                    page::Part::Tab(i) => match FILTERS.get(i) {
+                        Some((word, _)) => writeln!(out, "pulls filter-{word} {r}{chosen} {}", Self::count(list, word).map(|n| n.to_string()).unwrap_or_default()),
+                        None => writeln!(out, "pulls view-{} {r}{chosen} {}", i - FILTERS.len(), self.views.get(i - FILTERS.len()).map_or("", |(name, _)| name.as_str())),
+                    },
+                    page::Part::MoreTabs => writeln!(out, "pulls button More Tabs {r} {words}"),
+                    page::Part::Select(i) => writeln!(out, "pulls picker-{} {r} {words}", PICKERS.get(i).map_or("", |(which, _)| which)),
+                    page::Part::Filters => writeln!(out, "pulls picker-filters {r} {words}"),
+                    page::Part::Link => writeln!(out, "pulls button {words} {r}"),
+                    _ => Ok(()),
+                };
+            });
+        });
+        if let (Some(field), Some((r, keep, cancel))) = (&self.naming, l.naming) {
             let _ = writeln!(out, "pulls view-name {r} {}", field.value);
+            let _ = writeln!(out, "pulls button Save {keep}");
+            let _ = writeln!(out, "pulls button Cancel {cancel}");
+        }
+        if let (Some(laid), Some(words)) = (&l.says, &self.says) {
+            let _ = writeln!(out, "pulls notice {:?} {} {words}", Tone::Bad, laid.rect);
         }
         for (words, r, buttons) in &l.notes {
             let _ = writeln!(out, "pulls failed {r} {words}");
@@ -1846,14 +2022,20 @@ impl PullsPage {
             let Some(row) = rows.get(*at) else { continue };
             let mark = if chosen == Some(*at) { " chosen" } else { "" };
             let extra = self.working(row).map(|n| format!(" | in {n}")).or_else(|| Self::stacked_on(list, row).map(|n| format!(" | Stacked on #{n}"))).or_else(|| (!row.owner.is_empty()).then(|| format!(" | from {}'s fork", row.owner))).unwrap_or_default();
-            let words = |w: Option<String>| w.unwrap_or_else(|| "-".into());
-            let _ = writeln!(out, "pulls row #{} {r}{mark} {} | {} into {} | {} | {} | labels {}{extra}", row.number, row.title, row.branch, row.base, words(row.checks_words().map(|w| w.0)), words(row.review_words().map(|w| w.0.to_owned())), row.labels.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
+            let words = |said: Option<Said>| said.map_or("-", |said| said.words);
+            let _ = writeln!(out, "pulls row #{} {r}{mark} {} | {} into {} | {} | {} | labels {}{extra}", row.number, row.title, row.branch, row.base, words(row.checks_said()), words(row.review_said()), row.labels.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
         }
-        for (_, r, label) in &l.actions {
-            let _ = writeln!(out, "pulls action {label} {r}");
+        for (spot, r, label) in &l.actions {
+            let key = match spot {
+                Spot::Open => format!(" {}", the::RETURN_KEY),
+                Spot::Start => format!(" {}", the::COMMAND_RETURN_KEY),
+                _ => String::new(),
+            };
+            let shown = if key.is_empty() || the::keyed_wide(label, *spot == Spot::Start, key.trim(), scale) <= r.width { key } else { String::new() };
+            let _ = writeln!(out, "pulls action {label} {r}{shown}");
         }
         if let Some((_, button, words)) = &l.more {
-            let _ = writeln!(out, "pulls more {button} {words} | Load more");
+            let _ = writeln!(out, "pulls more {button} {words} | {MORE}");
         }
         if let (Some(start), Some([card, name, agent, tell, cancel, go])) = (&self.start, self.sheet(room, scale)) {
             let _ = writeln!(out, "pulls start {card} #{} {}", start.row.number, start.row.branch);
@@ -1892,5 +2074,284 @@ fn fade(p: &mut Paint<'_, '_>, band: Rect, ground: [u8; 3], down: bool) {
         let alpha = (255 * strength / (steps + 1)) as u8;
         let r = Rect { y: band.y + s * each, height: if s + 1 == steps { band.height - s * each } else { each }, ..band };
         p.fill(r, 0., tint(ground, alpha));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::theme::DARK;
+
+    const SCALE: f64 = 2.;
+
+    fn room(width: f64) -> Rect {
+        Rect { x: 0, y: 0, width: px(width, SCALE), height: px(1000., SCALE) }
+    }
+
+    fn pull(number: u64, title: &str, project: &str, more: impl FnOnce(&mut Row)) -> Row {
+        let mut row = Row {
+            root: format!("/p/{project}"),
+            project: project.into(),
+            number,
+            title: title.into(),
+            url: format!("https://github.com/team/{project}/pull/{number}"),
+            author: "sam".into(),
+            mine: false,
+            branch: format!("b{number}"),
+            base: "main".into(),
+            draft: false,
+            fork: false,
+            created: 1,
+            updated: 1,
+            checks: "passing".into(),
+            review: "required".into(),
+            asked: false,
+            state: "open".into(),
+            added: 48,
+            removed: 17,
+            labels: Vec::new(),
+            owner: String::new(),
+            ended: 0,
+        };
+        more(&mut row);
+        row
+    }
+
+    /// Five open pull requests of orbit and atlas; harbor is not on GitHub.
+    fn list() -> PullList {
+        let mut list = PullList {
+            projects: ["orbit", "atlas", "harbor"].iter().map(|name| Project { root: format!("/p/{name}"), name: (*name).into(), workspace: String::new() }).collect(),
+            left_out: vec!["/p/harbor".into()],
+            read_at: Instant::now().checked_sub(Duration::from_secs(5)),
+            ..PullList::default()
+        };
+        let rows = vec![
+            pull(119, "Bump the renderer to the new surface API", "orbit", |r| {
+                r.asked = true;
+                r.labels = vec![("renderer".into(), [0x2d, 0xa4, 0x4e])];
+            }),
+            pull(128, "Skip the frames nothing changed in", "orbit", |r| {
+                (r.mine, r.checks, r.review) = (true, "failing".into(), "changes".into());
+            }),
+            pull(126, "Settings in plain words", "orbit", |r| (r.mine, r.review) = (true, "approved".into())),
+            pull(131, "Retry with a backoff", "orbit", |r| (r.mine, r.draft, r.state, r.checks) = (true, true, "draft".into(), "running".into())),
+            pull(44, "Read tiles from the cache when offline", "atlas", |r| {
+                (r.author, r.fork, r.owner, r.checks) = ("lin".into(), true, "lin".into(), "failing".into());
+            }),
+        ];
+        list.sets.insert("open", Set { rows, read: true, ..Set::default() });
+        list
+    }
+
+    fn page() -> PullsPage {
+        PullsPage::with_views("local".into(), Vec::new())
+    }
+
+    fn line<'a>(said: &'a str, start: &str) -> Option<&'a str> {
+        said.lines().find(|line| line.starts_with(start))
+    }
+
+    fn center(r: Rect) -> (f64, f64) {
+        (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2))
+    }
+
+    fn overlaps(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+
+    #[test]
+    fn the_page_has_one_head_one_row_of_tools_and_its_list_under_them_at_every_width() {
+        let list = list();
+        let page = page();
+        for width in [520., 700., 820., 1100., 1400., 1736.] {
+            let l = page.lay_out(&list, room(width), SCALE);
+            assert_eq!((l.head.rect.y, l.head.rect.height), (0, px(page::HEAD, SCALE)), "{width}");
+            assert_eq!((l.row.rect.y, l.row.rect.height), (px(page::HEAD, SCALE), px(page::TAB_ROW, SCALE)), "{width}");
+            assert_eq!((l.list.y, l.list.x, l.list.width), (px(page::HEAD + page::TAB_ROW, SCALE), 0, room(width).width), "{width}");
+            // × at the right end, Refresh before it, the search before that.
+            let close = l.head.spots.rect(page::Part::Close).unwrap();
+            assert!(close.x + close.width <= room(width).width && l.head.spots.parts.iter().all(|(_, r)| r.x + r.width <= close.x + close.width), "{width}");
+            if let (Some(refresh), Some(search)) = (l.head.spots.rect(page::Part::Plain(0)), l.head.spots.rect(page::Part::Search)) {
+                assert!(search.x + search.width <= refresh.x && refresh.x + refresh.width <= close.x, "{width}");
+            }
+            // The seven tabs in their order, and the four selects; none is
+            // lost, each has room or is folded where the row says.
+            let tabs: Vec<Rect> = (0..FILTERS.len()).filter_map(|i| l.row.spots.rect(page::Part::Tab(i))).collect();
+            assert!(tabs.windows(2).all(|two| two[0].x + two[0].width <= two[1].x), "{width}");
+            for i in 0..FILTERS.len() {
+                assert!(l.row.spots.rect(page::Part::Tab(i)).is_some() || l.row.tabs_folded.contains(&i), "{width}: tab {i}");
+            }
+            for i in 0..PICKERS.len() {
+                assert!(l.row.spots.rect(page::Part::Select(i)).is_some() || l.row.folded.contains(&i), "{width}: select {i}");
+            }
+            for (part, r) in &l.row.spots.parts {
+                if matches!(part, page::Part::Select(_) | page::Part::Filters) {
+                    assert!(tabs.iter().all(|tab| !overlaps(*tab, *r)), "{width}: {part:?} over a tab");
+                }
+            }
+            // The groups and rows stand under the row, the whole width,
+            // one under another.
+            assert!(l.groups.iter().all(|(_, r)| r.y >= l.list.y), "{width}");
+            assert!(l.rows.iter().all(|(_, r)| r.x == l.list.x && r.width == l.list.width && r.height == px(ROW, SCALE)), "{width}");
+            let mut spans: Vec<Rect> = l.groups.iter().map(|(_, r)| *r).chain(l.rows.iter().map(|(_, r)| *r)).collect();
+            spans.sort_by_key(|r| r.y);
+            assert!(spans.windows(2).all(|two| two[0].y + two[0].height <= two[1].y), "{width}");
+        }
+        let said = page.describe(&list, room(1736.), SCALE);
+        for start in ["pulls title Pull Requests ", "pulls button Refresh ", "pulls button Close ", "pulls field Filter ", "pulls filter-needs ", "pulls filter-review ", "pulls picker-project ", "pulls picker-sort "] {
+            assert!(line(&said, start).is_some(), "{start} in {said}");
+        }
+        assert!(line(&said, "pulls filter-open ").is_some_and(|l| l.ends_with(" chosen 5")) && line(&said, "pulls picker-sort ").is_some_and(|l| l.ends_with(" Merge Readiness")), "{said}");
+        // The projects read are not named in the head; the one left out is.
+        let states: Vec<&str> = said.lines().filter(|l| l.starts_with("pulls says ")).collect();
+        assert!(states.len() == 2 && states[0].ends_with(" harbor is not on GitHub") && states[1].ends_with(" Read just now"), "{said}");
+        assert!(!said.contains("orbit, atlas"), "{said}");
+        assert_eq!(line(&said, "pulls group ").map(|l| l.ends_with(" Needs you · 2")), Some(true), "{said}");
+    }
+
+    #[test]
+    fn save_this_view_shows_only_while_a_select_is_set_and_the_name_takes_its_place() {
+        let list = list();
+        let mut page = page();
+        let at = |page: &PullsPage| page.lay_out(&list, room(1736.), SCALE);
+        assert!(at(&page).row.spots.rect(page::Part::Link).is_none());
+        // A sort is no filter.
+        page.scope.sort = "newest";
+        assert!(at(&page).row.spots.rect(page::Part::Link).is_none());
+        page.scope.project = Some("orbit".into());
+        let l = at(&page);
+        let link = l.row.spots.rect(page::Part::Link).unwrap();
+        let first = l.row.spots.rect(page::Part::Select(0)).unwrap();
+        assert!(link.x + link.width < first.x, "{link} {first}");
+        assert_eq!(page.at(&list, &l, center(link).0, center(link).1, SCALE), Some(Spot::SaveView));
+        let said = page.describe(&list, room(1736.), SCALE);
+        assert!(line(&said, "pulls button Save This View ").is_some() && line(&said, "pulls picker-project ").is_some_and(|l| l.ends_with(" orbit set")), "{said}");
+        // Its name is written where the link stood, with Save and Cancel.
+        page.name_view();
+        let l = at(&page);
+        assert!(l.row.spots.rect(page::Part::Link).is_none());
+        let (field, keep, cancel) = l.naming.unwrap();
+        assert!(field.x + field.width < keep.x && keep.x + keep.width < cancel.x && cancel.x + cancel.width < l.row.spots.rect(page::Part::Select(0)).unwrap().x);
+        for (r, spot) in [(field, Spot::ViewName), (keep, Spot::ViewKeep), (cancel, Spot::ViewCancel)] {
+            assert_eq!(page.at(&list, &l, center(r).0, center(r).1, SCALE), Some(spot));
+        }
+        assert!(line(&page.describe(&list, room(1736.), SCALE), "pulls view-name ").is_some_and(|l| l.ends_with(" orbit")));
+        // Kept, the view is the chosen tab: nothing more to save.
+        page.naming = None;
+        page.views.push(("Orbit".into(), Scope { search: page.search.value.clone(), ..page.scope.clone() }));
+        assert!(at(&page).row.spots.rect(page::Part::Link).is_none());
+    }
+
+    #[test]
+    fn the_chosen_row_offers_open_in_blue_with_its_keys_and_no_sentence_of_keys() {
+        let list = list();
+        let mut page = page();
+        page.chosen = Some(("/p/orbit".into(), 119));
+        let l = page.lay_out(&list, room(1736.), SCALE);
+        let (_, row) = *l.rows.iter().find(|(at, _)| *at == 0).unwrap();
+        assert_eq!(row.height, px(ROW + ACTIONS, SCALE));
+        let spots: Vec<Spot> = l.actions.iter().map(|(spot, ..)| spot.clone()).collect();
+        assert_eq!(spots, [Spot::Open, Spot::Start, Spot::Review, Spot::Site]);
+        let words: Vec<&str> = l.actions.iter().map(|(_, _, words)| words.as_str()).collect();
+        assert_eq!(words, ["Open", "Start a Workspace on This Branch", "Review", "Open on GitHub"]);
+        assert!(l.actions.windows(2).all(|two| two[0].1.x + two[0].1.width < two[1].1.x));
+        assert!(l.actions.iter().all(|(_, r, _)| r.y >= row.y + px(51., SCALE) && r.y + r.height <= row.y + row.height && r.x >= row.x + px(TEXT, SCALE)));
+        let said = page.describe(&list, room(1736.), SCALE);
+        assert!(line(&said, "pulls action Open ").is_some_and(|l| l.ends_with(&format!(" {}", the::RETURN_KEY))), "{said}");
+        assert!(line(&said, "pulls action Start a Workspace on This Branch ").is_some_and(|l| l.ends_with(&format!(" {}", the::COMMAND_RETURN_KEY))), "{said}");
+        let mut marks = Vec::new();
+        page.draw(&list, room(1736.), SCALE, &DARK, &mut marks);
+        // One blue the size of a button, Open; and no sentence of keys.
+        let blue: Vec<(i32, i32)> = marks.iter().filter_map(|m| match m {
+            Mark::Rect { x, y, height, color, .. } if color[..3] == DARK.accent() && color[3] == 0xff && i32::from(*height) >= px(20., SCALE) => Some((*x, *y)),
+            _ => None,
+        }).collect();
+        let open = l.actions[0].1;
+        assert_eq!(blue, [(open.x, open.y)]);
+        assert!(!marks.iter().any(|m| matches!(m, Mark::Label { text, .. } if text.contains("Return"))));
+        // A merged one opens, or opens on GitHub.
+        page.chosen = Some(("/p/orbit".into(), 117));
+        let mut merged = list;
+        merged.sets.insert("merged", Set { rows: vec![pull(117, "Merged long ago", "orbit", |r| r.state = "merged".into())], read: true, ..Set::default() });
+        page.scope.filter = "merged";
+        let l = page.lay_out(&merged, room(1736.), SCALE);
+        assert_eq!(l.actions.iter().map(|(spot, ..)| spot.clone()).collect::<Vec<_>>(), [Spot::Open, Spot::Site]);
+    }
+
+    #[test]
+    fn status_words_are_never_coloured_and_the_icon_before_them_carries_the_colour() {
+        let list = list();
+        let page = page();
+        let mut marks = Vec::new();
+        page.draw(&list, room(1736.), SCALE, &DARK, &mut marks);
+        let c = &DARK.chrome;
+        let ink = |words: &str| marks.iter().find_map(|m| match m {
+            Mark::Label { text, color, .. } if text == words => Some(*color),
+            _ => None,
+        });
+        for (words, want) in [("Checks failing", c.label), ("Changes asked for", c.label), ("Your review is asked", c.label), ("Checks passing", c.secondary), ("Checks running", c.secondary), ("Approved", c.secondary), ("Review required", c.secondary)] {
+            assert_eq!(ink(words), Some(want), "{words}");
+        }
+        for status in ["error", "blocked", "done", "working"] {
+            let tone = DARK.status_label(status);
+            assert!(marks.iter().any(|m| matches!(m, Mark::Icon { color, .. } if color[..3] == tone)), "an icon in {status}'s colour");
+            assert!(!marks.iter().any(|m| matches!(m, Mark::Label { color, .. } if *color == tone)), "words in {status}'s colour");
+        }
+    }
+
+    #[test]
+    fn a_narrow_page_keeps_when_it_was_read_and_folds_selects_and_views_without_losing_one() {
+        let list = list();
+        let views: Vec<(String, Scope)> = ["Bugs in atlas", "Mine in orbit", "Waiting on me"].iter().map(|name| (name.to_string(), Scope { label: Some("bug".into()), ..Scope::default() })).collect();
+        let mut page = PullsPage::with_views("local".into(), views);
+        page.scope.project = Some("orbit".into());
+        let l = page.lay_out(&list, room(820.), SCALE);
+        let said = page.describe(&list, room(820.), SCALE);
+        let states: Vec<&str> = said.lines().filter(|l| l.starts_with("pulls says ")).collect();
+        assert!(states.len() == 1 && states[0].ends_with(" Read just now"), "{said}");
+        // What the row folds, its menus offer.
+        let tabs = page.tabs_menu(&list, &l.row);
+        let views_folded = l.row.tabs_folded.iter().filter(|i| **i >= FILTERS.len()).count();
+        assert!(views_folded > 0 && tabs.len() == l.row.tabs_folded.len(), "{:?}", l.row.tabs_folded);
+        assert!(tabs.iter().flatten().any(|(words, _, word)| words == "Waiting on me" && word == "view:2"), "{tabs:?}");
+        if !l.row.folded.is_empty() {
+            let filters = page.filters_menu(&list, &l.row);
+            let heads: Vec<&str> = filters.iter().flatten().filter(|(_, _, word)| word.is_empty()).map(|(words, ..)| words.as_str()).collect();
+            assert_eq!(heads.len(), l.row.folded.len(), "{filters:?}");
+            assert_eq!(filters.iter().flatten().any(|(_, _, word)| word == "save-view"), l.row.link_folded);
+            let r = l.row.spots.rect(page::Part::Filters).unwrap();
+            assert_eq!(page.at(&list, &l, center(r).0, center(r).1, SCALE), Some(Spot::Filters));
+        }
+        let more = l.row.spots.rect(page::Part::MoreTabs).unwrap();
+        assert_eq!(page.at(&list, &l, center(more).0, center(more).1, SCALE), Some(Spot::MoreTabs));
+        // Its search stands at a word's width, with the hint's first word.
+        let search = l.head.spots.rect(page::Part::Search).unwrap();
+        assert!(!l.row.folded.is_empty() && search.width == px(150., SCALE) && l.top.short, "{search}");
+        // Wide, it is wide, with the whole hint.
+        let l = page.lay_out(&list, room(1736.), SCALE);
+        assert!(l.head.spots.rect(page::Part::Search).unwrap().width == px(330., SCALE) && !l.top.short);
+        // Narrower still, Refresh goes under the head's "…".
+        let l = page.lay_out(&list, room(420.), SCALE);
+        assert!(l.head.folded.contains(&page::Part::Plain(0)), "{:?}", l.head.folded);
+        let more = l.head.spots.rect(page::Part::More).unwrap();
+        assert_eq!(page.at(&list, &l, center(more).0, center(more).1, SCALE), Some(Spot::PageMore));
+        assert!(PullsPage::page_menu(&l).iter().flatten().any(|(words, _, word)| words == "Refresh" && word == "refresh"));
+    }
+
+    #[test]
+    fn a_saved_view_that_holds_what_is_shown_is_the_chosen_tab() {
+        let list = list();
+        let scope = Scope { project: Some("atlas".into()), ..Scope::default() };
+        let mut page = PullsPage::with_views("local".into(), vec![("Atlas".into(), scope.clone())]);
+        assert_eq!(page.chosen_tab(), 1, "Open");
+        page.scope = scope;
+        assert_eq!(page.chosen_tab(), FILTERS.len());
+        let said = page.describe(&list, room(1736.), SCALE);
+        assert!(line(&said, "pulls view-0 ").is_some_and(|l| l.contains(" chosen ") && l.ends_with(" Atlas")), "{said}");
+        assert!(!line(&said, "pulls filter-open ").unwrap().contains(" chosen"), "{said}");
+        let l = page.lay_out(&list, room(1736.), SCALE);
+        let tab = l.row.spots.rect(page::Part::Tab(FILTERS.len())).unwrap();
+        assert_eq!(page.at(&list, &l, center(tab).0, center(tab).1, SCALE), Some(Spot::View(0)));
+        assert_eq!(page.tip(&list, room(1736.), SCALE, center(tab).0, center(tab).1).as_deref(), Some("Right-click to rename or delete"));
     }
 }

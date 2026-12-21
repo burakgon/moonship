@@ -425,7 +425,7 @@ fn pieces(p: &mut Paint<'_, '_>, left: Rect, right: Rect, theme: &Theme) {
         Tab { words: "Closed", count: None, bad: false },
     ];
     let selects = [Select { words: "All Projects", set: false }, Select { words: "Labels", set: true }, Select { words: "Author", set: false }, Select { words: "Merge Readiness", set: false }];
-    let tools = page::Row { tabs: &tabs, chosen: Some(1), selects: &selects, link: None, end: None };
+    let tools = page::Row { tabs: &tabs, chosen: Some(1), selects: &selects, ..page::Row::default() };
     let r = Rect { x: left.x, y, width: left.width, height: px(page::TAB_ROW) };
     let laid = page::row_at(r, &tools, scale_);
     page::row(p, &laid, &tools, Lit::hover(Some(page::Part::Tab(0))), theme, say);

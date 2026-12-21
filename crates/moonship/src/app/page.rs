@@ -37,6 +37,8 @@ const RIGHT: f64 = 14.;
 /// A control in a row of tools and a notice's button are a little lower
 /// than the head's.
 const LOW: f64 = 26.;
+/// The room of the line between a row's link and its selects.
+const LINK_GAP: f64 = 15.;
 
 /// A part of a head, a row or a notice, the same for every page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -319,7 +321,7 @@ pub struct Main<'a> {
     /// Red, for what destroys or overrides.
     pub danger: bool,
     pub off: bool,
-    /// Its keys, said in a tip.
+    /// Its keys, after its words in its face and in its tip.
     pub key: &'a str,
 }
 
@@ -385,12 +387,20 @@ pub struct Head<'a> {
     pub question: Option<Question<'a>>,
     /// A line under it.
     pub rule: bool,
+    /// The head of one item, or of its form (a task, an issue, a pull
+    /// request): its name is larger than a page's.
+    pub item: bool,
 }
 
 impl Head<'_> {
     /// How high it is, in points.
     pub fn high(&self) -> f64 {
         if self.second { HEAD_TWO } else { HEAD }
+    }
+
+    /// The style of its name.
+    pub fn name_style(&self) -> Style {
+        if self.item { Style::Dialog } else { Style::Headline }
     }
 }
 
@@ -480,7 +490,12 @@ fn lay_bits(bits: &[Bit<'_>], line: Rect, room: i32, style: Style, scale_: f64) 
 pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     let px = |n: f64| (n * scale_).round() as i32;
     let (gap, ctl) = (px(GAP), px(scale::CONTROL_HIGH));
-    let mid = r.y + r.height / 2;
+    // Two lines: the name's 20 high, the state's 16 under it. An item's
+    // stand further apart, and its controls in the name's line, as the
+    // item's own words begin under its state.
+    let (between, item_two) = if h.item { (29., h.second) } else { (23., false) };
+    let top = r.y + (r.height - px(between + 16.)) / 2;
+    let mid = if item_two { top + px(10.) } else { r.y + r.height / 2 };
     let at = |x: i32, width: i32| Rect { x, y: mid - ctl / 2, width, height: ctl };
     let left = r.x + px(LEFT);
     let mut right = r.x + r.width - px(RIGHT);
@@ -493,7 +508,7 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     }
     // The name's least room, with its number and tag, and the state's on
     // the same line: plain buttons fold before the name is cut.
-    let named = h.lead.map_or_else(|| wide(Style::Headline, h.name, scale_), |lead| look::select_wide(lead, scale_));
+    let named = h.lead.map_or_else(|| wide(h.name_style(), h.name, scale_), |lead| look::select_wide(lead, scale_));
     let tagged = h.number.map_or(0, |n| wide(Style::Task, n, scale_) + px(10.)) + h.tag.map_or(0, |(t, _)| wide(Style::Count, t, scale_) + px(16. + 10.));
     let mut floor = left + if h.tile.is_some() { px(28. + 10.) } else { 0 } + named.min(px(200.)) + tagged;
     if h.question.is_some() || !h.second && !h.state.is_empty() {
@@ -511,7 +526,7 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
         right -= gap;
     } else {
         // What wants room at the right, and what gives it up first.
-        let mut main_w = h.main.map_or(0, |m| look::button_wide(m.words, m.icon.is_some(), scale_) + if m.arrow { ctl } else { 0 });
+        let mut main_w = h.main.map_or(0, |m| look::keyed_wide(m.words, m.icon.is_some(), m.key, scale_) + if m.arrow { ctl } else { 0 });
         let plain_w: Vec<i32> = h.plain.iter().map(|b| button_of(b, ctl, scale_)).collect();
         let slot_w: Vec<i32> = h.slots.iter().map(|&w| px(w)).collect();
         let mut search_w = h.search.map_or(0, |s| px(s.wide));
@@ -603,15 +618,15 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     // The left: what is cut before any control.
     let limit = (right + gap - px(12.)).max(left);
     let (line1, line2) = if h.second {
-        let top = r.y + (r.height - px(39.)) / 2;
-        (Rect { x: left, y: top, width: 0, height: px(20.) }, Some(Rect { x: left, y: top + px(23.), width: 0, height: px(16.) }))
+        (Rect { x: left, y: top, width: 0, height: px(20.) }, Some(Rect { x: left, y: top + px(between), width: 0, height: px(16.) }))
     } else {
         (Rect { x: left, y: r.y, width: 0, height: r.height }, None)
     };
     let mut x = left;
     if h.tile.is_some() && limit - x >= px(28.) {
         let side = px(28.);
-        laid.spots.put(Part::Tile, Rect { x, y: mid - side / 2, width: side, height: side });
+        // Beside both lines.
+        laid.spots.put(Part::Tile, Rect { x, y: r.y + (r.height - side) / 2, width: side, height: side });
         x += side + px(10.);
     }
     let line2 = line2.map(|line| Rect { x, ..line });
@@ -626,9 +641,9 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     let after = if h.question.is_some() || !h.second && !h.state.is_empty() { px(10. + 60.) } else { 0 };
     let room = (limit - x - number_w - tag_w - after).max(px(40.)).min((limit - x).max(0));
     if !h.name.is_empty() && room >= px(24.) {
-        let w = wide(Style::Headline, h.name, scale_).min(room);
+        let w = wide(h.name_style(), h.name, scale_).min(room);
         laid.spots.put(Part::Name, Rect { x, width: w, ..line1 });
-        laid.words.push((Part::Name, cut(Style::Headline, h.name, w, scale_)));
+        laid.words.push((Part::Name, cut(h.name_style(), h.name, w, scale_)));
         x += w + px(10.);
     }
     if let Some(n) = h.number.filter(|_| x + number_w - px(10.) <= limit) {
@@ -656,8 +671,13 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
         let w = wide(Style::Quiet, q.words, scale_).min((limit - x).max(0));
         laid.spots.put(Part::Words, Rect { x: limit - w, width: w, ..at(0, 0) });
         laid.words.push((Part::Words, cut(Style::Quiet, q.words, w, scale_)));
-        // The state under the name stops before them.
+        // A page's state under the name stops before them.
         limit -= w + gap;
+    }
+    // An item's controls, and its question, stand in its name's line: its
+    // state runs on under them.
+    if item_two {
+        limit = r.x + r.width - px(RIGHT);
     }
     if h.ahead > 0. && limit - state_line.x >= px(h.ahead) {
         let high = px(20.);
@@ -701,7 +721,7 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                 say(part, at, h.lead.unwrap_or(""));
             }
             Part::Name => {
-                p.text(at, shown(part), Style::Headline, Align::Start, c.label);
+                p.text(at, shown(part), h.name_style(), Align::Start, c.label);
                 say(part, at, h.name);
             }
             Part::Number => {
@@ -767,13 +787,13 @@ pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, them
                 let state = State { hover: over, ..lit.state(part) }.off(m.off);
                 match laid.spots.rect(Part::MainArrow) {
                     Some(arrow) => look::split(p, Rect { width: arrow.x + arrow.width - at.x, ..at }, arrow.width, m.words, kind, state, theme),
-                    // Cut to its room: the icon goes first, then the words'
-                    // end, so they never run past the face.
+                    // Cut to its room: its keys go first, then its icon,
+                    // then the words' end, so they never run past the face.
                     None if look::button_wide(m.words, m.icon.is_some(), p.scale) > at.width => {
                         let words = cut(Style::Heading, m.words, at.width - p.px(22.), p.scale);
                         look::button(p, at, &words, None, kind, state, theme);
                     }
-                    None => look::button(p, at, m.words, m.icon, kind, state, theme),
+                    None => look::keyed(p, at, m.words, m.icon, m.key, kind, state, theme),
                 }
                 say(part, at, m.words);
             }
@@ -835,6 +855,11 @@ pub struct Row<'a> {
     pub link: Option<&'a str>,
     /// Quiet words at the right end ("Reading atlas…").
     pub end: Option<&'a str>,
+    /// Room in points, where the link stands, for a control the page
+    /// draws itself while it is in use (the name of a view being kept,
+    /// with its Save and Cancel): the link gives it its place, and it
+    /// never folds.
+    pub slot: f64,
 }
 
 /// Where a row's parts lie.
@@ -881,11 +906,18 @@ pub fn row_at(r: Rect, row: &Row<'_>, scale_: f64) -> RowLaid {
     let select_w: Vec<i32> = row.selects.iter().map(|s| look::select_wide(s.words, scale_)).collect();
     let filters_w = look::select_wide("Filters", scale_);
     let link_w = row.link.map_or(0, |l| wide(Style::Title, l, scale_) + px(8.));
+    // A line stands between the link and the selects, `LINK_GAP` beyond
+    // the row's gap.
+    let link_room = link_w + px(LINK_GAP);
+    let slot_w = if row.slot > 0. { px(row.slot) } else { 0 };
     let mut tab_on = vec![true; row.tabs.len()];
     let mut kept = row.selects.len();
-    let mut link = row.link.is_some();
+    let mut link = row.link.is_some() && slot_w == 0;
     let selects_need = |kept: usize, link: bool| {
-        select_w[..kept].iter().map(|w| w + gap).sum::<i32>() + if kept < select_w.len() { filters_w + gap } else { 0 } + if link { link_w + gap } else { 0 }
+        select_w[..kept].iter().map(|w| w + gap).sum::<i32>()
+            + if kept < select_w.len() { filters_w + gap } else { 0 }
+            + if link { link_room + gap } else { 0 }
+            + if slot_w > 0 { slot_w + gap } else { 0 }
     };
     let room = right - left;
     loop {
@@ -918,8 +950,12 @@ pub fn row_at(r: Rect, row: &Row<'_>, scale_: f64) -> RowLaid {
         right -= gap;
     }
     if link {
-        right -= link_w;
+        right -= link_room;
         laid.spots.put(Part::Link, at(right, link_w));
+    }
+    if slot_w > 0 {
+        right -= slot_w;
+        laid.spots.put(Part::Slot(0), at(right, slot_w));
     }
     // The tabs, from the left, as high as the row for their line.
     let mut x = left;
@@ -985,8 +1021,14 @@ pub fn row(p: &mut Paint<'_, '_>, laid: &RowLaid, row: &Row<'_>, lit: Lit, theme
             }
             Part::Link => {
                 let Some(link) = row.link else { continue };
-                let ink = if lit.hover == Some(part) { c.label } else { look::link_ink(theme) };
+                // In the second ink, as the tabs are: the page's one blue is
+                // its main action. A line parts it from the selects.
+                let ink = if lit.hover == Some(part) { c.label } else { c.secondary };
                 p.text(at, link, Style::Title, Align::Center, ink);
+                if laid.spots.parts.iter().any(|(other, _)| matches!(other, Part::Select(_) | Part::Filters)) {
+                    let high = p.px(16.);
+                    p.fill(Rect { x: at.x + at.width + p.px(8.), y: at.y + (at.height - high) / 2, width: p.px(1.).max(1), height: high }, 0., theme.edge());
+                }
                 say(part, at, link);
             }
             Part::End => {
@@ -994,6 +1036,7 @@ pub fn row(p: &mut Paint<'_, '_>, laid: &RowLaid, row: &Row<'_>, lit: Lit, theme
                 p.text(at, end, Style::Message, Align::End, c.tertiary);
                 say(part, at, end);
             }
+            Part::Slot(_) => say(part, at, ""),
             _ => {}
         }
     }
@@ -1117,10 +1160,13 @@ mod tests {
     const TASK_STATE: [Bit<'static>; 1] = [Bit { words: "On · next Tomorrow 09:00, in 14 hours", icon: None, tone: Tone::Plain, mono: false, tail: false, short: false }];
     const TASK_PLAIN: [Button<'static>; 2] = [Button { words: "Run Now", icon: Some(Icon::Play), tip: "", key: "", off: false, quiet: false }, Button { words: "Edit", icon: None, tip: "", key: "", off: false, quiet: false }];
     const DELETE: Question<'static> = Question { words: "Delete “Nightly review”? Its history goes; the workspaces its runs made stay.", cancel: "Cancel", go: "Delete", danger: true };
+    const CANCEL: [Button<'static>; 1] = [Button { words: "Cancel", icon: None, tip: "", key: "", off: false, quiet: true }];
+    const ASK: [Button<'static>; 1] = [Button { words: "Ask the Agent to Look Into It", icon: None, tip: "", key: "", off: false, quiet: false }];
 
     /// Every head the pages will have, as full as they come.
     fn heads() -> Vec<Head<'static>> {
         let main = Main { words: "Ask an Agent to Fix the Checks", arrow: true, arrow_tip: "Other Ways to Fix", ..Main::default() };
+        let save = Main { key: look::COMMAND_RETURN_KEY, ..Main::new("Save") };
         vec![
             Head { tile: Some((Icon::PullRequest, [0x30, 0xd1, 0x58])), name: "Skip the frames nothing changed in", number: Some("#128"), tag: Some(("Open", [0x30, 0xd1, 0x58])), state: &STATE, second: true, plain: &PLAIN, main: Some(main), more: true, ..Head::default() },
             Head { name: "Pull Requests", state: &STATE[2..], search: Some(Search { hint: "Filter, or label:bug author:sam", wide: 290., least: 120., ..Search::default() }), plain: &PLAIN[..1], close: true, ..Head::default() },
@@ -1129,6 +1175,9 @@ mod tests {
             Head { name: "Close #128?", question: Some(Question { words: "It closes without merging; its branch stays.", cancel: "Cancel", go: "Close Pull Request", danger: true }), close: true, ..Head::default() },
             Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., plain: &TASK_PLAIN, more: true, ..Head::default() },
             Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., question: Some(DELETE), ..Head::default() },
+            // An item's heads: its name larger; a form's blue with its keys.
+            Head { name: "New Task", plain: &CANCEL, main: Some(save), item: true, ..Head::default() },
+            Head { name: "Show the delivery date before payment", state: &STATE[2..3], second: true, plain: &ASK, main: Some(Main::new("Start a Workspace")), more: true, item: true, ..Head::default() },
         ]
     }
 
@@ -1268,7 +1317,7 @@ mod tests {
 
     #[test]
     fn a_row_folds_its_selects_into_filters_and_never_drops_one() {
-        let row_ = Row { tabs: &TABS, chosen: Some(1), selects: &SELECTS, link: Some("Save This View"), end: None };
+        let row_ = Row { tabs: &TABS, chosen: Some(1), selects: &SELECTS, link: Some("Save This View"), end: None, slot: 0. };
         let mut folded_some = false;
         for width in (300..=1736).step_by(4) {
             let r = Rect { x: 0, y: 0, width: px(f64::from(width)), height: px(TAB_ROW) };
@@ -1298,6 +1347,22 @@ mod tests {
         assert!(folded_some, "somewhere only the last selects fold");
         let wide_laid = row_at(Rect { x: 0, y: 0, width: px(1736.), height: px(TAB_ROW) }, &row_, SCALE);
         assert!(wide_laid.folded.is_empty() && wide_laid.spots.rect(Part::Link).is_some());
+        // A view's name being written takes the link's place, before the
+        // selects, and keeps it while the rest folds.
+        let naming = Row { slot: 340., ..row_ };
+        for width in (600..=1736).step_by(4) {
+            let r = Rect { x: 0, y: 0, width: px(f64::from(width)), height: px(TAB_ROW) };
+            let laid = row_at(r, &naming, SCALE);
+            let slot = laid.spots.rect(Part::Slot(0)).unwrap_or_else(|| panic!("{width}: no slot"));
+            assert!(slot.width == px(340.) && laid.spots.rect(Part::Link).is_none() && !laid.link_folded, "{width}");
+            let first = laid.spots.parts.iter().filter(|(part, _)| matches!(part, Part::Select(_) | Part::Filters)).map(|(_, r)| r.x).min();
+            assert!(first.is_none_or(|x| slot.x + slot.width <= x), "{width}: the slot runs under a select");
+            for (part, r) in &laid.spots.parts {
+                if matches!(part, Part::Tab(_) | Part::MoreTabs) && laid.tabs_folded.len() < TABS.len() - 1 {
+                    assert!(!overlaps(*r, slot), "{width}: {part:?} {r} under the slot {slot}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1341,5 +1406,93 @@ mod tests {
             let main = laid.spots.rect(Part::Main).unwrap();
             assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == main.x && color[..3] == theme.accent())), "{}", theme.name);
         }
+    }
+
+    /// The name in the head of a task, an issue or their forms is larger
+    /// than a page's, in one line or two, and still never runs under a
+    /// control.
+    #[test]
+    fn an_items_name_is_larger_than_a_pages() {
+        let page = Head { name: "Scheduled Tasks", main: Some(Main::new("New Task")), close: true, ..Head::default() };
+        let item = |second: bool| Head { name: "Nightly review", state: &TASK_STATE, second, plain: &TASK_PLAIN, more: true, item: true, ..Head::default() };
+        let style_of = |h: &Head<'_>| {
+            let laid = head_at(Rect { x: 0, y: 0, width: px(1100.), height: px(h.high()) }, h, SCALE);
+            let mut marks = Vec::new();
+            head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, h, Lit::default(), &DARK, &mut quiet);
+            let name = laid.spots.rect(Part::Name).unwrap();
+            let style = marks.iter().find_map(|m| match m {
+                Mark::Label { text, style, x, .. } if text == h.name && *x == name.x => Some(*style),
+                _ => None,
+            });
+            (style.unwrap(), name)
+        };
+        let (page_style, _) = style_of(&page);
+        assert_eq!(page_style, Style::Headline);
+        for second in [false, true] {
+            let (style, name) = style_of(&item(second));
+            assert_eq!(style, Style::Dialog, "second line {second}");
+            assert!(style.font().0 > page_style.font().0);
+            assert_eq!(name.width, wide(Style::Dialog, "Nightly review", SCALE), "laid out in the size it is drawn in");
+        }
+    }
+
+    #[test]
+    fn an_items_controls_stand_in_its_names_line_and_its_state_further_under_it() {
+        let middle = |r: Rect| r.y + r.height / 2;
+        let head = |item: bool| Head { name: "Nightly review", state: &TASK_STATE, second: true, ahead: 30., plain: &TASK_PLAIN, main: Some(Main::new("Save")), more: true, item, ..Head::default() };
+        let r = Rect { x: 0, y: 0, width: px(1100.), height: px(HEAD_TWO) };
+        // A page's head of two lines: its controls between them.
+        let page = head_at(r, &head(false), SCALE);
+        assert_eq!(middle(page.spots.rect(Part::Main).unwrap()), middle(r));
+        // An item's: in its name's line; its state lower than a page's.
+        let item = head_at(r, &head(true), SCALE);
+        let (name, state, ahead) = (item.spots.rect(Part::Name).unwrap(), item.spots.rect(Part::Bit(0)).unwrap(), item.spots.rect(Part::Ahead).unwrap());
+        for part in [Part::Plain(0), Part::Plain(1), Part::Main, Part::More] {
+            let at = item.spots.rect(part).unwrap();
+            assert_eq!(middle(at), middle(name), "{part:?}");
+            assert!(at.y >= r.y && at.y + at.height <= state.y, "{part:?} {at}");
+        }
+        // Narrow, the state runs on under them, where the name's line has
+        // them.
+        let narrow = Rect { width: px(560.), ..r };
+        let long = [Bit::new("On · next Tomorrow 09:00, in 14 hours · runs in orbit, a new workspace each time")];
+        let laid = head_at(narrow, &Head { state: &long, ..head(true) }, SCALE);
+        let (state, main) = (laid.spots.rect(Part::Bit(0)).unwrap(), laid.spots.rect(Part::Main).unwrap());
+        assert!(state.x + state.width > main.x && state.x + state.width <= narrow.x + narrow.width - px(RIGHT) && main.y + main.height <= state.y, "{state} {main}");
+        assert!(state.y > page.spots.rect(Part::Bit(0)).unwrap().y && state.y + state.height <= r.y + r.height && middle(ahead) == middle(state), "{state}");
+        assert!(name.y >= r.y && state.y - (name.y + name.height) >= px(8.), "{name} {state}");
+    }
+
+    /// A main action with keys draws them after its words, inside its
+    /// face, in white faded into the blue; it is wider by them, and they go
+    /// first where it has no room.
+    #[test]
+    fn a_main_action_draws_its_keys_inside_its_face() {
+        let h = heads().into_iter().find(|h| h.name == "New Task").unwrap();
+        let key = look::COMMAND_RETURN_KEY;
+        let laid = head_at(Rect { x: 0, y: 0, width: px(900.), height: px(HEAD) }, &h, SCALE);
+        let main = laid.spots.rect(Part::Main).unwrap();
+        assert_eq!(main.width, look::keyed_wide("Save", false, key, SCALE));
+        assert!(main.width > look::button_wide("Save", false, SCALE));
+        let mut marks = Vec::new();
+        let mut said = Vec::new();
+        head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, &h, Lit::default(), &DARK, &mut |part, _, words| said.push((part, words.to_owned())));
+        let label = |text: &str| marks.iter().find_map(|m| match m {
+            Mark::Label { text: t, x, width, color, .. } if t == text => Some((*x, i32::from(*width), *color)),
+            _ => None,
+        });
+        let (words_x, words_w, white) = label("Save").unwrap();
+        let (key_x, key_w, faded) = label(key).unwrap();
+        assert!(key_x >= words_x + words_w - 1 && key_x + key_w <= main.x + main.width + 1 && words_x >= main.x, "{main} {words_x} {key_x}");
+        assert_eq!(white, [0xff; 3]);
+        assert!(faded != white && faded.iter().zip(DARK.accent()).all(|(k, blue)| *k >= blue), "{faded:?}");
+        // The seams read its words alone, as the tests press them.
+        assert!(said.iter().any(|(part, words)| *part == Part::Main && words == "Save"));
+        assert_eq!(laid.spots.tip(main.x + 1, main.y + 1).as_deref(), Some(format!("Save ({key})").as_str()));
+        // Too narrow for its keys, it draws its words alone.
+        let mut marks = Vec::new();
+        let tight = Rect { width: look::button_wide("Save", false, SCALE), ..main };
+        look::keyed(&mut Paint { marks: &mut marks, scale: SCALE }, tight, "Save", None, key, Kind::Main, State::default(), &DARK);
+        assert!(marks.iter().all(|m| !matches!(m, Mark::Label { text, .. } if text == key)));
     }
 }

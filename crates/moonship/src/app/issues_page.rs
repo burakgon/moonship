@@ -4,12 +4,20 @@
 //! closed, reopened, taken and labelled; and a workspace started from one
 //! with its words. Every request goes off the main thread to the project's
 //! computer, and what has not come yet says so.
+//!
+//! The page stands on the shared head: its name and what could not be
+//! read, the search, New Issue and ×; one row under it with the tabs of
+//! open and closed and the selects. The issue read has a head of its own,
+//! its title over its state, with Ask the Agent to Look Into It, the one
+//! blue Start a Workspace and "…"; the form of a new one, Cancel and the
+//! blue Make Issue.
 use super::agents::Look;
 use super::card::{Paint, tint};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
 use super::multiline::Editor;
+use super::page::{self, Bit, Button, Head, HeadLaid, Lit, Main, Notice, NoticeLaid, RowLaid, Search, Tab, Tone};
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::talk::pictures::{Pictures, Source};
@@ -26,13 +34,28 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const HEAD: f64 = 56.;
-const BAR: f64 = 52.;
-const ROW: f64 = 56.;
+/// A row of the list, 2 apart.
+const ROW: f64 = 54.;
 const PAD: f64 = 24.;
-const BUTTON: f64 = 30.;
+const BUTTON: f64 = 28.;
 const LINE: f64 = 20.;
 const THUMB: (f64, f64) = (180., 120.);
+/// The list's widest, beside the issue read.
+const LIST: f64 = 460.;
+/// A fact's name at the left of its row, in the issue read.
+const KEY: f64 = 84.;
+/// A field's name at the left of its row, in the forms.
+const LABEL: f64 = 132.;
+/// The form's fields are no wider than a line is read.
+const FORM: f64 = 628.;
+const TITLE: &str = "Issues";
+const NEW: &str = "New Issue";
+const MAKE: &str = "Make Issue";
+const HINT: &str = "Search issues";
+/// The list's tabs: which issues, by their state.
+const STATES: [(&str, &str); 3] = [("open", "Open"), ("closed", "Closed"), ("all", "Open and Closed")];
+/// How long a notice stays.
+const NOTICE_FOR: Duration = Duration::from_secs(8);
 /// How often an open list is asked again: others change issues too.
 const AGAIN: Duration = Duration::from_secs(60);
 
@@ -60,8 +83,13 @@ pub enum Which {
     Milestone,
     /// The labels of the issue read: ticked where it has them.
     Labels,
-    /// How the issue read is closed.
-    Close,
+    /// The "…" of the issue read, or of the form: what its head had no
+    /// room for, then Edit, its closing and Open on GitHub.
+    Actions,
+    /// The "…" of the page's head: what it had no room for.
+    Page,
+    /// The selects the row had no room for, each under its name.
+    Filters,
     /// The list's order (0.31).
     Sort,
     /// Who the issue read is assigned to, and its milestone (0.31).
@@ -79,13 +107,20 @@ pub enum Spot {
     Close,
     New,
     Search,
+    /// The head's "…".
+    PageMore,
+    /// A tab of the row: open, closed or all.
+    Tab(&'static str),
+    /// The tabs and the selects the row had no room for.
+    MoreTabs,
+    Filters,
     Select(Which, Rect),
     /// An issue of the list: its project's place, its number.
     Row(usize, u64),
     /// The next page of every project that has one.
     More,
-    /// Edit of the issue read, its fields, and Save and Cancel of it.
-    Edit,
+    /// The fields of the issue read being changed, and Save and Cancel of
+    /// it.
     EditTitle,
     EditBody,
     SaveEdit,
@@ -94,8 +129,8 @@ pub enum Spot {
     Ask,
     Start,
     OpenWorkspace,
-    Toggle,
-    Web,
+    /// The "…" of the issue read's head, or of the form's.
+    Actions,
     Picture(usize),
     Comment,
     Send,
@@ -112,6 +147,155 @@ pub enum Spot {
 impl Spot {
     fn text(&self) -> bool {
         matches!(self, Spot::Search | Spot::Comment | Spot::Title | Spot::Body | Spot::EditTitle | Spot::EditBody)
+    }
+}
+
+/// A line of one of the page's menus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    Heading(String),
+    Rule,
+    /// Its words, what it gives, and whether it holds now.
+    Choice(String, String, bool),
+}
+
+fn choice(words: impl Into<String>, value: impl Into<String>, holds: bool) -> Line {
+    Line::Choice(words.into(), value.into(), holds)
+}
+
+/// The selects the row can fold into "Filters": which each is, the word
+/// its lines give there, and the name it is offered under.
+const FILTERS: [(Which, &str, &str); 5] = [(Which::Project, "project", "Project"), (Which::Who, "who", "People"), (Which::Label, "label", "Label"), (Which::Milestone, "milestone", "Milestone"), (Which::Sort, "sort", "Sort")];
+
+/// The page's head: its name, and the projects whose issues cannot be
+/// read as its state; the search, New Issue and ×.
+#[derive(Clone)]
+struct Top {
+    said: Vec<String>,
+    search: bool,
+    typed: bool,
+    /// The search has the keys or holds words in a head too narrow for
+    /// it beside the name: the name gives way.
+    nameless: bool,
+}
+
+impl Top {
+    fn with<R>(&self, f: impl FnOnce(&Head<'_>) -> R) -> R {
+        let key = super::shortcuts::label(super::menus::Command::NewIssue);
+        let bits: Vec<Bit<'_>> = self.said.iter().map(|words| Bit::new(words)).collect();
+        // Plain: the one blue of the page is the issue's.
+        let new = [Button { words: NEW, icon: Some(Icon::Plus), key: &key, ..Button::default() }];
+        f(&Head {
+            name: if self.nameless { "" } else { TITLE },
+            state: &bits,
+            search: self.search.then_some(Search { hint: HINT, typed: self.typed, key: "", wide: 240., least: if self.nameless { 96. } else { 120. } }),
+            plain: &new,
+            close: true,
+            rule: true,
+            ..Head::default()
+        })
+    }
+
+    fn spot(part: page::Part) -> Option<Spot> {
+        match part {
+            page::Part::Plain(0) => Some(Spot::New),
+            page::Part::Close => Some(Spot::Close),
+            page::Part::Search => Some(Spot::Search),
+            page::Part::More => Some(Spot::PageMore),
+            _ => None,
+        }
+    }
+}
+
+/// The head in the detail: of the issue read, its title over its state,
+/// with what a person does with it; of the issue being changed; or of the
+/// form of a new one, its project beside its name.
+enum Inner {
+    Issue {
+        title: String,
+        state: String,
+        open: bool,
+        facts: String,
+        ask: String,
+        /// A workspace works on it: Open Its Workspace is the blue one.
+        working: bool,
+        /// Start was pressed, and its pictures are still coming.
+        starting: bool,
+        /// Its state in a pill ahead of the facts; in their words where
+        /// the head has no room for the pill.
+        pill: bool,
+    },
+    Edit {
+        saving: bool,
+    },
+    New {
+        project: String,
+        sending: bool,
+        draft: bool,
+    },
+}
+
+impl Inner {
+    fn with<R>(&self, f: impl FnOnce(&Head<'_>) -> R) -> R {
+        match self {
+            Inner::Issue { title, state, facts, ask, working, starting, pill, .. } => {
+                let said = if *pill { facts.clone() } else { format!("{state} · {facts}") };
+                let bits = [Bit::new(&said)];
+                let getting = "Getting Its Pictures…";
+                let ahead = if *pill { (Style::Count.wide(state) + 16.).ceil() } else { 0. };
+                let head = Head { name: title, state: &bits, second: true, ahead, more: true, item: true, ..Head::default() };
+                if *working {
+                    let plain = [Button::words(ask), Button { off: *starting, ..Button::words(if *starting { getting } else { "Start Another" }) }];
+                    f(&Head { plain: &plain, main: Some(Main::new("Open Its Workspace")), ..head })
+                } else {
+                    let plain = [Button::words(ask)];
+                    f(&Head { plain: &plain, main: Some(Main { off: *starting, ..Main::new(if *starting { getting } else { "Start a Workspace" }) }), ..head })
+                }
+            }
+            Inner::Edit { saving } => {
+                let plain = [Button { quiet: true, ..Button::words("Cancel") }];
+                f(&Head { name: "Edit Issue", plain: &plain, main: Some(Main { off: *saving, ..Main::new(if *saving { "Saving…" } else { "Save" }) }), item: true, ..Head::default() })
+            }
+            Inner::New { project, sending, draft } => {
+                let cancel = Button { quiet: true, ..Button::words("Cancel") };
+                let plain = [Button::words("Discard Draft"), cancel];
+                let main = Main { off: *sending, ..Main::new(if *sending { "Making…" } else { MAKE }) };
+                // Its project in a select beside its name.
+                let ahead = f64::from(the::select_wide(project, 1.)).min(220.);
+                f(&Head { name: NEW, ahead, plain: if *draft { &plain } else { &plain[1..] }, main: Some(main), item: true, ..Head::default() })
+            }
+        }
+    }
+
+    fn spot(&self, part: page::Part) -> Option<Spot> {
+        use page::Part as P;
+        match (self, part) {
+            (Inner::Issue { .. }, P::Plain(0)) => Some(Spot::Ask),
+            (Inner::Issue { .. }, P::Plain(1)) => Some(Spot::Start),
+            (Inner::Issue { working: true, .. }, P::Main) => Some(Spot::OpenWorkspace),
+            (Inner::Issue { .. }, P::Main) => Some(Spot::Start),
+            (Inner::Edit { .. }, P::Plain(0)) => Some(Spot::CancelEdit),
+            (Inner::Edit { .. }, P::Main) => Some(Spot::SaveEdit),
+            (Inner::New { draft: true, .. }, P::Plain(0)) => Some(Spot::Discard),
+            (Inner::New { draft: true, .. }, P::Plain(1)) | (Inner::New { draft: false, .. }, P::Plain(0)) => Some(Spot::Cancel),
+            (Inner::New { .. }, P::Main) => Some(Spot::Make),
+            (_, P::More) => Some(Spot::Actions),
+            _ => None,
+        }
+    }
+
+    /// A form's head stays in sight; the issue's scrolls with its words.
+    fn stays(&self) -> bool {
+        !matches!(self, Inner::Issue { .. })
+    }
+
+    /// The form's project select, as high as the window's selects, where
+    /// its head had room for it.
+    fn pick(&self, laid: &HeadLaid, scale: f64) -> Option<Rect> {
+        let Inner::New { .. } = self else { return None };
+        let a = laid.spots.rect(page::Part::Ahead)?;
+        let high = px(26., scale);
+        Some(Rect { y: a.y + a.height / 2 - high / 2, height: high, ..a })
     }
 }
 
@@ -170,7 +354,7 @@ struct List {
 }
 
 /// How the list is ordered, its word and its name.
-const SORTS: [(&str, &str); 4] = [("newest", "Newest"), ("updated", "Recently updated"), ("comments", "Most comments"), ("oldest", "Oldest")];
+const SORTS: [(&str, &str); 4] = [("newest", "Newest"), ("updated", "Recently Updated"), ("comments", "Most Comments"), ("oldest", "Oldest")];
 
 /// The form of a new issue.
 pub struct NewIssue {
@@ -237,7 +421,14 @@ pub struct IssuesPage {
     drafts: Vec<J>,
     /// What is being done to the issue read, in words.
     busy: Option<String>,
-    notice: Option<(String, Instant)>,
+    /// The last notice, in the tone it was raised with.
+    notice: Option<(String, Tone, Instant)>,
+    /// What a head folded into its "…" when it was pressed, and the
+    /// selects the row folded into "Filters".
+    folded: Vec<Spot>,
+    folded_selects: Vec<Which>,
+    /// The window shows a tip of the page's.
+    pub tipped: bool,
     focus: Option<Spot>,
     hover: Option<Spot>,
     pressed: Option<Spot>,
@@ -262,35 +453,39 @@ pub struct IssuesPage {
 
 struct Layout {
     sheet: Rect,
-    title: Rect,
-    new: Rect,
-    close: Rect,
-    search: Rect,
-    selects: Vec<(Which, Rect, String)>,
+    top: Top,
+    head: HeadLaid,
+    /// The row's selects as laid: which each is, its words, whether it
+    /// is set.
+    selects: Vec<(Which, String, bool)>,
+    row: RowLaid,
     list: Rect,
+    /// The right of the page, over its notice; the detail is what scrolls
+    /// in it, under a form's head.
+    pane: Rect,
     detail: Rect,
+    inner: Option<(HeadLaid, Inner)>,
+    notice: Option<(NoticeLaid, Tone, String, Option<Icon>)>,
     rows: Vec<((usize, u64), Rect)>,
-    /// "50 of 132 shown", with Load more where there are more.
+    /// "50 of 132 shown", with Show More where there are more.
     more: Option<Rect>,
     /// The drafts of programs, over the issues, by their ids.
     drafts: Vec<(String, Rect)>,
     /// Where the issues begin in the list.
-    top: i32,
+    first: i32,
     parts: Vec<(Part, Rect)>,
     scale: f64,
 }
 
 #[derive(Clone, Debug)]
 enum Part {
-    Words(String, Tone, Style),
-    Title(String),
+    Words(String, Ink, Style),
     Pills(Vec<(String, String)>),
     Button(Spot, String, Look),
     Rule,
-    Caption(String),
     /// The markdown laid out at this place: its number among the laid.
     Laid(usize),
-    /// A fact's name at the left of its row (0.31).
+    /// A fact's or a field's name at the left of its row (0.31).
     Key(String),
     /// Who it is assigned to, each by login.
     People(Vec<String>),
@@ -298,14 +493,13 @@ enum Part {
     Pick(Which, String),
     /// "+ Anyone", "+ Label", "+ Add": a menu of what can be added.
     Add(Which, String),
-    /// The issue's state, in its colour.
-    State(bool, String),
     Picture(usize, String),
     Field(Spot, &'static str),
 }
 
+/// The ink of words of the page's own, and of an issue's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tone {
+enum Ink {
     Secondary,
     Tertiary,
     Open,
@@ -313,14 +507,14 @@ enum Tone {
     Error,
 }
 
-fn tone(tone: Tone, theme: &Theme) -> [u8; 3] {
+fn ink(ink: Ink, theme: &Theme) -> [u8; 3] {
     let c = &theme.chrome;
-    match tone {
-        Tone::Secondary => c.secondary,
-        Tone::Tertiary => c.tertiary,
-        Tone::Open => theme.status_label("done"),
-        Tone::Closed => [0xa3, 0x71, 0xf7],
-        Tone::Error => theme.status_label("error"),
+    match ink {
+        Ink::Secondary => c.secondary,
+        Ink::Tertiary => c.tertiary,
+        Ink::Open => theme.status_label("done"),
+        Ink::Closed => [0xa3, 0x71, 0xf7],
+        Ink::Error => theme.status_label("error"),
     }
 }
 
@@ -455,6 +649,9 @@ impl IssuesPage {
             drafts: Vec::new(),
             busy: None,
             notice: None,
+            folded: Vec::new(),
+            folded_selects: Vec::new(),
+            tipped: false,
             focus: None,
             hover: None,
             pressed: None,
@@ -589,30 +786,47 @@ impl IssuesPage {
         all
     }
 
-    /// What the head says after its title: the projects asked, and those
-    /// whose issues cannot be read, with why.
-    fn head_words(&self) -> String {
-        let mut read: Vec<&str> = Vec::new();
-        let mut not: Vec<String> = Vec::new();
+    /// What the head says after its name: the projects whose issues
+    /// cannot be read, with why, and where Moonship is older. Those read
+    /// are named in the list, each on its issues.
+    fn head_bits(&self) -> Vec<String> {
+        let mut said = Vec::new();
         for at in self.in_scope() {
             let (Some(project), Some(list)) = (self.projects.get(at), self.lists.get(at)) else { continue };
             match &list.listing {
-                Listing::Failed(why) if why == crate::projects::issues::NO_REPO => not.push(format!("{} is not on GitHub", project.name)),
-                Listing::Failed(_) => not.push(format!("{} could not be read", project.name)),
-                _ => read.push(&project.name),
+                Listing::Failed(why) if why == crate::projects::issues::NO_REPO => said.push(format!("{} is not on GitHub", project.name)),
+                Listing::Failed(_) => said.push(format!("{} could not be read", project.name)),
+                _ => {}
             }
-        }
-        let mut words = read.join(", ");
-        if !not.is_empty() {
-            if !words.is_empty() {
-                words.push_str(" · ");
-            }
-            words.push_str(&not.join(" · "));
         }
         if self.in_scope().iter().any(|at| self.lists.get(*at).is_some_and(|l| l.older)) {
-            words.push_str(" · Moonship there is older: it cannot sort or load more");
+            said.push("Moonship there is older: it cannot sort or load more".into());
         }
-        words
+        said
+    }
+
+    /// A notice at the foot of the issue read, in the tone it is raised
+    /// with: never guessed from its words.
+    pub fn say(&mut self, words: impl Into<String>, tone: Tone) {
+        self.notice = Some((words.into(), tone, Instant::now()));
+    }
+
+    /// What the notice line says now: the form's warning or refusal, what
+    /// is being done to the issue read, or the last notice for a while.
+    fn note(&self) -> Option<(Tone, String, Option<Icon>)> {
+        if let Some(form) = &self.new {
+            if form.leaving {
+                return Some((Tone::Warn, "Press Esc again to leave this issue unmade: what you wrote goes.".into(), None));
+            }
+            if let Some(why) = &form.refused {
+                return Some((Tone::Bad, why.clone(), None));
+            }
+        }
+        // Saving an edit says so in its Save.
+        if let Some(busy) = self.busy.as_ref().filter(|_| self.editing.is_none()) {
+            return Some((Tone::Plain, busy.clone(), Some(Icon::Spinner(0))));
+        }
+        self.notice.as_ref().filter(|(.., at)| at.elapsed() < NOTICE_FOR).map(|(words, tone, _)| (*tone, words.clone(), None))
     }
 
     fn send(&self, waker: &Waker, args: Vec<String>, make: impl FnOnce(Result<String, String>) -> Answer + Send + 'static) {
@@ -799,7 +1013,7 @@ impl IssuesPage {
                 Answer::Listed(_, at, more, Err(why)) => {
                     if let Some(list) = self.lists.get_mut(at) {
                         if more {
-                            self.notice = Some((why, Instant::now()));
+                            self.notice = Some((why, Tone::Bad, Instant::now()));
                         } else {
                             list.listing = Listing::Failed(why);
                             list.issues.clear();
@@ -836,27 +1050,24 @@ impl IssuesPage {
                             if verb == "edit" {
                                 self.editing = None;
                             }
-                            self.notice = Some((
-                                match verb.as_str() {
-                                    "comment" => "Commented.",
-                                    "close" => "Closed.",
-                                    "reopen" => "Reopened.",
-                                    "assign" => "Assigned to you.",
-                                    "unassign" => "No longer assigned to you.",
-                                    "assignee" => "Assignees changed.",
-                                    "milestone" => "Milestone changed.",
-                                    "edit" => "Saved.",
-                                    _ => "Labels changed.",
-                                }
-                                .into(),
-                                Instant::now(),
-                            ));
+                            let said = match verb.as_str() {
+                                "comment" => "Commented.",
+                                "close" => "Closed.",
+                                "reopen" => "Reopened.",
+                                "assign" => "Assigned to you.",
+                                "unassign" => "No longer assigned to you.",
+                                "assignee" => "Assignees changed.",
+                                "milestone" => "Milestone changed.",
+                                "edit" => "Saved.",
+                                _ => "Labels changed.",
+                            };
+                            self.say(said, Tone::Good);
                             if self.chosen == Some(n) {
                                 self.read(&waker, n);
                             }
                             self.ask(&waker);
                         }
-                        Err(why) => self.notice = Some((why, Instant::now())),
+                        Err(why) => self.say(why, Tone::Bad),
                     }
                 }
                 Answer::Made(draft, result) => {
@@ -874,13 +1085,13 @@ impl IssuesPage {
                             }
                             self.state = "open";
                             self.chosen = Some(number);
-                            self.notice = Some((format!("Issue #{number} was made."), Instant::now()));
+                            self.say(format!("Issue #{number} was made."), Tone::Good);
                             self.read(&waker, number);
                             self.ask(&waker);
                         }
                         Err(why) => match &mut self.new {
                             Some(form) => form.refused = Some(why),
-                            None => self.notice = Some((why, Instant::now())),
+                            None => self.say(why, Tone::Bad),
                         },
                     }
                 }
@@ -949,7 +1160,7 @@ impl IssuesPage {
             self.read(waker, n);
         } else if self.lists.len() == self.projects.len() && self.lists.iter().all(|l| l.listing != Listing::Asking) {
             self.want = None;
-            self.notice = Some((format!("No project open on {} is on {repo}: open a folder of it first.", self.computer), Instant::now()));
+            self.say(format!("No project open on {} is on {repo}: open a folder of it first.", self.computer), Tone::Warn);
         }
     }
 
@@ -999,63 +1210,153 @@ impl IssuesPage {
         self.workspaces.iter().find(|ws| ws.root == root && crate::projects::issues::of_workspace(&ws.name, &ws.branch) == Some(number))
     }
 
-    /// What a menu offers: words, value, whether it holds.
-    pub fn choices(&self, which: Which) -> Vec<(String, String, bool)> {
+    /// What a menu offers, line by line.
+    pub fn choices(&self, which: Which) -> Vec<Line> {
         let list = self.list();
         let form = self.new.as_ref();
         let issue_labels = || -> Vec<String> { self.issue().map(|i| i.arr("labels").iter().filter_map(|l| l.str("name")).map(str::to_owned).collect()).unwrap_or_default() };
         match which {
-            Which::Project => std::iter::once(("All projects".to_owned(), "all".to_owned(), self.scope.is_none()))
-                .chain(self.projects.iter().enumerate().map(|(at, p)| (p.name.clone(), at.to_string(), self.scope == Some(at))))
-                .collect(),
-            Which::State => [("Open", "open"), ("Closed", "closed"), ("Open and closed", "all")].iter().map(|(w, v)| ((*w).into(), (*v).into(), self.state == *v)).collect(),
-            Which::Who => [("Anyone", "all"), ("Opened by me", "mine"), ("Assigned to me", "assigned")]
+            Which::Project => std::iter::once(choice("All Projects", "all", self.scope.is_none())).chain(self.projects.iter().enumerate().map(|(at, p)| choice(p.name.clone(), at.to_string(), self.scope == Some(at)))).collect(),
+            Which::State => STATES.iter().map(|(v, w)| choice(*w, *v, self.state == *v)).collect(),
+            Which::Who => [("Anyone", "all"), ("Opened by Me", "mine"), ("Assigned to Me", "assigned")]
                 .iter()
-                .map(|(w, v)| ((*w).to_owned(), (*v).to_owned(), self.who == *v))
-                .chain(self.all_people().into_iter().map(|(login, name)| (person_words(&login, &name, "Assigned to "), login.clone(), self.who == login)))
+                .map(|(w, v)| choice(*w, *v, self.who == *v))
+                .chain(self.all_people().into_iter().map(|(login, name)| choice(person_words(&login, &name, "Assigned to "), login.clone(), self.who == login)))
                 .collect(),
-            Which::Label => std::iter::once(("Any label".to_owned(), String::new(), self.label.is_none()))
-                .chain(self.all_labels().into_iter().map(|name| (name.clone(), name.clone(), self.label.as_deref() == Some(name.as_str()))))
-                .collect(),
-            Which::Milestone => std::iter::once(("Any milestone".to_owned(), String::new(), self.milestone.is_none()))
-                .chain(self.all_milestones().into_iter().map(|m| (m.clone(), m.clone(), self.milestone.as_deref() == Some(m.as_str()))))
-                .collect(),
-            Which::Sort => SORTS.iter().map(|(v, w)| ((*w).to_owned(), (*v).to_owned(), self.sort == *v)).collect(),
-            Which::Close => vec![("Close as done".into(), String::new(), false), ("Close as not planned".into(), "not-planned".into(), false)],
+            Which::Label => std::iter::once(choice("Any Label", "", self.label.is_none())).chain(self.all_labels().into_iter().map(|name| choice(name.clone(), name.clone(), self.label.as_deref() == Some(name.as_str())))).collect(),
+            Which::Milestone => std::iter::once(choice("Any Milestone", "", self.milestone.is_none())).chain(self.all_milestones().into_iter().map(|m| choice(m.clone(), m.clone(), self.milestone.as_deref() == Some(m.as_str())))).collect(),
+            Which::Sort => SORTS.iter().map(|(v, w)| choice(*w, *v, self.sort == *v)).collect(),
+            // Each select the row had no room for, under its name.
+            Which::Filters => {
+                let mut lines = Vec::new();
+                for which in &self.folded_selects {
+                    let Some((_, key, name)) = FILTERS.iter().find(|(w, ..)| w == which) else { continue };
+                    lines.push(Line::Heading((*name).into()));
+                    lines.extend(self.choices(*which).into_iter().filter_map(|line| match line {
+                        Line::Choice(words, value, holds) => Some(Line::Choice(words, format!("{key}:{value}"), holds)),
+                        _ => None,
+                    }));
+                }
+                lines
+            }
+            Which::Page => self.folded.iter().filter_map(|spot| self.folded_line(spot)).collect(),
+            // What the head had no room for; then, of the issue read, Edit,
+            // its closing, and GitHub's own page of it.
+            Which::Actions => {
+                let mut lines: Vec<Line> = self.folded.iter().filter_map(|spot| self.folded_line(spot)).collect();
+                if let Some(issue) = self.issue().filter(|_| self.new.is_none() && self.editing.is_none()) {
+                    if !lines.is_empty() {
+                        lines.push(Line::Rule);
+                    }
+                    lines.push(choice("Edit", "edit", false));
+                    if issue.str("state") == Some("open") {
+                        lines.push(choice("Close as Done", "close", false));
+                        lines.push(choice("Close as Not Planned", "close-not-planned", false));
+                    } else {
+                        lines.push(choice("Reopen", "reopen", false));
+                    }
+                    lines.push(Line::Rule);
+                    lines.push(choice("Open on GitHub", "web", false));
+                }
+                lines
+            }
             Which::Labels => {
                 let has = issue_labels();
-                list.map(|l| l.labels.iter().filter_map(|l| l.str("name")).map(|name| (name.to_owned(), name.to_owned(), has.iter().any(|h| h == name))).collect()).unwrap_or_default()
+                list.map(|l| l.labels.iter().filter_map(|l| l.str("name")).map(|name| choice(name, name, has.iter().any(|h| h == name))).collect()).unwrap_or_default()
             }
             Which::Assignees => {
                 let has: Vec<String> = self.issue().map(|i| i.arr("assignees").iter().filter_map(J::as_str).map(str::to_owned).collect()).unwrap_or_default();
                 let viewer = list.map_or("", |l| l.viewer.as_str());
-                let me = (!viewer.is_empty()).then(|| ("Assign to me".to_owned(), "me".to_owned(), has.iter().any(|h| h == viewer)));
-                me.into_iter().chain(list.into_iter().flat_map(|l| l.people.iter()).filter(|(login, _)| login != viewer).map(|(login, name)| (person_words(login, name, ""), login.clone(), has.contains(login)))).collect()
+                let me = (!viewer.is_empty()).then(|| choice("Assign to Me", "me", has.iter().any(|h| h == viewer)));
+                me.into_iter().chain(list.into_iter().flat_map(|l| l.people.iter()).filter(|(login, _)| login != viewer).map(|(login, name)| choice(person_words(login, name, ""), login.clone(), has.contains(login)))).collect()
             }
             Which::SetMilestone => {
                 let now = self.issue().and_then(|i| i.str("milestone")).unwrap_or_default().to_owned();
-                std::iter::once(("No milestone".to_owned(), String::new(), now.is_empty())).chain(list.into_iter().flat_map(|l| l.milestones.iter()).map(|m| (m.clone(), m.clone(), *m == now))).collect()
+                std::iter::once(choice("No Milestone", "", now.is_empty())).chain(list.into_iter().flat_map(|l| l.milestones.iter()).map(|m| choice(m.clone(), m.clone(), *m == now))).collect()
             }
-            Which::NewProject => self.projects.iter().enumerate().map(|(at, p)| (p.name.clone(), at.to_string(), form.is_some_and(|f| f.at == at))).collect(),
+            Which::NewProject => self.projects.iter().enumerate().map(|(at, p)| choice(p.name.clone(), at.to_string(), form.is_some_and(|f| f.at == at))).collect(),
             Which::NewAssignees => {
                 let of = form.and_then(|f| self.lists.get(f.at));
-                of.into_iter().flat_map(|l| l.people.iter()).map(|(login, name)| (person_words(login, name, ""), login.clone(), form.is_some_and(|f| f.assignees.contains(login)))).collect()
+                of.into_iter().flat_map(|l| l.people.iter()).map(|(login, name)| choice(person_words(login, name, ""), login.clone(), form.is_some_and(|f| f.assignees.contains(login)))).collect()
             }
             Which::NewLabels => {
                 let of = form.and_then(|f| self.lists.get(f.at));
-                of.into_iter().flat_map(|l| l.labels.iter()).filter_map(|l| l.str("name")).map(|name| (name.to_owned(), name.to_owned(), form.is_some_and(|f| f.labels.iter().any(|h| h == name)))).collect()
+                of.into_iter().flat_map(|l| l.labels.iter()).filter_map(|l| l.str("name")).map(|name| choice(name, name, form.is_some_and(|f| f.labels.iter().any(|h| h == name)))).collect()
             }
             Which::NewMilestone => {
                 let of = form.and_then(|f| self.lists.get(f.at));
                 let now = form.and_then(|f| f.milestone.clone()).unwrap_or_default();
-                std::iter::once(("No milestone".to_owned(), String::new(), now.is_empty())).chain(of.into_iter().flat_map(|l| l.milestones.iter()).map(|m| (m.clone(), m.clone(), *m == now))).collect()
+                std::iter::once(choice("No Milestone", "", now.is_empty())).chain(of.into_iter().flat_map(|l| l.milestones.iter()).map(|m| choice(m.clone(), m.clone(), *m == now))).collect()
             }
         }
     }
 
-    /// What a menu chose.
-    pub fn pick(&mut self, waker: &Waker, which: Which, value: &str) {
+    /// A control a head folded into its "…", as a line of it.
+    fn folded_line(&self, spot: &Spot) -> Option<Line> {
+        let (words, value) = match spot {
+            Spot::Ask => (self.ask_words(), "ask"),
+            Spot::Start if self.starting.is_some() => ("Getting Its Pictures…".into(), "start"),
+            Spot::Start if self.working_here() => ("Start Another".into(), "start"),
+            Spot::Start => ("Start a Workspace".into(), "start"),
+            Spot::OpenWorkspace => ("Open Its Workspace".into(), "open-workspace"),
+            Spot::Discard => ("Discard Draft".into(), "discard"),
+            Spot::Cancel => ("Cancel".into(), "cancel"),
+            Spot::CancelEdit => ("Cancel".into(), "cancel-edit"),
+            Spot::New => (NEW.into(), "new"),
+            Spot::Search => ("Search".into(), "search"),
+            _ => return None,
+        };
+        Some(choice(words, value, false))
+    }
+
+    /// "Ask the Agent to Look Into It", with the agent's name where the
+    /// window knows it.
+    fn ask_words(&self) -> String {
+        format!("Ask {} to Look Into It", self.agent.as_deref().unwrap_or("the Agent"))
+    }
+
+    /// A workspace of this computer works on the issue read, and its
+    /// Terminal can be gone to.
+    fn working_here(&self) -> bool {
+        self.chosen.and_then(|n| self.working(self.project, n)).is_some_and(|ws| ws.terminal.is_some())
+    }
+
+    /// What a menu chose; what it asks of the window, if anything.
+    pub fn pick(&mut self, waker: &Waker, which: Which, value: &str) -> Outcome {
         match which {
+            Which::Filters => {
+                let Some((key, value)) = value.split_once(':') else { return Outcome::Stay };
+                let Some((which, ..)) = FILTERS.iter().find(|(_, k, _)| *k == key) else { return Outcome::Stay };
+                return self.pick(waker, *which, value);
+            }
+            Which::Actions | Which::Page => {
+                let spot = match value {
+                    "ask" => Spot::Ask,
+                    "start" => Spot::Start,
+                    "open-workspace" => Spot::OpenWorkspace,
+                    "discard" => Spot::Discard,
+                    "cancel" => Spot::Cancel,
+                    "cancel-edit" => Spot::CancelEdit,
+                    "new" => Spot::New,
+                    "search" => Spot::Search,
+                    "edit" => {
+                        self.edit();
+                        return Outcome::Stay;
+                    }
+                    "close" | "close-not-planned" => {
+                        let extra = if value == "close" { Vec::new() } else { vec!["not-planned".to_owned()] };
+                        self.act(waker, "close", extra, "Closing…");
+                        return Outcome::Stay;
+                    }
+                    "reopen" => {
+                        self.act(waker, "reopen", Vec::new(), "Reopening…");
+                        return Outcome::Stay;
+                    }
+                    "web" => return self.on_github(),
+                    _ => return Outcome::Stay,
+                };
+                return self.press_on(waker, spot);
+            }
             Which::Project => {
                 self.scope = value.parse::<usize>().ok().filter(|at| *at < self.projects.len());
                 self.label = None;
@@ -1063,20 +1364,15 @@ impl IssuesPage {
                 self.chosen = None;
                 self.shown = None;
             }
-            Which::State => self.state = ["open", "closed", "all"].into_iter().find(|s| *s == value).unwrap_or("open"),
+            Which::State => self.state = STATES.iter().map(|(v, _)| *v).find(|s| *s == value).unwrap_or("open"),
             Which::Who => self.who = value.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(39).collect(),
             Which::Label => self.label = (!value.is_empty()).then(|| value.to_owned()),
             Which::Milestone => self.milestone = (!value.is_empty()).then(|| value.to_owned()),
             Which::Sort => self.sort = SORTS.iter().map(|(v, _)| *v).find(|v| *v == value).unwrap_or("newest"),
-            Which::Close => {
-                let extra = if value.is_empty() { Vec::new() } else { vec![value.to_owned()] };
-                self.act(waker, "close", extra, "Closing…");
-                return;
-            }
             Which::Labels => {
                 let on = !self.issue().is_some_and(|i| i.arr("labels").iter().any(|l| l.str("name") == Some(value)));
                 self.act(waker, "label", vec![value.to_owned(), if on { "on".into() } else { "off".into() }], "Changing its labels…");
-                return;
+                return Outcome::Stay;
             }
             Which::Assignees => {
                 let viewer = self.list().map(|l| l.viewer.clone()).unwrap_or_default();
@@ -1088,11 +1384,11 @@ impl IssuesPage {
                 } else {
                     self.act(waker, "assignee", vec![login, if on { "on".into() } else { "off".into() }], "Changing who it is assigned to…");
                 }
-                return;
+                return Outcome::Stay;
             }
             Which::SetMilestone => {
                 self.act(waker, "milestone", vec![value.to_owned()], "Changing its milestone…");
-                return;
+                return Outcome::Stay;
             }
             Which::NewProject => {
                 if let (Some(form), Ok(at)) = (&mut self.new, value.parse::<usize>())
@@ -1105,7 +1401,7 @@ impl IssuesPage {
                     form.assignees.clear();
                     form.milestone = None;
                 }
-                return;
+                return Outcome::Stay;
             }
             Which::NewAssignees | Which::NewLabels => {
                 if let Some(form) = &mut self.new {
@@ -1117,17 +1413,63 @@ impl IssuesPage {
                         None => held.push(value.to_owned()),
                     }
                 }
-                return;
+                return Outcome::Stay;
             }
             Which::NewMilestone => {
                 if let Some(form) = &mut self.new {
                     form.milestone = (!value.is_empty()).then(|| value.to_owned());
                 }
-                return;
+                return Outcome::Stay;
             }
         }
         self.list_scroll = 0;
         self.ask(waker);
+        Outcome::Stay
+    }
+
+    /// Edit, from the "…" of the issue read: its title and words in the
+    /// fields of a form.
+    fn edit(&mut self) {
+        if let Some(issue) = self.issue() {
+            self.editing = Some((TextField::new(issue.str("title").unwrap_or_default().to_owned(), false), Editor::chat(issue.str("body").unwrap_or_default().to_owned())));
+            self.focus = Some(Spot::EditTitle);
+            self.detail_scroll = 0;
+        }
+    }
+
+    /// GitHub's own page of the issue read.
+    fn on_github(&self) -> Outcome {
+        match self.issue().and_then(|i| i.str("url")).filter(|u| u.starts_with("https://github.com/")) {
+            Some(url) => Outcome::Open(url.to_owned()),
+            None => Outcome::Stay,
+        }
+    }
+
+    /// The selects of the row, in order: which each is, its words, and
+    /// whether it is set. The milestone's only where there are some.
+    fn selects(&self) -> Vec<(Which, String, bool)> {
+        let who = match self.who.as_str() {
+            "mine" => "Opened by Me".to_owned(),
+            "assigned" => "Assigned to Me".to_owned(),
+            "all" => "Anyone".to_owned(),
+            login => format!("Assigned to {login}"),
+        };
+        let project = self.scope.and_then(|at| self.projects.get(at)).map_or_else(|| "All Projects".to_owned(), |p| p.name.clone());
+        let mut all = vec![(Which::Project, project, self.scope.is_some()), (Which::Who, who, self.who != "all"), (Which::Label, self.label.clone().unwrap_or_else(|| "Any Label".into()), self.label.is_some())];
+        if self.milestone.is_some() || !self.all_milestones().is_empty() {
+            all.push((Which::Milestone, self.milestone.clone().unwrap_or_else(|| "Any Milestone".into()), self.milestone.is_some()));
+        }
+        let sort = SORTS.iter().find(|(v, _)| *v == self.sort).map_or("Newest", |(_, w)| *w);
+        all.push((Which::Sort, sort.to_owned(), false));
+        all
+    }
+
+    /// The row under the head: the tabs of open and closed, then the
+    /// selects.
+    fn with_row<R>(&self, selects: &[(Which, String, bool)], f: impl FnOnce(&page::Row<'_>) -> R) -> R {
+        let tabs = STATES.map(|(_, words)| Tab { words, count: None, bad: false });
+        let shown: Vec<page::Select<'_>> = selects.iter().map(|(_, words, set)| page::Select { words, set: *set }).collect();
+        f(&page::Row { tabs: &tabs, chosen: STATES.iter().position(|(v, _)| *v == self.state), selects: &shown, ..page::Row::default() })
     }
 
     /// The issue read, once it came.
@@ -1265,61 +1607,48 @@ impl IssuesPage {
         let p = |n: f64| px(n, scale);
         // The page stands in the window's middle, in its room (0.31).
         let sheet = room;
-        let title = Rect { x: sheet.x + p(PAD), y: sheet.y, width: p(400.), height: p(HEAD) };
-        // Esc in a cap last, New issue before it.
-        let close_w = the::close_wide(scale);
-        let close = Rect { x: sheet.x + sheet.width - p(14.) - close_w, y: sheet.y + (p(HEAD) - p(24.)) / 2, width: close_w, height: p(24.) };
-        let new_w = the::button_wide("New issue", true, scale);
-        let new = Rect { x: close.x - p(10.) - new_w, y: sheet.y + (p(HEAD) - p(28.)) / 2, width: new_w, height: p(28.) };
-        // The filters, under the head.
-        let bar_y = sheet.y + p(HEAD);
-        let control = p(28.);
-        let cy = bar_y + (p(BAR) - control) / 2;
-        let mut x = sheet.x + p(16.);
-        let room = sheet.x + sheet.width - p(16.);
-        let mut selects = Vec::new();
-        let state = match self.state {
-            "closed" => "Closed",
-            "all" => "Open and closed",
-            _ => "Open",
-        };
-        let who = match self.who.as_str() {
-            "mine" => "Opened by me".to_owned(),
-            "assigned" => "Assigned to me".to_owned(),
-            "all" => "Anyone".to_owned(),
-            login => format!("Assigned to {login}"),
-        };
-        let project = self.scope.and_then(|at| self.projects.get(at)).map_or_else(|| "All projects".to_owned(), |p| p.name.clone());
-        let sort = SORTS.iter().find(|(v, _)| *v == self.sort).map_or("Newest", |(_, w)| *w);
-        let mut wanted = vec![(Which::State, state.to_owned()), (Which::Project, project), (Which::Who, who), (Which::Label, self.label.clone().unwrap_or_else(|| "Any label".into())), (Which::Sort, sort.to_owned())];
-        if self.milestone.is_some() || !self.all_milestones().is_empty() {
-            wanted.push((Which::Milestone, self.milestone.clone().unwrap_or_else(|| "Any milestone".into())));
-        }
-        // The search gives up room before a filter goes out of sight.
-        let widths: Vec<i32> = wanted.iter().map(|(_, words)| (wide(Style::Quiet, words, scale) + p(40.)).clamp(p(84.), p(200.))).collect();
-        let needed: i32 = widths.iter().map(|w| w + p(6.)).sum();
-        let search = Rect { x, y: cy, width: (room - x - p(10.) - needed).clamp(p(160.), p(300.)), height: control };
-        x += search.width + p(10.);
-        for ((which, words), w) in wanted.into_iter().zip(widths) {
-            if x + w > room {
-                break;
+        // Its head: its name and what could not be read; the search, New
+        // Issue and ×. Where the search has no room beside the name, it
+        // takes the name's while it has the keys or holds words.
+        let typed = !self.search.value.is_empty() || !self.search.composing.is_empty();
+        let mut top = Top { said: self.head_bits(), search: true, typed, nameless: false };
+        let head_r = Rect { height: p(page::HEAD), ..sheet };
+        let mut head = top.with(|h| page::head_at(head_r, h, scale));
+        if head.folded.contains(&page::Part::Search) {
+            let searching = Top { nameless: true, typed: true, ..top.clone() };
+            if searching.with(|h| page::head_at(head_r, h, scale)).spots.rect(page::Part::Search).is_none() {
+                // No room for it even without the name: no "…" that
+                // offers nothing.
+                top.search = false;
+            } else if typed || self.focus == Some(Spot::Search) {
+                top.nameless = true;
             }
-            selects.push((which, Rect { x, y: cy, width: w, height: control }, words));
-            x += w + p(6.);
+            head = top.with(|h| page::head_at(head_r, h, scale));
         }
-        let body_y = bar_y + p(BAR);
-        let list_w = ((sheet.width as f64 * 0.42) as i32).clamp(p(240.), p(460.));
-        let list = Rect { x: sheet.x, y: body_y, width: list_w, height: sheet.y + sheet.height - body_y };
-        let detail = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height: list.height };
+        // The one row under it: open or closed, and the filters.
+        let selects = self.selects();
+        let row_r = Rect { y: sheet.y + p(page::HEAD), height: p(page::TAB_ROW), ..sheet };
+        let row = self.with_row(&selects, |r| page::row_at(row_r, r, scale));
+        let body_y = row_r.y + row_r.height;
+        let height = (sheet.y + sheet.height - body_y).max(0);
+        let list_w = ((sheet.width as f64 * 0.42) as i32).clamp(p(240.), p(LIST));
+        let list = Rect { x: sheet.x, y: body_y, width: list_w, height };
+        let mut pane = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height };
+        // The notice stands at the foot of the right, under what scrolls.
+        let notice = self.note().map(|(tone, words, icon)| {
+            pane.height = (pane.height - p(page::NOTICE)).max(0);
+            let r = Rect { y: pane.y + pane.height, height: p(page::NOTICE), ..pane };
+            (page::notice_at(r, &Notice { tone, icon, words: &words, ..Notice::default() }, scale), tone, words, icon)
+        });
         let mut rows = Vec::new();
-        let mut y = list.y + p(8.) - self.list_scroll;
+        let mut y = list.y + p(6.) - self.list_scroll;
         let mut drafts = Vec::new();
         for draft in self.drafts_here() {
             let id = draft.str("id").unwrap_or_default().to_owned();
             drafts.push((id, Rect { x: list.x + p(8.), y, width: list.width - p(16.), height: p(ROW) }));
             y += p(ROW + 2.);
         }
-        let top = y + self.list_scroll;
+        let first = y + self.list_scroll;
         let merged = self.merged();
         for (at, issue) in &merged {
             let Some(n) = issue.num("number") else { continue };
@@ -1328,12 +1657,30 @@ impl IssuesPage {
         }
         let (total, more_there) = self.total();
         let more = (!merged.is_empty() && (more_there || total > merged.len() as u64)).then(|| Rect { x: list.x + p(8.), y: y + p(4.), width: list.width - p(16.), height: p(32.) });
-        let mut layout = Layout { sheet, title, new, close, search, selects, list, detail, rows, more, drafts, top, parts: Vec::new(), scale };
+        let mut layout = Layout { sheet, top, head, selects, row, list, pane, detail: pane, inner: None, notice, rows, more, drafts, first, parts: Vec::new(), scale };
         match &self.new {
             Some(form) => self.lay_out_new(form, &mut layout),
+            None if self.editing.is_some() => self.lay_out_edit(&mut layout),
             None => self.lay_out_issue(&mut layout),
         }
         layout
+    }
+
+    /// A head in the detail, its left at the detail's words: as wide as
+    /// they are, its controls ending where they end.
+    fn inner_rect(l: &Layout, y: i32, height: f64) -> Rect {
+        let p = |n: f64| px(n, l.scale);
+        Rect { x: l.pane.x + p(PAD - 18.), y, width: l.pane.width - 2 * p(PAD) + p(18. + 14.), height: p(height) }
+    }
+
+    /// A form's head, which stays in sight with what scrolls under it.
+    fn form_head(l: &mut Layout, inner: Inner) -> i32 {
+        let top = l.pane.y + px(8., l.scale);
+        let r = Self::inner_rect(l, top, page::HEAD);
+        l.inner = Some((inner.with(|h| page::head_at(r, h, l.scale)), inner));
+        let head_end = top + px(page::HEAD + 6., l.scale);
+        l.detail = Rect { y: head_end, height: (l.pane.y + l.pane.height - head_end).max(0), ..l.pane };
+        head_end + px(4., l.scale)
     }
 
     fn lay_out_issue(&self, l: &mut Layout) {
@@ -1341,17 +1688,18 @@ impl IssuesPage {
         let p = |n: f64| px(n, scale);
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
-        let mut y = l.detail.y + p(18.) - self.detail_scroll;
-        let say = |words: &str, tone: Tone, style: Style, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
+        let mut y = l.detail.y + p(12.) - self.detail_scroll;
+        let say = |words: &str, ink: Ink, style: Style, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
             for said in lines_of(words, style, room, 6, scale) {
-                parts.push((Part::Words(said, tone, style), Rect { x, y: *y, width: room, height: p(LINE) }));
+                parts.push((Part::Words(said, ink, style), Rect { x, y: *y, width: room, height: p(LINE) }));
                 *y += p(LINE);
             }
         };
         let (n, told) = match (&self.shown, self.chosen) {
             (Some((n, told)), Some(chosen)) if *n == chosen => (*n, told),
             (_, Some(_)) => {
-                say("Reading…", Tone::Tertiary, Style::Message, &mut y, &mut l.parts);
+                y += p(8.);
+                say("Reading…", Ink::Tertiary, Style::Message, &mut y, &mut l.parts);
                 return;
             }
             _ => return,
@@ -1359,114 +1707,74 @@ impl IssuesPage {
         let issue = match told {
             Ok(told) => told.get("issue").cloned().unwrap_or_default(),
             Err(why) => {
-                say(why, Tone::Error, Style::Message, &mut y, &mut l.parts);
+                y += p(8.);
+                say(why, Ink::Error, Style::Message, &mut y, &mut l.parts);
                 y += p(10.);
-                let w = wide(Style::Tab, "Try Again", scale) + p(28.);
+                let w = the::button_wide("Try Again", false, scale);
                 l.parts.push((Part::Button(Spot::Retry, "Try Again".into(), Look::Plain), Rect { x, y, width: w, height: p(BUTTON) }));
                 return;
             }
         };
-        // Its title, with Edit at its right; or the title and words being
-        // changed, with Save and Cancel.
-        let editing = self.editing.is_some();
-        let edit_w = the::button_wide("Edit", false, scale);
-        if editing {
-            l.parts.push((Part::Field(Spot::EditTitle, "What is wrong or wanted, in a line"), Rect { x, y, width: room, height: p(30.) }));
-            y += p(38.);
-            let body_h = self.editing.as_ref().map_or(p(160.), |(_, body)| body.height(room - p(20.), scale)).clamp(p(120.), p(320.));
-            l.parts.push((Part::Field(Spot::EditBody, "Steps to see it, and what you expected"), Rect { x, y, width: room, height: body_h + p(16.) }));
-            y += body_h + p(24.);
-            let mut bx = x;
-            for (spot, words, look) in [(Spot::SaveEdit, if self.busy.is_some() { "Saving…" } else { "Save" }, Look::Primary), (Spot::CancelEdit, "Cancel", Look::Plain)] {
-                let w = the::button_wide(words, false, scale);
-                l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(28.) }));
-                bx += w + p(8.);
-            }
-            y += p(36.);
-        } else {
-            let lines = lines_of(issue.str("title").unwrap_or_default(), Style::Dialog, room - edit_w - p(10.), 3, scale);
-            l.parts.push((Part::Button(Spot::Edit, "Edit".into(), Look::Plain), Rect { x: x + room - edit_w, y, width: edit_w, height: p(26.) }));
-            for line in lines {
-                l.parts.push((Part::Title(line), Rect { x, y, width: room - edit_w - p(10.), height: p(26.) }));
-                y += p(26.);
-            }
-        }
-        y += p(4.);
+        // Its head: its title over its state, and what a person does with
+        // it, the one blue among them.
         let open = issue.str("state") == Some("open");
-        let state = if open { "Open" } else if issue.str("reason") == Some("not_planned") { "Closed as not planned" } else { "Closed" };
-        let state_w = wide(Style::Pill, state, scale) + p(16.);
-        l.parts.push((Part::State(open, state.into()), Rect { x, y, width: state_w, height: p(20.) }));
+        let state = if open { "Open" } else if issue.str("reason") == Some("not_planned") { "Closed as Not Planned" } else { "Closed" };
         let project = self.projects.get(self.project).map_or("", |p| p.name.as_str());
         let facts = format!("#{n} · {project} · opened {} by {}", ago(issue.num("created").unwrap_or(0.)), issue.str("author").unwrap_or_default());
-        l.parts.push((Part::Words(fit(&facts, Style::Message, room - state_w - p(8.), scale), Tone::Secondary, Style::Message), Rect { x: x + state_w + p(8.), y, width: room - state_w - p(8.), height: p(20.) }));
-        y += p(30.);
-        // Who, which labels, which milestone: each changed in its menu.
-        let key_w = p(84.);
+        let title = issue.str("title").unwrap_or_default().to_owned();
+        let mut inner = Inner::Issue { title: title.clone(), state: state.into(), open, facts, ask: self.ask_words(), working: self.working_here(), starting: self.starting == Some(n), pill: true };
+        let r = Self::inner_rect(l, y, page::HEAD_TWO);
+        let mut laid = inner.with(|h| page::head_at(r, h, scale));
+        if laid.spots.rect(page::Part::Ahead).is_none() {
+            // No room for the pill: its state goes into the words.
+            if let Inner::Issue { pill, .. } = &mut inner {
+                *pill = false;
+            }
+            laid = inner.with(|h| page::head_at(r, h, scale));
+        }
+        // A title cut to its room says itself whole under the pointer.
+        if laid.shown(page::Part::Name).is_some_and(|shown| shown != title) {
+            laid.spots.tips.push((page::Part::Name, title));
+        }
+        l.inner = Some((laid, inner));
+        y += p(page::HEAD_TWO + 10.);
+        // Who, which labels, which milestone: each changed in its menu, a
+        // row of 30 each.
+        let key_w = p(KEY);
         let vx = x + key_w;
         let vw = room - key_w;
+        let row = p(30.);
+        let at = |y: i32, high: f64| y + (row - p(high)) / 2;
         let assignees: Vec<String> = issue.arr("assignees").iter().filter_map(J::as_str).map(str::to_owned).collect();
-        l.parts.push((Part::Key("Assignees".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        l.parts.push((Part::Key("Assignees".into()), Rect { x, y, width: key_w, height: row }));
         let people_w: i32 = assignees.iter().map(|a| wide(Style::Message, a, scale) + p(30.)).sum();
         if !assignees.is_empty() {
-            l.parts.push((Part::People(assignees.clone()), Rect { x: vx, y, width: people_w.min(vw), height: p(24.) }));
+            l.parts.push((Part::People(assignees.clone()), Rect { x: vx, y: at(y, 24.), width: people_w.min(vw), height: p(24.) }));
         }
         let add_w = wide(Style::Message, "+ Anyone", scale) + p(16.);
-        l.parts.push((Part::Add(Which::Assignees, "+ Anyone".into()), Rect { x: vx + people_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
-        y += p(30.);
-        l.parts.push((Part::Key("Labels".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        l.parts.push((Part::Add(Which::Assignees, "+ Anyone".into()), Rect { x: vx + people_w.min(vw - add_w).max(0), y: at(y, 22.), width: add_w, height: p(22.) }));
+        y += row;
+        l.parts.push((Part::Key("Labels".into()), Rect { x, y, width: key_w, height: row }));
         let pills: Vec<(String, String)> = issue.arr("labels").iter().filter_map(|l| Some((l.str("name")?.to_owned(), l.str("color").unwrap_or("888888").to_owned()))).collect();
         let pills_w = self.pills_width(&issue, scale);
         if !pills.is_empty() {
-            l.parts.push((Part::Pills(pills), Rect { x: vx, y, width: pills_w.min(vw), height: p(24.) }));
+            l.parts.push((Part::Pills(pills), Rect { x: vx, y: at(y, 24.), width: pills_w.min(vw), height: p(24.) }));
         }
         let add_w = wide(Style::Message, "+ Label", scale) + p(16.);
-        l.parts.push((Part::Add(Which::Labels, "+ Label".into()), Rect { x: vx + pills_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
-        y += p(30.);
-        l.parts.push((Part::Key("Milestone".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        l.parts.push((Part::Add(Which::Labels, "+ Label".into()), Rect { x: vx + pills_w.min(vw - add_w).max(0), y: at(y, 22.), width: add_w, height: p(22.) }));
+        y += row;
+        l.parts.push((Part::Key("Milestone".into()), Rect { x, y, width: key_w, height: row }));
         let milestone = issue.str("milestone").filter(|m| !m.is_empty()).unwrap_or("None").to_owned();
         let pick_w = (wide(Style::Quiet, &milestone, scale) + p(40.)).min(vw);
-        l.parts.push((Part::Pick(Which::SetMilestone, milestone), Rect { x: vx, y: y - p(2.), width: pick_w, height: p(26.) }));
-        y += p(32.);
+        l.parts.push((Part::Pick(Which::SetMilestone, milestone), Rect { x: vx, y: at(y, 26.), width: pick_w, height: p(26.) }));
+        y += row + p(4.);
         if let Some(ws) = self.working(self.project, n) {
-            say(&format!("Worked on in {}", ws.name), Tone::Secondary, Style::Message, &mut y, &mut l.parts);
+            say(&format!("Worked on in {}", ws.name), Ink::Secondary, Style::Message, &mut y, &mut l.parts);
             y += p(4.);
         }
-        y += p(6.);
-        // What a person does with it: one verb for the agent, with its name.
-        let ask = format!("Ask {} to look into it", self.agent.as_deref().unwrap_or("the agent"));
-        let mut buttons: Vec<(Spot, String, Look)> = Vec::new();
-        if self.working(self.project, n).is_some_and(|ws| ws.terminal.is_some()) {
-            buttons.push((Spot::OpenWorkspace, "Open its workspace".into(), Look::Primary));
-            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting its pictures…".into() } else { "Start another".into() }, Look::Plain));
-        } else {
-            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting its pictures…".into() } else { "Start a workspace".into() }, Look::Primary));
-        }
-        buttons.push((Spot::Ask, ask, Look::Plain));
-        buttons.push((Spot::Toggle, if open { "Close…".into() } else { "Reopen".into() }, Look::Plain));
-        buttons.push((Spot::Web, "Open on GitHub".into(), Look::Quiet));
-        let mut bx = x;
-        for (spot, words, look) in buttons {
-            let w = the::button_wide(&words, matches!(spot, Spot::Start), scale);
-            if bx + w > x + room && bx > x {
-                y += p(28. + 8.);
-                bx = x;
-            }
-            l.parts.push((Part::Button(spot, words, look), Rect { x: bx, y, width: w, height: p(28.) }));
-            bx += w + p(8.);
-        }
-        y += p(28. + 8.);
-        if let Some(busy) = &self.busy {
-            say(busy, Tone::Tertiary, Style::Message, &mut y, &mut l.parts);
-        } else if let Some((notice, _)) = self.notice.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(8)) {
-            let error = !notice.ends_with('.') || notice.starts_with("GitHub") || notice.contains("not ");
-            say(notice, if error { Tone::Error } else { Tone::Open }, Style::Message, &mut y, &mut l.parts);
-        }
-        if editing {
-            return;
-        }
-        y += p(12.);
+        y += p(10.);
         l.parts.push((Part::Rule, Rect { x, y, width: room, height: p(1.).max(1) }));
-        y += p(16.);
+        y += p(15.);
         // Its words, its pictures, and what was said since.
         let laid = self.laid_for(n, &issue, room, scale);
         let mut at = 0;
@@ -1477,7 +1785,7 @@ impl IssuesPage {
             }
         };
         if issue.str("body").unwrap_or_default().trim().is_empty() {
-            say("No description.", Tone::Tertiary, Style::Message, &mut y, &mut l.parts);
+            say("No description.", Ink::Tertiary, Style::Message, &mut y, &mut l.parts);
             y += p(10.);
         } else {
             put(at, &mut y, &mut l.parts);
@@ -1515,24 +1823,43 @@ impl IssuesPage {
                 (t, e) => format!("{t} comments; the first {e} are on GitHub"),
             };
             // A list's caption, in the third ink.
-            l.parts.push((Part::Words(words, Tone::Tertiary, Style::Caption), Rect { x, y, width: room, height: p(18.) }));
+            l.parts.push((Part::Words(words, Ink::Tertiary, Style::Caption), Rect { x, y, width: room, height: p(18.) }));
             y += p(26.);
         }
         for comment in comments {
             let who = format!("{} · {}", comment.str("author").unwrap_or_default(), ago(comment.num("created").unwrap_or(0.)));
-            l.parts.push((Part::Words(who, Tone::Secondary, Style::Quiet), Rect { x, y, width: room, height: p(LINE) }));
+            l.parts.push((Part::Words(who, Ink::Secondary, Style::Quiet), Rect { x, y, width: room, height: p(LINE) }));
             y += p(LINE + 4.);
             put(at, &mut y, &mut l.parts);
             at += 1;
             pictures(comment, &mut y, &mut l.parts, &mut picture);
             y += p(6.);
         }
-        y += p(8.);
-        let comment_h = self.comment.height(room - p(20.), scale).clamp(p(60.), p(200.));
+        y += p(6.);
+        let comment_h = self.comment.height(room - p(20.), scale).clamp(p(50.), p(200.));
         l.parts.push((Part::Field(Spot::Comment, "Write a comment"), Rect { x, y, width: room, height: comment_h + p(16.) }));
         y += comment_h + p(24.);
-        let w = wide(Style::Tab, "Comment", scale) + p(28.);
+        // Its keys in its face: ⌘↩ in the field sends it too.
+        let w = the::keyed_wide("Comment", false, the::COMMAND_RETURN_KEY, scale);
         l.parts.push((Part::Button(Spot::Send, "Comment".into(), Look::Plain), Rect { x, y, width: w, height: p(BUTTON) }));
+    }
+
+    /// The issue read being changed: its title and words, each a row of
+    /// the form under its head of Cancel and Save.
+    fn lay_out_edit(&self, l: &mut Layout) {
+        let scale = l.scale;
+        let p = |n: f64| px(n, scale);
+        let mut y = Self::form_head(l, Inner::Edit { saving: self.busy.is_some() }) - self.detail_scroll;
+        let Some((_, body)) = &self.editing else { return };
+        let x = l.detail.x + p(PAD);
+        let room = l.detail.width - 2 * p(PAD);
+        let (fx, fw) = (x + p(LABEL), (room - p(LABEL)).min(p(FORM)).max(0));
+        l.parts.push((Part::Key("Title".into()), Rect { x, y, width: p(LABEL), height: p(30.) }));
+        l.parts.push((Part::Field(Spot::EditTitle, "What is wrong or wanted, in a line"), Rect { x: fx, y, width: fw, height: p(30.) }));
+        y += p(44.);
+        let body_h = body.height(fw - p(20.), scale).clamp(p(134.), p(320.));
+        l.parts.push((Part::Key("Description".into()), Rect { x, y, width: p(LABEL), height: p(30.) }));
+        l.parts.push((Part::Field(Spot::EditBody, "Steps to see it, and what you expected"), Rect { x: fx, y, width: fw, height: body_h + p(16.) }));
     }
 
     /// The heights of the issue's words and its comments' laid out for a
@@ -1551,97 +1878,68 @@ impl IssuesPage {
     fn lay_out_new(&self, form: &NewIssue, l: &mut Layout) {
         let scale = l.scale;
         let p = |n: f64| px(n, scale);
+        // Its head: its name and its project's select; Cancel and the blue
+        // Make Issue.
+        let project = self.projects.get(form.at).map_or_else(|| "Choose a Project".to_owned(), |p| p.name.clone());
+        let mut y = Self::form_head(l, Inner::New { project: project.clone(), sending: form.sending, draft: form.draft.is_some() }) - self.detail_scroll;
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
-        let mut y = l.detail.y + p(18.) - self.detail_scroll;
-        // Its project, chosen in its menu where there are several.
-        let title_w = wide(Style::Dialog, "New issue", scale) + p(14.);
-        l.parts.push((Part::Title("New issue".into()), Rect { x, y, width: title_w, height: p(28.) }));
-        let project = self.projects.get(form.at).map_or_else(|| "Choose a project".to_owned(), |p| p.name.clone());
-        let pick_w = (wide(Style::Quiet, &project, scale) + p(40.)).min(room - title_w);
-        l.parts.push((Part::Pick(Which::NewProject, project), Rect { x: x + title_w, y: y + p(1.), width: pick_w, height: p(26.) }));
-        y += p(42.);
         if let Some((_, by)) = &form.draft {
-            let words = format!("Drafted by {}. Nothing goes to GitHub until you press Make issue.", crate::tasks::made_by(by));
+            let words = format!("Drafted by {}. Nothing goes to GitHub until you press Make Issue.", crate::tasks::made_by(by));
             for said in lines_of(&words, Style::Message, room, 3, scale) {
-                l.parts.push((Part::Words(said, Tone::Secondary, Style::Message), Rect { x, y: y - p(8.), width: room, height: p(LINE) }));
+                l.parts.push((Part::Words(said, Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
                 y += p(LINE);
             }
             y += p(12.);
         }
-        l.parts.push((Part::Caption("Title".into()), Rect { x, y, width: room, height: p(18.) }));
-        y += p(19.);
-        l.parts.push((Part::Words("What is wrong or wanted, in a line.".into(), Tone::Tertiary, Style::Note), Rect { x, y, width: room, height: p(16.) }));
-        y += p(22.);
-        l.parts.push((Part::Field(Spot::Title, "The checkout button does nothing"), Rect { x, y, width: room, height: p(30.) }));
+        // A field a row: its name at the left.
+        let (fx, fw) = (x + p(LABEL), (room - p(LABEL)).min(p(FORM)).max(0));
+        let key = |words: &str, y: i32, parts: &mut Vec<(Part, Rect)>| parts.push((Part::Key(words.into()), Rect { x, y, width: p(LABEL), height: p(30.) }));
+        // Where its head has no room for its project, it is a row here.
+        if l.inner.as_ref().is_some_and(|(laid, inner)| inner.pick(laid, scale).is_none()) {
+            key("Project", y, &mut l.parts);
+            l.parts.push((Part::Pick(Which::NewProject, project.clone()), Rect { x: fx, y: y + p(2.), width: (wide(Style::Quiet, &project, scale) + p(40.)).min(fw), height: p(26.) }));
+            y += p(40.);
+        }
+        key("Title", y, &mut l.parts);
+        l.parts.push((Part::Field(Spot::Title, "What is wrong or wanted, in a line"), Rect { x: fx, y, width: fw, height: p(30.) }));
         y += p(44.);
-        l.parts.push((Part::Caption("Description".into()), Rect { x, y, width: room, height: p(18.) }));
-        y += p(19.);
-        l.parts.push((Part::Words("Markdown, as GitHub reads it: what happens, what should, and how to see it.".into(), Tone::Tertiary, Style::Note), Rect { x, y, width: room, height: p(16.) }));
-        y += p(22.);
-        let body_h = form.body.height(room - p(20.), scale).clamp(p(140.), p(320.));
-        l.parts.push((Part::Field(Spot::Body, "Steps to see it, and what you expected"), Rect { x, y, width: room, height: body_h + p(16.) }));
-        y += body_h + p(26.);
+        key("Description", y, &mut l.parts);
+        let body_h = form.body.height(fw - p(20.), scale).clamp(p(134.), p(320.));
+        l.parts.push((Part::Field(Spot::Body, "Steps to see it, and what you expected"), Rect { x: fx, y, width: fw, height: body_h + p(16.) }));
+        y += body_h + p(30.);
         // Its people, labels and milestone, each from its menu.
-        let key_w = p(84.);
-        let vx = x + key_w;
-        let vw = room - key_w;
-        l.parts.push((Part::Key("Assignees".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        key("Assignees", y - p(3.), &mut l.parts);
         let people_w: i32 = form.assignees.iter().map(|a| wide(Style::Message, a, scale) + p(30.)).sum();
         if !form.assignees.is_empty() {
-            l.parts.push((Part::People(form.assignees.clone()), Rect { x: vx, y, width: people_w.min(vw), height: p(24.) }));
+            l.parts.push((Part::People(form.assignees.clone()), Rect { x: fx, y, width: people_w.min(fw), height: p(24.) }));
         }
         let add_w = wide(Style::Message, "+ Add", scale) + p(16.);
-        l.parts.push((Part::Add(Which::NewAssignees, "+ Add".into()), Rect { x: vx + people_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
-        y += p(30.);
-        l.parts.push((Part::Key("Labels".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        l.parts.push((Part::Add(Which::NewAssignees, "+ Add".into()), Rect { x: fx + people_w.min(fw - add_w).max(0), y: y + p(1.), width: add_w, height: p(22.) }));
+        y += p(42.);
+        key("Labels", y - p(3.), &mut l.parts);
         let colours = self.lists.get(form.at).map(|l| l.labels.clone()).unwrap_or_default();
         let pills: Vec<(String, String)> = form.labels.iter().map(|name| (name.clone(), colours.iter().find(|l| l.str("name") == Some(name.as_str())).and_then(|l| l.str("color")).unwrap_or("888888").to_owned())).collect();
         let pills_w: i32 = form.labels.iter().map(|name| wide(Style::Note, name, scale) + px(18., scale)).sum();
         if !pills.is_empty() {
-            l.parts.push((Part::Pills(pills), Rect { x: vx, y, width: pills_w.min(vw), height: p(24.) }));
+            l.parts.push((Part::Pills(pills), Rect { x: fx, y, width: pills_w.min(fw), height: p(24.) }));
         }
         let add_w = wide(Style::Message, "+ Add", scale) + p(16.);
-        l.parts.push((Part::Add(Which::NewLabels, "+ Add".into()), Rect { x: vx + pills_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
-        y += p(30.);
-        l.parts.push((Part::Key("Milestone".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        l.parts.push((Part::Add(Which::NewLabels, "+ Add".into()), Rect { x: fx + pills_w.min(fw - add_w).max(0), y: y + p(1.), width: add_w, height: p(22.) }));
+        y += p(42.);
+        key("Milestone", y - p(2.), &mut l.parts);
         let milestone = form.milestone.clone().unwrap_or_else(|| "None".into());
-        let pick_w = (wide(Style::Quiet, &milestone, scale) + p(40.)).min(vw);
-        l.parts.push((Part::Pick(Which::NewMilestone, milestone), Rect { x: vx, y: y - p(2.), width: pick_w, height: p(26.) }));
-        y += p(40.);
-        if let Some(why) = &form.refused {
-            for said in lines_of(why, Style::Message, room, 3, scale) {
-                l.parts.push((Part::Words(said, Tone::Error, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
-                y += p(LINE);
-            }
-            y += p(8.);
-        }
-        let mut buttons = vec![(Spot::Make, if form.sending { "Making…" } else { "Make issue" }, Look::Primary), (Spot::Cancel, "Cancel", Look::Plain)];
-        if form.draft.is_some() {
-            buttons.push((Spot::Discard, "Discard draft", Look::Plain));
-        }
-        // At the right, the one that makes it last.
-        let mut bx = x + room;
-        for (spot, words, look) in buttons {
-            let w = the::button_wide(words, false, scale);
-            bx -= w;
-            l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(28.) }));
-            bx -= p(8.);
-        }
+        let pick_w = (wide(Style::Quiet, &milestone, scale) + p(40.)).min(fw);
+        l.parts.push((Part::Pick(Which::NewMilestone, milestone), Rect { x: fx, y, width: pick_w, height: p(26.) }));
     }
 
     fn at(&self, l: &Layout, x: f64, y: f64) -> Option<Spot> {
-        if l.close.contains(x, y) {
-            return Some(Spot::Close);
+        let (xi, yi) = (x as i32, y as i32);
+        if let Some(part) = l.head.spots.at(xi, yi) {
+            return Top::spot(part);
         }
-        if l.new.contains(x, y) {
-            return Some(Spot::New);
-        }
-        if l.search.contains(x, y) {
-            return Some(Spot::Search);
-        }
-        if let Some((which, r, _)) = l.selects.iter().find(|(_, r, _)| r.contains(x, y)) {
-            return Some(Spot::Select(*which, *r));
+        if let Some(part) = l.row.spots.at(xi, yi) {
+            return Self::row_spot(l, part);
         }
         if l.list.contains(x, y) {
             if let Some((id, _)) = l.drafts.iter().find(|(_, r)| r.contains(x, y)) {
@@ -1651,6 +1949,20 @@ impl IssuesPage {
                 return Some(Spot::More);
             }
             return l.rows.iter().find(|(_, r)| r.contains(x, y)).map(|((at, n), _)| Spot::Row(*at, *n));
+        }
+        if !l.pane.contains(x, y) {
+            return None;
+        }
+        // The issue's head scrolls with the rest; a form's stays.
+        if let Some((laid, inner)) = &l.inner
+            && (inner.stays() || l.detail.contains(x, y))
+        {
+            if let Some(r) = inner.pick(laid, l.scale).filter(|r| r.contains(x, y)) {
+                return Some(Spot::Select(Which::NewProject, r));
+            }
+            if let Some(part) = laid.spots.at(xi, yi) {
+                return inner.spot(part);
+            }
         }
         if !l.detail.contains(x, y) {
             return None;
@@ -1663,9 +1975,27 @@ impl IssuesPage {
         })
     }
 
+    /// What a part of the row is pressed as.
+    fn row_spot(l: &Layout, part: page::Part) -> Option<Spot> {
+        match part {
+            page::Part::Tab(i) => STATES.get(i).map(|(state, _)| Spot::Tab(state)),
+            page::Part::MoreTabs => Some(Spot::MoreTabs),
+            page::Part::Filters => Some(Spot::Filters),
+            page::Part::Select(i) => Some(Spot::Select(l.selects.get(i)?.0, l.row.spots.rect(part)?)),
+            _ => None,
+        }
+    }
+
+    /// Which part of a head or of the row the pointer is over, which is
+    /// held down and which has the keys, by the spots they are.
+    fn lit(&self, spots: &page::Spots, spot_of: impl Fn(page::Part) -> Option<Spot>) -> Lit {
+        let find = |want: &Option<Spot>| want.as_ref().and_then(|want| spots.parts.iter().map(|(part, _)| *part).find(|part| spot_of(*part).as_ref() == Some(want)));
+        Lit { hover: find(&self.hover), pressed: find(&self.pressed), keys: find(&self.focus) }
+    }
+
     fn field_rect(&self, l: &Layout, spot: &Spot) -> Option<Rect> {
         if *spot == Spot::Search {
-            return Some(l.search);
+            return l.head.spots.rect(page::Part::Search);
         }
         l.parts.iter().find(|(part, _)| matches!(part, Part::Field(s, _) if s == spot)).map(|(_, r)| *r)
     }
@@ -1674,17 +2004,28 @@ impl IssuesPage {
         Rect { x: r.x + px(10., scale), y: r.y + px(8., scale), width: r.width - px(20., scale), height: r.height - px(16., scale) }
     }
 
-    /// The controls Tab goes through.
+    /// The controls Tab goes through, in order: the search, the row's
+    /// selects, the detail's head left to right, then the rest.
     fn controls(&self, l: &Layout) -> Vec<Spot> {
-        let mut all = vec![Spot::Search];
-        all.extend(l.selects.iter().map(|(w, r, _)| Spot::Select(*w, *r)));
+        let mut all = Vec::new();
+        if l.head.spots.rect(page::Part::Search).is_some() {
+            all.push(Spot::Search);
+        }
+        all.extend(l.row.spots.parts.iter().filter(|(part, _)| matches!(part, page::Part::Select(_))).filter_map(|(part, _)| Self::row_spot(l, *part)));
+        if let Some((laid, inner)) = &l.inner {
+            let mut head: Vec<(Rect, Spot)> = laid.spots.parts.iter().filter_map(|(part, r)| inner.spot(*part).map(|spot| (*r, spot))).collect();
+            if let Some(r) = inner.pick(laid, l.scale) {
+                head.push((r, Spot::Select(Which::NewProject, r)));
+            }
+            head.sort_by_key(|(r, _)| r.x);
+            all.extend(head.into_iter().map(|(_, spot)| spot));
+        }
         all.extend(l.parts.iter().filter_map(|(part, r)| match part {
             Part::Button(spot, ..) | Part::Field(spot, _) => Some(spot.clone()),
             Part::Pick(which, _) | Part::Add(which, _) => Some(Spot::Select(*which, *r)),
             _ => None,
         }));
-        if self.total().1 && let Some(r) = l.more {
-            let _ = r;
+        if self.total().1 && l.more.is_some() {
             all.push(Spot::More);
         }
         all
@@ -1730,7 +2071,7 @@ impl IssuesPage {
                             if let (Some(a), Some(b)) = (pressed, spot)
                                 && a == b
                             {
-                                return self.press(view, a, &l);
+                                return self.press(&waker, a, &l);
                             }
                         }
                     }
@@ -1767,9 +2108,9 @@ impl IssuesPage {
                         return Outcome::Stay;
                     }
                     if let Some(form) = &mut self.new {
+                        // The notice line says to press it again.
                         if form.typed() && !form.leaving && !form.sending {
                             form.leaving = true;
-                            form.refused = Some("Press Esc again to leave this issue unmade: what you wrote goes.".into());
                         } else {
                             self.new = None;
                         }
@@ -1817,7 +2158,7 @@ impl IssuesPage {
                     }
                     Some(Spot::EditBody) => {
                         if enter && held == modifiers::COMMAND {
-                            return self.press(view, Spot::SaveEdit, &l);
+                            return self.press(&waker, Spot::SaveEdit, &l);
                         }
                         if let (Some(r), Some((_, body))) = (self.field_rect(&l, &Spot::EditBody), &mut self.editing) {
                             body.key(view, key, Self::inner(r, scale), scale);
@@ -1825,7 +2166,7 @@ impl IssuesPage {
                     }
                     Some(spot @ (Spot::Comment | Spot::Body)) => {
                         if enter && held == modifiers::COMMAND {
-                            return self.press(view, if spot == Spot::Comment { Spot::Send } else { Spot::Make }, &l);
+                            return self.press(&waker, if spot == Spot::Comment { Spot::Send } else { Spot::Make }, &l);
                         }
                         if let Some(r) = self.field_rect(&l, &spot) {
                             let inner = Self::inner(r, scale);
@@ -1841,7 +2182,7 @@ impl IssuesPage {
                             }
                         }
                     }
-                    Some(spot) if (enter || key.code == 0x31) && held == 0 => return self.press(view, spot, &l),
+                    Some(spot) if (enter || key.code == 0x31) && held == 0 => return self.press(&waker, spot, &l),
                     _ if self.new.is_none() && held == 0 && matches!(key.code, 0x7e | 0x7d) => self.move_chosen(&waker, key.code == 0x7d),
                     _ => {}
                 }
@@ -1909,7 +2250,7 @@ impl IssuesPage {
         let inner = Self::inner(r, scale);
         let line = Rect { x: r.x + px(10., scale), width: r.width - px(20., scale), ..r };
         match spot {
-            Spot::Search if m.kind == MouseKind::Down => self.search.locate_in(Style::Quiet, m.x, line, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks),
+            Spot::Search if m.kind == MouseKind::Down => self.search.locate_in(Style::Quiet, m.x, page::search_inner(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks),
             Spot::Title if m.kind == MouseKind::Down => {
                 if let Some(form) = &mut self.new {
                     form.title.locate_in(Style::Quiet, m.x, line, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
@@ -1956,8 +2297,35 @@ impl IssuesPage {
         }
     }
 
-    fn press(&mut self, view: View, spot: Spot, l: &Layout) -> Outcome {
-        let waker = view.waker();
+    /// A press: the menus of the heads and the row open where they are;
+    /// the rest is done as wherever it was asked from.
+    fn press(&mut self, waker: &Waker, spot: Spot, l: &Layout) -> Outcome {
+        match spot {
+            Spot::Actions => {
+                let Some((laid, inner)) = &l.inner else { return Outcome::Stay };
+                self.focus = None;
+                self.folded = laid.folded.iter().filter_map(|part| inner.spot(*part)).collect();
+                Outcome::Menu(Which::Actions, laid.spots.rect(page::Part::More).unwrap_or_default())
+            }
+            Spot::PageMore => {
+                self.focus = None;
+                self.folded = l.head.folded.iter().filter_map(|part| Top::spot(*part)).collect();
+                Outcome::Menu(Which::Page, l.head.spots.rect(page::Part::More).unwrap_or_default())
+            }
+            Spot::MoreTabs => {
+                self.focus = None;
+                Outcome::Menu(Which::State, l.row.spots.rect(page::Part::MoreTabs).unwrap_or_default())
+            }
+            Spot::Filters => {
+                self.focus = None;
+                self.folded_selects = l.row.folded.iter().filter_map(|&i| l.selects.get(i).map(|(which, ..)| *which)).collect();
+                Outcome::Menu(Which::Filters, l.row.spots.rect(page::Part::Filters).unwrap_or_default())
+            }
+            spot => self.press_on(waker, spot),
+        }
+    }
+
+    fn press_on(&mut self, waker: &Waker, spot: Spot) -> Outcome {
         if !spot.text() {
             self.focus = None;
         }
@@ -1965,21 +2333,18 @@ impl IssuesPage {
             Spot::Close => return Outcome::Close,
             Spot::New => self.new_issue("", ""),
             Spot::Search | Spot::Comment | Spot::Title | Spot::Body | Spot::EditTitle | Spot::EditBody => self.focus = Some(spot),
-            Spot::More => self.load_more(&waker),
-            Spot::Edit => {
-                if let Some(issue) = self.issue() {
-                    self.editing = Some((TextField::new(issue.str("title").unwrap_or_default().to_owned(), false), Editor::chat(issue.str("body").unwrap_or_default().to_owned())));
-                    self.focus = Some(Spot::EditTitle);
-                }
+            Spot::More => self.load_more(waker),
+            Spot::Tab(state) => {
+                return self.pick(waker, Which::State, state);
             }
             Spot::CancelEdit => self.editing = None,
             Spot::SaveEdit => {
                 if let Some((title, body)) = &self.editing {
                     let (title, body) = (title.value.trim().to_owned(), body.field.value.clone());
                     if title.is_empty() {
-                        self.notice = Some(("An issue needs a title.".into(), Instant::now()));
+                        self.say("An issue needs a title.", Tone::Bad);
                     } else {
-                        self.act(&waker, "edit", vec![title, body], "Saving…");
+                        self.act(waker, "edit", vec![title, body], "Saving…");
                     }
                 }
             }
@@ -2000,11 +2365,11 @@ impl IssuesPage {
                 self.editing = None;
                 self.project = at;
                 self.chosen = Some(n);
-                self.read(&waker, n);
+                self.read(waker, n);
             }
             Spot::Retry => {
                 if let Some(n) = self.chosen {
-                    self.read(&waker, n);
+                    self.read(waker, n);
                 }
             }
             // Its pictures go with its words: those not fetched yet, out of
@@ -2021,7 +2386,7 @@ impl IssuesPage {
                     }
                 }
                 self.starting = self.chosen;
-                self.fetch_sighted(&waker);
+                self.fetch_sighted(waker);
             }
             Spot::Start => {
                 if let (Some(root), Some((words, files))) = (self.root().map(str::to_owned), self.first_words()) {
@@ -2033,34 +2398,24 @@ impl IssuesPage {
                     return Outcome::Visit(terminal);
                 }
             }
-            Spot::Toggle => {
-                if self.issue().is_some_and(|i| i.str("state") == Some("open")) {
-                    let r = l.parts.iter().find(|(part, _)| matches!(part, Part::Button(Spot::Toggle, ..))).map_or(Rect::default(), |(_, r)| *r);
-                    return Outcome::Menu(Which::Close, r);
-                }
-                self.act(&waker, "reopen", Vec::new(), "Reopening…");
-            }
-            Spot::Web | Spot::Picture(_) => {
-                if let Some(url) = self.issue().and_then(|i| i.str("url")).filter(|u| u.starts_with("https://github.com/")) {
-                    return Outcome::Open(url.to_owned());
-                }
-            }
+            Spot::Picture(_) => return self.on_github(),
             Spot::Send => {
                 let words = self.comment.field.value.trim().to_owned();
                 if words.is_empty() {
                     self.focus = Some(Spot::Comment);
                 } else {
-                    self.act(&waker, "comment", vec![words], "Commenting…");
+                    self.act(waker, "comment", vec![words], "Commenting…");
                 }
             }
-            Spot::Make => self.make(&waker),
+            Spot::Make => self.make(waker),
             Spot::Cancel => self.new = None,
             Spot::Draft(id) => self.open_draft(&id),
             Spot::Discard => {
                 if let Some((id, _)) = self.new.take().and_then(|form| form.draft) {
-                    self.drop_draft(&waker, id);
+                    self.drop_draft(waker, id);
                 }
             }
+            Spot::Actions | Spot::PageMore | Spot::MoreTabs | Spot::Filters => {}
         }
         Outcome::Stay
     }
@@ -2068,6 +2423,12 @@ impl IssuesPage {
 
 impl IssuesPage {
     pub fn draw(&self, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>, waker: &Waker) -> Option<Rect> {
+        self.paint(room, scale, theme, marks, Some(waker))
+    }
+
+    /// Draws the page; pictures come into sight only with a waker to tell
+    /// when they are in.
+    fn paint(&self, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>, waker: Option<&Waker>) -> Option<Rect> {
         let l = self.lay_out(room, scale);
         let c = &theme.chrome;
         // A page as Settings is.
@@ -2077,47 +2438,23 @@ impl IssuesPage {
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         let mut caret = None;
-        // The head: the page, the repository, a new issue, Esc.
-        let heading = "Issues";
-        p.text(Rect { width: wide(Style::Heading, heading, scale) + p.px(4.), ..l.title }, heading, Style::Heading, Align::Start, c.label);
-        let x = l.title.x + wide(Style::Heading, heading, scale) + p.px(10.);
-        let said = self.head_words();
-        p.text(Rect { x, width: l.new.x - x - p.px(12.), ..l.title }, &fit(&said, Style::Message, l.new.x - x - p.px(12.), scale), Style::Message, Align::Start, c.tertiary);
-        the::button(&mut p, l.new, "New issue", Some(Icon::Plus), the::Kind::Primary, State::hover(lit(&Spot::New)).focused(focused(&Spot::New)), theme);
-        the::close(&mut p, l.close, lit(&Spot::Close), theme);
-        let hair = p.px(1.).max(1);
-        p.fill(Rect { x: l.sheet.x, y: l.search.y - p.px(11.), width: l.sheet.width, height: hair }, 0., theme.edge());
-        p.fill(Rect { x: l.sheet.x, y: l.list.y, width: l.sheet.width, height: hair }, 0., theme.edge());
-        p.fill(Rect { x: l.list.x + l.list.width, y: l.list.y, width: hair, height: l.list.height }, 0., theme.edge());
-        // The filters: the window's search field and selects.
-        the::search(&mut p, l.search, "", true, "", State::REST.focused(focused(&Spot::Search)), theme);
-        let inner = Rect { x: l.search.x + p.px(30.), width: l.search.width - p.px(38.), ..l.search };
-        if let Some(at) = self.search.paint_in(Style::Quiet, &mut p, theme, inner, focused(&Spot::Search), "Search issues") {
-            caret = Some(at);
-        }
-        p.marks.push(Mark::Clip(None));
-        for (which, r, words) in &l.selects {
-            let spot = Spot::Select(*which, *r);
-            let set = match which {
-                Which::Label => self.label.is_some(),
-                Which::Milestone => self.milestone.is_some(),
-                Which::Who => self.who != "all",
-                Which::State => self.state != "open",
-                Which::Project => self.scope.is_some(),
-                _ => false,
-            };
-            // A filter that is set says so in the ink.
-            let shown = fit(words, Style::Quiet, r.width - p.px(37.), scale);
-            the::select(&mut p, *r, &shown, State::hover(lit(&spot)).focused(focused(&spot)), theme);
-            if set {
-                let dot = p.px(6.);
-                p.fill(Rect { x: r.x + r.width - p.px(30.), y: r.y + (r.height - dot) / 2, width: dot, height: dot }, 3., tint(theme.accent(), 0xff));
+        // The head, with what is typed in its search; the row under it.
+        l.top.with(|h| page::head(&mut p, &l.head, h, self.lit(&l.head.spots, Top::spot), theme, &mut page::quiet));
+        if let Some(r) = l.head.spots.rect(page::Part::Search) {
+            let has = focused(&Spot::Search);
+            if (has || l.top.typed)
+                && let Some(at) = self.search.paint_in(Style::Quiet, &mut p, theme, page::search_inner(r, scale), has, "")
+            {
+                caret = Some(at);
             }
         }
+        self.with_row(&l.selects, |row| page::row(&mut p, &l.row, row, self.lit(&l.row.spots, |part| Self::row_spot(&l, part)), theme, &mut page::quiet));
+        let hair = p.px(1.).max(1);
+        p.fill(Rect { x: l.list.x + l.list.width, y: l.list.y, width: hair, height: l.list.height }, 0., theme.edge());
         // The list.
         p.marks.push(Mark::Clip(Some(l.list)));
         match self.listing() {
-            Listing::Asking if self.merged().is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.top - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Asking GitHub…", Style::Message, Align::Start, c.tertiary),
+            Listing::Asking if self.merged().is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.first - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Reading…", Style::Message, Align::Start, c.tertiary),
             _ => {}
         }
         for (id, r) in &l.drafts {
@@ -2128,10 +2465,10 @@ impl IssuesPage {
                 p.fill(*r, the_scale::HIGHLIGHT, theme.over());
             }
             // A draft is an issue not yet on GitHub: its mark, in the faint ink.
-            let mark = Rect { x: r.x + p.px(7.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
-            p.sized(mark, Icon::Issue, 14., c.tertiary);
-            let tx = r.x + p.px(28.);
-            let room = r.width - p.px(36.);
+            let mark = Rect { x: r.x + p.px(10.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
+            p.sized(mark, Icon::Issue, 16., c.tertiary);
+            let tx = r.x + p.px(34.);
+            let room = r.width - p.px(44.);
             p.text(Rect { x: tx, y: r.y + p.px(6.), width: room, height: p.px(20.) }, &fit(draft.str("title").unwrap_or_default(), Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);
             let second = format!("Draft by {} · not sent", crate::tasks::made_by(draft.str("by").unwrap_or("A program")));
             p.text(Rect { x: tx, y: r.y + p.px(28.), width: room, height: p.px(18.) }, &fit(&second, Style::Message, room, scale), Style::Message, Align::Start, theme.status_label("blocked"));
@@ -2144,16 +2481,16 @@ impl IssuesPage {
             }
             let open = issue.str("state") == Some("open");
             // As GitHub marks one: open, a ring and its dot; closed, a ring and a tick.
-            let mark = Rect { x: r.x + p.px(7.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
-            p.sized(mark, if open { Icon::Issue } else { Icon::Complete }, 14., tone(if open { Tone::Open } else { Tone::Closed }, theme));
-            let tx = r.x + p.px(28.);
+            let mark = Rect { x: r.x + p.px(10.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
+            p.sized(mark, if open { Icon::Issue } else { Icon::Complete }, 16., ink(if open { Ink::Open } else { Ink::Closed }, theme));
+            let tx = r.x + p.px(34.);
             // How long ago it was opened, at the right.
             let age = short_age(issue.num("created").unwrap_or(0.));
             let age_w = wide(Style::Note, &age, scale) + p.px(4.);
-            p.text(Rect { x: r.x + r.width - age_w - p.px(6.), y: r.y + p.px(6.), width: age_w, height: p.px(20.) }, &age, Style::Note, Align::End, c.tertiary);
-            let room = r.width - p.px(36.) - age_w;
+            p.text(Rect { x: r.x + r.width - age_w - p.px(10.), y: r.y + p.px(6.), width: age_w, height: p.px(20.) }, &age, Style::Note, Align::End, c.tertiary);
+            let room = r.width - p.px(48.) - age_w;
             p.text(Rect { x: tx, y: r.y + p.px(6.), width: room, height: p.px(20.) }, &fit(issue.str("title").unwrap_or_default(), Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);
-            let room = r.width - p.px(36.);
+            let room = r.width - p.px(44.);
             let project = self.projects.get(*at).map_or("", |p| p.name.as_str());
             let mut second = format!("#{n} · {project} · {}", issue.str("author").unwrap_or_default());
             let comments = issue.num("comments").unwrap_or(0.) as u64;
@@ -2178,31 +2515,54 @@ impl IssuesPage {
             let shown = format!("{} of {total} shown", self.merged().len());
             p.text(Rect { x: r.x + p.px(10.), width: r.width / 2, ..r }, &shown, Style::Message, Align::Start, c.tertiary);
             if more {
-                let w = the::button_wide("Load more", false, scale);
+                let w = the::button_wide("Show More", false, scale);
                 let b = Rect { x: r.x + r.width - w - p.px(4.), y: r.y + p.px(2.), width: w, height: r.height - p.px(4.) };
-                the::button(&mut p, b, "Load more", None, the::Kind::Plain, State::hover(lit(&Spot::More)).focused(focused(&Spot::More)), theme);
+                the::button(&mut p, b, "Show More", None, the::Kind::Plain, State::hover(lit(&Spot::More)).focused(focused(&Spot::More)), theme);
             }
         }
         p.marks.push(Mark::Clip(None));
         // None to show: the window's one empty state in the detail, red only
         // where GitHub could not be asked.
-        if let Some((words, failed)) = self.empty_words().filter(|_| l.parts.is_empty()) {
+        if let Some((words, failed)) = self.empty_words().filter(|_| l.parts.is_empty() && l.inner.is_none()) {
             p.marks.push(Mark::Clip(Some(l.detail)));
             the::empty(&mut p, l.detail, if failed { Icon::Problem } else { Icon::Issue }, &words, failed, None, theme);
             p.marks.push(Mark::Clip(None));
         }
-        // The issue read, or the form of a new one.
+        // The detail's head: of the issue read, scrolling with it; of a
+        // form, staying over it. What the page draws in it: the issue's
+        // state in its pill, the form's project in its select.
+        if let Some((laid, inner)) = &l.inner {
+            p.marks.push(Mark::Clip(Some(if inner.stays() { l.pane } else { l.detail })));
+            inner.with(|h| page::head(&mut p, laid, h, self.lit(&laid.spots, |part| inner.spot(part)), theme, &mut page::quiet));
+            match inner {
+                Inner::Issue { state, open, pill: true, .. } => {
+                    if let Some(a) = laid.spots.rect(page::Part::Ahead) {
+                        let ink = ink(if *open { Ink::Open } else { Ink::Closed }, theme);
+                        p.fill(a, 10., tint(ink, 0x29));
+                        p.text(a, state, Style::Count, Align::Center, ink);
+                    }
+                }
+                Inner::New { project, .. } => {
+                    if let Some(r) = inner.pick(laid, scale) {
+                        let spot = Spot::Select(Which::NewProject, r);
+                        let shown = fit(project, Style::Quiet, r.width - p.px(37.), scale);
+                        the::select(&mut p, r, &shown, State::hover(lit(&spot)).focused(focused(&spot)), theme);
+                    }
+                }
+                _ => {}
+            }
+            p.marks.push(Mark::Clip(None));
+        }
+        // The issue read, or a form's fields.
         p.marks.push(Mark::Clip(Some(l.detail)));
         let seen = |r: &Rect| r.y >= l.detail.y && r.y + r.height <= l.detail.y + l.detail.height;
         for (part, r) in &l.parts {
             let r = *r;
             match part {
-                Part::Words(words, t, style) => p.text(r, words, *style, Align::Start, tone(*t, theme)),
-                Part::Title(words) => p.text(r, words, Style::Dialog, Align::Start, c.label),
-                // A field's label: as written, in the second ink.
-                Part::Caption(words) => p.text(r, words, Style::Caption, Align::Start, c.secondary),
+                Part::Words(words, i, style) => p.text(r, words, *style, Align::Start, ink(*i, theme)),
                 Part::Pills(pills) => self.paint_pills(&mut p, r, pills, theme),
-                Part::Key(words) => p.text(r, words, Style::Message, Align::Start, c.tertiary),
+                // A fact's or a field's name, in the second ink.
+                Part::Key(words) => p.text(r, words, Style::Quiet, Align::Start, c.secondary),
                 Part::People(logins) => {
                     let mut x = r.x;
                     for login in logins {
@@ -2218,9 +2578,13 @@ impl IssuesPage {
                         x += w + p.px(4.);
                     }
                 }
+                // An outline, filled under the pointer.
                 Part::Add(which, words) => {
                     let spot = Spot::Select(*which, r);
-                    p.fill(r, 9., if lit(&spot) { theme.over() } else { tint(c.tertiary, 0x18) });
+                    if lit(&spot) {
+                        p.fill(r, 9., theme.over());
+                    }
+                    the::edge(&mut p, r, 9., tint(c.tertiary, 0x66));
                     if focused(&spot) {
                         the::ring(&mut p, r, 9., theme);
                     }
@@ -2231,22 +2595,21 @@ impl IssuesPage {
                     let shown = fit(words, Style::Quiet, r.width - p.px(37.), scale);
                     the::select(&mut p, r, &shown, State::hover(lit(&spot)).focused(focused(&spot)), theme);
                 }
-                Part::State(open, words) => {
-                    let ink = tone(if *open { Tone::Open } else { Tone::Closed }, theme);
-                    p.fill(r, 10., tint(ink, if theme.is_dark() { 0x30 } else { 0x26 }));
-                    p.text(r, words, Style::Pill, Align::Center, ink);
-                }
                 Part::Rule => p.fill(r, 0., theme.edge()),
                 Part::Button(spot, words, look) => {
-                    let quiet = self.busy.is_some() && matches!(spot, Spot::Toggle | Spot::Send | Spot::SaveEdit);
+                    let quiet = self.busy.is_some() && *spot == Spot::Send;
                     let kind = match if quiet { Look::Quiet } else { *look } {
                         Look::Primary => the::Kind::Primary,
                         Look::Danger => the::Kind::Danger,
                         Look::Quiet => the::Kind::Quiet,
                         Look::Plain => the::Kind::Plain,
                     };
-                    let icon = matches!(spot, Spot::Start).then_some(Icon::Plus);
-                    the::button(&mut p, r, words, icon, kind, State::hover(lit(spot)).focused(focused(spot)), theme);
+                    let state = State::hover(lit(spot)).focused(focused(spot));
+                    if *spot == Spot::Send {
+                        the::keyed(&mut p, r, words, None, the::COMMAND_RETURN_KEY, kind, state, theme);
+                    } else {
+                        the::button(&mut p, r, words, None, kind, state, theme);
+                    }
                 }
                 Part::Laid(index) => {
                     let held = self.laid.borrow();
@@ -2260,12 +2623,12 @@ impl IssuesPage {
                     p.fill(r, 8., c.tile);
                     // In sight and not asked for: fetched once the frame is drawn.
                     let seen = r.y < l.detail.y + l.detail.height && r.y + r.height > l.detail.y;
-                    if seen && !self.fetched.contains_key(url) && !self.sighted.borrow().contains(url) {
+                    if let Some(waker) = waker.filter(|_| seen && !self.fetched.contains_key(url) && !self.sighted.borrow().contains(url)) {
                         self.sighted.borrow_mut().push(url.clone());
                         waker.wake();
                     }
-                    let key = match self.fetched.get(url) {
-                        Some(Some(Some(path))) => self.pictures.borrow_mut().want(waker, &Source::File(path.to_string_lossy().into_owned()), r.width.max(1) as usize, r.height.max(1) as usize, 8. * scale),
+                    let key = match (self.fetched.get(url), waker) {
+                        (Some(Some(Some(path))), Some(waker)) => self.pictures.borrow_mut().want(waker, &Source::File(path.to_string_lossy().into_owned()), r.width.max(1) as usize, r.height.max(1) as usize, 8. * scale),
                         _ => None,
                     };
                     match key {
@@ -2333,6 +2696,9 @@ impl IssuesPage {
             }
         }
         p.marks.push(Mark::Clip(None));
+        if let Some((laid, tone, words, icon)) = &l.notice {
+            page::notice(&mut p, laid, &Notice { tone: *tone, icon: *icon, words, ..Notice::default() }, Lit::default(), theme, &mut page::quiet);
+        }
         caret
     }
 
@@ -2357,17 +2723,46 @@ impl IssuesPage {
         }
     }
 
-    /// The page in lines for the window's seam.
+    /// The page in lines for the window's seam: each thing a press can
+    /// reach by its name first, then where it is. The heads, the row and
+    /// the notice say themselves as they are drawn.
     pub fn describe(&self, room: Rect, scale: f64) -> String {
         use std::fmt::Write as _;
         let l = self.lay_out(room, scale);
         let mut out = String::new();
-        let _ = writeln!(out, "issues page {} {}", l.sheet, self.head_words());
-        let _ = writeln!(out, "issues button New issue {}", l.new);
-        let _ = writeln!(out, "issues field Search {} {}", l.search, self.search.value);
-        for (which, r, words) in &l.selects {
-            let _ = writeln!(out, "issues select {which:?} {r} {words}");
-        }
+        let _ = writeln!(out, "issues page {} {}", l.sheet, l.top.said.join(" · "));
+        let mut marks = Vec::new();
+        let mut p = Paint { marks: &mut marks, scale };
+        let theme = &super::theme::DARK;
+        l.top.with(|h| {
+            page::head(&mut p, &l.head, h, Lit::default(), theme, &mut |part, r, words| {
+                let _ = match part {
+                    page::Part::Name => writeln!(out, "issues title {words} {r}"),
+                    page::Part::Search => writeln!(out, "issues field Search {r} {}", self.search.value),
+                    page::Part::Plain(_) => writeln!(out, "issues button {words} {r}"),
+                    page::Part::Close => writeln!(out, "issues button Close {r}"),
+                    page::Part::More => writeln!(out, "issues button More {r}"),
+                    _ => Ok(()),
+                };
+            });
+        });
+        self.with_row(&l.selects, |row| {
+            page::row(&mut p, &l.row, row, Lit::default(), theme, &mut |part, r, words| {
+                let _ = match part {
+                    page::Part::Tab(_) => {
+                        let (words, chosen) = words.strip_suffix(" chosen").map_or((words, ""), |w| (w, " chosen"));
+                        writeln!(out, "issues filter {words} {r}{chosen}")
+                    }
+                    page::Part::Select(i) => {
+                        let which = l.selects.get(i).map(|(which, ..)| *which).unwrap_or(Which::Sort);
+                        writeln!(out, "issues select {which:?} {r} {words}")
+                    }
+                    page::Part::Filters => writeln!(out, "issues select Filters {r} {words}"),
+                    page::Part::MoreTabs => writeln!(out, "issues button More Tabs {r} {words}"),
+                    _ => Ok(()),
+                };
+            });
+        });
         match self.listing() {
             Listing::Asking => {
                 let _ = writeln!(out, "issues listing asking");
@@ -2381,7 +2776,7 @@ impl IssuesPage {
             }
         }
         if let Some(r) = l.more {
-            let _ = writeln!(out, "issues more {r} {} of {} shown{}", self.merged().len(), self.total().0, if self.total().1 { " · Load more" } else { "" });
+            let _ = writeln!(out, "issues more {r} {} of {} shown{}", self.merged().len(), self.total().0, if self.total().1 { " · Show More" } else { "" });
         }
         for (id, r) in l.drafts.iter().filter(|(_, r)| r.y >= l.list.y && r.y + r.height <= l.list.y + l.list.height) {
             let draft = self.drafts.iter().find(|d| d.str("id") == Some(id.as_str()));
@@ -2389,16 +2784,33 @@ impl IssuesPage {
         }
         for ((at, n), r) in l.rows.iter().filter(|(_, r)| r.y >= l.list.y && r.y + r.height <= l.list.y + l.list.height) {
             let issue = self.listed(*at, *n);
-            let chosen = if self.chosen == Some(*n) && self.project == *at { " chosen" } else { "" };
+            let chosen = if self.chosen == Some(*n) && self.project == *at && self.new.is_none() { " chosen" } else { "" };
             let project = self.projects.get(*at).map_or("", |p| p.name.as_str());
             let _ = writeln!(out, "issues row #{n} {r}{chosen} {} · {project}", issue.and_then(|i| i.str("title")).unwrap_or_default());
+        }
+        if let Some((laid, inner)) = l.inner.as_ref().filter(|(laid, inner)| inner.stays() || laid.rect.y >= l.detail.y) {
+            inner.with(|h| {
+                page::head(&mut p, laid, h, Lit::default(), theme, &mut |part, r, words| {
+                    let _ = match (part, inner) {
+                        (page::Part::Name, _) => writeln!(out, "issues title {words} {r}"),
+                        (page::Part::Bit(_), _) => writeln!(out, "issues says {r} {words}"),
+                        (page::Part::Ahead, Inner::Issue { state, .. }) => writeln!(out, "issues state {r} {state}"),
+                        (page::Part::Plain(_) | page::Part::Main, _) => writeln!(out, "issues button {words} {r}"),
+                        (page::Part::More, _) => writeln!(out, "issues button More {r}"),
+                        _ => Ok(()),
+                    };
+                });
+            });
+            if let (Some(r), Inner::New { project, .. }) = (inner.pick(laid, scale), inner) {
+                let _ = writeln!(out, "issues pick NewProject {r} {project}");
+            }
         }
         for (part, r) in l.parts.iter().filter(|(_, r)| r.y >= l.detail.y && r.y + r.height <= l.detail.y + l.detail.height) {
             match part {
                 Part::Button(_, words, _) => {
                     let _ = writeln!(out, "issues button {words} {r}");
                 }
-                Part::Words(words, ..) | Part::Title(words) => {
+                Part::Words(words, ..) | Part::Key(words) => {
                     let _ = writeln!(out, "issues says {r} {words}");
                 }
                 Part::Pills(pills) => {
@@ -2409,9 +2821,6 @@ impl IssuesPage {
                 }
                 Part::Pick(which, words) | Part::Add(which, words) => {
                     let _ = writeln!(out, "issues pick {which:?} {r} {words}");
-                }
-                Part::State(_, words) | Part::Key(words) => {
-                    let _ = writeln!(out, "issues says {r} {words}");
                 }
                 Part::Laid(n) => {
                     let _ = writeln!(out, "issues text {n} {r}");
@@ -2429,17 +2838,268 @@ impl IssuesPage {
                     };
                     let _ = writeln!(out, "issues field {spot:?} {r} {}", value.unwrap_or_default().replace('\n', "\\n"));
                 }
-                _ => {}
+                Part::Rule => {}
             }
         }
+        if let Some((laid, tone, words, icon)) = &l.notice {
+            page::notice(&mut p, laid, &Notice { tone: *tone, icon: *icon, words, ..Notice::default() }, Lit::default(), theme, &mut |part, r, words| {
+                if part == page::Part::Words {
+                    let _ = writeln!(out, "issues notice {tone:?} {r} {words}");
+                }
+            });
+        }
         out
+    }
+
+    /// The tip of what is under the pointer: the heads' ×, "…" and keys,
+    /// and a title cut to its room.
+    pub fn tip(&self, room: Rect, scale: f64, x: f64, y: f64) -> Option<String> {
+        let l = self.lay_out(room, scale);
+        let (xi, yi) = (x as i32, y as i32);
+        page::tip_at(&l.head.spots, xi, yi)
+            .or_else(|| page::tip_at(&l.row.spots, xi, yi))
+            .or_else(|| l.inner.as_ref().filter(|(_, inner)| inner.stays() || l.detail.contains(x, y)).and_then(|(laid, _)| page::tip_at(&laid.spots, xi, yi)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::finder::issue_typed;
-    use super::color;
+    use super::super::theme::DARK;
+    use super::*;
+    use crate::app::connection::Connection;
+
+    const SCALE: f64 = 2.;
+
+    fn p(n: f64) -> i32 {
+        px(n, SCALE)
+    }
+
+    fn room(width: f64) -> Rect {
+        Rect { x: 0, y: 0, width: p(width), height: p(820.) }
+    }
+
+    fn listed(number: u64, title: &str, author: &str) -> J {
+        J::parse(&format!(r#"{{"number":{number},"title":"{title}","state":"open","author":"{author}","created":{},"comments":0,"labels":[]}}"#, now() - 5 * 86_400)).unwrap()
+    }
+
+    /// Issue #41 as read, open or closed.
+    fn told(state: &str) -> J {
+        let issue = format!(
+            r#"{{"issue":{{"number":41,"title":"Idle panes redraw every frame","state":"{state}","author":"lin","created":{},"body":"A pane that did not change draws all its rows again.","url":"https://github.com/team/orbit/issues/41","labels":[{{"name":"performance","color":"fbca04"}}],"assignees":[],"pictures":[],"comments":[]}}}}"#,
+            now() - 2 * 86_400 - 60
+        );
+        J::parse(&issue).unwrap()
+    }
+
+    /// Two projects read and one not on GitHub; #41 of the first read.
+    fn page() -> IssuesPage {
+        let projects = ["orbit", "atlas", "harbor"].into_iter().map(|name| Project { root: format!("/p/{name}"), name: name.into() }).collect();
+        let mut page = IssuesPage::new(Connection::new(None, false), "This Mac".into(), projects, Vec::new(), Some("/p/orbit"));
+        let ready = |repo: &str, issues: Vec<J>| List { listing: Listing::Ready, repo: repo.into(), viewer: "dev".into(), count: issues.len() as u64, issues, ..List::default() };
+        page.lists = vec![
+            ready("team/orbit", vec![listed(41, "Idle panes redraw every frame", "lin"), listed(40, "Scroll jumps after a resize", "omar")]),
+            ready("team/atlas", vec![listed(101, "Search ignores accents", "omar")]),
+            List { listing: Listing::Failed(crate::projects::issues::NO_REPO.into()), ..List::default() },
+        ];
+        page.chosen = Some(41);
+        page.shown = Some((41, Ok(told("open"))));
+        page
+    }
+
+    fn rect(laid: &HeadLaid, part: page::Part) -> Rect {
+        laid.spots.rect(part).unwrap_or_else(|| panic!("{part:?} {:?}", laid.spots.parts))
+    }
+
+    fn overlaps(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+
+    /// Where the blue faces the size of a button are drawn.
+    fn blue(page: &IssuesPage, width: f64) -> Vec<(i32, i32)> {
+        let mut marks = Vec::new();
+        page.paint(room(width), SCALE, &DARK, &mut marks, None);
+        marks
+            .iter()
+            .filter_map(|m| match m {
+                Mark::Rect { x, y, height, color, .. } if color[..3] == DARK.accent() && color[3] == 0xff && i32::from(*height) >= p(20.) => Some((*x, *y)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_page_stands_on_one_head_and_one_row_and_the_issue_read_on_a_head_of_its_own_at_every_width() {
+        let page = page();
+        for width in [760., 900., 1100., 1400., 1736.] {
+            let r = room(width);
+            let l = page.lay_out(r, SCALE);
+            // The head, the row, and under them the list and the issue.
+            assert_eq!((l.head.rect.y, l.head.rect.height), (r.y, p(page::HEAD)), "{width}");
+            assert_eq!((l.row.rect.y, l.row.rect.height), (r.y + p(page::HEAD), p(page::TAB_ROW)), "{width}");
+            assert_eq!((l.list.y, l.pane.y, l.list.x + l.list.width), (r.y + p(80.), r.y + p(80.), l.pane.x), "{width}");
+            // × last at the right; the search and New Issue before it, or
+            // in "…".
+            let close = rect(&l.head, page::Part::Close);
+            assert_eq!(close.x + close.width, r.x + r.width - p(14.), "{width}");
+            let shown: Vec<Rect> = [page::Part::Search, page::Part::Plain(0), page::Part::More, page::Part::Close].iter().filter_map(|part| l.head.spots.rect(*part)).collect();
+            assert!(shown.windows(2).all(|w| w[0].x + w[0].width <= w[1].x), "{width} {shown:?}");
+            assert!(l.head.spots.rect(page::Part::Plain(0)).is_some() || l.head.folded.contains(&page::Part::Plain(0)), "{width}");
+            // The tabs in order; no select lost, none over a tab.
+            let tabs: Vec<Rect> = (0..3).filter_map(|i| l.row.spots.rect(page::Part::Tab(i))).collect();
+            assert_eq!(tabs.len() + l.row.tabs_folded.len(), 3, "{width}");
+            assert!(tabs.windows(2).all(|w| w[0].x + w[0].width < w[1].x), "{width}");
+            let selects = l.row.spots.parts.iter().filter(|(part, _)| matches!(part, page::Part::Select(_))).count();
+            assert_eq!(selects + l.row.folded.len(), l.selects.len(), "{width}");
+            assert!(l.row.spots.parts.iter().filter(|(part, _)| matches!(part, page::Part::Select(_) | page::Part::Filters)).all(|(_, s)| tabs.iter().all(|t| !overlaps(*t, *s))), "{width}");
+            // The issue's head: its title over its state in a pill and its
+            // facts; Ask, the blue Start a Workspace and "…" at the right,
+            // where the words below end.
+            let Some((laid, Inner::Issue { .. })) = &l.inner else { panic!("{width}") };
+            let name = rect(laid, page::Part::Name);
+            let (pill, facts) = (rect(laid, page::Part::Ahead), rect(laid, page::Part::Bit(0)));
+            assert_eq!(name.x, l.pane.x + p(PAD), "{width}");
+            assert!(pill.x == name.x && pill.y > name.y + name.height / 2 && facts.x > pill.x + pill.width, "{width} {name} {pill} {facts}");
+            let (main, more) = (rect(laid, page::Part::Main), rect(laid, page::Part::More));
+            assert!(main.x + main.width <= more.x && more.x + more.width == l.pane.x + l.pane.width - p(PAD), "{width} {main} {more}");
+            assert!(laid.spots.rect(page::Part::Plain(0)).is_none_or(|ask| ask.x + ask.width <= main.x && ask.x > name.x), "{width}");
+            // Under it, its facts in rows, at its words' left.
+            let key = l.parts.iter().find(|(part, _)| matches!(part, Part::Key(words) if words == "Assignees")).map(|(_, r)| *r).unwrap();
+            assert!(key.y >= laid.rect.y + laid.rect.height && key.x == name.x, "{width} {key}");
+        }
+        let said = page.describe(room(1400.), SCALE);
+        for line in [
+            "\nissues title Issues ",
+            "\nissues button New Issue ",
+            "\nissues button Close ",
+            "\nissues field Search ",
+            "\nissues filter Open ",
+            "\nissues filter Open and Closed ",
+            "\nissues select Project ",
+            "\nissues select Who ",
+            "\nissues select Sort ",
+            "\nissues title Idle panes redraw every frame ",
+            "\nissues button Ask the Agent to Look Into It ",
+            "\nissues button Start a Workspace ",
+            "\nissues button More ",
+            "\nissues button Comment ",
+        ] {
+            assert!(said.contains(line), "{line} {said}");
+        }
+        // The head names what could not be read; those read are each on
+        // its issues.
+        assert!(said.lines().next().is_some_and(|line| line.starts_with("issues page ") && line.ends_with(" harbor is not on GitHub") && !line.contains("orbit")), "{said}");
+        assert!(said.lines().any(|line| line.starts_with("issues filter Open ") && line.ends_with(" chosen")), "{said}");
+        assert!(said.lines().any(|line| line.starts_with("issues state ") && line.ends_with(" Open")), "{said}");
+        assert!(said.lines().any(|line| line.starts_with("issues says ") && line.ends_with(" #41 · orbit · opened 2 days ago by lin")), "{said}");
+    }
+
+    #[test]
+    fn the_one_blue_is_the_issues_start_a_workspace_and_the_forms_make_issue_with_cancel_before_it() {
+        let mut page = page();
+        let l = page.lay_out(room(1400.), SCALE);
+        let start = rect(&l.inner.as_ref().unwrap().0, page::Part::Main);
+        assert_eq!(blue(&page, 1400.), [(start.x, start.y)]);
+        // New Issue is plain; the form's head has its project beside its
+        // name, Cancel, and the blue Make Issue.
+        page.new_issue("", "");
+        let l = page.lay_out(room(1400.), SCALE);
+        let (laid, inner) = l.inner.as_ref().unwrap();
+        assert!(matches!(inner, Inner::New { .. }));
+        let (name, cancel, make) = (rect(laid, page::Part::Name), rect(laid, page::Part::Plain(0)), rect(laid, page::Part::Main));
+        assert_eq!(laid.shown(page::Part::Name), Some("New Issue"));
+        assert_eq!(blue(&page, 1400.), [(make.x, make.y)]);
+        assert!(cancel.x + cancel.width <= make.x && make.x + make.width == l.pane.x + l.pane.width - p(PAD), "{cancel} {make}");
+        let pick = inner.pick(laid, SCALE).unwrap();
+        assert!(pick.x > name.x + name.width && pick.x + pick.width < cancel.x && (pick.y + pick.height / 2 - (name.y + name.height / 2)).abs() <= 1, "{name} {pick}");
+        // Its fields by name at the left, under its head, which stays.
+        let title = l.parts.iter().find(|(part, _)| matches!(part, Part::Field(Spot::Title, hint) if *hint == "What is wrong or wanted, in a line")).map(|(_, r)| *r).unwrap();
+        assert!(title.y >= laid.rect.y + laid.rect.height && title.x == name.x + p(LABEL) && l.detail.y >= laid.rect.y + laid.rect.height, "{title}");
+        let said = page.describe(room(1400.), SCALE);
+        for line in ["\nissues title New Issue ", "\nissues button Cancel ", "\nissues button Make Issue ", "\nissues says "] {
+            assert!(said.contains(line), "{line} {said}");
+        }
+        assert!(said.lines().any(|line| line.starts_with("issues pick NewProject ") && line.ends_with(" orbit")), "{said}");
+        // While it is open, no issue of the list is chosen.
+        assert!(!said.lines().any(|line| line.starts_with("issues row ") && line.contains(" chosen ")), "{said}");
+    }
+
+    #[test]
+    fn edit_turns_the_issue_into_a_form_with_cancel_and_the_blue_save_in_its_head() {
+        let mut page = page();
+        page.edit();
+        let l = page.lay_out(room(1400.), SCALE);
+        let (laid, inner) = l.inner.as_ref().unwrap();
+        assert!(matches!(inner, Inner::Edit { saving: false }));
+        assert_eq!(laid.shown(page::Part::Name), Some("Edit Issue"));
+        let (cancel, save) = (rect(laid, page::Part::Plain(0)), rect(laid, page::Part::Main));
+        assert!(cancel.x + cancel.width <= save.x, "{cancel} {save}");
+        assert_eq!(blue(&page, 1400.), [(save.x, save.y)]);
+        let said = page.describe(room(1400.), SCALE);
+        assert!(said.contains("\nissues button Save ") && said.lines().any(|line| line.starts_with("issues field EditTitle ") && line.ends_with(" Idle panes redraw every frame")), "{said}");
+    }
+
+    #[test]
+    fn the_issues_more_offers_edit_its_closing_and_github_after_what_its_head_had_no_room_for() {
+        let mut page = page();
+        let rule = Line::Rule;
+        assert_eq!(page.choices(Which::Actions), [choice("Edit", "edit", false), choice("Close as Done", "close", false), choice("Close as Not Planned", "close-not-planned", false), rule.clone(), choice("Open on GitHub", "web", false)]);
+        // Narrow, Ask folds first, and is offered first.
+        let l = page.lay_out(room(760.), SCALE);
+        let (laid, inner) = l.inner.as_ref().unwrap();
+        assert!(laid.folded.contains(&page::Part::Plain(0)), "{:?}", laid.folded);
+        page.folded = laid.folded.iter().filter_map(|part| inner.spot(*part)).collect();
+        assert_eq!(page.choices(Which::Actions)[..3], [choice("Ask the Agent to Look Into It", "ask", false), rule.clone(), choice("Edit", "edit", false)]);
+        // Its agent named where the window knows it.
+        page.agent = Some("Claude Code".into());
+        assert_eq!(page.choices(Which::Actions)[0], choice("Ask Claude Code to Look Into It", "ask", false));
+        // A closed one is reopened; its pill says so.
+        page.folded.clear();
+        page.shown = Some((41, Ok(told("closed"))));
+        let lines = page.choices(Which::Actions);
+        assert!(lines.contains(&choice("Reopen", "reopen", false)) && !lines.iter().any(|line| matches!(line, Line::Choice(words, ..) if words.starts_with("Close"))), "{lines:?}");
+        assert!(page.describe(room(1400.), SCALE).lines().any(|line| line.starts_with("issues state ") && line.ends_with(" Closed")));
+    }
+
+    #[test]
+    fn a_notice_is_in_the_tone_it_was_raised_with_never_one_guessed_from_its_words() {
+        let mut page = page();
+        page.say("An issue needs a title.", Tone::Bad);
+        let said = page.describe(room(1400.), SCALE);
+        assert!(said.lines().any(|line| line.starts_with("issues notice Bad ") && line.ends_with(" An issue needs a title.")), "{said}");
+        page.say("GitHub has not said why, but it is done", Tone::Good);
+        assert!(page.describe(room(1400.), SCALE).contains("\nissues notice Good "));
+        // At the foot of the right, under what scrolls.
+        let l = page.lay_out(room(1400.), SCALE);
+        let (laid, ..) = l.notice.as_ref().unwrap();
+        assert_eq!((laid.rect.x, laid.rect.width, laid.rect.height), (l.pane.x, l.pane.width, p(page::NOTICE)));
+        assert_eq!((l.pane.y + l.pane.height, laid.rect.y + laid.rect.height), (laid.rect.y, l.list.y + l.list.height));
+        // A new issue with words, Esc pressed once: it warns.
+        page.new_issue("Half a thought", "");
+        page.new.as_mut().unwrap().leaving = true;
+        assert!(page.describe(room(1400.), SCALE).lines().any(|line| line.starts_with("issues notice Warn ") && line.contains("Press Esc again")));
+    }
+
+    #[test]
+    fn a_narrow_row_folds_its_selects_into_filters_which_offers_each_under_its_name() {
+        let mut page = page();
+        page.label = Some("bug".into());
+        assert!(page.describe(room(1400.), SCALE).lines().any(|line| line.starts_with("issues select Label ") && line.ends_with(" bug set")));
+        let l = page.lay_out(room(600.), SCALE);
+        assert!(!l.row.folded.is_empty() && l.row.spots.rect(page::Part::Filters).is_some(), "{:?}", l.row.spots.parts);
+        page.folded_selects = l.row.folded.iter().map(|&i| l.selects[i].0).collect();
+        let lines = page.choices(Which::Filters);
+        for which in &page.folded_selects {
+            let (_, key, name) = FILTERS.iter().find(|(w, ..)| w == which).unwrap();
+            assert!(lines.contains(&Line::Heading((*name).into())), "{name} {lines:?}");
+            assert!(lines.iter().any(|line| matches!(line, Line::Choice(_, value, _) if value.starts_with(&format!("{key}:")))), "{key} {lines:?}");
+        }
+        // The menus' words in title case.
+        assert_eq!(page.choices(Which::State), [choice("Open", "open", true), choice("Closed", "closed", false), choice("Open and Closed", "all", false)]);
+        assert!(page.choices(Which::Sort).contains(&choice("Recently Updated", "updated", false)));
+        assert!(page.choices(Which::Who).contains(&choice("Opened by Me", "mine", false)));
+        assert!(page.choices(Which::Project).contains(&choice("All Projects", "all", true)));
+    }
 
     #[test]
     fn an_issue_typed_or_pasted_is_read_whole_or_not_at_all() {
