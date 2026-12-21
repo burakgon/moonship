@@ -180,7 +180,8 @@ enum Answer {
     Listed(usize, Result<String, String>),
     History(usize, String, Result<String, String>),
     Did(String, Result<String, String>),
-    Saved(Result<String, String>),
+    /// A form's save, by the stamp it was sent with.
+    Saved(u64, Result<String, String>),
     Preview(u64, Result<String, String>),
     Conversations(usize, Result<String, String>),
     Now(NowKey, Result<String, String>),
@@ -259,6 +260,11 @@ pub struct Form {
     refused: Option<String>,
     saved: Option<Instant>,
     sending: bool,
+    /// The stamp of its save on its way: its answer is this form's alone.
+    sent: u64,
+    /// A task being changed changed again while its save was on its way:
+    /// it is saved again once that one is answered.
+    again: bool,
     scroll: i32,
     /// Esc was pressed once on a new task with words in it: once more
     /// leaves them.
@@ -309,6 +315,8 @@ impl Form {
             refused: None,
             saved: None,
             sending: false,
+            sent: 0,
+            again: false,
             scroll: 0,
             leaving: false,
             back: false,
@@ -479,7 +487,10 @@ pub struct TasksPage {
     /// What a press did or did not do, said in the notice line for a
     /// while, in the tone given where it was said.
     notice: Option<(String, Tone, Instant)>,
-    deleting: bool,
+    /// The task Delete… asks about, by its computer and id, while it asks.
+    deleting: Option<(usize, String)>,
+    /// The stamp of the last save sent.
+    saves: u64,
     list_scroll: i32,
     detail_scroll: i32,
     pressed: Option<Spot>,
@@ -747,7 +758,8 @@ impl TasksPage {
             tell,
             asked: None,
             notice: None,
-            deleting: false,
+            deleting: None,
+            saves: 0,
             list_scroll: 0,
             detail_scroll: 0,
             pressed: None,
@@ -862,10 +874,29 @@ impl TasksPage {
                     }
                     self.ask(&waker);
                 }
-                Answer::Saved(result) => {
-                    let Some(form) = &mut self.form else { continue };
+                Answer::Saved(stamp, result) => {
+                    // The answer is the form's that was sent, and of no
+                    // other opened since.
+                    let Some(form) = self.form.as_mut().filter(|form| form.sent == stamp) else {
+                        // Of a form gone since: what it made or changed is
+                        // listed.
+                        if result.is_ok() {
+                            self.ask(&waker);
+                        }
+                        continue;
+                    };
                     form.sending = false;
+                    let again = std::mem::take(&mut form.again);
                     match result {
+                        // Changed again while it went: it goes again, as
+                        // it is now, over the task as saved.
+                        Ok(text) if again => {
+                            form.refused = None;
+                            if let Some(task) = J::parse(&text).as_ref().and_then(|t| t.get("task")) {
+                                form.edited = task.str("edited").unwrap_or_default().to_owned();
+                            }
+                            self.save(&waker);
+                        }
                         Ok(text) => {
                             form.refused = None;
                             form.added.clear();
@@ -896,6 +927,9 @@ impl TasksPage {
                             form.paused_after = true;
                             self.save(&waker);
                         }
+                        // Refused, and changed since: what it is now goes
+                        // in its place.
+                        Err(why) if again && why != crate::tasks::CHANGED_ELSEWHERE => self.save(&waker),
                         Err(why) => {
                             // Changed elsewhere: it takes the task as it is
                             // once listed, with what is being typed.
@@ -946,6 +980,11 @@ impl TasksPage {
                     }
                 }
             }
+        }
+        // The question goes once another task is chosen: by a listing
+        // without the one asked about, a copy made, a new one saved.
+        if self.deleting.is_some() && self.deleting != self.chosen {
+            self.deleting = None;
         }
         self.now_if_wanted(&waker);
         if self.asked.is_none_or(|at| at.elapsed() >= AGAIN) && self.form.as_ref().is_none_or(|form| form.editing.is_none() || !form.sending) {
@@ -1061,7 +1100,7 @@ impl TasksPage {
                     form.scroll = 0;
                     self.form = Some(form);
                     self.focus = Some(Spot::Field(F::Name));
-                    self.deleting = false;
+                    self.deleting = None;
                     self.ask_conversations(at, waker);
                     return;
                 }
@@ -1091,7 +1130,7 @@ impl TasksPage {
         }
         self.form = Some(form);
         self.focus = Some(Spot::Field(F::Name));
-        self.deleting = false;
+        self.deleting = None;
         self.ask_conversations(at, waker);
     }
 
@@ -1155,9 +1194,15 @@ impl TasksPage {
         let Some(form) = &mut self.form else { return };
         let Some(section) = self.sections.get(form.section) else { return };
         if form.sending {
+            // A task being changed is saved again, with this too, once the
+            // save on its way is answered.
+            form.again = form.editing.is_some();
             return;
         }
+        self.saves += 1;
+        let stamp = self.saves;
         form.sending = true;
+        form.sent = stamp;
         form.refused = None;
         let connection = section.connection.clone();
         let (form_kept, added) = (form.kept.clone(), form.added.clone());
@@ -1178,7 +1223,7 @@ impl TasksPage {
                 let words: Vec<&str> = args.iter().map(String::as_str).collect();
                 super::projects::request(&connection, &words)
             })();
-            let _ = tell.send(Answer::Saved(result));
+            let _ = tell.send(Answer::Saved(stamp, result));
             waker.wake();
         });
     }
@@ -1188,7 +1233,7 @@ impl TasksPage {
         if matches!(which, S::Actions | S::Page) {
             match value {
                 "duplicate" => self.act(waker, "duplicate"),
-                "delete" => self.deleting = true,
+                "delete" => self.deleting.clone_from(&self.chosen),
                 "run" => self.act(waker, "run"),
                 "stop" => self.act(waker, "stop"),
                 "edit" => self.edit(waker),
@@ -1876,7 +1921,7 @@ impl TasksPage {
         let on = task.flag("on");
         // Its head: its name, its switch and when it runs next; Run Now or
         // Stop Run, Edit and the rest under "…"; or the delete question.
-        let asking = self.deleting.then(|| format!("Delete “{}”? Its history goes; the workspaces its runs made stay.", fit(name, Style::Quiet, p(200.), scale)));
+        let asking = self.deleting.as_ref().is_some_and(|(s, id)| *s == at && task.str("id") == Some(id.as_str())).then(|| format!("Delete “{}”? Its history goes; the workspaces its runs made stay.", fit(name, Style::Quiet, p(200.), scale)));
         let inner = Inner::Task { at, id: task.str("id").unwrap_or_default().to_owned(), name: name.to_owned(), state: state_words(task), on, running: task.flag("running"), asking };
         let r = Self::inner_rect(l, y, page::HEAD_TWO);
         l.inner = Some((inner.with(|h| page::head_at(r, h, scale)), inner));
@@ -2399,8 +2444,12 @@ impl TasksPage {
                         self.blur(&waker);
                         return Outcome::Stay;
                     }
-                    if self.deleting {
-                        self.deleting = false;
+                    if self.deleting.take().is_some() {
+                        // Its buttons go with it: Return after it is not
+                        // theirs.
+                        if matches!(self.focus, Some(Spot::DeleteYes | Spot::DeleteNo)) {
+                            self.focus = None;
+                        }
                         return Outcome::Stay;
                     }
                     if let Some(form) = &mut self.form {
@@ -2559,7 +2608,7 @@ impl TasksPage {
             (Some(at), false) => at.saturating_sub(1),
         };
         self.chosen = all.get(next).cloned();
-        self.deleting = false;
+        self.deleting = None;
         self.detail_scroll = 0;
         self.ask_history(waker);
     }
@@ -2576,7 +2625,7 @@ impl TasksPage {
                 if self.set_aside() {
                     self.say(KEPT, Tone::Plain);
                 }
-                self.deleting = false;
+                self.deleting = None;
                 self.chosen = Some((at, id));
                 self.detail_scroll = 0;
                 self.ask_history(&waker);
@@ -2620,7 +2669,7 @@ impl TasksPage {
                 }
                 self.form = Some(form);
                 self.focus = Some(Spot::Field(F::Name));
-                self.deleting = false;
+                self.deleting = None;
                 self.ask_conversations(at, &waker);
             }
             Spot::MoreOptions => {
@@ -2628,11 +2677,13 @@ impl TasksPage {
                     form.more = !form.more;
                 }
             }
-            Spot::DeleteNo => self.deleting = false,
+            Spot::DeleteNo => self.deleting = None,
+            // Only as the answer to the question, of the task it names.
             Spot::DeleteYes => {
-                self.deleting = false;
-                self.act(&waker, "remove");
-                self.chosen = None;
+                if self.deleting.take().is_some_and(|asked| self.chosen.as_ref() == Some(&asked)) {
+                    self.act(&waker, "remove");
+                    self.chosen = None;
+                }
             }
             Spot::Edit => self.edit(&waker),
             Spot::OpenRun(n) => {
@@ -3182,7 +3233,7 @@ mod tests {
     #[test]
     fn the_delete_question_is_asked_in_the_head_in_place_of_its_buttons() {
         let mut page = page(TASKS);
-        page.deleting = true;
+        page.deleting.clone_from(&page.chosen);
         let said = page.describe(room(), SCALE);
         assert!(said.contains(" Delete “Nightly review”? Its history goes; the workspaces its runs made stay.\n"), "{said}");
         assert!(!said.contains("tasks button Run Now") && !said.contains("tasks button Edit"), "{said}");

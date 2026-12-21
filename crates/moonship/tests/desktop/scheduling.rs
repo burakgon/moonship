@@ -214,3 +214,264 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     app.choose("A New Workspace Each Run");
     until(|| app.scene().lines().any(|line| line.starts_with("tasks select Agent ") && line.ends_with(" Claude Code")));
 }
+
+/// A task made by a person on the command line, in Orbit: its id.
+fn task(host: &Client, name: &str, when: &str) -> String {
+    let folder = host.0.join("Orbit").canonicalize().unwrap();
+    let told = host.ok(&["tasks", "add", name, "--when", when, "--words", "Look at what changed.", "--project", folder.to_str().unwrap()]);
+    let id = told.split_once(r#""id":""#).and_then(|(_, rest)| rest.split_once('"')).map(|(id, _)| id.to_owned());
+    id.unwrap_or_else(|| panic!("{told}"))
+}
+
+/// Opens Scheduled Tasks on the task named.
+fn tasks_on(app: &mut App, name: &str) {
+    app.click("button tasks");
+    see(app, &format!("\ntasks row {name} "));
+    app.click(&format!("tasks row {name}"));
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("tasks row {name} ")) && line.contains(" chosen ")));
+}
+
+#[test]
+fn esc_on_the_delete_question_takes_its_buttons_with_it_and_return_then_opens_the_task() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "daily 09:00");
+    let mut app = window(&host);
+    tasks_on(&mut app, "Backup");
+    app.click("tasks button More");
+    app.choose("Delete…");
+    see(&mut app, "Delete “Backup”?");
+    // The keys go to the question's Delete: after the switch and Cancel.
+    for _ in 0..3 {
+        send_key(&mut app, 0x30, 0);
+    }
+    // Esc puts the question away; Return then opens the task, as it does
+    // where nothing has the keys, and deletes nothing.
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("Delete “Backup”?"));
+    app.ask("key down 24 0 0d 0d 0d");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(host.ok(&["tasks", "list"]).contains(r#""name":"Backup""#), "it was deleted: {}", app.scene());
+    see(&mut app, "\ntasks title Edit Task ");
+}
+
+#[test]
+fn the_delete_question_goes_with_its_task_and_never_moves_to_another() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let backup = task(&host, "Backup", "daily 09:00");
+    task(&host, "Nightly review", "daily 22:00");
+    let mut app = window(&host);
+    tasks_on(&mut app, "Backup");
+    app.click("tasks button More");
+    app.choose("Delete…");
+    see(&mut app, "Delete “Backup”?");
+    // Deleted elsewhere meanwhile: once the list says so, another task is
+    // chosen, and nothing asks to delete it.
+    host.ok(&["tasks", "remove", &backup]);
+    until(|| !app.scene().contains("\ntasks row Backup "));
+    see(&mut app, "\ntasks title Nightly review ");
+    let scene = app.scene();
+    assert!(!scene.contains(" Delete “") && !scene.contains("\ntasks button Delete "), "{scene}");
+    assert!(host.ok(&["tasks", "list"]).contains(r#""name":"Nightly review""#));
+}
+
+#[test]
+fn a_change_made_while_a_save_is_on_its_way_is_saved_after_it() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "weekly mon 09:00");
+    let mut app = window(&host);
+    tasks_on(&mut app, "Backup");
+    app.click("tasks button Edit");
+    see(&mut app, "\ntasks day Wed ");
+    // Two days in one turn: the second while the first's save is on its
+    // way. Both are saved.
+    app.at_once(&["click-on tasks day Wed".to_owned(), "click-on tasks day Fri".to_owned()]);
+    until(|| host.ok(&["tasks", "list"]).contains(r#""when":"weekly mon,wed,fri 09:00""#));
+}
+
+#[test]
+fn a_saves_answer_leaves_a_new_tasks_form_opened_since_as_it_is() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 401");
+    see(&mut app, "\ntasks field Name ");
+    app.ask("commit Weekly notes");
+    app.click("tasks field Words");
+    app.ask("commit Sum up the week.");
+    see(&mut app, "Sum up the week.");
+    // Saved and left at once, and another begun: the first's answer
+    // leaves the other's form as it is, and its task is listed.
+    app.at_once(&["click-on tasks button Save".to_owned(), "click-on tasks button Cancel".to_owned(), "command 401".to_owned(), "commit Second thoughts".to_owned()]);
+    until(|| host.ok(&["tasks", "list"]).contains(r#""name":"Weekly notes""#));
+    until(|| app.scene().contains("\ntasks row Weekly notes "));
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Second thoughts")), "{scene}");
+}
+
+#[test]
+fn a_saves_answer_never_stamps_another_tasks_form() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "weekly mon 09:00");
+    task(&host, "Nightly review", "weekly mon 22:00");
+    let mut app = window(&host);
+    tasks_on(&mut app, "Backup");
+    app.click("tasks button Edit");
+    see(&mut app, "\ntasks day Wed ");
+    // A change, Done and another task's form, at once: the change's answer
+    // comes to that form, and is not its own.
+    let lines = ["click-on tasks day Wed", "click-on tasks button Done", "click-on tasks row Nightly review", "click-on tasks button Edit"];
+    app.at_once(&lines.map(str::to_owned));
+    until(|| host.ok(&["tasks", "list"]).contains(r#""when":"weekly mon,wed 09:00""#));
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Nightly review")));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    // Its own change is saved, over the task as its form read it.
+    app.click("tasks day Fri");
+    until(|| host.ok(&["tasks", "list"]).contains(r#""when":"weekly mon,fri 22:00""#));
+}
+
+/// The rectangle of the last line that starts so: of the item read where
+/// the page's head has the same.
+fn last_rect(scene: &str, start: &str) -> [i32; 4] {
+    let line = scene.lines().rfind(|line| line.starts_with(start)).unwrap_or_else(|| panic!("no {start}in {scene}"));
+    let n: Vec<i32> = line[start.len()..].split(' ').take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("{line}"))).collect();
+    [n[0], n[1], n[2], n[3]]
+}
+
+#[test]
+fn an_issues_edit_is_saved_to_it_alone_and_goes_once_another_is_made_and_read() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    // Edit, from the issue's "…".
+    let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
+    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+    app.choose("Edit");
+    see(&mut app, "\nissues title Edit Issue ");
+    // A new issue over it, made: the page reads it, and #41's edit is not
+    // over it to be saved there.
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    app.ask("commit Crash on launch");
+    app.click("issues button Make Issue");
+    see(&mut app, "Issue #101 was made.");
+    see(&mut app, "#101 · Orbit · opened");
+    let scene = app.scene();
+    assert!(!scene.contains("\nissues title Edit Issue ") && !scene.contains("\nissues button Save "), "{scene}");
+    assert!(!host.0.join("gh-state/title-101").exists());
+}
+
+/// Atlas, a second Git project on GitHub, with a Terminal in it.
+fn atlas(host: &Client) {
+    let dir = host.0.join("Atlas");
+    std::fs::create_dir_all(&dir).unwrap();
+    for args in [&["init", "-b", "main"][..], &["remote", "add", "origin", "https://github.com/shop-co/atlas.git"]] {
+        let result = Command::new("git").args(args).current_dir(&dir).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+    terminal_in(host, "Atlas", "Notes");
+}
+
+/// A click on the middle of the row of issue `n` of `project`.
+fn row_of(app: &mut App, n: u64, project: &str) -> String {
+    let (start, end) = (format!("issues row #{n} "), format!(" · {project}"));
+    let scene = app.scene();
+    let line = scene.lines().find(|line| line.starts_with(&start) && line.ends_with(&end)).unwrap_or_else(|| panic!("no {start}of {project} in {scene}"));
+    let r: Vec<i32> = line[start.len()..].split(' ').take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("{line}"))).collect();
+    format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2)
+}
+
+#[test]
+fn an_issue_made_while_a_row_of_another_project_was_chosen_is_read_in_its_own() {
+    let host = Client::new();
+    orbit(&host);
+    atlas(&host);
+    let mut app = window(&host);
+    app.ask("command 402");
+    until(|| app.scene().lines().any(|line| line.starts_with("issues row #38 ") && line.ends_with(" · Atlas")));
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    let scene = app.scene();
+    let made_in = scene.lines().find_map(|line| line.strip_prefix("issues pick NewProject ")).and_then(|rest| rest.splitn(5, ' ').nth(4)).unwrap_or_else(|| panic!("{scene}")).to_owned();
+    let other = if made_in == "Orbit" { "Atlas" } else { "Orbit" };
+    app.ask("commit Crash on launch");
+    // Made, and a row of the other project chosen before it is answered:
+    // the issue made is read where it was made.
+    let row = row_of(&mut app, 38, other);
+    app.at_once(&["click-on issues button Make Issue".to_owned(), row]);
+    see(&mut app, "Issue #101 was made.");
+    see(&mut app, &format!("#101 · {made_in} · opened"));
+}
+
+#[test]
+fn a_comment_answered_once_another_issue_is_read_leaves_the_words_written_for_it() {
+    let host = Client::new();
+    orbit(&host);
+    // GitHub takes a comment at once and answers late while `slow` is there.
+    let gh = include_str!("../projects/issues-gh");
+    let slow = gh.replace(r#"add("comments-$id", "$body\n"); print"#, r#"add("comments-$id", "$body\n"); sleep 3 if -f "$ENV{HOME}/slow"; print"#);
+    assert_ne!(slow, gh);
+    install_in(&host, "gh", &slow);
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    app.click("issues field Comment");
+    app.ask("commit Seen on an iPad too.");
+    see(&mut app, " Seen on an iPad too.\n");
+    std::fs::write(host.0.join("slow"), "").unwrap();
+    // ⌘Return sends it from its field, as Comment.
+    app.ask("key down 24 100000 0d 0d 0d");
+    until(|| host.0.join("gh-state/comments-41").exists());
+    // Another issue read while it is answered, and words written for it:
+    // the answer leaves them.
+    app.click("issues row #38");
+    see(&mut app, "#38 · Orbit · opened");
+    app.click("issues field Comment");
+    app.ask("commit Words for this one.");
+    see(&mut app, "Commented.");
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Words for this one.")), "{scene}");
+}
+
+#[test]
+fn an_issue_of_another_project_with_the_same_number_is_never_shown_as_the_one_read() {
+    let host = Client::new();
+    orbit(&host);
+    atlas(&host);
+    // Atlas's #41 is its own, and is read slowly while `slow` is there.
+    let gh = include_str!("../projects/issues-gh");
+    let two = gh
+        .replace("  41 => ['Checkout button does nothing on Safari',", r#"  41 => [($in =~ /"name":"atlas"/ ? 'Atlas starts slowly' : 'Checkout button does nothing on Safari'),"#)
+        .replace(r#"} elsif ($in =~ /issue\(number:\$n\)/) {"#, "} elsif ($in =~ /issue\\(number:\\$n\\)/) {\n  sleep 3 if -f \"$ENV{HOME}/slow\" && $in =~ /\"name\":\"atlas\"/;");
+    assert_eq!(two.matches("Atlas starts slowly").count() + two.matches("sleep 3").count(), 2, "{two}");
+    install_in(&host, "gh", &two);
+    let mut app = window(&host);
+    app.ask("command 402");
+    until(|| app.scene().lines().any(|line| line.starts_with("issues row #41 ") && line.ends_with(" · Atlas")));
+    let row = row_of(&mut app, 41, "Orbit");
+    app.ask(&row);
+    see(&mut app, "#41 · Orbit · opened");
+    see(&mut app, "\nissues title Checkout button");
+    // Atlas's #41 chosen: while it is read, Orbit's is not shown for it.
+    std::fs::write(host.0.join("slow"), "").unwrap();
+    let row = row_of(&mut app, 41, "Atlas");
+    app.ask(&row);
+    until(|| app.scene().lines().any(|line| line.starts_with("issues row #41 ") && line.contains(" chosen ") && line.ends_with(" · Atlas")));
+    let scene = app.scene();
+    assert!(!scene.contains("\nissues title Checkout button"), "{scene}");
+    see(&mut app, "\nissues title Atlas starts slowly");
+}

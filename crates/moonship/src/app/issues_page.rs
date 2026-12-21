@@ -317,10 +317,12 @@ enum Answer {
     Listed(u64, usize, bool, Result<String, String>),
     /// Who a project's issues can be assigned to.
     People(usize, Result<String, String>),
-    Viewed(u64, Result<String, String>),
-    Did(u64, String, Result<String, String>),
-    /// A new issue's, with the draft it was made of.
-    Made(Option<String>, Result<String, String>),
+    /// An issue read, and what was done to one: by its project and number.
+    Viewed(usize, u64, Result<String, String>),
+    Did(usize, u64, String, Result<String, String>),
+    /// A new issue's, with the draft it was made of and the project it
+    /// was made in.
+    Made(Option<String>, usize, Result<String, String>),
     Fetched(String, Option<PathBuf>),
     Drafts(Result<String, String>),
 }
@@ -409,8 +411,9 @@ pub struct IssuesPage {
     /// An issue asked for by its repository's address, while the projects
     /// are looked through for it, and how many were.
     want: Option<(String, u64)>,
-    /// The issue read, as its computer told it, or why it could not be.
-    shown: Option<(u64, Result<J, String>)>,
+    /// The issue read, by its project and number, as its computer told
+    /// it, or why it could not be.
+    shown: Option<((usize, u64), Result<J, String>)>,
     comment: Editor,
     pub new: Option<NewIssue>,
     /// A new issue left for another one with words in it: New Issue brings
@@ -914,11 +917,13 @@ impl IssuesPage {
     /// and sent, or discarded.
     fn open_draft(&mut self, id: &str) {
         let Some(draft) = self.drafts.iter().find(|d| d.str("id") == Some(id)).cloned() else { return };
-        if let Some(at) = self.projects.iter().position(|p| draft.str("root") == Some(p.root.as_str())) {
-            self.project = at;
-        }
         self.new_issue(draft.str("title").unwrap_or_default(), draft.str("body").unwrap_or_default());
         if let Some(form) = &mut self.new {
+            // Made in its own project; the issue read stays of its own,
+            // and so does an edit of it.
+            if let Some(at) = self.projects.iter().position(|p| draft.str("root") == Some(p.root.as_str())) {
+                form.at = at;
+            }
             form.draft = Some((id.to_owned(), draft.str("by").unwrap_or("A program").to_owned()));
         }
         self.focus = Some(Spot::Title);
@@ -932,12 +937,13 @@ impl IssuesPage {
 
     fn read(&mut self, waker: &Waker, number: u64) {
         let Some(root) = self.root().map(str::to_owned) else { return };
-        if self.shown.as_ref().is_none_or(|(n, _)| *n != number) {
+        let at = self.project;
+        if self.shown.as_ref().is_none_or(|(of, _)| *of != (at, number)) {
             self.shown = None;
             self.detail_scroll = 0;
             self.comment = Editor::chat(String::new());
         }
-        self.send(waker, vec!["issues".into(), "view".into(), root, number.to_string()], move |result| Answer::Viewed(number, result));
+        self.send(waker, vec!["issues".into(), "view".into(), root, number.to_string()], move |result| Answer::Viewed(at, number, result));
     }
 
     fn act(&mut self, waker: &Waker, verb: &str, extra: Vec<String>, busy: &str) {
@@ -948,8 +954,8 @@ impl IssuesPage {
         self.busy = Some(busy.to_owned());
         let mut args = vec!["issues".to_owned(), verb.into(), root, number.to_string()];
         args.extend(extra);
-        let verb = verb.to_owned();
-        self.send(waker, args, move |result| Answer::Did(number, verb, result));
+        let (verb, at) = (verb.to_owned(), self.project);
+        self.send(waker, args, move |result| Answer::Did(at, number, verb, result));
     }
 
     /// Takes in what came; asks the list again now and then.
@@ -1027,7 +1033,7 @@ impl IssuesPage {
                     }
                 }
                 Answer::People(..) => {}
-                Answer::Viewed(n, result) if Some(n) == self.chosen => {
+                Answer::Viewed(at, n, result) if Some(n) == self.chosen && at == self.project => {
                     let read = result.and_then(|text| J::parse(&text).ok_or_else(|| "Its answer could not be read.".to_owned()));
                     if let Ok(told) = &read {
                         // Its pictures are fetched as they come into sight.
@@ -1036,18 +1042,21 @@ impl IssuesPage {
                             list.labels = told.arr("labels").to_vec();
                         }
                     }
-                    self.shown = Some((n, read));
+                    self.shown = Some(((at, n), read));
                     *self.laid.borrow_mut() = None;
                 }
                 Answer::Viewed(..) => {}
-                Answer::Did(n, verb, result) => {
+                Answer::Did(at, n, verb, result) => {
                     self.busy = None;
+                    // Of the issue read still: what was sent goes from its
+                    // field. Words being typed for another issue stay.
+                    let same = Some(n) == self.chosen && at == self.project;
                     match result {
                         Ok(_) => {
-                            if verb == "comment" {
+                            if verb == "comment" && same {
                                 self.comment = Editor::chat(String::new());
                             }
-                            if verb == "edit" {
+                            if verb == "edit" && same {
                                 self.editing = None;
                             }
                             let said = match verb.as_str() {
@@ -1062,7 +1071,7 @@ impl IssuesPage {
                                 _ => "Labels changed.",
                             };
                             self.say(said, Tone::Good);
-                            if self.chosen == Some(n) {
+                            if same {
                                 self.read(&waker, n);
                             }
                             self.ask(&waker);
@@ -1070,9 +1079,11 @@ impl IssuesPage {
                         Err(why) => self.say(why, Tone::Bad),
                     }
                 }
-                Answer::Made(draft, result) => {
-                    // Taken in also where the form was left while it went.
-                    if let Some(form) = &mut self.new {
+                Answer::Made(draft, at, result) => {
+                    // Taken in also where the form was left while it went;
+                    // a form opened since is another's, and stays as it is.
+                    let mine = self.new.as_ref().is_some_and(|form| form.sending);
+                    if let Some(form) = self.new.as_mut().filter(|_| mine) {
                         form.sending = false;
                     }
                     match result.and_then(|text| J::parse(&text).and_then(|t| t.num("number")).filter(|n| *n >= 1.).map(|n| n as u64).ok_or_else(|| "Its answer could not be read.".into())) {
@@ -1080,16 +1091,20 @@ impl IssuesPage {
                             if let Some(id) = draft {
                                 self.drop_draft(&waker, id);
                             }
-                            if let Some(form) = self.new.take() {
-                                self.project = form.at;
+                            if mine {
+                                self.new = None;
                             }
+                            // The issue made is read, in its own project;
+                            // an edit of another issue goes, never onto it.
+                            self.project = at;
+                            self.editing = None;
                             self.state = "open";
                             self.chosen = Some(number);
                             self.say(format!("Issue #{number} was made."), Tone::Good);
                             self.read(&waker, number);
                             self.ask(&waker);
                         }
-                        Err(why) => match &mut self.new {
+                        Err(why) => match self.new.as_mut().filter(|_| mine) {
                             Some(form) => form.refused = Some(why),
                             None => self.say(why, Tone::Bad),
                         },
@@ -1157,6 +1172,8 @@ impl IssuesPage {
             self.want = None;
             self.project = at;
             self.chosen = Some(n);
+            // An edit of the issue read before goes with it.
+            self.editing = None;
             self.read(waker, n);
         } else if self.lists.len() == self.projects.len() && self.lists.iter().all(|l| l.listing != Listing::Asking) {
             self.want = None;
@@ -1478,7 +1495,7 @@ impl IssuesPage {
     /// The issue read, once it came.
     fn issue(&self) -> Option<&J> {
         match &self.shown {
-            Some((n, Ok(told))) if Some(*n) == self.chosen => told.get("issue"),
+            Some(((at, n), Ok(told))) if Some(*n) == self.chosen && *at == self.project => told.get("issue"),
             _ => None,
         }
     }
@@ -1523,7 +1540,8 @@ impl IssuesPage {
         if let Some(milestone) = &form.milestone {
             args.extend(["--milestone".into(), milestone.clone()]);
         }
-        self.send(waker, args, move |result| Answer::Made(draft, result));
+        let at = form.at;
+        self.send(waker, args, move |result| Answer::Made(draft, at, result));
     }
 
     /// The words a workspace started from the issue read begins with: its
@@ -1699,7 +1717,7 @@ impl IssuesPage {
             }
         };
         let (n, told) = match (&self.shown, self.chosen) {
-            (Some((n, told)), Some(chosen)) if *n == chosen => (*n, told),
+            (Some(((at, n), told)), Some(chosen)) if *n == chosen && *at == self.project => (*n, told),
             (_, Some(_)) => {
                 y += p(8.);
                 say("Reading…", Ink::Tertiary, Style::Message, &mut y, &mut l.parts);
@@ -2906,7 +2924,7 @@ mod tests {
             List { listing: Listing::Failed(crate::projects::issues::NO_REPO.into()), ..List::default() },
         ];
         page.chosen = Some(41);
-        page.shown = Some((41, Ok(told("open"))));
+        page.shown = Some(((0, 41), Ok(told("open"))));
         page
     }
 
@@ -3058,7 +3076,7 @@ mod tests {
         assert_eq!(page.choices(Which::Actions)[0], choice("Ask Claude Code to Look Into It", "ask", false));
         // A closed one is reopened; its pill says so.
         page.folded.clear();
-        page.shown = Some((41, Ok(told("closed"))));
+        page.shown = Some(((0, 41), Ok(told("closed"))));
         let lines = page.choices(Which::Actions);
         assert!(lines.contains(&choice("Reopen", "reopen", false)) && !lines.iter().any(|line| matches!(line, Line::Choice(words, ..) if words.starts_with("Close"))), "{lines:?}");
         assert!(page.describe(room(1400.), SCALE).lines().any(|line| line.starts_with("issues state ") && line.ends_with(" Closed")));

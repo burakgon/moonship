@@ -83,6 +83,16 @@ pub(super) struct Review {
     pub sending: bool,
 }
 
+impl Review {
+    /// Whether Submit Review sends it, with `pending` line comments
+    /// waiting: not while it is on its way; changes asked for say which;
+    /// a comment has words or line comments.
+    pub fn ready(&self, pending: u64) -> bool {
+        let said = !self.editor.field.value.trim().is_empty();
+        !self.sending && (self.verdict != 2 || said) && (self.verdict != 0 || pending > 0 || said)
+    }
+}
+
 /// GitHub's reactions, by its word, as the eight it has.
 pub(super) const REACTIONS: [(&str, &str); 8] = [
     ("THUMBS_UP", "👍"),
@@ -503,7 +513,7 @@ impl PullPage {
         d.text(row, &goes, Style::Note, Align::Start, c.secondary);
         let words = if review.sending { "Sending…" } else { "Submit Review" };
         let bw = super::super::look::button_wide(words, false, d.scale);
-        let ready = !review.sending && (review.verdict != 2 || !review.editor.field.value.trim().is_empty()) && (review.verdict != 0 || pending > 0 || !review.editor.field.value.trim().is_empty());
+        let ready = review.ready(pending);
         d.button(Spot::Submit, Rect { x: row.x + row.width - bw, width: bw, ..row }, words, Look::Primary, ready);
         let _ = writeln!(d.words, "pr review-card {card} {goes}");
         focused.then_some(caret)
@@ -719,12 +729,15 @@ impl PullPage {
                 }
                 Outcome::Stay
             }
+            // As its button: once, and only with what it needs.
             Spot::Submit => {
-                if let Some(review) = &mut self.review {
+                let pending = self.more.as_ref().and_then(|m| m.pending.as_ref()).map_or(0, |(_, n)| *n);
+                if let Some(review) = self.review.as_mut().filter(|review| review.ready(pending)) {
                     let verdict = ["comment", "approve", "request-changes"].get(usize::from(review.verdict)).copied().unwrap_or("comment");
-                    let text = review.editor.field.value.trim_end().to_owned();
+                    let typed = review.editor.field.value.clone();
+                    let text = typed.trim_end().to_owned();
                     review.sending = true;
-                    self.act(view, Spot::Submit, vec!["review".into(), verdict.into(), text]);
+                    self.act_sending(view, Spot::Submit, vec!["review".into(), verdict.into(), text], Sent::Review(typed));
                 }
                 Outcome::Stay
             }

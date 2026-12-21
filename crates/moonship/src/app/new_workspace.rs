@@ -1095,7 +1095,10 @@ impl NewWorkspace {
                     // A choice of files or a branch was about the last one:
                     // the place is where this one's last new workspace was,
                     // and so is the profile, unless one was chosen here.
+                    // A folder of its own starts from this one's default
+                    // branch until one of its own is chosen.
                     self.place = source.place();
+                    self.kept_from = Place::Fresh;
                     if !self.by_hand
                         && self.notes_starts
                         && let Some(id) = self.profiles.as_deref().and_then(|profiles| source.profile(profiles))

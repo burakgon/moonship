@@ -722,6 +722,9 @@ pub struct PullsPage {
     views: Vec<(String, Scope)>,
     /// The name of a view being saved, while its field is open.
     naming: Option<TextField>,
+    /// A view being renamed, out of the row while its new name is typed:
+    /// with its place there, to go back as it was unless a name is kept.
+    renamed: Option<(usize, (String, Scope))>,
     says: Option<String>,
     /// The row chosen, by its project and number.
     chosen: Option<(String, u64)>,
@@ -749,6 +752,7 @@ impl PullsPage {
             scope: Scope::default(),
             views,
             naming: None,
+            renamed: None,
             says: None,
             chosen: None,
             focus: Some(Spot::Search),
@@ -1500,8 +1504,16 @@ impl PullsPage {
         } else if let Some(value) = word.strip_prefix("sort:") {
             self.scope.sort = SORTS.iter().find(|(w, _)| *w == value).map_or("ready", |(w, _)| *w);
         } else if let Some(n) = word.strip_prefix("view-rename:").and_then(|n| n.parse::<usize>().ok()) {
+            // One renamed before goes back first: the menu counted the
+            // views without it.
+            let n = match &self.renamed {
+                Some((at, _)) if *at <= n => n + 1,
+                _ => n,
+            };
+            self.put_back();
             if let Some((name, scope)) = self.views.get(n).cloned() {
                 self.views.remove(n);
+                self.renamed = Some((n, (name.clone(), scope.clone())));
                 self.scope = scope;
                 self.naming = Some(TextField::new(name, true));
                 self.focus = Some(Spot::ViewName);
@@ -1510,7 +1522,12 @@ impl PullsPage {
             && n < self.views.len()
         {
             self.views.remove(n);
-            self.says = write_views(&self.views).err();
+            if let Some((at, _)) = &mut self.renamed
+                && n < *at
+            {
+                *at -= 1;
+            }
+            self.says = write_views(&self.kept_views()).err();
         } else if let Some(filter) = word.strip_prefix("filter:").and_then(|value| FILTERS.iter().find(|(w, _)| *w == value)).map(|(w, _)| *w) {
             self.set_filter(waker, list, filter);
         } else if let Some(n) = word.strip_prefix("view:").and_then(|n| n.parse::<usize>().ok()) {
@@ -1538,8 +1555,25 @@ impl PullsPage {
         }
     }
 
+    /// A view being renamed back in its place, under its name.
+    fn put_back(&mut self) {
+        if let Some((at, view)) = self.renamed.take() {
+            self.views.insert(at.min(self.views.len()), view);
+        }
+    }
+
+    /// The views as they are kept: one being renamed among them, as it was.
+    fn kept_views(&self) -> Vec<(String, Scope)> {
+        let mut views = self.views.clone();
+        if let Some((at, view)) = &self.renamed {
+            views.insert((*at).min(views.len()), view.clone());
+        }
+        views
+    }
+
     /// Opens the field of a view's name, named after what narrows it.
     fn name_view(&mut self) {
+        self.put_back();
         let name = [self.scope.label.clone(), self.scope.project.clone(), self.scope.author.clone()]
             .into_iter()
             .flatten()
@@ -1719,6 +1753,8 @@ impl PullsPage {
                     if name.is_empty() {
                         self.naming = Some(field);
                     } else {
+                        // Renamed: it is kept under its new name alone.
+                        self.renamed = None;
                         self.scope.search = self.search.value.clone();
                         self.views.retain(|(had, _)| *had != name);
                         self.views.push((name, self.scope.clone()));
@@ -1729,6 +1765,7 @@ impl PullsPage {
             }
             Spot::ViewCancel => {
                 self.naming = None;
+                self.put_back();
                 self.focus = Some(Spot::Search);
             }
             Spot::Row(root, number) => {

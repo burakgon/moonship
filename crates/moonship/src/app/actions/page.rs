@@ -189,6 +189,7 @@ impl Page {
             return;
         };
         self.says = None;
+        let before = self.chosen.clone();
         if let Some(name) = self.choose_name.take()
             && let Some(action) = told.actions.list.iter().find(|a| a.name.eq_ignore_ascii_case(&name))
         {
@@ -209,6 +210,11 @@ impl Page {
             let proposed = told.proposed.first().map(|p| Chosen::Proposal(p.id.clone()));
             let setup = told.actions.list.first().map(|a| Chosen::Action(a.id.clone()));
             self.chosen = Some(own.or(proposed).or(setup).unwrap_or(Chosen::New));
+        }
+        // Remove's question is of the action chosen when it was asked: it
+        // goes once the list chooses another, and is never answered for it.
+        if self.chosen != before {
+            self.removing = false;
         }
         if let Some(spot) = self.keeping.take() {
             self.saved = Some((spot, Instant::now()));
@@ -759,7 +765,10 @@ impl Page {
                 Outcome::Stay
             }
             Spot::RemoveYes => {
-                self.removing = false;
+                // Only as the answer to the question while it is asked.
+                if !std::mem::take(&mut self.removing) {
+                    return Outcome::Stay;
+                }
                 let Some(action) = self.action() else { return Outcome::Stay };
                 let words = vec!["remove".into(), action.id.clone()];
                 self.chosen = None;
@@ -1348,5 +1357,24 @@ mod tests {
         page.chosen = Some(Chosen::Action("build-2".into()));
         let Outcome::Ask(asks) = page.press(Spot::Allow) else { panic!("nothing asked") };
         assert_eq!(asks, [vec!["allow".to_owned(), "build-2".into(), "--shown".into(), build]]);
+    }
+
+    #[test]
+    fn remove_asked_of_an_action_another_took_away_is_asked_of_no_other() {
+        let (mut page, mut kept) = (page(), page());
+        assert!(matches!(page.press(Spot::Remove), Outcome::Stay));
+        assert_eq!(page.asks().as_deref(), Some("Remove Dev? Its key goes with it."));
+        // Before it is answered, its computer says Dev is gone: another
+        // action is chosen, and the question goes with Dev.
+        page.told(&TOLD.replace(r#"{"id":"dev","name":"Dev","command":"pnpm dev","icon":"play","key":1,"opens":true,"source":"own","on":true},"#, ""));
+        assert_eq!(page.chosen, Some(Chosen::Action("test".into())));
+        assert_eq!(page.asks(), None);
+        assert!(page.lay_out((3472, 2200), 2.).spots.iter().all(|(spot, _)| *spot != Spot::RemoveYes));
+        // Its Remove, pressed as it was, removes nothing.
+        assert!(matches!(page.press(Spot::RemoveYes), Outcome::Stay));
+        // Where the list keeps it, the question stays.
+        assert!(matches!(kept.press(Spot::Remove), Outcome::Stay));
+        kept.told(TOLD);
+        assert_eq!(kept.asks().as_deref(), Some("Remove Dev? Its key goes with it."));
     }
 }

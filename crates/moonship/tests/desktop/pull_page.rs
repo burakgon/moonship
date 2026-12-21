@@ -347,3 +347,137 @@ fn the_pull_requests_page_stands_on_one_head_and_esc_clears_its_search_before_it
         until(|| !app.scene().contains("\npulls page "));
     }
 }
+
+/// The page of #128, at GitHub's stand-in that refuses every change while
+/// `refuse` is there, with its review's card open and words in it.
+fn reviewing(host: &Client) -> App {
+    let refusing = GH.replace("    *mutation*) printf", "    *mutation*) [ ! -f \"$HOME/refuse\" ] || { echo 'GitHub refused it.' >&2; exit 1; }; printf");
+    assert_ne!(refusing, GH);
+    install_in(host, "gh", &refusing);
+    at_github(host);
+    let folder = host.0.join("Orbit");
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, " View #128\n");
+    app.click("ship pull");
+    see(&mut app, "\npr check-0 ");
+    app.click("pr review");
+    see(&mut app, "\npr review-field ");
+    app.ask("paste Reads well.");
+    see(&mut app, " focus text Reads well.\n");
+    assert!(submits(&app.scene()), "{}", app.scene());
+    app
+}
+
+/// Whether the review's card offers Submit Review.
+fn submits(scene: &str) -> bool {
+    scene.lines().any(|line| line.starts_with("pr button ") && line.ends_with(" Submit Review"))
+}
+
+/// A review refused: it says why, and the card is back with its words,
+/// to send again.
+#[test]
+fn a_review_refused_keeps_its_words_to_send_again() {
+    let host = Client::new();
+    let mut app = reviewing(&host);
+    std::fs::write(host.0.join("refuse"), "").unwrap();
+    app.ask(COMMAND_RETURN);
+    see(&mut app, "\npr says ");
+    until(|| submits(&app.scene()));
+    assert!(app.scene().contains(" text Reads well.\n") && !writes(&host).contains("addPullRequestReview"), "{}", app.scene());
+}
+
+/// A review taken goes once, and its card is put away.
+#[test]
+fn a_review_taken_went_once_and_its_card_is_put_away() {
+    let host = Client::new();
+    let mut app = reviewing(&host);
+    app.ask(COMMAND_RETURN);
+    until(|| writes(&host).contains("addPullRequestReview"));
+    until(|| !app.scene().contains("\npr review-card "));
+    // ⌘Return once more sends nothing more.
+    app.ask(COMMAND_RETURN);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let sent = writes(&host);
+    assert!(sent.matches("addPullRequestReview").count() == 1 && sent.contains("Reads well."), "{sent}");
+}
+
+/// The Pull Requests page with Orbit's two open pull requests read.
+fn pulls_of_orbit(host: &Client) -> App {
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(host.0.join(".gitconfig"), "[user]\nname = Alex\nemail = alex@example.invalid\n[init]\ndefaultBranch = main\n").unwrap();
+    git(&folder, &host.0, &["init", "-q"]);
+    git(&folder, &host.0, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
+    install_in(host, "gh", LIST_GH);
+    let rows = [pull_json(128, "Draw less", "alex", "FAILURE", "CHANGES_REQUESTED", false), pull_json(119, "Bump the renderer", "sam", "SUCCESS", "REVIEW_REQUIRED", true)];
+    let list = format!(
+        r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"team/Orbit","pullRequests":{{"totalCount":2,"pageInfo":{{"hasNextPage":false,"endCursor":null}},"nodes":[{}]}}}}}}}}"#,
+        rows.join(",")
+    );
+    std::fs::write(host.0.join("list"), list).unwrap();
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1736 1133");
+    app.ask("focus in");
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    app.ask("command 121");
+    see(&mut app, "\npulls row #128 ");
+    app
+}
+
+/// Whether the saved views are those named, in their order.
+fn views_are(app: &mut App, names: &[&str]) -> bool {
+    let scene = app.scene();
+    let tabs = scene.lines().filter(|line| line.starts_with("pulls view-") && !line.starts_with("pulls view-name "));
+    let shown: Vec<String> = tabs.map(|line| line.rsplit(' ').next().unwrap_or_default().to_owned()).collect();
+    shown == names
+}
+
+/// Rename… on a saved view, then Esc or Cancel, leaves it as it was, in
+/// its place; and kept, also where another view is deleted meanwhile.
+#[test]
+fn a_saved_view_renamed_and_then_cancelled_stays_as_it_was() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    // alex's, and alex's of Orbit, saved, each under the name it is
+    // offered.
+    app.click("pulls picker-author");
+    app.choose("alex");
+    app.click("pulls button Save This View");
+    see(&mut app, "\npulls view-name ");
+    app.ask("key down 24 0 0d 0d 0d");
+    until(|| views_are(&mut app, &["alex"]));
+    app.click("pulls picker-project");
+    app.choose("Orbit");
+    app.click("pulls button Save This View");
+    see(&mut app, "\npulls view-name ");
+    app.ask("key down 24 0 0d 0d 0d");
+    until(|| views_are(&mut app, &["alex", "Orbit"]));
+    // Rename…, then Esc: as it was, in its place.
+    app.right_click("pulls view-0");
+    app.choose("Rename…");
+    see(&mut app, "\npulls view-name ");
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("\npulls view-name "));
+    assert!(views_are(&mut app, &["alex", "Orbit"]), "{}", app.scene());
+    // Rename…, Orbit deleted meanwhile, then Cancel: alex's as it was, on
+    // the page and in the file.
+    app.right_click("pulls view-0");
+    app.choose("Rename…");
+    see(&mut app, "\npulls view-name ");
+    until(|| views_are(&mut app, &["Orbit"]));
+    app.right_click("pulls view-0");
+    app.choose("Delete");
+    until(|| views_are(&mut app, &[]));
+    let kept = std::fs::read_to_string(host.0.join("state/restore.pull-views")).unwrap();
+    assert!(kept.contains(r#""name":"alex""#) && !kept.contains("Orbit"), "{kept}");
+    app.click("pulls button Cancel");
+    until(|| views_are(&mut app, &["alex"]));
+}

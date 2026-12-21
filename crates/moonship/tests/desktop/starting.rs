@@ -461,6 +461,58 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     assert_eq!(chip(&mut app, "place"), "In the project folder");
 }
 
+/// "A folder of its own" in another project starts from that project's
+/// own branch: never from the branch chosen in the project before.
+#[test]
+fn a_folder_of_its_own_in_another_project_starts_from_its_own_branch() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    git(&host, &["branch", "fix/scroll"]);
+    // Atlas, a repository of its own with one commit, on main.
+    let atlas = host.0.join("Atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["commit", "-qm", "First", "--allow-empty"]] {
+        let out = Command::new("/usr/bin/git")
+            .current_dir(&atlas)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &host.0)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    terminal_in(&host, "Atlas", "Notes");
+    until(|| app.row("local.Atlas").is_some());
+    new_card(&mut app);
+    until(|| chip(&mut app, "place") == "New branch from main");
+    // In Orbit the work starts from fix/scroll.
+    pick(&mut app, "place", "branches");
+    see(&mut app, "picker card ");
+    app.ask("commit scr");
+    app.ask(RETURN);
+    until(|| chip(&mut app, "place") == "New branch from fix/scroll");
+    // In Atlas, from Atlas's main; also after its own folder was chosen
+    // and then a folder of its own again.
+    app.click("chip project");
+    app.choose("Atlas");
+    until(|| app.scene().contains("chip project ") && chip(&mut app, "project") == "Atlas");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    pick(&mut app, "place", "folder");
+    until(|| chip(&mut app, "place") == "In the project folder");
+    pick(&mut app, "place", "own");
+    until(|| !app.scene().contains("\nnew-place-menu "));
+    let mut said = String::new();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while said != "New branch from main" && std::time::Instant::now() < end {
+        said = chip(&mut app, "place");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(said, "New branch from main");
+}
+
 #[test]
 fn a_folder_becomes_a_project_from_the_menu_and_from_the_card() {
     let host = Client::new();

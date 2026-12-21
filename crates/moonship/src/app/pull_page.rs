@@ -175,6 +175,8 @@ enum Sent {
     Edit(String, String),
     /// A comment on a line of the Files tab.
     Line(String),
+    /// A review, with the words of its card.
+    Review(String),
     Other,
 }
 
@@ -772,6 +774,18 @@ impl PullPage {
                                     }
                                 }
                                 Sent::Line(text) => self.line_sent(Some(&text), None),
+                                // Taken: its card goes, unless it was
+                                // written on since.
+                                Sent::Review(text) => {
+                                    if self.review.as_ref().is_some_and(|review| review.editor.field.value == text) {
+                                        self.review = None;
+                                        if self.focus == Some(Spot::ReviewField) {
+                                            self.focus = None;
+                                        }
+                                    } else if let Some(review) = &mut self.review {
+                                        review.sending = false;
+                                    }
+                                }
                                 Sent::Other => {}
                             }
                             self.says = match spot {
@@ -790,7 +804,16 @@ impl PullPage {
                             }
                         }
                         Err(reason) if spot == Spot::LineComment => self.line_sent(None, Some(reason)),
-                        Err(reason) => self.says = Some((reason, true)),
+                        Err(reason) => {
+                            // A review refused stays with its words, to be
+                            // sent again.
+                            if spot == Spot::Submit
+                                && let Some(review) = &mut self.review
+                            {
+                                review.sending = false;
+                            }
+                            self.says = Some((reason, true));
+                        }
                     }
                 }
                 Done::Diff(of, head, answer) => self.take_diff(of, head, answer),
