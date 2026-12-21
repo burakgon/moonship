@@ -34,7 +34,7 @@ exec cat
     assert!(command(&["open", "--", "cat"]).output().unwrap().status.success());
     let mut app = App::launch(&mut command(&["app", "--control"]));
     app.ask("resize 1100 700");
-    until(|| app.row("local.Atlas").is_some() && app.scene().contains("\npane 1 "));
+    until(|| app.row("local.Atlas").is_some() && app.scene().contains("\npane 1 ") && app.scene().contains("\nprojects-ready\n"));
     app
 }
 

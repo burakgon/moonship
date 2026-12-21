@@ -1898,6 +1898,7 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
         app.ask(&format!("click {x} {y}"));
     }
     see(&mut app, " 0 0 0 0 2 of 3");
+    see(&mut app, "\ntalk-card option-2 ");
     // Nor is a press that began on the one before, or a key meant for it.
     app.ask("click-on talk-card option-2");
     press(&mut app, 0x13, 0, ["2", "2", "\""]);

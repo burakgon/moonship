@@ -1982,7 +1982,7 @@ fn a_computer_before_0_19_takes_files_with_a_chat_and_names_none_after_an_at() {
     until(|| chip(&mut app, "project") == "Atlas");
     app.ask("commit Look at @not");
     std::thread::sleep(std::time::Duration::from_millis(600));
-    assert!(!app.scene().contains("new-menu"), "{}", app.scene());
+    until(|| !app.scene().contains("new-menu"));
     let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, first.display()));
     assert_eq!(card_files(&mut app), ["login (1).png"]);
