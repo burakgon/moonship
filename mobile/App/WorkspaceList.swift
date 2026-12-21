@@ -691,7 +691,7 @@ struct WorkspaceList: View {
     private func found(_ host: Computer, _ id: TerminalID, _ search: CommandSearch) -> Bool {
         guard let t = host.terminals[id] else { return search.score(host.facts[id]?.displayName ?? "") != nil }
         return search.score(t.facts.displayName, t.facts.message) != nil
-            || t.projectDrafts.contains { $0.inTab && search.score($0.file.path) != nil }
+            || t.projectDrafts.contains { search.score($0.file.path) != nil }
     }
 
     /// The newest conversations of a computer that what is typed finds, at

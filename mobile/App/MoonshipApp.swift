@@ -414,22 +414,8 @@ struct PanelContent: View {
         // Asked by the system's questions (`TabQuestions`), never in a sheet.
         case .rename, .close: EmptyView()
         case .keyBar: KeyBarSettings()
-        case .project(let h, let id):
-            if let c = host(h), let t = c.terminals[id] {
-                ProjectPicker(host: c, terminal: t, standalone: true)
-            } else {
-                unavailable
-            }
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
-        case .droppedFile(let h, let id, let document):
-            if let c = host(h), let t = c.terminals[id] {
-                FilesView(host: c, terminal: t, incoming: document)
-            } else {
-                unavailable
-            }
-        case .files(let h, let id):
-            if let c = host(h), let t = c.terminals[id] { FilesView(host: c, terminal: t) } else { unavailable }
         case .newWorkspace(let h, let item):
             if let c = host(h) {
                 NewWorkspaceSheet(host: c, workspace: item)

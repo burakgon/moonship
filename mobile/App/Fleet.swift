@@ -13,8 +13,6 @@ enum Panel: Identifiable {
     case pairing
     case pairingCode
     case login(UUID)
-    case files(UUID, TerminalID)
-    case droppedFile(UUID, TerminalID, StagedDocument)
     case newWorkspace(UUID, ProjectWorkspace?)
     case delete(UUID, ProjectWorkspace)
     case addProject(UUID)
@@ -28,8 +26,6 @@ enum Panel: Identifiable {
     case connections
     case sessions(UUID, TerminalID?, Side?)
     case copyMode(UUID, TerminalID)
-    /// The workspace's project files, to open one in a tab.
-    case project(UUID, TerminalID)
     case keyBar
 
     /// A sheet, a cover, or one of the system's questions (renaming and
@@ -58,7 +54,7 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .sessions, .resume, .addProject, .project, .computer, .discover, .keyBar, .login: true
+        case .connections, .sessions, .resume, .addProject, .computer, .discover, .keyBar, .login: true
         default: false
         }
     }
@@ -456,6 +452,9 @@ final class Fleet {
             alert(for: facts, on: host)
         }
         computers.append(host)
+        // The drafts of its files are known from the start: also to what
+        // would take their folder away.
+        Task { await FileShelf.of(host).open(for: profile) }
         return host
     }
 
@@ -520,6 +519,11 @@ final class Fleet {
                     do { try await DraftArchive.shared.forget(id, generation: generation) } catch {
                         notice = String(localized: "Saved drafts couldn’t be deleted. Try again in Settings.")
                     }
+                }
+            }
+            Task { [id = host.id] in
+                do { try await FileShelf.forget(id) } catch {
+                    notice = String(localized: "Drafts of its files couldn’t be deleted from this device.")
                 }
             }
             host.disconnect()

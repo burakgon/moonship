@@ -107,12 +107,8 @@ struct TerminalMenu: View {
             fleet.select(host, id)
             host.terminals[id]?.isFinding = true
         }
-        // The project's files on a Moonship computer, as the desktop's panel;
-        // elsewhere the computer's folders.
         if places || host.profile.mode != .moonship {
-            Button("Files", systemImage: "folder") {
-                fleet.panel = host.profile.mode == .moonship ? .project(host.id, id) : .files(host.id, id)
-            }
+            Button("Files", systemImage: "folder") { fleet.openFiles(of: id, on: host) }
             Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
         }
         Button("Screens", systemImage: "display") { fleet.panel = .live(host.id, nil) }

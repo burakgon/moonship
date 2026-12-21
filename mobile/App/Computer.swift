@@ -112,7 +112,7 @@ final class Computer: Identifiable {
     private var documentID: UUID?
     var activeDocument: ProjectDraft? {
         guard let documentID else { return nil }
-        return selectedTerminal?.projectDrafts.first { $0.id == documentID && $0.inTab }
+        return selectedTerminal?.projectDrafts.first { $0.id == documentID }
     }
     var zoomed = false
     var roomForPanes = true
@@ -1255,11 +1255,15 @@ final class Computer: Identifiable {
         select(id, document: nil)
     }
 
+    /// Shows a file as a tab. A file is one tab, beside the Terminal it was
+    /// opened from last.
     func showDocument(_ draft: ProjectDraft, in terminal: Terminal) {
-        guard terminals[terminal.id] === terminal, terminal.projectDrafts.contains(where: { $0 === draft }) else {
-            return
+        guard terminals[terminal.id] === terminal else { return }
+        if !terminal.projectDrafts.contains(where: { $0 === draft }) {
+            for other in terminals.values { other.projectDrafts.removeAll { $0 === draft } }
+            terminal.projectDrafts.insert(draft, at: 0)
         }
-        draft.inTab = true
+        terminal.recentFiles.remember(draft.file.path, in: draft.file.key)
         terminal.endKeyPresses()
         terminal.keyboard = false
         if terminal.isFinding { terminal.endFind() }
@@ -1267,12 +1271,11 @@ final class Computer: Identifiable {
         select(terminal.id, document: draft.id)
     }
 
-    func closeDocument(_ draft: ProjectDraft, in terminal: Terminal, discard: Bool = false) {
-        guard terminals[terminal.id] === terminal, !draft.busy else { return }
-        draft.inTab = false
-        // A tab can be closed without deleting unsaved work. Reopening
-        // the file or choosing it in Drafts restores the same selection.
-        if discard || !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
+    /// Closes a file's tab. What is written in it stays a draft on this
+    /// device: opening the file again, or the draft in Files, goes on with it.
+    func closeDocument(_ draft: ProjectDraft, in terminal: Terminal) {
+        guard terminals[terminal.id] === terminal else { return }
+        terminal.projectDrafts.removeAll { $0 === draft }
         if documentID == draft.id { select(terminal.id) }
     }
 

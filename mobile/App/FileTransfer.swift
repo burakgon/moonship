@@ -36,6 +36,101 @@ enum PendingUpload: Sendable {
     }
 }
 
+/// A file on its way to or from the computer, and how far it is.
+@MainActor @Observable
+final class FileTransfer {
+    enum Way { case up, down }
+    let name: String
+    let way: Way
+    /// Its size in bytes; 0 where the computer did not tell.
+    let total: Int
+    private(set) var done = 0
+    /// It has gone on long enough to be shown: most are over before.
+    private(set) var shown = false
+    @ObservationIgnored var stop: (() -> Void)?
+
+    init(_ name: String, _ way: Way, total: Int) {
+        self.name = name
+        self.way = way
+        self.total = total
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(way == .up ? 0 : 450))
+            self?.shown = true
+        }
+    }
+
+    func reached(_ done: Int) { self.done = done }
+    func cancel() { stop?() }
+
+    var part: Double? { total > 0 ? min(1, Double(done) / Double(total)) : nil }
+}
+
+/// A transfer at a page's foot: which file, how much of it is there, and
+/// Cancel.
+struct TransferPlane: View {
+    let transfer: FileTransfer
+    @Environment(\.dynamicTypeSize) private var size
+
+    private var amount: Text {
+        let done = FileWords.size(transfer.done)
+        guard transfer.total > 0 else { return Text(verbatim: done) }
+        return Text("\(done) of \(FileWords.size(transfer.total))")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: Measure.gap) {
+                Image(systemName: transfer.way == .up ? "arrow.up" : "arrow.down")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).frame(width: 20)
+                    .accessibilityHidden(true)
+                Text(transfer.way == .up ? "Uploading \(transfer.name)" : "Downloading \(transfer.name)")
+                    .font(.subheadline.weight(.medium)).lineLimit(size.isAccessibilitySize ? 3 : 1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                Button("Cancel") { transfer.cancel() }
+                    .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
+                    .fixedSize().accessibilityIdentifier("file-transfer-cancel")
+            }
+            HStack(spacing: 10) {
+                ProgressView(value: transfer.part).progressViewStyle(.linear).tint(.primary)
+                amount.font(.footnote.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+            }
+        }
+        .padding(.horizontal, Measure.inset).padding(.vertical, 10)
+        .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("file-transfer")
+    }
+}
+
+/// Files that only pass through this device, to be looked at, shared or
+/// saved elsewhere: each in a folder of its own that no other app reads,
+/// until it was used, or until the next launch.
+enum PassingFile {
+    private static let root: URL = {
+        let root = URL.temporaryDirectory.appending(component: "Moonship-Files", directoryHint: .isDirectory)
+        try? FileManager.default.removeItem(at: root)
+        return root
+    }()
+
+    /// Where a file of this name goes.
+    static func place(named name: String) throws -> URL {
+        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { throw BridgeFailure.malformed }
+        let folder = root.appending(component: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        return folder.appending(component: name)
+    }
+
+    static func write(_ bytes: Data, named name: String) throws -> URL {
+        let file = try place(named: name)
+        try bytes.write(to: file, options: [.withoutOverwriting, .completeFileProtection])
+        return file
+    }
+
+    static func remove(_ file: URL) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+}
+
 /// Use the system's file picker for the final copy. The file channel only
 /// publishes to the app's private temporary directory.
 struct FileExport: Identifiable {

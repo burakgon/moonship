@@ -1546,12 +1546,11 @@ final class Flows: XCTestCase {
 
     func testExportRemoteFile() throws {
         try start()
-        sessionMenu().tap()
-        menuButton("Files").tap()
+        openFiles()
         let file = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Window.swift'")).firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 6), app.debugDescription)
         file.press(forDuration: 1)
-        button("save-to-files").tap()
+        menuButton("Save to Files…").tap()
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
         let save = app.buttons["Save"].firstMatch
@@ -1559,7 +1558,7 @@ final class Flows: XCTestCase {
         capture("Export to Files")
         cancel.tap()
         XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 6))
-        XCTAssertTrue(button("Upload").isEnabled)
+        XCTAssertTrue(button("file-add").isEnabled)
     }
 
     func testPreviewFromTerminal() throws {
@@ -1824,7 +1823,7 @@ final class Flows: XCTestCase {
             throw XCTSkip("Run with the isolated project files fixture.")
         }
         openFiles()
-        let search = app.textFields["project-search"].firstMatch
+        let search = element("project-search")
         XCTAssertTrue(search.waitForExistence(timeout: 8), app.debugDescription)
         capture("Project files")
         search.tap()
@@ -1833,13 +1832,56 @@ final class Flows: XCTestCase {
         XCTAssertTrue(file.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
         capture("Project file matches")
         file.tap()
+        return fileText()
+    }
+
+    /// The text of the file in front.
+    private func fileText() -> XCUIElement {
         let source = app.textViews["source-editor"].firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 8), app.debugDescription)
         return source
     }
 
+    private func writeText(_ words: String, in source: XCUIElement) {
+        source.tap()
+        XCTAssertTrue(button("project-hide").waitForExistence(timeout: 5), app.debugDescription)
+        source.typeText(words)
+    }
+
+    /// Writes the draft to the computer: Save goes once it is there.
+    private func saveFile() {
+        let save = button("project-save")
+        XCTAssertTrue(save.isEnabled, app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+    }
+
+    /// Back as a thumb goes: from the screen's left edge.
+    private func swipeBack() {
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)))
+    }
+
+    /// The session itself is in front, no page over it: its own bar is there
+    /// to be touched. (The strip of tabs runs on under a Duo's side column.)
+    private func sessionInFront(within timeout: TimeInterval = 4) -> Bool {
+        app.buttons["workspace-new-tab"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: timeout)
+    }
+
+    /// From the pages over a session back to it, one after the other. One
+    /// touch too many would leave the session too.
+    private func leaveFiles() {
+        for _ in 0..<8 where !sessionInFront(within: 2) {
+            // While a search is shown an iPhone's bar holds nothing else.
+            let close = app.navigationBars.buttons["Close"].firstMatch
+            if close.exists && !app.buttons["BackButton"].firstMatch.exists { close.tap() } else { button("BackButton").tap() }
+        }
+        XCTAssertTrue(sessionInFront(), app.debugDescription)
+    }
+
     func testFileTabsKeepUnsavedWorkWithoutSendingTextToTheTerminal() throws {
-        try XCTSkipIf(true, "Out of the set: a file opened after a search isn't shown as its tab yet.")
+        try XCTSkipIf(true, "Out of the set: Files opens a file as a page; as a tab, a chat's link and a wide window's column do.")
         let wide = UIDevice.current.userInterfaceIdiom == .pad
         if wide { XCUIDevice.shared.orientation = .landscapeLeft }
         defer { if wide { XCUIDevice.shared.orientation = .portrait } }
@@ -1850,8 +1892,11 @@ final class Flows: XCTestCase {
                 button("inspector-file-" + path).tap()
             } else {
                 openFiles()
-                let search = app.textFields["project-search"].firstMatch
-                if search.waitForExistence(timeout: 5) { search.typeText((path as NSString).lastPathComponent) }
+                let search = element("project-search")
+                if search.waitForExistence(timeout: 5) {
+                    search.tap()
+                    search.typeText((path as NSString).lastPathComponent)
+                }
                 button("project-file-" + path).tap()
             }
             let tab = button("workspace-file-" + path)
@@ -1901,83 +1946,302 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("project-save").wait(for: \.isEnabled, toEqual: false, timeout: 4))
     }
 
+    /// Found by a part of its name and a line, changed, saved, and asked
+    /// about (MS_TEST_PROJECT_FILES=1).
     func testProjectFilesSearchEditAndAsk() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives agent-message.")
         try start()
         let source = try openProjectFile("Sources/Views/Orbit.swift", query: "orb:3")
-        let position = app.staticTexts["project-position"].firstMatch
-        XCTAssertTrue(position.wait(for: \.label, toEqual: "Ln 3, Col 1", timeout: 4), app.debugDescription)
         capture("Project source")
+        XCTAssertFalse(app.buttons["project-save"].exists)
+        sessionMenu().tap()
+        menuButton("Copy Path and Lines").tap()
+        XCTAssertTrue(app.staticTexts["Copied Orbit.swift:3"].waitForExistence(timeout: 4), app.debugDescription)
         let original = try XCTUnwrap(source.value as? String)
-        source.tap()
-        source.typeText(" // local")
+        writeText(" // local", in: source)
+        XCTAssertTrue(element("project-position").label.hasPrefix("Line "), app.debugDescription)
         let edited = try XCTUnwrap(source.value as? String)
         XCTAssertTrue(edited.contains("// local") && original != edited)
-        let save = button("project-save")
-        XCTAssertTrue(save.isEnabled, app.debugDescription)
         capture("Project edited")
-        save.tap()
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["project-unsaved"].waitForNonExistence(timeout: 5), app.debugDescription)
+        saveFile()
         XCTAssertEqual(source.value as? String, edited)
-        source.tap()
-        source.typeText(" new")
-        button("project-ask").tap()
-        let agent = app.descendants(matching: .any)["agent-message"].firstMatch
-        XCTAssertTrue(agent.waitForExistence(timeout: 6), app.debugDescription)
-        let question = try XCTUnwrap(agent.value as? String)
-        XCTAssertTrue(question.contains("Unsaved draft · Sources/Views/Orbit.swift:") && question.contains("new"))
+        writeText(" new", in: source)
+        button("project-hide").tap()
+        sessionMenu().tap()
+        menuButton("Ask Agent").tap()
+        let quote = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH 'Unsaved draft · Sources/Views/Orbit.swift:'")
+        ).firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(quote.label.contains("> "), quote.label)
         capture("Ask about source")
+        button("Discard").tap()
+        XCTAssertTrue(quote.waitForNonExistence(timeout: 4), app.debugDescription)
+        discardDraft()
+        leaveFiles()
     }
 
-    func testClosingATerminalIdentifiesItsUnsavedFileDrafts() throws {
-        try startProjectFixture()
+    /// The draft of the file in front, deleted for good.
+    private func discardDraft() {
+        sessionMenu().tap()
+        menuButton("Discard Draft").tap()
+        questionButton("project-discard-confirm", "Discard Draft").tap()
+        XCTAssertTrue(app.buttons["project-save"].waitForNonExistence(timeout: 4), app.debugDescription)
+    }
+
+    /// A draft is still there when its page was left, when the app was
+    /// closed, and when it was deleted and taken back.
+    func testADraftOutlivesItsPageAndTheApp() throws {
+        try start()
         openFiles()
         button("project-file-Guide.md").tap()
-        let source = app.textViews["source-editor"].firstMatch
-        XCTAssertTrue(source.waitForExistence(timeout: 5))
-        source.tap()
-        source.typeText("Important change ")
-        closeFile()
-        // The terminal holds an unsaved file: closing it asks and names the file.
+        var source = fileText()
+        let original = try XCTUnwrap(source.value as? String)
+        writeText("Important change ", in: source)
+        let edited = try XCTUnwrap(source.value as? String)
+        XCTAssertTrue(edited.contains("Important change"))
+        button("BackButton").tap()
+        let draft = button("resume-file")
+        XCTAssertTrue(draft.label.contains("Guide.md"), draft.label)
+        capture("A draft on this device")
+        draft.tap()
+        source = fileText()
+        XCTAssertEqual(source.value as? String, edited)
+        app.terminate()
+        try start()
+        openFiles()
+        button("resume-file").tap()
+        source = fileText()
+        XCTAssertEqual(source.value as? String, edited)
+        XCTAssertTrue(button("project-save").isEnabled)
+        discardDraft()
+        XCTAssertEqual(source.value as? String, original)
+        button("project-restore-notice").tap()
+        XCTAssertEqual(source.value as? String, edited)
+        discardDraft()
+        button("BackButton").tap()
+        XCTAssertTrue(button("project-file-Guide.md").waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["resume-file"].exists)
+    }
+
+    /// Each folder is a page: back goes up, the name in the bar leads
+    /// further, and Files opens again where it was left
+    /// (MS_TEST_PROJECT_FILES=1).
+    func testFoldersOpenAsPagesAndFilesOpensWhereItWasLeft() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECT_FILES"] == "1" else {
+            throw XCTSkip("Run with the isolated project files fixture.")
+        }
+        try start()
+        openFiles()
+        button("file-folder-Sources").tap()
+        button("file-folder-Views").tap()
+        let file = button("project-file-Sources/Views/Orbit.swift")
+        file.tap()
+        _ = fileText()
+        button("BackButton").tap()
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        // Out without a stay in the folders over it.
+        for _ in 0..<3 { app.buttons["BackButton"].firstMatch.tap() }
+        XCTAssertTrue(sessionInFront(), app.debugDescription)
+        openFiles()
+        XCTAssertTrue(file.waitForExistence(timeout: 6), app.debugDescription)
+        capture("Files where it was left")
+        button("BackButton").tap()
+        XCTAssertTrue(button("file-folder-Views").waitForExistence(timeout: 4))
+        button("BackButton").tap()
+        XCTAssertTrue(button("file-folder-Sources").waitForExistence(timeout: 4))
+        leaveFiles()
+    }
+
+    /// The folder of a project to be added is chosen as in Files: a folder is
+    /// a page, back goes up, and the name in the bar leads elsewhere from
+    /// however deep it is (MS_TEST_PROJECT_FILES=1).
+    func testAProjectsFolderIsChosenThroughItsPages() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECT_FILES"] == "1" else {
+            throw XCTSkip("Run with the isolated project files fixture.")
+        }
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-MoonshipTestOpen", "sheet:add-project",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["project-browse"].waitForExistence(timeout: 15), app.debugDescription)
+        button("project-browse").tap()
+        button("project-folder-Projects").tap()
+        button("project-folder-Sources").tap()
+        XCTAssertTrue(button("project-folder-Views").waitForExistence(timeout: 6), app.debugDescription)
+        capture("A folder in a folder")
+        func leadTo(_ place: String, from name: String) {
+            app.navigationBars[name].buttons[name].firstMatch.tap()
+            menuButton(place).tap()
+            XCTAssertTrue(app.navigationBars[place].waitForExistence(timeout: 6), app.debugDescription)
+            XCTAssertTrue(app.navigationBars[name].waitForNonExistence(timeout: 4), app.debugDescription)
+        }
+        leadTo("Terminal’s Folder", from: "Sources")
+        button("project-folder-Docs").tap()
+        XCTAssertTrue(app.navigationBars["Docs"].waitForExistence(timeout: 6), app.debugDescription)
+        leadTo("Home", from: "Docs")
+        button("project-folder-Projects").tap()
+        XCTAssertTrue(button("project-folder-Docs").waitForExistence(timeout: 6), app.debugDescription)
+        button("project-choose").tap()
+        let chosen = element("project-path")
+        XCTAssertTrue(chosen.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(((chosen.value as? String) ?? "").hasSuffix("/Projects"), app.debugDescription)
+    }
+
+    /// Back from the last page over a session is that session, alive, on a
+    /// narrow screen too; the back button's own menu leads from a page
+    /// straight to the list, and from there the session opens again.
+    func testBackFromAPageIsTheSessionAndItsMenuLeadsToTheList() throws {
+        try start()
+        showList()
+        let list = listTitle().label
+        openShellWorkspace()
+        // A session that was taken for one behind the list lets its screen go.
+        func backAndAlive() {
+            XCTAssertTrue(sessionInFront(), app.debugDescription)
+            RunLoop.current.run(until: Date() + 1)
+            XCTAssertFalse(element("refresh-terminal-screen").exists, app.debugDescription)
+            XCTAssertTrue(sessionInFront(), app.debugDescription)
+        }
+        openFiles()
+        XCTAssertTrue(button("file-add").waitForExistence(timeout: 6))
+        button("BackButton").tap()
+        backAndAlive()
+        capture("Back in the session")
+        // By the thumb's way back too.
+        openFiles()
+        button("file-folder-Docs").tap()
+        XCTAssertTrue(app.navigationBars["Docs"].waitForExistence(timeout: 4), app.debugDescription)
+        swipeBack()
+        XCTAssertTrue(button("file-folder-Docs").wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        swipeBack()
+        backAndAlive()
+        // And with the keyboard up, over the file and over the search.
+        openFiles()
+        button("project-file-Guide.md").tap()
+        fileText().tap()
+        XCTAssertTrue(button("project-hide").waitForExistence(timeout: 5), app.debugDescription)
+        swipeBack()
+        XCTAssertTrue(button("file-add").wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        element("project-search").tap()
+        element("project-search").typeText("gu")
+        XCTAssertTrue(button("project-file-Guide.md").exists)
+        leaveFiles()
+        backAndAlive()
+        // The button of a Duo's side column has no menu.
+        guard button("BackButton").frame.minX < 80 else { return }
+        openFiles()
+        button("project-file-Guide.md").tap()
+        _ = fileText()
+        // Pressed while the page still comes, the button only goes back.
+        RunLoop.current.run(until: Date() + 1)
+        button("BackButton").press(forDuration: 1.2)
+        let way = menuButton(list)
+        capture("The way back from a file", fold: false)
+        way.tap()
+        XCTAssertTrue(
+            element("workspace-search").wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+        capture("The list from a file", fold: false)
+        openShellWorkspace()
+        XCTAssertTrue(sessionInFront(), app.debugDescription)
+        XCTAssertFalse(app.textViews["source-editor"].exists)
+    }
+
+    /// A page is still open once another place was in front, where the
+    /// places stand beside the work, and once the device was folded and
+    /// opened; back from it is the session.
+    func testAPageStaysThroughAnotherPlaceAndAFold() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECT_FILES"] == "1" else {
+            throw XCTSkip("Run with the isolated project files fixture.")
+        }
+        try start()
+        openShellWorkspace()
+        openFiles()
+        button("file-folder-Docs").tap()
+        let file = button("project-file-Docs/Roadmap.md")
+        capture("A folder through a fold")
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+        let tasks = place("tasks")
+        if tasks.exists && tasks.isHittable {
+            tasks.tap()
+            XCTAssertTrue(file.waitForNonExistence(timeout: 6), app.debugDescription)
+            capture("Another place meanwhile")
+            place("agents").tap()
+            XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+        }
+        file.tap()
+        _ = fileText()
+        capture("A file through a fold")
+        _ = fileText()
+        leaveFiles()
+        RunLoop.current.run(until: Date() + 1)
+        XCTAssertFalse(element("refresh-terminal-screen").exists, app.debugDescription)
+        XCTAssertTrue(sessionInFront(), app.debugDescription)
+        capture("Back in the session, folded and opened")
+        XCTAssertTrue(sessionInFront(), app.debugDescription)
+        XCTAssertFalse(element("refresh-terminal-screen").exists, app.debugDescription)
+    }
+
+    /// Closing a tab does not touch what was written in its project's files.
+    func testClosingATabKeepsTheDraftsOfItsFiles() throws {
+        try start()
+        let grid = try newTestTerminal()
+        openFiles()
+        button("project-file-Guide.md").tap()
+        let source = fileText()
+        writeText("Important change ", in: source)
+        let edited = try XCTUnwrap(source.value as? String)
+        leaveFiles()
+        // By its menu: after words of the software keyboard the simulator
+        // gives the app no key of a hardware one for a while.
         sessionMenu().tap()
         menuButton("Close tab").tap()
-        // In the system's question, under what runs there.
-        let warning = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "Closing will discard local drafts for these files.")
-        ).firstMatch
-        XCTAssertTrue(warning.waitForExistence(timeout: 4), app.debugDescription)
-        XCTAssertTrue(warning.label.contains("Guide.md"), warning.label)
-        capture("Review drafts before ending a terminal", fold: false)
-        cancelQuestion("cancel-close")
+        let confirm = questionButton("confirm-close", "Close tab")
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+        closeNow()
+        XCTAssertTrue(grid.waitForNonExistence(timeout: 6), app.debugDescription)
+        openShellWorkspace()
         openFiles()
-        button("project-file-Guide.md").tap()
-        XCTAssertTrue(source.waitForExistence(timeout: 5))
-        XCTAssertTrue((source.value as? String)?.contains("Important change") == true)
+        let draft = button("resume-file")
+        XCTAssertTrue(draft.label.contains("Guide.md"), draft.label)
+        draft.tap()
+        XCTAssertEqual(fileText().value as? String, edited)
+        discardDraft()
+        leaveFiles()
     }
 
+    /// In Turkish at a very large type, what is written and what writes it
+    /// stay in reach (MS_TEST_PROJECT_FILES=1).
     func testProjectFilesTurkishAccessibility() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives agent-message.")
         try start(turkish: true, large: true)
-        let source = try openProjectFile("Docs/İçerik.md", query: "icerik")
+        sessionMenu().tap()
+        menuButton("Dosyalar").tap()
+        let search = element("project-search")
+        XCTAssertTrue(search.waitForExistence(timeout: 8), app.debugDescription)
+        search.tap()
+        search.typeText("icerik")
+        let file = button("project-file-Docs/İçerik.md")
+        XCTAssertTrue(file.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        file.tap()
+        let source = fileText()
         XCTAssertTrue(source.isHittable)
-        source.tap()
-        source.typeText("Taslak")
+        writeText("Taslak", in: source)
         XCTAssertTrue(button("project-save").isHittable, app.debugDescription)
-        let ask = button("project-ask")
+        let (indent, undo, redo) = (button("project-indent"), button("project-undo"), button("project-redo"))
         let hide = button("project-hide")
-        let undo = button("project-undo")
-        XCTAssertTrue(ask.isHittable && hide.isHittable && undo.isHittable, app.debugDescription)
-        XCTAssertLessThanOrEqual(ask.frame.maxX, hide.frame.minX, app.debugDescription)
-        XCTAssertLessThanOrEqual(undo.frame.maxX, ask.frame.minX, app.debugDescription)
-        XCTAssertGreaterThanOrEqual(ask.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(ask.frame.height, 44)
+        for tool in [indent, undo, redo, hide] {
+            XCTAssertTrue(tool.isHittable, app.debugDescription)
+            XCTAssertGreaterThanOrEqual(tool.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(tool.frame.height, 44)
+        }
+        XCTAssertLessThanOrEqual(indent.frame.maxX, undo.frame.minX + 1)
+        XCTAssertLessThanOrEqual(redo.frame.maxX, hide.frame.minX, app.debugDescription)
         capture("Project Turkish draft")
-        button("project-ask").tap()
-        let agent = app.descendants(matching: .any)["agent-message"].firstMatch
-        XCTAssertTrue(agent.waitForExistence(timeout: 5), app.debugDescription)
-        let question = try XCTUnwrap(agent.value as? String)
-        XCTAssertTrue(question.contains("Taslak") && question.contains("Docs/İçerik.md:1"))
+        hide.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(source.value as? String, "Taslak")
+        saveFile()
+        XCTAssertEqual(source.value as? String, "Taslak")
     }
 
     func testProjectFilesOverDirect() throws {
@@ -1985,51 +2249,59 @@ final class Flows: XCTestCase {
         try useDirectOnly()
         let source = try openProjectFile("Field.txt", query: "fiel")
         XCTAssertEqual(source.value as? String, "The first line\nThe second line\n")
-        source.tap()
-        source.typeText("Direct ")
+        writeText("Direct ", in: source)
         let expected = try XCTUnwrap(source.value as? String)
         XCTAssertTrue(expected.contains("Direct"))
         button("project-hide").tap()
-        let save = button("project-save")
-        save.tap()
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 5))
-        button("project-editor-actions").tap()
-        button("project-check-menu").tap()
-        XCTAssertTrue(
-            app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+        saveFile()
+        checkFile()
         XCTAssertEqual(source.value as? String, expected)
         capture("Direct project file")
     }
 
+    /// Reads the file in front again, with nothing to choose.
+    private func checkFile() {
+        sessionMenu().tap()
+        menuButton("Check File").tap()
+        XCTAssertTrue(
+            app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Another program writes the file while a draft of it is open: neither
+    /// is lost, and what is saved is what was chosen.
     func testProjectFileConflictDoesNotOverwriteOrLoseEdits() throws {
         try start()
         let source = try openProjectFile("Conflict.txt", query: "conf")
-        source.tap()
-        source.typeText("local edit ")
+        writeText("local edit ", in: source)
         let edited = try XCTUnwrap(source.value as? String)
         XCTAssertTrue(edited.contains("local edit"))
         button("project-hide").tap()
         capture("Other writer")
         button("project-save").tap()
-        let check = button("project-check")
-        XCTAssertTrue(check.isHittable, app.debugDescription)
+        let keep = button("project-keep")
+        XCTAssertTrue(keep.isHittable && button("project-use-disk").isHittable, app.debugDescription)
+        XCTAssertFalse(button("project-save").isEnabled)
         XCTAssertEqual(source.value as? String, edited)
         capture("Project conflict")
-        check.tap()
+        sessionMenu().tap()
+        menuButton("Show the Computer’s").tap()
         let disk = app.textViews["project-disk"].firstMatch
         XCTAssertTrue(disk.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(disk.value as? String, "Edited on the computer\n")
         capture("Project comparison")
+        sessionMenu().tap()
+        menuButton("Show My Draft").tap()
+        XCTAssertTrue(disk.waitForNonExistence(timeout: 5))
+        // The computer's is taken, and the draft taken back: it is to be
+        // chosen again, and only then saved over the other.
+        button("project-use-disk").tap()
+        waitForValue("Edited on the computer\n", of: source)
+        button("project-restore-notice").tap()
+        waitForValue(edited, of: source)
+        XCTAssertFalse(button("project-save").isEnabled)
         button("project-keep").tap()
-        XCTAssertTrue(source.waitForExistence(timeout: 5))
-        XCTAssertEqual(source.value as? String, edited)
-        XCTAssertTrue(button("project-save").isEnabled)
-        button("project-save").tap()
-        XCTAssertTrue(button("project-save").wait(for: \.isEnabled, toEqual: false, timeout: 5), app.debugDescription)
-        button("project-editor-actions").tap()
-        button("project-check-menu").tap()
-        XCTAssertTrue(
-            app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+        saveFile()
+        checkFile()
         XCTAssertEqual(source.value as? String, edited)
     }
 
@@ -2045,50 +2317,40 @@ final class Flows: XCTestCase {
     }
 
     private func editRemoteFile() throws {
-        sessionMenu().tap()
-        menuButton("Files").tap()
+        openFiles()
         let slug = "notes-" + String(UUID().uuidString.lowercased().prefix(6)) + ".txt"
-        let starter = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
-            .firstMatch
-        XCTAssertTrue(starter.waitForExistence(timeout: 6), app.debugDescription)
-        button("File options").tap()
-        button("New text file").tap()
-        let name = app.textFields["source-name"]
+        XCTAssertTrue(button("project-file-Window.swift").waitForExistence(timeout: 6), app.debugDescription)
+        button("file-add").tap()
+        menuButton("New Text File…").tap()
+        let name = app.textFields.matching(NSPredicate(format: "placeholderValue == 'File name'")).firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 4), app.debugDescription)
-        name.tap()
         name.typeText(slug)
-        let source = app.textViews["source-editor"]
-        XCTAssertTrue(source.waitForExistence(timeout: 4))
-        source.tap()
-        source.typeText("A clean build\n")
-        button("source-save").tap()
-        let file = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", slug)).firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout: 6), app.debugDescription)
-        file.press(forDuration: 1)
-        button("Edit as text").tap()
-        XCTAssertTrue(source.waitForExistence(timeout: 4))
-        XCTAssertEqual(source.value as? String, "A clean build\n")
-        source.tap()
-        source.typeText("Duo changes")
+        questionButton("file-create", "Create").tap()
+        let source = fileText()
+        writeText("A clean build\n", in: source)
+        saveFile()
+        button("BackButton").tap()
+        let file = button("project-file-" + slug)
+        file.tap()
+        waitForValue("A clean build\n", of: source)
+        writeText("Duo changes", in: source)
         let edited = try XCTUnwrap(source.value as? String)
         XCTAssertTrue(edited.contains("Duo changes"))
         capture("Edit source")
-        button("Close").tap()
-        XCTAssertTrue(button("resume-file").exists)
+        button("BackButton").tap()
+        XCTAssertTrue(button("resume-file").label.contains(slug))
         capture("File draft")
         button("resume-file").tap()
-        XCTAssertTrue(source.waitForExistence(timeout: 4))
-        XCTAssertEqual(source.value as? String, edited)
-        button("source-save").tap()
-        button("Save changes").tap()
-        XCTAssertTrue(source.waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(file.waitForExistence(timeout: 6))
-        file.press(forDuration: 1)
-        button("Edit as text").tap()
-        XCTAssertTrue(source.waitForExistence(timeout: 4))
-        XCTAssertEqual(source.value as? String, edited)
-        button("Close").tap()
-        XCTAssertFalse(app.buttons["resume-file"].exists)
+        waitForValue(edited, of: source)
+        saveFile()
+        button("BackButton").tap()
+        let draft = app.buttons.matching(
+            NSPredicate(format: "identifier == 'resume-file' AND label CONTAINS %@", slug)
+        ).firstMatch
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 5), app.debugDescription)
+        file.tap()
+        waitForValue(edited, of: source)
+        leaveFiles()
     }
 
     /// Use the simulator's full display for rotations. An app-only crop
@@ -4104,7 +4366,9 @@ final class Flows: XCTestCase {
         let editor = element("project-editor-actions")
         XCTAssertTrue(editor.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(button("workspace-file-Guide.md").exists, app.debugDescription)
-        XCTAssertEqual(element("project-position").label, "Ln 2, Col 1")
+        editor.tap()
+        menuButton("Copy Path and Lines").tap()
+        XCTAssertTrue(app.staticTexts["Copied Guide.md:2"].waitForExistence(timeout: 4), app.debugDescription)
         capture("The file at its line", fold: false)
         app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Guide'")
@@ -6420,7 +6684,7 @@ final class Flows: XCTestCase {
             app.buttons["Files"].firstMatch.tap()
             sleep(3)
             capture("12 Files", fold: false)
-            putAway()
+            button("BackButton").tap()
         }
 
         sessionMenu().tap()

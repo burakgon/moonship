@@ -26,7 +26,7 @@ final class StagedDocument: Sendable {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let name = source.lastPathComponent
-        guard FileDraft.valid(name) else {
+        guard FileName.valid(name) else {
             throw BridgeFailure.remote(String(localized: "Choose a valid filename."))
         }
         let metadata = try await FileUpload.inspect(source)

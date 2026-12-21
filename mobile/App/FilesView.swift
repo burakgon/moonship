@@ -2,7 +2,6 @@ import MoonshipBridge
 import PhotosUI
 import QuickLook
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct RetryNotice: View {
     let error: String
@@ -19,484 +18,763 @@ struct RetryNotice: View {
     }
 }
 
-private struct SavedFile: Identifiable {
-    let id = UUID()
-    let path: String
+extension Fleet {
+    /// Opens Files over its session, where it was left. In a wide window the
+    /// column beside the work shows them. `sending`: a file dropped on the
+    /// session, to be uploaded.
+    func openFiles(of id: TerminalID, on host: Computer, sending file: StagedDocument? = nil) {
+        guard let terminal = host.terminals[id] else { return }
+        if file == nil, pagesInColumn { return open(.folder(terminal.files.here), of: id, on: host) }
+        browseFolders(of: terminal, on: host)
+        if let file { terminal.files.pending = .transferred(file) }
+    }
+
+    /// The folders over the session, in a wide window too.
+    func browseFolders(of terminal: Terminal, on host: Computer) {
+        if current !== host || host.selected != terminal.id || !showsDetail { select(host, terminal.id) }
+        guard host.selected == terminal.id else { return }
+        let trail = terminal.files.trail.isEmpty ? [terminal.files.here] : terminal.files.trail
+        pages = trail.map { WorkRoute(.folder($0), terminal, on: host) }
+    }
 }
 
-struct FilesView: View {
-    @Environment(\.dynamicTypeSize) private var type
+/// A folder of the computer. A folder in it opens as a page of its own, so
+/// that going back goes up; its name in the bar leads to those over it; and
+/// the field finds any file of the project.
+struct FolderPage: View {
     let host: Computer
     let terminal: Terminal
-    var incoming: StagedDocument?
-    @State private var offered = false
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
-    @State private var folder = ""
-    @State private var address = ""
-    @State private var entries: [RemoteFile] = []
-    @State private var hidden = false
-    @State private var query = ""
-    @State private var loading = false
-    @State private var failure: String?
-    @State private var issue: String?
+    let asked: String
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.scenePhase) private var phase
+    @PageStack private var stack
+    @State private var found: FoundFiles?
+    /// The height the rows have, over the keyboard and between the bars.
+    @State private var room: CGFloat = 0
+    @State private var placed = false
     @State private var browsing = false
-    @State private var editor: FileDraft?
-    @State private var makingFolder = false
-    @State private var newName = ""
-    @State private var editing = false
-    @State private var pending: PendingUpload?
-    @State private var exporting: FileExport?
-    @State private var largeFile: RemoteFile?
-    @State private var uploaded: SavedFile?
+    @State private var picking = false
     @State private var photo: PhotosPickerItem?
-    @State private var transferring = false
-    @State private var completed = 0
-    @State private var total = 0
-    @State private var preview: URL?
-    @State private var temporary: URL?
-    @State private var revision = UUID()
-    @State private var transfer: Task<Void, Never>?
-    @FocusState private var focused: Bool
+    @State private var discarding: ProjectDraft?
 
-    private var visible: [RemoteFile] {
-        entries.filter {
-            (hidden || !$0.name.hasPrefix(".")) && (query.isEmpty || $0.name.localizedStandardContains(query))
-        }
+    private var files: FilesModel { terminal.files }
+    private var listing: FolderListing { files.listing(asked) }
+    private var shelf: FileShelf { FileShelf.of(host) }
+    private var route: WorkRoute { WorkRoute(.folder(asked), terminal, on: host) }
+    private var front: Bool { fleet.openPages.last == route }
+    /// Whether Files is open still, over this session.
+    private var stands: Bool {
+        fleet.pages.contains { $0.computer == host.id && $0.terminal == terminal.id }
     }
-    private var initial: String { terminal.facts.folder.isEmpty ? "." : terminal.facts.folder }
-    private var parent: String { (folder as NSString).deletingLastPathComponent }
 
     var body: some View {
-        VStack(spacing: 0) {
-            location
-            if let draft = terminal.fileDraft {
-                Button {
-                    editor = draft
-                } label: {
-                    HStack {
-                        Image(systemName: "square.and.pencil")
-                        Text("Resume draft").fontWeight(.medium)
-                        Text(verbatim: draft.name).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption)
-                    }.font(.subheadline).padding(.horizontal, 16).frame(minHeight: 44)
-                }
-                .accessibilityIdentifier("resume-file")
-                .background(theme.tint.opacity(0.10))
+        @Bindable var listing = listing
+        @Bindable var files = files
+        ScrollViewReader { reader in
+            List {
+                if listing.query.isEmpty { folder } else { results }
             }
-            if transferring {
-                HStack {
-                    if total > 0 {
-                        ProgressView(value: Double(min(completed, total)), total: Double(total)) {
-                            Text("Transferring…").font(.subheadline)
-                        } currentValueLabel: {
-                            Text(
-                                "\(completed.formatted(.byteCount(style:.file))) of \(total.formatted(.byteCount(style:.file)))"
-                            )
-                            .font(.caption.monospacedDigit())
-                        }
-                    } else {
-                        ProgressView()
-                        Text("Transferring…").font(.subheadline)
-                    }
-                    Spacer()
-                    Button("Cancel") { transfer?.cancel() }
-                }.padding(.horizontal).frame(minHeight: 46)
+            // Where it was left, as Files opens again or the device folds.
+            .onAppear {
+                guard !placed else { return }
+                placed = true
+                guard let top = listing.top else { return }
+                // The rows take their places once the page has its own.
+                Task { reader.scrollTo(top, anchor: .top) }
             }
-            if let failure {
-                RetryNotice(error: failure) { refresh() }
-            } else {
-                listing
+            .onScrollPhaseChange { _, phase in
+                if phase == .idle, listing.query.isEmpty { listing.rested(hidden: files.hidden) }
             }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom
+            } action: { room = $0 }
         }
-        .sheetTitle("Files")
-        .dropDestination(for: TransferredDocument.self, isEnabled: !transferring && host.canInteract) {
-            files, session in
-            guard session.itemsCount == 1, files.count == 1, let item = files.first else {
-                issue = String(localized: "Drop one item at a time.")
-                return
-            }
-            switch item {
-            case .file(let document): pending = .transferred(document)
-            case .error(let message): issue = message
-            }
-        }
+        .listStyle(.plain)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .scrollDismissesKeyboard(.immediately)
+        .refreshable { await read(whole: true) }
+        .navigationTitle(Text(verbatim: title(listing.path)))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleMenu { way }
+        .searchable(
+            text: $listing.query, isPresented: $listing.searching,
+            placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Name or path:line")
+        )
+        .literalInput()
+        .onSubmit(of: .search, openFirst)
+        .background { SearchFieldName(id: "project-search").frame(width: 0, height: 0) }
         .toolbar {
-            if !terminal.raw {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink {
-                        ProjectPicker(host: host, terminal: terminal)
-                    } label: {
-                        Label("Search project", systemImage: "doc.text.magnifyingglass")
-                    }.accessibilityIdentifier("files-search-project")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) { menu }
-        }
-        .safeAreaInset(edge: .bottom) { attachments }
-        .task(id: revision) {
-            await read()
-            if !Task.isCancelled, !offered, let incoming, host.canInteract {
-                offered = true
-                pending = .transferred(incoming)
+            ToolbarItem(placement: .topBarTrailing) { add }
+            PageMenu {
+                Toggle("Show Hidden Files", systemImage: "eye", isOn: $files.hidden)
+                Button("Copy Folder Path", systemImage: "doc.on.doc") { copy(listing.path) }
             }
         }
-        .onChange(of: host.canInteract) { _, active in if active { refresh() } }
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            perform {
-                defer { photo = nil }
-                pending = .image(try await Attachment.photo(item))
-            }
-        }
-        .sheet(item: $editor) { draft in
-            NavigationStack { FileEditor(draft: draft, host: host, terminal: terminal, saved: refresh) }
-        }
-        .alert("New folder", isPresented: $makingFolder) {
-            TextField("Folder name", text: $newName).literalInput()
-            Button("Cancel", role: .cancel) {}
-            Button("Create") { makeFolder(newName, in: folder) }
-                .disabled(!FileDraft.valid(newName) || !host.canInteract || folder.isEmpty)
-        } message: {
-            Text(verbatim: folder)
+        .safeAreaBar(edge: .bottom, spacing: 0) { foot }
+        .clearTop()
+        .modifier(Transfers(host: host, terminal: terminal, listing: listing, front: front, insert: insert))
+        .nameAlert(
+            Text(files.making == .file ? "New Text File" : "New Folder"),
+            item: Binding(get: { front ? files.making : nil }, set: { files.making = $0 }), text: $files.name,
+            prompt: Text(files.making == .file ? "File name" : "Folder name"), confirm: Text("Create"),
+            message: Text(verbatim: title(listing.path)), confirmID: "file-create"
+        ) { making, name in
+            if making == .file { files.makeFile(name, in: listing, show) } else { files.makeFolder(name, in: listing) }
         }
         .fileImporter(isPresented: $browsing, allowedContentTypes: [.data]) { selection in
             guard case .success(let url) = selection else { return }
-            perform { pending = .file(try await FileUpload.inspect(url)) }
+            files.stage { .file(try await FileUpload.inspect(url)) }
         }
-        .confirmationDialog("Where should this file go?", isPresented: has($pending), presenting: pending) { item in
-            Button("Upload to current folder") { upload(item, to: folder) }.disabled(folder.isEmpty)
-            Button("Upload to private folder") { upload(item, to: nil) }
-            Button("Cancel", role: .cancel) {}
-        } message: { item in
-            Text("\(item.name) • \(item.size.formatted(.byteCount(style:.file)))\n\(host.profile.name)")
+        .photosPicker(isPresented: $picking, selection: $photo, matching: .images, preferredItemEncoding: .current)
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            photo = nil
+            files.stage { .image(try await Attachment.photo(item)) }
         }
-        .confirmationDialog("File uploaded", isPresented: has($uploaded), presenting: uploaded) { file in
-            Button("Insert path in terminal") { insert(file.path) }.disabled(!terminal.canType)
-            Button("Copy path") { UIPasteboard.general.string = file.path }
-            Button("Done", role: .cancel) {}
-        } message: { file in
-            Text(verbatim: file.path)
+        .task(id: phase == .active && host.canInteract) {
+            await shelf.open(for: host.profile)
+            guard phase == .active else { return }
+            await read(whole: files.isOld)
         }
-        .alert("Files", isPresented: has($issue)) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(verbatim: issue ?? "")
+        .task(id: SearchKey(query: listing.query, reading: listing.reading, names: files.names?.id, hidden: files.hidden)) {
+            await find()
         }
-        .confirmationDialog("Save this file?", isPresented: has($largeFile), presenting: largeFile) { file in
-            Button("Save to Files") { open(file, export: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: { file in
-            Text("\(file.name) • \(Int64(clamping:file.size ?? 0).formatted(.byteCount(style:.file)))")
+        // What was said of the last words is not of these.
+        .onChange(of: listing.query) { files.typed() }
+        .task(id: front) {
+            // The folder that is stayed in is where Files opens again, not
+            // one that was only gone through on the way out.
+            guard front, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            keepPlace()
         }
-        .tint(
-            theme.isDark && (pending != nil || uploaded != nil || largeFile != nil) ? Color(rgb: 0xcbd2ff) : theme.tint
-        )
-        .sheet(item: $exporting, onDismiss: clearPreview) { item in
-            DownloadPicker(item: item) { exporting = nil }
-        }
-        .quickLookPreview($preview)
-        .onChange(of: preview) { _, value in if value == nil { clearPreview() } }
+        .onAppear { files.inSight += 1 }
         .onDisappear {
-            transfer?.cancel()
-            if preview == nil && exporting == nil { clearPreview() }
+            files.inSight -= 1
+            // As the device folds it goes too, and comes back as it was.
+            if !stands { files.close() } else if !front { files.leave(listing) }
         }
     }
 
-    private var location: some View {
-        HStack(spacing: 12) {
-            Button("Up one folder", systemImage: "arrow.up") { visit(parent) }
-                .disabled(folder.isEmpty || folder == "/").labelStyle(.iconOnly).buttonStyle(IconAction())
-            if editing {
-                TextField("Folder", text: $address).focused($focused).literalInput()
-                    .onSubmit { visit(address) }.submitLabel(.go)
-                Button {
-                    visit(address)
-                } label: {
-                    Text("Go").frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+    /// Reads the folder again, and with `whole` its project too.
+    private func read(whole: Bool) async {
+        async let folder: Void = files.read(listing)
+        if whole { await files.look() }
+        await folder
+    }
+
+    private struct SearchKey: Equatable {
+        let query: String
+        let reading: UUID
+        let names: UUID?
+        let hidden: Bool
+    }
+
+    // MARK: Where it is
+
+    private var home: String? {
+        files.home ?? FolderPath.chain(listing.path, home: nil).first { host.abbreviate($0) == "~" }
+    }
+
+    private func title(_ path: String) -> String {
+        if path == "." || home.map({ SourceFile.same($0, path) }) == true { return FolderPath.homeName }
+        return ReviewSource.visible(FolderPath.name(path))
+    }
+
+    /// The folders over this one, the nearest first, then the two that are
+    /// gone to most.
+    @ViewBuilder private var way: some View {
+        let home = home
+        let chain = FolderPath.chain(listing.path, home: home)
+        Picker("Folder", selection: Binding(get: { listing.path }, set: { go(to: $0) })) {
+            ForEach(chain, id: \.self) { path in
+                Label {
+                    Text(verbatim: title(path))
+                } icon: {
+                    Image(systemName: title(path) == FolderPath.homeName ? "house" : "folder")
                 }
+                .tag(path)
+            }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        if !chain.contains(where: { title($0) == FolderPath.homeName }) {
+            Button(FolderPath.homeName, systemImage: "house") { go(to: home ?? ".") }
+        }
+        Button("Terminal’s Folder", systemImage: "apple.terminal") { go(to: files.here) }
+    }
+
+    private func go(to path: String) {
+        guard !SourceFile.same(path, listing.path), path != asked else { return }
+        files.begin()
+        var pages = fleet.openPages
+        // One gone through already is gone back to.
+        let there = pages.lastIndex {
+            guard case .folder(let asked) = $0.page else { return false }
+            return SourceFile.same(asked, path) || SourceFile.same(files.listing(asked).path, path)
+        }
+        if let there { pages.removeSubrange((there + 1)...) } else { pages = [WorkRoute(.folder(path), terminal, on: host)] }
+        fleet.openPages = pages
+    }
+
+    private func keepPlace() {
+        files.trail = fleet.openPages.compactMap { if case .folder(let path) = $0.page { path } else { nil } }
+    }
+
+    // MARK: What it shows
+
+    /// The folder itself. The first page also holds every draft that waits
+    /// on this device, whichever folder its file is in; any other those that
+    /// no row of it tells of, as of a file that was not saved yet.
+    @ViewBuilder private var folder: some View {
+        let drafts = fleet.openPages.first == route ? waiting : listing.unlisted(shelf.drafts, hidden: files.hidden)
+        let recent = !listing.searching ? [] : files.recent.filter { row in !drafts.contains { SourceFile.same($0.whole, row.path) } }
+        let rows = listing.shown(hidden: files.hidden)
+        if !drafts.isEmpty {
+            Section {
+                ForEach(drafts) { draftRow($0) }
+            } header: {
+                SectionTitle("On this device")
+            }
+        }
+        if !recent.isEmpty {
+            Section {
+                ForEach(recent) { row($0, named: "recent-file-") }
+            } header: {
+                SectionTitle("Recently opened")
+            }
+        }
+        Section {
+            if listing.trouble != nil || rows.isEmpty {
+                state
             } else {
-                Button {
-                    address = folder
-                    editing = true
-                    focused = true
-                } label: {
-                    let current = folder.isEmpty ? initial : folder
-                    HStack(spacing: 9) {
-                        Image(systemName: "folder").font(.subheadline).foregroundStyle(theme.tint)
-                        Text(verbatim: (current as NSString).lastPathComponent)
-                            .font(.subheadline.weight(.medium)).lineLimit(2).truncationMode(.middle)
-                        Image(systemName: "pencil").font(.caption).foregroundStyle(theme.muted)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityIdentifier("file-path")
-                    .accessibilityLabel("Folder")
-                    .accessibilityValue(
-                        Text(verbatim: ((folder.isEmpty ? initial : folder) as NSString).lastPathComponent)
-                    )
-                    .accessibilityHint("Edit the full path")
-            }
-            if loading { ProgressView() }
-        }.padding(.horizontal, 14).background(.bar)
-    }
-
-    private var listing: some View {
-        List {
-            ForEach(visible) { file in
-                Button {
-                    if file.isDirectory {
-                        visit(file.path)
-                    } else if file.isRegular && (file.size ?? 0) > 32 << 20 {
-                        largeFile = file
-                    } else {
-                        open(file)
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: icon(file)).foregroundStyle(file.isDirectory ? theme.tint : theme.muted)
-                            .font(.title3).frame(width: 28)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: file.name).lineLimit(2).truncationMode(.middle)
-                            let metadata =
-                                type >= .xxLarge
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout())
-                            metadata {
-                                if let size = file.size, !file.isDirectory {
-                                    Text(Int64(clamping: size), format: .byteCount(style: .file))
-                                }
-                                if let date = file.modified {
-                                    Text(date, style: .relative).fixedSize(horizontal: false, vertical: true)
-                                }
-                            }.font(.caption).foregroundStyle(theme.muted)
-                        }
-                        Spacer(minLength: 0)
-                        if file.isDirectory {
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                        }
-                    }.frame(minHeight: 44).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    if file.isRegular && (file.size ?? 0) <= RemoteRevision.limit {
-                        Button("Edit as text", systemImage: "pencil") { edit(file) }
-                            .disabled(transferring || !host.canInteract || terminal.fileDraft != nil)
-                    }
-                    Button("Insert path", systemImage: "terminal") { insert(file.path) }.disabled(!terminal.canType)
-                    Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
-                    if file.isLink { Button("Open as folder", systemImage: "folder") { visit(file.path) } }
-                    if file.isRegular, file.size != nil {
-                        Button("Save to Files", systemImage: "square.and.arrow.down") { open(file, export: true) }
-                            .accessibilityIdentifier("save-to-files")
-                            .disabled(transferring || !host.canInteract)
-                    }
-                    if !file.isDirectory && (file.size ?? 0) <= 32 << 20 {
-                        Button("Preview and share", systemImage: "eye") { open(file) }
-                    }
+                ForEach(rows) { file in
+                    row(file)
+                        .onAppear { listing.inSight.insert(file.id) }
+                        .onDisappear { listing.inSight.remove(file.id) }
                 }
             }
-        }
-        .listStyle(.plain)
-        .overlay {
-            if visible.isEmpty && !loading {
-                if query.isEmpty {
-                    ContentUnavailableView("Empty folder", systemImage: "folder")
-                } else {
-                    EmptySearch("No matching files", text: $query, id: "file")
-                }
-            }
-        }
-        .listFilter("Filter files", text: $query, id: "file")
-        .scrollDismissesKeyboard(.immediately)
-        .refreshable { await read() }
-    }
-
-    private func icon(_ file: RemoteFile) -> String {
-        if file.isDirectory { return "folder.fill" }
-        if file.isLink { return "link" }
-        if let type = UTType(filenameExtension: (file.name as NSString).pathExtension) {
-            if type.conforms(to: .image) { return "photo" }
-            if type.conforms(to: .sourceCode) { return "chevron.left.forwardslash.chevron.right" }
-            if type.conforms(to: .movie) { return "film" }
-            if type.conforms(to: .archive) { return "archivebox" }
-        }
-        return "doc.text"
-    }
-
-    private var menu: some View {
-        Menu {
-            Button("New text file", systemImage: "doc.badge.plus") { edit(nil) }
-                .disabled(folder.isEmpty || transferring || !host.canInteract || terminal.fileDraft != nil)
-            Button("New folder", systemImage: "folder.badge.plus") {
-                newName = ""
-                makingFolder = true
-            }
-            .disabled(folder.isEmpty || transferring || !host.canInteract)
-            Divider()
-            Button("Terminal folder", systemImage: "terminal") { visit(initial) }
-            Button("Home folder", systemImage: "house") { visit(".") }
-            Button("Copy folder path", systemImage: "doc.on.doc") { UIPasteboard.general.string = folder }
-                .disabled(folder.isEmpty)
-            Toggle("Show hidden files", systemImage: "eye", isOn: $hidden)
-            Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
-        } label: {
-            Label("File options", systemImage: "ellipsis")
+        } header: {
+            if !drafts.isEmpty || !recent.isEmpty { SectionTitle("In this folder") }
         }
     }
 
-    private var attachments: some View {
-        HStack(spacing: 14) {
+    /// Those of files in this folder first, then the others.
+    private var waiting: [ProjectDraft] {
+        let drafts = shelf.drafts
+        let near = drafts.filter { FolderPath.holds(listing.path, $0.whole) }
+        return near + drafts.filter { draft in !near.contains { $0 === draft } }
+    }
+
+    @ViewBuilder private var results: some View {
+        let path = typedPath
+        if let path {
             Button {
-                browsing = true
+                files.go(to: path.path, line: path.line, from: listing, front: { front }, show)
             } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label("Upload", systemImage: "square.and.arrow.up").fixedSize()
-                    Image(systemName: "square.and.arrow.up")
-                }
-                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                FolderRowLabel(symbol: "arrow.right", name: String(localized: "Go to \(path.path)"), detail: "", busy: files.opening == Data(path.path.utf8))
             }
-            .accessibilityLabel("Upload")
-            Spacer(minLength: 0)
-            PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {
-                ViewThatFits(in: .horizontal) {
-                    Label("Photo", systemImage: "photo").fixedSize()
-                    Image(systemName: "photo")
-                }
-                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
-            }
-            .accessibilityLabel("Photo").accessibilityIdentifier("file-photo")
-            PasteButton(payloadType: PastedImage.self) { images in
-                pending = images.first.map { .image($0.image) }
-            }.labelStyle(.iconOnly).controlSize(.large).accessibilityLabel("Paste image")
+            .modifier(FolderRowLook(id: "file-go"))
+            .disabled(!host.canInteract)
         }
-        .font(.subheadline.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(.horizontal, 18).frame(minHeight: 56)
-        .background(.bar).disabled(transferring || !host.online)
+        if let found, found.query == listing.query {
+            ForEach(found.rows) { row in
+                self.row(row, line: found.line)
+                    .onAppear {
+                        guard row.id == found.rows.last?.id, found.taken < found.paths.count else { return }
+                        Task { if let next = await files.find(in: listing, more: true, now: self.found) { self.found = next } }
+                    }
+            }
+            if found.rows.isEmpty, path == nil, !waitsForNames {
+                EmptySearch("No matching files", text: Binding(get: { listing.query }, set: { listing.query = $0 }), id: "file")
+                    .frame(maxWidth: .infinity).padding(.vertical, 40).listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        if waitsForNames {
+            HStack(spacing: 12) {
+                ProgressView().frame(width: 24)
+                Text("Searching the project").foregroundStyle(.secondary)
+            }
+            .modifier(FolderRowLook(id: "file-searching"))
+        } else if let trouble = files.namesTrouble, files.names == nil, trouble != .offline {
+            Text(verbatim: ProjectCopy.message(trouble)).font(.footnote).foregroundStyle(.secondary)
+                .modifier(FolderRowLook(id: "file-search-trouble"))
+        }
     }
 
-    private func has<T>(_ binding: Binding<T?>) -> Binding<Bool> {
-        Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
+    private var waitsForNames: Bool {
+        files.hasProject && host.canInteract && files.names == nil && files.namesTrouble == nil
     }
-    private func visit(_ path: String) {
-        address = path
-        query = ""
-        editing = false
-        entries = []
-        folder = ""
-        refresh()
-    }
-    private func refresh() { revision = UUID() }
 
-    private func read() async {
-        let current = revision
-        loading = true
-        failure = nil
-        defer { if current == revision { loading = false } }
+    /// Words that are a whole path lead there, wherever it is.
+    private var typedPath: (path: String, line: Int?)? {
+        let words = listing.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.hasPrefix("/") || words == "~" || words.hasPrefix("~/") else { return nil }
+        guard let line = ProjectQuery(words).line, let end = words.lastIndex(of: ":") else { return (words, nil) }
+        return (String(words[..<end]), line)
+    }
+
+    private func openFirst() {
+        if let typed = typedPath, host.canInteract {
+            files.go(to: typed.path, line: typed.line, from: listing, front: { front }, show)
+        } else if let found, found.query == listing.query, let first = found.rows.first(where: reachable) {
+            tap(first, line: found.line)
+        }
+    }
+
+    private func find() async {
+        guard !listing.query.isEmpty else {
+            found = nil
+            return
+        }
+        if let next = await files.find(in: listing, now: nil), next.query == listing.query { found = next }
+    }
+
+    // MARK: Rows
+
+    private func row(_ file: FolderRow, line: Int? = nil, named start: String? = nil) -> some View {
+        let draft = shelf.drafts.contains { SourceFile.same($0.whole, file.path) }
+        let detail = [file.detail(), draft ? String(localized: "Draft") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        return Button {
+            tap(file, line: line)
+        } label: {
+            FolderRowLabel(
+                symbol: file.symbol, name: ReviewSource.visible(file.name), detail: ReviewSource.visible(detail),
+                letter: files.letters[file.id], opens: file.kind == .folder, busy: files.opening == file.id)
+        }
+        .modifier(FolderRowLook(id: identifier(file, start)))
+        .disabled(!reachable(file))
+        .contextMenu { menu(file) }
+    }
+
+    private func identifier(_ file: FolderRow, _ start: String?) -> String {
+        if file.kind == .folder { return "file-folder-" + file.name }
+        let path = files.names.flatMap { FolderPath.from($0.files.root, file.path) } ?? file.name
+        return (start ?? "project-file-") + path
+    }
+
+    private func draftRow(_ draft: ProjectDraft) -> some View {
+        let folder = (draft.whole as NSString).deletingLastPathComponent
+        let here = SourceFile.same(folder, listing.path)
+        let place = here ? title(folder) : FolderPath.from(listing.path, folder) ?? host.abbreviate(folder)
+        return Button {
+            keepPlace()
+            files.show(draft, line: nil, show)
+        } label: {
+            FolderRowLabel(
+                symbol: "square.and.pencil", name: ReviewSource.visible(draft.name),
+                detail: ReviewSource.visible(place) + " · " + FileWords.age(draft.written))
+        }
+        .modifier(FolderRowLook(id: "resume-file"))
+        // Without the role that takes the row away before it was answered.
+        .swipeActions(allowsFullSwipe: false) {
+            Button("Discard Draft", systemImage: "trash") { discarding = draft }.tint(.red)
+        }
+        .contextMenu {
+            Button("Copy Path", systemImage: "doc.on.doc") { copy(draft.whole) }
+            Section {
+                Button("Discard Draft", systemImage: "trash", role: .destructive) { discarding = draft }
+            }
+        }
+        .askBeside(
+            Text("Discard the draft of “\(draft.name)”?"),
+            item: Binding(get: { discarding === draft ? draft : nil }, set: { discarding = $0 })
+        ) { draft in
+            Button("Discard Draft", role: .destructive) {
+                draft.discard()
+                files.discarded(draft)
+            }
+            .accessibilityIdentifier("project-discard-confirm")
+        }
+    }
+
+    /// Offline, what is on this device still opens: drafts, and folders that
+    /// were read.
+    private func reachable(_ file: FolderRow) -> Bool {
+        host.canInteract || shelf.draft(at: file.path) != nil
+            || file.kind == .folder && files.listing(file.path).rows != nil
+    }
+
+    private func tap(_ file: FolderRow, line: Int? = nil) {
+        if file.kind != .folder { keepPlace() }
+        files.open(file, line: line, from: listing, front: { front }, show)
+    }
+
+    private func show(_ page: WorkPage) { stack.open(WorkRoute(page, terminal, on: host)) }
+
+    @ViewBuilder private func menu(_ file: FolderRow) -> some View {
+        Section {
+            Button("Insert Path", systemImage: "text.insert") { insert(file.path) }.disabled(!files.canInsert)
+            Button("Copy Path", systemImage: "doc.on.doc") { copy(file.path) }
+        }
+        if file.kind != .folder {
+            Section {
+                Button("Preview", systemImage: "eye") { files.bring(file, toSave: false, from: listing) }
+                    .disabled(!canCarry || (file.size ?? 0) > FilesModel.lookLimit)
+                Button("Save to Files…", systemImage: "square.and.arrow.down") { files.bring(file, toSave: true, from: listing) }
+                    .disabled(!canCarry).accessibilityIdentifier("save-to-files")
+            }
+        }
+    }
+
+    private var canCarry: Bool { host.canInteract && files.transfer == nil }
+
+    /// Puts a path where the person writes: in the chat's field as a file it
+    /// is told of, at a Terminal's prompt, or in the field over its keys, as
+    /// a word of the command.
+    private func insert(_ path: String) {
+        if terminal.showsChatView {
+            let feed = terminal.chatFeed()
+            let near = files.names.flatMap { FolderPath.from($0.files.root, path) } ?? path
+            let space = feed.draft.isEmpty || feed.draft.last?.isWhitespace == true ? "" : " "
+            feed.draft += space + "@" + near + " "
+            feed.typed()
+            stack.close()
+            return
+        }
         do {
-            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
-            let result = try await session.files(in: address.isEmpty ? initial : address)
-            guard current == revision, !Task.isCancelled, session === host.fileSession else { return }
-            (folder, entries) = result
-            address = folder
-        } catch {
-            if current == revision && !Task.isCancelled { failure = error.localizedDescription }
-        }
-    }
-
-    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
-        guard !transferring else { return }
-        completed = 0
-        total = 0
-        transferring = true
-        transfer = Task {
-            defer {
-                transferring = false
-                transfer = nil
-            }
-            do { try await action() } catch { if !Task.isCancelled { issue = error.localizedDescription } }
-        }
-    }
-
-    private func edit(_ file: RemoteFile?) {
-        let location = folder
-        perform {
-            guard let session = host.fileSession, host.canInteract, terminal.fileDraft == nil else {
+            let file = try AttachmentReference(name: FolderPath.name(path), path: path)
+            if terminal.composing {
+                terminal.draft = file.appending(to: terminal.draft)
+            } else if !terminal.paste(file.quoted + " ") {
                 throw BridgeFailure.disconnected
             }
-            let original: RemoteRevision?
-            if let file { original = try await session.revision(of: file.path) } else { original = nil }
-            try Task.checkCancellation()
-            guard session === host.fileSession, terminal.fileDraft == nil else { throw BridgeFailure.disconnected }
-            let draft = try FileDraft(session: session, folder: location, original: original)
-            terminal.fileDraft = draft
-            editor = draft
-        }
+            stack.close()
+        } catch { files.issue = ProjectCopy.message(error) }
     }
 
-    private func makeFolder(_ name: String, in directory: String) {
-        perform {
-            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
-            _ = try await session.makeFolder(name, in: directory)
-            if host.fileSession === session { refresh() }
-        }
+    private func copy(_ path: String) {
+        UIPasteboard.general.string = path
+        files.notice = .copied
     }
 
-    private func upload(_ file: PendingUpload, to directory: String?) {
-        perform {
-            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
-            total = file.size
-            let path = try await file.send(over: session, to: directory) { completed = $0 }
-            guard !Task.isCancelled, host.fileSession === session else { return }
-            uploaded = SavedFile(path: path)
-            refresh()
-        }
-    }
+    // MARK: Bar and foot
 
-    private func insert(_ path: String) {
-        do {
-            guard terminal.paste(try Shell.pathForPaste(path) + " ") else { throw BridgeFailure.disconnected }
-            dismiss()
-        } catch { issue = error.localizedDescription }
-    }
-
-    private func open(_ file: RemoteFile, export: Bool = false) {
-        perform {
-            guard export || (file.size ?? 0) <= 32 << 20, let size = Int(exactly: file.size ?? 0) else {
-                throw CocoaError(.fileReadTooLarge)
-            }
-            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
-            guard !file.name.isEmpty, !file.name.contains("/"), file.name != ".", file.name != ".." else {
-                throw BridgeFailure.malformed
-            }
-            total = size
-            let manager = FileManager.default
-            let dir = manager.temporaryDirectory.appending(component: UUID().uuidString, directoryHint: .isDirectory)
-            try manager.createDirectory(
-                at: dir, withIntermediateDirectories: false,
-                attributes: [.protectionKey: FileProtectionType.complete])
-            do {
-                let url = dir.appending(component: file.name)
-                if file.isRegular && file.size != nil {
-                    try await session.download(file, to: url) { completed = $0 }
-                } else {
-                    let data = try await session.download(file.path) { completed = $0 }
-                    try data.write(to: url, options: [.withoutOverwriting, .completeFileProtection])
+    private var add: some View {
+        Menu {
+            Section {
+                Button("Upload File…", systemImage: "square.and.arrow.up") { browsing = true }
+                    .accessibilityIdentifier("file-upload")
+                Button("Photo…", systemImage: "photo") { picking = true }.accessibilityIdentifier("file-photo")
+                Button("Paste Image from Clipboard", systemImage: "doc.on.clipboard") {
+                    guard let image = UIPasteboard.general.image, let bytes = image.pngData() else { return }
+                    files.stage { .image(try Attachment.image(bytes, named: "Clipboard")) }
                 }
-                try Task.checkCancellation()
-                guard host.fileSession === session, host.canInteract else { throw BridgeFailure.disconnected }
-                clearPreview()
-                temporary = dir
-                if export { exporting = FileExport(source: url) } else { preview = url }
-            } catch {
-                try? manager.removeItem(at: dir)
-                throw error
+                .disabled(!UIPasteboard.general.hasImages)
             }
+            .disabled(files.transfer != nil)
+            Section {
+                Button("New Text File…", systemImage: "doc.badge.plus") { files.make(.file) }
+                Button("New Folder…", systemImage: "folder.badge.plus") { files.make(.folder) }
+            }
+        } label: {
+            Label("Add", systemImage: "plus")
+        }
+        .disabled(!host.canInteract || listing.rows == nil)
+        .accessibilityIdentifier("file-add")
+        .modifier(
+            UploadQuestions(
+                host: host, terminal: terminal, listing: listing, asks: front && !listing.searching, beside: true,
+                insert: insert))
+    }
+
+    private enum Line { case issue(String), large(FolderRow), away, notice(FilesModel.Notice) }
+
+    private var line: Line? {
+        if let issue = files.issue { return .issue(issue) }
+        if let large = files.large { return .large(large) }
+        // With nothing to show, the page itself says so.
+        if !host.canInteract, listing.rows != nil || host.state == .dialing { return .away }
+        return files.notice.map(Line.notice)
+    }
+
+    @ViewBuilder private var foot: some View {
+        let transfer = files.transfer.flatMap { $0.shown ? $0 : nil }
+        if transfer != nil || line != nil {
+            VStack(spacing: Measure.gap) {
+                if let transfer { TransferPlane(transfer: transfer) }
+                switch line {
+                case .issue(let words): NetLine(.failed, text: Text(verbatim: words)).accessibilityIdentifier("file-issue")
+                case .large(let file):
+                    NetLine(
+                        .failed, text: Text("Too large to open here"),
+                        actionTitle: Text("Save to Files…"), actionID: "file-large",
+                        action: canCarry ? { files.bring(file, toSave: true, from: listing) } : nil)
+                case .away: ComputerLine(host: host, id: "file-connect")
+                case .notice(let notice): noticeLine(notice)
+                case nil: EmptyView()
+                }
+            }
+            .padding(.horizontal, Measure.margin).padding(.top, 6).padding(.bottom, Measure.gap)
         }
     }
 
-    private func clearPreview() {
-        if let temporary { try? FileManager.default.removeItem(at: temporary) }
-        temporary = nil
+    private func noticeLine(_ notice: FilesModel.Notice) -> some View {
+        Group {
+            switch notice {
+            case .uploaded(let path):
+                NoticeLine(
+                    Text("\((path as NSString).lastPathComponent) uploaded"), actionTitle: Text("Insert Path"),
+                    actionID: "file-insert", action: files.canInsert ? { insert(path) } : nil)
+            case .copied: NoticeLine(Text("Copied"), undo: nil)
+            case .discarded: NoticeLine(Text("Draft discarded"), undoID: "file-restore") { files.restore() }
+            }
+        }
+        .task(id: notice) {
+            guard (try? await Task.sleep(for: NoticeLine.shown)) != nil else { return }
+            if files.notice == notice { files.notice = nil }
+        }
+    }
+
+    /// The folder with no rows: read now, empty, or why it cannot be shown.
+    @ViewBuilder private var state: some View {
+        Group {
+            if let trouble = listing.trouble {
+                switch trouble {
+                case .offline where host.state == .dialing || host.canInteract: ProgressView()
+                case .offline:
+                    ContentUnavailableView {
+                        Label("\(host.profile.name) is offline", systemImage: "wifi.slash")
+                    } actions: {
+                        Button("Connect") { fleet.connect(host) }.buttonStyle(.bordered)
+                            .accessibilityIdentifier("file-connect")
+                    }
+                case .tooMany:
+                    ContentUnavailableView(
+                        "Too many files to list", systemImage: "folder",
+                        description: Text("Find one by its name, or go to its path."))
+                case .gone:
+                    ContentUnavailableView(
+                        "This folder is no longer there", systemImage: "questionmark.folder",
+                        description: Text(verbatim: host.abbreviate(listing.path)))
+                case .closed(let reason):
+                    ContentUnavailableView {
+                        Label("This folder can’t be opened", systemImage: "folder.badge.minus")
+                    } description: {
+                        Text(verbatim: ProjectCopy.message(BridgeFailure.remote(reason)))
+                    } actions: {
+                        Button("Try Again") { Task { await files.read(listing) } }.buttonStyle(.bordered)
+                    }
+                }
+            } else if listing.rows == nil {
+                ProgressView()
+            } else if listing.hidden > 0 {
+                ContentUnavailableView {
+                    Label("Only hidden files here", systemImage: "eye.slash")
+                } actions: {
+                    Button(
+                        String(
+                            localized: "files.show.hidden", defaultValue: "Show Hidden Files",
+                            comment: "A button, where a folder holds nothing else")
+                    ) { files.hidden = true }.buttonStyle(.bordered).accessibilityIdentifier("file-hidden")
+                }
+            } else {
+                ContentUnavailableView("Empty folder", systemImage: "folder")
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: max(180, room * 0.7))
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        .accessibilityIdentifier("file-state")
+    }
+}
+
+/// A row's look: a sign, the name, and what is told of it under the name;
+/// Git's letter, or the way on, at its end.
+struct FolderRowLabel: View {
+    let symbol: String
+    let name: String
+    let detail: String
+    var letter: Character?
+    var opens = false
+    var busy = false
+    @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .body) private var sign: CGFloat = 17
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Within its column at the largest text too, beside the name.
+            Image(systemName: symbol).font(.system(size: min(sign, 20))).foregroundStyle(.secondary)
+                .frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name).lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+                if !detail.isEmpty {
+                    Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 4)
+            if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                if let letter {
+                    Text(verbatim: String(letter)).font(.subheadline.monospaced())
+                        .foregroundStyle(letter == "A" || letter == "?" ? Ink.done : letter == "D" ? Ink.failed : Ink.secondary)
+                        .accessibilityLabel(letter == "A" || letter == "?" ? Text("New") : Text("Changed"))
+                }
+                if opens {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        // A folder's row is as tall as a touch asks, with nothing under its name.
+        .frame(minHeight: 36).contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct FolderRowLook: ViewModifier {
+    let id: String
+
+    func body(content: Content) -> some View {
+        content.buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 8, leading: Measure.margin, bottom: 8, trailing: Measure.margin))
+            .listRowSeparator(.hidden, edges: .top)
+            .listRowBackground(Color.clear)
+            .accessibilityIdentifier(id)
+    }
+}
+
+/// What a folder's page asks and shows of files on their way: where one is
+/// uploaded, what became of it, and the system's own look at a file. Only
+/// the page in front does.
+private struct Transfers: ViewModifier {
+    let host: Computer
+    let terminal: Terminal
+    let listing: FolderListing
+    let front: Bool
+    let insert: (String) -> Void
+
+    private var files: FilesModel { terminal.files }
+
+    private func mine<T>(_ path: ReferenceWritableKeyPath<FilesModel, T?>) -> Binding<T?> {
+        let files = files
+        return Binding(get: { front ? files[keyPath: path] : nil }, set: { files[keyPath: path] = $0 })
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .dropDestination(
+                for: TransferredDocument.self, isEnabled: files.transfer == nil && host.canInteract && listing.rows != nil
+            ) { documents, session in
+                guard session.itemsCount == 1, documents.count == 1, let item = documents.first else {
+                    files.issue = String(localized: "Drop one item at a time.")
+                    return
+                }
+                switch item {
+                case .file(let document): files.pending = .transferred(document)
+                case .error(let reason): files.issue = reason
+                }
+            }
+            .modifier(
+                UploadQuestions(
+                    host: host, terminal: terminal, listing: listing, asks: front && listing.searching, beside: false,
+                    insert: insert))
+            .sheet(item: mine(\.exporting), onDismiss: nil) { item in
+                DownloadPicker(item: item) { files.exporting = nil }
+                    .onDisappear { PassingFile.remove(item.source) }
+            }
+            .quickLookPreview(mine(\.looking))
+            .onChange(of: files.looking) { old, _ in if let old { PassingFile.remove(old) } }
+    }
+}
+
+/// Where a file chosen here is uploaded, and what to do with the path of one
+/// no folder here shows: asked beside the button the file was chosen from.
+/// While a search is shown the bar may hold no such button.
+private struct UploadQuestions: ViewModifier {
+    let host: Computer
+    let terminal: Terminal
+    let listing: FolderListing
+    let asks: Bool
+    let beside: Bool
+    let insert: (String) -> Void
+
+    private var files: FilesModel { terminal.files }
+
+    func body(content: Content) -> some View {
+        let upload = Text("Upload “\(files.pending?.name ?? "")”?")
+        let about = files.pending.map { Text(verbatim: FileWords.size($0.size) + " · " + host.profile.name) }
+        let path = files.uploaded.map { Text(verbatim: $0) }
+        if beside {
+            content.askBeside(upload, item: asked(\.pending), message: about, answers: places)
+                .askBeside(Text("File uploaded"), item: asked(\.uploaded), message: path, answers: uses)
+        } else {
+            content.askInMiddle(upload, item: asked(\.pending), message: about, answers: places)
+                .askInMiddle(Text("File uploaded"), item: asked(\.uploaded), message: path, answers: uses)
+        }
+    }
+
+    private func asked<T>(_ path: ReferenceWritableKeyPath<FilesModel, T?>) -> Binding<T?> {
+        let files = files
+        return Binding(get: { asks ? files[keyPath: path] : nil }, set: { files[keyPath: path] = $0 })
+    }
+
+    @ViewBuilder private func places(_ file: PendingUpload) -> some View {
+        Button("Upload to This Folder") { files.send(file, to: listing) }.disabled(listing.rows == nil)
+            .accessibilityIdentifier("file-upload-here")
+        Button("Upload to Private Folder") { files.send(file, to: nil) }
+            .accessibilityIdentifier("file-upload-private")
+    }
+
+    @ViewBuilder private func uses(_ path: String) -> some View {
+        Button("Insert Path") { insert(path) }.disabled(!files.canInsert)
+        Button("Copy Path") { UIPasteboard.general.string = path }
+    }
+}
+
+/// The computer cannot be reached, with the one way on: the line over a
+/// page's foot.
+struct ComputerLine: View {
+    let host: Computer
+    let id: String
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let name = host.profile.name
+        let connect = { fleet.connect(host) }
+        switch host.state {
+        case .dialing: NetLine(.dialing, text: Text("Connecting to \(name)"))
+        case .login:
+            NetLine(.needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: id, action: connect)
+        case .verify, .replaced:
+            NetLine(.needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: id, action: connect)
+        // Reached, and looked at again as the app comes back.
+        case .online: NetLine(.dialing, text: Text("Connecting to \(name)"))
+        case .stopped:
+            NetLine(.failed, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: id, action: connect)
+        default:
+            NetLine(.offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: id, action: connect)
+        }
+    }
+}
+
+/// A file open over its folder, or over the session.
+struct FilePage: View {
+    let host: Computer
+    let terminal: Terminal
+    let id: UUID
+    @Environment(Fleet.self) private var fleet
+    @PageStack private var stack
+
+    var body: some View {
+        Group {
+            if let draft = terminal.files.file(id) {
+                ProjectEditor(terminal: terminal, host: host, draft: draft) {
+                    terminal.files.discarded(draft)
+                    stack.back(from: WorkRoute(.file(id), terminal, on: host))
+                }
+            } else {
+                ContentUnavailableView("This file is no longer open", systemImage: "doc.text")
+            }
+        }
+        .onDisappear {
+            // Its session ended under it: what was written is still there.
+            if host.terminals[terminal.id] == nil, let draft = terminal.files.file(id), draft.changed {
+                host.notice = String(localized: "The session has ended. The draft of “\(draft.name)” is kept in Files.")
+            }
+            // The device folded, or the page was left: only then it goes.
+            if !fleet.pages.contains(where: { $0.page == .file(id) }) { terminal.files.left(id) }
+        }
     }
 }

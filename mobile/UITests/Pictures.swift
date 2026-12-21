@@ -12,7 +12,8 @@ import XCTest
 /// - `MS_PICTURE_ARGS`: the launch arguments, separated by a unit separator
 ///   (U+001F).
 /// - `MS_PICTURE_STEPS`: steps separated by `|`:
-///   `tap:ID`, `label:TEXT` (a button or text by its label), `press:ID` (held),
+///   `tap:ID`, `middle:ID` (its middle, where a bar covers a part of it),
+///   `label:TEXT` (a button or text by its label), `press:ID` (held),
 ///   `swipeleft:ID`, `swiperight:ID`, `drag:X,Y,TOX,TOY` (points of the screen),
 ///   `type:TEXT`, `back`, `wait:SECONDS`,
 ///   `scroll` (one swipe up of what is in front), `down` (one swipe down).
@@ -74,6 +75,8 @@ final class Pictures: XCTestCase {
             let target = app.descendants(matching: .any).matching(named).firstMatch
             guard target.waitForExistence(timeout: 12) else { throw XCTSkip("No \(value):\n\(app.debugDescription)") }
             target.tap()
+        // In its middle, for one that a bar covers a part of.
+        case "middle": try found(value).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         case "press": try found(value).press(forDuration: 1.2)
         case "swipeleft": try found(value).swipeLeft()
         case "swiperight": try found(value).swipeRight()

@@ -89,12 +89,7 @@ struct TabQuestions: ViewModifier {
     }
 
     private func close(_ closing: Closing, helpers: [TerminalID]) {
-        // A draft being saved now is not discarded under it.
-        guard let host = host(closing.host), host.canInteract, host.terminals[closing.id] != nil,
-            !([closing.id] + helpers).contains(where: {
-                host.terminals[$0]?.projectDrafts.contains(where: \.busy) == true
-            })
-        else { return }
+        guard let host = host(closing.host), host.canInteract, host.terminals[closing.id] != nil else { return }
         fleet.prepareClose(host, id: closing.id, helpers: helpers)
     }
 }
@@ -106,8 +101,7 @@ struct TabAsked: Equatable {
 }
 
 /// What closing a tab would end, said in its question: a program at work,
-/// its helpers, the drafts of files it holds, or only the client where a
-/// multiplexer keeps the session.
+/// its helpers, or only the client where a multiplexer keeps the session.
 struct Closing {
     let host: UUID
     let id: TerminalID
@@ -147,12 +141,6 @@ struct Closing {
             lines.append(
                 helpers.count == 1
                     ? String(localized: "It has 1 helper.") : String(localized: "It has \(helpers.count) helpers."))
-        }
-        // Its own drafts, and its helpers' that close with them.
-        let drafts = ([id] + helpers).flatMap { host.terminals[$0]?.projectDrafts.filter(\.retained) ?? [] }
-        if !drafts.isEmpty {
-            lines.append(String(localized: "Closing will discard local drafts for these files."))
-            lines += drafts.map { ReviewSource.visible($0.file.path) }
         }
         return Closing(
             host: host.id, id: id, name: facts.displayName, helpers: helpers, words: lines.joined(separator: "\n"))

@@ -629,7 +629,7 @@ struct ProjectFolderForm: View {
         .onAppear { if connection == nil { connection = host.connectionID } }
         .navigationDestination(isPresented: $browsing) {
             if let terminal = host.selectedTerminal, host.connectionID == connection {
-                ProjectFolders(host: host, terminal: terminal, folder: origin, choosing: true) { choice in
+                ProjectFolders(host: host, terminal: terminal, folder: origin) { choice in
                     folder = choice.path
                     browsing = false
                 }

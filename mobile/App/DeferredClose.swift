@@ -66,8 +66,9 @@ extension Fleet {
         return true
     }
 
-    /// Close a tab. Ask first only when a program would be lost with it, or
-    /// unsaved file drafts; else it goes at once, with Undo on the notice.
+    /// Close a tab. Ask first only when a program would be lost with it; else
+    /// it goes at once, with Undo on the notice. Drafts of files stay on this
+    /// device.
     func closeTab(_ host: Computer, id: TerminalID) {
         // A file in front is the tab that closes; its terminal stays.
         if let document = host.activeDocument, let terminal = host.terminals[id],
@@ -78,8 +79,7 @@ extension Fleet {
         }
         host.terminals[id]?.keyboard = false
         let helpers = host.layout.ordered.filter { host.layout.parents[$0] == id }
-        let drafts = host.terminals[id]?.projectDrafts.contains(where: \.retained) == true
-        guard host.profile.mode == .moonship, helpers.isEmpty, !drafts, host.canInteract else {
+        guard host.profile.mode == .moonship, helpers.isEmpty, host.canInteract else {
             panel = .close(host.id, id)
             return
         }

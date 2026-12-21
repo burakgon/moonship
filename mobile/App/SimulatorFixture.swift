@@ -163,6 +163,9 @@
         ///   `nokeyboard` puts it away (`list` and `place` do so too).
         /// - `page:changes|files|project|pull|sessions|compose|send|rename|close|copy`:
         ///   that page of the Terminal in front.
+        /// - `folder:PATH`, `file:PATH`: that folder, or that file, in Files,
+        ///   by its path from the Terminal's folder; `search:WORDS`: what is
+        ///   looked for there.
         /// - `sheet:settings|computers|address|computer|pairing|code|discover|keys|
         ///   resume|new-workspace|add-project|browser|screens`.
         ///   `discover` browses the network around (Bonjour): not for the lab.
@@ -256,8 +259,7 @@
                 guard let id = host.selected else { return "no Terminal in front" }
                 switch value {
                 case "changes": open(.changes, of: id, on: host)
-                case "files": panel = .files(host.id, id)
-                case "project": panel = .project(host.id, id)
+                case "files", "project": openFiles(of: id, on: host)
                 case "pull": open(.pull, of: id, on: host)
                 case "sessions": panel = .sessions(host.id, id, nil)
                 case "compose":
@@ -273,6 +275,21 @@
                     guard let terminal = host.terminals[id], terminal.showsChatView else { return "no chat in front" }
                     terminal.chatFeed().sheet = .about
                 default: return "no page \(value)"
+                }
+            case "folder", "file", "search":
+                guard let terminal = host.selectedTerminal else { return "no Terminal in front" }
+                let files = terminal.files
+                let path = value.hasPrefix("/") ? value : FolderPath.join(files.here, value)
+                let open = { (page: WorkPage) in self.pages.append(WorkRoute(page, terminal, on: host)) }
+                if openPages.isEmpty { browseFolders(of: terminal, on: host) }
+                guard case .folder(let asked) = openPages.last?.page else { return "no folder in front" }
+                let listing = files.listing(asked)
+                switch word {
+                case "folder": open(.folder(path))
+                case "file": files.open(FolderRow(path: path, kind: .file), from: listing, front: { true }, open)
+                default:
+                    listing.query = value
+                    listing.searching = true
                 }
             case "sheet":
                 switch value {

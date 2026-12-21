@@ -2,7 +2,8 @@ import MoonshipBridge
 import SwiftUI
 
 /// A page of the work, pushed over the session it was opened from: what the
-/// workspace changed, its branch's pull request, and what each of them opens.
+/// workspace changed, its branch's pull request, a folder of the computer, and
+/// what each of them opens.
 enum WorkPage: Hashable {
     /// What the workspace changed, and what comes next for it.
     case changes
@@ -24,12 +25,17 @@ enum WorkPage: Hashable {
     case pullChecks
     case pullCheck(String)
     case pullThread(String)
+    /// A folder's files, by the path it was asked for.
+    case folder(String)
+    /// A file open to read and to change (`FilesModel.opened`).
+    case file(UUID)
 
     /// The tool of a wide screen's column that shows the same.
     var tool: InspectorTool? {
         switch self {
         case .changes: .changes
         case .pull: .pull
+        case .folder: .files
         default: nil
         }
     }
@@ -159,6 +165,8 @@ struct WorkPageView: View {
                 case .pullChecks: PullChecksPage(host: host, terminal: terminal)
                 case .pullCheck(let check): PullCheckPage(host: host, terminal: terminal, check: check)
                 case .pullThread(let thread): PullThreadPage(host: host, terminal: terminal, thread: thread)
+                case .folder(let path): FolderPage(host: host, terminal: terminal, asked: path)
+                case .file(let id): FilePage(host: host, terminal: terminal, id: id)
                 }
             } else {
                 ContentUnavailableView("This session is no longer available", systemImage: "terminal")

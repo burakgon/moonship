@@ -111,8 +111,10 @@ struct WorkspaceDeletion: View {
                         : String(localized: "Lost for good, as Git ignores them: \(shown).")
                 ))
         }
-        let unsaved = plan.terminals.compactMap { host.terminals[$0] }.flatMap(\.projectDrafts).filter(\.changed).count
-        if unsaved > 0 {
+        // Drafts stay on this device, and have no file left to be saved to.
+        let place = host.projects.rows.first { $0.workspace?.id.key == plan.workspace.key }?.folder
+        let unsaved = place.map { FileShelf.of(host).drafts(under: $0).count } ?? 0
+        if unsaved > 0, plan.folder == "deleted" {
             lines.append((.lost, String(localized: "\(unsaved) open files with changes you did not save.")))
         }
         let working = plan.terminals.filter { host.state(of: $0) == .working }

@@ -1,118 +1,156 @@
 import MoonshipBridge
 import SwiftUI
 
-private typealias Checkout = MoonshipBridge.Workspace
-
+/// Chooses a folder of the computer, for a project to be added. As in Files,
+/// a folder in it opens as a page of its own, so that going back goes up,
+/// and the name in the bar leads to those over it.
 struct ProjectFolders: View {
     let host: Computer
     let terminal: Terminal
+    /// The folder the Terminal is in.
     let folder: String
-    var choosing = false
-    let open: (WorkspaceFolders) -> Void
-    @State private var rows: WorkspaceFolders?
-    @State private var location = WorkspaceLocation()
-    @State private var query = ""
-    @State private var loading = false
+    let choose: (WorkspaceFolders) -> Void
+    @State private var start = WorkspaceLocation()
+    /// The folder opened from the first page.
+    @State private var next: WorkspaceLocation?
+
+    var body: some View {
+        FolderChoice(
+            host: host, terminal: terminal, folder: folder, location: start, first: $next, choose: choose
+        ) { place in
+            // The first page shows the place gone to from the menu, and
+            // those opened over it go.
+            next = nil
+            start = place
+        }
+    }
+}
+
+/// One folder of it.
+private struct FolderChoice: View {
+    let host: Computer
+    let terminal: Terminal
+    let folder: String
+    let location: WorkspaceLocation
+    /// What is opened from the first page, which the menu closes.
+    var first: Binding<WorkspaceLocation?>?
+    let choose: (WorkspaceFolders) -> Void
+    let go: (WorkspaceLocation) -> Void
+    @State private var folders: WorkspaceFolders?
     @State private var failure: String?
     @State private var token = UUID()
-    @Environment(\.theme) private var theme
+    @State private var query = ""
+    @State private var own: WorkspaceLocation?
 
-    private func go(_ location: WorkspaceLocation) {
-        self.location = location
-        token = UUID()
-        query = ""
-        loading = true
+    private var next: Binding<WorkspaceLocation?> { first ?? $own }
+
+    private var rows: [WorkspaceFolders.Row] {
+        folders?.rows.filter { query.isEmpty || $0.name.localizedStandardContains(query) } ?? []
     }
 
     var body: some View {
         List {
-            Section {
-                HStack {
-                    Button("Home", systemImage: "house") { go(.init()) }
-                        .accessibilityIdentifier("project-home")
-                    Spacer()
-                    Button("This terminal", systemImage: "terminal") { go(.init(here: true)) }
-                        .accessibilityIdentifier("project-here")
-                }.buttonStyle(.borderless).frame(minHeight: 38)
-                if let parent = location.parent {
-                    Button("Up one level", systemImage: "arrow.up") { go(parent) }
-                        .accessibilityIdentifier("project-up")
-                }
-            } header: {
-                Text(verbatim: host.profile.name)
-            }
-            if loading {
-                ProgressView().frame(maxWidth: .infinity)
-            } else if let failure {
-                RetryNotice(error: failure) { go(location) }
-            } else if let rows {
-                let visible = rows.rows.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
+            if let failure {
+                RetryNotice(error: failure) { token = UUID() }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+            } else if let folders {
                 Section {
-                    Text(verbatim: ReviewSource.visible(rows.path)).font(.footnote.monospaced()).textSelection(.enabled)
-                } header: {
-                    if rows.project { Label("Git project", systemImage: "arrow.triangle.branch") }
-                }
-                Section {
-                    ForEach(visible) { item in
+                    ForEach(rows) { row in
                         Button {
-                            go(location.inside(item.name))
+                            next.wrappedValue = location.inside(row.name)
                         } label: {
-                            HStack {
-                                Image(systemName: item.project ? "arrow.triangle.branch" : "folder")
-                                    .foregroundStyle(item.project ? StatusInk.finished.color : theme.interfaceTint)
-                                    .frame(width: 28)
-                                Text(verbatim: ReviewSource.visible(item.name)).lineLimit(2).foregroundStyle(.primary)
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption)
-                            }.frame(minHeight: 39)
-                        }.accessibilityIdentifier("project-folder-" + item.name)
+                            FolderRowLabel(
+                                symbol: row.project ? "arrow.triangle.branch" : "folder",
+                                name: ReviewSource.visible(row.name),
+                                detail: row.project ? String(localized: "Git project") : "", opens: true)
+                        }
+                        .modifier(FolderRowLook(id: "project-folder-" + row.name))
                     }
-                    if visible.isEmpty {
+                } footer: {
+                    if folders.limited { Text("Only the first folders are shown.") }
+                }
+                if rows.isEmpty {
+                    Group {
                         if query.isEmpty {
-                            Text("No subfolders").foregroundStyle(.secondary)
+                            ContentUnavailableView("No subfolders", systemImage: "folder")
                         } else {
                             EmptySearch("No matching folders", text: $query, id: "project")
                         }
                     }
-                } footer: {
-                    if rows.limited { Text("Only the first folders are shown.") }
+                    .frame(maxWidth: .infinity).padding(.vertical, 40)
+                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
             }
         }
-        .navigationTitle("Open folder").navigationBarTitleDisplayMode(.inline)
+        .listStyle(.plain)
+        .contentMargins(.top, 0, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
-        .listFilter("Filter folders", text: $query, id: "project")
-        .safeAreaInset(edge: .bottom) {
-            if let rows, !loading, failure == nil {
-                Button {
-                    open(rows)
-                } label: {
-                    Label(
-                        choosing ? "Choose folder" : "Open in terminal",
-                        systemImage: choosing ? "checkmark" : "terminal"
-                    )
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 38)
-                }
-                .accessibilityIdentifier(choosing ? "project-choose" : "project-open")
-                .prominentAction().buttonBorderShape(.capsule)
-                .padding(.horizontal).padding(.vertical, 8).background(.bar)
+        .clearTop()
+        .navigationTitle(Text(verbatim: title(location)))
+        .navigationSubtitle(folders.map { ReviewSource.visible(host.abbreviate($0.path)) } ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleMenu { way }
+        .searchable(
+            text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Filter folders")
+        )
+        .literalInput()
+        .background { SearchFieldName(id: "project-filter").frame(width: 0, height: 0) }
+        .pageFoot {
+            if let folders {
+                MainAction("Choose Folder") { choose(folders) }.accessibilityIdentifier("project-choose")
             }
         }
-        .task(id: token) {
-            let current = token
-            loading = true
-            failure = nil
-            do {
-                guard let bridge = host.bridge, host.canInteract else { throw WorkspaceIssue.offline }
-                let result = try await bridge.workspaceFolders(terminal: terminal.id, in: folder, at: location)
-                guard current == token, !Task.isCancelled, host.bridge === bridge else { return }
-                rows = result
-            } catch {
-                guard current == token, !Task.isCancelled else { return }
-                failure = error.localizedDescription
+        .navigationDestination(item: next) {
+            FolderChoice(host: host, terminal: terminal, folder: folder, location: $0, choose: choose, go: go)
+        }
+        .onChange(of: location) {
+            folders = nil
+            query = ""
+            token = UUID()
+        }
+        .task(id: token) { await read() }
+    }
+
+    private func read() async {
+        failure = nil
+        do {
+            guard let bridge = host.bridge, host.canInteract else { throw WorkspaceIssue.offline }
+            let read = try await bridge.workspaceFolders(terminal: terminal.id, in: folder, at: location)
+            guard !Task.isCancelled else { return }
+            guard host.bridge === bridge else { throw WorkspaceIssue.changed }
+            folders = read
+        } catch {
+            if !Task.isCancelled { failure = error.localizedDescription }
+        }
+    }
+
+    private func title(_ location: WorkspaceLocation) -> String {
+        if let name = location.steps.last { return ReviewSource.visible(name) }
+        return location.here ? String(localized: "Terminal’s Folder") : FolderPath.homeName
+    }
+
+    /// The folders over this one, the nearest first, then the two it can
+    /// begin from.
+    @ViewBuilder private var way: some View {
+        let chain = Array(sequence(first: location, next: \.parent))
+        Picker("Folder", selection: Binding(get: { location }, set: { if $0 != location { go($0) } })) {
+            ForEach(chain, id: \.self) { place in
+                Label {
+                    Text(verbatim: title(place))
+                } icon: {
+                    Image(systemName: !place.steps.isEmpty ? "folder" : place.here ? "apple.terminal" : "house")
+                }
+                .tag(place)
             }
-            loading = false
+        }
+        .pickerStyle(.inline)
+        Divider()
+        if location.here {
+            Button(FolderPath.homeName, systemImage: "house") { go(WorkspaceLocation()) }
+        } else {
+            Button("Terminal’s Folder", systemImage: "apple.terminal") { go(WorkspaceLocation(here: true)) }
         }
     }
 }

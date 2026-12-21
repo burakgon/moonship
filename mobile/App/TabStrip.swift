@@ -64,9 +64,7 @@ struct TabStrip: View {
     private var files: [FileTab] {
         host.tabOrder.flatMap { id -> [FileTab] in
             guard let terminal = host.terminals[id] else { return [] }
-            return terminal.projectDrafts.reversed().compactMap {
-                $0.inTab ? FileTab(terminal: terminal, draft: $0) : nil
-            }
+            return terminal.projectDrafts.reversed().map { FileTab(terminal: terminal, draft: $0) }
         }
     }
 
@@ -152,7 +150,6 @@ struct TabStrip: View {
         case .file(let id):
             if let file = files.first(where: { $0.id == id }) {
                 Button("Close file", systemImage: "xmark") { host.closeDocument(file.draft, in: file.terminal) }
-                    .disabled(file.draft.busy)
             }
         }
     }

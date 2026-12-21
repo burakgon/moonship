@@ -1,197 +1,44 @@
-import MoonshipBridge
 import SwiftUI
 
-struct FileEditor: View {
-    @Bindable var draft: FileDraft
-    let host: Computer
-    let terminal: Terminal
-    let saved: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
-    @State private var textView: UITextView?
-    @State private var confirm = false
-    @State private var forget = false
-    @State private var reload = false
-    @State private var copy = false
-    @State private var copyName = ""
-    @State private var line = 1
-    @State private var column = 1
-    @FocusState private var naming: Bool
-
-    private var available: Bool {
-        host.canInteract && host.fileSession?.account == draft.account && host.terminals[terminal.id] === terminal
-    }
-    private var canSave: Bool {
-        available && !draft.saving && !draft.saveUncertain && FileDraft.valid(draft.name)
-            && (draft.changed || draft.original == nil)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if draft.original == nil {
-                TextField("File name", text: $draft.name).literalInput().focused($naming)
-                    .onSubmit { textView?.becomeFirstResponder() }
-                    .padding(.horizontal, 16).frame(minHeight: 48).background(.bar)
-                    .accessibilityIdentifier("source-name")
-            }
-            HStack {
-                Image(systemName: "folder")
-                Text(verbatim: draft.folder).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                if draft.changed { Text("Draft").foregroundStyle(theme.tint) }
-            }.font(.footnote).foregroundStyle(theme.muted).padding(.horizontal, 14).frame(minHeight: 36)
-            if !available || draft.message != nil {
-                Text(verbatim: draft.message ?? String(localized: "Offline. Your draft stays on this device."))
-                    .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                    .background(.orange.opacity(0.12))
-            }
-            SourceEditor(text: $draft.text, editable: !draft.saving, view: $textView, line: $line, column: $column)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 4) {
-                Button("Indent", systemImage: "increase.indent") { textView?.insertText("    ") }
-                Button("Undo", systemImage: "arrow.uturn.backward") { textView?.undoManager?.undo() }
-                Button("Redo", systemImage: "arrow.uturn.forward") { textView?.undoManager?.redo() }
-                Spacer()
-                Text("Ln \(line), Col \(column)").font(.caption.monospacedDigit())
-                    .lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(theme.muted)
-                Spacer()
-                Button("Find", systemImage: "magnifyingglass") {
-                    textView?.findInteraction?.presentFindNavigator(showingReplace: false)
-                }
-                Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") {
-                    naming = false
-                    textView?.resignFirstResponder()
-                }
-            }
-            .buttonStyle(EditorTool()).labelStyle(.iconOnly).padding(.horizontal, 8).frame(minHeight: 48).background(
-                .bar)
-        }
-        .disabled(draft.saving)
-        .interactiveDismissDisabled(draft.saving)
-        .navigationTitle(draft.original?.file.name ?? String(localized: "New text file"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close", systemImage: "xmark") { dismiss() }.disabled(draft.saving)
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Menu {
-                    Button("Save a copy", systemImage: "doc.on.doc") {
-                        copyName = duplicateName
-                        copy = true
-                    }.disabled(!available)
-                    if draft.original != nil {
-                        Button("Reload from computer", systemImage: "arrow.clockwise") { reload = true }.disabled(
-                            !available)
-                    }
-                    ShareLink(item: draft.text)
-                    Button("Discard draft", systemImage: "trash", role: .destructive) { forget = true }
-                } label: {
-                    Label("Edit options", systemImage: "ellipsis")
-                }
-                .disabled(draft.saving)
-                if draft.saving {
-                    ProgressView()
-                } else {
-                    Button("Save") {
-                        if draft.original != nil { confirm = true } else { send() }
-                    }.disabled(!canSave)
-                        .keyboardShortcut("s")
-                        .accessibilityIdentifier("source-save")
-                }
-            }
-        }
-        .confirmationDialog("Replace the file on the computer?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("Save changes") { send() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                "Moonship rechecks the contents before replacing the file. The replacement keeps the Unix permissions. Extended attributes and hard links may change."
-            )
-        }
-        .alert("Save a copy", isPresented: $copy) {
-            TextField("File name", text: $copyName).literalInput()
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { send(copyName) }.disabled(
-                !FileDraft.valid(copyName) || copyName == draft.original?.file.name)
-        } message: {
-            Text("A copy can’t overwrite an existing file.")
-        }
-        .confirmationDialog("Discard your edits?", isPresented: $forget, titleVisibility: .visible) {
-            Button("Discard draft", role: .destructive) {
-                terminal.fileDraft = nil
-                dismiss()
-            }
-        }
-        .confirmationDialog("Discard your edits and reload?", isPresented: $reload, titleVisibility: .visible) {
-            Button("Reload from computer", role: .destructive) { refresh() }
-        }
-        .onAppear { naming = draft.original == nil && draft.name.isEmpty }
-        .onDisappear {
-            if !draft.changed && !draft.saving && terminal.fileDraft === draft { terminal.fileDraft = nil }
-            textView = nil
-        }
-    }
-
-    private var duplicateName: String {
-        let name = draft.name as NSString
-        let suffix = name.pathExtension
-        return name.deletingPathExtension + "-copy" + (suffix.isEmpty ? "" : "." + suffix)
-    }
-
-    private func send(_ copy: String? = nil) {
-        guard available, let session = host.fileSession, terminal.fileDraft === draft else { return }
-        textView?.resignFirstResponder()
-        Task {
-            do {
-                try await draft.save(on: session, as: copy)
-                if terminal.fileDraft === draft { terminal.fileDraft = nil }
-                saved()
-                dismiss()
-            } catch { draft.message = error.localizedDescription }
-        }
-    }
-
-    private func refresh() {
-        guard available, let original = draft.original, let session = host.fileSession else { return }
-        draft.saving = true
-        Task {
-            defer { draft.saving = false }
-            do {
-                let fresh = try await session.revision(of: original.file.path)
-                guard host.fileSession === session, terminal.fileDraft === draft else {
-                    throw BridgeFailure.disconnected
-                }
-                terminal.fileDraft = try FileDraft(session: session, folder: draft.folder, original: fresh)
-                dismiss()
-            } catch { draft.message = error.localizedDescription }
-        }
-    }
+/// Where the caret stands, counted from 1.
+struct SourcePosition: Equatable {
+    var line = 1
+    var column = 1
 }
 
-struct EditorTool: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.frame(minWidth: 44, minHeight: 44).contentShape(.rect)
-            .opacity(configuration.isPressed ? 0.5 : 1)
-    }
-}
-
+/// A file's text, to read and to change: in the fixed-width type of the
+/// terminals, its lines wrapped, passing under the bars and the foot. It
+/// stays the same view while the text under it is replaced.
 struct SourceEditor: UIViewRepresentable {
     @Binding var text: String
-    let editable: Bool
-    var initialSelection: NSRange?
-    var remember: ((NSRange) -> Void)?
+    /// Another one each time the text is not what was typed here.
+    let generation: UUID
+    var editable = true
+    var id = "source-editor"
+    /// What VoiceOver calls it: the file's name.
+    let name: String
+    /// What the bars, the foot and the keyboard cover of it.
+    let insets: EdgeInsets
+    /// Where the caret was.
+    var selection = NSRange(location: 0, length: 0)
+    /// The character that stood at the top, where the text was scrolled
+    /// since; else it opens at the caret.
+    var top: Int?
+    /// A new file holds nothing to read: it opens to be written in.
+    var begins = false
+    var remember: (NSRange) -> Void = { _ in }
+    var scrolled: (Int) -> Void = { _ in }
     @Binding var view: UITextView?
-    @Binding var line: Int
-    @Binding var column: Int
+    @Binding var position: SourcePosition
+    @Binding var typing: Bool
     @Environment(\.theme) private var theme
     @Environment(Preferences.self) private var preferences
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeUIView(context: Context) -> UITextView {
-        let editor = UITextView()
-        editor.delegate = context.coordinator
-        editor.accessibilityIdentifier = "source-editor"
+
+    func makeUIView(context: Context) -> SourceTextView {
+        let editor = SourceTextView()
+        editor.accessibilityIdentifier = id
         editor.backgroundColor = .clear
         editor.autocorrectionType = .no
         editor.autocapitalizationType = .none
@@ -203,54 +50,192 @@ struct SourceEditor: UIViewRepresentable {
         editor.isFindInteractionEnabled = true
         editor.keyboardDismissMode = .interactive
         editor.alwaysBounceVertical = true
-        editor.textContainerInset = .init(top: 16, left: 10, bottom: 28, right: 10)
-        editor.text = text
-        if let range = initialSelection, Range(range, in: text) != nil {
-            editor.selectedRange = range
+        // The bars and the foot are told as insets: the text passes under them.
+        editor.contentInsetAdjustmentBehavior = .never
+        editor.automaticallyAdjustsScrollIndicatorInsets = false
+        editor.textContainer.lineFragmentPadding = 0
+        editor.textContainerInset = .init(top: 8, left: Measure.margin, bottom: 16, right: Measure.margin)
+        style(editor)
+        context.coordinator.show(text, in: editor)
+        if Range(selection, in: text) != nil { editor.selectedRange = selection }
+        editor.delegate = context.coordinator
+        editor.settle = { [top, begins, weak coordinator = context.coordinator] editor in
+            coordinator?.arrive(editor, top: top)
+            if begins { Task { @MainActor in editor.becomeFirstResponder() } }
         }
         Task { @MainActor [weak editor] in
             guard let editor else { return }
             view = editor
-            if initialSelection != nil {
-                editor.layoutIfNeeded()
-                editor.scrollRangeToVisible(editor.selectedRange)
-                context.coordinator.textViewDidChangeSelection(editor)
-            }
+            context.coordinator.count(editor)
         }
         return editor
     }
-    func updateUIView(_ editor: UITextView, context: Context) {
+
+    func updateUIView(_ editor: SourceTextView, context: Context) {
         context.coordinator.parent = self
-        let settings = preferences.type
-        let base = settings.font().withSize(max(15, settings.size))
-        let font = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: base, maximumPointSize: max(25, settings.size),
-            compatibleWith: editor.traitCollection)
-        if editor.font != font { editor.font = font }
-        let foreground = UIColor(rgb: theme.foreground)
-        if editor.textColor != foreground { editor.textColor = foreground }
+        if !SourceFile.same(context.coordinator.shown, text) { context.coordinator.show(text, in: editor) }
+        style(editor)
         if editor.isEditable != editable { editor.isEditable = editable }
+        if editor.accessibilityLabel != name { editor.accessibilityLabel = name }
+        inset(editor)
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    private func inset(_ editor: SourceTextView) {
+        let old = editor.contentInset
+        let new = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        guard old != new else { return }
+        let atTop = editor.contentOffset.y <= -old.top + 1
+        editor.contentInset = new
+        editor.verticalScrollIndicatorInsets = new
+        if atTop { editor.contentOffset.y = -new.top }
+        // The keyboard came up, or the foot over it grew: the line that is
+        // written stays in sight.
+        if new.bottom > old.bottom, editor.isFirstResponder { editor.scrollRangeToVisible(editor.selectedRange) }
+    }
+
+    /// The type of the terminals, no smaller than the decided size, and as
+    /// much larger as the person's text size asks.
+    private func style(_ editor: SourceTextView) {
+        let settings = preferences.type
+        let base = settings.font().withSize(max(13, settings.size))
+        let font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+            for: base, maximumPointSize: max(26, settings.size), compatibleWith: editor.traitCollection)
+        let ink = UIColor(rgb: theme.foreground)
+        guard editor.font != font || editor.ink != ink else { return }
+        editor.ink = ink
+        let lines = NSMutableParagraphStyle()
+        lines.lineSpacing = max(2, font.pointSize * 21 / 13 - font.lineHeight)
+        editor.look = [.font: font, .foregroundColor: ink, .paragraphStyle: lines]
+        editor.font = font
+        editor.dress()
+    }
+
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var parent: SourceEditor
+        /// The text as it was last put in, or typed.
+        private(set) var shown = ""
+        private var replacing = false
         private var work: Task<Void, Never>?
+
         init(_ parent: SourceEditor) { self.parent = parent }
-        func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
-        func textViewDidChangeSelection(_ textView: UITextView) {
-            parent.remember?(textView.selectedRange)
+
+        /// Puts a text in place of the one shown; what is read, and the
+        /// caret, stay as near to where they were as the new text allows.
+        func show(_ text: String, in editor: SourceTextView) {
+            shown = text
+            guard !SourceFile.same(editor.text ?? "", text) else { return }
+            let caret = editor.selectedRange
+            let offset = editor.contentOffset
+            replacing = true
+            defer {
+                replacing = false
+                parent.remember(editor.selectedRange)
+            }
+            editor.text = text
+            editor.dress()
+            editor.undoManager?.removeAllActions()
+            guard editor.window != nil else { return }
+            let end = text.utf16.count
+            let place = min(caret.location, end)
+            let range = NSRange(location: place, length: min(caret.length, end - place))
+            editor.selectedRange = Range(range, in: text) == nil ? NSRange(location: 0, length: 0) : range
+            editor.layoutIfNeeded()
+            let last = editor.contentSize.height + editor.contentInset.bottom - editor.bounds.height
+            editor.contentOffset.y = min(offset.y, max(-editor.contentInset.top, last))
+        }
+
+        /// Its first place: where it was left, or the caret's line, as where a
+        /// line was asked for.
+        func arrive(_ editor: SourceTextView, top: Int?) {
+            let place = top ?? editor.selectedRange.location
+            guard place > 0, let at = editor.position(from: editor.beginningOfDocument, offset: place) else { return }
+            let line = editor.caretRect(for: at)
+            guard line.minY.isFinite else { return }
+            let room = editor.bounds.height - editor.contentInset.top - editor.contentInset.bottom
+            let above = top == nil ? room / 3 : 0
+            let last = editor.contentSize.height + editor.contentInset.bottom - editor.bounds.height
+            editor.contentOffset.y = max(-editor.contentInset.top, min(line.minY - above - editor.contentInset.top, last))
+        }
+
+        func textViewDidChange(_ editor: UITextView) {
+            var text = editor.text ?? ""
+            text.makeContiguousUTF8()
+            shown = text
+            parent.text = text
+            // Emptied, it would go on in the system's own type.
+            if text.isEmpty { (editor as? SourceTextView)?.dress() }
+        }
+
+        func textViewDidBeginEditing(_ editor: UITextView) { parent.typing = true }
+        func textViewDidEndEditing(_ editor: UITextView) { parent.typing = false }
+
+        func textViewDidChangeSelection(_ editor: UITextView) {
+            guard !replacing else { return }
+            parent.remember(editor.selectedRange)
+            count(editor)
+        }
+
+        func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate: Bool) {
+            if !willDecelerate { left(scroll) }
+        }
+        func scrollViewDidEndDecelerating(_ scroll: UIScrollView) { left(scroll) }
+
+        private func left(_ scroll: UIScrollView) {
+            guard let editor = scroll as? UITextView else { return }
+            let point = CGPoint(x: Measure.margin, y: editor.contentOffset.y + editor.contentInset.top + 4)
+            guard let first = editor.closestPosition(to: point) else { return }
+            parent.scrolled(editor.offset(from: editor.beginningOfDocument, to: first))
+        }
+
+        /// The caret's line and column, counted once it rests.
+        func count(_ editor: UITextView) {
             work?.cancel()
-            work = Task { @MainActor [weak self, weak textView] in
+            work = Task { @MainActor [weak self, weak editor] in
                 try? await Task.sleep(for: .milliseconds(90))
-                guard !Task.isCancelled, let self, let textView,
-                    let start = textView.selectedTextRange?.start,
-                    let selection = textView.textRange(from: textView.beginningOfDocument, to: start),
-                    let text = textView.text(in: selection)
-                else { return }
-                let p = text.lastIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.startIndex
-                parent.column = text[p...].count + 1
-                parent.line = text.count(where: \.isNewline) + 1
+                guard !Task.isCancelled, let self, let editor else { return }
+                let text = shown
+                let caret = editor.selectedRange.location
+                let position = await Self.position(of: caret, in: text)
+                guard !Task.isCancelled else { return }
+                if parent.position != position { parent.position = position }
             }
         }
+
+        @concurrent private static func position(of caret: Int, in text: String) async -> SourcePosition {
+            guard let place = Range(NSRange(location: caret, length: 0), in: text)?.lowerBound else { return .init() }
+            let before = text[..<place]
+            let start = before.lastIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.startIndex
+            return SourcePosition(line: before.count(where: \.isNewline) + 1, column: text[start..<place].count + 1)
+        }
+    }
+}
+
+/// The text view under it: all of its text looks the same, whatever is
+/// typed, pasted or put in, and it takes its place once it has a size.
+final class SourceTextView: UITextView {
+    fileprivate var look = [NSAttributedString.Key: Any]()
+    fileprivate var ink: UIColor?
+    fileprivate var settle: ((SourceTextView) -> Void)?
+
+    fileprivate func dress() {
+        typingAttributes = look
+        textStorage.setAttributes(look, range: NSRange(location: 0, length: textStorage.length))
+    }
+
+    /// A touch that is asked for by its name falls in the middle of what is
+    /// in sight of it, not under a bar.
+    override var accessibilityActivationPoint: CGPoint {
+        get {
+            let seen = UIAccessibility.convertToScreenCoordinates(bounds.inset(by: contentInset), in: self)
+            return CGPoint(x: seen.midX, y: seen.midY)
+        }
+        set {}
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let settle, window != nil, bounds.height > 0 else { return }
+        self.settle = nil
+        settle(self)
     }
 }

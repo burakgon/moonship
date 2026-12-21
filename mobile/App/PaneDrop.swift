@@ -112,8 +112,7 @@ struct PaneDestination: ViewModifier {
                 case .document(.error(let reason)):
                     host.notice = reason
                 case .document(.file(let item)):
-                    if host.selected != terminal.id { fleet.select(host, terminal.id) }
-                    fleet.panel = .droppedFile(host.id, terminal.id, item)
+                    fleet.openFiles(of: terminal.id, on: host, sending: item)
                 }
             }
             .dropConfiguration { session in

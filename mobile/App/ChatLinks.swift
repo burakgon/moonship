@@ -87,7 +87,6 @@ extension Computer {
         guard let path = link.inside(files.root, from: folder) else { throw ChatLinkElsewhere() }
         let file = try await read(path, in: files, of: terminal)
         try check(files, of: terminal)
-        terminal.keep(file)
         if let line = link.line { file.go(to: line) }
         showDocument(file, in: terminal)
     }

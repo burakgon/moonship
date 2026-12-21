@@ -93,8 +93,11 @@ struct MainArea: View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 if let document = host.activeDocument, let terminal = host.selectedTerminal {
-                    ProjectEditor(terminal: terminal, host: host, draft: document, inTab: true)
-                        .id(document.id)
+                    ProjectEditor(terminal: terminal, host: host, draft: document, inTab: true) {
+                        terminal.files.discarded(document)
+                        host.closeDocument(document, in: terminal)
+                    }
+                    .id(document.id)
                 } else if let node = host.group, let terminal = host.selectedTerminal {
                     Workspace(node: node, host: host)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -353,13 +356,8 @@ struct SessionMenu: View, Equatable {
         ControlGroup {
             Button("Changes", systemImage: "plusminus", action: changes)
                 .accessibilityIdentifier("workspace-changes")
-            // The project's files on a Moonship computer, as the desktop's
-            // panel; elsewhere the computer's folders.
-            Button("Files", systemImage: "folder") {
-                fleet.panel =
-                    host.profile.mode == .moonship ? .project(host.id, terminal.id) : .files(host.id, terminal.id)
-            }
-            .accessibilityIdentifier("workspace-files")
+            Button("Files", systemImage: "folder") { fleet.openFiles(of: terminal.id, on: host) }
+                .accessibilityIdentifier("workspace-files")
             if pull != nil, host.readsPulls {
                 Button("Pull Request", systemImage: "arrow.triangle.pull") {
                     fleet.open(.pull, of: terminal.id, on: host)

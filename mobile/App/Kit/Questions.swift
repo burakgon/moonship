@@ -52,6 +52,26 @@ struct AskBeside<Item, Answers: View>: ViewModifier {
     }
 }
 
+/// A question in the middle of the screen, where nothing on it is what is
+/// asked about, as one from the bar's menu: a dialog's arrow would point at
+/// whatever stands there.
+struct AskInMiddle<Item, Answers: View>: ViewModifier {
+    let title: Text
+    @Binding var item: Item?
+    var message: Text?
+    @ViewBuilder let answers: (Item) -> Answers
+
+    func body(content: Content) -> some View {
+        let shown = Binding<Bool>(get: { item != nil }, set: { if !$0 { item = nil } })
+        content.alert(title, isPresented: shown, presenting: item) { item in
+            answers(item)
+            Button(role: .cancel) {} label: { Text("Cancel") }
+        } message: { _ in
+            if let message { message }
+        }
+    }
+}
+
 extension View {
     /// Asks for a name while `item` holds what is named; gives it back with the name typed.
     func nameAlert<Item>(
@@ -89,6 +109,22 @@ extension View {
         @ViewBuilder answers: @escaping () -> some View
     ) -> some View {
         askBeside(title, item: isPresented.asItem, message: message) { _ in answers() }
+    }
+
+    /// Asks in the middle of the screen while `item` holds what is asked about.
+    func askInMiddle<Item>(
+        _ title: Text, item: Binding<Item?>, message: Text? = nil,
+        @ViewBuilder answers: @escaping (Item) -> some View
+    ) -> some View {
+        modifier(AskInMiddle(title: title, item: item, message: message, answers: answers))
+    }
+
+    /// Asks in the middle of the screen while `isPresented` is on.
+    func askInMiddle(
+        _ title: Text, isPresented: Binding<Bool>, message: Text? = nil,
+        @ViewBuilder answers: @escaping () -> some View
+    ) -> some View {
+        askInMiddle(title, item: isPresented.asItem, message: message) { _ in answers() }
     }
 }
 

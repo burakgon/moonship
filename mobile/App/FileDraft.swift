@@ -1,7 +1,13 @@
+import CryptoKit
 import Foundation
 import MoonshipBridge
 
-struct SourceText {
+/// A file that holds something else than text this app can write back.
+struct NotText: LocalizedError {
+    var errorDescription: String? { String(localized: "Choose a UTF-8 text file.") }
+}
+
+struct SourceText: Sendable {
     let content: String
     let lineEnding: String
     let bom: Bool
@@ -10,7 +16,7 @@ struct SourceText {
         guard bytes.count <= RemoteRevision.limit else { throw FileEditIssue.tooLarge }
         bom = bytes.starts(with: [0xef, 0xbb, 0xbf])
         guard !bytes.contains(0), let value = String(data: bytes.dropFirst(bom ? 3 : 0), encoding: .utf8) else {
-            throw BridgeFailure.remote(String(localized: "Choose a UTF-8 text file."))
+            throw NotText()
         }
         let rest = value.replacingOccurrences(of: "\r\n", with: "")
         if !rest.contains("\n"), !rest.contains("\r"), rest.utf8.count != value.utf8.count {
@@ -40,64 +46,200 @@ struct SourceText {
     }
 }
 
-/// One in-memory draft per terminal, scoped to the verified account.
-/// Replacing another app's file always requires an explicit save.
-@MainActor @Observable
-final class FileDraft: Identifiable {
-    let id = UUID()
-    let folder: String
-    let account: SSHSession.Account
-    let original: RemoteRevision?
-    let source: SourceText
-    var text: String
-    var name: String
-    var message: String?
-    var saving = false
-    var saveUncertain = false
-
-    init(session: any FileSession, folder: String, original: RemoteRevision? = nil) throws {
-        guard folder.hasPrefix("/"), original?.matches(session) != false else { throw BridgeFailure.changedDevice }
-        self.folder = folder
-        account = session.account
-        self.original = original
-        source = try SourceText(bytes: original?.bytes ?? Data())
-        name = original?.file.name ?? ""
-        text = source.content
-    }
-
-    var changed: Bool { !text.utf8.elementsEqual(source.content.utf8) || (original == nil && !name.isEmpty) }
-
-    nonisolated static func valid(_ name: String) -> Bool {
+enum FileName {
+    /// Whether a computer takes it as a file's or a folder's name.
+    static func valid(_ name: String) -> Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name != "." && name != ".."
             && name.utf8.count < 240 && !name.contains("/")
             && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
     }
 
-    func save(on session: any FileSession, as copy: String? = nil) async throws {
-        guard !saving, session.account == account else { throw BridgeFailure.changedDevice }
-        let bytes = try source.bytes(text)
-        let destination = copy ?? name
-        guard Self.valid(destination) else { throw BridgeFailure.remote(String(localized: "Choose a valid filename.")) }
-        guard session.active else { throw BridgeFailure.disconnected }
-        saving = true
-        message = nil
-        defer { saving = false }
+    /// The name a copy is offered under: "notes-copy.md".
+    static func copy(of name: String) -> String {
+        let name = name as NSString
+        let suffix = name.pathExtension
+        return name.deletingPathExtension + "-copy" + (suffix.isEmpty ? "" : "." + suffix)
+    }
+}
+
+/// A text file as it was last read on its computer, and the way it was
+/// read, which is the way it is written back.
+struct SourceFile: Sendable {
+    /// From the project's folder, or the whole path of a file outside one.
+    let path: String
+    let text: String
+    /// Another one after every write on the computer. Empty while the file
+    /// is not there yet.
+    let revision: Data
+    let editable: Bool
+    /// The project's as it is checked out; empty outside one.
+    let key: Data
+    let hand: Hand
+
+    enum Hand: Sendable {
+        /// Through Moonship there, on the branch it was read on.
+        case project(ProjectDocument, branch: Data?)
+        /// Over the file channel.
+        case remote(RemoteRevision, SourceText)
+        /// Read before the app was last closed: to be read again first.
+        case kept
+        /// Not on the computer yet.
+        case none
+    }
+
+    init(path: String, text: String, revision: Data, editable: Bool = true, key: Data = Data(), hand: Hand) {
+        self.path = path
+        self.text = text
+        self.revision = revision
+        self.editable = editable
+        self.key = key
+        self.hand = hand
+    }
+
+    init(_ document: ProjectDocument, branch: Data?) {
+        self.init(
+            path: document.path, text: document.text, revision: document.revision, editable: document.editable,
+            key: document.key, hand: .project(document, branch: branch))
+    }
+
+    init(_ remote: RemoteRevision, named path: String) throws {
+        let source = try SourceText(bytes: remote.bytes)
+        self.init(
+            path: path, text: source.content, revision: Data(SHA256.hash(data: remote.bytes)),
+            hand: .remote(remote, source))
+    }
+
+    /// One that is still to be written there.
+    static func new(_ path: String) -> SourceFile { SourceFile(path: path, text: "", revision: Data(), hand: .none) }
+
+    var isNew: Bool { revision.isEmpty }
+
+    /// A Linux folder can hold names, and a file lines, that only differ in
+    /// how their accents are written: compare what is stored.
+    static func same(_ a: String, _ b: String) -> Bool {
+        a.utf8.count == b.utf8.count && a.utf8.elementsEqual(b.utf8)
+    }
+}
+
+/// The computer holds the file no more, deleted there or moved, or never did.
+struct SourceGone: LocalizedError {
+    var errorDescription: String? { String(localized: "There is no such file on the computer.") }
+}
+
+/// Where a draft's file is read and written.
+@MainActor protocol SourceDesk {
+    /// Whether the computer can be asked now.
+    var open: Bool { get }
+    /// Whether the way the file was read still leads to it.
+    func holds(_ file: SourceFile) -> Bool
+    /// The file as it is there now.
+    func read(_ draft: ProjectDraft) async throws -> SourceFile
+    /// Writes over exactly what was read, `ProjectFileIssue.conflict` where
+    /// that is no longer there, and `.unknown` where no answer came.
+    func write(_ text: String, over file: SourceFile, of draft: ProjectDraft) async throws -> SourceFile
+}
+
+/// A Terminal's computer: its project's files go through Moonship there,
+/// every other over the file channel, and so does all once the Terminal is
+/// closed.
+@MainActor struct TerminalDesk: SourceDesk {
+    let host: Computer
+    let terminal: Terminal
+
+    var open: Bool { host.canInteract }
+
+    func holds(_ file: SourceFile) -> Bool {
+        switch file.hand {
+        case .project(let document, let branch):
+            host.has(terminal) && branch == terminal.workspaceBranch
+                && document.matches(host.bridge?.greeting, terminal: terminal.id, folder: terminal.facts.folder)
+        case .remote(let revision, _): host.fileSession.map { revision.matches($0) } ?? false
+        case .kept: false
+        case .none: true
+        }
+    }
+
+    func read(_ draft: ProjectDraft) async throws -> SourceFile {
+        guard open else { throw ProjectFileIssue.offline }
+        if let file = try await inProject(draft) { return file }
+        guard open, let session = host.fileSession else { throw ProjectFileIssue.offline }
         do {
-            if let original, copy == nil {
-                guard !saveUncertain else { throw FileEditIssue.changed }
-                try await session.replace(original, with: bytes)
-            } else {
-                _ = try await session.upload(bytes, name: destination, folder: folder)
+            return try SourceFile(try await session.revision(of: draft.whole), named: draft.file.path)
+        } catch let failure as BridgeFailure {
+            guard case .remote = failure, await session.missing(draft.whole) else { throw failure }
+            throw SourceGone()
+        }
+    }
+
+    /// The file through the project of the Terminal's folder; nothing where
+    /// that is another project, or lists the file no more.
+    private func inProject(_ draft: ProjectDraft) async throws -> SourceFile? {
+        guard !draft.root.isEmpty, host.has(terminal), host.profile.mode == .moonship, let bridge = host.bridge
+        else { return nil }
+        let branch = terminal.workspaceBranch
+        do {
+            if case .project(let document, _) = draft.file.hand, holds(draft.file) {
+                do {
+                    return SourceFile(try await bridge.checkFile(document), branch: branch)
+                } catch let issue as ProjectFileIssue where issue == .changed {}
             }
-        } catch let issue as FileEditIssue {
-            throw issue
+            let files = try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
+            guard SourceFile.same(files.root, draft.root), files.contains(draft.file.path) else { return nil }
+            return SourceFile(try await bridge.openFile(draft.file.path, in: files), branch: branch)
+        } catch let issue as ProjectFileIssue where issue != .busy && issue != .offline {
+            return nil
+        }
+    }
+
+    func write(_ text: String, over file: SourceFile, of draft: ProjectDraft) async throws -> SourceFile {
+        guard open else { throw ProjectFileIssue.offline }
+        switch file.hand {
+        case .project(let document, let branch):
+            guard holds(file), let bridge = host.bridge else { throw ProjectFileIssue.changed }
+            return SourceFile(try await bridge.saveFile(document, text: text), branch: branch)
+        case .remote(let original, let source):
+            guard let session = host.fileSession, holds(file) else { throw ProjectFileIssue.changed }
+            let bytes = try source.bytes(text)
+            return try await sent(draft, on: session) { try await session.replace(original, with: bytes) }
+        case .none:
+            guard let session = host.fileSession else { throw ProjectFileIssue.offline }
+            let bytes = Data(text.utf8)
+            guard bytes.count <= RemoteRevision.limit else { throw ProjectFileIssue.large }
+            let folder = (draft.whole as NSString).deletingLastPathComponent
+            do {
+                return try await sent(draft, on: session) {
+                    _ = try await session.upload(bytes, name: draft.name, folder: folder)
+                }
+            } catch let failure as BridgeFailure {
+                // An upload never writes over a file: one that took the name
+                // meanwhile is shown, as any other version there.
+                if case .remote = failure, await !session.missing(draft.whole) { throw ProjectFileIssue.conflict }
+                throw failure
+            }
+        case .kept:
+            throw ProjectFileIssue.changed
+        }
+    }
+
+    /// Sends over the file channel, then reads what is there: the next
+    /// save's ground.
+    private func sent(
+        _ draft: ProjectDraft, on session: any FileSession, _ send: () async throws -> Void
+    ) async throws -> SourceFile {
+        do {
+            try await send()
+        } catch FileEditIssue.changed {
+            throw ProjectFileIssue.conflict
         } catch {
-            if !session.active || error as? BridgeFailure == .timeout {
-                saveUncertain = true
-                throw BridgeFailure.remote(
-                    String(localized: "Save wasn’t confirmed. Check the remote file before saving again."))
+            if !session.active || error as? BridgeFailure == .timeout || error as? BridgeFailure == .ended {
+                throw ProjectFileIssue.unknown
             }
             throw error
+        }
+        do {
+            return try SourceFile(try await session.revision(of: draft.whole), named: draft.file.path)
+        } catch {
+            throw ProjectFileIssue.unknown
         }
     }
 }

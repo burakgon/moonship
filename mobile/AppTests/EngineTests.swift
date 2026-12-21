@@ -440,14 +440,14 @@ struct EngineTests {
         let windows = try SourceText(bytes: Data("a\r\nb\r\n".utf8))
         #expect(windows.content == "a\nb\n")
         #expect(try windows.bytes("a\nb\nc\n") == Data("a\r\nb\r\nc\r\n".utf8))
-        #expect(throws: BridgeFailure.self) { try SourceText(bytes: Data([0, 1])) }
-        #expect(throws: BridgeFailure.self) { try SourceText(bytes: Data([0xff, 0xfe])) }
+        #expect(throws: NotText.self) { try SourceText(bytes: Data([0, 1])) }
+        #expect(throws: NotText.self) { try SourceText(bytes: Data([0xff, 0xfe])) }
         #expect(throws: FileEditIssue.tooLarge) {
             try windows.bytes(String(repeating: "🌙", count: RemoteRevision.limit / 4 + 1))
         }
-        #expect(!FileDraft.valid("../etc"))
-        #expect(!FileDraft.valid("\n"))
-        #expect(FileDraft.valid("🌙.swift"))
+        #expect(!FileName.valid("../etc"))
+        #expect(!FileName.valid("\n"))
+        #expect(FileName.valid("🌙.swift"))
     }
 
     @Test func dividerMovesInnermostBoundaryByFivePoints() throws {

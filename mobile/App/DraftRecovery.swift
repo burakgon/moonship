@@ -76,6 +76,7 @@ final class DraftWriter {
 extension Computer {
     func flushDrafts() {
         for terminal in terminals.values { terminal.recovery.flush() }
+        FileShelf.of(self).flush()
     }
 }
 

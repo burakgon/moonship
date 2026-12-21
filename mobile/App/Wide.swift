@@ -90,7 +90,7 @@ struct WidePanel: View {
             case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
             case .pull: ColumnStack { PullRequestPage(host: host, terminal: terminal) }.id(terminal.id)
             case .about: WideAbout(host: host, terminal: terminal).id(terminal.id)
-            case .files: ProjectPicker(host: host, terminal: terminal, inInspector: true).id(terminal.id)
+            case .files: ProjectPicker(host: host, terminal: terminal).id(terminal.id)
             }
         }
     }

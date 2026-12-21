@@ -173,9 +173,11 @@ final class Terminal: Identifiable {
     @ObservationIgnored private var modeReading: Task<Void, Never>?
     /// Who gave the draft's words, told once they are with the program.
     @ObservationIgnored private var handed = [() -> Void]()
-    var fileDraft: FileDraft?
+    /// Files open in tabs of its own.
     var projectDrafts = [ProjectDraft]()
     var recentFiles = RecentProjectFiles()
+    /// Its computer's files, as Files shows them over it.
+    @ObservationIgnored private(set) lazy var files = FilesModel(self)
     var rawPipe: (any TerminalPipe)?
     var roaming: MoshPipe? { rawPipe as? MoshPipe }
     var shellIssue: String?
