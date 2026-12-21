@@ -465,6 +465,7 @@ struct WorkspaceList: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaBar(edge: .bottom, spacing: 0) { foot }
+        .clearTop()
         // The title is the computer's name, a menu of the computers; of
         // several, the place's name, each computer named by its heading.
         .navigationTitle(Text(verbatim: lone.map { fleet.computerName($0) } ?? String(localized: "Agents")))
@@ -1120,6 +1121,8 @@ struct WorkspaceList: View {
                 }
             }
             .padding(.leading, size.gap)
+            // Words on several lines fill the row: they keep clear of the next one's.
+            .padding(.vertical, type.isAccessibilitySize ? 8 : 0)
             Spacer(minLength: size.aside)
             // How it goes over since when, a column of their own at the end,
             // so that every row's words end at the same place.

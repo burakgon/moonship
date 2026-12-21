@@ -76,6 +76,7 @@ final class Pictures: XCTestCase {
         case "press": try found(value).press(forDuration: 1.2)
         case "swipeleft": try found(value).swipeLeft()
         case "swiperight": try found(value).swipeRight()
+        case "swipeup": try found(value).swipeUp()
         case "type": app.typeText(value)
         case "back": app.navigationBars.buttons.element(boundBy: 0).tap()
         case "scroll": app.swipeUp()
