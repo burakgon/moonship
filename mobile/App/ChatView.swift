@@ -221,8 +221,12 @@ struct AtMost: Layout {
     let height: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let own = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
-        return CGSize(width: own.width, height: min(own.height, height))
+        guard let held = subviews.first else { return .zero }
+        let own = held.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        guard own.height > height else { return own }
+        // What can be lower than its own height may do with less than all of it.
+        let lower = held.sizeThatFits(ProposedViewSize(width: proposal.width, height: height))
+        return CGSize(width: own.width, height: min(lower.height, height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

@@ -116,12 +116,8 @@ struct StartPage: View {
         let cramped = claim != nil && type.isAccessibilitySize && beside < Measure.line * 3
         return VStack(alignment: .leading, spacing: Measure.gap) {
             if let claim {
-                // Longer than that, it scrolls, with the field in sight under it.
-                AtMost(height: max(Measure.line, cramped ? room : beside)) {
-                    ScrollView { StartPlane(claim: claim, now: now) }
-                        .scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
-                }
-                .clipShape(.rect(cornerRadius: Measure.corner))
+                AtMost(height: max(Measure.line, cramped ? room : beside)) { StartNotice(claim: claim, now: now) }
+                    .clipShape(.rect(cornerRadius: Measure.corner))
             }
             if draft.sent == nil, !cramped {
                 StartChips()
@@ -476,6 +472,14 @@ enum StartClaim: Equatable {
     case spent(String)
     /// The agent is signed out there.
     case out(String)
+
+    /// It stands with a way on.
+    var leadsOn: Bool {
+        switch self {
+        case .net, .unread: true
+        default: false
+        }
+    }
 }
 
 extension StartNow {
@@ -520,6 +524,35 @@ extension StartNow {
             choice.id.isEmpty ? nil : computer?.modelLists[program]?.first { $0.id == choice.id }?.title ?? choice.id
         let effort = choice.effort.isEmpty ? nil : EffortWords.name(choice.effort)
         return [name, effort].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// What is said over the field, in the room that is there. Longer than that
+/// it scrolls, with the field in sight under it. What has a way on is first
+/// written smaller, as small as it takes: in the largest type its button
+/// stands under the words, and out of sight nobody would look for it.
+private struct StartNotice: View {
+    let claim: StartClaim
+    let now: StartNow
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        if type.isAccessibilitySize, claim.leadsOn {
+            ViewThatFits(in: .vertical) {
+                plane
+                ForEach([DynamicTypeSize.accessibility2, .accessibility1, .xxxLarge, .large], id: \.self) { size in
+                    plane.dynamicTypeSize(...size)
+                }
+                scrolled.dynamicTypeSize(...DynamicTypeSize.large)
+            }
+        } else {
+            scrolled
+        }
+    }
+
+    private var plane: some View { StartPlane(claim: claim, now: now) }
+    private var scrolled: some View {
+        ScrollView { plane }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
     }
 }
 

@@ -1989,6 +1989,39 @@ import Testing
         await host.awaitOpened(6, chat: true)
     }
 
+    // MARK: Over the field
+
+    /// In the largest type a keyboard on a Duo's cover leaves two lines over
+    /// the field, and what leads on stood in the third.
+    @Test func theWayToTheComputerNeedsNoScrollingInTheLargestType() async throws {
+        let (fleet, host) = try window()
+        fleet.startWorkspace()
+        fleet.startDraft.words = "Fix the retry test of the bridge"
+        host.state = .stopped("")
+        #expect(StartNow(fleet).claim(slow: false) == .net)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { StartPage() }.dynamicTypeSize(.accessibility4)
+                .environment(fleet).environment(Preferences.shared))
+        window.frame = CGRect(x: 0, y: 0, width: 391, height: 390)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(800))
+        func scrolled(_ view: UIView) -> [String] {
+            let own = (view as? UIScrollView).flatMap { scroll in
+                scroll is UITextView || scroll.contentSize.height <= scroll.bounds.height + 1
+                    ? nil : "\(scroll.contentSize.height) points in \(scroll.bounds.height)"
+            }
+            return [own].compactMap(\.self) + view.subviews.flatMap(scrolled)
+        }
+        #expect(scrolled(window) == [])
+    }
+
     // MARK: Words
 
     @Test func aBranchIsNamedAsThePlaceItStartsFrom() throws {
