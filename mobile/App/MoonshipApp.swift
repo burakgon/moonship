@@ -113,7 +113,7 @@ struct WindowRoot: View {
     /// places, which it draws in a Duo's side column and along an iPhone's
     /// foot. Each place is a split view of its list and what a row opens.
     private var workspace: some View {
-        TabView(selection: $fleet.homeTab) {
+        TabView(selection: Binding(get: { fleet.homeTab }, set: fleet.go(to:))) {
             // iOS 27 gives a place's button no identifier set on its Tab:
             // tests find it by its word in the tab bar or the side column.
             ForEach(HomeTab.allCases) { place in
@@ -150,10 +150,10 @@ struct WindowRoot: View {
 
     /// The agents' list and the inbox open the work: it stands beside them,
     /// or is pushed over them, in the one of the two in front. The other
-    /// keeps its list, and what it says of its column is not heard.
+    /// stays as it was left, and what it says of its column is not heard.
     private func work<List: View>(in place: HomeTab, @ViewBuilder list: () -> List) -> some View {
         let column = Binding(
-            get: { fleet.homeTab == place ? fleet.compactColumn : .sidebar },
+            get: { fleet.column(of: place) },
             set: { next in
                 guard fleet.homeTab == place else { return }
                 // As the last page over the session is left, the system says
@@ -167,7 +167,7 @@ struct WindowRoot: View {
             })
         let pages = Binding(get: { fleet.openPages }, set: { fleet.openPages = $0 })
         // The session stands alone on a narrow screen, as `hidesPlaces` says of it.
-        let alone = horizontal == .compact && column.wrappedValue == .detail
+        let alone = horizontal == .compact && fleet.homeTab == place && column.wrappedValue == .detail
         return PlaceSplit(visibility: $fleet.visibility, column: column, hinge: listToHinge) {
             list()
                 .onAppear {

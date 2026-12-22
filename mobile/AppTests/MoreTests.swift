@@ -82,6 +82,38 @@ import Testing
         #expect(fleet.morePlace.chosen == .computers && fleet.morePlace.pages.path.isEmpty)
     }
 
+    /// The session is where it was left, and another place that opens the
+    /// work shows its own list first.
+    @Test func aPlaceIsAsItWasLeft() {
+        let (fleet, hosts) = window("Studio")
+        defer { fleet.shutdown() }
+        fleet.show(hosts[0])
+        #expect(fleet.homeTab == .agents && fleet.showsDetail)
+        for other in [HomeTab.issues, .tasks, .more] {
+            fleet.go(to: other)
+            #expect(!fleet.showsDetail && fleet.column(of: .agents) == .detail, "Nothing changes out of sight")
+            fleet.go(to: .agents)
+            #expect(fleet.showsDetail && hosts[0].showing)
+        }
+        fleet.go(to: .issues)
+        fleet.go(to: .inbox)
+        #expect(!fleet.showsDetail && fleet.column(of: .inbox) == .sidebar && fleet.column(of: .agents) == .detail)
+        fleet.go(to: .agents)
+        #expect(fleet.showsDetail)
+        // The list is gone back to; a session opened from elsewhere stands there.
+        fleet.compactColumn = .sidebar
+        fleet.go(to: .tasks)
+        #expect(fleet.column(of: .agents) == .sidebar)
+        fleet.show(hosts[0])
+        #expect(fleet.homeTab == .agents && fleet.showsDetail)
+        // Beside either list on a wide screen, it stays as the device folds.
+        fleet.resize(true)
+        fleet.go(to: .inbox)
+        #expect(fleet.showsDetail)
+        fleet.resize(false)
+        #expect(fleet.homeTab == .inbox && fleet.showsDetail)
+    }
+
     @Test func aPageOfMoreOpensFromAnywhereWithTheOnesUnderIt() throws {
         let (fleet, hosts) = window("Studio")
         defer { fleet.shutdown() }

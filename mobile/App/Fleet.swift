@@ -109,8 +109,14 @@ final class Fleet {
     /// The place in front: the selection of the window's tab view (0.32).
     /// Only the agents' list and the inbox show the work beside them.
     var homeTab = HomeTab.agents {
-        didSet { if oldValue != homeTab { updateVisibility() } }
+        didSet {
+            guard oldValue != homeTab else { return }
+            if oldValue.holdsWork { left[oldValue] = compactColumn }
+            updateVisibility()
+        }
     }
+    /// The column that each place which holds the work was left with.
+    @ObservationIgnored private var left = [HomeTab: NavigationSplitViewColumn]()
     var taskBooks = [UUID: TaskBook]()
     var pendingClose: DeferredClose?
     var panel: Panel? {
@@ -162,6 +168,26 @@ final class Fleet {
     /// Whether the session is in sight: in a place that holds it, beside the
     /// list or over it, and not under the page of new work.
     var showsDetail: Bool { homeTab.holdsWork && (expanded || compactColumn == .detail) && !newWork }
+
+    /// What a compact window shows of a place that holds the work. Out of
+    /// sight it stays as it was left: the system tells of a change made there
+    /// only as the place comes back, and that would be taken for the person's
+    /// own way to the list, with the session on the screen.
+    func column(of place: HomeTab) -> NavigationSplitViewColumn {
+        homeTab == place ? compactColumn : left[place] ?? .sidebar
+    }
+
+    /// Goes to a place by its button: it is there as it was left. On a wide
+    /// screen the session stands beside either list, and stays in front as
+    /// the device is folded.
+    func go(to place: HomeTab) {
+        guard place != homeTab else { return }
+        let (old, column) = (homeTab, compactColumn)
+        // Before the place itself, so that no session is in sight between.
+        if place.holdsWork, !expanded { compactColumn = left[place] ?? .sidebar }
+        homeTab = place
+        if old.holdsWork { left[old] = column }
+    }
 
     private func updateVisibility() {
         guard let host = current, host.showing != showsDetail else { return }

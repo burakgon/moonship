@@ -7273,6 +7273,83 @@ final class Flows: XCTestCase {
         app.launch()
     }
 
+    /// From the session to another place and back: on a narrow screen it
+    /// stands alone again, with its keys where they stood.
+    func testTheSessionStandsAloneAfterAnotherPlace() throws {
+        try start()
+        let (keys, issues) = (app.buttons["keyboard"].firstMatch, place("issues"))
+        XCTAssertTrue(keys.waitForExistence(timeout: 6), app.debugDescription)
+        let (foot, beside) = (keys.frame, issues.exists && issues.isHittable)
+        for _ in 0..<3 {
+            sessionMenu().tap()
+            menuButton("Issues").tap()
+            XCTAssertTrue(element("issues-page").waitForExistence(timeout: 6), app.debugDescription)
+            place("agents").tap()
+            XCTAssertTrue(keys.waitForExistence(timeout: 6), app.debugDescription)
+            for _ in 0..<16 where (issues.exists && issues.isHittable) != beside || keys.frame != foot {
+                RunLoop.current.run(until: Date() + 0.25)
+            }
+            XCTAssertEqual(issues.exists && issues.isHittable, beside, app.debugDescription)
+            XCTAssertEqual(keys.frame, foot)
+            alive()
+        }
+        capture("The session after another place", fold: false)
+        // Another place that opens the work shows its own list first; the
+        // session is where it was left.
+        sessionMenu().tap()
+        menuButton("Issues").tap()
+        XCTAssertTrue(element("issues-page").waitForExistence(timeout: 6), app.debugDescription)
+        place("inbox").tap()
+        XCTAssertTrue(element("inbox-page").waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(sessionInFront(within: 1), beside, app.debugDescription)
+        place("agents").tap()
+        XCTAssertTrue(keys.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+        alive()
+    }
+
+    /// The Terminal in front has its keys, and the keyboard comes and goes.
+    private func alive(file: StaticString = #filePath, line: UInt = #line) {
+        let (escape, keys) = (app.buttons["strip-key-1"].firstMatch, app.buttons["keyboard"].firstMatch)
+        let board = app.keyboards.firstMatch
+        XCTAssertTrue(
+            escape.wait(for: \.isEnabled, toEqual: true, timeout: 6), app.debugDescription, file: file, line: line)
+        let up = board.exists
+        for turn in [!up, up] {
+            keys.tap()
+            XCTAssertTrue(
+                turn ? board.waitForExistence(timeout: 6) : board.waitForNonExistence(timeout: 6),
+                "The keyboard \(turn ? "comes" : "goes")", file: file, line: line)
+        }
+    }
+
+    /// A session opened from another place is as one opened from the list:
+    /// on a narrow screen it stands alone, the second time too (the issues'
+    /// lab, MS_TEST_ISSUES=1).
+    func testAnIssueLeadsToItsSession() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_ISSUES"] == "1" else {
+            throw XCTSkip(
+                "Use MS_TEST_ISSUES=1 MS_TEST_GH=lab MS_TEST_STAND_INS=1 MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round.")
+        }
+        try start(list: true)
+        let (row, open, issues) = (app.buttons["issue-33"].firstMatch, element("issue-open"), place("issues"))
+        for turn in ["First", "Again"] {
+            homeTab("issues")
+            // The issue's page stands where it was left.
+            for _ in 0..<60 where !open.exists && !(row.exists && row.isHittable) {
+                RunLoop.current.run(until: Date() + 0.5)
+            }
+            if !open.exists { row.tap() }
+            XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+            open.tap()
+            XCTAssertTrue(sessionInFront(within: 10), app.debugDescription)
+            for _ in 0..<16 where (issues.exists && issues.isHittable) != listStandsHere() {
+                RunLoop.current.run(until: Date() + 0.25)
+            }
+            XCTAssertEqual(issues.exists && issues.isHittable, listStandsHere(), "\(turn): \(app.debugDescription)")
+            capture("A session from an issue, " + turn.lowercased(), fold: false)
+        }
+    }
+
     /// Each row of More opens its page, over the list or beside it, and is
     /// marked there; the page has one way out.
     func testEachRowOfMoreOpensItsPage() throws {

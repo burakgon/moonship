@@ -408,6 +408,78 @@ final class WindowTests: XCTestCase {
         XCTAssertFalse(next.keyboard)
     }
 
+    /// Where the session is on the screen the app says so, too: what the
+    /// system tells of a place's column as it comes back is of before.
+    func testTheSessionInFrontIsTheOneTheAppBelievesIn() async throws {
+        let scene = try await windowScene()
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.locked = false
+        fleet.started = true
+        let host = fleet.add(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "test")))
+        host.state = .online
+        host.layout.rows = [.terminal(1)]
+        let terminal = Terminal(id: 1, host: host)
+        host.terminals[1] = terminal
+        terminal.ingest(.attached(42, 16, 0))
+        fleet.show(host)
+        window.rootViewController = UIHostingController(rootView: WindowRoot(fleet: fleet))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            fleet.shutdown()
+        }
+        /// How many stand in the split view in front: one is the list alone.
+        func pages(_ one: UIViewController? = nil, split: Bool = false) -> Int? {
+            guard let one = one ?? window.rootViewController else { return nil }
+            if split, let stack = one as? UINavigationController { return stack.viewControllers.count }
+            let split = split || one is UISplitViewController
+            let inside = (one as? UITabBarController)?.selectedViewController.map { [$0] } ?? one.children
+            return inside.lazy.compactMap { pages($0, split: split) }.first
+        }
+        func places(_ one: UIViewController?) -> UITabBarController? {
+            one as? UITabBarController ?? one?.children.lazy.compactMap { places($0) }.first
+        }
+        func settled(_ name: String, session: Bool = true) async throws {
+            try await Task.sleep(for: .milliseconds(900))
+            guard !fleet.expanded else { return XCTAssertTrue(fleet.showsDetail, name) }
+            XCTAssertEqual(pages(), session ? 2 : 1, name)
+            XCTAssertEqual(places(window.rootViewController)?.isTabBarHidden, session, "The places: " + name)
+            XCTAssertTrue(fleet.showsDetail == session && host.showing == session, name)
+        }
+        func leave(for place: HomeTab) async throws {
+            fleet.go(to: place)
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        try await settled("As it begins")
+        for turn in 1...2 {
+            for place in [HomeTab.issues, .more, .tasks, .inbox] {
+                try await leave(for: place)
+                fleet.go(to: .agents)
+                try await settled("Back from \(place), \(turn)")
+            }
+        }
+        // Opened from another place, with a session left in its own.
+        try await leave(for: .issues)
+        fleet.go(to: .inbox)
+        try await settled("The Inbox after Issues", session: false)
+        try await leave(for: .issues)
+        fleet.select(host, 1)
+        try await settled("Opened from Issues")
+        // Search asks for the list as its place comes back.
+        try await leave(for: .tasks)
+        fleet.homeTab = .agents
+        fleet.compactColumn = .sidebar
+        try await settled("Search from Tasks", session: false)
+        // Opened from another place, with the list left in its own.
+        try await leave(for: .tasks)
+        fleet.select(host, 1)
+        try await settled("Opened from Tasks")
+    }
+
     // XCTest on iPhone can deliver plain special keys to the software
     // keyboard instead of the responder chain. Exercise UIKit's registered
     // commands in an actual presentation, then assert the selected panel.
