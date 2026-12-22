@@ -44,7 +44,7 @@ const RECORDER: f64 = 150.;
 /// How far a place's keys stand in from its fold.
 const INDENT: f64 = 26.;
 /// The head of the keys of each place, and what it says of them.
-const PLACES: &str = "In each place";
+pub const PLACES: &str = "In Each Place";
 const PLACES_SAY: &str = "These keys belong to their places and cannot be changed yet.";
 
 /// Which rows show.

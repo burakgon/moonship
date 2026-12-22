@@ -1211,7 +1211,7 @@ impl Agents {
             }
             note(&mut parts, &mut y, INSTALLED, said(Control::NewProgram));
             // What it starts with, by the picker's rules.
-            caption(&mut parts, &mut y, "Starts with".to_owned());
+            caption(&mut parts, &mut y, "Starts With".to_owned());
             let row = set(&mut parts, &mut y, "Model and effort");
             let models = section.connection.models(adding.agent.name());
             let listed = models.as_deref().map(Vec::as_slice);
@@ -1340,7 +1340,7 @@ impl Agents {
         // What its plan has left, or why that is not shown.
         let told = section.connection.reading(&profile.id);
         let plan = match &told {
-            Some(Told::Left(usage, _)) if !usage.windows.is_empty() && !usage.plan.is_empty() => format!("Limits · {} plan", usage.plan),
+            Some(Told::Left(usage, _)) if !usage.windows.is_empty() && !usage.plan.is_empty() => format!("Limits · {} Plan", usage.plan),
             _ => "Limits".to_owned(),
         };
         caption(&mut parts, &mut y, plan);
@@ -1586,7 +1586,7 @@ impl Agents {
             }
         }
         // What it starts with.
-        caption(&mut parts, &mut y, "Starts with".to_owned());
+        caption(&mut parts, &mut y, "Starts With".to_owned());
         let models = section.connection.models(profile.agent.name());
         let listed = models.as_deref().map(Vec::as_slice);
         let row = set(&mut parts, &mut y, "Model and effort");
@@ -1674,7 +1674,7 @@ impl Agents {
             *y += px(14. + 4.);
         };
         // Its colour: none, then each, as round marks, the one it has ringed.
-        caption(parts, y, "Where it is named");
+        caption(parts, y, "Where It Is Named");
         let at = row(parts, y, "Colour");
         let has = match self.on_its_way(Control::Colour) {
             Some(colour) => new_tab::hue_of(colour),
@@ -1698,7 +1698,7 @@ impl Agents {
         parts.push((Part::Words("Show in Pickers".to_owned(), Ink::Label, Style::Quiet), Rect { x: words_x, width: (at.x + at.width - words_x).max(0), ..at }));
         note(parts, y, "Off, no picker offers it. It stays here and signed in, and its conversations still resume.".to_owned(), self.refusal(Control::Shown));
         // What starts in its place while its plan is used up.
-        caption(parts, y, "When its plan is used up");
+        caption(parts, y, "When Its Plan Is Used Up");
         let at = row(parts, y, "Start");
         let fallback = match self.on_its_way(Control::Fallback) {
             Some(shown) => shown.to_owned(),
@@ -3134,6 +3134,28 @@ mod tests {
         let described = page.describe((2720, 1700), 2.);
         assert!(!described.contains("agents-new-sign-in"), "{described}");
         assert!(described.contains(" | As Pi signs in by itself\n") && described.contains(" | Pi signs in with a key of its own: give it under Environment.\n"), "{described}");
+    }
+
+    #[test]
+    fn every_heading_of_a_profile_and_of_the_form_for_one_is_in_title_case() {
+        let mut page = lab();
+        page.sections[0].carries = true;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut look = |page: &Agents| {
+            let described = page.describe((2720, 3400), 2.);
+            seen.extend(described.lines().filter(|line| line.starts_with("agents-caption ")).filter_map(|line| line.split_once(" | ")).map(|(_, heading)| heading.to_owned()));
+        };
+        for chosen in ["claude@work", "codex", "pi", "agy"] {
+            page.choose(Pick::Profile(chosen.into()));
+            look(&page);
+        }
+        page.sections[0].setup = true;
+        page.begin_add();
+        look(&page);
+        for heading in ["Agent", "Profile", "Limits · Max Plan", "Starts With", "Where It Is Named", "When Its Plan Is Used Up"] {
+            assert!(seen.contains(heading), "{heading}: {seen:?}");
+        }
+        assert!(seen.iter().all(|heading| crate::app::settings_screen::titled(heading)), "{seen:?}");
     }
 
     #[test]

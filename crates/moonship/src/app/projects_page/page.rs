@@ -733,24 +733,24 @@ impl ProjectsPage {
 
     fn all_parts(&self, section: &Section, form: &mut Form) {
         let all = section.all.clone().unwrap_or_default();
-        self.head(form, Part::Tile(None, String::new()), "Defaults for all projects", &format!("What every project on {} follows unless it says otherwise.", section.title), None);
+        self.head(form, Part::Tile(None, String::new()), "Defaults for All Projects", &format!("What every project on {} follows unless it says otherwise.", section.title), None);
         // New work's defaults, Settings › New Work's two rows before 0.31.
         if section.starts.is_some() {
-            form.caption("New work");
+            form.caption("New Work");
             self.default_rows(form, None, true);
         }
         if section.all.is_none() {
             form.words("Reading the settings…", Ink::Tertiary, Style::Message, 1);
             return;
         }
-        form.caption("Adding projects");
+        form.caption("Adding Projects");
         let r = form.row("Projects go to", FIELD, CONTROL, self.says(&super::key_of(Control::Projects), "Where Add Project clones and makes a project.".into()));
         self.field(form, Control::Projects, &all.default_projects, r);
         let place = all.place().trim_end_matches('/').to_owned();
         let line = if all.by_owner { format!("Clones go to {place}/github.com/owner/name, as ghq lays them out.") } else { format!("Clones go to {place}/name. On, they go to {place}/github.com/owner/name.") };
         let r = form.row("Folder per host and owner", 34., 20., self.says("all:by-owner", line));
         self.switch(form, "all:by-owner", all.by_owner, r);
-        form.caption("New workspaces");
+        form.caption("New Workspaces");
         let r = form.row("Folder", FIELD, CONTROL, self.says(&super::key_of(Control::AllWorkspaces), "Each project’s workspaces go in a folder of its own in here.".into()));
         self.field(form, Control::AllWorkspaces, &all.default_workspaces, r);
         let pattern = self.fields.get(&Control::AllBranch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
@@ -1368,7 +1368,7 @@ impl ProjectsPage {
             self.gone_parts(form, gone, of.is_none(), section, cleanup.now);
         }
         if !others.is_empty() {
-            form.caption("The others");
+            form.caption("The Others");
             for gone in &others {
                 self.gone_parts(form, gone, of.is_none(), section, cleanup.now);
             }
@@ -2684,6 +2684,22 @@ mod tests {
         // Short words of a title stay small: "of", "to", "with".
         let low = |words: &str| words.split(' ').any(|word| word.chars().count() > 4 && word.starts_with(char::is_lowercase));
         assert!(!seen.iter().any(|words| low(words)), "{seen:?}");
+    }
+
+    #[test]
+    fn every_heading_of_the_page_is_in_title_case() {
+        let mut seen = Vec::new();
+        for pick in [Pick::All, Pick::Add, Pick::Cleanup(None)] {
+            let mut page = page(pick);
+            let section = &mut page.sections[0];
+            section.starts = Some(vec![]);
+            section.clones = vec![super::super::Cloning::default()];
+            section.cleanup = Some(Ok(super::super::Cleanup { items: vec![super::super::Gone::default()], ..Default::default() }));
+            (page.adding.folder, page.adding.address) = (false, true);
+            seen.extend(page.lay_out((1360, 850), 1.).parts.into_iter().filter_map(|(part, _)| if let Part::Caption(words) = part { Some(words) } else { None }));
+        }
+        assert_eq!(seen, ["New Work", "Adding Projects", "New Workspaces", "Cleanup", "Clones", "Another Repository", "The Others"]);
+        assert!(seen.iter().all(|heading| crate::app::settings_screen::titled(heading)));
     }
 
     #[test]

@@ -399,7 +399,7 @@ impl Section {
     /// Its groups, each a title and its rows: General's first has none.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("", &[Row::Updates]), ("Sidebar rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
+            Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
@@ -482,15 +482,15 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Projects, "Cleanup", "Defaults for all projects, and each project, under Cleanup; Clean up workspaces in the list", "untouched merged delete old workspaces room space"),
     (Row::Projects, "Remove from Moonship", "each project's “…”, asked first", "forget project delete remove"),
     (Row::Projects, "Add project", "in the head of the page: a folder, a clone, or a new project", "clone github repository new folder address"),
-    (Row::Projects, "Projects go to", "Defaults for all projects, under Adding projects", "clone folder developer location ghq owner host"),
+    (Row::Projects, "Projects go to", "Defaults for all projects, under Adding Projects", "clone folder developer location ghq owner host"),
     (Row::Profiles, "Sign-in", "each profile, under Profile: Sign In…, again or separately", "sign in login log in account auth keychain"),
     (Row::Profiles, "Program", "each profile, under Profile", "program path binary executable claude codex"),
-    (Row::Profiles, "Model and effort", "each profile, under Starts with", "model effort reasoning thinking opus sonnet gpt"),
-    (Row::Profiles, "Arguments", "each profile, under Starts with", "arguments args flags options command line"),
-    (Row::Profiles, "Variables", "each profile, under Starts with: Add Variable and Paste .env…", "environment env variable secret key paste .env"),
-    (Row::Profiles, "Colour", "each profile, under Where it is named", "colour color mark tab picker"),
-    (Row::Profiles, "In pickers", "each profile, under Where it is named", "picker hide hidden offer show"),
-    (Row::Profiles, "When its plan is used up", "each profile: the profile that starts in its place", "plan used up limit quota fallback instead"),
+    (Row::Profiles, "Model and effort", "each profile, under Starts With", "model effort reasoning thinking opus sonnet gpt"),
+    (Row::Profiles, "Arguments", "each profile, under Starts With", "arguments args flags options command line"),
+    (Row::Profiles, "Variables", "each profile, under Starts With: Add Variable and Paste .env…", "environment env variable secret key paste .env"),
+    (Row::Profiles, "Colour", "each profile, under Where It Is Named", "colour color mark tab picker"),
+    (Row::Profiles, "In pickers", "each profile, under Where It Is Named", "picker hide hidden offer show"),
+    (Row::Profiles, "When Its Plan Is Used Up", "each profile: the profile that starts in its place", "plan used up limit quota fallback instead"),
     (Row::Profiles, "New profile", "in the head of the page", "add new profile account second"),
     (Row::Browser, "New pages", "each profile, under Pages: Open new pages in this profile", "default open new pages tab profile"),
     (Row::Browser, "Projects", "each profile, under Pages: the projects whose pages open in it", "project pages agent open in"),
@@ -3535,6 +3535,15 @@ fn pull_tell_covers(level: &str) -> &'static str {
     }
 }
 
+/// Whether a heading is in Title Case, as every one in Settings and its
+/// pages is: only a short word that joins two others begins small.
+#[cfg(test)]
+pub fn titled(words: &str) -> bool {
+    const JOINS: [&str; 15] = ["a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "from", "by", "at", "as", "with"];
+    let words: Vec<&str> = words.split(' ').collect();
+    words.iter().enumerate().all(|(n, word)| !word.starts_with(char::is_lowercase) || n > 0 && n + 1 < words.len() && JOINS.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3770,6 +3779,25 @@ mod tests {
         assert!(!general.heads.iter().any(|(name, _)| *name == "Updates"));
         let git = on(Section::Git).form(&now(&settings), (1360, 3000), 1.);
         assert!(git.feet.is_empty());
+    }
+
+    #[test]
+    fn every_heading_of_a_section_is_in_title_case() {
+        assert!(titled("Pull Requests and Tasks") && !titled("Starts with") && !titled("New work") && !titled("Where it is named"));
+        for (section, above) in SECTIONS {
+            for heading in section.groups().iter().map(|(title, _)| *title).chain([section.title()]).chain(above).filter(|title| !title.is_empty()) {
+                assert!(titled(heading), "{heading}");
+            }
+        }
+        for heading in crate::app::shortcuts::table().iter().map(|row| row.menu).chain([crate::app::shortcuts_page::PLACES]) {
+            assert!(titled(heading), "{heading}");
+        }
+        // Where Search says a page's field is, it says the heading as it is.
+        for (.., place, _) in INSIDE {
+            if let Some((_, heading)) = place.split_once("under ").filter(|(_, heading)| heading.starts_with(char::is_uppercase)) {
+                assert!(titled(heading.split([':', ';']).next().unwrap_or_default()), "{place}");
+            }
+        }
     }
 
     #[test]

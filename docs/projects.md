@@ -82,7 +82,7 @@ each with **Resume**. **All conversations** (⌘Y) lists them all.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one this project starts new work with: its own,
-  else that of All Projects, else the first agent, as **New work** on the
+  else that of All Projects, else the first agent, as **New Work** on the
   project’s page in **Settings › Projects** sets them, never the one used
   last. The chip in the field opens the agent picker: each account of each
   agent with what its plan has left, the models of the one chosen and
@@ -127,8 +127,8 @@ links and never replaces a file.
 
 The gear on a project's row, **Project Settings**, opens its page in
 **Settings › Projects**, one page for each project. A row at its head leads to
-its sections: **New work**, Setup, Variables, Actions, **Git hooks**,
-**Cleanup**, **Name and mark** and **Archive or remove**. Each value says
+its tabs: **New Work**, Setup, Variables, Actions, **Git Hooks**,
+**Cleanup** and **Name and Mark**. Each value says
 where it comes from, “From all projects” or “Set for orbit”, with **Reset**
 for a project's own: what new work starts with, where it goes, how its branch
 is named and what it starts from. Setup has **The agent waits for it**, a
