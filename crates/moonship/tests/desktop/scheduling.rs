@@ -357,6 +357,47 @@ fn a_new_task_set_aside_while_it_is_being_made_is_not_brought_back_once_made() {
     assert_eq!(host.ok(&["tasks", "list"]).matches(r#""name":"Weekly notes""#).count(), 1);
 }
 
+/// New tasks half written and left are all kept: New Task brings back the
+/// one left last, and the one before it once that one is let go. A template
+/// only looked at is none of them.
+#[test]
+fn new_tasks_left_half_written_all_come_back_and_a_template_only_looked_at_takes_no_ones_place() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let mut app = window(&host);
+    let named = |app: &mut App, name: &str| until(|| app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(name)));
+    let close = |app: &mut App| {
+        app.ask("command 7");
+        until(|| !app.scene().contains("\ntasks page "));
+    };
+    let template = |app: &mut App, name: &str| {
+        app.ask("command 400");
+        see(app, &format!("\ntasks template {name} "));
+        app.click(&format!("tasks template {name}"));
+        until(|| app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(name)));
+    };
+    new_form(&mut app);
+    app.ask("commit Weekly notes");
+    named(&mut app, " Weekly notes");
+    close(&mut app);
+    template(&mut app, "Dependency report");
+    close(&mut app);
+    template(&mut app, "Nightly review");
+    app.ask("commit  of Orbit");
+    named(&mut app, " Nightly review of Orbit");
+    close(&mut app);
+    for name in [" Nightly review of Orbit", " Weekly notes"] {
+        new_form(&mut app);
+        named(&mut app, name);
+        see(&mut app, "What you wrote before is back");
+        app.click("tasks button Cancel");
+    }
+    new_form(&mut app);
+    let scene = app.scene();
+    assert!(!scene.contains("What you wrote before is back") && !scene.contains(" Weekly notes") && !scene.contains(" of Orbit"), "{scene}");
+}
+
 #[test]
 fn a_saves_answer_leaves_a_new_tasks_form_opened_since_as_it_is() {
     let host = Client::new();

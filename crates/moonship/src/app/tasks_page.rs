@@ -277,6 +277,8 @@ pub struct Form {
     /// false once one refused to, and then it is switched off once made.
     off: bool,
     paused_after: bool,
+    /// The template a new task was begun from.
+    template: Option<usize>,
 }
 
 impl Form {
@@ -318,6 +320,7 @@ impl Form {
             again: false,
             scroll: 0,
             leaving: false,
+            template: None,
             back: false,
             more: false,
             off: true,
@@ -460,7 +463,7 @@ impl Form {
 
     /// A new task's form, filled as the template `n` is.
     fn template(section: usize, today: &str, n: usize) -> Form {
-        let mut form = Form::new(section, today);
+        let mut form = Form { template: Some(n), ..Form::new(section, today) };
         if let Some(t) = TEMPLATES.get(n) {
             form.name = TextField::new(t.name.to_owned(), false);
             form.words = Editor::chat(t.words.to_owned());
@@ -470,6 +473,16 @@ impl Form {
             form.check = TextField::new(t.check.to_owned(), false);
         }
         form
+    }
+
+    /// Whether a person wrote something in a new task's: a template as it
+    /// was given is had again by the same press.
+    fn written(&self) -> bool {
+        let Some(n) = self.template else {
+            return !self.name.value.trim().is_empty() || !self.words.field.value.trim().is_empty() || !self.added.is_empty();
+        };
+        let given = Form { project: self.project.clone(), off: self.off, ..Form::template(self.section, self.date.value.trim(), n) };
+        !self.added.is_empty() || self.args(&[]) != given.args(&[])
     }
 
     /// The schedule as the computer reads it.
@@ -806,10 +819,10 @@ fn end_ink(end: &str) -> Ink {
 }
 
 thread_local! {
-    /// A new task's form that was left with words in it, by its
-    /// computer's name: New Task brings it back, also after the page
-    /// closed.
-    static UNMADE: std::cell::RefCell<Option<(String, Form)>> = const { std::cell::RefCell::new(None) };
+    /// The new tasks' forms that were left with words in them, by their
+    /// computers' names, the one left last at the end: New Task brings that
+    /// one back, also after the page closed.
+    static UNMADE: std::cell::RefCell<Vec<(String, Form)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Forms of tasks being changed that went while a save was on its way,
     /// changed once more since: that change is saved too (`settle`).
     static LEFT: std::cell::RefCell<Vec<(Connection, Form)>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -1013,7 +1026,7 @@ impl TasksPage {
             view.request_frame();
             self.saved(&waker, result);
         }
-        if self.settle_aside(&waker) {
+        while self.settle_aside(&waker) {
             view.request_frame();
         }
         // The question goes once another task is chosen: by a listing
@@ -1084,10 +1097,11 @@ impl TasksPage {
     /// the page says why, and New Task brings it back to be sent again. True
     /// where there was one.
     fn settle_aside(&mut self, waker: &Waker) -> bool {
-        let Some((computer, mut form, result)) = UNMADE.with(|kept| {
+        let Some((n, computer, mut form, result)) = UNMADE.with(|kept| {
             let mut kept = kept.borrow_mut();
-            let result = kept.as_mut().and_then(|(_, form)| form.answered())?;
-            kept.take().map(|(computer, form)| (computer, form, result))
+            let (n, result) = kept.iter_mut().enumerate().find_map(|(n, (_, form))| Some((n, form.answered()?)))?;
+            let (computer, form) = kept.remove(n);
+            Some((n, computer, form, result))
         }) else {
             return false;
         };
@@ -1113,7 +1127,7 @@ impl TasksPage {
                 form.refused = Some(why);
             }
         }
-        UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form)));
+        UNMADE.with(|kept| kept.borrow_mut().insert(n, (computer, form)));
         true
     }
 
@@ -1216,12 +1230,12 @@ impl TasksPage {
             }
             return false;
         }
-        let typed = !form.name.value.trim().is_empty() || !form.words.field.value.trim().is_empty() || !form.added.is_empty();
-        if !typed {
+        // One on its way is kept for its answer.
+        if form.sending.is_none() && !form.written() {
             return false;
         }
         let computer = section.map(|section| section.computer.clone()).unwrap_or_default();
-        UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form)));
+        UNMADE.with(|kept| kept.borrow_mut().push((computer, form)));
         true
     }
 
@@ -1229,25 +1243,29 @@ impl TasksPage {
     /// or the first.
     pub fn new_task(&mut self, waker: &Waker, words: Option<Repeat>) {
         // What was written for one before and left comes back first, unless
-        // it was made since.
+        // it was made since: the one left last, of a computer in the list
+        // now. The others wait for theirs, or for this one to be done.
         self.let_go();
-        self.settle_aside(waker);
-        if words.is_none() && let Some((computer, mut form)) = UNMADE.with(|kept| kept.borrow_mut().take()) {
-            match self.sections.iter().position(|s| s.computer == computer) {
-                Some(at) => {
-                    form.section = at;
-                    form.leaving = false;
-                    form.back = true;
-                    form.scroll = 0;
-                    self.form = Some(form);
-                    self.focus = Some(Spot::Field(F::Name));
-                    self.deleting = None;
-                    self.ask_conversations(at, waker);
-                    return;
-                }
-                // Its computer is not in the list now: it waits for it.
-                None => UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form))),
-            }
+        while self.settle_aside(waker) {}
+        let last = || {
+            UNMADE.with(|kept| {
+                let mut kept = kept.borrow_mut();
+                let (n, at) = kept.iter().enumerate().rev().find_map(|(n, (computer, _))| Some((n, self.sections.iter().position(|s| s.computer == *computer)?)))?;
+                Some((at, kept.remove(n).1))
+            })
+        };
+        if words.is_none()
+            && let Some((at, mut form)) = last()
+        {
+            form.section = at;
+            form.leaving = false;
+            form.back = true;
+            form.scroll = 0;
+            self.form = Some(form);
+            self.focus = Some(Spot::Field(F::Name));
+            self.deleting = None;
+            self.ask_conversations(at, waker);
+            return;
         }
         let mut at = self.chosen.as_ref().map_or(0, |(at, _)| *at).min(self.sections.len().saturating_sub(1));
         if let Some(of) = words.as_ref().and_then(|from| self.sections.iter().position(|s| s.computer == from.computer)) {
@@ -2582,8 +2600,7 @@ impl TasksPage {
                         return Outcome::Stay;
                     }
                     if let Some(form) = &mut self.form {
-                        let typed = !form.name.value.trim().is_empty() || !form.words.field.value.trim().is_empty() || !form.added.is_empty();
-                        if form.editing.is_none() && typed && !form.leaving {
+                        if form.editing.is_none() && form.written() && !form.leaving {
                             form.leaving = true;
                             form.scroll = 0;
                             return Outcome::Stay;
@@ -3506,15 +3523,28 @@ mod tests {
         // The page closes over it: the form waits for New Task, its save
         // still its own.
         drop(page);
-        let kept = || UNMADE.with(|kept| kept.borrow_mut().as_mut().and_then(|(_, form)| form.answered()));
+        let kept = || UNMADE.with(|kept| kept.borrow_mut().last_mut().and_then(|(_, form)| form.answered()));
         assert_eq!(kept(), None);
         answer.send(Err("Its folder is gone.".into())).unwrap();
         assert_eq!(kept(), Some(Err("Its folder is gone.".into())));
-        let (_, form) = UNMADE.with(|kept| kept.borrow_mut().take()).unwrap();
+        let (_, form) = UNMADE.with(|kept| kept.borrow_mut().pop()).unwrap();
         assert!(form.sending.is_none());
         let (mut form, answer) = sent(form);
         drop(answer);
         assert!(form.answered().is_some_and(|result| result.is_err()) && form.sending.is_none());
+    }
+
+    #[test]
+    fn a_template_is_written_on_once_anything_of_it_is_changed() {
+        assert!(!Form::new(0, "2026-12-22").written());
+        for n in 0..TEMPLATES.len() {
+            let given = || Form { project: "/p/orbit".into(), ..Form::template(0, "2026-12-22", n) };
+            assert!(!given().written());
+            assert!(Form { at: TextField::new("07:15".into(), false), ..given() }.written());
+            assert!(Form { name: TextField::new("Mine".into(), false), ..given() }.written());
+            assert!(Form { added: vec!["/p/notes.txt".into()], ..given() }.written());
+            assert!(Form { model: "claude-opus-5-5".into(), ..given() }.written());
+        }
     }
 
     #[test]
