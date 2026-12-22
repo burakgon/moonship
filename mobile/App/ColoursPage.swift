@@ -16,12 +16,12 @@ struct ColoursPage: View {
                 Picker("Colors", selection: $prefs.choice) {
                     ForEach(preferences.colourChoices, id: \.self) { Text(verbatim: Preferences.colours($0)).tag($0) }
                 }
-                .pickerStyle(.inline).labelsHidden().tint(Brand.blue)
+                .pickerStyle(.inline).labelsHidden()
                 .accessibilityIdentifier("colors-choice")
             }
             Section {
                 Button("Import Ghostty or iTerm Theme…", systemImage: "square.and.arrow.down") { importing = true }
-                    .labelStyle(FormActionLabel()).accessibilityIdentifier("colors-import")
+                    .labelStyle(FormActionLabel()).tint(Color.primary).accessibilityIdentifier("colors-import")
                     .alert(
                         "The theme was not read",
                         isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
@@ -32,6 +32,8 @@ struct ColoursPage: View {
                     }
             }
         }
+        // The check beside the one chosen: the list draws it, in its own tint.
+        .tint(Brand.blue)
         .accessibilityIdentifier("colors-page")
         .navigationTitle("Colors").navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
