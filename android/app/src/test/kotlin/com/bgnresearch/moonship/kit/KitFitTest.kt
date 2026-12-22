@@ -116,6 +116,22 @@ class KitFitTest {
         assertEquals(0f, toMiddle(start = 50, size = 100, from = 0, to = 200))
     }
 
+    @Test fun aTabsNameIsWholeWhileAllOfThemHaveRoomAndTheLongestGivesWayFirst() {
+        assertEquals(Constraints.Infinity, nameRoom(listOf(60, 240, 100), room = 400, least = 160))
+        assertEquals(Constraints.Infinity, nameRoom(listOf(340), room = 340, least = 160))
+        assertEquals(Constraints.Infinity, nameRoom(emptyList(), room = 340, least = 160))
+        // The long one has what the short ones leave, and two that are long have it in equal parts.
+        assertEquals(239, nameRoom(listOf(60, 240, 100), room = 399, least = 160))
+        assertEquals(170, nameRoom(listOf(60, 240, 300), room = 400, least = 160))
+    }
+
+    @Test fun aTabsNameHoldsItsMeasureOnlyInALineThatScrolls() {
+        assertEquals(160, nameRoom(listOf(60, 240, 300), room = 380, least = 160))
+        assertEquals(160, nameRoom(listOf(60, 240, 300), room = 379, least = 160))
+        // What stands round the names is wider than the line already.
+        assertEquals(160, nameRoom(List(9) { 240 }, room = -20, least = 160))
+    }
+
     @Test fun aTabSaysHowItGoesBeforeWhoseItIs() {
         val chat = TabChip(1, "Fix the list", Status.Working, AgentProgram.Claude)
         assertEquals(TabMark.State, tabMark(chat))

@@ -12,6 +12,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,7 +46,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.AgentProgram
@@ -93,19 +95,31 @@ internal fun TabSign(tab: TabChip<*>, tint: Color = ink.muted, size: Dp = 14.dp)
 /** How far a strip has to move until the piece from [start], [size] wide, stands in the middle of what is seen of it. */
 internal fun toMiddle(start: Int, size: Int, from: Int, to: Int): Float = start + size / 2f - (from + to) / 2f
 
+/** How wide one of [names] may be in a line that has [room] for them: as wide as it is, where all of them fit. Where they do not, the longest
+ * give way first, and no more than it takes for every tab to stay in sight. Only a line that would scroll even so holds each to [least]. */
+internal fun nameRoom(names: List<Int>, room: Int, least: Int): Int {
+    var left = room
+    for ((at, name) in names.sorted().withIndex()) {
+        val each = left / (names.size - at)
+        if (name > each) return maxOf(each, least)
+        left -= name
+    }
+    return Constraints.Infinity
+}
+
 /** The tabs in one slim line: each its sign and its name, the open one on a plane of its own and brought to the middle. The line
  * scrolls, and fades out at an end that has more. A long press offers what the tab's own menu has, on every tab and not only on
  * the open one. [edge] is free before the first and after the last, for a line that goes from one side of the window to the other. */
 @Composable
 internal fun <T : Any> TabChips(tabs: List<TabChip<T>>, open: T?, choose: (T) -> Unit, modifier: Modifier = Modifier, tag: String = "", edge: Dp = 0.dp,
-    menu: (MenuRows.(T) -> Unit)? = null) {
+    menu: (MenuRows.(T) -> Unit)? = null) = BoxWithConstraints(modifier.fillMaxWidth()) {
+    val width = constraints.maxWidth
     val state = rememberLazyListState()
     val still = prefs.reduceMotion
-    var width by remember { mutableIntStateOf(0) }
     var stood by remember { mutableStateOf<Any?>(null) }
     LaunchedEffect(open, width, tabs.map { it.id }) {
         val at = tabs.indexOfFirst { it.id == open }
-        if (at < 0 || width == 0) return@LaunchedEffect
+        if (at < 0) return@LaunchedEffect
         // It glides only from one tab to another; a strip that comes, or gets another width, has the open tab in its middle at once.
         state.bringToMiddle(at, still || stood == null || stood == open)
         stood = open
@@ -120,24 +134,40 @@ internal fun <T : Any> TabChips(tabs: List<TabChip<T>>, open: T?, choose: (T) ->
     }
     val before by animateFloatAsState(if (state.canScrollBackward) 0f else 1f, if (still) snap() else tween(150), label = "before")
     val after by animateFloatAsState(if (state.canScrollForward) 0f else 1f, if (still) snap() else tween(150), label = "after")
-    // A long name keeps both its ends and is cut between them. The open tab is never wider than the line, and where there are more it
-    // leaves the beginning of the next in sight, with the sign of how that one goes: on a narrow screen it would look like the only one.
+    // Each as wide as it is while its tab is open: a name is not cut because another tab was chosen.
+    val measurer = rememberTextMeasurer()
+    val names = remember(measurer, tabs.map { it.title }) { tabs.map { measurer.measure(it.title, NAME, softWrap = false, maxLines = 1).size.width } }
+    val sign = SIGN.grown()
     val most = with(LocalDensity.current) {
-        val name = 160.dp * fontScale.coerceIn(1f, 1.5f)
-        val beside = if (tabs.size > 1) BESIDE else 20.dp
-        if (width == 0) name else minOf(name, (width.toDp() - edge * 2 - beside - CHIP * 2 - 6.dp - SIGN.grown()).coerceAtLeast(48.dp))
+        val room = width - edge.roundToPx() * 2 - BETWEEN.roundToPx() * (tabs.size - 1) - tabs.sumOf { besideName(it, sign) }
+        // In a line that scrolls the open tab leaves the beginning of the next in sight, with the sign of how that one goes: on a narrow screen
+        // it would look like the only one.
+        val least = minOf(160.dp * fontScale.coerceIn(1f, 1.5f), (width.toDp() - edge * 2 - NEXT - CHIP * 2 - APART - sign).coerceAtLeast(48.dp))
+        nameRoom(names, room, least.roundToPx()).let { if (it == Constraints.Infinity) Dp.Infinity else it.toDp() }
     }
-    LazyRow(modifier.fillMaxWidth().tagged(tag).selectableGroup().onSizeChanged { width = it.width }.fades(20.dp, vertical = false, { before }, { after }),
-        state, PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+    LazyRow(Modifier.fillMaxWidth().tagged(tag).selectableGroup().fades(20.dp, vertical = false, { before }, { after }),
+        state, PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(BETWEEN), verticalAlignment = Alignment.CenterVertically) {
         items(tabs, key = { it.id }) { tab -> Chip(tab, tab.id == open, most, menu?.let { rows -> { rows(tab.id) } }) { choose(tab.id) } }
     }
 }
 
+/** The name of the open tab. */
+private val NAME = Type.second.copy(fontWeight = FontWeight.SemiBold)
 /** On both sides of a chip's words. */
 private val CHIP = 12.dp
 private val SIGN = 14.dp
-/** What the open tab leaves of a narrow line to those on both sides of it. */
-private val BESIDE = 72.dp
+/** Unsaved words. */
+private val DOT = 7.dp
+/** Between a chip's sign, its name and its dot. */
+private val APART = 6.dp
+/** Between two chips. */
+private val BETWEEN = 2.dp
+/** What the open tab leaves of a line that scrolls to those on both sides of it. */
+private val NEXT = 72.dp
+
+/** What [tab]'s chip is wide without its name. */
+private fun Density.besideName(tab: TabChip<*>, sign: Dp): Int = CHIP.roundToPx() * 2 +
+    (if (tabMark(tab) == TabMark.None) 0 else sign.roundToPx() + APART.roundToPx()) + (if (tab.unsaved) DOT.roundToPx() + APART.roundToPx() else 0)
 
 private fun LazyListState.placed(at: Int) = layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
 
@@ -162,13 +192,14 @@ private fun Chip(tab: TabChip<*>, on: Boolean, most: Dp, menu: (MenuRows.() -> U
         }.tagged(tab.tag), contentAlignment = Alignment.Center) {
         Row(Modifier.heightIn(min = Measure.line).clip(CircleShape).background(if (on) Plane.field else Color.Transparent)
             .indication(press, LocalIndication.current).padding(horizontal = CHIP),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(APART)) {
             TabSign(tab, tint, SIGN.grown())
             Text(tab.title, Modifier.widthIn(max = most).semantics {
                 contentDescription = listOf(tab.title, state, tab.value).filter(String::isNotEmpty).joinToString(", ")
-            }, color = tint, style = Type.second.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium), maxLines = 1,
+            }, color = tint, style = if (on) NAME else NAME.copy(fontWeight = FontWeight.Medium), maxLines = 1,
+                // A name that is cut keeps both its ends.
                 overflow = TextOverflow.MiddleEllipsis)
-            if (tab.unsaved) Spacer(Modifier.size(7.dp).background(tint, CircleShape))
+            if (tab.unsaved) Spacer(Modifier.size(DOT).background(tint, CircleShape))
         }
         if (menu != null) MenuPopup(asked, { asked = false }, rows = menu)
     }

@@ -242,6 +242,40 @@ internal class KitTest {
         assertEquals(11, open)
     }
 
+    /** Whether the name on a tab's chip is cut. */
+    private fun cut(tab: Int): Boolean {
+        val name = hasAnyAncestor(hasTestTag("tab-$tab")) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult)
+        val node = ui.onNode(name, useUnmergedTree = true).fetchSemanticsNode()
+        return mutableListOf<TextLayoutResult>().also { assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!(it)) }.single().isLineEllipsized(0)
+    }
+
+    @Test fun aNameIsWholeWhileEveryTabHasRoomAndHoldsItsMeasureOnlyInALineThatScrolls() {
+        var count by mutableIntStateOf(1)
+        val row = listOf(TabChip(1, "Skip the frames of a pane that is not shown", Status.Working, tag = "tab-1")) + (2..6).map { TabChip(it, "Terminal $it", tag = "tab-$it") }
+        draw { TabChips(row.take(count), 1, {}, tag = "strip") }
+        fun wide() = bounds("tab-1").width / density
+        // What it has in a line that scrolls: its measure, its sign and what is round them.
+        val held = 160f + 44f
+        assertFalse(cut(1))
+        assertTrue("${wide()}", wide() > held + 20)
+        // The second has room only where the first gives way: by that much and no more, and both are in sight.
+        ui.runOnUiThread { count = 2 }
+        settle()
+        assertTrue(cut(1))
+        assertFalse(cut(2))
+        assertTrue("${wide()}", wide() > held)
+        val strip = bounds("strip")
+        assertEquals(strip.right, bounds("tab-2").right, 4 * density)
+        assertTrue(bounds("tab-2").right <= strip.right + 1)
+        ui.runOnUiThread { count = 6 }
+        settle()
+        assertTrue(cut(1))
+        assertEquals(held, wide(), 1.5f)
+        ui.runOnUiThread { count = 1 }
+        settle()
+        assertFalse(cut(1))
+    }
+
     @Test fun aLongOpenTabLeavesTheSignOfTheNextInSightOnANarrowLineAndHasTheLineWhereItIsAlone() {
         var many by mutableStateOf(true)
         val long = (1..3).map { TabChip(it, "Fix the list of projects once it is folded", Status.Working, tag = "tab-$it") }
