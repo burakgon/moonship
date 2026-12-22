@@ -757,6 +757,8 @@ struct Layout {
 
 pub struct PullsPage {
     pub computer: String,
+    /// Its projects are still to be told: the list is read once they are.
+    pub waits: bool,
     search: TextField,
     scope: Scope,
     views: Vec<(String, Scope)>,
@@ -793,6 +795,7 @@ impl PullsPage {
     fn with_views(computer: String, views: Vec<(String, Scope)>) -> PullsPage {
         PullsPage {
             computer,
+            waits: false,
             search: TextField::new(String::new(), false),
             scope: Scope::default(),
             views,
@@ -1162,7 +1165,7 @@ impl PullsPage {
         // read; a computer with no project names itself.
         let out: Vec<String> = list.left_out.iter().map(|root| list.name_of(root)).collect();
         let left = page::names_that(&out, "is not on GitHub", "are not on GitHub").or_else(|| list.projects.is_empty().then(|| self.computer.clone()));
-        let when = if list.reading() {
+        let when = if self.waits || list.reading() {
             "Reading…".to_owned()
         } else {
             // A second at least: in its first, "Read in a moment".
@@ -1334,7 +1337,9 @@ impl PullsPage {
         let filter = FILTERS.iter().find(|(word, _)| *word == self.scope.filter).map_or("Open", |(_, name)| name);
         let mut lines = Vec::new();
         let mut ways: Vec<(Spot, String)> = Vec::new();
-        if list.projects.is_empty() {
+        if self.waits {
+            lines.push(("Reading the projects of this computer…".to_owned(), false));
+        } else if list.projects.is_empty() {
             lines.push(("Add a project whose remote is on GitHub: its pull requests show here.".to_owned(), false));
         } else if names.is_empty() && !failed.is_empty() && !reading {
             lines.push(("Nothing could be read".to_owned(), true));

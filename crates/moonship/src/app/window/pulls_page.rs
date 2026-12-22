@@ -43,6 +43,20 @@ impl Viewer {
             let connection = self.connection.clone();
             let free = self.key && self.pulls_row_shown();
             self.pulls.tend(&view.waker(), &connection, projects, free);
+            // The page waited for them.
+            if self.pulls_page.as_mut().is_some_and(|page| std::mem::take(&mut page.waits)) {
+                if PullsPage::stale(&self.pulls) {
+                    self.pulls.ask(&view.waker());
+                }
+                view.request_frame();
+            }
+        } else if self.pulls_page.as_ref().is_some_and(|page| page.waits)
+            && let Some(bar) = self.bar.as_ref().filter(|bar| !bar.projects.untold())
+        {
+            // They could not be told, or it is of before.
+            let why = bar.projects.no_pulls();
+            self.close_pulls_page(view);
+            self.opening_failed(view, &why);
         }
         // The Sidebar's row says what it read: "1 needs you" in the waiting
         // colour, else how many are open; nothing while nothing is known.
@@ -74,10 +88,14 @@ impl Viewer {
         if self.pulls_page.is_some() {
             return self.close_pulls_page(view);
         }
-        let Some(projects) = self.pulls_projects() else {
+        let projects = self.pulls_projects();
+        // Its projects are still to be told: the page opens and says so,
+        // and reads the list once they are (`tend_pulls`).
+        let waits = projects.is_none() && self.bar.as_ref().is_some_and(|bar| bar.projects.untold());
+        if projects.is_none() && !waits {
             let why = self.bar.as_ref().map(|bar| bar.projects.no_pulls()).unwrap_or_default();
             return self.opening_failed(view, &why);
-        };
+        }
         let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
         let computer = if self.connection.name() == "local" { here.to_owned() } else { self.connection.name().to_owned() };
         self.agent_picker = None;
@@ -87,11 +105,12 @@ impl Viewer {
         self.finding = None;
         self.screen = None;
         let connection = self.connection.clone();
-        self.pulls.tend(&view.waker(), &connection, projects, false);
-        if PullsPage::stale(&self.pulls) {
+        self.pulls.tend(&view.waker(), &connection, projects.unwrap_or_default(), false);
+        if !waits && PullsPage::stale(&self.pulls) {
             self.pulls.ask(&view.waker());
         }
         let mut page = PullsPage::new(computer);
+        page.waits = waits;
         if let Some(bar) = &self.bar {
             page.workspaces = Self::on_branches(bar);
         }
