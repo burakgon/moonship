@@ -1,5 +1,81 @@
 # Moonship release notes
 
+## 0.34.0 · 2026-12-22
+
+- What an agent answers while it works stays in sight once its turn is over, apart from its last words. Folded, the turn used to show only those.
+- A page of the Browser closed by mistake is offered again right away, with Reopen, and comes back where it was.
+- In a Terminal, Find and copy mode share one card that covers nothing they found, and light every match in sight. What you select stays on its text while output goes on, and goes on into the history as you hold the pointer past the edge.
+- A right click on a diff’s lines, changes and files offers what can be done with them: Copy, Add Note…, Ask an Agent, Stage Change and more.
+- A workspace keeps its row in the Sidebar after a scheduled task went on in its conversation. Its row used to go, and in a project’s own folder those of all its agents.
+- On a Mac, a Browser page opened within a second of the start no longer closes the window. It did so about once in thirty; Terminals and agents went on.
+
+### Chats
+
+- A double click selects a word of a chat, a triple click its line, and a drag goes on by words.
+- What Find finds in a chat stands on its own line, clear of the card, also far down a long message or far right in a wide table.
+- The line in a chat’s panels takes what you type: what an agent should remember, what Codex should review, an MCP server’s address. Only what was pasted got there.
+- A conversation’s name is written as in any other field, with Select All and Copy.
+- Claude Code’s own “No response requested.” is no longer shown as an agent’s last words.
+- Words on a picture you mark up take what you type. Only what was pasted got there.
+- What you dictate while a page is in front is not written into the chat or the Terminal behind it.
+
+### Terminals and actions
+
+- Find looks in what a program such as vim or less shows, counts again while the Terminal goes on printing, and keeps its place as the window changes its size.
+- Copy takes all of what is selected, also what has left the screen.
+- Over a zoomed pane a line says which of how many it is, and leads back.
+- Before a paste, the question says how many lines it is, and of a single one that it ends with a Return.
+- Run Again and Restart bring the new run to the front, in place of the one before it. An action that failed at once is no longer waited for.
+- Only a press on Run Again itself runs a failed action again.
+
+### Changes and pull requests
+
+- Each change of a file is staged by itself and taken out again, also after another one of that file was.
+- A pull request’s comments stay with their lines, on lines taken away and after new commits too. A comment on a change’s head goes to that change; GitHub used to refuse it.
+- Pull Requests opens at once while the computer’s projects are still being read, and what Show More brought stays in the list as it is read anew.
+- A press on a button that only just came to its place does nothing, and a double click on Merge asks before it merges.
+- The commit message, Find file and Find in Files take what you type also with a pull request’s page open. It went into a reply there.
+- The × of a file or a diff over a split closes that page, not a Terminal behind it.
+
+### Keys and menus
+
+- On Pull Requests, Issues and Scheduled Tasks, what you type is a search at once, the arrows go through the list from there too, and Esc empties it before it leaves the page.
+- In every menu, letters go to the row that begins with them, and a sub-menu stays open while the pointer goes to it.
+- ⌘1 to ⌘9 go to the workspaces that are in the Sidebar. They counted archived ones too.
+- Keys such as ⇧⌘] work over every page and in every field, on any keyboard.
+- An accent begun with its own key, and what an input method makes, as for Japanese, Chinese and Korean, are seen in every field while you compose them.
+- ⌘W closes Archived Workspaces and Snooze Until, not the tab behind them. What’s New is read and left with the keys again.
+- A tip names a command’s key as you have set it.
+
+### Scheduled tasks and Settings
+
+- A task has its row in the Sidebar also with the bar at the bottom hidden. A press opens its last run or that task’s page, and a right click offers all the page does.
+- What you type in a field of Settings is kept as you go to another section or close it, and a new profile’s form comes back as you left it.
+- A right click on a row of Agents, Keyboard Shortcuts and Browser Profiles offers what its page does.
+- In Settings, Agents you choose whether limits show what is left or what is used, and the page stays where it is while limits and versions arrive.
+
+### The Browser and agents
+
+- An agent’s click, key or scroll reaches a page that is behind another one. It was lost there, and the agent was told that it went well.
+- On a Mac, a page no longer stops loading until you press something or an agent sends a command.
+- The mark-up window has one blue button, Share with Agents, with the rest behind “…”, and shows a small picture at its own size.
+- A development server of another computer opens in Moonship’s Browser with ⌘ and a click, and in the default browser with Shift too.
+- Agents are told which project each of the others works in, and to leave them alone unless you name one.
+- A moonship command with --help explains itself and runs nothing.
+
+### On Linux
+
+- Every command has its place in the main menu, and Search, New Workspace and Next Waiting Agent work from a page of the Browser too.
+- Ctrl+Return sends a comment, makes an issue, saves a new task and replaces all in Find in Files. Ctrl and a click choose several rows and files.
+- Tips and notes name this system’s keys.
+
+### On the iPhone
+
+- More, Settings, the computers, usage, colors and the key bar are pages of their own, and a computer that is not reached has a page that says why.
+- The Browser is as large as the screen, with its address at the foot. Screens lists what a computer shows, with a search, and beside the picture on an open iPhone Duo.
+- What you were writing for a Terminal comes back after the system ended the app, and the keyboard comes back once a page or a sheet over a session is closed.
+- A pull request’s comment stands at the line it is on, and more of what the computer says is in Turkish.
+
 ## 0.33.1 · 2026-12-22
 
 - On Linux, the × of Pull Requests, Issues and Scheduled Tasks closes the page again. It lay under the window’s own buttons, and a press on it closed Moonship.
