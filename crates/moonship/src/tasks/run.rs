@@ -282,12 +282,13 @@ fn switch_off(task: &Task) {
 /// Why no more runs of the task may make a workspace: so many it made
 /// still stand.
 fn too_many_workspaces(task: &Task) -> Option<String> {
-    let made: std::collections::BTreeSet<String> = store::history(&task.id).into_iter().map(|r| r.workspace).filter(|w| !w.is_empty()).collect();
+    let history = store::history(&task.id);
+    let made = store::made(&history);
     if made.len() < STANDING {
         return None;
     }
     let list = J::parse(&crate::projects::run(crate::cli::connect().ok()?, false, &["list"]).ok()?)?;
-    let standing = list.arr("workspaces").iter().filter(|w| w.str("id").is_some_and(|id| made.contains(id))).count();
+    let standing = list.arr("workspaces").iter().filter(|w| w.str("id").is_some_and(|id| made.contains(&id))).count();
     (standing >= STANDING).then(|| format!("{standing} of its workspaces wait for you, so it switched itself off. Delete or keep what they hold, then switch it on."))
 }
 

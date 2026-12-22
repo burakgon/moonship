@@ -1616,10 +1616,16 @@ impl Viewer {
         // The tasks of the computer in front, asked as often as the
         // servers are looked for (0.31), whether the window has a bar at
         // its foot or not: their rows are the list's.
-        if self.key && !self.connection.stale() {
+        let asks = self.key && !self.connection.stale();
+        if asks {
             self.task_rows.tend(&self.connection, &view.waker(), became_key);
         }
         let told = self.task_rows.poll();
+        // Something was done to a task since that was asked: once more, as
+        // nothing else would wake the window for it.
+        if told && asks {
+            self.task_rows.tend(&self.connection, &view.waker(), false);
+        }
         let never_here = self.settings.awake == crate::settings::Awake::Off;
         let Some(bar) = &mut self.bar else { return };
         // The cup, always there (0.31): held now, allowed, or never, as this

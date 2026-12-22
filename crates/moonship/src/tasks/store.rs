@@ -578,6 +578,12 @@ impl Run {
         }
     }
 
+    /// Whether it went on in a conversation: the workspace it was in is the
+    /// person's.
+    fn visited(&self) -> bool {
+        self.waits || !self.met.is_empty()
+    }
+
     pub fn json(&self) -> J {
         let run = J::obj()
             .with("run", self.id.as_str())
@@ -633,6 +639,24 @@ impl Run {
             base: String::new(),
         })
     }
+}
+
+/// The workspaces that runs were in, those of the newest first.
+pub fn were_in(runs: &[Run]) -> Vec<&str> {
+    let mut all: Vec<&str> = Vec::new();
+    for run in runs.iter().rev().filter(|run| !run.workspace.is_empty()) {
+        if !all.contains(&run.workspace.as_str()) {
+            all.push(&run.workspace);
+        }
+    }
+    all
+}
+
+/// Those that the runs of a task which starts a new one each time made: not
+/// one it went on in, as it was set to do at another time.
+pub fn made(runs: &[Run]) -> Vec<&str> {
+    let theirs: Vec<&str> = runs.iter().filter(|run| run.visited()).map(|run| run.workspace.as_str()).collect();
+    were_in(runs).into_iter().filter(|workspace| !theirs.contains(workspace)).collect()
 }
 
 fn history_path(task: &str) -> Option<PathBuf> {
@@ -745,6 +769,17 @@ mod tests {
         let book = Book::parse(&twice);
         assert_eq!(book.tasks.len(), 1);
         assert!(book.text().contains("Again"));
+    }
+
+    #[test]
+    fn a_workspace_a_task_went_on_in_is_none_its_runs_made() {
+        let run = |workspace: &str, met: &str| Run { workspace: workspace.into(), met: met.into(), ..Run::new(0, "clock", 0) };
+        let runs = [run("login", "auto · opus"), run("", ""), run("nightly", ""), run("nightly-2", ""), run("nightly", "")];
+        assert_eq!(were_in(&runs), ["nightly", "nightly-2", "login"]);
+        assert_eq!(made(&runs), ["nightly", "nightly-2"]);
+        // One that waits in a conversation's queue has met nothing yet.
+        let waits = Run { waits: true, ..run("nightly", "") };
+        assert_eq!(made(&[run("nightly", ""), run("nightly-2", ""), waits]), ["nightly-2"]);
     }
 
     #[test]

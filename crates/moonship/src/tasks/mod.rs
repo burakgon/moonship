@@ -707,16 +707,11 @@ fn told(task: &Task, now: i64, plain: &[String]) -> J {
         j.set("last", run_told(last, now));
     }
     // Since 0.31, for the list's one row a task: how many runs it has,
-    // and the workspaces they made, newest first, which that row stands
-    // for.
+    // and the workspaces they were in, newest first. Where it starts a new
+    // one each time the row stands for them, so only for those it made.
     j.set("runs", history.iter().filter(|r| r.end != End::Missed).count() as u64);
-    let mut made: Vec<&str> = Vec::new();
-    for run in history.iter().rev().filter(|r| !r.workspace.is_empty()) {
-        if !made.contains(&run.workspace.as_str()) && made.len() < 50 {
-            made.push(&run.workspace);
-        }
-    }
-    j.set("workspaces", J::Arr(made.into_iter().map(J::from).collect()));
+    let workspaces = if matches!(task.place, Place::New { .. }) { store::made(&history) } else { store::were_in(&history) };
+    j.set("workspaces", J::Arr(workspaces.into_iter().take(50).map(J::from).collect()));
     if let Place::New { .. } = task.place
         && let Some(why) = barred(if task.profile.is_empty() { "claude" } else { &task.profile }, task.may)
     {

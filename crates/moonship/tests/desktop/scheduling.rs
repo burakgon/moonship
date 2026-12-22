@@ -539,6 +539,38 @@ fn a_task_in_a_conversation_of_a_worktree_has_its_row_before_it_ran() {
     assert!(app.row("local.Fix_login").is_some(), "{}", app.scene());
 }
 
+/// A task that went on in a conversation and then starts a new workspace
+/// each time leaves the one of the conversation in the list: no run of it
+/// made that one.
+#[test]
+fn a_task_changed_to_start_new_workspaces_leaves_that_of_its_conversation_in_the_list() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let committed = Command::new("git").args(["-c", "user.name=Ada", "-c", "user.email=ada@orbit.dev", "commit", "-q", "--allow-empty", "-m", "Begin"]).current_dir(host.0.join("Orbit")).env("HOME", &host.0).status().unwrap();
+    assert!(committed.success());
+    let id = |name: &str| {
+        let list = host.ok(&["projects", "list"]);
+        let at = list.split(r#"{"id":""#).find(|one| one.contains(&format!(r#""name":"{name}""#))).unwrap_or_else(|| panic!("{list}"));
+        at.split('"').next().unwrap().to_owned()
+    };
+    for name in ["Fix login", "Nightly"] {
+        host.ok(&["projects", "create", &id("main"), name]);
+    }
+    let review = task(&host, "Nightly review", "daily 22:00");
+    // The first run went on in a conversation, with the mode it had; the
+    // second made its own workspace.
+    ran_in(&host, &review, &[&id("Fix login"), &id("Nightly")], 0);
+    let history = host.0.join("state/tasks").join(&review).join("history");
+    let mut runs: Vec<String> = std::fs::read_to_string(&history).unwrap().lines().map(str::to_owned).collect();
+    runs[0] = runs[0].replacen('{', r#"{"met":"auto · opus","#, 1);
+    std::fs::write(&history, runs.join("\n") + "\n").unwrap();
+    let mut app = window(&host);
+    row_says(&mut app, &review, " Nightly review | 2 runs | ");
+    until(|| app.row("local.Nightly").is_none());
+    assert!(app.row("local.Fix_login").is_some(), "{}", app.scene());
+}
+
 /// A right press on a task's row in the Sidebar offers its last run, the
 /// task on its page, and all that page can do with it; what is done there
 /// the row says at once.
@@ -559,7 +591,8 @@ fn a_right_press_on_a_tasks_row_in_the_sidebar_offers_its_last_run_and_all_its_p
     see(&mut app, "\ntasks title Nightly review ");
     see(&mut app, "\ntasks switch Nightly review ");
     until(|| app.scene().lines().any(|line| line.starts_with("tasks switch Nightly review ") && line.ends_with(" off")));
-    assert!(host.ok(&["tasks", "list"]).matches(r#""on":false"#).count() == 1);
+    // The switch turns as it is pressed, before its computer has done it.
+    until(|| host.ok(&["tasks", "list"]).matches(r#""on":false"#).count() == 1);
     row_says(&mut app, &review, " | Off");
     // Off the page again, and once it has run.
     ran(&host, &review, 1);
@@ -574,7 +607,7 @@ fn a_right_press_on_a_tasks_row_in_the_sidebar_offers_its_last_run_and_all_its_p
     host.ok(&["tasks", "resume", &review]);
     app.choose("Turn On");
     until(|| app.scene().lines().any(|line| line.starts_with("tasks switch Nightly review ") && line.ends_with(" on")));
-    assert!(!host.ok(&["tasks", "list"]).contains(r#""on":false"#));
+    until(|| !host.ok(&["tasks", "list"]).contains(r#""on":false"#));
     app.menu_of(&row);
     app.choose("Edit");
     see(&mut app, "\ntasks title Edit Task ");
@@ -1029,8 +1062,12 @@ fn atlas(host: &Client) {
 /// A click on the middle of the row of issue `n` of `project`.
 fn row_of(app: &mut App, n: u64, project: &str) -> String {
     let (start, end) = (format!("issues row #{n} "), format!(" · {project}"));
-    let scene = app.scene();
-    let line = scene.lines().find(|line| line.starts_with(&start) && line.ends_with(&end)).unwrap_or_else(|| panic!("no {start}of {project} in {scene}"));
+    // Each project's are read by themselves: those of one may be there first.
+    let mut line = String::new();
+    until(|| {
+        line = app.scene().lines().find(|line| line.starts_with(&start) && line.ends_with(&end)).map(str::to_owned).unwrap_or_default();
+        !line.is_empty()
+    });
     let r: Vec<i32> = line[start.len()..].split(' ').take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("{line}"))).collect();
     format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2)
 }
