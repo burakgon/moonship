@@ -1304,7 +1304,7 @@
 "Discard this comment?" = "Bu yorum silinsin mi?";
 "Discarding…" = "Siliniyor…";
 "Edit Note" = "Notu Düzenle";
-"Fetching from %@…" = "%@ uzak deposundan fetch ediliyor…";
+"Fetching from %@…" = "%@ Uzak Deposundan Fetch Ediliyor…";
 "Find in Diff" = "Farkta Bul";
 "Hide Viewed" = "Görülenleri Gizle";
 "Hooks run on %@ before it goes to %@." = "Kancalar %@ üzerinde, %@ hedefine gitmeden önce çalışır.";
@@ -1361,7 +1361,7 @@
 "Rebasing" = "Rebase ediliyor";
 "Rebasing onto %@" = "%@ üzerine rebase ediliyor";
 "Rebasing onto %@ (%lld of %lld)" = "%@ üzerine rebase ediliyor (%lld / %lld)";
-"Rebasing…" = "Rebase ediliyor…";
+"Rebasing…" = "Rebase Ediliyor…";
 "Remove Note" = "Notu Kaldır";
 "Renamed from %@." = "Önceki adı: %@.";
 "Repository" = "Depo";
