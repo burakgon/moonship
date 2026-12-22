@@ -32,7 +32,7 @@
     <string name="bell_none">Henüz bir şey olmadı.</string>
     <string name="bell_mark_unread">Okunmadı Olarak İşaretle</string>
     <string name="bell_mark_read">Okundu Olarak İşaretle</string>
-    <string name="pull_mark">Çekme isteği %1$d</string>
+    <string name="pull_mark">Pull request %1$d</string>
     <string name="pull_merged">birleştirildi</string>
     <string name="pull_closed">kapandı</string>
     <string name="pull_conflict">tabanıyla çakışıyor</string>

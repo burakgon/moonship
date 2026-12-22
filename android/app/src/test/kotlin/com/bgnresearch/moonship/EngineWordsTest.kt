@@ -129,7 +129,7 @@ class EngineWordsTest {
     /** Who sent a message the person did not write (0.29, `chat::sender`, `chat::sent_by`), said once in the note over it and
      * before its words while it waits: the sender by the rows that name one already, a computer's own name as it is. */
     @Test fun whoSentAMessageIsSaidByTheRowsOfItsSender() {
-        assertEquals("Bunu Çekme istekleri gönderdi.", words.sentences("Pull requests sent this."))
+        assertEquals("Bunu Pull request’ler gönderdi.", words.sentences("Pull requests sent this."))
         assertEquals("Bunu bir Terminal’deki bir program gönderdi.", words.sentences("A program in a Terminal sent this."))
         assertEquals("Bunu Terminal 24 içindeki bir program gönderdi.", words.sentences("A program in Terminal 24 sent this."))
         assertEquals("Bunu Terminal 2 gönderdi.", words.sentences("Terminal 2 sent this."))
@@ -138,7 +138,7 @@ class EngineWordsTest {
         assertEquals("Bunu Moonship, plan sıfırlanınca gönderdi.", words.sentences("Moonship sent this at the plan's reset."))
         assertEquals("Bunu “Nightly” zamanlanmış görevi gönderdi.", words.sentences("Scheduled task “Nightly” sent this."))
         // Before the words of one that waits.
-        assertEquals("Çekme istekleri", words.sender("Pull requests"))
+        assertEquals("Pull request’ler", words.sender("Pull requests"))
         assertEquals("“Nightly” zamanlanmış görevi", words.sender("Scheduled task “Nightly”"))
         assertEquals("Bir Terminal’deki bir program", words.sender("A program in a Terminal"))
         assertEquals("Moonship (sıfırlanınca)", words.sender("Moonship at the reset"))
