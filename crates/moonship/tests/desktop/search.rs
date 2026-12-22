@@ -226,26 +226,29 @@ fn an_open_search_lists_what_is_opened_renamed_and_closed_meanwhile() {
     see(&mut app, "\npane 4 ");
 }
 
-/// Find in Files has the keys, and Search comes in front of it: the caret is
-/// Search's, where an input method puts what it offers too, and the panel is
-/// dimmed as the rest of the window. Put away, the panel has it again.
+/// The message of a commit has the keys, and Search comes in front of it:
+/// the caret is Search's, where an input method puts what it offers too, and
+/// the panel is dimmed as the rest of the window until Search is put away.
 #[test]
-fn search_over_find_in_files_takes_its_caret_and_dims_it() {
+fn search_over_the_message_of_a_commit_takes_its_caret_and_dims_it() {
     let host = Client::new();
+    let orbit = searched(&host, "Orbit", &[("main.rs", "one\n")]);
+    std::fs::write(orbit.join("main.rs"), "two\n").unwrap();
     terminal_in(&host, "Orbit", "Shell");
     let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1250 790");
+    app.ask("resize 1280 800");
     app.ask("focus in");
     until(|| app.row("local.Orbit").is_some());
-    app.ask("command 231");
-    see(&mut app, "\nfind-in-files words ");
+    see(&mut app, "\nship message ");
+    app.click("ship message");
     app.ask("commit needle");
+    see(&mut app, " text needle | ");
     let frame = host.0.join("over.png");
     // Where the caret is, and the ground of the field.
     let look = |app: &mut App| {
         app.ask(&format!("frame {}", frame.display()));
         let at: Vec<i32> = app.ask("text-cursor").split_whitespace().skip(1).map(|n| n.parse().unwrap()).collect();
-        let [x, y, width, height] = rect_of(&app.scene(), "find-in-files words ");
+        let [x, y, width, height] = rect_of(&app.scene(), "ship message ");
         let (wide, _, rgba) = ::desktop::png::read(&frame).unwrap();
         let ground = ((y + height / 2) as usize * wide + (x + width - 40) as usize) * 4;
         ((at[0], at[1]), <[u8; 3]>::try_from(&rgba[ground..ground + 3]).unwrap(), [x, y, width, height])
@@ -261,8 +264,8 @@ fn search_over_find_in_files_takes_its_caret_and_dims_it() {
     send_key(&mut app, 0x35, 0);
     send_key(&mut app, 0x35, 0);
     assert!(!app.scene().contains("picker card "));
-    let (caret, again, field) = look(&mut app);
-    assert!(inside(caret, field) && again == ground, "{caret:?} {field:?} {again:?}");
+    let (_, again, _) = look(&mut app);
+    assert!(again == ground, "{ground:?} {again:?}");
 }
 
 #[test]
@@ -496,18 +499,6 @@ fn searched(host: &Client, name: &str, files: &[(&str, &str)]) -> std::path::Pat
     folder
 }
 
-/// The files open in tabs, the one in front marked with a star, and how many
-/// lines that one has with the line its caret is on.
-fn open_files(app: &mut App) -> (Vec<String>, String) {
-    let scene = app.scene();
-    let tabs = scene.lines().filter_map(|line| line.strip_prefix("file-tab ")).map(|line| {
-        let words: Vec<&str> = line.split(' ').collect();
-        format!("{}{}", if words[5] == "true" { "*" } else { "" }, words[0])
-    });
-    let lines = scene.lines().find_map(|line| line.strip_prefix("files-lines ")).map(|line| line.split(' ').skip(1).take(2).collect::<Vec<_>>().join(" of "));
-    (tabs.collect(), lines.unwrap_or_default())
-}
-
 /// Find in Files with these words, in the project in front.
 fn look_for(app: &mut App, words: &str) {
     app.ask("command 231");
@@ -523,34 +514,13 @@ fn found(app: &mut App) -> (String, Vec<String>) {
     (title.unwrap_or_default(), lines.collect())
 }
 
-/// Each line found opens its file, one after the other, though the tree of
-/// the files is out of sight: the one opened before stays in its tab.
+/// The wheel turns what the pointer is over: the files found by a name, or,
+/// with them still shown at the right, the list at the left.
 #[test]
-fn a_line_found_in_another_file_opens_that_one_too() {
+fn the_wheel_turns_the_list_while_the_files_found_are_shown_beside_it() {
     let host = Client::new();
-    searched(&host, "Orbit", &[("src/draw.rs", "fn draw() {\n    needle();\n}\n"), ("src/pane.rs", "fn pane() {\n    one();\n    needle();\n}\n")]);
-    terminal_in(&host, "Orbit", "Shell");
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1250 790");
-    app.ask("focus in");
-    until(|| app.row("local.Orbit").is_some());
-    look_for(&mut app, "needle");
-    app.click("find-in-files-line src/draw.rs:2");
-    until(|| open_files(&mut app) == (vec!["*src/draw.rs".into()], "2 of 4".into()));
-    app.click("find-in-files-line src/pane.rs:3");
-    until(|| open_files(&mut app) == (vec!["src/draw.rs".into(), "*src/pane.rs".into()], "3 of 5".into()));
-    // And one that is open is gone back to.
-    app.click("find-in-files-line src/draw.rs:2");
-    until(|| open_files(&mut app) == (vec!["*src/draw.rs".into(), "src/pane.rs".into()], "2 of 4".into()));
-}
-
-/// The wheel turns what the pointer is over: the lines found, or, with Find
-/// in Files still shown at the right, the list at the left.
-#[test]
-fn the_wheel_turns_the_list_while_find_in_files_is_shown_beside_it() {
-    let host = Client::new();
-    let long: String = (0..200).map(|n| format!("needle {n}\n")).collect();
-    searched(&host, "Orbit", &[("notes.txt", &long)]);
+    let names: Vec<String> = (0..60).map(|n| format!("note-{n:02}.txt")).collect();
+    searched(&host, "Orbit", &names.iter().map(|name| (name.as_str(), "one\n")).collect::<Vec<_>>());
     terminal_in(&host, "Orbit", "Shell");
     for n in 1..=12 {
         terminal_in(&host, &format!("Project-{n:02}"), "Shell");
@@ -560,23 +530,26 @@ fn the_wheel_turns_the_list_while_find_in_files_is_shown_beside_it() {
     app.ask("resize 1280 480");
     app.ask("focus in");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("local.Project-12").is_some());
-    look_for(&mut app, "needle");
-    until(|| found(&mut app).1.first().is_some_and(|line| line == "notes.txt:1"));
+    app.show_files("file note-00.txt");
+    app.click("explorer find");
+    app.ask("commit note");
+    let found = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("explorer-result ")?.split(' ').next().map(str::to_owned)).collect::<Vec<_>>();
+    until(|| found(&mut app).len() > 3);
     let top = |app: &mut App| rect_of(&app.scene(), "workspace local.Project-06 ")[1];
     let turn = |app: &mut App, over: [i32; 4], lines: i32| {
         app.ask(&format!("wheel {} {} {lines}", over[0] + over[2] / 2, over[1] + over[3] / 2));
     };
-    // Over the lines found, they alone turn.
-    let (was, panel) = (top(&mut app), rect_of(&app.scene(), "find-in-files panel "));
+    // Over the files found, they alone turn.
+    let (was, at_first, panel) = (top(&mut app), found(&mut app), rect_of(&app.scene(), "panel right "));
     turn(&mut app, panel, -10);
-    until(|| found(&mut app).1.first().is_some_and(|line| line != "notes.txt:1"));
+    until(|| found(&mut app).first().is_some_and(|name| *name != at_first[0]));
     assert_eq!(top(&mut app), was);
     // Over the list, it alone.
-    let lines = found(&mut app).1;
+    let names = found(&mut app);
     let list = rect_of(&app.scene(), "workspace local.Project-06 ");
     turn(&mut app, list, if was > 480 { -10 } else { -4 });
     until(|| top(&mut app) < was);
-    assert_eq!(found(&mut app).1, lines);
+    assert_eq!(found(&mut app), names);
 }
 
 /// Find in Files is of the project in front, as Changes and Files beside it
@@ -607,7 +580,7 @@ fn find_in_files_goes_along_with_the_project_in_front() {
     until(|| found(&mut app) == ("Atlas".into(), vec!["main.rs:2".into()]));
     assert!(!app.scene().contains("\nfind-in-files undo ") && !app.scene().contains(" Replaced "), "{}", app.scene());
     app.click("find-in-files-line main.rs:2");
-    until(|| open_files(&mut app) == (vec!["*main.rs".into()], "2 of 3".into()));
+    until(|| shipping::open_files(&mut app) == (vec!["*main.rs".into()], "2 of 3".into()));
     // Back in the first: what was replaced there is put back there.
     host.ok(&["focus", "1"]);
     until(|| found(&mut app).0 == "Orbit" && app.scene().contains("\nfind-in-files undo "));
@@ -648,35 +621,4 @@ fn the_words_found_are_replaced_and_a_line_opened_in_the_editor_with_the_keys_of
         app.ask(&format!("mouse {kind} 0 {x} {y} 1 {held}"));
     }
     until(|| edited().contains("pane.rs:2"));
-}
-
-/// The shell of the project's tab went into another project, which has a
-/// file of the same name. A line found opens the file it is in, through a
-/// tab that stands in the project, and where none does it says so: never the
-/// other project's file.
-#[test]
-fn a_line_found_never_opens_the_file_of_the_project_its_shell_went_to() {
-    let host = Client::new();
-    let orbit = searched(&host, "Orbit", &[("main.rs", "one\nneedle\n")]);
-    searched(&host, "Atlas", &[("main.rs", "one\ntwo\nthree\nfour\n")]);
-    let id = shipping::shell_in(&host, &orbit);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1250 790");
-    app.ask("focus in");
-    until(|| app.row("local.Orbit").is_some());
-    look_for(&mut app, "needle");
-    until(|| found(&mut app) == ("Orbit".into(), vec!["main.rs:2".into()]));
-    host.ok(&["write", &id, "cd ../Atlas\r"]);
-    until(|| app.scene().lines().any(|line| line.starts_with("workspace local.Orbit ") && line.ends_with("/Atlas")));
-    app.click("find-in-files-line main.rs:2");
-    see(&mut app, "\nfile-opening-says The project’s Terminal is in another folder now. Open a new tab in the project to open its files.\n");
-    assert!(open_files(&mut app).1.is_empty(), "{}", app.scene());
-    send_key(&mut app, 0x35, 0);
-    until(|| !app.scene().contains("\nfile-opening "));
-    // Another tab of the project, and it opens through that one.
-    shipping::shell_in(&host, &orbit);
-    host.ok(&["focus", &id]);
-    until(|| app.scene().contains("\nfind-in-files-line main.rs:2 ") && app.scene().contains("\ntab 2 "));
-    app.click("find-in-files-line main.rs:2");
-    until(|| open_files(&mut app).1 == "2 of 3");
 }

@@ -71,6 +71,18 @@ pub(super) fn shell_in(host: &Client, folder: &Path) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// The files open in tabs, the one in front marked with a star, and how many
+/// lines that one has with the line its caret is on.
+pub(super) fn open_files(app: &mut App) -> (Vec<String>, String) {
+    let scene = app.scene();
+    let tabs = scene.lines().filter_map(|line| line.strip_prefix("file-tab ")).map(|line| {
+        let words: Vec<&str> = line.split(' ').collect();
+        format!("{}{}", if words[5] == "true" { "*" } else { "" }, words[0])
+    });
+    let lines = scene.lines().find_map(|line| line.strip_prefix("files-lines ")).map(|line| line.split(' ').skip(1).take(2).collect::<Vec<_>>().join(" of "));
+    (tabs.collect(), lines.unwrap_or_default())
+}
+
 impl Ship {
     /// On a branch of its own, with a server in a folder.
     fn new() -> Self {
@@ -268,6 +280,58 @@ fn a_right_click_on_a_file_offers_its_diff_itself_and_its_path() {
     assert!(!ship.app.scene().contains(" danger "), "{}", ship.app.scene());
     ship.app.choose("Open Diff");
     ship.see(" D src/pane.rs −1 front\n");
+}
+
+/// Each changed file opens in a tab of its own, one after the other, though
+/// the tree of the files is out of sight: the one opened before stays there.
+#[test]
+fn a_changed_file_opens_beside_the_one_opened_before_it() {
+    let mut ship = Ship::with(|_, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        std::fs::write(folder.join("src/draw.rs"), "one\n").unwrap();
+    });
+    let open = |ship: &mut Ship, row: &str| {
+        ship.app.menu_of(row);
+        ship.app.choose("Open File");
+    };
+    ship.see("\nship-file 1 ");
+    open(&mut ship, "ship-file 0");
+    until(|| open_files(&mut ship.app).0 == ["*README.md"]);
+    open(&mut ship, "ship-file 1");
+    until(|| open_files(&mut ship.app).0 == ["README.md", "*src/draw.rs"]);
+    // And one that is open is gone back to.
+    open(&mut ship, "ship-file 0");
+    until(|| open_files(&mut ship.app).0 == ["*README.md", "src/draw.rs"]);
+}
+
+/// The shell of the project's tab went into another project, which has a
+/// file of the same name. A changed file opens from the project it changed
+/// in, through a tab that stands there, and where none does it says so:
+/// never the other project's file.
+#[test]
+fn a_changed_file_never_opens_from_the_project_its_shell_went_to() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "one\ntwo\n").unwrap();
+        std::fs::write(repository(host, "Atlas").join("README.md"), "one\ntwo\nthree\nfour\n").unwrap();
+    });
+    let open = |ship: &mut Ship| {
+        ship.app.menu_of("ship-file 0");
+        ship.app.choose("Open File");
+    };
+    ship.see("\nship-file 0 ");
+    ship.host.ok(&["write", "1", "cd ../Atlas\r"]);
+    until(|| ship.app.scene().lines().any(|line| line.starts_with("workspace local.Orbit ") && line.ends_with("/Atlas")));
+    open(&mut ship);
+    ship.see("\nfile-opening-says The project’s Terminal is in another folder now. Open a new tab in the project to open its files.\n");
+    assert!(open_files(&mut ship.app).1.is_empty(), "{}", ship.app.scene());
+    ship.app.ask(ESCAPE);
+    until(|| !ship.app.scene().contains("\nfile-opening "));
+    // Another tab of the project, and it opens through that one.
+    shell_in(&ship.host, &ship.folder);
+    ship.host.ok(&["focus", "1"]);
+    until(|| ship.app.scene().contains("\nship-file 0 ") && ship.app.scene().contains("\ntab 2 "));
+    open(&mut ship);
+    until(|| open_files(&mut ship.app).1 == "1 of 3");
 }
 
 /// A commit's menu is at the pointer where a right press asked for it, and

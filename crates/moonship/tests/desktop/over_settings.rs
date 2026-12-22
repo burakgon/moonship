@@ -167,18 +167,22 @@ fn settings_over_the_new_workspace_page_has_select_all_find_and_close() {
     assert!(scene.contains("new-workspace page ") && scene.contains("Fix the login"), "{scene}");
 }
 
-/// Settings over Find in Files has what is typed, chosen and pressed, also
-/// where it covers the panel; the words looked for are as they were.
+/// Settings over the message of a commit has what is typed, chosen and
+/// pressed, also where it covers the panel; the message is as it was.
 #[test]
-fn settings_over_find_in_files_has_what_is_typed_and_pressed() {
+fn settings_over_the_message_of_a_commit_has_what_is_typed_and_pressed() {
     let host = Client::new();
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    std::fs::write(host.0.join("Orbit/notes.txt"), "one\n").unwrap();
     let mut app = orbit(&host);
     app.ask("resize 1000 700");
     app.ask("focus in");
-    app.ask("command 231");
-    see(&mut app, "\nfind-in-files words ");
-    type_keys(&mut app, "needle");
-    until(|| app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.ends_with(" text needle")));
+    let message = |app: &mut App| app.scene().lines().any(|line| line.starts_with("ship message ") && line.contains(" text Draw less | "));
+    app.ask("command 79"); // the right panel
+    see(&mut app, "\nship message ");
+    app.click("ship message");
+    type_keys(&mut app, "Draw less");
+    until(|| message(&mut app));
     app.ask("command 1");
     see(&mut app, "\nsetting card ");
     app.ask("command 8");
@@ -189,13 +193,13 @@ fn settings_over_find_in_files_has_what_is_typed_and_pressed() {
     until(|| searched(&mut app) == "sound");
     // The switch of the sounds stands over the panel.
     let scene = app.scene();
-    let ([x, y, ..], panel) = (rect_of(&scene.replace(" on\n", "\n"), "setting sounds "), rect_of(&scene, "find-in-files panel "));
+    let ([x, y, ..], panel) = (rect_of(&scene.replace(" on\n", "\n"), "setting sounds "), rect_of(&scene, "panel right "));
     assert!(x > panel[0] && y > panel[1], "{scene}");
     app.click("setting sounds");
     until(|| app.scene().lines().any(|line| line.starts_with("setting sounds ") && line.ends_with(" off")));
     app.click("setting close");
     until(|| !app.scene().contains("\nsetting card "));
-    assert!(app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.ends_with(" text needle")), "{}", app.scene());
+    assert!(message(&mut app), "{}", app.scene());
 }
 
 /// A right click presses nothing on a page: no tab of a project's nor a

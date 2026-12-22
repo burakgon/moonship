@@ -358,15 +358,15 @@ fn reply(app: &mut App) -> (String, bool) {
 }
 
 /// Beside a reply begun on a pull request's page, what is typed into a field
-/// of the right panel is that field's: the message of a commit, Find file
-/// and Find in Files. The page has the keys again once it is pressed, or
-/// chosen in the strip.
+/// of the right panel is that field's: Find file and the message of a
+/// commit. The page has the keys again once it is pressed, or chosen in the
+/// strip.
 #[test]
 fn what_is_typed_in_the_right_panel_never_goes_into_the_reply_beside_it() {
     let host = Client::new();
     let mut app = a_reply_begun(&host, "1500 800");
     let begun = || "Half a thought".to_owned();
-    for (tab, field, words) in [("changes", "ship message", "Fix the retry"), ("files", "explorer find", "readme"), ("find-in-files", "find-in-files words", "Orbit")] {
+    for (tab, field, words) in [("files", "explorer find", "readme"), ("changes", "ship message", "Fix the retry")] {
         app.click(&format!("button {tab}"));
         see(&mut app, &format!("\n{field} "));
         app.click(field);
@@ -379,7 +379,7 @@ fn what_is_typed_in_the_right_panel_never_goes_into_the_reply_beside_it() {
     app.click("pr reply-0");
     app.ask("commit  and more");
     see(&mut app, " focus text Half a thought and more\n");
-    assert!(app.scene().contains(" Orbit again\n"), "{}", app.scene());
+    assert!(app.scene().contains(" text Fix the retry again | "), "{}", app.scene());
 }
 
 /// The card's lower corners are round under a pull request's page and under
@@ -492,10 +492,11 @@ fn talking_on_a_pull_requests_page_never_speaks_to_the_terminal_behind_it() {
     until(|| !app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")));
 }
 
-/// The keys that edit text do so in the page's fields and in Find in Files
-/// beside them, where a menu has them for what is in front of no field.
+/// The keys that edit text do so in the page's fields and in the message of
+/// a commit beside them, where a menu has them for what is in front of no
+/// field.
 #[test]
-fn the_keys_of_text_edit_a_reply_and_what_is_looked_for_beside_it() {
+fn the_keys_of_text_edit_a_reply_and_the_message_beside_it() {
     let host = Client::new();
     let mut app = a_reply_begun(&host, "1500 800");
     // To the start of what is written, choosing it.
@@ -503,14 +504,14 @@ fn the_keys_of_text_edit_a_reply_and_what_is_looked_for_beside_it() {
     to_start(&mut app);
     app.ask("commit A whole one");
     until(|| reply(&mut app) == ("A whole one".to_owned(), true));
-    app.click("button find-in-files");
-    see(&mut app, "\nfind-in-files words ");
-    app.click("find-in-files words");
+    app.click("button changes");
+    see(&mut app, "\nship message ");
+    app.click("ship message");
     app.ask("commit thought");
-    see(&mut app, " focused text thought\n");
+    see(&mut app, " text thought | ");
     to_start(&mut app);
     app.ask("commit one");
-    see(&mut app, " focused text one\n");
+    see(&mut app, " text one | ");
     assert_eq!(reply(&mut app).0, "A whole one", "{}", app.scene());
 }
 
@@ -526,9 +527,10 @@ fn keys_told_by_their_place_lead_on_from_a_page_and_from_a_field_as_from_a_termi
     until(|| !app.scene().contains("\npr page "));
     next(&mut app);
     see(&mut app, "\npr page ");
-    app.click("button find-in-files");
-    see(&mut app, "\nfind-in-files words ");
-    app.click("find-in-files words");
+    app.click("button files");
+    see(&mut app, "\nexplorer find ");
+    app.click("explorer find");
+    see(&mut app, "\nexplorer done ");
     next(&mut app);
     until(|| !app.scene().contains("\npr page "));
     app.ask("command 121");

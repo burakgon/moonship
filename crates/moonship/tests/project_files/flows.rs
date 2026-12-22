@@ -447,18 +447,21 @@ fn what_the_pointer_leaves_over_the_panels_edge_is_lit_no_more_and_its_tip_goes(
     // Back into the text.
     point(&mut app, text, "");
     assert!(part(&mut app, row) == quiet, "the row stays lit");
-    // A line found, and out of the panel again.
-    app.click("button find-in-files");
-    see(&mut app, "\nfind-in-files panel ");
-    app.ask("commit selected");
-    until(|| app.scene().contains("\nfind-in-files-line Sources/Navigation.swift:9 "));
+    // A changed file, and out of the panel again.
+    app.click("button changes");
+    see(&mut app, "\nship-file 0 ");
+    app.still();
     point(&mut app, text, "");
-    let line = rect_of(&app.scene(), "find-in-files-line Sources/Navigation.swift:9 ");
-    let quiet = part(&mut app, line);
-    point(&mut app, line, "tabs.first { $0.id == selected } ?? tabs.first");
-    assert!(part(&mut app, line) != quiet, "the line is lit under the pointer");
+    let scene = app.scene();
+    let told = scene.lines().find_map(|line| line.strip_prefix("ship-file 0 ")).unwrap();
+    // Its place, its letter, its path and how much changed.
+    let path = told.split(' ').nth(5).unwrap().to_owned();
+    let row = rect_of(&scene, "ship-file 0 ");
+    let quiet = part(&mut app, row);
+    point(&mut app, row, &path);
+    assert!(part(&mut app, row) != quiet, "the changed file is lit under the pointer");
     point(&mut app, text, "");
-    assert!(part(&mut app, line) == quiet, "the line stays lit");
+    assert!(part(&mut app, row) == quiet, "the changed file stays lit");
 }
 
 #[test]

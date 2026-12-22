@@ -197,23 +197,28 @@ fn a_letter_half_made_goes_from_a_field_that_the_keys_leave() {
         app.ask(&format!("click {} {}", x + width / 2, y + height / 2));
         see(app, &caret);
     };
-    let left = |app: &mut App| {
-        see(app, "\nfind-in-files words ");
+    let left = |app: &mut App, open: &str| {
+        see(app, open);
         until(|| !app.scene().contains(&caret));
     };
-    app.ask("command 231");
-    left(&mut app);
+    // A press goes to the search over the files at the right, a command to
+    // Find over the conversation.
+    app.click("button files");
+    see(&mut app, "\nexplorer find ");
+    app.click("explorer find");
+    left(&mut app, "\nexplorer done ");
     let before = picture(&mut app);
     for by_a_press in [false, true] {
         into_the_chat(&mut app);
         app.ask("mark 1 ´");
         key_that_began(&mut app);
         if by_a_press {
-            app.click("find-in-files words");
+            app.click("explorer find");
+            left(&mut app, "\nexplorer done ");
         } else {
-            app.ask("command 231");
+            app.ask("command 8");
+            left(&mut app, "\nfind bar ");
         }
-        left(&mut app);
         assert!(picture(&mut app) == before, "it stays behind, by a press: {by_a_press}\n{}", app.scene());
         assert_eq!(composer(&mut app), "Caf");
         app.ask("select-all");
@@ -305,12 +310,17 @@ fn keys_typed_over_a_chat_go_to_its_composer_and_never_to_the_terminal_under_it(
     assert_eq!(read.matches("hello from the keys").count(), 1, "{read}");
 }
 
-/// One caret in the window: with the keys in Find in Files, in the files or
-/// in the search over the chat, the chat's field shows none, and what an
-/// input method offers stands at the field that is written in.
+/// One caret in the window: with the keys in the message of a commit, in the
+/// files or in the search over the chat, the chat's field shows none, and
+/// what an input method offers stands at the field that is written in.
 #[test]
 fn a_chats_field_has_no_caret_while_the_panel_or_a_search_over_it_has_the_keys() {
     let host = Client::new();
+    // A file that is in no commit has a message to be written.
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("notes.txt"), "one\n").unwrap();
+    super::shipping::git_in(&folder, &host.0, &["init", "-q"]);
     let id = play(&host, DONE);
     let mut app = open(&host);
     app.ask("focus in");
@@ -323,11 +333,11 @@ fn a_chats_field_has_no_caret_while_the_panel_or_a_search_over_it_has_the_keys()
         [told[0], told[1]]
     };
     let inside = |[x, y]: [i32; 2], r: [i32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
-    // Find in Files, and the chat again by a press on it.
-    app.ask("command 231");
-    see(&mut app, "\nfind-in-files words ");
+    // The message of a commit, and the chat again by a press on it.
+    see(&mut app, "\nship message ");
+    app.click("ship message");
     until(|| !app.scene().contains(&caret));
-    let field = rect_of(&app.scene(), "find-in-files words ");
+    let field = rect_of(&app.scene(), "ship message ");
     let told = at(&mut app);
     assert!(inside(told, field), "{told:?} {field:?}");
     let press = |app: &mut App| {
