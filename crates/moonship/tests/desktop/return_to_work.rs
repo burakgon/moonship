@@ -54,6 +54,45 @@ fn reading_release_notes_keeps_the_active_editor_and_blocks_input_behind_it() {
     continue_editing(&host, &mut app);
 }
 
+/// A Mac says more with a key than which of ⌘, ⌥, ⌃ and ⇧ are held: of an
+/// arrow that it is one, and one bit with every key. What is new answered
+/// only keys that came with none of it, so with most keys nothing was done.
+#[test]
+fn what_is_new_is_read_and_left_with_the_keys_as_a_mac_sends_them() {
+    const PLAIN: usize = 0x100;
+    const ARROW: usize = 1 << 21 | 1 << 23 | PLAIN;
+    const PRIMARY: usize = if cfg!(target_os = "linux") { 1 << 18 } else { 1 << 20 };
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 820 620");
+    app.ask("command 80");
+    see(&mut app, "\nnotes installed ");
+    // How far it is scrolled, and by how much it can be.
+    let scrolled = |app: &mut App| {
+        let scene = app.scene();
+        let line = scene.lines().find_map(|line| line.strip_prefix("notes body ")).unwrap_or_else(|| panic!("{scene}"));
+        let said: Vec<f64> = line.split(' ').map(|n| n.parse().unwrap()).collect();
+        (said[4], said[5])
+    };
+    assert!(scrolled(&mut app).0 == 0. && scrolled(&mut app).1 > 100.);
+    send_key(&mut app, 0x7d, ARROW);
+    until(|| scrolled(&mut app).0 > 0.);
+    send_key(&mut app, 0x7d, ARROW | PRIMARY);
+    until(|| scrolled(&mut app).0 >= scrolled(&mut app).1.floor());
+    send_key(&mut app, 0x7e, ARROW | PRIMARY);
+    until(|| scrolled(&mut app).0 == 0.);
+    // Tab goes from button to button, and Return presses the one lit.
+    let lit = |app: &mut App| app.scene().lines().find_map(|line| line.strip_prefix("notes installed ")).and_then(|line| line.rsplit(' ').next()).unwrap_or_default().to_owned();
+    assert_eq!(lit(&mut app), "close");
+    send_key(&mut app, 0x30, PLAIN);
+    until(|| lit(&mut app) != "close");
+    send_key(&mut app, 0x30, PLAIN | 1 << 17);
+    until(|| lit(&mut app) == "close");
+    send_key(&mut app, 0x24, PLAIN);
+    until(|| !app.scene().contains("\nnotes "));
+}
+
 #[test]
 fn adding_a_tab_to_a_parked_project_keeps_both_drafts_and_targets_the_new_shell() {
     let host = Client::new();

@@ -324,7 +324,11 @@ impl Viewer {
         };
         let action = match event {
             Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {
-                panel.key(k.code, k.modifiers, k.repeat)
+                // Of what is held, only what a key means with it: a Mac says
+                // of every key more than that, as of an arrow that it is one.
+                let held = k.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+                let held = if cfg!(target_os = "linux") && held == modifiers::CONTROL { modifiers::COMMAND } else { held };
+                panel.key(k.code, held, k.repeat)
             }
             Event::Mouse(m) if m.button == 0 || m.kind == MouseKind::Moved => {
                 let old = panel.hover;
