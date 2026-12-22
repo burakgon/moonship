@@ -99,6 +99,14 @@ struct SignIn: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: typing) { if typing { reader.scrollTo("password", anchor: .center) } }
+            // Refused, the field and why stand over the keyboard together,
+            // however it came up; at the largest sizes the field at the top.
+            .onGeometryChange(for: CGFloat.self) {
+                $0.safeAreaInsets.bottom
+            } action: { _ in
+                if refused, typing { showWhy(reader) }
+            }
+            .onChange(of: refused) { if refused, typing { showWhy(reader) } }
             .onAppear {
                 guard key == nil, password.isEmpty else { return }
                 if let known = Self.key(of: computer.profile) {
@@ -146,6 +154,16 @@ struct SignIn: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data], onCompletion: take)
     }
 
+    private func showWhy(_ reader: ScrollViewProxy) {
+        withAnimation {
+            if type.isAccessibilitySize {
+                reader.scrollTo("password", anchor: .top)
+            } else {
+                reader.scrollTo("problem", anchor: .bottom)
+            }
+        }
+    }
+
     // MARK: Its cards
 
     private var account: some View {
@@ -186,7 +204,9 @@ struct SignIn: View {
             if refused {
                 words(
                     Text("The computer refused it. Check the user and the password. Some computers take only a key."),
-                    ink: Ink.failedText, id: "sign-in-problem")
+                    ink: Ink.failedText, id: "sign-in-problem"
+                )
+                .id("problem")
             }
             Toggle("Save in Keychain", isOn: $remember).toggleStyle(GreenSwitch())
                 .accessibilityIdentifier("save-ssh-login")
