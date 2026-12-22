@@ -41,6 +41,38 @@ fn at_orbits_actions(app: &mut App) -> [i32; 4] {
     rect_of(&app.scene(), "button projects-add-action ")
 }
 
+/// A right click presses nothing on a page: no tab of a project's nor a
+/// button of the agents' in Settings, and no step of Welcome.
+#[test]
+fn a_right_click_on_a_page_presses_nothing_there() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", "#!/bin/sh\necho '2.1.0 (Claude Code)'\n");
+    let mut app = orbit(&host);
+    let add = at_orbits_actions(&mut app);
+    app.right_click("projects-part new-work");
+    app.right_click("button projects-add-action");
+    app.still();
+    let scene = app.scene();
+    assert!(!scene.contains("\nactions-page sheet ") && rect_of(&scene, "button projects-add-action ") == add, "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("projects-part actions ") && line.contains(" chosen")), "{scene}");
+    app.ask("settings agents");
+    see(&mut app, "\nbutton agents-add local");
+    app.right_click("button agents-add local");
+    app.still();
+    assert!(!app.scene().contains("\nagents-form add "), "{}", app.scene());
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    app.ask("command 360");
+    see(&mut app, "\nwelcome-step look ");
+    let shown = |app: &mut App| app.scene().lines().find(|line| line.starts_with("welcome-step ") && line.ends_with(" shown")).map(str::to_owned);
+    let first = shown(&mut app);
+    app.right_click("welcome-step look");
+    app.still();
+    assert_eq!(shown(&mut app), first);
+    app.click("welcome-step look");
+    until(|| shown(&mut app).is_some_and(|line| line.starts_with("welcome-step look ")));
+}
+
 /// The sheet is gone, and Settings stands as it stood: the same section,
 /// the same project, scrolled as far.
 #[track_caller]

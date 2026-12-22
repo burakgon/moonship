@@ -494,6 +494,8 @@ impl Popover {
                             return Outcome::Close;
                         }
                     }
+                    // No other button of the pointer presses anything here.
+                    MouseKind::Down if mouse.button != 0 => {}
                     MouseKind::Down => {
                         // A press beside the open menu closes it alone.
                         if self.menu && !matches!(spot, Some(Spot::Place(_) | Spot::Picker)) {

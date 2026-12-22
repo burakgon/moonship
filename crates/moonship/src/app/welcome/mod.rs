@@ -611,6 +611,8 @@ impl Welcome {
                 let at = layout.part_at(mouse.x, mouse.y);
                 match mouse.kind {
                     MouseKind::Moved | MouseKind::Dragged => self.hover = at.map(|(part, _)| part),
+                    // No other button of the pointer presses anything here.
+                    MouseKind::Down if mouse.button != 0 => {}
                     MouseKind::Down => {
                         self.pressed = at.map(|(part, _)| part);
                         self.focus = None;

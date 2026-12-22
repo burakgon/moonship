@@ -77,6 +77,10 @@ fn the_card_shows_another_computers_accounts_as_its_core_reads_them() {
     let mut app = window(&pair.here, (1280, 900));
     until(|| app.row("studio.Ingest").is_some());
     open_card(&mut app);
+    // A right click presses nothing on it.
+    app.right_click("button usage-picker");
+    app.still();
+    assert!(!app.scene().contains("\nusage-place "), "{}", app.scene());
     holds(&mut app, "usage-line local.codex ", "credits | Credits | $32.80 | 820 credits");
     holds(&mut app, "usage-line local.claude ", "extra | Extra usage | $31.60 left | of $50.00");
     holds(&mut app, "usage-out local.pi ", "tells no limits");
