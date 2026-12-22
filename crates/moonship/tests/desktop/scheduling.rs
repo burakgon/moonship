@@ -383,6 +383,45 @@ fn a_right_press_on_an_issues_row_offers_what_can_be_done_also_before_it_is_read
     assert!(!host.0.join("gh-state/closed-35").exists() && !host.0.join("gh-state/closed-41").exists());
 }
 
+/// What cannot be done from the page is said over it. Esc puts the words
+/// away and leaves the page, and so does a press on them.
+#[test]
+fn what_the_issues_page_cannot_do_is_said_over_it() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("animate off");
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    // The one Terminal there is goes: no agent can be asked any more.
+    host.ok(&["close", "1"]);
+    until(|| !app.scene().contains("\npane 1 "));
+    let ask = |app: &mut App| -> [i32; 4] {
+        app.menu_of("issues row #41");
+        app.choose("Ask the Agent to Look Into It");
+        see(app, " Open a workspace with an agent first: its agent is asked.");
+        rect_of(&app.scene(), "opening failed ")
+    };
+    let away = |app: &mut App| {
+        until(|| !app.scene().contains("\nopening failed "));
+        assert!(app.scene().contains("\nissues row #41 "), "{}", app.scene());
+    };
+    let drawn = |app: &mut App, [x, y, width, height]: [i32; 4]| -> Vec<u8> {
+        let frame = host.0.join("said.png");
+        app.ask(&format!("frame {}", frame.display()));
+        let (across, _, rgba) = ::desktop::png::read(&frame).unwrap();
+        (y..y + height).flat_map(|y| rgba[(y as usize * across + x as usize) * 4..][..width as usize * 4].to_vec()).collect()
+    };
+    let place = ask(&mut app);
+    let with = drawn(&mut app, place);
+    send_key(&mut app, 0x35, 0);
+    away(&mut app);
+    assert!(with != drawn(&mut app, place), "the words are under the page");
+    ask(&mut app);
+    app.click("opening failed");
+    away(&mut app);
+}
+
 /// A new issue on its way is read as soon as it is made, also under a menu:
 /// what the menu offers is done to the issue it was opened for.
 #[test]

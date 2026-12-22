@@ -1046,6 +1046,32 @@ fn a_workspace_not_made_on_a_pull_requests_branch_says_why_with_the_list_gone() 
     see(&mut app, " #119 of Orbit: topic-119 is not among the project's branches on GitHub.");
 }
 
+/// With its sheet put away meanwhile, why is said over the page in front:
+/// the list, or a pull request's. A press on the words puts them away alone.
+#[test]
+fn a_workspace_not_made_on_a_pull_requests_branch_says_why_over_the_page_in_front() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    let core = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+    let mut on = |number: u32, then: &[&str], page: &str| {
+        offered_a_workspace(&mut app, number);
+        // Nothing comes of it before the person has gone on.
+        assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+        let held = PausedBridge(Some(core.clone()));
+        for step in ["click-on pulls start-go", "click-on pulls start-cancel"].iter().chain(then) {
+            app.ask(step);
+        }
+        see(&mut app, page);
+        drop(held);
+        see(&mut app, &format!(" #{number} of Orbit: topic-{number} is not among the project's branches on GitHub."));
+        app.click("opening failed");
+        until(|| !app.scene().contains("\nopening failed "));
+        assert!(app.scene().contains(page), "{}", app.scene());
+    };
+    on(119, &[], "\npulls page ");
+    on(128, &["click-on pulls action Open"], "\npr page ");
+}
+
 /// Presses "Start a Workspace on This Branch" of a pull request, and has it
 /// open with a Terminal alone.
 fn offered_a_workspace(app: &mut App, number: u32) {

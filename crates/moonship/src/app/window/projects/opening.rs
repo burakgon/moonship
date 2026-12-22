@@ -432,6 +432,29 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Whether what is in front stands over the foot of the Terminals: a
+    /// page of the middle, a pull request's, the actions of a project. What
+    /// went wrong is said over it.
+    pub(in super::super) fn page_in_front(&self) -> bool {
+        self.middle_open() || self.pull_page.is_some() || self.desk.page.is_some()
+    }
+
+    /// What went wrong, said over a page: Esc, a press or a command puts the
+    /// words away, and what is typed stays the page's.
+    pub(in super::super) fn failure_input(&mut self, view: View, event: &Event) -> bool {
+        if self.project_actions.failure.is_none() || !self.page_in_front() || !self.opening() {
+            return false;
+        }
+        let on_it = matches!(event, Event::Mouse(m) if self.opening_area().contains(m.x, m.y));
+        let press = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
+        let (escape, command) = (is_escape(event), leaves_opening(event));
+        if escape || press || command {
+            self.project_actions.failure = None;
+            view.request_frame();
+        }
+        on_it || escape
+    }
+
     pub(in super::super) fn opening_input(&mut self, view: View, event: &Event) -> bool {
         let press = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
         if press || matches!(event, Event::Focus(false) | Event::Close | Event::Command(_)) {
@@ -448,9 +471,7 @@ impl Viewer {
             // any focus changes that are already in flight.
             return false;
         }
-        let escape = matches!(event, Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == ESCAPE);
-        let command = matches!(event, Event::Command(n) if !matches!(Command::numbered(*n),
-            Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::ToggleSidebar)));
+        let (escape, command) = (is_escape(event), leaves_opening(event));
         if escape || command || press || matches!(event, Event::Close) {
             let clicked_notice = matches!(event, Event::Mouse(m) if self.opening_area().contains(m.x, m.y));
             self.fleet.cancel_visit();
@@ -833,6 +854,17 @@ impl Viewer {
         p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
         p.text(Rect { x, width: end - p.px(34.) - x, ..area }, &says, Style::Tab, Align::Start, chrome.label);
     }
+}
+
+fn is_escape(event: &Event) -> bool {
+    matches!(event, Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == ESCAPE)
+}
+
+/// Whether a command goes on from what is being opened, or from why
+/// something was not: every one but those of the window's own look.
+fn leaves_opening(event: &Event) -> bool {
+    matches!(event, Event::Command(n) if !matches!(Command::numbered(*n),
+        Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::ToggleSidebar)))
 }
 
 /// Whether a request starts a chat: its program is `chat:` and the agent.
