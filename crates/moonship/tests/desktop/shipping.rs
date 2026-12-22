@@ -199,7 +199,8 @@ fn the_panel_follows_the_branch_the_files_and_the_commits() {
     ship.write("src/draw.rs", "one\nTWO\nthree\n");
     ship.write("notes.txt", "new\n");
     ship.stir();
-    ship.see(" A notes.txt +1\n");
+    // A reading that began before the files were written can know one alone.
+    until(|| has(&ship.panel(), "group CHANGES 2 | Stage All"));
     // One list, each file once with its tick: nothing is staged yet.
     let panel = ship.panel();
     assert!(has(&panel, "group CHANGES 2 | Stage All") && has(&panel, "file 0 A notes.txt +1") && has(&panel, "file 1 M src/draw.rs +2 −1"), "{panel:?}");
