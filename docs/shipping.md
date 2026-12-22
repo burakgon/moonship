@@ -459,11 +459,14 @@ did not cause. Sending it is yours.
 `merge` and `auto` with `merge`, `squash` or `rebase` and the head
 commit you saw, `auto-off`, `ready`, `draft`, `close`, `reopen`,
 `edit TITLE BODY`, `update merge|rebase HEAD`, `queue HEAD`, `unqueue`,
-`request LOGIN`, `unrequest LOGIN`, `rerun failed|all` and
-`delete-branch`. A merge, a place in the merge queue or an update of the
-branch is refused when new commits came after the head you name. Text
-after `reply`, `comment` and the body of `edit` take `-` to read standard
-input. The answer is the pull request as it is after the act.
+`request LOGIN`, `unrequest LOGIN`, `rerun failed|all`,
+`delete-branch` and `line PATH LINE left|right now|add TEXT [HEAD]`, a
+comment on a line, sent at once or added to your review; `left` counts the
+line in the file as it was before the change. A merge, a place in the merge
+queue, an update of the branch or a comment on a line is refused when new
+commits came after the head you name. Text after `reply`, `comment`, `line`
+and the body of `edit` take `-` to read standard input. The answer is the
+pull request as it is after the act.
 
 A program inside a Terminal may `comment`, `reply` and send a line comment
 at once (`line … now`): what it posts ends with a line that says which

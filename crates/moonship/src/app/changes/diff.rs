@@ -32,6 +32,11 @@ impl Line {
         (self.kind == Kind::Remove) == *went && self.text == *text
     }
 
+    /// Whether two lines say the same: headings do, whatever they count.
+    fn alike(&self, other: &Line) -> bool {
+        (self.kind == Kind::Hunk) == (other.kind == Kind::Hunk) && (self.kind == Kind::Hunk || (self.kind == Kind::Remove) == (other.kind == Kind::Remove) && self.text == other.text)
+    }
+
     /// What a heading says beside the numbers: the function it is in.
     pub fn heading(&self) -> &str {
         self.text.split_once(" @@").map_or("", |(_, context)| context.trim())
@@ -53,7 +58,16 @@ fn start(range: &str, prefix: char) -> Option<u32> {
     range.strip_prefix(prefix)?.split(',').next()?.parse().ok()
 }
 
+/// How many lines on either side of some tell where these are.
+const AROUND: usize = 3;
+
 impl Diff {
+    /// One of the patches a page is given, as GitHub printed it.
+    pub(super) fn of_given(patch: &Patch) -> Result<Self, &'static str> {
+        let binary = || patch.text.lines().any(|line| line.starts_with("Binary files "));
+        Self::read(Patch { file: patch.file.clone(), text: patch.text.clone(), digest: patch.digest }).map_err(|reason| if binary() { "A binary file, not shown" } else { reason })
+    }
+
     pub fn read(patch: Patch) -> Result<Self, &'static str> {
         let (mut plus, mut minus) = (0, 0);
         let (mut old, mut new) = (0u32, 0u32);
@@ -153,6 +167,40 @@ impl Diff {
         let last = self.lines.len().checked_sub(wanted.len())?;
         let same = |at: &usize| wanted.iter().zip(&self.lines[*at..]).all(|(old, new)| new.is(old));
         (0..=last).filter(same).min_by_key(|at| at.abs_diff(near))
+    }
+
+    /// Where lines `first` to `last` of `before`, a diff of the same file, are
+    /// in this one. What begins and ends the same in both stays where it is
+    /// from there. Between two changes it is the lines that read alike and
+    /// have the most of the same ones around them, then the nearest; a brace
+    /// is the one it was only where words beside it are the same too.
+    pub fn moved(&self, before: &Diff, first: usize, last: usize) -> Option<usize> {
+        let wanted = before.lines.get(first..=last)?;
+        let alike = |(new, old): &(&Line, &Line)| new.alike(old);
+        let head = self.lines.iter().zip(&before.lines).take_while(alike).count();
+        if last < head {
+            return Some(first);
+        }
+        let foot = self.lines.iter().rev().zip(before.lines.iter().rev()).take_while(alike).count();
+        let left = before.lines.len() - first;
+        if left <= foot {
+            return Some(self.lines.len() - left);
+        }
+        let around = |at: usize| {
+            let above = self.lines[..at].iter().rev().zip(before.lines[..first].iter().rev()).take(AROUND).take_while(alike);
+            let below = self.lines[at + wanted.len()..].iter().zip(&before.lines[last + 1..]).take(AROUND).take_while(alike);
+            above.chain(below).map(|(_, line)| line)
+        };
+        let says = |line: &Line| line.kind != Kind::Hunk && line.text.contains(char::is_alphanumeric);
+        let reads = |diff: &Diff| -> Vec<usize> {
+            let Some(most) = diff.lines.len().checked_sub(wanted.len()) else { return Vec::new() };
+            (0..=most).filter(|at| diff.lines[*at..].iter().zip(wanted).all(|(line, old)| line.alike(old))).collect()
+        };
+        let there = reads(self);
+        let at = there.iter().copied().max_by_key(|at| (around(*at).count(), std::cmp::Reverse(at.abs_diff(first))))?;
+        let known = around(at).any(says) || around(at).count() * 2 >= first.min(AROUND) + (before.lines.len() - 1 - last).min(AROUND);
+        let alone = || there.len() == 1 && wanted.iter().any(says) && reads(before).len() == 1;
+        (known || alone()).then_some(at)
     }
 
     // A diff skips unchanged lines between hunks. Never describe that
@@ -325,5 +373,28 @@ mod tests {
         assert_eq!((after.find(&brace, 2), after.find(&brace, 6), after.find(&brace, 99)), (Some(2), Some(5), Some(7)));
         assert_eq!(after.find(&[(false, "old".into())], 2), None, "it went");
         assert_eq!(after.find(&vec![(false, String::new()); 40], 0), None);
+    }
+
+    #[test]
+    fn a_line_is_followed_from_one_version_to_the_next() {
+        let before = diff("@@ -1,7 +1,9 @@\n one {\n+a\n }\n two {\n+b\n }\n three {\n c\n }\n");
+        let braces = [3, 6, 9];
+        assert!(braces.iter().all(|&at| before.lines[at].text == "}"));
+        let at = |after: &Diff| braces.map(|brace| after.moved(&before, brace, brace));
+        // Lines came above them all: each is the one it was, not the nearest.
+        let above = diff("@@ -1,7 +1,12 @@\n+x\n+y\n+z\n one {\n+a\n }\n two {\n+b\n }\n three {\n c\n }\n");
+        assert_eq!(at(&above), [Some(6), Some(9), Some(12)]);
+        assert_eq!(above.moved(&before, 4, 6), Some(7), "lines go together");
+        // Changes above and below: told by what is around it.
+        let both = diff("@@ -1,7 +1,11 @@\n+x\n+y\n+z\n one {\n+a\n }\n two {\n+b\n }\n three {\n+d\n }\n");
+        assert_eq!(at(&both), [Some(6), Some(9), Some(12)]);
+        // The whole of the second went: its brace is none of the others.
+        let less = diff("@@ -1,7 +1,8 @@\n+x\n one {\n+a\n }\n Three {\n c\n+d\n }\n");
+        assert_eq!(at(&less), [Some(4), None, Some(8)], "the last line stays the last");
+        assert_eq!(less.moved(&before, 5, 5), None, "it went");
+        // The only line that reads so is it, wherever it went.
+        let away = diff("@@ -1,2 +1,4 @@\n+x\n three {\n+w\n }\n+y\n");
+        assert_eq!((away.moved(&before, 7, 7), away.moved(&before, 9, 9)), (Some(2), None));
+        assert_eq!(before.moved(&before, 40, 41), None);
     }
 }

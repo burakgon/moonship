@@ -335,6 +335,14 @@ const NOTICE: Duration = Duration::from_secs(2);
 const TRIES: usize = 3;
 const LOST: &str = "The computer cannot be reached.";
 
+/// The lines in sight as their file is read again: its diff as it is shown,
+/// and how far down the page each of them is, in points.
+struct Stands {
+    path: String,
+    diff: Arc<Diff>,
+    lines: Vec<(usize, f64)>,
+}
+
 pub struct Changes {
     pub tab: u64,
     pub home: Home,
@@ -397,6 +405,9 @@ pub struct Changes {
     /// The file at the top, and how far into it, to keep there once the
     /// page is laid out again.
     keep: Option<(String, f64)>,
+    /// The lines in sight, which stay where they are though others come
+    /// above them or go.
+    stands: Option<Stands>,
     /// Where it was drawn last.
     room: Option<(Rect, f64)>,
     hovering: Option<Action>,
@@ -473,6 +484,7 @@ impl Changes {
             reveal: None,
             pinned: None,
             keep: None,
+            stands: None,
             room: None,
             hovering: None,
             pressed: None,
@@ -508,9 +520,8 @@ impl Changes {
             .map(|patch| {
                 let open = !viewed.files.contains(&patch.file.path) || viewed.changed_since.contains(&patch.file.path);
                 let mut section = Section::new(patch.file.clone(), open);
-                section.load = match Diff::read(crate::review::Patch { file: patch.file.clone(), text: patch.text.clone(), digest: patch.digest }) {
+                section.load = match Diff::of_given(patch) {
                     Ok(diff) => Load::Here(Arc::new(diff)),
-                    Err(_) if patch.text.lines().any(|line| line.starts_with("Binary files ")) => Load::Failed("A binary file, not shown"),
                     Err(reason) => Load::Failed(reason),
                 };
                 section
@@ -520,6 +531,58 @@ impl Changes {
         page.given = Some(given);
         page.focus(0);
         page
+    }
+
+    /// Its patches read anew, as a pull request's are after new commits:
+    /// the file at the top, the folds, the lines chosen and what is written
+    /// under a line stay where they are.
+    pub fn give_again(&mut self, title: String, patches: Vec<crate::review::Patch>, viewed: Option<Viewed>) {
+        let known: std::collections::HashSet<String> = self.sections.iter().map(|section| section.file.path.clone()).collect();
+        self.listed(Arc::new(List { root: String::new(), branch: title.clone(), files: patches.iter().map(|patch| patch.file.clone()).collect() }));
+        let ticks = viewed.clone().unwrap_or_default();
+        for (at, patch) in patches.iter().enumerate() {
+            if let Some(section) = self.sections.get_mut(at).filter(|section| !known.contains(&section.file.path)) {
+                section.open = !ticks.files.contains(&patch.file.path) || ticks.changed_since.contains(&patch.file.path);
+            }
+            match Diff::of_given(patch) {
+                // None of it waits for a press, as a file being worked on
+                // does: what is written is sent for the lines in sight.
+                Ok(diff) => {
+                    let same = self.sections.get(at).and_then(Section::diff).is_some_and(|before| before.patch.digest == diff.patch.digest && before.patch.file == diff.patch.file);
+                    if !same {
+                        self.put(at, Arc::new(diff));
+                    }
+                    self.arrive(at);
+                    if self.find.open {
+                        self.find_more(at);
+                    }
+                }
+                Err(reason) => {
+                    if let Some(section) = self.sections.get_mut(at) {
+                        section.load = Load::Failed(reason);
+                        section.rows.clear();
+                        section.display = rows::Display::default();
+                    }
+                }
+            }
+        }
+        if let Some(given) = &mut self.given {
+            (given.title, given.patches, given.viewed) = (title, patches, viewed);
+        }
+        self.dirty = true;
+    }
+
+    /// Brings a line of a file in sight with the next frame.
+    pub fn show_line(&mut self, path: &str, line: usize) {
+        if let Some(at) = self.sections.iter().position(|section| section.file.path == path) {
+            self.sections[at].open = true;
+            (self.dirty, self.reveal, self.pinned) = (true, Some((at, Some(line))), Some(at));
+        }
+    }
+
+    /// What stands under its lines is another now, or taller.
+    pub fn filled_anew(&mut self) {
+        self.dirty = true;
     }
 
     /// Puts a Viewed tick back, as GitHub has it.
@@ -580,7 +643,7 @@ impl Changes {
         (self.list, self.seen) = (None, self.source.clone());
         self.sections.clear();
         self.clear_choice();
-        (self.goal, self.reveal, self.keep, self.pinned) = (None, None, None, None);
+        (self.goal, self.reveal, self.keep, self.stands, self.pinned) = (None, None, None, None, None);
         self.unfolded.clear();
         (self.top, self.left, self.list_top, self.stale) = (0., 0., 0., 0);
         self.trouble.clear();
@@ -880,6 +943,7 @@ impl Changes {
     /// A list of files came: the files that are still there keep what was
     /// read of them and their fold until they are read again.
     fn listed(&mut self, list: Arc<List>) {
+        self.note_stands();
         let mut before: Vec<Option<Section>> = std::mem::take(&mut self.sections).into_iter().map(Some).collect();
         let front = self.front().and_then(|at| before.get(at)?.as_ref().map(|section| (section.file.path.clone(), self.top - self.layout.top_of(at))));
         let focused = before.get(self.at).and_then(|section| section.as_ref()).map(|section| section.file.path.clone());
@@ -914,8 +978,25 @@ impl Changes {
         !self.folded
     }
 
+    /// Notes which lines are in sight as they are drawn now, before their
+    /// file is another. With the file's head in sight, that is what stays.
+    fn note_stands(&mut self) {
+        if self.dirty || self.stands.is_some() {
+            return;
+        }
+        self.stands = self.front().filter(|at| self.top - self.layout.top_of(*at) >= scene::LINE).and_then(|at| {
+            let section = self.sections.get(at)?;
+            let diff = section.diff()?.clone();
+            // The first of them, or the next where that one goes.
+            let first = self.top_line_of(at);
+            let lines = (first..diff.lines.len()).take(40).filter_map(|line| Some((line, self.line_y(at, line)?))).collect();
+            Some(Stands { path: section.file.path.clone(), diff, lines })
+        });
+    }
+
     /// A newer version of a file goes in: its lines stay where they are.
     fn put(&mut self, at: usize, diff: Arc<Diff>) {
+        self.note_stands();
         let Some(section) = self.sections.get_mut(at) else { return };
         let place = notes::Place { from: From::of(self.seen.as_ref()), path: diff.patch.file.path.clone(), staged: diff.patch.file.staged };
         let old = section.diff().cloned();
@@ -926,8 +1007,7 @@ impl Changes {
         if at == self.at {
             // The chosen lines go along with their text.
             if let (Some(old), Some((start, end))) = (&old, self.span()) {
-                let lines: Vec<_> = old.lines.get(start..=end).map(|lines| lines.iter().map(|line| line.trace()).collect()).unwrap_or_default();
-                match diff.find(&lines, start) {
+                match diff.moved(old, start, end) {
                     Some(moved) => (self.anchor, self.selected) = (Some(moved), Some(moved + (end - start))),
                     None => (self.anchor, self.selected) = (None, None),
                 }
@@ -935,12 +1015,12 @@ impl Changes {
             self.file = Some(diff.patch.file.clone());
             self.diff = Some(diff.clone());
         }
-        self.review.settle(&place, &diff);
+        self.review.settle(&place, old.as_deref(), &diff);
         self.keep_notes();
         if let Some(given) = &mut self.given
             && let Some(filler) = &mut given.filler
         {
-            filler.settle(&diff.patch.file, &diff);
+            filler.settle(&diff.patch.file, old.as_deref(), &diff);
         }
         self.dirty = true;
     }
@@ -993,11 +1073,7 @@ impl Changes {
         if diff.patch.digest == next.patch.digest {
             return true;
         }
-        let there = |(start, end): (usize, usize)| {
-            let Some(lines) = diff.lines.get(start..=end) else { return false };
-            let lines: Vec<_> = lines.iter().map(|line| line.trace()).collect();
-            next.find(&lines, start).is_some()
-        };
+        let there = |(start, end): (usize, usize)| next.moved(diff, start, end).is_some();
         let writing = self.writing().filter(|editor| !editor.note.lost).map(|editor| (editor.note.start, editor.note.end));
         !self.dragging && !self.find.open && self.span().is_none_or(there) && writing.is_none_or(there)
     }

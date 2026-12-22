@@ -48,8 +48,9 @@ pub struct Chosen {
 pub trait Filler {
     /// The gaps under lines of `file`, whose diff is `diff`.
     fn gaps(&self, file: &File, diff: &Diff) -> Vec<Gap>;
-    /// The file was read again: what follows lines goes along with them.
-    fn settle(&mut self, _file: &File, _diff: &Diff) {}
+    /// The file was read again, where `before` was shown: what follows lines
+    /// goes along with them.
+    fn settle(&mut self, _file: &File, _before: Option<&Diff>, _diff: &Diff) {}
     /// A gap is asked for under chosen lines; whether one opened.
     fn open(&mut self, _chosen: Chosen) -> bool {
         false

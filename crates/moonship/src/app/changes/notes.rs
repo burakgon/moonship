@@ -97,12 +97,19 @@ impl Note {
         w.u32(self.lost.into()).str(&self.title).str(&self.within).str(&self.quote).str(&self.body);
     }
 
-    /// Goes along with its lines to where they are in another version.
-    fn settle(&mut self, diff: &Diff) {
-        if std::mem::replace(&mut self.digest, diff.patch.digest) == diff.patch.digest {
+    /// Goes along with its lines to where they are in another version, from
+    /// where they were in `before`; one of the store that no diff was shown
+    /// for since is found by its lines alone.
+    fn settle(&mut self, before: Option<&Diff>, diff: &Diff) {
+        let known = std::mem::replace(&mut self.digest, diff.patch.digest);
+        if known == diff.patch.digest {
             return;
         }
-        let Some(start) = diff.find(&self.lines, self.start) else {
+        let start = match before.filter(|before| before.patch.digest == known && !self.lost) {
+            Some(before) => diff.moved(before, self.start, self.end),
+            None => diff.find(&self.lines, self.start),
+        };
+        let Some(start) = start else {
             self.lost = true;
             return;
         };
@@ -205,10 +212,10 @@ impl Review {
     }
 
     /// Another version of a file is in view: what is about it goes along.
-    pub fn settle(&mut self, place: &Place, diff: &Diff) {
+    pub fn settle(&mut self, place: &Place, before: Option<&Diff>, diff: &Diff) {
         let editor = self.editor.as_mut().map(|editor| &mut editor.note);
         for note in self.notes.iter_mut().chain(editor).chain(&mut self.drafts).filter(|note| note.place == *place) {
-            note.settle(diff);
+            note.settle(before, diff);
         }
         self.edition += 1;
     }
@@ -281,7 +288,7 @@ impl Notebooks {
     /// come in from where 0.30 kept them, and those written since stay.
     pub fn settle(&mut self, changes: &mut Changes) {
         if let (Some(place), Some(diff)) = (changes.place(), &changes.diff) {
-            changes.review.settle(&place, diff);
+            changes.review.settle(&place, None, diff);
         }
         changes.keep_notes();
     }

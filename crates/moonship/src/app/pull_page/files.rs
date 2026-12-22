@@ -20,26 +20,29 @@ use crate::app::{
     theme::Theme,
 };
 use crate::chat::js::J;
+use crate::projects::pulls::LINE_MOVED;
 use crate::review::{Call, File};
 use desktop::window::{Event, KeyKind, MouseKind, View, modifiers};
 use std::{cell::{Cell, RefCell}, fmt::Write as _, rc::Rc};
 
 /// The gap of the field a "+" opened.
 const FIELD: u64 = u64::MAX - 1;
+/// What the field says where the line it is about left the diff.
+const GONE: &str = "This line is gone. Press + on another.";
+/// And where new commits came before its words went.
+const MOVED: &str = "New commits came. Still this line?";
 /// The room a thread's or the field's card takes, at most, in points.
 const CARD: f64 = 560.;
 const LINE: f64 = 20.;
 
 /// What the page and the gaps under its lines share: the threads to show,
 /// the field being written, and what it asked to send.
-/// A thread under its line: its file, its line, and who said what, and
-/// how long ago.
-type Thread = (String, u32, Vec<(String, String, String)>);
+/// A thread under its line: its file, its line, whether that is counted
+/// before the change, and who said what, and how long ago.
+type Thread = (String, u32, bool, Vec<(String, String, String)>);
 
 #[derive(Default)]
 pub(super) struct Shared {
-    /// path, line (the side after the change), and the comments: who,
-    /// when and what they said.
     threads: Vec<Thread>,
     field: Option<Field>,
     /// Where the field was drawn last, for its keys.
@@ -68,7 +71,21 @@ pub(super) struct Field {
     after: u32,
     line: u32,
     old: bool,
+    /// The line went from the diff: the words wait for one pressed.
+    lost: bool,
     editor: Editor,
+}
+
+impl Field {
+    /// Goes along with its line from the diff shown before to `diff`.
+    fn follow(&mut self, before: Option<&Diff>, diff: &Diff) {
+        let at = before.filter(|_| !self.lost).and_then(|before| diff.moved(before, self.after as usize, self.after as usize));
+        let number = at.and_then(|at| if self.old { diff.lines[at].old } else { diff.lines[at].new });
+        match (at, number) {
+            (Some(at), Some(number)) => (self.after, self.line) = (at as u32, number),
+            _ => (self.after, self.lost) = (self.after.min((diff.lines.len() as u32).saturating_sub(1)), true),
+        }
+    }
 }
 
 pub(super) struct Line {
@@ -156,8 +173,8 @@ impl Filler for Comments {
             .iter()
             .enumerate()
             .filter(|(_, (path, ..))| *path == file.path)
-            .filter_map(|(k, (_, line, comments))| {
-                let after = diff.lines.iter().position(|l| l.new == Some(*line))?;
+            .filter_map(|(k, (_, line, old, comments))| {
+                let after = diff.lines.iter().position(|l| if *old { l.old } else { l.new } == Some(*line))?;
                 Some(Gap { key: k as u64, who: Who::Filler, after: after as u32, height: thread_height(comments) })
             })
             .collect();
@@ -169,13 +186,21 @@ impl Filler for Comments {
 
     fn open(&mut self, chosen: Chosen) -> bool {
         let mut shared = self.0.borrow_mut();
-        // Words being written for another line stay theirs.
-        if shared.field.as_ref().is_some_and(|field| !field.editor.field.value.trim().is_empty()) || shared.sending {
+        // Words being written for another line stay theirs, unless that line
+        // is gone: they go to the one chosen now.
+        if shared.field.as_ref().is_some_and(|field| !field.lost && !field.editor.field.value.trim().is_empty()) || shared.sending {
             return true;
         }
-        shared.field = Some(Field { path: chosen.path, after: chosen.last, line: chosen.numbers.1, old: chosen.old, editor: Editor::commit(String::new()) });
+        let editor = shared.field.take().filter(|field| field.lost).map_or_else(|| Editor::commit(String::new()), |field| field.editor);
+        shared.field = Some(Field { path: chosen.path, after: chosen.last, line: chosen.numbers.1, old: chosen.old, lost: false, editor });
         shared.says = None;
         true
+    }
+
+    fn settle(&mut self, file: &File, before: Option<&Diff>, diff: &Diff) {
+        if let Some(field) = self.0.borrow_mut().field.as_mut().filter(|field| field.path == file.path) {
+            field.follow(before, diff);
+        }
     }
 
     fn draw(&self, key: u64, at: Rect, clip: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'static>>, words: Option<&mut String>) -> Option<Rect> {
@@ -197,10 +222,15 @@ impl Filler for Comments {
                 caret = Some(at_caret);
             }
             let side = if field.old { " · before the change" } else { "" };
-            let note = shared.says.clone().unwrap_or_else(|| if shared.sending { "Sending…".to_owned() } else { format!("Line {}{side}", field.line) });
+            let note = match &shared.says {
+                _ if field.lost => GONE.to_owned(),
+                Some(says) => says.clone(),
+                None if shared.sending => "Sending…".to_owned(),
+                None => format!("Line {}{side}", field.line),
+            };
             let note_r = Rect { x: card.x + px(12.), y: add.y, width: cancel.x - card.x - px(18.), height: add.height };
-            p.text(note_r, &note, Style::Note, Align::Start, if shared.says.is_some() { theme.danger() } else { c.tertiary });
-            let ready = !field.editor.field.value.trim().is_empty() && !shared.sending;
+            p.text(note_r, &note, Style::Note, Align::Start, if shared.says.is_some() || field.lost { theme.danger() } else { c.tertiary });
+            let ready = !field.editor.field.value.trim().is_empty() && !shared.sending && !field.lost;
             let hover = shared.hover.get();
             look::button(&mut p, cancel, "Cancel", None, look::Kind::Quiet, look::State::hover(hover == 1 && !shared.sending).off(shared.sending), theme);
             look::button(&mut p, now, "Comment Now", None, look::Kind::Plain, look::State::hover(hover == 2 && ready).off(!ready), theme);
@@ -211,7 +241,7 @@ impl Filler for Comments {
             let _ = writeln!(said, "pr-files cancel {cancel} Cancel{}", if shared.sending { " off" } else { "" });
             let _ = writeln!(said, "pr-files now {now} Comment Now{}", if ready { "" } else { " off" });
             let _ = writeln!(said, "pr-files add {add} Add to Review{}", if ready { "" } else { " off" });
-        } else if let Some((path, line, comments)) = shared.threads.get(key as usize) {
+        } else if let Some((path, line, old, comments)) = shared.threads.get(key as usize) {
             let left = px(56.);
             let card = Rect { x: at.x + left, y: at.y + px(6.), width: (at.width - left - px(16.)).min(px(CARD)).max(px(160.)), height: at.height - px(12.) };
             look::surface(&mut p, card, 8., theme.plane(1), false, theme);
@@ -228,7 +258,7 @@ impl Filler for Comments {
                     y += px(LINE);
                 }
             }
-            let _ = writeln!(said, "pr-files thread {card} {path}:{line} {}", comments.iter().map(|(who, ..)| who.as_str()).collect::<Vec<_>>().join(","));
+            let _ = writeln!(said, "pr-files thread {card} {path}:{line}{} {}", if *old { " old" } else { "" }, comments.iter().map(|(who, ..)| who.as_str()).collect::<Vec<_>>().join(","));
         }
         p.marks.push(Mark::Clip(None));
         if let Some(words) = words {
@@ -243,7 +273,7 @@ impl Filler for Comments {
         let [_, text, cancel, now, add] = field_parts(at, scale);
         let sending = shared.sending;
         let Some(field) = shared.field.as_mut() else { return Some(Seen::Stay) };
-        let ready = !field.editor.field.value.trim().is_empty() && !sending;
+        let ready = !field.editor.field.value.trim().is_empty() && !sending && !field.lost;
         let mut send = None;
         match event {
             Event::Mouse(mouse) => {
@@ -316,11 +346,19 @@ impl PullPage {
         let Some(page) = &self.page else { return };
         {
             let mut shared = self.shared.borrow_mut();
-            shared.threads = page
+            let threads: Vec<Thread> = page
                 .open_threads()
                 .filter(|thread| !thread.outdated)
-                .filter_map(|thread| Some((thread.path.clone(), u32::try_from(thread.line).ok()?, thread.comments.iter().map(|c| (c.author.clone(), super::tab::age_of(super::now(), c.at), c.body.clone())).collect())))
+                .filter_map(|thread| Some((thread.path.clone(), u32::try_from(thread.line).ok()?, thread.old, thread.comments.iter().map(|c| (c.author.clone(), super::tab::age_of(super::now(), c.at), c.body.clone())).collect())))
                 .collect();
+            // One that came, went or grew has the lines laid out again.
+            let alike = |(a, b): (&Thread, &Thread)| (&a.0, a.1, a.2) == (&b.0, b.1, b.2) && a.3.iter().map(|said| &said.2).eq(b.3.iter().map(|said| &said.2));
+            if (threads.len() != shared.threads.len() || !threads.iter().zip(&shared.threads).all(alike))
+                && let Some(files) = &mut self.files
+            {
+                files.page.filled_anew();
+            }
+            shared.threads = threads;
         }
         // GitHub's ticks, once they change.
         if let (Some(files), Some(more)) = (&mut self.files, &self.more)
@@ -336,6 +374,13 @@ impl PullPage {
         }
         if self.tab != Tab::Files || self.files_reading {
             return;
+        }
+        if self.files_want.is_none()
+            && self.files.as_ref().is_none_or(|files| files.of.is_some())
+            && let Some(mut all) = self.files_all.take()
+        {
+            all.page.filled_anew();
+            self.files = Some(all);
         }
         let head = page.head.clone();
         let current = self.files.as_ref().is_some_and(|files| files.head == head && files.of == self.files_want);
@@ -377,9 +422,42 @@ impl PullPage {
                     }
                     None => "All commits".to_owned(),
                 };
-                let home = Home { terminal: 0, workspace: self.id.clone(), project: String::new(), folder: String::new(), call: Call::workspace(&self.id).unwrap_or_else(|| Call::list(0, "")) };
-                let given = Given { title, patches: crate::app::changes::split(&text), viewed, comments: of.is_none(), filler: Some(Box::new(Comments(self.shared.clone()))) };
-                self.files = Some(FilesView { page: Changes::given(home, self.connection.clone(), given), of, head, ticks });
+                let patches = crate::app::changes::split(&text);
+                // A line's comment whose file went with the new commits
+                // waits over what is there now, in sight, for another line.
+                let mut waits = None;
+                if let Some(field) = self.shared.borrow_mut().field.as_mut().filter(|field| of.is_none() && !patches.iter().any(|patch| patch.file.path == field.path)) {
+                    (field.lost, field.after) = (true, 0);
+                    field.path = patches.first().map(|patch| patch.file.path.clone()).unwrap_or_default();
+                    waits = Some(field.path.clone());
+                }
+                let same = match self.files.take() {
+                    Some(files) if files.of == of => Some(files),
+                    Some(files) if files.of.is_none() => {
+                        self.files_all = Some(files);
+                        None
+                    }
+                    _ if of.is_none() => self.files_all.take(),
+                    _ => None,
+                };
+                self.files = Some(match same {
+                    // New commits: the same page, where it was.
+                    Some(mut files) => {
+                        files.page.give_again(title, patches, viewed);
+                        if let Some(path) = waits {
+                            files.page.show_line(&path, 0);
+                        }
+                        FilesView { head, ticks, ..files }
+                    }
+                    None => {
+                        let home = Home { terminal: 0, workspace: self.id.clone(), project: String::new(), folder: String::new(), call: Call::workspace(&self.id).unwrap_or_else(|| Call::list(0, "")) };
+                        // Comments are on lines as all commits leave them,
+                        // which are others in one commit's diff.
+                        let filler = of.is_none().then(|| Box::new(Comments(self.shared.clone())) as Box<dyn Filler>);
+                        let given = Given { title, patches, viewed, comments: of.is_none(), filler };
+                        FilesView { page: Changes::given(home, self.connection.clone(), given), of, head, ticks }
+                    }
+                });
             }
             Err(reason) => self.files_failed = Some((of, head, reason)),
         }
@@ -517,7 +595,8 @@ impl PullPage {
         let sent = self.shared.borrow_mut().sent.take();
         if let Some(line) = sent {
             self.shared.borrow_mut().sending = true;
-            let words = vec!["line".into(), line.path, line.line.to_string(), if line.old { "left" } else { "right" }.into(), if line.now { "now" } else { "add" }.into(), line.text.clone()];
+            let head = self.files.as_ref().map(|files| files.head.clone()).unwrap_or_default();
+            let words = vec!["line".into(), line.path, line.line.to_string(), if line.old { "left" } else { "right" }.into(), if line.now { "now" } else { "add" }.into(), line.text.clone(), head];
             self.act_sending(view, Spot::LineComment, words, Sent::Line(line.text));
         }
         view.request_frame();
@@ -530,7 +609,7 @@ impl PullPage {
         let mut shared = self.shared.borrow_mut();
         shared.sending = false;
         match (text, failed) {
-            (_, Some(why)) => shared.says = Some(why),
+            (_, Some(why)) => shared.says = Some(if why == LINE_MOVED { MOVED.to_owned() } else { why }),
             // Words written on since stay for another.
             (Some(text), None) if shared.field.as_mut().is_some_and(|field| super::sent_from(&mut field.editor, text)) => shared.field = None,
             _ => {}

@@ -375,6 +375,41 @@ fn scrolling_to_either_end_and_finding_work_on_what_is_in_front() {
     assert_eq!(host.ok(&["read", "1"]).trim(), "shell-draft");
 }
 
+/// An agent writes above the lines being read: they stay where they are in
+/// sight, and so does the head of a file whose top is.
+#[test]
+fn lines_being_read_stay_in_place_as_others_come_above_them() {
+    let host = Client::new();
+    let mut app = start(&host);
+    let file = host.0.join("Orbit/long.txt");
+    let text = |added: usize| -> String { (1..=added).map(|n| format!("added{n}\n")).chain((1..=120).map(|n| format!("line{n} end\n"))).collect() };
+    std::fs::write(&file, text(0)).unwrap();
+    app.ask("review-changes");
+    until(|| app.scene().contains("change-line 2 "));
+    app.click("change more-lines 0");
+    until(|| !app.scene().contains("change more-lines 0 "));
+    app.ask("command 17"); // Page Down
+    until(|| !app.scene().contains("change-line 2 "));
+    app.still();
+    let of = |app: &mut App, words: &str| {
+        let scene = app.scene();
+        scene.lines().find(|line| line.starts_with("change-line ") && line.contains(words)).map(|line| {
+            let mut words = line.split(' ').skip(1);
+            (words.next().unwrap().to_owned(), words.nth(1).unwrap().to_owned())
+        })
+    };
+    let read = (30..80).find(|n| of(&mut app, &format!("line{n} end")).is_some()).unwrap() + 3;
+    let words = format!("line{read} end");
+    let (line, y) = of(&mut app, &words).unwrap();
+    std::fs::write(&file, text(7)).unwrap();
+    app.ask("focus out");
+    app.ask("focus in");
+    until(|| of(&mut app, &words).is_some_and(|(now, _)| now != line));
+    app.still();
+    let (now, there) = of(&mut app, &words).unwrap();
+    assert_eq!((now.parse::<usize>().unwrap(), there), (line.parse::<usize>().unwrap() + 7, y), "{}", app.scene());
+}
+
 #[test]
 fn quit_ends_the_window_from_a_review() {
     use std::io::Write;

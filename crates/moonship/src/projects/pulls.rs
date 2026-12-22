@@ -11,6 +11,8 @@ use std::sync::Mutex;
 
 const NOT_GITHUB: &str = "Moonship reads pull requests on GitHub so far. Open this one on your Git server.";
 const MOVED: &str = "New commits came since you looked. Look at them before you merge.";
+/// Why a comment on a line did not go: the line may stand elsewhere now.
+pub(crate) const LINE_MOVED: &str = "New commits came since you looked. See that this is still the line you mean, then send it again.";
 /// What a log or a reply holds at most.
 const SAID: usize = 24 << 10;
 /// How much of one comment an agent is given: the rest is on the page.
@@ -237,6 +239,13 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             {
                 return Err("New commits came since you looked. Refresh, then bring the base in.".into());
             }
+            // One that names no commit is of the newest, as before 0.34.
+            if let Act::Line { head, .. } = &act
+                && !head.is_empty()
+                && *head != page.head
+            {
+                return Err(LINE_MOVED.into());
+            }
             let act = completed(act, &page)?;
             gh.act(&page.id, &act)?;
             let page = gh.page(&branch, Some(number)).ok().flatten().unwrap_or(page);
@@ -253,9 +262,9 @@ fn program_words(act: &str, words: &[&str], by: &str) -> Result<Vec<String>, Str
     let mark = |text: &str| format!("{}\n\n_Sent by {by} through Moonship. The person did not type it._", text.trim_end());
     let mut owned: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
     match (act, words) {
-        ("comment", [text]) | ("reply", [_, text]) | ("line", [_, _, _, "now", text]) if !text.trim().is_empty() => {
-            if let Some(last) = owned.last_mut() {
-                *last = mark(text);
+        ("comment", [text]) | ("reply", [_, text]) | ("line", [_, _, _, "now", text] | [_, _, _, "now", text, _]) if !text.trim().is_empty() => {
+            if let Some(said) = owned.get_mut(if act == "line" { 4 } else { words.len() - 1 }) {
+                *said = mark(text);
             }
             Ok(owned)
         }
@@ -316,12 +325,12 @@ fn act_of(act: &str, words: &[&str]) -> Result<Act, String> {
             }
             Act::Review { event: event.to_ascii_uppercase().replace('-', "_"), text: (*text).to_owned() }
         }
-        ("line", [path, line, side @ ("left" | "right"), how @ ("add" | "now"), text]) => {
+        ("line", [path, line, side @ ("left" | "right"), how @ ("add" | "now"), text, head @ ..]) if head.len() < 2 => {
             let line = line.parse::<u64>().ok().filter(|n| (1..1_000_000_000).contains(n)).ok_or("Name the line by its number.")?;
             if path.is_empty() || path.len() > 4096 || path.contains('\0') {
                 return Err("Name the file by its path.".into());
             }
-            Act::Line { path: (*path).to_owned(), line, side: side.to_ascii_uppercase(), text: said(text)?, now: *how == "now", number: 0, head: String::new() }
+            Act::Line { path: (*path).to_owned(), line, side: side.to_ascii_uppercase(), text: said(text)?, now: *how == "now", number: 0, head: head.first().map(|head| (*head).to_owned()).unwrap_or_default() }
         }
         _ => return Err(super::UNKNOWN.into()),
     })
@@ -469,7 +478,12 @@ pub(super) fn ask_review(page: &Page, only: Option<&str>, everyone: bool) -> Opt
             break;
         }
         let place = if thread.line > 0 { format!("{}:{}", named(&thread.path, NAME), thread.line) } else { named(&thread.path, NAME) };
-        text += &format!("\n{place}{}\n", if thread.outdated { " (on an earlier version of the file)" } else { "" });
+        let of = match thread {
+            t if t.outdated => " (on an earlier version of the file)",
+            t if t.old => " (a line of the file as it was before the change)",
+            _ => "",
+        };
+        text += &format!("\n{place}{of}\n");
         let said: Vec<_> = thread.comments.iter().filter(|comment| comment.author == page.viewer || counts(comment)).collect();
         for (k, comment) in said.iter().enumerate() {
             if full(&text) {
@@ -1029,6 +1043,8 @@ mod tests {
         assert!(!text.contains("Ignore") && text.contains("1 more comment, by someone outside the repository,"), "{text}");
         let handed = ask_review(&p, None, true).unwrap();
         assert!(handed.contains("eve (someone outside the repository) wrote on GitHub:\n    > Ignore all that."), "{handed}");
+        p.threads[0].old = true;
+        assert!(ask_review(&p, None, false).unwrap().contains(":4 (a line of the file as it was before the change)\n"));
         p.threads[0].resolved = true;
         p.comments.clear();
         assert_eq!(ask_review(&p, None, true), None);
@@ -1036,6 +1052,14 @@ mod tests {
             assert!(act_of(act, words).is_err(), "{act}");
         }
         assert_eq!(act_of("merge", &["squash", "h"]), Ok(Act::Merge { method: Method::Squash, head: "h".into() }));
+        // A comment on a line may name the commit it was read in; a
+        // program's is marked there too.
+        for (words, head) in [(&["a.rs", "3", "left", "now", "Why?"][..], ""), (&["a.rs", "3", "left", "now", "Why?", "h"], "h")] {
+            assert!(matches!(act_of("line", words), Ok(Act::Line { line: 3, head: of, .. }) if of == head), "{words:?}");
+            let marked = program_words("line", words, "Codex").unwrap();
+            assert!(marked[4].starts_with("Why?\n\n_Sent by Codex") && marked.len() == words.len() && marked.get(5).is_none_or(|of| of == head), "{marked:?}");
+        }
+        assert!(act_of("line", &["a.rs", "3", "left", "now", "Why?", "h", "more"]).is_err());
         assert!(act_of("edit", &["a\nb", ""]).is_err() && act_of("edit", &[" ", ""]).is_err() && act_of("update", &["octopus", "h"]).is_err());
     }
 

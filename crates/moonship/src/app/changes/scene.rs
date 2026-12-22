@@ -301,8 +301,16 @@ impl Changes {
             });
             self.gaps_now(g);
             self.lay_out(g.room, LINE);
-            if let Some((path, into)) = keep
-                && let Some(at) = self.sections.iter().position(|section| section.file.path == path)
+            let of = |path: &str| self.sections.iter().position(|section| section.file.path == path);
+            let went = self.stands.take().and_then(|stands| {
+                let at = of(&stands.path).filter(|at| self.sections[*at].open)?;
+                let diff = self.sections[at].diff()?;
+                stands.lines.iter().find_map(|(line, y)| Some(self.line_y(at, diff.moved(&stands.diff, *line, *line)?)? - y))
+            });
+            if let Some(by) = went {
+                self.top += by;
+            } else if let Some((path, into)) = keep
+                && let Some(at) = of(&path)
             {
                 self.top = self.layout.top_of(at) + into.max(0.);
             }

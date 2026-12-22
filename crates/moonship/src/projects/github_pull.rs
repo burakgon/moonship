@@ -39,7 +39,7 @@ const PAGE: &str = r#"query($owner:String!,$name:String!,$number:Int!){
         ... on CheckRun{ databaseId name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number) checkSuite{ workflowRun{ databaseId workflow{ name } } } }
         ... on StatusContext{ context state targetUrl createdAt isRequired(pullRequestNumber:$number) }
       } } } } } }
-      reviewThreads(first:60){ nodes{ id isResolved isOutdated path line originalLine comments(first:30){ nodes{ id author{ __typename login } authorAssociation body createdAt url } } } }
+      reviewThreads(first:60){ nodes{ id isResolved isOutdated path line originalLine diffSide comments(first:30){ nodes{ id author{ __typename login } authorAssociation body createdAt url } } } }
       comments(last:40){ nodes{ id author{ __typename login } authorAssociation body createdAt url } }
       reviews(last:30){ nodes{ id author{ __typename login } authorAssociation state body submittedAt url } }
     }
@@ -242,6 +242,7 @@ pub(super) fn parse(text: &str, repo: &str, now: u64) -> Option<Page> {
                 id: node.str("id")?.to_owned(),
                 path: line(node.str("path").unwrap_or_default()),
                 line: node.num("line").or_else(|| node.num("originalLine")).filter(|n| *n >= 0. && *n < 1e9).unwrap_or(0.) as u64,
+                old: node.str("diffSide") == Some("LEFT"),
                 resolved: node.flag("isResolved"),
                 outdated: node.flag("isOutdated"),
                 comments: nodes(node.get("comments")).iter().filter_map(|c| comment(c, "comment")).collect(),
@@ -473,11 +474,12 @@ impl Host for Github {
                 let body = J::obj().with("body", text.as_str()).with("commit_id", head(h)?).with("path", path.as_str()).with("line", *line).with("side", side.as_str()).text();
                 return rest("POST", format!("repos/{}/pulls/{number}/comments", self.repo), Some(body));
             }
-            Act::Line { path, line, side, text, now: false, .. } => {
+            Act::Line { path, line, side, text, now: false, head: h, .. } => {
                 let review = match self.pending(pull)? {
                     Some(review) => review,
+                    // A review is of one commit: the one the line was read in.
                     None => {
-                        let made = mutation(self, "mutation($input:AddPullRequestReviewInput!){ addPullRequestReview(input:$input){ pullRequestReview{ id } } }", J::obj().with("pullRequestId", pull))?;
+                        let made = mutation(self, "mutation($input:AddPullRequestReviewInput!){ addPullRequestReview(input:$input){ pullRequestReview{ id } } }", J::obj().with("pullRequestId", pull).with("commitOID", head(h)?))?;
                         made.get("addPullRequestReview").and_then(|a| a.get("pullRequestReview")).and_then(|r| r.str("id")).map(str::to_owned).ok_or(UNDONE)?
                     }
                 };
@@ -578,7 +580,7 @@ mod tests {
               {{"__typename":"CheckRun","databaseId":4712,"name":"lint","status":"IN_PROGRESS","conclusion":null,"startedAt":"2026-12-19T10:00:00Z","completedAt":null,"detailsUrl":null,"isRequired":false,"checkSuite":null}},
               {{"__typename":"StatusContext","context":"deploy/preview","state":"SUCCESS","targetUrl":"https://example.com/p","createdAt":"2026-12-19T10:00:00Z","isRequired":false}}
             ]}}}}}}}}]}},
-            "reviewThreads":{{"nodes":[{{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"src/draw.rs","line":4,"originalLine":4,"comments":{{"nodes":[{{"id":"C_1","author":{{"login":"sam"}},"body":"Why one?","createdAt":"2026-12-19T10:05:00Z","url":"https://github.com/team/Orbit/pull/128#discussion_r1"}}]}}}},
+            "reviewThreads":{{"nodes":[{{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"src/draw.rs","line":4,"originalLine":4,"diffSide":"LEFT","comments":{{"nodes":[{{"id":"C_1","author":{{"login":"sam"}},"body":"Why one?","createdAt":"2026-12-19T10:05:00Z","url":"https://github.com/team/Orbit/pull/128#discussion_r1"}}]}}}},
               {{"id":"PRRT_2","isResolved":true,"isOutdated":true,"path":"README.md","line":null,"originalLine":1,"comments":{{"nodes":[]}}}}]}},
             "comments":{{"nodes":[{{"id":"IC_1","author":null,"body":"Looks close.","createdAt":"2026-12-19T10:06:00Z","url":"https://github.com/team/Orbit/pull/128#issuecomment-1"}}]}},
             "reviews":{{"nodes":[{{"id":"R_1","author":{{"login":"sam"}},"state":"CHANGES_REQUESTED","body":"A few things.","submittedAt":"2026-12-19T10:05:30Z","url":"https://github.com/team/Orbit/pull/128#pullrequestreview-1"}},
@@ -596,6 +598,8 @@ mod tests {
         let checks: Vec<_> = page.checks.iter().map(|c| (c.name.as_str(), c.state, c.required, c.job.as_str(), c.seconds)).collect();
         assert_eq!(checks, [("CI / test", "failing", true, "4711", 100), ("lint", "running", false, "4712", 120), ("deploy/preview", "passing", false, "", 0)]);
         assert_eq!((page.threads.len(), page.open_threads().count(), page.threads[1].line), (2, 1, 1));
+        // The side its line is counted on; an answer without one is the new.
+        assert_eq!((page.threads[0].old, page.threads[1].old), (true, false));
         // A rerun names the check's run; who may be asked is the suggested
         // first, never the one signed in; its place in the queue counts
         // from one.
@@ -613,6 +617,7 @@ mod tests {
         // What the window reads keeps everything it shows.
         let json = page.json();
         assert_eq!((json.str("checks_state"), json.arr("threads").len(), json.arr("checks")[0].str("job")), (Some("failing"), 2, Some("4711")));
+        assert!(json.arr("threads")[0].flag("old") && !json.arr("threads")[1].flag("old"));
     }
 
     #[test]

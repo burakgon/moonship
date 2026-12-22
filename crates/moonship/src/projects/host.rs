@@ -102,6 +102,9 @@ pub(crate) struct Thread {
     pub id: String,
     pub path: String,
     pub line: u64,
+    /// `line` is counted in the file as it was before the change: the
+    /// thread is on a line the change took away, or on that side of it.
+    pub old: bool,
     pub resolved: bool,
     pub outdated: bool,
     pub comments: Vec<Comment>,
@@ -338,6 +341,7 @@ impl Page {
                                 .with("id", t.id.as_str())
                                 .with("path", t.path.as_str())
                                 .with("line", t.line)
+                                .with("old", t.old)
                                 .with("resolved", t.resolved)
                                 .with("outdated", t.outdated)
                                 .with("comments", J::Arr(t.comments.iter().map(Comment::json).collect()))
@@ -424,6 +428,7 @@ impl Page {
                         id: t.str("id")?.to_owned(),
                         path: said(t, "path"),
                         line: count(t, "line"),
+                        old: t.flag("old"),
                         resolved: t.flag("resolved"),
                         outdated: t.flag("outdated"),
                         comments: t.arr("comments").iter().filter_map(Comment::read).collect(),

@@ -119,16 +119,26 @@ fn the_tab_sends_github_the_label_reaction_tick_comment_and_review_that_were_cho
     t.act(&["line", "src/draw.rs", "12", "right", "now", "Why two?"]);
     let sent = t.sent();
     assert!(sent.starts_with("REST POST repos/team/Orbit/pulls/128/comments ") && sent.contains(&format!(r#""commit_id":"{}""#, t.head)) && sent.contains(r#""line":12"#) && sent.contains(r#""side":"RIGHT""#), "{sent}");
+    // Named with the commit it was read in, it goes; read in another, the
+    // line may stand elsewhere now, and nothing is sent.
+    t.act(&["line", "src/draw.rs", "12", "right", "now", "Why two?", &t.head]);
+    assert!(t.sent().contains("Why two?"));
+    for how in ["now", "add"] {
+        t.refused(&["line", "src/draw.rs", "12", "right", how, "Why two?", "0123456789abcdef0123456789abcdef01234567"]);
+        assert_eq!(t.sent(), "", "{how}");
+    }
     // Added to the review: into the pending one, or one made for it.
     t.act(&["line", "src/draw.rs", "3", "left", "add", "Kept?"]);
     let sent = t.sent();
     assert!(sent.contains("addPullRequestReviewThread") && sent.contains(r#""pullRequestReviewId":"PRR_pending""#) && sent.contains(r#""side":"LEFT""#) && !sent.contains("REST"), "{sent}");
     std::fs::write(t.host.0.join("pending"), r#"{"data":{"node":{"reviews":{"nodes":[]}}}}"#).unwrap();
-    t.act(&["line", "src/draw.rs", "3", "right", "add", "Kept?"]);
+    t.act(&["line", "src/draw.rs", "3", "right", "add", "Kept?", &t.head]);
     let sent = t.sent();
     let made = sent.find("addPullRequestReview(").unwrap();
     let thread = sent.find("addPullRequestReviewThread").unwrap();
     assert!(made < thread && sent.contains(r#""pullRequestReviewId":"PRR_new""#), "{sent}");
+    // The one made is of the commit the line was read in.
+    assert!(sent.contains(&format!(r#""commitOID":"{}""#, t.head)), "{sent}");
 }
 
 #[test]

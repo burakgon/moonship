@@ -308,6 +308,9 @@ pub struct PullPage {
     /// read, why it could not be, and what its gaps share (0.31).
     files: Option<files::FilesView>,
     files_want: Option<String>,
+    /// The diff of all commits, while the tab shows one of them: it comes
+    /// back where it was, with the comment being written on it.
+    files_all: Option<files::FilesView>,
     files_reading: bool,
     files_failed: Option<(Option<String>, String, String)>,
     shared: std::rc::Rc<RefCell<files::Shared>>,
@@ -566,6 +569,7 @@ impl PullPage {
             deleting: None,
             files: None,
             files_want: None,
+            files_all: None,
             files_reading: false,
             files_failed: None,
             shared: std::rc::Rc::default(),
@@ -672,7 +676,15 @@ impl PullPage {
         if self.work(view, move |connection, id| {
             let mut args = vec!["pull-do", id, &number];
             args.extend(words.iter().map(String::as_str));
-            let page = request(connection, &args).map_err(failed).and_then(|body| {
+            let answer = match request(connection, &args) {
+                // Before 0.34 a comment on a line names no commit.
+                Err(why) if why == crate::projects::UNKNOWN && words.len() == 7 && words[0] == "line" => {
+                    args.pop();
+                    request(connection, &args)
+                }
+                answer => answer,
+            };
+            let page = answer.map_err(failed).and_then(|body| {
                 let root = J::parse(&body).ok_or(UPDATE)?;
                 root.get("pull").and_then(Page::read).ok_or_else(|| UPDATE.into())
             });
@@ -848,7 +860,14 @@ impl PullPage {
                                 self.refresh(view);
                             }
                         }
-                        Err(reason) if spot == Spot::LineComment => self.line_sent(None, Some(reason)),
+                        Err(reason) if spot == Spot::LineComment => {
+                            // New commits came: the diff is read anew, and
+                            // the words go along with their line.
+                            if reason == crate::projects::pulls::LINE_MOVED {
+                                self.refresh(view);
+                            }
+                            self.line_sent(None, Some(reason));
+                        }
                         Err(reason) => {
                             // A review refused stays with its words, to be
                             // sent again.

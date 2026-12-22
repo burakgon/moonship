@@ -747,6 +747,177 @@ fn a_lines_comment_is_sent_or_put_away_by_a_press_on_its_own_buttons_alone() {
     until(|| !app.scene().contains("\npr-files field "));
 }
 
+/// A comment on a line the change took away stands under that line, not
+/// under the one that has its number now.
+#[test]
+fn a_comment_on_a_line_that_was_taken_away_stands_under_that_line() {
+    let host = Client::new();
+    std::fs::write(host.0.join("diff"), "diff --git a/draw.rs b/draw.rs\nindex 5626abf..f719efd 100644\n--- a/draw.rs\n+++ b/draw.rs\n@@ -1,5 +1,4 @@\n zero\n-one\n-uno\n+two\n three\n four\n").unwrap();
+    let mut app = talked_about(&host, &[]);
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    std::fs::write(host.0.join("page"), page.replace(r#""line":1,"originalLine":1,"#, r#""line":3,"originalLine":3,"diffSide":"LEFT","#)).unwrap();
+    app.click("pr more");
+    app.ask("context-choose Refresh");
+    app.click("pr tab-files");
+    see(&mut app, "\npr-files thread ");
+    until(|| app.scene().lines().any(|line| line.starts_with("pr-files thread ") && line.contains(" draw.rs:3 old ")));
+    app.still();
+    let scene = app.scene();
+    let y = |name: &str| rect_of(&scene, &format!("{name} "))[1];
+    assert!(scene.lines().any(|line| line.starts_with("change-line 3 ") && line.contains("uno")), "{scene}");
+    assert!(y("change-line 3") < y("pr-files thread") && y("pr-files thread") < y("change-line 4"), "{scene}");
+}
+
+/// New commits come while a comment on a line is written: the diff stays
+/// where it is, the comment goes along with its line and is sent with the
+/// number the line has now; one whose commits came unseen is not sent to
+/// another line; and one whose line is gone waits for the next.
+#[test]
+fn a_comment_being_written_goes_along_with_its_line_as_new_commits_come() {
+    let host = Client::new();
+    let diff = |added: usize, row: &str| std::fs::write(host.0.join("diff"), rows_of("draw.rs", added, row)).unwrap();
+    diff(0, "drawn twice");
+    let mut app = talked_about(&host, &[]);
+    let first = git(&host.0.join("Orbit"), &host.0, &["rev-parse", "HEAD"]);
+    let pushed = |from: &str, to: &str| {
+        let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+        assert!(page.contains(from));
+        std::fs::write(host.0.join("page"), page.replace(from, to)).unwrap();
+    };
+    let refresh = |app: &mut App| {
+        app.click("pr more");
+        app.ask("context-choose Refresh");
+    };
+    let note = |app: &mut App, words: &str| until(|| app.scene().lines().any(|line| line.starts_with("pr-files note ") && line.ends_with(words)));
+    comment_far_down(&mut app, "Once is enough.");
+    note(&mut app, " Line 41");
+    app.still();
+    let before = rect_of(&app.scene(), "change-line 41 ")[1];
+    // Three lines more above it: the lines in sight stay where they are, and
+    // the field stands under the same one.
+    let second = "1".repeat(40);
+    diff(3, "drawn twice");
+    pushed(&first, &second);
+    refresh(&mut app);
+    note(&mut app, " Line 44");
+    app.still();
+    let scene = app.scene();
+    let after = rect_of(&scene, "change-line 44 ")[1];
+    assert!(scene.lines().any(|line| line.starts_with("change-line 44 ") && line.contains(" +drawn twice")), "{scene}");
+    assert_eq!(before, after, "{scene}");
+    assert!(scene.contains(" text Once is enough.\n"), "{scene}");
+    // More come unseen: nothing goes, the diff is read, and the next press
+    // sends it where the line is now.
+    let third = "2".repeat(40);
+    diff(5, "drawn twice");
+    pushed(&second, &third);
+    app.click("pr-files now");
+    note(&mut app, " New commits came. Still this line?");
+    assert!(!writes(&host).contains("Once is enough."), "{}", writes(&host));
+    until(|| app.scene().lines().any(|line| line.starts_with("change-line 46 ") && line.contains(" +drawn twice")));
+    // The line itself goes: its words wait, and go to the next one chosen.
+    let fourth = "3".repeat(40);
+    diff(5, "");
+    pushed(&third, &fourth);
+    refresh(&mut app);
+    note(&mut app, " This line is gone. Press + on another.");
+    assert!(app.scene().lines().any(|line| line.starts_with("pr-files now ") && line.ends_with(" off")), "{}", app.scene());
+    // So does the whole file. A line of another that reads the same is not
+    // its line: the words wait over what is there now.
+    let fifth = "4".repeat(40);
+    std::fs::write(host.0.join("diff"), rows_of("other.rs", 0, "drawn twice")).unwrap();
+    pushed(&fourth, &fifth);
+    refresh(&mut app);
+    until(|| app.scene().lines().any(|line| line.starts_with("pr-files field ") && line.contains(" other.rs:")));
+    app.still();
+    note(&mut app, " This line is gone. Press + on another.");
+    let near = app.scene().lines().find(|line| line.starts_with("change-line ") && line.contains(" row 4")).unwrap().to_owned();
+    let name: String = near.split(' ').take(2).map(|word| format!("{word} ")).collect();
+    press_twice(&mut app, &name);
+    note(&mut app, " Line 4");
+    app.click("pr-files now");
+    until(|| !app.scene().contains("\npr-files field "));
+    let sent = writes(&host);
+    let said = format!("REST POST repos/team/Orbit/pulls/128/comments\n{{\"body\":\"Once is enough.\",\"commit_id\":\"{fifth}\",\"path\":\"other.rs\",\"line\":4,\"side\":\"RIGHT\"}}");
+    assert!(sent.contains(&said) && sent.matches("Once is enough.").count() == 1, "{sent}");
+}
+
+/// A file of sixty rows, `added` of them new ones above the second, and one
+/// that says `row` after the fortieth.
+fn rows_of(path: &str, added: usize, row: &str) -> String {
+    let (mut text, mut n) = (String::new(), 0);
+    for at in 1..=60 {
+        if at == 2 {
+            (1..=added).for_each(|k| text += &format!("+added {k}\n"));
+            n += added;
+        }
+        text += &format!(" row {at}\n");
+        n += 1;
+        if at == 40 && !row.is_empty() {
+            text += &format!("+{row}\n");
+            n += 1;
+        }
+    }
+    format!("diff --git a/{path} b/{path}\nindex 5626abf..f719efd 100644\n--- a/{path}\n+++ b/{path}\n@@ -1,60 +1,{n} @@\n{text}")
+}
+
+fn press_twice(app: &mut App, line: &str) {
+    app.still();
+    let [x, y, wide, high] = rect_of(&app.scene(), line);
+    let (x, y) = (x + wide / 2, y + high / 2);
+    app.at_once(&[format!("mouse down 0 {x} {y} 2"), format!("mouse up 0 {x} {y} 2")]);
+}
+
+/// Begins a comment on the line that was added, far down the file.
+fn comment_far_down(app: &mut App, words: &str) {
+    app.click("pr tab-files");
+    see(app, "\nchange-line 3 ");
+    let [x, y, ..] = rect_of(&app.scene(), "change-line 3 ");
+    until(|| {
+        app.ask(&format!("wheel {} {} -10", x + 40, y + 10));
+        app.scene().lines().any(|line| line.starts_with("change-line ") && line.contains(" +drawn twice"))
+    });
+    press_twice(app, "change-line 41 ");
+    see(app, "\npr-files field ");
+    app.ask(&format!("commit {words}"));
+}
+
+/// One commit's changes count other lines: no thread and no comment being
+/// written stands under them. The diff of all commits comes back where it
+/// was, with the words.
+#[test]
+fn one_commits_changes_show_no_comments_and_all_of_them_come_back_in_place() {
+    let host = Client::new();
+    std::fs::write(host.0.join("diff"), rows_of("draw.rs", 0, "drawn twice")).unwrap();
+    std::fs::write(host.0.join("one"), rows_of("draw.rs", 0, "drawn once")).unwrap();
+    let mut app = talked_about(&host, &[]);
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = std::fs::read_to_string(host.0.join(file)).unwrap();
+        assert!(text.contains(from), "{text}");
+        std::fs::write(host.0.join(file), text.replace(from, to)).unwrap();
+    };
+    edit("gh", "-H) cat \"$HOME/diff\" ;;", "-H) case \"$*\" in */commits/*) cat \"$HOME/one\" ;; *) cat \"$HOME/diff\" ;; esac ;;");
+    let commit = format!(r#""commits":{{"nodes":[{{"commit":{{"oid":"{}","messageHeadline":"Draw less","authors":{{"nodes":[{{"user":{{"login":"sam"}}}}]}},"committedDate":"2026-12-19T09:00:00Z"}}}}]}}"#, "a".repeat(40));
+    edit("more", r#""commits":{"nodes":[]}"#, &commit);
+    app.click("pr more");
+    app.ask("context-choose Refresh");
+    comment_far_down(&mut app, "Once is enough.");
+    app.still();
+    let lines = |app: &mut App| -> Vec<String> { app.scene().lines().filter(|line| line.starts_with("change-line ") || line.starts_with("pr-files ")).map(str::to_owned).collect() };
+    let before = lines(&mut app);
+    app.click("pr tab-commits");
+    see(&mut app, "\npr commit-0 ");
+    app.click("pr commit-0");
+    app.ask("context-choose Show Changes");
+    see(&mut app, "\nchange-line 1 ");
+    assert!(!app.scene().contains("\npr-files "), "{}", app.scene());
+    app.click("pr all-commits");
+    until(|| !app.scene().contains("\npr all-commits "));
+    app.still();
+    assert_eq!(lines(&mut app), before);
+    assert!(before.iter().any(|line| line.starts_with("pr-files field ") && line.contains(" text Once is enough.")), "{before:?}");
+}
+
 /// The review's card put away, by Esc, by its button or by a press beside it,
 /// comes back with the words written in it.
 #[test]

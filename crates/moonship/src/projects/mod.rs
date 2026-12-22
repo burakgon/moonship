@@ -16,7 +16,7 @@ mod pull_list;
 mod pull_more;
 pub(crate) mod host;
 mod names;
-mod pulls;
+pub(crate) mod pulls;
 mod tail;
 pub(crate) mod watch;
 pub(crate) mod writer;
@@ -158,7 +158,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         auto-off, ready, draft, close, reopen,
                                         edit TITLE BODY, update merge|rebase HEAD,
                                         queue HEAD, unqueue, request|unrequest LOGIN,
-                                        rerun failed|all, delete-branch
+                                        rerun failed|all, delete-branch,
+                                        line PATH LINE left|right add|now TEXT [HEAD]
   pull-watch ID on|off                  tell the agent of failed checks and new
                                         comments by people the repository trusts
                                         without a press, through its chat, or stop
@@ -268,7 +269,7 @@ fn typed(args: &[&str]) -> Result<(), String> {
     }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text, ..] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text, ..] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] | ["pull-do", _, _, "line", _, _, _, _, text, ..] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
