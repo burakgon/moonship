@@ -452,7 +452,7 @@ struct ComputerState: View {
                             }
                             .prominentAction()
                             .accessibilityIdentifier("first-workspace")
-                            Button("New Terminal", systemImage: "terminal") { host.openDefault() }
+                            Button("New Terminal", systemImage: "apple.terminal") { host.openDefault() }
                                 .buttonStyle(.glass)
                                 .accessibilityIdentifier("first-terminal")
                             if !catalog.workspaces.isEmpty {
@@ -467,7 +467,7 @@ struct ComputerState: View {
                                 .accessibilityValue(Text(verbatim: host.profile.name))
                             }
                         } else {
-                            Button("New Terminal", systemImage: "terminal") { host.openDefault() }
+                            Button("New Terminal", systemImage: "apple.terminal") { host.openDefault() }
                                 .prominentAction()
                                 .accessibilityIdentifier("first-terminal")
                         }

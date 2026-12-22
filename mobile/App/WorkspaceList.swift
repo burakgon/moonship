@@ -481,7 +481,7 @@ struct WorkspaceList: View {
         // made where it is not.
         .inSystemInk {
             $0.alert(
-                Text("Open Session"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+                Text("New Session"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
                 presenting: naming
             ) { id in
                 TextField("Session name", text: $sessionName).literalInput()

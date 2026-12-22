@@ -27,6 +27,8 @@ struct IssueFilter: Equatable {
 
     /// It leaves out some of those of its state.
     var narrow: Bool { who != "all" || label != nil || !search.isEmpty }
+    /// Something else than every open issue was chosen in its menu.
+    var chosen: Bool { state != "open" || who != "all" || label != nil }
 
     func asks(_ root: String, after cursor: String? = nil) -> [String] {
         var words = ["issues", "list", root, "--state", state]

@@ -12,6 +12,7 @@
 "Add a computer" = "Bilgisayar ekle";
 "Add a Note" = "Not Ekle";
 "Add a note" = "Not ekle";
+"Add a Computer" = "Bilgisayar Ekle";
 "Add Computer" = "Bilgisayar Ekle";
 "Add the public key to ~/.ssh/authorized_keys on this computer. Import supports unencrypted Ed25519 OpenSSH and P-256 PEM keys." = "Açık anahtarı bilgisayarınızdaki ~/.ssh/authorized_keys dosyasına ekleyin. Şifrelenmemiş Ed25519 OpenSSH ve P-256 PEM anahtarlarını içe aktarabilirsiniz.";
 "Alerts use live status reports. If iOS suspends the connection, new reports arrive the next time you open Moonship." = "Bildirimler canlı durum bilgisine bağlıdır. iOS bağlantıyı askıya alırsa güncellemeleri Moonship’i tekrar açtığınızda alırsınız.";
@@ -234,8 +235,6 @@
 "Navigation" = "Gezinme";
 "Nearby" = "Yakında";
 "Network" = "Ağ";
-"New Mosh Shell" = "Yeni Mosh Kabuğu";
-"New SSH Shell" = "Yeni SSH Kabuğu";
 "New Terminal" = "Yeni Terminal";
 "Newer" = "Daha yeni";
 "Next" = "Sonraki";
@@ -758,7 +757,7 @@
 "Fold Project" = "Projeyi Katla";
 "Show Project" = "Projeyi Aç";
 "Fold" = "Katla";
-"Show" = "Aç";
+"Show" = "Göster";
 "%lld agents" = "%lld ajan";
 "Agents" = "Ajanlar";
 "Model" = "Model";
@@ -1413,7 +1412,7 @@
 "Shells" = "Kabuklar";
 "New Shell" = "Yeni Kabuk";
 "New Session…" = "Yeni Oturum…";
-"Open Session" = "Oturum Aç";
+"New Session" = "Yeni Oturum";
 "list.shows.working" = "Çalışanlar";
 "list.away.done" = "Bitenler";
 /* The chat's foot: the plane over the field, the field and who answers, the waiting cards, the queue at the conversation's end, Add, About, and where a link opens. */

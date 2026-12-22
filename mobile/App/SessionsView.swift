@@ -207,9 +207,7 @@ struct SessionsView: View {
         let read = self.read?.tool == tool ? self.read : nil
         List {
             Section {
-                Button(host.profile.usesMosh ? "New Mosh Shell" : "New SSH Shell", systemImage: "terminal") {
-                    open(nil, session: "", create: true)
-                }
+                Button("New Shell", systemImage: "apple.terminal") { open(nil, session: "", create: true) }
             }
             Section {
                 Picker("Multiplexer", selection: $tool) {
@@ -231,7 +229,7 @@ struct SessionsView: View {
                             }
                         }
                     }
-                    Button("New Tab", systemImage: "plus.rectangle") { switchTab(nil, current) }
+                    Button("New Tab", systemImage: "plus") { switchTab(nil, current) }
                 } header: {
                     CardTitle(Text(verbatim: current.session))
                 }

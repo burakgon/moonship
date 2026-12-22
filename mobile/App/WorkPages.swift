@@ -180,7 +180,7 @@ struct WorkPageView: View {
                     ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: part)
                 }
             } else {
-                ContentUnavailableView("This session is no longer available", systemImage: "terminal")
+                ContentUnavailableView("This session is no longer available", systemImage: "apple.terminal")
             }
         }
         .environment(\.onSystemGround, true)

@@ -344,10 +344,12 @@ private struct IssuesList: View {
 
     // MARK: The filter
 
-    /// Four rows, each with what it shows now; a row opens its choices.
+    /// Four rows, each with what it shows now; a row opens its choices. Its
+    /// sign is filled while it leaves something out, as the agents' list's.
     private var filters: some View {
         @Bindable var place = place
         let labels = book?.listing?.labels.map(\.name) ?? []
+        let on = place.filter.chosen
         return Menu {
             if fleet.issueProjects.count > 1, let project = place.project {
                 Menu {
@@ -388,8 +390,9 @@ private struct IssuesList: View {
                 }
             }
         } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease")
+            Label("Filter", systemImage: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         }
+        .tint(on ? Brand.blue : nil)
         .disabled(place.project == nil)
         .accessibilityIdentifier("issues-filter")
     }
@@ -478,7 +481,18 @@ private struct IssuesList: View {
             } else if book.listing == nil {
                 ProgressView()
             } else if place.filter.narrow {
-                ContentUnavailableView("No issue fits these filters", systemImage: "line.3.horizontal.decrease")
+                ContentUnavailableView {
+                    Label("No issue fits these filters", systemImage: "line.3.horizontal.decrease.circle")
+                } actions: {
+                    // What is searched for is emptied in its own field.
+                    if place.filter.who != "all" || place.filter.label != nil {
+                        Button("Show All") {
+                            place.filter.who = "all"
+                            place.filter.label = nil
+                        }
+                        .accessibilityIdentifier("issues-filter-all")
+                    }
+                }
             } else {
                 ContentUnavailableView {
                     Label(

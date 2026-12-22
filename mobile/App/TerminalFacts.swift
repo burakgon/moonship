@@ -11,7 +11,7 @@ extension Facts {
         case "done": return "checkmark.circle"
         case "working": return "waveform"
         case "error": return "exclamationmark.triangle"
-        default: return app.isEmpty ? "terminal" : "sparkle"
+        default: return app.isEmpty ? "apple.terminal" : "sparkle"
         }
     }
     /// How it goes, in the words its row in the list has.

@@ -39,14 +39,18 @@ import Testing
 
     @Test func theFilterIsAskedAsTheComputerReadsIt() {
         var filter = IssueFilter()
-        #expect(filter.asks("/w") == ["issues", "list", "/w", "--state", "open"] && !filter.narrow)
+        #expect(filter.asks("/w") == ["issues", "list", "/w", "--state", "open"] && !filter.narrow && !filter.chosen)
         filter = IssueFilter(state: "all", who: "mine", label: "good first issue", search: "safari")
         #expect(
             filter.asks("/w", after: "abc") == [
                 "issues", "list", "/w", "--state", "all", "--mine", "--label", "good first issue", "--search", "safari",
                 "--after", "abc",
             ])
-        #expect(filter.narrow)
+        #expect(filter.narrow && filter.chosen)
+        // Its menu's sign tells of what was chosen there: what is searched
+        // for stands in a field of its own, and those closed are no fewer.
+        #expect(IssueFilter(search: "safari").narrow && !IssueFilter(search: "safari").chosen)
+        #expect(!IssueFilter(state: "closed").narrow && IssueFilter(state: "closed").chosen)
     }
 
     /// The answer to a filter chosen before does not stand under the one

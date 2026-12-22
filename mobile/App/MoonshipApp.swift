@@ -464,7 +464,7 @@ struct PanelContent: View {
     }
 
     private var unavailable: some View {
-        ContentUnavailableView("This session is no longer available", systemImage: "terminal")
+        ContentUnavailableView("This session is no longer available", systemImage: "apple.terminal")
             .sheetTitle("Moonship")
     }
 }

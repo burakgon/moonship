@@ -132,8 +132,9 @@ struct ComputerStand: Equatable {
             case .nothing: nil
             case .connect: "Connect"
             case .signIn: "Sign In"
-            case .verify: "Verify"
-            case .review: "Review"
+            // Its page asks: the answers stand under the question there.
+            case .verify: "Verify…"
+            case .review: "Review…"
             }
         }
     }
@@ -248,12 +249,12 @@ enum ComputerVersion {
     }
 }
 
-/// "Add Computer": the ways to reach one, in one place.
+/// "Add a Computer": the ways to reach one, in one place.
 struct AddComputer: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        Menu("Add Computer", systemImage: "plus") {
+        Menu("Add a Computer", systemImage: "plus") {
             Button("Scan a Code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
                 .accessibilityIdentifier("computer-pair")
             Button("Enter a Code", systemImage: "keyboard") { fleet.panel = .pairingCode }
@@ -290,13 +291,9 @@ struct ComputerFoot: View {
         case .connect: connect(busy: false)
         case .nothing: if host.state == .dialing { connect(busy: true) }
         case .signIn: MainAction("Sign In") { fleet.connectHere(host) }.accessibilityIdentifier("computer-sign-in")
-        // Its page asks: there the answers stand under the question.
         case .verify, .review:
-            if again {
-                MainAction(ComputerStand(host).need == .verify ? "Verify…" : "Review…") {
-                    pages?.open(.computer(host.id))
-                }
-                .accessibilityIdentifier("computer-answer")
+            if again, let title = ComputerStand(host).need.title {
+                MainAction(title) { pages?.open(.computer(host.id)) }.accessibilityIdentifier("computer-answer")
             }
         }
     }

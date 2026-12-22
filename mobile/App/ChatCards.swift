@@ -905,7 +905,8 @@ struct ChatBlocked: View {
                 }
             case .goesOn?:
                 AnswerPair(
-                    plain: Text("Don’t Go On"), main: Text("Go On Now"), plainID: "chat-going-off", mainID: "chat-going-now",
+                    plain: Text("Don’t Go On"), main: Text("Go On Now"), plainID: "chat-going-off",
+                    mainID: "chat-going-now",
                     onPlain: { feed.ask(["do": "go-on", "at": "off"]) }, onMain: { goOnNow() })
             default:
                 if presses.contains(.now) {
