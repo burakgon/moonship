@@ -1863,6 +1863,10 @@ impl Viewer {
         if let Some(pane) = self.panes.get(self.focused).filter(|pane| pane.talk && pane.finding().is_some()) {
             match event {
                 Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } => return false,
+                // Select All is the bar's too, and Copy while something is
+                // selected in it.
+                Event::Command(n) if Command::numbered(*n) == Some(Command::SelectAll) => return false,
+                Event::Copy if self.typed_in().is_some() => return false,
                 Event::Mouse(m) if self.find_bar().is_some_and(|b| b.inside(m.x, m.y)) => return false,
                 event if find_card::gives_way(event) => {
                     let id = pane.id;

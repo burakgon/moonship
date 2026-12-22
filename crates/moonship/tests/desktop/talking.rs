@@ -3576,6 +3576,39 @@ fn what_is_selected_in_a_chat_is_looked_for_in_it_as_it_reads() {
     assert!(scene.lines().any(|l| l.starts_with("find bar ") && l.ends_with(" text Idle frames cost nothing now. Each pane keeps a dirty flag.")), "{scene}");
 }
 
+/// Select All and Copy are of what Find over the conversation looks for, as
+/// over a Terminal, and not of the field below it: other words are typed in
+/// its place. With nothing of it selected, Copy is of what is selected in the
+/// conversation.
+#[test]
+fn select_all_and_copy_are_of_what_find_over_a_chat_looks_for() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    app.ask("commit a draft");
+    app.ask("command 8");
+    see(&mut app, "\nfind bar ");
+    app.ask("commit frames");
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").trim_end(), "ok frames");
+    app.ask("commit pane");
+    let says = |app: &mut App| app.scene().lines().find(|l| l.starts_with("find bar ")).and_then(|l| Some(l.split_once(" text ")?.1.to_owned()));
+    until(|| says(&mut app).as_deref() == Some("pane"));
+    assert_eq!(composer(&mut app), "a draft");
+    // Words selected in the conversation, and Find opened over them.
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nfind bar "));
+    let [x, y, w, _] = rect_of(&app.scene(), "talk-text i5 ");
+    for (kind, to) in [("down", x + 2), ("drag", x + w / 2), ("up", x + w / 2)] {
+        app.ask(&format!("mouse {kind} 0 {to} {}", y + 12));
+    }
+    app.ask("command 8");
+    see(&mut app, "\nfind bar ");
+    assert!(app.ask("copy").starts_with("ok Idle"), "{}", app.scene());
+}
+
 #[test]
 fn an_approval_past_64_kb_is_fetched_whole_before_it_can_be_allowed() {
     let host = Client::new();
