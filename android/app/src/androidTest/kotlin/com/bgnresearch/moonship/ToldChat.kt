@@ -33,9 +33,12 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.text.TextLayoutResult
@@ -49,6 +52,7 @@ import com.bgnresearch.moonship.bridge.Endpoint
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 
 /** A chat that needs no computer: the test tells what its program tells, and what is asked of it is answered at once, with a refusal where the test
@@ -147,6 +151,16 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
         Box(Modifier.fillMaxWidth().height(under).testTag("under"))
     }
 
+    /** What it asks as it waits over a field that is written in: its title alone. */
+    @Composable
+    fun Folded() = Box(Modifier.padding(12.dp)) {
+        when (val ask = room.asks.card) {
+            is ChatAsk.Allow -> AllowCard(room, ask, true, CardKeys(), Modifier) {}
+            is ChatAsk.Question -> QuestionCard(room, ask, true, CardKeys(), Modifier) {}
+            null -> GoingOn(room, true, Modifier) {}
+        }
+    }
+
     /** The conversation: each of its rows under the one before it, as its page draws them. */
     @Composable
     fun Rows() = Column(Modifier.fillMaxSize().background(chatGround()).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
@@ -166,6 +180,27 @@ internal fun SemanticsNodeInteractionsProvider.whole(tag: String): Rect {
     assertTrue("$tag is cut: $seen of $all", seen.height >= all.height - 1.5f && seen.width >= all.width - 1.5f)
     return all
 }
+
+/** Where [card] stands at the foot of a chat, as [ToldChat.Page] draws it: between the head and the field, which is clear of the system's bar, with each
+ * of its [answers] whole in it and none on another. */
+internal fun SemanticsNodeInteractionsProvider.stands(card: String, vararg answers: String): Rect {
+    val asked = whole(card)
+    val field = whole("chat-composer")
+    assertTrue("$card $asked is over the field $field", asked.bottom <= field.top + 1)
+    assertTrue("the field $field is over the system's bar", field.bottom <= whole("under").top + 1)
+    assertTrue("$card $asked is under the head", asked.top >= whole("over").bottom - 1)
+    val all = answers.associateWith { whole(it) }
+    for ((name, at) in all) {
+        assertTrue("$name $at in $card $asked", at.top >= asked.top && at.bottom <= asked.bottom + 1)
+        for ((other, there) in all) if (other != name) assertFalse("$name $at on $other $there", at.deflate(1f).overlaps(there))
+    }
+    return asked
+}
+
+/** What [card] can be answered with, by the names these have for a test. */
+internal fun SemanticsNodeInteractionsProvider.answersOf(card: String): List<String> =
+    onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(card))).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+        .filter { tag -> listOf("allow-main-", "deny-", "standing-", "ask-terminal-", "question-", "chat-going-", "chat-signin-").any(tag::startsWith) }
 
 /** The words in what carries [tag] that are not whole there: shortened, or higher or wider than the place they have. */
 internal fun SemanticsNodeInteractionsProvider.cutIn(tag: String): List<String> =
@@ -199,7 +234,7 @@ internal fun InWindow(width: Dp, height: Dp, text: Float = 1f, language: String?
     val context = remember(own, language) { if (language == null) own else own.createConfigurationContext(settings) }
     CompositionLocalProvider(LocalContext provides context, LocalResources provides context.resources, LocalDensity provides Density(pixel, text),
         LocalWindowInfo provides window, LocalConfiguration provides settings) {
-        Box(Modifier.size(width, height)) { content() }
+        Box(Modifier.size(width, height).testTag("window")) { content() }
     }
 }
 

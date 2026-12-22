@@ -15,14 +15,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
@@ -32,6 +33,7 @@ import com.bgnresearch.moonship.kit.AnswerPair
 import com.bgnresearch.moonship.kit.AskPlane
 import com.bgnresearch.moonship.kit.Hint
 import com.bgnresearch.moonship.kit.Status
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,20 +98,16 @@ internal class CardPiecesTest {
         ui.waitForIdle()
     }
 
-    /** Where [card] stands: between the head and the field, and each of its [answers] whole in it and none on another. */
-    private fun stands(card: String, vararg answers: String): Rect {
-        val asked = ui.whole(card)
-        val field = ui.whole("chat-composer")
-        assertTrue("$card $asked is over the field $field", asked.bottom <= field.top + 1)
-        assertTrue("the field $field is over the system's bar", field.bottom <= ui.whole("under").top + 1)
-        assertTrue("$card $asked is under the head", asked.top >= ui.whole("over").bottom - 1)
-        val all = answers.associateWith { ui.whole(it) }
-        for ((name, at) in all) {
-            assertTrue("$name $at in $card $asked", at.top >= asked.top && at.bottom <= asked.bottom + 1)
-            for ((other, there) in all) if (other != name) assertFalse("$name $at on $other $there", at.deflate(1f).overlaps(there))
-        }
-        return asked
+    private fun stands(card: String, vararg answers: String) = ui.stands(card, *answers)
+    private fun there(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    private fun until(what: () -> Boolean) = ui.waitUntil(5_000) { what() }
+    /** In the moment in which a card comes it takes no press: a finger may have been on its way to what stood there. */
+    private fun press(tag: String) {
+        Thread.sleep(450)
+        ui.onNodeWithTag(tag).performClick()
+        ui.waitForIdle()
     }
+    private fun heard(what: String) = ui.runOnUiThread { chat.heard(what) }
     /** [px] in the measure of that window, which is drawn smaller where the device has no room for it. */
     private fun dp(px: Float) = px * across.value / ui.whole("under").width
 
@@ -136,6 +134,75 @@ internal class CardPiecesTest {
         }
         ui.waitForIdle()
         assertEquals(two.height, stands("going-on", "chat-going-carry", "chat-going-at").height, 2f)
+    }
+
+    /** An approval that is too long for a line comes cut. The rest of it is asked for, and Allow counts once the end of all of it was in view; what does
+     * not come is said and asked for again with the same press, and nothing is allowed meanwhile. */
+    @Test fun anApprovalThatCameCutIsFetchedAndReadBeforeItIsAllowed() {
+        foot(411.dp, 923.dp)
+        ui.runOnUiThread { chat.refuses["item"] = "There is no such item." }
+        ask(approval("a1", 3).put("cut", true))
+        until { there("allow-missed-a1") }
+        ui.runOnUiThread {
+            chat.refuses.clear()
+            chat.wholes["a1"] = approval("a1", 90)
+        }
+        press("allow-main-a1")
+        until { there("allow-more-a1") }
+        assertFalse(there("allow-missed-a1"))
+        press("allow-main-a1")
+        until { !there("allow-more-a1") }
+        assertEquals(emptyList<JSONObject>(), heard("answer"))
+        press("allow-main-a1")
+        until { heard("answer").isNotEmpty() }
+        assertEquals("allow", heard("answer").single().getString("choice"))
+    }
+
+    /** What an agent offers beside the two is answered with what it is: what holds from now on, and a second no. */
+    @Test fun everyAnswerBesideTheTwoGoesAsWhatItIs() {
+        foot(360.dp, 840.dp)
+        fun three(id: String) = approval(id, 2, standing("always", "Always allow cp in this chat"), standing("edits", "Allow Edits for This Chat"))
+            .also { it.getJSONArray("choices").put(JSONObject().put("id", "stop").put("name", "Don’t Allow and Stop").put("no", true)) }
+        for ((n, choice) in listOf("always", "edits", "stop").withIndex()) {
+            ask(three("a$n"))
+            stands("allow-a$n", "deny-a$n", "allow-main-a$n", "standing-always", "standing-edits", "standing-stop")
+            press("standing-$choice")
+            until { heard("answer").size == n + 1 }
+            assertEquals(choice, heard("answer").last().getString("choice"))
+        }
+    }
+
+    /** What an agent asks in its own Terminal alone is answered there, and nowhere else. */
+    @Test fun whatOnlyItsTerminalAnswersLeadsThere() {
+        foot(360.dp, 840.dp)
+        ask(approval("a1", 2).put("choices", JSONArray()).put("action", JSONObject().put("id", "terminal").put("name", "Show Terminal")))
+        stands("allow-a1", "ask-terminal-a1")
+        assertEquals(listOf("ask-terminal-a1"), ui.answersOf("allow-a1"))
+        press("ask-terminal-a1")
+        // Its turn would stop with the change: that is asked first.
+        assertEquals("terminal", ui.runOnUiThread { chat.room.formQuestion })
+        assertEquals(emptyList<JSONObject>(), heard("answer"))
+    }
+
+    /** Questions come one at a time, each at its beginning and with which of them it is; what is chosen for each goes with the last. */
+    @Test fun questionsAreAnsweredOneAfterTheOther() {
+        foot(360.dp, 840.dp)
+        ask(question("c1", "Keep", "Drop").also {
+            it.getJSONArray("questions").put(question("c2", "Tabs", "Min", "Split").getJSONArray("questions").getJSONObject(0).put("id", "q2").put("many", true))
+        })
+        fun place(number: Int) = ui.onNodeWithText(ui.activity.getString(R.string.chat_plan_of, number, 2), useUnmergedTree = true).assertIsDisplayed()
+        place(1)
+        press("choice-keep")
+        press("question-answer")
+        until { there("choice-tabs") }
+        place(2)
+        press("choice-tabs")
+        press("choice-split")
+        assertEquals(emptyList<JSONObject>(), heard("answer"))
+        press("question-answer")
+        until { heard("answer").isNotEmpty() }
+        val given = heard("answer").single().getJSONObject("answers")
+        assertEquals("""["keep"]""" to """["tabs","split"]""", given.getJSONArray("q1").toString() to given.getJSONArray("q2").toString())
     }
 
     /** At the largest text on the narrowest phone all answers are in sight without a scroll, and what they answer still has room to be read in. */
