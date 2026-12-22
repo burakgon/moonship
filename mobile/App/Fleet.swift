@@ -45,6 +45,15 @@ enum Panel: Identifiable {
         }
     }
 
+    /// It comes back once the app is unlocked. What goes for good is asked
+    /// anew, and a password is written anew.
+    var returns: Bool {
+        switch self {
+        case .login, .delete, .close: false
+        default: true
+        }
+    }
+
     var ownsNavigation: Bool {
         switch self {
         // A page of More brings the pages under it.
@@ -106,6 +115,8 @@ final class Fleet {
     let tasksPlace = TasksPlace()
     let issuesPlace = IssuesPlace()
     let morePlace = MorePlace()
+    /// What is being written in the window's sheets and questions.
+    let forms = FormWords()
     /// The place in front: the selection of the window's tab view (0.32).
     /// Only the agents' list and the inbox show the work beside them.
     var homeTab = HomeTab.agents {
@@ -123,7 +134,18 @@ final class Fleet {
         didSet {
             if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
             if panel != nil && pendingClose != nil { cancelClose() }
+            // One that is opened begins at its first page.
+            if !locked, let panel, panel.id != oldValue?.id { forms.pages.path = [] }
+            if locked { behindLock = nil }
         }
+    }
+    /// What stood over the work as the app was locked: its place is empty
+    /// until it is unlocked. Whatever closes a sheet meanwhile closes it too.
+    @ObservationIgnored private var behindLock: Panel?
+
+    /// What this sheet was opened for is done.
+    func close(_ done: Panel) {
+        if panel?.id == done.id || behindLock?.id == done.id { panel = nil }
     }
 
     /// The pages open over a session, such as its changes: the path of the
@@ -636,9 +658,11 @@ final class Fleet {
             if started { try? save() }
             for host in computers { host.active(false) }
             if Preferences.shared.lock {
+                let over = locked ? behindLock : panel
                 locked = true
                 panel = nil
                 picker.source = nil
+                behindLock = over?.returns == true ? over : nil
             }
         case .active:
             suspended = false
@@ -665,13 +689,19 @@ final class Fleet {
                         localizedReason: String(localized: "Unlock Moonship")),
                     let self, self.authentication === context, !finished, !suspended
                 else { return }
-                locked = false
-                start()
-                for host in computers { host.active(true) }
+                unlocked()
             } catch {
                 // Keep the lock screen visible when authentication is cancelled.
             }
         }
+    }
+
+    /// The window goes on where it was locked, with the sheet that was open.
+    func unlocked() {
+        if panel == nil { panel = behindLock }
+        locked = false
+        start()
+        for host in computers { host.active(true) }
     }
 
     /// What an alert of a Terminal's status says. Of a plan's stop, its

@@ -72,9 +72,12 @@ final class MorePages {
     @ObservationIgnored var draft: Draft?
 
     struct Draft: Equatable {
-        let computer: UUID
+        /// Nil where it is a new one's.
+        let computer: UUID?
         let profile: Profile
         let port: String
+        /// The code a new one was read from.
+        var scanned: Pairing?
     }
 
     /// Opens a page over the one in front; one that stands under it already
@@ -458,10 +461,10 @@ struct MoreSheet: View {
     }
 
     let first: First
-    @State private var pages = MorePages()
     /// It was opened because the computer was not reached.
     @State private var waits = false
     @Environment(Fleet.self) private var fleet
+    private var pages: MorePages { fleet.forms.pages }
 
     var body: some View {
         MoreStack(pages: pages) {

@@ -407,7 +407,8 @@ private struct WorkspaceSheet: View {
         .onPreferenceChange(DarkCover.self) { [$darkened] in $darkened.wrappedValue = $0 }
         .presentationDragIndicator(style == .sheet ? .visible : .hidden)
         .privacySensitive()
-        .overlay { if phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
+        // Locked, it is on its way out: nothing of it is seen meanwhile.
+        .overlay { if fleet.locked || phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
     }
 }
 
@@ -447,10 +448,10 @@ struct PanelContent: View {
     private func host(_ id: UUID) -> Computer? { fleet.computers.first { $0.id == id } }
     var body: some View {
         switch panel {
-        case .discover: ComputerEditor(nil, find: true)
+        case .discover: ComputerEditor(nil, find: true, draft: fleet.forms.computer)
         case .pairing: PairingFlow()
         case .pairingCode: PairingFlow(typed: true)
-        case .computer(let id): ComputerEditor(id.flatMap(host))
+        case .computer(let id): ComputerEditor(id.flatMap(host), draft: fleet.forms.computer)
         case .login(let id): if let host = host(id) { SignIn(computer: host) } else { unavailable }
         case .connections: MoreSheet(first: .row(.computers))
         case .connection(let id): MoreSheet(first: .computer(id))

@@ -42,10 +42,18 @@ struct TabQuestions: ViewModifier {
                 guard let host = host(asked.host), host.online else { return }
                 host.perform(.rename(asked.id, name))
             }
-            .onChange(of: renaming.wrappedValue) { _, asked in
-                // The field starts with the name given, empty where the tab follows its program.
-                if let asked { name = host(asked.host)?.facts[asked.id]?.name ?? "" }
+            .onChange(of: renaming.wrappedValue) { before, asked in
+                // The field starts with the name given, empty where the tab follows its program;
+                // after the app lock, which only took the question away, with what was written.
+                if let asked {
+                    name = fleet.forms[.name(asked)] ?? host(asked.host)?.facts[asked.id]?.name ?? ""
+                } else if let before, !fleet.locked {
+                    fleet.forms[.name(before)] = nil
+                    // The tab itself went: nothing is asked of it any more.
+                    if case .rename(before.host, before.id) = fleet.panel { fleet.panel = nil }
+                }
             }
+            .onChange(of: name) { if let asked = renaming.wrappedValue { fleet.forms[.name(asked)] = name } }
             // An alert: a dialog's arrow would point at whatever stands in the
             // middle, another tab's row in the list.
             .alert(
@@ -95,7 +103,7 @@ struct TabQuestions: ViewModifier {
 }
 
 /// A tab a question is about.
-struct TabAsked: Equatable {
+struct TabAsked: Hashable {
     let host: UUID
     let id: TerminalID
 }

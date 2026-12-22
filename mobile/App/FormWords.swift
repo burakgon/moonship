@@ -1,0 +1,36 @@
+import MoonshipBridge
+import SwiftUI
+
+/// What is being written in the window's sheets, questions and forms. The app
+/// lock takes them away, and an alert that is opened closes a sheet: the words
+/// are the window's, and stand in them again. They go once they were used, or
+/// put away by the one who wrote them.
+@MainActor @Observable
+final class FormWords {
+    /// What a field asks for, and of what.
+    enum Field: Hashable {
+        /// The folder of a computer that is opened as a project.
+        case folder(UUID)
+        /// The session of a computer that is made, or gone to by its name.
+        case session(UUID)
+        /// What a tab is called from now on.
+        case name(TabAsked)
+    }
+
+    private var fields = [Field: String]()
+    /// The name and address of a computer, as a sheet has them: of a new one
+    /// where it names none.
+    @ObservationIgnored var computer: MorePages.Draft?
+    /// The pages that one of More's opens over itself in a sheet.
+    let pages = MorePages()
+
+    /// What stands in a field; nil where nothing was written in it.
+    subscript(field: Field) -> String? {
+        get { fields[field] }
+        set { fields[field] = newValue }
+    }
+
+    func binding(_ field: Field) -> Binding<String> {
+        Binding(get: { self[field] ?? "" }, set: { self[field] = $0 })
+    }
+}

@@ -6,14 +6,13 @@ import SwiftUI
 struct AddProject: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
-    @State private var folder = ""
     @State private var error: String?
     @State private var connection: UUID?
     @State private var browsing = false
     @State private var origin = ""
-    @State private var sight = SheetSight()
     @FocusState private var focused: Bool
 
+    private var folder: String { fleet.forms[.folder(host.id)] ?? "" }
     private var valid: Bool {
         (folder.hasPrefix("/") || folder.hasPrefix("~/") || folder == "~")
             && folder.utf8.count <= 4096 && host.canInteract
@@ -38,9 +37,7 @@ struct AddProject: View {
         }
         .navigationTitle("Open Folder").navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(Text(verbatim: fleet.computerName(host)))
-        .closesSheet()
-        .onAppear { sight.lost = false }
-        .onDisappear { sight.lost = true }
+        .closesSheet { fleet.forms[.folder(host.id)] = nil }
         // A path that was written does not go by a slip of the finger.
         .interactiveDismissDisabled(!folder.isEmpty)
         // The folder is written for the computer: reached anew, it is the same.
@@ -50,7 +47,7 @@ struct AddProject: View {
         .navigationDestination(isPresented: $browsing) {
             if let reader, host.connectionID == connection {
                 ProjectFolders(host: host, terminal: reader, folder: origin) { choice in
-                    folder = choice.path
+                    fleet.forms[.folder(host.id)] = choice.path
                     browsing = false
                 }
             } else {
@@ -63,7 +60,7 @@ struct AddProject: View {
         Form {
             Section {
                 TextField(
-                    "Folder on computer", text: $folder,
+                    "Folder on computer", text: fleet.forms.binding(.folder(host.id)),
                     prompt: Text(verbatim: "~/Projects").foregroundStyle(Ink.tertiary)
                 )
                 .literalInput().focused($focused).submitLabel(.done).onSubmit { focused = false }
@@ -105,7 +102,10 @@ struct AddProject: View {
                 guard connection == host.connectionID else { throw WorkspaceIssue.changed }
                 let before = Set((host.projects.catalog?.workspaces ?? []).map(\.id))
                 try await host.projects.update(on: host) { try await $0.addProject(path) }
-                guard !sight.lost else { return }
+                // Put away meanwhile, or written anew: this folder is not what
+                // it waits for any more.
+                guard folder == path else { return }
+                fleet.forms[.folder(host.id)] = nil
                 // The computer spells the home folder out. One that was saved
                 // already is found by its end.
                 let list = host.projects.catalog?.workspaces ?? []

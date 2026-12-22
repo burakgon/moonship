@@ -1,0 +1,271 @@
+import MoonshipBridge
+import SwiftUI
+import XCTest
+
+@testable import Moonship
+
+/// What is being written in a sheet or a question as the app lock falls. One
+/// after another, never beside other tests: the lock is one for the whole app.
+@MainActor
+final class FormWordsTests: XCTestCase {
+    /// How the app stands for the system.
+    @MainActor @Observable fileprivate final class Stand { var phase = ScenePhase.active }
+    private struct Root: View {
+        let fleet: Fleet
+        let stand: Stand
+        var body: some View { WindowRoot(fleet: fleet).environment(\.scenePhase, stand.phase) }
+    }
+
+    /// The app's window with one computer in it, "Office", and its Terminal 1.
+    @MainActor private final class Stage {
+        let fleet = Fleet(windows: ProfileWindows())
+        let computer: ScriptedComputer
+        private let stand = Stand()
+        private let window: UIWindow
+        private let before: UIWindow?
+        private let lock = Preferences.shared.lock
+        var host: Computer { computer.host }
+        var tab: TabAsked { TabAsked(host: host.id, id: 1) }
+
+        init() async throws {
+            for _ in 0..<200 where UIApplication.shared.connectedScenes.isEmpty {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            computer = try await ScriptedComputer([:])
+            var facts = Facts(id: 1)
+            facts.name = "Build"
+            computer.host.facts[1] = facts
+            computer.host.selected = 1
+            fleet.locked = false
+            fleet.started = true
+            fleet.computers = [computer.host]
+            fleet.focused = computer.host.id
+            before = scene.keyWindow
+            window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: Root(fleet: fleet, stand: stand))
+            window.makeKeyAndVisible()
+        }
+
+        func close() {
+            Preferences.shared.lock = lock
+            window.isHidden = true
+            window.rootViewController = nil
+            before?.makeKeyAndVisible()
+            fleet.shutdown()
+            computer.stop()
+        }
+
+        /// Another app is looked at, with the app lock on.
+        func leave() async throws {
+            Preferences.shared.lock = true
+            stand.phase = .background
+            try await until("Something stands over the lock") {
+                self.fleet.locked && self.over == nil && self.fields.isEmpty
+            }
+            XCTAssertNil(fleet.panel)
+        }
+
+        /// It is come back to, and unlocked.
+        func enter() {
+            fleet.suspended = false
+            fleet.unlocked()
+            stand.phase = .active
+        }
+
+        /// Its computer is reached again after that.
+        func reach() async throws {
+            host.disconnect()
+            try await computer.connect()
+        }
+
+        var over: UIViewController? { window.rootViewController?.presentedViewController }
+        /// Every field that is in the window, whatever it stands in.
+        var fields: [UITextField] {
+            func all(_ view: UIView) -> [UITextField] {
+                (view as? UITextField).map { [$0] } ?? view.subviews.flatMap(all)
+            }
+            return all(window)
+        }
+
+        /// The field that shows `prompt` while it is empty, once it is there.
+        func field(_ prompt: String, line: UInt = #line) async throws -> UITextField {
+            try await until("No field asks for “\(prompt)”", line: line) {
+                self.fields.contains { $0.placeholder == prompt }
+            }
+            return try XCTUnwrap(fields.first { $0.placeholder == prompt })
+        }
+
+        /// Writes in a field, in place of what stands in it, once the page
+        /// knows that it has the keys.
+        func write(_ words: String, in field: UITextField) async throws {
+            XCTAssertTrue(field.becomeFirstResponder())
+            try await Task.sleep(for: .milliseconds(100))
+            field.selectAll(nil)
+            field.insertText(words)
+        }
+
+        func until(_ otherwise: String, line: UInt = #line, _ met: () -> Bool) async throws {
+            for _ in 0..<200 where !met() { try await Task.sleep(for: .milliseconds(50)) }
+            guard met() else {
+                XCTFail(otherwise, line: line)
+                throw CancellationError()
+            }
+        }
+    }
+
+    func testANewComputersFormOutlivesTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.panel = .computer(nil)
+        try await stage.write("studio.local", in: stage.field("mac.local"))
+        try await stage.write("sam", in: stage.field("sam"))
+        try await stage.until("It is not the window's") { fleet.forms.computer?.profile.endpoint.user == "sam" }
+
+        try await stage.leave()
+        // The lock falls again where it was not taken away: what stood there is still known.
+        fleet.scene(.background)
+        stage.enter()
+        let address = try await stage.field("mac.local")
+        XCTAssertEqual(address.text, "studio.local")
+        let user = try await stage.field("sam")
+        XCTAssertEqual(user.text, "sam")
+
+        // It has nothing to do with a computer that is there.
+        fleet.panel = .computer(stage.host.id)
+        try await stage.until("The other form shows it") {
+            stage.fields.contains { $0.placeholder == "mac.local" && $0.text == "host.invalid" }
+        }
+        XCTAssertEqual(fleet.forms.computer?.profile.endpoint.host, "studio.local")
+    }
+
+    func testAFoldersPathOutlivesTheAppLockAndAnAlert() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.panel = .addProject(stage.host.id)
+        try await stage.write("~/Projects/moon", in: stage.field("~/Projects"))
+        try await stage.until("It is not the window's") { fleet.forms[.folder(stage.host.id)] == "~/Projects/moon" }
+
+        try await stage.leave()
+        stage.enter()
+        try await stage.reach()
+        let folder = try await stage.field("~/Projects")
+        XCTAssertEqual(folder.text, "~/Projects/moon")
+
+        // An alert that is opened closes the sheet for the session it is about.
+        fleet.panel = nil
+        try await stage.until("The sheet is still there") { stage.over == nil }
+        try await Task.sleep(for: .milliseconds(500))
+        fleet.panel = .addProject(stage.host.id)
+        let again = try await stage.field("~/Projects")
+        XCTAssertEqual(again.text, "~/Projects/moon")
+        XCTAssertNil(fleet.forms[.folder(UUID())])
+    }
+
+    func testATabsNewNameOutlivesTheAppLockAloneAndOnlyInItsQuestion() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        func name() async throws -> UITextField {
+            try await stage.until("The name is not asked for") {
+                (stage.over as? UIAlertController)?.textFields?.isEmpty == false
+            }
+            return try XCTUnwrap((stage.over as? UIAlertController)?.textFields?.first)
+        }
+        fleet.panel = .rename(stage.host.id, 1)
+        let first = try await name()
+        XCTAssertEqual(first.text, "Build")
+        try await stage.write("Deploy", in: first)
+        try await stage.until("It is not the window's") { fleet.forms[.name(stage.tab)] == "Deploy" }
+
+        try await stage.leave()
+        stage.enter()
+        let second = try await name()
+        XCTAssertEqual(second.text, "Deploy")
+
+        // Left without an answer, it is asked anew the next time.
+        fleet.panel = nil
+        try await stage.until("The question is still there") {
+            stage.over == nil && fleet.forms[.name(stage.tab)] == nil
+        }
+        fleet.panel = .rename(stage.host.id, 1)
+        let third = try await name()
+        XCTAssertEqual(third.text, "Build")
+
+        // The tab goes while its name is asked for: the window has its keys again.
+        stage.host.terminals[1] = nil
+        try await stage.until("The question of a tab that went is still asked") { fleet.panel == nil }
+    }
+
+    func testAComputersPageInASheetComesBackWhereItWas() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.panel = .connection(stage.host.id)
+        fleet.forms.pages.open(.address(stage.host.id))
+        try await stage.write("studio.local", in: stage.field("mac.local"))
+        try await stage.until("It is not the window's") {
+            fleet.forms.pages.draft?.profile.endpoint.host == "studio.local"
+        }
+
+        try await stage.leave()
+        stage.enter()
+        let address = try await stage.field("mac.local")
+        XCTAssertEqual(address.text, "studio.local")
+        XCTAssertEqual(fleet.forms.pages.path, [.address(stage.host.id)])
+
+        // Another sheet begins at its first page.
+        fleet.panel = .settings
+        XCTAssertTrue(fleet.forms.pages.path.isEmpty)
+    }
+
+    /// The browser covers the screen, and a picture of its page the browser.
+    func testWordsOnAPictureOfAPageOutliveTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let (fleet, browser) = (stage.fleet, stage.host.browser)
+        let picture = Capture(image: UIGraphicsImageRenderer(size: CGSize(width: 9, height: 9)).image { _ in })
+        picture.note = "Too close to the edge"
+        fleet.panel = .browser(stage.host.id)
+        try await stage.until("The browser is not there") { stage.over != nil }
+        browser.capture = picture
+        try await stage.until("The picture is not there") { stage.over?.presentedViewController != nil }
+
+        try await stage.leave()
+        stage.enter()
+        try await stage.until("The picture is not there again") { stage.over?.presentedViewController != nil }
+        XCTAssertTrue(browser.capture === picture && picture.note == "Too close to the edge")
+    }
+
+    func testASheetThatHasNothingToAskAnyMoreStaysAwayAfterTheLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        func after(_ panel: Panel, _ meanwhile: () -> Void = {}) async throws -> String? {
+            fleet.panel = panel
+            try await stage.leave()
+            meanwhile()
+            stage.enter()
+            try await stage.until("The window is not in front") { fleet.acceptsNavigation }
+            defer { fleet.panel = nil }
+            return fleet.panel?.id
+        }
+        let folder = Panel.addProject(stage.host.id)
+        let still = try await after(folder)
+        XCTAssertEqual(still, folder.id)
+        // The computer answers that the folder is opened.
+        let answered = try await after(folder) { fleet.close(folder) }
+        XCTAssertNil(answered)
+        // A password is written anew, and what goes for good is asked anew.
+        for question in [Panel.login(stage.host.id), .close(stage.host.id, 1)] {
+            let left = try await after(question)
+            XCTAssertNil(left)
+        }
+        // Another window lets the computer go.
+        let gone = try await after(folder) { fleet.synchronize([]) }
+        XCTAssertNil(gone)
+    }
+
+}

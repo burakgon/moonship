@@ -187,10 +187,10 @@ struct SessionsView: View {
     let host: Computer
     let beside: TerminalID?
     let side: Side?
+    @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     @State private var tool: Multiplexer
     @State private var read: ShellSessions?
-    @State private var name = ""
     @State private var issue: String?
     @State private var revision = UUID()
 
@@ -202,6 +202,7 @@ struct SessionsView: View {
         _tool = State(initialValue: focused?.program ?? host.profile.mode.multiplexer ?? .tmux)
     }
 
+    private var name: String { fleet.forms[.session(host.id)] ?? "" }
     private var current: ShellLayout.Target? {
         guard let front = ShellSessions.front(host), front.program == tool else { return nil }
         return front
@@ -269,7 +270,7 @@ struct SessionsView: View {
                 }
             }
             Section {
-                TextField("Session name", text: $name).literalInput()
+                TextField("Session name", text: fleet.forms.binding(.session(host.id))).literalInput()
                 Button("Create or attach", systemImage: "plus") { open(tool, session: name, create: true) }
                     .disabled(!Multiplexer.valid(name))
             } footer: {
@@ -279,7 +280,7 @@ struct SessionsView: View {
             }
         }
         .disabled(!host.canInteract)
-        .sheetTitle("Sessions and tabs")
+        .sheetTitle("Sessions and tabs") { fleet.forms[.session(host.id)] = nil }
         .onChange(of: tool) { _, _ in revision = UUID() }
         .onChange(of: host.canInteract) { _, connected in if connected { revision = UUID() } }
         .task(id: revision) { await reload() }
@@ -293,6 +294,7 @@ struct SessionsView: View {
 
     /// Opens a shell or a session as a tab of its own.
     private func open(_ program: Multiplexer?, session: String, create: Bool) {
+        fleet.forms[.session(host.id)] = nil
         host.newShell(.init(program: program, session: session), create: create)
         dismiss()
     }

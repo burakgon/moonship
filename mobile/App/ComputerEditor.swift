@@ -18,13 +18,16 @@ struct ComputerEditor: View {
     @State private var find: Bool
     @State private var advanced = false
     @State private var error: String?
+    /// It was saved, or left: nothing is kept of it any more.
+    @State private var done = false
     @FocusState private var field: ConnectionField?
 
     /// `draft`: what was written here before, and is not saved.
     init(_ host: Computer?, find: Bool = false, draft: MorePages.Draft? = nil) {
         self.host = host
         let draft = draft?.computer == host?.id ? draft : nil
-        _find = State(initialValue: find)
+        _find = State(initialValue: find && draft == nil)
+        _scanned = State(initialValue: draft?.scanned)
         _port = State(initialValue: draft?.port ?? String(host?.profile.endpoint.port ?? 22))
         _profile = State(
             initialValue: draft?.profile ?? host?.profile
@@ -35,9 +38,11 @@ struct ComputerEditor: View {
     /// Whether something was written that is not saved.
     private var changed: Bool {
         guard let host else {
-            return [profile.name, profile.endpoint.host, profile.endpoint.user, profile.alternate].contains {
-                !$0.isEmpty
-            }
+            return profile.route != nil
+                || [
+                    profile.name, profile.endpoint.host, profile.endpoint.user, profile.alternate,
+                    profile.firstSession ?? "",
+                ].contains { !$0.isEmpty }
         }
         return edited.name != host.profile.name || edited.automatic != host.profile.automatic
             || edited.alternate != host.profile.alternate || !edited.sameWay(as: host.profile)
@@ -117,17 +122,19 @@ struct ComputerEditor: View {
         .navigationTitle(host == nil ? "Add Computer" : "Name and Address")
         .navigationBarTitleDisplayMode(.inline)
         // Nothing that was written goes by a slip of the finger: until it is
-        // saved the way back is Cancel, a sheet is not drawn away, and the
-        // page has it again when another row was looked at.
+        // saved the way back is Cancel, a sheet is not drawn away, and both
+        // have it again: the page when another row was looked at, the sheet
+        // once the app is unlocked.
         .onChange(of: profile) { keep() }
         .onChange(of: port) { keep() }
+        .onChange(of: scanned) { keep() }
         .navigationBarBackButtonHidden(pushed && changed)
         .interactiveDismissDisabled(changed)
         .toolbar {
             if !pushed || changed {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark", role: .cancel) {
-                        pages?.draft = nil
+                        forget()
                         dismiss()
                     }
                     .labelStyle(.iconOnly).tint(.primary)
@@ -255,8 +262,17 @@ struct ComputerEditor: View {
     // MARK: Saving
 
     private func keep() {
-        guard let host, pushed else { return }
-        pages?.draft = changed ? .init(computer: host.id, profile: profile, port: port) : nil
+        guard !done else { return }
+        store(changed ? .init(computer: host?.id, profile: profile, port: port, scanned: scanned) : nil)
+    }
+
+    private func forget() {
+        done = true
+        store(nil)
+    }
+
+    private func store(_ draft: MorePages.Draft?) {
+        if pushed { pages?.draft = draft } else { fleet.forms.computer = draft }
     }
 
     private func save() {
@@ -273,7 +289,7 @@ struct ComputerEditor: View {
                 return
             }
             fleet.scheduleSave()
-            pages?.draft = nil
+            forget()
             leave(host)
         } else {
             if scanned != nil, draft.mode == .moonship, draft.route == nil {
@@ -282,12 +298,16 @@ struct ComputerEditor: View {
                 // Another window can also have saved the computer in the meantime.
                 switch fleet.pairingMatch(card) {
                 case .saved, .differentIdentity:
-                    do { try fleet.acceptPairing(card) } catch { self.error = error.localizedDescription }
+                    do {
+                        try fleet.acceptPairing(card)
+                        forget()
+                    } catch { self.error = error.localizedDescription }
                     return
                 case .new: break
                 }
             }
             let target = fleet.add(draft)
+            forget()
             fleet.bring(target)
             fleet.scheduleSave()
             target.connect()
