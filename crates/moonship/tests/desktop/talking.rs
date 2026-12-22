@@ -1308,6 +1308,30 @@ fn a_draft_of_another_device_takes_no_file_of_this_computer() {
     nothing_goes(&mut app, "and at that");
 }
 
+/// What another device calls a long paste is a file of the chat's computer:
+/// its place names another file here, or none. It has no menu that would open
+/// that one, or put what it says in the field to go with the message.
+#[test]
+fn a_draft_of_another_device_opens_no_file_of_this_computer_as_a_paste() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    let notes = host.0.join("notes.txt");
+    std::fs::write(&notes, "for nobody but me").unwrap();
+    let file = format!(r#"{{"path":"{}","name":"Pasted text.txt","type":"text/plain","bytes":17,"pasted":3}}"#, notes.display());
+    phone(&host, &id, Some(("phone-1", &format!(r#"look at this","files":[{file}],"by":"phone"#))));
+    until(|| written(&app.scene()).is_some_and(|written| written.starts_with("look at this | files Pasted text")));
+    see(&mut app, "\ntalk-dock unfile-0 ");
+    let [x, y, _, height] = app.place_of("talk-dock unfile-0");
+    app.ask(&format!("click {} {}", x - 40, y + height / 2));
+    assert!(app.menu().is_empty(), "{}", app.scene());
+    assert_eq!(app.ask("links").trim(), "ok");
+    assert_eq!(written(&app.scene()).as_deref(), Some("look at this | files Pasted text.txt"));
+    app.click("talk-dock unfile-0");
+    until(|| written(&app.scene()).as_deref() == Some("look at this"));
+}
+
 /// Waits until a phone that reaches the chat of `terminal` is told a
 /// draft that says `words`, and tells what it was told instead.
 #[track_caller]

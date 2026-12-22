@@ -1861,13 +1861,7 @@ impl Talk {
             Press::MarkUp(n) => self.mark_up_file(n),
             Press::Filed(n) => {
                 let Some(file) = self.composer.files.get(n) else { return };
-                let mut lines = vec![];
-                if file.pasted.is_some() {
-                    lines.push(("Read It".to_owned(), false, format!("read:{n}")));
-                    lines.push(("Paste as Words".to_owned(), false, format!("unpaste:{n}")));
-                    lines.push((String::new(), false, String::new()));
-                }
-                lines.push(("Remove".to_owned(), false, format!("unfile:{n}")));
+                let lines = chips::file_menu(file, n);
                 let under = self.hit_place(&Press::Filed(n));
                 self.wants.push(Want::Pick(self.terminal, lines, Some(under)));
             }
@@ -1970,12 +1964,12 @@ impl Talk {
                 }
             }
             ("read", Some(n)) => {
-                if let Some(file) = self.composer.files.get(n) {
+                if let Some(file) = self.composer.files.get(n).filter(|f| f.pasted_here()) {
                     self.wants.push(Want::Read(file.path.display().to_string()));
                 }
             }
             ("unpaste", Some(n)) => {
-                let Some(file) = self.composer.files.get(n) else { return };
+                let Some(file) = self.composer.files.get(n).filter(|f| f.pasted_here()) else { return };
                 match std::fs::read_to_string(&file.path) {
                     // The file stays where the field has no room for it.
                     Ok(words) if !self.composer.editor.insert(&words) => self.composer.warning = Some("A message says at most 1 MB.".into()),

@@ -3,6 +3,7 @@
 //! kept as a file of its own; how what stands in the field is kept as a
 //! draft, put aside (parked) and filled from outside.
 
+use crate::app::attached::File;
 use crate::chat::js::J;
 use std::path::PathBuf;
 
@@ -289,6 +290,19 @@ pub fn files_told(told: &J) -> Vec<J> {
     told.arr("files").iter().filter(|file| file.get("local").is_none()).cloned().collect()
 }
 
+/// What the menu of the message's file `n` offers: a long paste is read, or
+/// put in the field as words, where it is on this computer.
+pub fn file_menu(file: &File, n: usize) -> Vec<(String, bool, String)> {
+    let mut lines = vec![];
+    if file.pasted_here() {
+        lines.push(("Read It".to_owned(), false, format!("read:{n}")));
+        lines.push(("Paste as Words".to_owned(), false, format!("unpaste:{n}")));
+        lines.push((String::new(), false, String::new()));
+    }
+    lines.push(("Remove".to_owned(), false, format!("unfile:{n}")));
+    lines
+}
+
 /// Whether a draft says nothing: no words but spaces, no quote, no file.
 pub fn says_nothing(draft: &J) -> bool {
     draft.str("text").is_none_or(|t| t.trim().is_empty()) && draft.arr("quotes").is_empty() && draft.arr("files").is_empty()
@@ -478,6 +492,21 @@ mod tests {
         let told = J::obj().with("text", "Look").with("files", J::Arr(vec![asked, there.clone(), both]));
         assert_eq!(files_told(&told).iter().map(J::text).collect::<Vec<_>>(), [there.text()]);
         assert!(files_told(&J::obj()).is_empty());
+    }
+
+    /// A long paste is read, or put in the field as words, on the computer it
+    /// was pasted on. What another device calls a paste is a file of the
+    /// chat's computer: its place here is another file's.
+    #[test]
+    fn only_a_paste_kept_on_this_computer_is_offered_to_be_read() {
+        let offers = |there, pasted| {
+            let file = File { name: "Pasted text.txt".into(), kind: "text/plain".into(), bytes: 3, path: "/w/pasted.txt".into(), id: None, sent: 0, failed: None, asking: None, there, pasted };
+            file_menu(&file, 2).into_iter().map(|(words, _, key)| format!("{words} {key}")).collect::<Vec<_>>()
+        };
+        assert_eq!(offers(false, Some(40)), ["Read It read:2", "Paste as Words unpaste:2", " ", "Remove unfile:2"]);
+        for (there, pasted) in [(true, Some(40)), (true, None), (false, None)] {
+            assert_eq!(offers(there, pasted), ["Remove unfile:2"]);
+        }
     }
 
     #[test]

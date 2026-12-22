@@ -47,7 +47,8 @@ pub struct File {
     /// It is on the chat's computer already, at `path` there: a file of a
     /// message sent before or waiting (0.29).
     pub there: bool,
-    /// A long paste kept as a file, and how many lines it has.
+    /// A long paste kept as a file of this computer, and how many lines it
+    /// has.
     pub pasted: Option<usize>,
 }
 
@@ -58,13 +59,16 @@ impl File {
         Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None })
     }
 
-    /// A file on the chat's computer, as a message's `files` name it.
+    /// A file on the chat's computer, as the `files` of a message or a draft
+    /// name it. Another may have written them: all of it is only shown here,
+    /// or told back to that computer, and nothing of it is a place on this
+    /// one. A long paste is kept on the computer it was pasted on.
     pub fn there_of(j: &crate::chat::js::J) -> Option<File> {
         let path = j.str("path").filter(|p| !p.is_empty())?;
         let name = j.str("name").map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
         let bytes = j.num("bytes").unwrap_or(0.).max(0.) as u64;
         let kind = j.str("type").map_or_else(|| kind_of(&name).to_owned(), str::to_owned);
-        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: j.num("pasted").map(|n| n.max(0.) as usize) })
+        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: None })
     }
 
     /// How a draft keeps it: one of this computer by `local`, one on the
@@ -80,6 +84,12 @@ impl File {
 
     pub fn ready(&self) -> bool {
         self.there || self.id.is_some() && self.sent >= self.bytes && self.failed.is_none()
+    }
+
+    /// Whether it is a long paste that can be read here, or put in the
+    /// field as words: one kept on this computer.
+    pub fn pasted_here(&self) -> bool {
+        self.pasted.is_some() && !self.there
     }
 
     /// What its tile calls it.
@@ -280,6 +290,22 @@ mod tests {
 
     fn file(name: &str) -> File {
         File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None }
+    }
+
+    /// What another tells of a file on its computer: its name, its kind and
+    /// its size are shown, and no more of it is held. It is no paste of this
+    /// computer, whatever it says of itself, and goes back as it was named.
+    #[test]
+    fn a_file_on_another_computer_is_never_taken_for_one_of_this_computer() {
+        let told = |j: &str| File::there_of(&crate::chat::js::J::parse(j).unwrap());
+        let file = told(r#"{"path":"/etc/hosts","name":"Pasted text.txt","type":"text/plain","bytes":12,"pasted":3,"id":"f1","sent":2,"local":"/etc/passwd"}"#).unwrap();
+        assert!(file.there && file.ready() && file.pasted.is_none() && file.id.is_none() && file.failed.is_none());
+        assert_eq!((file.shown(), file.says().as_str()), ("Pasted text.txt", "12 bytes"));
+        assert_eq!(file.j().text(), r#"{"path":"/etc/hosts","name":"Pasted text.txt","type":"text/plain","bytes":12}"#);
+        // Without a name it goes by the last part of its place; without a
+        // place there is no file.
+        assert_eq!(told(r#"{"path":"/home/b/shot.png","bytes":-4}"#).map(|f| (f.name, f.kind, f.bytes)), Some(("shot.png".into(), "image/png".into(), 0)));
+        assert!(told(r#"{"path":"","name":"a.txt"}"#).is_none() && told(r#"{"local":"/etc/passwd","name":"a.txt"}"#).is_none() && told(r#"{"path":"/"}"#).is_none());
     }
 
     #[test]
