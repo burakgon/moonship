@@ -143,6 +143,20 @@ Chrome settings and extension tabs can be shown, navigated and closed.
 Their privileged documents do not accept agent scripts or input.
 Any program in a Moonship terminal can access open pages, including form
 contents and authenticated sites. Use a separate browser for private work.
+
+Chromium draws no page that cannot be seen: behind another tab, under
+another App's window or on a locked screen. From when a page could be drawn
+until it was, Chromium drops every press and key, and DevTools still answers
+as if the page had them. So an agent's input waits for the first frame of
+what the page holds. On macOS the page counts as seen for that, through
+DevTools' focus emulation, until a minute after the agent's last command; on
+Linux it wakes for each command and rests a second after. It counts as seen
+before it is asked, so that what is loaded in between is seen from its
+start. A page that waits for its stylesheet is not drawn either, and takes
+input: after five seconds without a frame the input is sent, and the page's
+own event counts tell whether it was taken. A press is sent once and never
+again: one that went into an embedded frame is not in those counts.
+
 While an agent works with a page, its tab shows the agent's star and the
 name of the verified Terminal's program, from the Sidebar's agent
 report. The name is advisory. A Helper can inherit its opener's name.

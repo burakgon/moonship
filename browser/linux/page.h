@@ -102,6 +102,8 @@ struct Page : std::enable_shared_from_this<Page> {
   // Only the pages the window shows are attached. The others sleep and
   // keep no pixels.
   bool attached = false, awake = false, tools = false, internal = false, closing = false;
+  // It has rested since an agent's input last waited for it.
+  bool rested = false;
   int width = kDefaultWidth, height = kDefaultHeight - kToolbar;
   double scale = 1, zoomLevel = 0;
   GdkTexture *texture = nullptr, *popup = nullptr;
@@ -115,6 +117,9 @@ struct Page : std::enable_shared_from_this<Page> {
   int commands = 0;
   unsigned long rest = 0;
 
+  // What the page had counted of presses and keys before the one it is given
+  // undrawn: that is told as done if the page counted it.
+  Json undrawn;
   std::string objectGroup;
   int picked = 0;
   bool picking = false;
@@ -152,12 +157,15 @@ struct Page : std::enable_shared_from_this<Page> {
   void received(const Json &result, const std::string &error);
   void observe(const std::string &event, const Json &info);
   void run(const std::vector<std::string> &arguments, Response reply);
+  void act(const std::vector<std::string> &arguments);
   void finish(const std::string &data, const std::string &error);
   void result(const Json &value);
   bool send(const char *method, const Json &params);
   void call(const char *method, const Json &params, Completion done);
   void simple(const char *method, const Json &params);
   void evaluate(const std::string &expression, std::function<void(const Json &)> done);
+  void own(const std::string &expression, std::function<void(const Json &)> done);
+  void whenDrawn(std::function<void(const Json &undrawn)> act, int again);
   void waitFor(const std::string &selector, bool any, bool text);
   void point(const Json &point, bool hover);
   void element(const std::string &selector, const std::string &action, const std::string &value);

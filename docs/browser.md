@@ -216,6 +216,12 @@ moonship browser list
   the only page shown, which it may only read. Use the number to act on a
   page another Terminal opened.
 - `browser show <page>` brings a page in front.
+- An agent's clicks, keys and scrolling reach a page behind another too. No
+  page is drawn while it cannot be seen, and none takes input before it was
+  drawn once: so the page counts as seen while the agent works with it and
+  shortly after, on macOS for a minute, and the input waits for its first
+  frame. If none comes within five seconds, as while a stylesheet is long in
+  coming, the input is sent, and told as done only if the page took it.
 - `browser picked`, `browser feedback` and `browser attachment` read what
   you pointed at or shared. On macOS, `browser elements <page>` reads the
   elements you pointed at one after another and have not sent yet: each

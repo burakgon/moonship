@@ -45,7 +45,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
+            "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
         )
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -72,6 +72,21 @@ for (const type of ['mousedown','click'])
 </script>""", "text/html")
         elif self.path in ("/", "/next"):
             self.reply(DOC, "text/html")
+        elif self.path.startswith("/later?"):
+            # Once a page that rests a second after its last command is asleep.
+            time.sleep(1.5)
+            name = self.path.partition("?")[2]
+            style = "<link rel=stylesheet href=/slow.css>" if name == "unstyled" else ""
+            self.reply(f"""<!doctype html><meta charset=utf-8><title>{name}</title>
+<script>
+got = [];
+for (const type of ['click','keydown'])
+    addEventListener(type, e => got.push(e.type), true);
+</script>
+<style>body{{height:4000px}}</style>{style}<input id=name autocomplete=off>""".encode(), "text/html")
+        elif self.path == "/slow.css":
+            self.server.styled.wait(20)
+            self.reply(b"", "text/css")
         else:
             self.send_error(404)
 
@@ -1119,6 +1134,24 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert run("eval", popup, "localStorage.check") == "shared"
         strip = re.findall(r"^tab (\d+) ", scene(), re.M)
         assert strip.index(key(popup)) == strip.index(key(tab)) + 1, strip
+        # Behind its page now. Chromium draws no page that cannot be seen, nor
+        # what it loads there, and until it has drawn that it drops each press
+        # and key and answers as if the page had them.
+        run("show", tab)
+        # One that waits for its stylesheet is not drawn either, but takes them.
+        for name, event, act in (
+            ("unstyled", "click", ["click", popup, "#name"]),
+            ("click", "click", ["click", popup, "#name"]),
+            ("keydown", "keydown", ["key", popup, "End"]),
+        ):
+            run("eval", popup, f"location = '/later?{name}'")
+            retry(lambda: name in [p["title"] for p in run("list")])
+            run(*act)
+            assert run("eval", popup, "got.join()") == event, name + ": told as done, it never reached the page"
+            httpd.styled.set()
+        run("scroll", popup, "0", "40")
+        retry(lambda: run("eval", popup, "scrollY") > 0)
+        print("A page behind another takes the click, the key and the scroll an agent sends it", flush=True)
         run("close", popup)
         retry(lambda: state()["pages"] == 1)
         second = str(run("open", url))
@@ -1223,6 +1256,7 @@ if __name__ == "__main__":
                 http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server) as httpd, \
                 socket.socket(socket.AF_UNIX) as listener:
             httpd.received = []
+            httpd.styled = threading.Event()
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
             try:
                 exercise(Path(wd).resolve(), cli, httpd, listener, "--window-input" in sys.argv[2:])

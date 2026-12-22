@@ -1368,7 +1368,7 @@ void Page::ensureObserver() { observePage(shared_from_this()); }
 void Page::wake() {
   commands++;
   if (!awake && host) {
-    awake = true;
+    awake = rested = true;
     host->was_hidden(host, 0);
   }
 }

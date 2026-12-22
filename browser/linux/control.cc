@@ -160,7 +160,27 @@ void Page::pickElement() {
   refreshTabs(shared_from_this());
 }
 
+// When the page was loaded, and how many presses, keys and changes of text
+// it counted since. What went into a frame of its own is not in it.
+static const std::string countScript =
+    "[performance.timeOrigin,...['pointerdown','keydown','beforeinput'].map("
+    "e=>performance.eventCounts.get(e)||0)]";
+
 void Page::finish(const std::string &data, const std::string &reason) {
+  if (undrawn.isArray() && reason.empty()) {
+    std::string before = undrawn.dump();
+    undrawn = Json::null;
+    P self = shared_from_this();
+    own(countScript, [self, before, data](const Json &now) {
+      if (now.dump() == before)
+        self->cancel("The page is not drawn yet and may not have taken this. Check it before "
+                     "retrying.");
+      else
+        self->finish(data, "");
+    });
+    return;
+  }
+  undrawn = Json::null;
   if (!objectGroup.empty()) {
     inspection("Runtime.releaseObjectGroup", obj({{"objectGroup", objectGroup}}));
     objectGroup.clear();
@@ -313,6 +333,74 @@ void Page::waitFor(const std::string &selector, bool any, bool inText) {
     else
       retry();
   });
+}
+// What the page says to an expression in Moonship's own world, where its
+// changes to what is read there do not reach: null where it could not be
+// asked.
+void Page::own(const std::string &expression, std::function<void(const Json &)> done) {
+  P self = shared_from_this();
+  call("Page.getFrameTree", Json::object(),
+       [self, expression, done](const Json &tree, const std::string &) {
+         const Json &frame = tree["frameTree"]["frame"]["id"];
+         if (!frame.isString()) {
+           done(Json::null);
+           return;
+         }
+         self->call("Page.createIsolatedWorld",
+                    obj({{"frameId", frame}, {"worldName", "Moonship elements"}}),
+                    [self, expression, done](const Json &world, const std::string &) {
+                      const Json &context = world["executionContextId"];
+                      if (!context.isNumber()) {
+                        done(Json::null);
+                        return;
+                      }
+                      self->call("Runtime.evaluate",
+                                 obj({{"expression", expression},
+                                      {"contextId", context},
+                                      {"awaitPromise", true},
+                                      {"returnByValue", true}}),
+                                 [done](const Json &answer, const std::string &) {
+                                   done(answer["result"]["value"]);
+                                 });
+                    });
+       });
+}
+// A page that rests behind another is not drawn, and neither is what it
+// loads meanwhile. From when that could be drawn until it is, Chromium drops
+// each press and key and still answers as if the page had it. An agent's
+// command wakes the page: `act` waits for what it holds to be drawn once.
+//
+// Where nothing is drawn in five seconds, the page's stylesheet may be long
+// in coming, and it takes input meanwhile. `act` then gets what the page had
+// counted before, to tell whether it did.
+void Page::whenDrawn(std::function<void(const Json &undrawn)> act, int again) {
+  P self = shared_from_this();
+  bool kept = !rested;
+  rested = false;
+  // The second frame begins once the first is made, and a page that was busy
+  // until its time was up gets a moment more for them. One that took a press
+  // or a key since it was woken takes more. Text says nothing: Chromium does
+  // not drop it.
+  own("performance.getEntriesByType('paint').length>0" +
+          (kept ? "||" + countScript + ".slice(1,3).some(n=>n)" : std::string()) +
+          "||new Promise(done=>{setTimeout(()=>setTimeout(()=>done(" + countScript +
+          "),200),4800);requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))})",
+      [self, act, again](const Json &answer) {
+        if (!answer.isNull()) {
+          act(answer.isArray() ? answer : Json::null);
+          return;
+        }
+        // As another page comes in there is for a moment none to ask.
+        if (!again) {
+          self->cancel("Chromium could not reach the page");
+          return;
+        }
+        unsigned long mine = self->generation;
+        after(50, [self, act, again, mine] {
+          if (self->generation == mine)
+            self->whenDrawn(act, again - 1);
+        });
+      });
 }
 void Page::point(const Json &at, bool hover) {
   if (!at.isArray() || at.a.size() != 2 || !at.a[0].isNumber() || !at.a[1].isNumber()) {
@@ -582,6 +670,26 @@ void Page::run(const std::vector<std::string> &args, Response reply) {
     if (p && p->generation == mine)
       p->cancel("Browser command timed out. Check the page before retrying.");
   });
+  static const std::set<std::string> input = {"click", "hover",  "type",  "key",
+                                              "fill",  "select", "scroll"};
+  if (!input.count(op) && !(op == "cdp" && count > 2 && args[2].rfind("Input.", 0) == 0)) {
+    act(args);
+    return;
+  }
+  // Chromium drops no move of the pointer, and does not answer for a wheel
+  // the page did not get.
+  bool dropped = op == "click" || op == "type" || op == "key" || op == "fill";
+  whenDrawn(
+      [self, args, dropped](const Json &undrawn) {
+        self->undrawn = dropped ? undrawn : Json::null;
+        self->act(args);
+      },
+      20);
+}
+void Page::act(const std::vector<std::string> &args) {
+  const std::string op = args.empty() ? "" : args[0];
+  size_t count = args.size();
+  P self = shared_from_this();
   if (count == 2) {
     if (op == "text") {
       evaluate("document.body?.innerText.slice(0,131072)?? ''",

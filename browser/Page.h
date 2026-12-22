@@ -59,6 +59,12 @@ typedef NS_ENUM(unsigned, PageNews) {
 @property(nonatomic) int serial;
 @property(nonatomic, copy) Response response;
 @property(nonatomic) NSUInteger generation;
+// Not 0 while an agent's commands keep the page drawn though it is not seen:
+// another number with each of them.
+@property(nonatomic) NSUInteger awake;
+// What the page had counted of presses and keys before the one it is given
+// undrawn: that is told as done if the page counted it.
+@property(nonatomic, strong) NSArray *undrawn;
 @property(nonatomic, strong) Capture *capture;
 // The profile it was opened in: "default", "private" or a profile's id.
 @property(nonatomic, copy) NSString *profile;

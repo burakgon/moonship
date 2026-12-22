@@ -229,6 +229,12 @@ static NSString *pressGroup(void) {
 // attribute of the copy, srcset, poster and formaction, and what looks like
 // a secret: a key of a known shape, a JSON web token, an Authorization
 // line; addresses lose their query, those in styles too.
+// When the page was loaded, and how many presses, keys and changes of text
+// it counted since. What went into a frame of its own is not in it.
+static NSString *const countScript =
+    @"[performance.timeOrigin,...['pointerdown','keydown','beforeinput'].map("
+    @"e=>performance.eventCounts.get(e)||0)]";
+
 static NSString *const elementScript =
     @"function () { const guard = globalThis.__moonshipGuard; const frameOf = guard ? guard.outside(this) : null;"
     @"const el = frameOf || this; const doc = el.ownerDocument || document, win = doc.defaultView || window;"
@@ -846,6 +852,18 @@ void forgetDeadElementFolders(void) {
 }
 
 - (void)finish:(NSData *)data error:(NSString *)reason {
+  NSArray *before = self.undrawn;
+  self.undrawn = nil;
+  if (before && !reason) {
+    [self own:countScript
+         done:^(id now) {
+           if ([now isEqual:before])
+             [self cancel:@"The page is not drawn yet and may not have taken this. Check it before retrying."];
+           else
+             [self finish:data error:nil];
+         }];
+    return;
+  }
   if (self.objectGroup) {
     [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : self.objectGroup}];
     self.objectGroup = nil;
@@ -1124,6 +1142,129 @@ void forgetDeadElementFolders(void) {
                 retry();
             }];
 }
+// Moonship's own world in a frame, where the page's changes to what is read
+// there do not reach: its context, or why there is none.
+- (void)worldOf:(NSString *)frame done:(void (^)(NSNumber *context, NSString *error))done {
+  if (!frame) {
+    done(nil, nil);
+    return;
+  }
+  [self ask:@"Page.createIsolatedWorld"
+       params:@{@"frameId" : frame, @"worldName" : @"Moonship elements"}
+        limit:16 * 1024
+         done:^(NSDictionary *world, NSString *error) {
+           id context = world[@"executionContextId"];
+           if ([context isKindOfClass:NSNumber.class])
+             done(context, nil);
+           else
+             done(nil, error ?: @"Chromium could not reach the page");
+         }];
+}
+// What the page says to an expression there, nil where it could not be
+// asked. Nothing is heard once the agent's command has ended.
+- (void)own:(NSString *)expression done:(void (^)(id value))done {
+  NSUInteger generation = self.generation;
+  BOOL (^current)(void) = ^BOOL {
+    return self.generation == generation && self.response != nil;
+  };
+  [self frames:^(NSArray<NSString *> *frames) {
+    [self worldOf:frames.firstObject
+             done:^(NSNumber *context, NSString *error) {
+               if (!context) {
+                 if (current())
+                   done(nil);
+                 return;
+               }
+               [self ask:@"Runtime.evaluate"
+                    params:@{
+                      @"expression" : expression,
+                      @"contextId" : context,
+                      @"awaitPromise" : @YES,
+                      @"returnByValue" : @YES
+                    }
+                     limit:16 * 1024
+                      done:^(NSDictionary *answer, NSString *failed) {
+                        if (current())
+                          done(pageObject(answer[@"result"])[@"value"]);
+                      }];
+             }];
+  }];
+}
+// Chromium draws no page that cannot be seen: one behind another tab, under
+// another App's window or on a locked screen. What such a page loads is
+// never drawn, and from when it could be until it is, Chromium drops each
+// press and key and still answers as if the page had it. So a page an agent
+// acts on counts as seen until a minute after the agent's last command, and
+// `act` waits for what it holds to be drawn once. It is asked only when it
+// counts as seen: what is loaded in between is seen from its start. A page
+// that is seen takes input from its first moment, and is left as it is.
+//
+// Where nothing is drawn in five seconds, the page's stylesheet may be long
+// in coming, and it takes input meanwhile, or the screen sleeps, and it does
+// not. `act` then gets what the page had counted before, to tell the two apart.
+- (void)whenDrawn:(void (^)(NSArray *undrawn))act again:(unsigned)again {
+  if (!self.response || !host)
+    return;
+  if (!webDocument(self.address)) {
+    [self cancel:@"This command requires a web page"];
+    return;
+  }
+  NSUInteger generation = self.generation;
+  // As another page comes in there is for a moment none to ask.
+  void (^retry)(void) = ^{
+    if (!again) {
+      [self cancel:@"Chromium could not reach the page"];
+      return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      if (self.generation == generation)
+        [self whenDrawn:act again:again - 1];
+    });
+  };
+  [self own:@"document.hidden"
+       done:^(id hidden) {
+         if (!hidden) {
+           retry();
+           return;
+         }
+         BOOL kept = self.awake != 0;
+         if ([hidden isEqual:@NO] && !kept) {
+           act(nil);
+           return;
+         }
+         [self stayAwake];
+         // The second frame begins once the first is made, and a page that was
+         // busy until its time was up gets a moment more for them. One that
+         // took a press or a key since it counts as seen takes more. Text says
+         // nothing: Chromium does not drop it.
+         NSString *drawn = [NSString
+             stringWithFormat:@"performance.getEntriesByType('paint').length>0%@||new Promise(done=>{"
+                              @"setTimeout(()=>setTimeout(()=>done(%@),200),4800);"
+                              @"requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))})",
+                              kept ? [NSString stringWithFormat:@"||%@.slice(1,3).some(n=>n)", countScript] : @"",
+                              countScript];
+         [self own:drawn
+              done:^(id answer) {
+                if (answer)
+                  act([answer isKindOfClass:NSArray.class] ? answer : nil);
+                else
+                  retry();
+              }];
+       }];
+}
+- (void)stayAwake {
+  static NSUInteger last;
+  NSUInteger turn = self.awake = ++last;
+  [self inspection:@"Emulation.setFocusEmulationEnabled" params:@{@"enabled" : @YES}];
+  __weak Page *weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    Page *page = weak;
+    if (page.awake != turn)
+      return;
+    page.awake = 0;
+    [page inspection:@"Emulation.setFocusEmulationEnabled" params:@{@"enabled" : @NO}];
+  });
+}
 - (void)point:(NSArray *)point hover:(BOOL)hover {
   if (![point isKindOfClass:NSArray.class] || point.count != 2 ||
       ![point[0] isKindOfClass:NSNumber.class] || ![point[1] isKindOfClass:NSNumber.class]) {
@@ -1249,38 +1390,31 @@ void forgetDeadElementFolders(void) {
       }];
       return;
     }
-    if (!frames.count) {
-      [self cancel:@"No matching element. Take a fresh snapshot."];
-      return;
-    }
-    [self ask:@"Page.createIsolatedWorld"
-         params:@{@"frameId" : frames[0], @"worldName" : @"Moonship elements"}
-          limit:16 * 1024
-           done:^(NSDictionary *world, NSString *error) {
-             if (!current())
-               return;
-             id context = world[@"executionContextId"];
-             if (![context isKindOfClass:NSNumber.class]) {
-               [self cancel:error ?: @"Chromium could not reach the page"];
-               return;
-             }
-             [self ask:@"Runtime.evaluate"
-                  params:@{@"expression" : expression, @"contextId" : context, @"objectGroup" : group}
-                   limit:64 * 1024
-                    done:^(NSDictionary *r, NSString *failed) {
-                      if (!current())
-                        return;
-                      NSString *obj = pageText(pageObject(r[@"result"])[@"objectId"], 1024);
-                      if (failed || !obj || r[@"exceptionDetails"]) {
-                        [self cancel:failed
-                                         ?: (r[@"exceptionDetails"]
-                                                 ? @"Invalid selector"
-                                                 : @"No matching element. Take a fresh snapshot.")];
-                        return;
-                      }
-                      use(obj);
-                    }];
-           }];
+    [self worldOf:frames.firstObject
+             done:^(NSNumber *context, NSString *error) {
+               if (!current())
+                 return;
+               if (!context) {
+                 [self cancel:error ?: @"No matching element. Take a fresh snapshot."];
+                 return;
+               }
+               [self ask:@"Runtime.evaluate"
+                    params:@{@"expression" : expression, @"contextId" : context, @"objectGroup" : group}
+                     limit:64 * 1024
+                      done:^(NSDictionary *r, NSString *failed) {
+                        if (!current())
+                          return;
+                        NSString *obj = pageText(pageObject(r[@"result"])[@"objectId"], 1024);
+                        if (failed || !obj || r[@"exceptionDetails"]) {
+                          [self cancel:failed
+                                           ?: (r[@"exceptionDetails"]
+                                                   ? @"Invalid selector"
+                                                   : @"No matching element. Take a fresh snapshot.")];
+                          return;
+                        }
+                        use(obj);
+                      }];
+             }];
   }];
 }
 - (void)key:(NSString *)key {
@@ -1443,6 +1577,8 @@ void forgetDeadElementFolders(void) {
     return;
   }
   self.response = reply;
+  if (self.awake)
+    [self stayAwake];
   NSUInteger generation = ++self.generation;
   __weak Page *weak = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -1450,6 +1586,24 @@ void forgetDeadElementFolders(void) {
     if (p && p.generation == generation)
       [p cancel:@"Browser command timed out. Check the page before retrying."];
   });
+  BOOL input = [@[ @"click", @"hover", @"type", @"key", @"fill", @"select", @"scroll" ] containsObject:op] ||
+               ([op isEqual:@"cdp"] && count > 2 && [args[2] hasPrefix:@"Input."]);
+  if (!input) {
+    [self act:args];
+    return;
+  }
+  // Chromium drops no move of the pointer, and does not answer for a wheel
+  // the page did not get.
+  BOOL dropped = [@[ @"click", @"type", @"key", @"fill" ] containsObject:op];
+  [self whenDrawn:^(NSArray *undrawn) {
+    self.undrawn = dropped ? undrawn : nil;
+    [self act:args];
+  }
+            again:20];
+}
+- (void)act:(NSArray<NSString *> *)args {
+  NSString *op = args.firstObject;
+  NSUInteger count = args.count;
   if (count == 2) {
     if ([op isEqual:@"text"]) {
       [self evaluate:@"document.body?.innerText.slice(0,131072)?? ''"
