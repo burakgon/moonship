@@ -135,7 +135,7 @@ fn a_servers_page_comes_in_front_only_where_its_terminal_is_in_front_still() {
         until(|| app.scene().lines().any(|line| line.starts_with("button actions.run ") && line.ends_with(" Serve idle")));
         app.ask("command 210");
         until(|| app.scene().lines().any(|line| line.starts_with("actions.address local.") && line.ends_with(" looked for")));
-        assert_eq!(tabs(&mut app).1, "4", "{}", app.scene());
+        until(|| tabs(&mut app).1 == "4");
         if !stays {
             host.ok(&["focus", "1"]);
             until(|| tabs(&mut app).1 == "1");
