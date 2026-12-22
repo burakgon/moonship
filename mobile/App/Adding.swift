@@ -21,9 +21,9 @@ enum AddWay: String, CaseIterable, Identifiable {
     var takes: LocalizedStringKey {
         switch self {
         case .scan: "In Moonship on your computer: Settings › Computers and Phones"
-        case .code: "Copied on the computer, pasted here"
+        case .code: "The code you copied on the computer"
         case .nearby: "On this network or Tailscale"
-        case .address: "For SSH: an address, a user name, and a password or key"
+        case .address: "Over SSH, with a password or key"
         }
     }
 

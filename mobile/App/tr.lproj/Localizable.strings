@@ -1840,9 +1840,9 @@
 "Enter an Address" = "Adres Gir";
 "In Moonship on your computer: Settings › Computers and Phones" = "Bilgisayarınızda, Moonship’te: Settings › Computers and Phones";
 "In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…" = "Bilgisayarınızda, Moonship’te: Settings › Computers and Phones › Connect a Phone…";
-"Copied on the computer, pasted here" = "Bilgisayarda kopyalanır, buraya yapıştırılır";
+"The code you copied on the computer" = "Bilgisayarda kopyaladığınız kod";
 "Copy its code there, and paste it here." = "Kodunu orada kopyalayıp buraya yapıştırın.";
-"For SSH: an address, a user name, and a password or key" = "SSH için: adres, kullanıcı adı ve parola ya da anahtar";
+"Over SSH, with a password or key" = "SSH ile, parola ya da anahtarla";
 "From a File…" = "Dosyadan Al…";
 "Code" = "Kod";
 "On this network or Tailscale" = "Bu ağda ya da Tailscale’de";
