@@ -181,7 +181,7 @@ internal class PhonesFourTest : ProjectClient() {
         shot("pull-checks")
     }
 
-    /** Point 7 of section 4: a new task, in its order; More options open. */
+    /** Point 7 of section 4: a new task, in its order, from its name down to what a run does when things go otherwise. */
     @Test fun task() = shooting("task") {
         home()
         tap(HomeTab.Tasks.tag)
@@ -196,10 +196,8 @@ internal class PhonesFourTest : ProjectClient() {
         node("task-name").performScrollTo()
         Thread.sleep(500)
         shot("task-form")
-        node("task-more").performScrollTo()
-        tap("task-more")
+        node("task-catch-up").performScrollTo()
         Thread.sleep(800)
-        node("task-more").performScrollTo()
         shot("task-more-options")
     }
 

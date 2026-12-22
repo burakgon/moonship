@@ -93,7 +93,7 @@ internal class PhonesThreeTest : ProjectClient() {
 
     /** What the computer read of the schedule the form says now. */
     private fun previewed(form: TaskForm) {
-        waitFor("its next runs", 20_000) { form.preview?.let { it.line == form.fields.line() && !it.reading } == true }
+        waitFor("its next runs", 20_000) { form.foreseen != null }
         Thread.sleep(500)
     }
 
@@ -129,12 +129,12 @@ internal class PhonesThreeTest : ProjectClient() {
         ui.activityRule.scenario.recreate()
         Thread.sleep(1_500)
         assertTrue(ui.runOnUiThread { fleet.panel === form })
-        assertEquals("Nightly review", ui.runOnUiThread { form.current().name })
+        assertEquals("Nightly review", ui.runOnUiThread { form.draft.form().name })
         ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         Thread.sleep(1_000)
         ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         Thread.sleep(1_200)
-        assertTrue(ui.runOnUiThread { fleet.panel === form && form.current().words.startsWith("Review what changed") })
+        assertTrue(ui.runOnUiThread { fleet.panel === form && form.draft.form().words.startsWith("Review what changed") })
         // Weekly on chosen days.
         reach("task-kind")
         Thread.sleep(500)
@@ -144,7 +144,7 @@ internal class PhonesThreeTest : ProjectClient() {
         reach("task-day-2")
         reach("task-day-4")
         previewed(form)
-        assertEquals("weekly mon,wed,fri 09:00", ui.runOnUiThread { form.fields.line() })
+        assertEquals("weekly mon,wed,fri 09:00", ui.runOnUiThread { form.draft.line })
         node("task-preview").performScrollTo()
         Thread.sleep(400)
         shot("task-when-weekly")
@@ -156,7 +156,7 @@ internal class PhonesThreeTest : ProjectClient() {
             reach("task-every-minutes")
             node("task-every").performTextReplacement("3")
             previewed(form)
-            assertTrue(ui.runOnUiThread { form.preview?.wrong != null })
+            assertTrue(ui.runOnUiThread { form.foreseen?.wrong != null })
             node("task-preview").performScrollTo()
             shot("task-every-short")
             node("task-every").performTextReplacement("45")
@@ -202,19 +202,20 @@ internal class PhonesThreeTest : ProjectClient() {
             Thread.sleep(600)
             // The profiles that start as a chat.
             reach("task-agent")
-            waitFor("the profiles") { exists("task-agents") }
+            waitFor("the profiles") { exists("picker-claude") }
             Thread.sleep(900)
             shot("task-agents")
-            tap("task-agents-done")
+            tap("task-form-back")
             Thread.sleep(600)
         }
-        reach("task-may-plan")
+        reach("task-may")
+        tap("task-may-plan")
         Thread.sleep(400)
         shot("task-may")
         reach("task-kind")
         tap("task-kind-daily")
         previewed(form)
-        node("task-save").performScrollTo()
+        node("task-catch-up").performScrollTo()
         Thread.sleep(500)
         shot("task-bottom")
         tap("task-save")
@@ -233,8 +234,7 @@ internal class PhonesThreeTest : ProjectClient() {
         val id = ui.runOnUiThread { host.schedule.tasks!!.first { it.optString("name") == "Nightly bench" }.optString("id") }
         ui.runOnUiThread { fleet.open(TaskPage(host, id)) }
         Thread.sleep(1_200)
-        // Under the task's facts, which take the whole of a short screen.
-        node("task-facts").performScrollToNode(hasTestTag("task-edit"))
+        tap("task-menu")
         Thread.sleep(400)
         tap("task-edit")
         waitFor("the form") { fleet.panel is TaskForm }
@@ -248,17 +248,17 @@ internal class PhonesThreeTest : ProjectClient() {
         Thread.sleep(400)
         // Elsewhere meanwhile, as the window would.
         runBlocking(Dispatchers.Main) { host.schedule.save(listOf("tasks", "edit", id, "--name", "Nightly bench of frames")) }
-        reach("task-save")
-        waitFor("refused", 20_000) { form.refused != null && !form.busy }
+        tap("task-save")
+        waitFor("refused", 20_000) { form.draft.why != null && !form.draft.going }
         Thread.sleep(1_000)
-        assertEquals(TaskForm.CHANGED_ELSEWHERE, ui.runOnUiThread { form.refused })
-        assertEquals("Nightly bench of frames", ui.runOnUiThread { form.current().name })
-        assertEquals(60, ui.runOnUiThread { form.fields.limit })
+        assertEquals(TaskWhy.Said(TaskDraft.CHANGED_ELSEWHERE), ui.runOnUiThread { form.draft.why })
+        assertEquals("Nightly bench of frames", ui.runOnUiThread { form.draft.form().name })
+        assertEquals(60, ui.runOnUiThread { form.draft.chosen.limit })
         shot("task-changed-elsewhere")
         tap("task-save")
         waitFor("saved", 30_000) { fleet.panel is TaskPage }
         Thread.sleep(1_200)
-        node("task-facts").performScrollToNode(hasTestTag("task-edit"))
+        node("task-facts").performScrollToNode(hasTestTag("task-says"))
         Thread.sleep(500)
         shot("task-saved")
         val task = ui.runOnUiThread { host.schedule.tasks!!.first { it.optString("id") == id } }
@@ -293,8 +293,8 @@ internal class PhonesThreeTest : ProjectClient() {
         }
         waitFor("the form") { fleet.panel is TaskForm }
         Thread.sleep(2_500)
-        assertEquals(said.text, ui.runOnUiThread { form().current().words })
-        assertTrue(ui.runOnUiThread { form().fields.talk })
+        assertEquals(said.text, ui.runOnUiThread { form().draft.form().words })
+        assertTrue(ui.runOnUiThread { form().draft.chosen.talk })
         shot("task-repeat")
     }
 

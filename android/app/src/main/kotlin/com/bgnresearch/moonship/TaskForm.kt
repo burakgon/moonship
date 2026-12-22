@@ -5,6 +5,9 @@ import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.TASK_LIMIT
 import org.json.JSONObject
 
+/** What a form lacks before its computer can take it. */
+internal enum class TaskLack { Name, Words, Shorter, Conversation, Project, Day }
+
 /** What the form of a scheduled task holds (0.30), as the window's form has it (`crates/moonship/src/app/tasks_page.rs`), and
  * the words of `tasks add` and `tasks edit` made of it. A task's files are not here: a phone names no file of a computer,
  * so a task made here has none and one changed here keeps its own. */
@@ -51,12 +54,16 @@ internal data class TaskFields(
     val overlap: String = "skip",
     val catchUp: Boolean = false,
 ) {
-    /** The schedule as the computer reads it, as the window's form writes it. */
+    /** Its name as the computer keeps it: without the space around it, and no longer than that holds. */
+    val kept: String get() = name.trim().let { if (it.codePointCount(0, it.length) > NAME) it.substring(0, it.offsetByCodePoints(0, NAME)) else it }
+
+    /** The schedule as the computer reads it, as the window's form writes it, and the computer after it: whole hours in hours, so that
+     * the same schedule is the same line. */
     fun line(): String {
         val at = at.trim()
         return when (kind) {
             "once" -> "once ${date.trim()} $at"
-            "every" -> "every $every${if (hours) "h" else "m"}"
+            "every" -> if (!hours && every > 0 && every % 60 == 0) "every ${every / 60}h" else "every $every${if (hours) "h" else "m"}"
             "weekdays" -> "weekdays $at"
             "weekly" -> "weekly ${(0..6).filter { days and (1 shl it) != 0 }.joinToString(",") { DAY_WORDS[it] }} $at"
             "monthly" -> "monthly $day $at"
@@ -65,13 +72,20 @@ internal data class TaskFields(
         }
     }
 
-    /** It can be sent: a name, words within the computer's limit, and a place to run in. */
-    val complete get() = name.isNotBlank() && words.isNotBlank() && words.encodeToByteArray().size <= TASK_LIMIT &&
-        if (talk) agent.isNotEmpty() && conversation.isNotEmpty() else project.isNotEmpty()
+    /** The first of what it lacks: a name, words within the computer's limit, a place to run in and, in a week, a day. */
+    val lack: TaskLack? get() = when {
+        name.isBlank() -> TaskLack.Name
+        words.isBlank() -> TaskLack.Words
+        words.encodeToByteArray().size > TASK_LIMIT -> TaskLack.Shorter
+        talk && (agent.isEmpty() || conversation.isEmpty()) -> TaskLack.Conversation
+        !talk && project.isEmpty() -> TaskLack.Project
+        kind == "weekly" && days == 0 -> TaskLack.Day
+        else -> null
+    }
 
     /** `tasks add`: everything the form says, as the window sends it. */
     fun add(): List<String> = buildList {
-        addAll(listOf("tasks", "add", name.trim(), "--words", words, "--when", line()))
+        addAll(listOf("tasks", "add", kept, "--words", words, "--when", line()))
         if (talk) addAll(listOf("--conversation", agent, conversation))
         else {
             addAll(listOf("--project", project))
@@ -94,7 +108,7 @@ internal data class TaskFields(
     fun edit(id: String, stamp: String, seen: TaskFields): List<String> = buildList {
         addAll(listOf("tasks", "edit", id))
         if (stamp.isNotEmpty()) addAll(listOf("--edited", stamp))
-        if (name.trim() != seen.name.trim()) addAll(listOf("--name", name.trim()))
+        if (kept != seen.kept) addAll(listOf("--name", kept))
         if (words != seen.words) addAll(listOf("--words", words))
         if (line() != seen.line()) addAll(listOf("--when", line()))
         if (talk) {
@@ -125,7 +139,7 @@ internal data class TaskFields(
      * wrote and chose stays, and the rest is as the computer has it now. */
     fun over(before: TaskFields, now: TaskFields): TaskFields {
         var out = now
-        if (name.trim() != before.name.trim()) out = out.copy(name = name)
+        if (kept != before.kept) out = out.copy(name = name)
         if (words != before.words) out = out.copy(words = words)
         if (line() != before.line()) out = out.copy(kind = kind, date = date, at = at, every = every, hours = hours, days = days, day = day, cron = cron)
         if (talk != before.talk || project != before.project || branch.trim() != before.branch.trim() || agent != before.agent ||
@@ -140,7 +154,15 @@ internal data class TaskFields(
         return out
     }
 
+    /** The form as a phone keeps it until it has gone. */
+    fun json(): JSONObject = JSONObject().put("name", name).put("words", words).put("talk", talk).put("project", project).put("branch", branch).put("agent", agent)
+        .put("conversation", conversation).put("title", title).put("profile", profile).put("model", model).put("effort", effort).put("may", may).put("kind", kind)
+        .put("date", date).put("at", at).put("every", every).put("hours", hours).put("days", days).put("day", day).put("cron", cron).put("check", check)
+        .put("limit", limit).put("overlap", overlap).put("catchUp", catchUp)
+
     companion object {
+        /** As many characters of a name the computer keeps. */
+        private const val NAME = 100
         val KINDS = listOf("once", "every", "daily", "weekdays", "weekly", "monthly", "cron")
         val DAY_WORDS = listOf("sun", "mon", "tue", "wed", "thu", "fri", "sat")
         /** What may be chosen, from the least to the most. */
@@ -148,6 +170,16 @@ internal data class TaskFields(
         val OVERLAPS = listOf("skip", "queue", "stop")
         /** The limits the window's form offers, in minutes; 0 is none. */
         val LIMITS = listOf(0, 10, 30, 60, 120, 240, 480, 1440)
+
+        fun restored(row: JSONObject): TaskFields {
+            val plain = TaskFields()
+            return TaskFields(row.optString("name"), row.optString("words"), row.optBoolean("talk"), row.optString("project"), row.optString("branch"),
+                row.optString("agent"), row.optString("conversation"), row.optString("title"), row.optString("profile", plain.profile), row.optString("model"),
+                row.optString("effort"), row.optString("may", plain.may), row.optString("kind", plain.kind), row.optString("date"), row.optString("at", plain.at),
+                row.optInt("every", plain.every), row.optBoolean("hours", plain.hours), row.optInt("days", plain.days), row.optInt("day", plain.day),
+                row.optString("cron", plain.cron), row.optString("check"), row.optInt("limit", plain.limit), row.optString("overlap", plain.overlap),
+                row.optBoolean("catchUp"))
+        }
 
         /** The form of a task as its computer told it (`tasks list`); [today] where it runs other than once. */
         fun of(task: JSONObject, today: String): TaskFields {

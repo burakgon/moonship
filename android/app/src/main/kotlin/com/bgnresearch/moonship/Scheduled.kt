@@ -25,6 +25,9 @@ import org.json.JSONObject
 /** Why a computer did not do what was asked of a task: its own [words], or none where no answer came. */
 internal class TaskRefusal(val words: String?)
 
+/** What a computer reads of a schedule's [line]: the next runs as it words them, or why it cannot be read. */
+internal class TaskPreview(val line: String, val next: List<String> = emptyList(), val wrong: String? = null)
+
 /** One computer's scheduled tasks as its Core keeps and runs them, read with `tasks list` and each task's `tasks history ID`, and what was asked of them since.
  * Run Now, Stop Run, the switch, Duplicate and Delete are a person's to ask: a phone is one.
  *
@@ -236,12 +239,20 @@ internal class TaskBook(
         }
     }
 
-    /** What the computer reads of a schedule (`tasks when LINE`): its words, the line and the next three runs, in its clock's words; the computer's own words where
-     * it is wrong. */
-    suspend fun preview(line: String): JSONObject = ask(arrayOf("tasks", "when", *line.split(' ').toTypedArray()))
+    /** Today by the computer's clock. */
+    fun today(): String = clock.wall(System.currentTimeMillis() / 1000).toLocalDate().toString()
 
-    /** One task as it is now (`tasks show`), as a form takes it anew. */
-    suspend fun show(id: String): JSONObject? = ask(arrayOf("tasks", "show", id)).optJSONObject("task")?.takeIf { it.text("id") == id }
+    /** What the computer reads of a schedule (`tasks when LINE`); null where no answer came. */
+    suspend fun foresee(line: String): TaskPreview? {
+        val next = try {
+            ask(arrayOf("tasks", "when", *line.split(' ').toTypedArray())).optJSONArray("next") ?: return null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return error.remoteWords()?.let { TaskPreview(line, wrong = it) }
+        }
+        return TaskPreview(line, (0 until minOf(next.length(), 3)).mapNotNull { (next.opt(it) as? String)?.take(200) })
+    }
 
     /** `tasks add` or `tasks edit` as a form made them: the task as it is after, or the computer's words where it refused. */
     suspend fun save(args: List<String>): JSONObject? {

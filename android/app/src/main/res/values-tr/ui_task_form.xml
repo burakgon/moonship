@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_make">Görevi Oluştur</string>
+    <string name="task_form_back">Daha önce yazdıklarınız bıraktığınız gibi duruyor. Silmek için çarpıya basın.</string>
+    <string name="task_form_discard">Yazdıklarınız silinsin mi?</string>
+    <string name="task_never">Bir daha çalışmaz</string>
+    <string name="task_never_about">Önünde bir çalıştırma yok: yalnızca Şimdi Çalıştır’a basınca çalışır.</string>
+    <string name="task_lacks_words">Ajanın ne yapacağını yazın.</string>
+    <string name="task_lacks_talk">Bir konuşma seçin.</string>
+    <string name="task_lacks_project">Bir proje seçin.</string>
+    <string name="task_lacks_day">Bir gün seçin.</string>
+    <string name="task_form_silent">Bilgisayar yanıt vermedi. Tekrar deneyin.</string>
+    <string name="task_not_made">“%1$s” oluşturulmadı. %2$s</string>
+    <string name="task_not_saved">“%1$s” görevindeki değişiklikler kaydedilmedi. %2$s</string>
+    <string name="task_form_words">Ajana ne söylenecek?</string>
+    <string name="task_frequency">Sıklık</string>
+    <string name="task_often_every">Dakikada ya da Saatte Bir</string>
+    <string name="task_often_weekly">Haftalık</string>
+    <string name="task_often_cron">Cron Satırı</string>
+    <string name="task_branch_usual">Her zamanki</string>
+    <string name="task_talk_adds">Her çalıştırma ona bir mesaj ekler.</string>
+    <string name="task_check_none">Yok</string>
+    <string name="task_check_says">Önce Denetle, projenin klasöründe çalışan bir komuttur: çalıştırma yalnızca o başarılı olursa gider.</string>
+</resources>

@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,6 +18,8 @@ class TaskFormTest {
         assertEquals("once 2026-12-24 18:30", whenOf(form.copy(kind = "once", date = "2026-12-24", at = "18:30")))
         assertEquals("every 30m", whenOf(form.copy(kind = "every", every = 30, hours = false)))
         assertEquals("every 2h", whenOf(form.copy(kind = "every", every = 2, hours = true)))
+        assertEquals("every 2h", whenOf(form.copy(kind = "every", every = 120, hours = false)))
+        assertEquals("every 0m", whenOf(form.copy(kind = "every", every = 0, hours = false)))
         assertEquals("daily 07:05", whenOf(form.copy(kind = "daily", at = "07:05")))
         assertEquals("weekdays 09:00", whenOf(form))
         assertEquals("weekly sun,mon,wed 09:00", whenOf(form.copy(kind = "weekly", days = 0b0001011)))
@@ -46,13 +49,30 @@ class TaskFormTest {
             "--no-catch-up"), talk.add())
     }
 
-    @Test fun aFormIsWholeOnlyWithANameWordsAndAPlace() {
-        assertTrue(form.complete)
-        assertFalse(form.copy(name = " ").complete)
-        assertFalse(form.copy(words = "\n").complete)
-        assertFalse(form.copy(project = "").complete)
-        assertFalse(form.copy(talk = true).complete)
-        assertFalse(form.copy(words = "é".repeat(8193)).complete)
+    @Test fun whatAFormLacksIsToldOneByOne() {
+        assertNull(form.lack)
+        assertEquals(TaskLack.Name, form.copy(name = " ", words = "").lack)
+        assertEquals(TaskLack.Words, form.copy(words = "\n").lack)
+        assertEquals(TaskLack.Shorter, form.copy(words = "é".repeat(8193)).lack)
+        assertEquals(TaskLack.Project, form.copy(project = "").lack)
+        assertEquals(TaskLack.Conversation, form.copy(talk = true).lack)
+        assertEquals(TaskLack.Day, form.copy(kind = "weekly", days = 0).lack)
+        assertNull(form.copy(kind = "daily", days = 0).lack)
+    }
+
+    @Test fun aNameIsSentAsTheComputerKeepsIt() {
+        val long = "🙂".repeat(120)
+        assertEquals("🙂".repeat(100), form.copy(name = "  $long ").add()[2])
+        // What is beyond that is no change.
+        val kept = form.copy(name = "🙂".repeat(100))
+        assertFalse(kept.copy(name = long).changedSince(kept))
+    }
+
+    @Test fun aFormIsKeptWithAllOfIt() {
+        val all = TaskFields("n", "w", true, "/p", "b", "codex", "c1", "Talk", "codex@work", "m", "high", "full", "monthly", "2026-12-24", "18:30", 15, false, 3, 31, "* * * * *",
+            "make", 0, "stop", true)
+        assertEquals(all, TaskFields.restored(JSONObject(all.json().toString())))
+        assertEquals(TaskFields(), TaskFields.restored(JSONObject()))
     }
 
     private val told = JSONObject("""{"id":"t1","name":"Nightly review","words":"Review what changed today.","files":["f1"],

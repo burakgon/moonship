@@ -142,6 +142,7 @@ internal fun TaskScreen(fleet: Fleet, page: TaskPage) {
             ways.asks.order(host, "remove", id) {
                 // What was written to change it has nothing left to change.
                 (fleet.panel as? TaskForm)?.takeIf { it.host === host && it.id == id }?.cancel()
+                TaskDrafts.of(fleet.app).forget(host.id, id)
                 page.over = true
                 fleet.close(page)
             }
@@ -190,7 +191,7 @@ private fun TaskMenu(fleet: Fleet, page: TaskPage, task: JSONObject, asks: TaskA
     val answers = asking(host, task) != null
     PageMenu("task-menu") {
         group {
-            item(t(R.string.task_edit), G.Pencil, "task-edit", enabled = free) { fleet.open(TaskForm(fleet, host, task)) }
+            item(t(R.string.task_edit), G.Pencil, "task-edit", enabled = free) { fleet.editTask(host, task) }
             item(t(R.string.task_duplicate), G.Copy, "task-duplicate", enabled = free) {
                 asks.order(host, "duplicate", page.id) { copy ->
                     // The copy is the one to go on with, where the person still looks at this one.

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The form a scheduled task is made or changed in: how it goes, and what it asks before. -->
+    <string name="task_make">Make Task</string>
+    <string name="task_form_back">What you wrote before is back, as you left it. The cross discards it.</string>
+    <string name="task_form_discard">Discard what you wrote?</string>
+    <string name="task_never">It does not run again</string>
+    <string name="task_never_about">No run of it is ahead: it would go only when you press Run Now.</string>
+    <!-- Why it did not go. -->
+    <string name="task_lacks_words">Say what the agent is to do.</string>
+    <string name="task_lacks_talk">Choose a conversation for it.</string>
+    <string name="task_lacks_project">Choose a project for it.</string>
+    <string name="task_lacks_day">Choose a day.</string>
+    <string name="task_form_silent">The computer did not answer. Try again.</string>
+    <string name="task_not_made">“%1$s” was not made. %2$s</string>
+    <string name="task_not_saved">The changes to “%1$s” were not saved. %2$s</string>
+    <!-- Its rows. -->
+    <string name="task_form_words">What to say to the agent</string>
+    <string name="task_frequency">How Often</string>
+    <string name="task_often_every">Every Few Minutes or Hours</string>
+    <string name="task_often_weekly">Weekly, on Chosen Days</string>
+    <string name="task_often_cron">As a Cron Line Says</string>
+    <string name="task_branch_usual">The usual one</string>
+    <string name="task_talk_adds">Each run adds a message to it.</string>
+    <string name="task_check_none">None</string>
+    <string name="task_check_says">Check First is a command run in the project’s folder: the run goes only where it succeeds.</string>
+</resources>

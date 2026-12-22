@@ -3,11 +3,14 @@ package com.bgnresearch.moonship.kit
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -16,24 +19,49 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.G
+import com.bgnresearch.moonship.Glyph
+import com.bgnresearch.moonship.group
 import com.bgnresearch.moonship.ink
+import com.bgnresearch.moonship.rule
 import com.bgnresearch.moonship.t
 
 /** What a card holds, row by row. */
@@ -61,17 +89,31 @@ internal fun LazyListScope.card(key: String, @StringRes title: Int? = null, apar
         else SectionTitle(t(title), Modifier.inPage().padding(top = 8.dp, bottom = 2.dp).padding(horizontal = Measure.inset))
     }
     held.forEachIndexed { at, row -> item("$key/${row.key}", "card-row") { Piece(row, first = at == 0, last = at == held.lastIndex) } }
-    if (under != null) item("$key/under", "card-under") {
-        Column(Modifier.inPage().padding(horizontal = Measure.margin + Measure.inset).padding(top = Measure.gap), Arrangement.spacedBy(6.dp), content = under)
+    if (under != null) item("$key/under", "card-under") { Under(under) }
+}
+
+/** A card of a form in a sheet. All of it is there at once, for what is typed in it keeps the keyboard also where it is scrolled out of sight. A sheet has a ground of
+ * its own, and the card is a step above that instead of the plane of a page. */
+@Composable
+internal fun SheetCard(@StringRes title: Int? = null, apart: Dp = 16.dp, under: (@Composable ColumnScope.() -> Unit)? = null, rows: CardRows.() -> Unit) {
+    val held = CardRows().apply(rows).all
+    Column {
+        if (title == null) Spacer(Modifier.height(apart))
+        else SectionTitle(t(title), Modifier.inPage().padding(top = 8.dp, bottom = 2.dp).padding(horizontal = Measure.inset))
+        held.forEachIndexed { at, row -> key(row.key) { Piece(row, first = at == 0, last = at == held.lastIndex, ink.group, ink.rule) } }
+        if (under != null) Under(under)
     }
 }
 
 @Composable
-private fun Piece(row: CardRows.Held, first: Boolean, last: Boolean) {
+private fun Under(notes: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.inPage().padding(horizontal = Measure.margin + Measure.inset).padding(top = Measure.gap), Arrangement.spacedBy(6.dp), content = notes)
+
+@Composable
+private fun Piece(row: CardRows.Held, first: Boolean, last: Boolean, ground: Color = Plane.raised, line: Color = Plane.line) {
     val over = if (first) Measure.corner else 0.dp
     val below = if (last) Measure.corner else 0.dp
-    val line = Plane.line
-    Box(Modifier.inPage().padding(horizontal = Measure.margin).clip(RoundedCornerShape(over, over, below, below)).background(Plane.raised)
+    Box(Modifier.inPage().padding(horizontal = Measure.margin).clip(RoundedCornerShape(over, over, below, below)).background(ground)
         .then(if (last) Modifier else Modifier.drawWithContent {
             drawContent()
             val thick = .75.dp.toPx()
@@ -117,6 +159,111 @@ internal fun OnOff(on: Boolean, modifier: Modifier = Modifier, name: String = ""
 internal fun CardPress(words: String, tag: String = "", onClick: () -> Unit) =
     Box(Modifier.fillMaxWidth().heightIn(min = Measure.target).clickable(role = Role.Button, onClick = onClick).tagged(tag).padding(horizontal = Measure.inset, vertical = 12.dp),
         contentAlignment = Alignment.CenterStart) { NameText(words, color = Brand.word, style = Type.body) }
+
+/** A row whose value is one of several, which a press opens in a menu at its end. */
+@Composable
+internal fun ChoiceRow(name: String, value: String, tag: String = "", enabled: Boolean = true, choices: MenuGroup.() -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        PressRow(name, tag, enabled, Role.DropdownList, { open = true }) { Value(value, G.ChevronsUpDown, enabled) }
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.fillMaxHeight().padding(end = Measure.inset)) { MenuPopup(open, { open = false }) { group(rows = choices) } }
+        }
+    }
+}
+
+/** A row whose value is chosen on a page of its own. */
+@Composable
+internal fun PageRow(name: String, value: String, tag: String = "", enabled: Boolean = true, open: () -> Unit) =
+    PressRow(name, tag, enabled, Role.Button, open) { Value(value, G.ChevronRight, enabled) }
+
+/** A row whose value is set in a question of its own: a day, a time of day. */
+@Composable
+internal fun AskRow(name: String, value: String, tag: String = "", enabled: Boolean = true, ask: () -> Unit) = PressRow(name, tag, enabled, Role.Button, ask, 6.dp) {
+    Text(value, Modifier.clip(CircleShape).background(ink.group).padding(horizontal = 12.dp, vertical = 6.dp), color = if (enabled) ink.text else ink.muted, style = Type.body)
+}
+
+@Composable
+private fun PressRow(name: String, tag: String, enabled: Boolean, role: Role, press: () -> Unit, around: Dp = 12.dp, end: @Composable () -> Unit) {
+    val focus = LocalFocusManager.current
+    // The keyboard goes, and stays away once what was opened is put away again.
+    val whole = Modifier.fillMaxWidth().clickable(enabled, role = role) {
+        focus.clearFocus()
+        press()
+    }
+    WordsAndEnd(Type.body, whole.tagged(tag).padding(horizontal = Measure.inset, vertical = around), gap = 16.dp, end = end) { NameText(name, style = Type.body) }
+}
+
+@Composable
+private fun Value(words: String, sign: G, enabled: Boolean) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    NameText(words, Modifier.weight(1f, fill = false), if (enabled) ink.text else ink.muted, Type.body)
+    Glyph(sign, tint = ink.quiet, size = 16.dp.grown())
+}
+
+/** A row that is typed in: what it is called, and at the end of its line what is written, which goes under the name and over the whole width once it has no room there. It is
+ * one line of text wherever it breaks. The [hint] is what holds where nothing is written. */
+@Composable
+internal fun FieldRow(name: String, field: TextFieldState, hint: String, tag: String = "", enabled: Boolean = true, code: Boolean = false) {
+    val focus = remember { FocusRequester() }
+    val measurer = rememberTextMeasurer()
+    val style = if (code && field.text.isNotEmpty()) Type.code else Type.body
+    // A press beside what is written is meant for it too.
+    val beside = Modifier.pointerInput(Unit) { detectTapGestures { focus.requestFocus() } }
+    Layout({
+        NameText(name, Modifier.clearAndSetSemantics {}, style = Type.body)
+        BasicTextField(field, Modifier.keepsFocus(field, asks = false, focus).semantics { contentDescription = name }.tagged(tag), readOnly = !enabled,
+            inputTransformation = ONE_LINE, textStyle = style.copy(color = if (enabled) ink.text else ink.muted), cursorBrush = SolidColor(Brand.blue),
+            keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5), decorator = { written ->
+                Box {
+                    if (field.text.isEmpty()) Hint(hint)
+                    written()
+                }
+            })
+    }, beside.fillMaxWidth().padding(horizontal = Measure.inset, vertical = 12.dp)) { (label, value), space ->
+        val loose = space.copy(minWidth = 0, minHeight = 0)
+        val called = label.measure(loose)
+        // In one line, with room for the caret behind it.
+        val long = measurer.measure(field.text.toString().ifEmpty { hint }, style, softWrap = false, maxLines = 1).size.width + 4.dp.roundToPx()
+        if (called.width + 16.dp.roundToPx() + long <= space.maxWidth) {
+            // A field takes a width of its own for a few letters, unless it is told otherwise.
+            val written = value.measure(loose.copy(maxWidth = long))
+            val high = maxOf(called.height, written.height)
+            layout(space.maxWidth, high) {
+                called.placeRelative(0, (high - called.height) / 2)
+                written.placeRelative(space.maxWidth - written.width, (high - written.height) / 2)
+            }
+        } else {
+            val written = value.measure(loose)
+            layout(space.maxWidth, called.height + written.height) {
+                called.placeRelative(0, 0)
+                written.placeRelative(0, called.height)
+            }
+        }
+    }
+}
+
+/** A row that is all field, and has no name besides its [hint]: what a thing is called, what is said to somebody. It grows with what is written, within
+ * [lines]. Without [breaks] it is one line of text wherever it breaks, and the keyboard's key goes to what is [next]. */
+@Composable
+internal fun WordsRow(field: TextFieldState, hint: String, tag: String = "", enabled: Boolean = true, lines: IntRange = 1..3, breaks: Boolean = false,
+    focus: FocusRequester = remember { FocusRequester() }, next: (() -> Unit)? = null) =
+    BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus).semantics { contentDescription = hint }.tagged(tag), readOnly = !enabled,
+        inputTransformation = if (breaks) null else ONE_LINE, textStyle = Type.body.copy(color = if (enabled) ink.text else ink.muted), cursorBrush = SolidColor(Brand.blue),
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = if (next == null) ImeAction.Default else ImeAction.Next),
+        onKeyboardAction = next?.let { go -> KeyboardActionHandler { go() } }, lineLimits = TextFieldLineLimits.MultiLine(lines.first, lines.last), decorator = { written ->
+            Box(Modifier.padding(horizontal = Measure.inset, vertical = 12.dp)) {
+                if (field.text.isEmpty()) Hint(hint)
+                written()
+            }
+        })
+
+/** What is pasted with breaks in it is one line all the same, and the return key writes none. */
+private val ONE_LINE = InputTransformation {
+    if (asCharSequence().none { it == '\n' || it == '\r' }) return@InputTransformation
+    if (length == originalText.length + 1) revertAllChanges()
+    else for (at in length - 1 downTo 0) if (charAt(at) == '\n' || charAt(at) == '\r') replace(at, at + 1, " ")
+}
 
 /** What is said under a card, or in one. */
 @Composable

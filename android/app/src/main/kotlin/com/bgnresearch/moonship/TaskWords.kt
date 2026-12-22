@@ -281,13 +281,13 @@ internal fun taskPlace(host: Computer, task: JSONObject, untitled: String): Stri
 }
 
 /** The profile a task's workspace starts its agent with, and its model and effort. */
-internal fun profileWords(host: Computer, task: JSONObject): String {
-    val id = task.text("profile", 256).ifEmpty { "claude" }
-    val profile = host.agentProfiles?.firstOrNull { it.id == id }
-    val agent = profile?.agent ?: id.substringBefore('@')
-    val model = task.text("model", 100)
+internal fun profileWords(host: Computer, task: JSONObject): String = profileWords(host, task.text("profile", 256), task.text("model", 100), task.text("effort", 40))
+
+internal fun profileWords(host: Computer, id: String, model: String, effort: String): String {
+    val profile = host.agentProfiles?.firstOrNull { it.id == id.ifEmpty { "claude" } }
+    val agent = profile?.agent ?: id.ifEmpty { "claude" }.substringBefore('@')
     return visibleText(listOf(profile?.title ?: AgentProgram.told(agent, "")?.label ?: id, host.modelLists[agent]?.firstOrNull { it.id == model }?.title ?: model,
-        task.text("effort", 40).let { if (it.isEmpty()) "" else effortName(it) }).filter { it.isNotEmpty() }.joinToString(" · "))
+        if (effort.isEmpty()) "" else effortName(effort)).filter { it.isNotEmpty() }.joinToString(" · "))
 }
 
 /** What a conversation a task goes on in has now, as the window's page says it, and its colour. */
