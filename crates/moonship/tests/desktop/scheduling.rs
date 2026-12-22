@@ -478,6 +478,38 @@ fn a_saves_answer_leaves_a_new_tasks_form_opened_since_as_it_is() {
     assert!(scene.lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Second thoughts")), "{scene}");
 }
 
+/// Refused once its form was left by Cancel, a new task is said to be not
+/// made, and New Task has it back with why: not before, while it may still
+/// be made.
+#[test]
+fn a_new_task_refused_after_cancel_is_said_and_comes_back() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let mut app = window(&host);
+    new_form(&mut app);
+    app.ask("commit Weekly notes");
+    app.click("tasks field Words");
+    app.ask("commit Sum up the week.");
+    app.click("tasks field At");
+    app.ask("select-all");
+    app.ask("commit 25:00");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks field At ") && line.ends_with(" 25:00")));
+    // Its computer answers only once another form is open.
+    let core = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+    let held = PausedBridge(Some(core));
+    app.at_once(&["click-on tasks button Save".to_owned(), "click-on tasks button Cancel".to_owned(), "command 401".to_owned()]);
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks field Name ") && !line.ends_with(" Weekly notes")));
+    assert!(!app.scene().contains("What you wrote before is back"), "{}", app.scene());
+    drop(held);
+    see(&mut app, "The new task was not made. ");
+    app.ask("command 401");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Weekly notes")));
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("tasks notice Bad ") && line.contains("25:00")), "{scene}");
+}
+
 #[test]
 fn a_saves_answer_never_stamps_another_tasks_form() {
     let host = Client::new();

@@ -1273,14 +1273,15 @@ impl TasksPage {
     /// or the first.
     pub fn new_task(&mut self, waker: &Waker, words: Option<Repeat>) {
         // What was written for one before and left comes back first, unless
-        // it was made since: the one left last, of a computer in the list
-        // now. The others wait for theirs, or for this one to be done.
+        // it was made since or is on its way: the one left last, of a
+        // computer in the list now. The others wait for theirs, or for this
+        // one to be done.
         self.let_go();
         while self.settle_aside(waker) {}
         let last = || {
             UNMADE.with(|kept| {
                 let mut kept = kept.borrow_mut();
-                let (n, at) = kept.iter().enumerate().rev().find_map(|(n, (computer, _))| Some((n, self.sections.iter().position(|s| s.computer == *computer)?)))?;
+                let (n, at) = kept.iter_mut().enumerate().rev().filter_map(|(n, (computer, form))| (!form.going()).then_some((n, computer))).find_map(|(n, computer)| Some((n, self.sections.iter().position(|s| s.computer == *computer)?)))?;
                 Some((at, kept.remove(n).1))
             })
         };
@@ -1335,8 +1336,9 @@ impl TasksPage {
 
     /// Leaves the form for the task it was opened from.
     fn leave(&mut self, waker: &Waker) {
-        // A new task's form left by its own Cancel is not kept.
-        if self.form.as_ref().is_some_and(|form| form.editing.is_some()) {
+        // A new task's form left by its own Cancel is not kept, but for the
+        // answer to a save on its way.
+        if self.form.as_ref().is_some_and(|form| form.editing.is_some() || form.sending.is_some()) {
             self.let_go();
         }
         self.form = None;
