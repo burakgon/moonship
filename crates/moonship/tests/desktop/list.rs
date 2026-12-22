@@ -686,6 +686,35 @@ fn rows_chosen_together_have_a_bar_whose_more_snoozes_or_archives_them_all() {
     assert!(chosen(&mut app).is_none(), "{}", app.scene());
 }
 
+/// A row that is refused leaves the others chosen with it to be put away:
+/// here one deleted elsewhere while the menu stood open.
+#[test]
+fn a_row_refused_leaves_the_others_chosen_with_it_to_be_snoozed() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1280 800");
+    until(|| {
+        let rows = rows(&mut app);
+        rows.contains(&"Search".to_owned()) && rows.contains(&"Draw".to_owned())
+    });
+    for (row, all) in [("Search", "1"), ("Draw", "2")] {
+        press_with_command(&mut app, &format!("workspace local.{row}"));
+        until(|| chosen(&mut app).as_deref() == Some(all));
+    }
+    app.click("button list-chosen-more");
+    until(|| app.menu() == ["Snooze…", "Archive"]);
+    app.choose("Snooze…");
+    until(|| app.menu().first().is_some_and(|item| item.starts_with("In 1 Hour")));
+    let list = host.ok(&["projects", "list"]);
+    let search = list.split(r#"{"id":""#).find(|one| one.contains(r#""name":"Search""#)).unwrap().split('"').next().unwrap();
+    let plan = host.ok(&["projects", "delete", search]);
+    let key = plan.split_once(r#""key":""#).unwrap().1.split('"').next().unwrap();
+    host.ok(&["projects", "delete", search, key]);
+    let hour = app.menu()[0].clone();
+    app.choose(&hour);
+    until(|| app.scene().lines().any(|line| line.starts_with("list-shelf ") && line.ends_with(" Snoozed 1")));
+}
+
 /// The card of the archived workspaces brings one back by the button that
 /// says so, or by its menu, and never by a press beside them; what is typed
 /// while it stands goes to nothing under it.

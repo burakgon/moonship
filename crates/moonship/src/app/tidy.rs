@@ -37,7 +37,7 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
         return ask(connection, &words[..at]);
     }
     let mut stream = connection.stream(false).map_err(|_| connection.unreachable())?;
-    let lost = |_| "This computer did not answer.".to_owned();
+    let lost = |_| SILENT.to_owned();
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;
     wire::send(&mut stream, &Request::List(words.to_vec()).encode()).map_err(lost)?;
     let answer = Reply::decode(&wire::receive(&mut stream, LARGEST_ANSWER).map_err(lost)?);
@@ -55,9 +55,12 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
         Some(Reply::Text { text }) => Ok(text),
         Some(Reply::Failed { reason }) if reason == "malformed request" => Err(format!("{} runs a Moonship before 0.29, which cannot do this.", connection.name())),
         Some(Reply::Failed { reason }) => Err(reason),
-        _ => Err("This computer did not answer.".into()),
+        _ => Err(SILENT.into()),
     }
 }
+
+/// What is said of a computer that was reached and told nothing.
+const SILENT: &str = "This computer did not answer.";
 
 /// The computers whose Core refused `kinds`, by name, while this window
 /// runs.
@@ -70,14 +73,21 @@ fn older() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> 
 const LARGEST_ANSWER: usize = 8 << 20;
 
 /// Asks each in turn on a thread of its own, and tells the first refusal.
+/// One refused leaves the others to be asked, but of a computer that does
+/// not answer: each would take as long again.
 pub fn send(asks: Vec<(Connection, Vec<String>)>, waker: Waker) -> mpsc::Receiver<Result<(), String>> {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("list".into()).spawn(move || {
-        let mut told = Ok(());
+        let (mut told, mut silent) = (Ok(()), Vec::new());
         for (connection, words) in &asks {
+            if silent.contains(&connection.name()) {
+                continue;
+            }
             if let Err(reason) = ask(connection, words) {
-                told = Err(reason);
-                break;
+                if reason == SILENT || reason == connection.unreachable() {
+                    silent.push(connection.name());
+                }
+                told = told.and(Err(reason));
             }
         }
         let _ = tx.send(told);
@@ -154,7 +164,7 @@ impl Notices {
         let told = match rx.try_recv() {
             Ok((_, told)) => told,
             Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => Err("This computer did not answer.".to_owned()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(SILENT.to_owned()),
         };
         self.asking = None;
         match told {
