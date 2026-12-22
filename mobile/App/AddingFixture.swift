@@ -27,6 +27,8 @@
             func value(_ name: String) -> String? {
                 arguments.firstIndex(of: name).flatMap { arguments.dropFirst($0 + 1).first }
             }
+            // What an earlier run was sent is not this one's.
+            try? FileManager.default.removeItem(at: windows.delivery.file)
             if let stand = value("-MoonshipTestPairing") { adding.pair = Adding.standIn(stand) }
             if let words = value("-MoonshipTestPassword"), let lab = Lab.here,
                 let key = try? Credential.importing(lab.key)
@@ -39,6 +41,8 @@
         /// - `pairing`, `code`, `discover`, `tailscale`, `address`: the first
         ///   step of a way. `-MoonshipTestCamera` and `-MoonshipTestNearby` say
         ///   what its camera and its network have;
+        /// - `sent`: a computer that was sent to this phone. It opens by itself
+        ///   where the app would open it; else it waits in the lists;
         /// - `review`, `review-ssh`: what a code says;
         /// - `connecting`, `digits`, `unanswered`, `refused`: its pairing;
         /// - `advanced`: how a new one is reached; `lab`: the lab's own, its
@@ -53,8 +57,15 @@
             case "pairing": addComputer(by: .scan)
             case "code": addComputer(by: .code)
             case "discover", "tailscale":
+                guard step == "discover" || Nearby.names != nil else { return "-MoonshipTestNearby says who is there" }
                 addComputer(by: .nearby)
                 adding.tailscale = step == "tailscale"
+            case "sent":
+                // As it comes over the paired device service.
+                do { try Adding.sample(ssh: true).write(to: windows.delivery.file) } catch {
+                    return error.localizedDescription
+                }
+                lookForDelivered(starting: true)
             case "address": addComputer(by: .address)
             case "advanced":
                 addComputer(by: .address)

@@ -197,13 +197,19 @@ final class Nearby: NSObject, @preconcurrency NetServiceBrowserDelegate, @precon
         /// pictures and tests, which never look around. NAMES, apart by
         /// commas; `+` before one that runs Moonship and announces SSH too,
         /// `*` before one that runs Moonship alone. None: nothing is found.
-        static let sample: [Offer]? = {
+        static let names: [Substring]? = {
             let arguments = ProcessInfo.processInfo.arguments
-            guard let at = arguments.firstIndex(of: "-MoonshipTestNearby") else {
-                return arguments.contains("-MoonshipTestHost") ? [] : nil
-            }
+            guard let at = arguments.firstIndex(of: "-MoonshipTestNearby") else { return nil }
             let names = arguments.dropFirst(at + 1).first.flatMap { $0.hasPrefix("-") ? nil : $0 } ?? ""
-            return names.split(separator: ",").map { name in
+            return names.split(separator: ",")
+        }()
+
+        /// They as this network has them. The lab never looks around.
+        static let sample: [Offer]? = {
+            guard let names else {
+                return ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") ? [] : nil
+            }
+            return names.map { name in
                 let kinds: Set<Offer.Kind> =
                     name.hasPrefix("+") ? [.moonship, .ssh] : name.hasPrefix("*") ? [.moonship] : [.ssh]
                 return Offer(
@@ -231,14 +237,25 @@ enum ComputerDirectory {
         done
         exit 127
         """#
+    #if DEBUG && targetEnvironment(simulator)
+        /// The computer of the lab is the Mac it runs on, whose own Tailscale
+        /// would tell of a real network: only what the lab put there is asked.
+        static let readLabStatus = #"exec "$HOME/.local/bin/tailscale" status --json"#
+    #endif
+
+    private static var status: String {
+        #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") { return readLabStatus }
+        #endif
+        return readStatus
+    }
 
     @MainActor static func online(through host: Computer) async throws -> [TailComputer] {
         guard host.canInspectServices else { throw LinkFailure.untrusted }
         let id = host.connectionID
         let peers: [TailComputer]
         if let service = host.ssh, service.active {
-            let status = try await service.run(readStatus, limit: 4 << 20, seconds: 7)
-            peers = try await parse(status)
+            peers = try await parse(service.run(status, limit: 4 << 20, seconds: 7))
         } else {
             (peers, _) = try await host.readPairedService { direct in
                 let stream = try await direct.open(.directory)

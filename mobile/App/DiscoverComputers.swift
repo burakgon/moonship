@@ -52,6 +52,13 @@ final class Tailnet {
     }
 
     func read(from source: Computer, in fleet: Fleet) {
+        #if DEBUG && targetEnvironment(simulator)
+            if let sample = Self.sample(of: source) {
+                stop()
+                (list, origin, failure) = (sample, source.id, nil)
+                return
+            }
+        #endif
         begin(source.id) { [weak self, weak source, weak fleet] in
             guard let self, let source, let fleet else { return }
             let peers = try await ComputerDirectory.online(through: source)
@@ -87,6 +94,29 @@ final class Tailnet {
             }
         }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+        /// The computers of `-MoonshipTestNearby` as `source` lists them, itself
+        /// first; `+` before one that announces its SSH key.
+        private static func sample(of source: Computer) -> [TailComputer]? {
+            guard let names = Nearby.names else { return nil }
+            func node(_ name: String, _ address: String, key: Bool) -> [String: Any] {
+                [
+                    "Online": true, "HostName": name, "OS": "macOS", "TailscaleIPs": [address],
+                    "sshHostKeys": key ? ["key"] : [],
+                ]
+            }
+            var peers = [String: Any]()
+            for (at, name) in names.enumerated() {
+                peers[String(at)] = node(
+                    name.trimmingCharacters(in: CharacterSet(charactersIn: "+*")), "100.96.1.\(at + 7)",
+                    key: name.hasPrefix("+"))
+            }
+            let own = node(source.profile.name, "100.96.0.4", key: false)
+            let report: [String: Any] = ["BackendState": "Running", "Self": own, "Peer": peers]
+            return (try? JSONSerialization.data(withJSONObject: report)).flatMap { try? TailComputer.online(in: $0) }
+        }
+    #endif
 
     /// Only check saved addresses for which we already hold a pinned mutual
     /// TLS pairing.
