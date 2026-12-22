@@ -360,6 +360,7 @@ final class ChatFeed {
             if item.kind == "step" && item.state == "doing" { running[turn, default: []].append(item) }
             if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) { worked.insert(turn) }
         }
+        let answers = answers(items)
         /// A step and, under it, a sub-agent's work in it: all of it once
         /// opened, the last step while it goes on.
         func lines(_ step: ChatItem) -> [ChatItem] {
@@ -440,12 +441,14 @@ final class ChatFeed {
                 }
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
             case _ where folded:
-                // Folded: only what the person decided, the turn's last words, its failure and its files,
-                // and that it could not be recorded: what to know before taking it back. As the
-                // window: what was cut or begun again, a compaction, a note with its action, and
-                // where what worked is hidden, a step that went wrong.
+                // Folded: only what the person decided, the answer to what they said into it, the turn's
+                // last words, its failure and its files, and that it could not be recorded: what to know
+                // before taking it back. As the window: what was cut or begun again, a compaction, a
+                // note with its action, and where what worked is hidden, a step that went wrong.
                 if ChatAsk.decided(item) { rows.append(.ask(item)) }
-                if item.kind == "text", lastWords[turn?.id ?? ""] == item.id { rows.append(.text(item)) }
+                if item.kind == "text", lastWords[turn?.id ?? ""] == item.id || answers.contains(item.id) {
+                    rows.append(.text(item))
+                }
                 if item.kind == "note" {
                     if item["of"]?.string == "compact" {
                         rows.append(.compacted(item))
@@ -527,6 +530,24 @@ final class ChatFeed {
             out.insert(item, at: last + 1)
         }
         return out
+    }
+
+    /// The agent's first words after each thing said into a running turn: what was asked there is
+    /// answered there, and not in the turn's last words.
+    static func answers(_ items: [ChatItem]) -> Set<String> {
+        var (running, asked) = ("", false)
+        var found = Set<String>()
+        for item in items {
+            switch item.kind {
+            case "turn": (running, asked) = (item.id, false)
+            case "user": asked = item.state != "waiting"
+            case "text" where asked && item.turn == running:
+                found.insert(item.id)
+                asked = false
+            default: break
+            }
+        }
+        return found
     }
 
     /// A finished thought of under five seconds: no work of its own.

@@ -115,6 +115,27 @@ import Testing
             ])
     }
 
+    /// Asked while the agent works, it is answered between two steps: the
+    /// answer stays in sight once the turn is over.
+    @Test func whatWasAskedDuringATurnKeepsItsAnswerOnceTheTurnFolds() {
+        let said: (String, String) -> ChatItem = { id, kind in
+            item(["id": id, "kind": kind, "at": 3, "turn": "t", "text": id, "state": "sent"])
+        }
+        let step: (String) -> ChatItem = { id in
+            item(["id": id, "kind": "step", "at": 3, "turn": "t", "verb": "run", "state": "done"])
+        }
+        let items = [
+            item(["id": "u", "kind": "user", "at": 1, "text": "Go", "state": "sent"]),
+            item(["id": "t", "kind": "turn", "at": 2, "began": 0, "ms": 72000, "end": "done"]),
+            said("a", "text"), step("s1"), said("q1", "user"), step("s2"), said("b", "text"), said("c", "text"),
+            step("s3"), said("q2", "user"), said("q3", "user"), said("d", "text"), step("s4"), said("e", "text"),
+        ]
+        #expect(
+            ids(ChatFeed.rows(items, state: nil, opened: [])) == [
+                "u", "turn-t", "q1", "b", "q2", "q3", "d", "e", "foot-t",
+            ])
+    }
+
     @Test func aTurnThatOnlyAnsweredHasNoLineOfItsOwn() {
         let turn: (Int, String) -> [String] = { ms, end in
             ids(
