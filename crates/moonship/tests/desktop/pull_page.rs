@@ -507,6 +507,47 @@ fn a_name_written_in_the_sidebar_is_the_rows_whatever_page_stands_beside_it() {
     assert!(app.scene().contains("\npr check-0 "), "{}", app.scene());
 }
 
+/// New work or a tab from a row's menu comes in front of the page that was
+/// open, and what is typed is its own.
+#[test]
+fn what_a_rows_menu_opens_comes_in_front_of_the_page_that_was_open() {
+    let host = Client::new();
+    install_in(&host, "gh", GH);
+    at_github(&host);
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["projects", "create", first_workspace(&host.ok(&["projects", "list"])), "Search"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    until(|| app.row("local.Search").is_some());
+    let from_the_menu = |app: &mut App, item: &str| {
+        app.menu_of("workspace local.Search");
+        app.choose(item);
+    };
+    let mut words = String::new();
+    for (command, page) in [(402, "\nissues "), (400, "\ntasks "), (121, "\npulls ")] {
+        app.ask(&format!("command {command}"));
+        see(&mut app, page);
+        from_the_menu(&mut app, "New Workspace from Here…");
+        see(&mut app, "\nnew-workspace page ");
+        assert!(!app.scene().contains(page), "{page:?} stays: {}", app.scene());
+        app.ask("commit Harbor");
+        words += "Harbor";
+        until(|| app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(&format!(" text {words}"))));
+        app.ask(&format!("command {command}"));
+        see(&mut app, page);
+        from_the_menu(&mut app, "New Tab");
+        until(|| !app.scene().contains(page) && app.row("local.Search").is_some_and(|row| row.front));
+    }
+    app.ask("command 81");
+    see(&mut app, "\nnew-workspace page ");
+    from_the_menu(&mut app, "New Tab");
+    until(|| !app.scene().contains("\nnew-workspace page "));
+    app.ask("command 81");
+    until(|| app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(&format!(" text {words}"))));
+}
+
 /// The Pull Requests page with Orbit's two open pull requests read.
 fn pulls_of_orbit(host: &Client) -> App {
     let folder = host.0.join("Orbit");

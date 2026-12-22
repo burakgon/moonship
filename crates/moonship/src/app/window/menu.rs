@@ -1115,6 +1115,12 @@ impl Viewer {
                 | Offer::PageTab(_) | Offer::PageBeside(_)
         );
         if opens {
+            // And of a page, with New Workspace among them unless it is
+            // what opens: what is written on it is there the next time.
+            match &offer {
+                Offer::From(_) => self.close_middle(view),
+                _ => self.leave_pages(view),
+            }
             self.set_aside();
         }
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
