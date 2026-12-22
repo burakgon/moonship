@@ -30,7 +30,6 @@ enum Ink {
         page: (0x727684, 0x7a7a82), column: (0x727684, 0xa4a4ab), chosen: (0x5c606d, 0xc8c8ce))
     static let hover = Color.adaptive(light: 0xe9ebf0, dark: 0x1a1a1d)
     static let focus = Color.adaptive(light: 0xffffff, dark: 0x1c1c1e)
-    static let field = Color.adaptive(light: 0xdcdde1, dark: 0x1c1c1e)
     static let chip = Color.adaptive(light: 0xe4e5ea, dark: 0x1c1c1f)
     static let card = Color.adaptive(light: 0xffffff, dark: 0x161618)
     static let rule = Color.adaptive(light: 0xe4e5e9, dark: 0x262628)
@@ -163,11 +162,6 @@ struct Theme: Codable, Hashable, Identifiable {
     /// OLED, where that is the terminal's black, one card grey for every
     /// sheet, with an edge of its own (`SheetGround`).
     var raisedSheet: Color { background == 0 ? Color(rgb: 0x0b0b0c) : sheet }
-    /// What lies on the terminal's ground (the tab in front, keys, hairlines):
-    /// its text colour mixed into that ground, so it fits every theme.
-    var onGround: Color { Color(rgb: foreground).opacity(0.09) }
-    /// The same under a finger.
-    var held: Color { Color(rgb: foreground).opacity(0.18) }
     var backdrop: Color { Color(rgb: backdropRGB) }
     var muted: Color { Color(rgb: mutedRGB) }
 

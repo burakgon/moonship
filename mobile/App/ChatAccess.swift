@@ -60,8 +60,6 @@ struct ChatAccess: Equatable {
         locked = mode["locked"]?.bool == true
     }
 
-    var shown: String { Self.words.first { $0.kind == current }?.name ?? "" }
-
     /// What it may do unasked in one word, beside the agent's mark at the
     /// field, as something said of it: "Asks", "Edits", "Auto", "Full Access".
     static func word(_ kind: String) -> String {
@@ -94,9 +92,6 @@ struct ChatAccess: Equatable {
     }
 }
 
-/// The choices of what the agent may do, for a menu: each with what it
-/// means for this agent, and Plan First as a switch. Full Access goes
-/// through `full` once.
 /// What the agent may do, as a sheet: each choice with the line that says
 /// what it lets the agent do, before it is chosen (a menu's item on a phone
 /// shows no such line), and Plan First as a switch with its own.
@@ -233,25 +228,6 @@ struct ChatChoiceRow: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}
-
-/// The control's face: a dot in the colour of how much it may do, its word,
-/// and "Plan" while it plans first.
-struct ChatAccessLabel: View {
-    let access: ChatAccess
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(ChatAccess.ink(access.current)).frame(width: 8, height: 8)
-            if !access.shown.isEmpty {
-                Text(verbatim: access.shown).chatFont(size: 14.5).foregroundStyle(Ink.secondary).lineLimit(1)
-            }
-            if access.plan?.on == true {
-                Text("Plan").chatFont(size: 13.5, weight: .semibold).foregroundStyle(Ink.working).fixedSize()
-            }
-        }
-        .frame(minHeight: 36).contentShape(.rect)
     }
 }
 

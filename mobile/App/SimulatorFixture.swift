@@ -351,7 +351,7 @@
                 case "changes": open(.changes, of: id, on: host)
                 case "files", "project": openFiles(of: id, on: host)
                 case "pull": open(.pull, of: id, on: host)
-                case "sessions": panel = .sessions(host.id, id, nil)
+                case "sessions": panel = .sessions(host.id)
                 case "compose":
                     // The field over the keys, in their place.
                     guard let terminal = host.terminals[id], !terminal.showsChatView else { return "no Terminal in front" }

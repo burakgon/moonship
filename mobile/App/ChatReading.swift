@@ -120,14 +120,6 @@ extension ChatFeed {
     var running: [ChatItem] {
         items.filter { $0.kind == "step" && $0.state == "doing" && $0["background"]?.bool == true }
     }
-
-    /// A card that waits for a person inside one of them.
-    var runningAsks: Bool {
-        let inside = Set(running.map(\.id))
-        return (state?.asks ?? []).contains { id in
-            items.first { $0.id == id }.flatMap { $0["in"]?.string }.map(inside.contains) ?? false
-        }
-    }
 }
 
 /// What the agent has under way, on the plane above the field while it
@@ -251,7 +243,7 @@ struct ChatAboutPage: View {
                 Section {
                     if can.contains("mcp") {
                         NavigationLink {
-                            ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: .mcp)
+                            ChatPanelLook(feed: feed, panel: .mcp)
                                 .navigationTitle(Text("MCP Servers")).navigationBarTitleDisplayMode(.inline)
                                 .hidesPlaces()
                         } label: {
@@ -322,7 +314,7 @@ struct ChatAboutPage: View {
         let agent = feed.agentName + (profileTitle.map { " · " + $0 } ?? "")
         if can.contains("status") {
             NavigationLink {
-                ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: .status)
+                ChatPanelLook(feed: feed, panel: .status)
                     .navigationTitle(Text(verbatim: feed.agentName)).navigationBarTitleDisplayMode(.inline)
                     .hidesPlaces()
             } label: {
@@ -377,7 +369,7 @@ struct ChatAboutPage: View {
             .accessibilityElement(children: .combine)
             if can.contains("context") {
                 NavigationLink {
-                    ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: .context)
+                    ChatPanelLook(feed: feed, panel: .context)
                         .navigationTitle(Text("Context")).navigationBarTitleDisplayMode(.inline)
                         .hidesPlaces()
                 } label: {

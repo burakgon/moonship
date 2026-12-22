@@ -160,11 +160,11 @@ private final class StartPickerMarker {}
     }
 }
 
-/// The Usage sheet and the heading's rings (0.27).
+/// What Usage shows of a computer's accounts (0.27).
 @MainActor @Suite struct UsageRules {
     private let english = Bundle(for: UsageMarker.self)
 
-    @Test func theHeadingRingsTheProfilesWithAReadingAndTheSheetSaysWhyOthersAreLeftOut() throws {
+    @Test func usageShowsTheAccountsWithAReadingAndSaysWhyOthersAreLeftOut() throws {
         let profiles = [
             AgentProfile(id: "claude", agent: "claude", title: "Claude Code"),
             AgentProfile(id: "claude@work", agent: "claude", title: "Claude Code · Work", name: "Work"),
@@ -182,14 +182,9 @@ private final class StartPickerMarker {}
             "agy": try reading(#"{"read":100,"problem":"signed out","why":""}"#),
         ]
         #expect(UsageList.shown(profiles, plans: plans).map(\.id) == ["claude", "claude@work"])
-        #expect(UsageList.rings(profiles, plans: plans).map(\.id) == ["claude", "claude@work"])
         #expect(UsageList.leftOut(profiles, plans: plans, bundle: english) == "Pi runs on its own key. Antigravity is not signed in.")
         // The age is of the oldest reading shown.
         #expect(UsageList.read(UsageList.shown(profiles, plans: plans), plans: plans) == 100)
-        // Four rings at most, in the computer's order.
-        let many = (1...6).map { AgentProfile(id: "claude@\($0)", agent: "claude", title: "C \($0)", name: "\($0)") }
-        for profile in many { plans[profile.id] = plans["claude"] }
-        #expect(UsageList.rings(many, plans: plans).map(\.id) == ["claude@1", "claude@2", "claude@3", "claude@4"])
         // Two profiles of one sign-in are one reading, named by the first (0.27).
         let shared = [
             AgentProfile(id: "claude", agent: "claude", title: "Claude Code"),
@@ -201,10 +196,9 @@ private final class StartPickerMarker {}
         plans["claude@two"] = plans["claude@work"]
         plans["agy@two"] = plans["agy"]
         #expect(UsageList.readings(shared).map(\.id) == ["claude", "claude@work", "agy"])
-        #expect(UsageList.rings(shared, plans: plans).map(\.id) == ["claude", "claude@work"])
         #expect(UsageList.leftOut(shared, plans: plans, bundle: english) == "Antigravity is not signed in.")
-        // No reading anywhere: no rings, nothing to say.
-        #expect(UsageList.rings(profiles, plans: [:]).isEmpty && UsageList.leftOut(profiles, plans: [:]).isEmpty)
+        // No reading anywhere: nothing to say.
+        #expect(UsageList.leftOut(profiles, plans: [:]).isEmpty)
         let tr = try #require(Bundle.main.path(forResource: "tr", ofType: "lproj").flatMap(Bundle.init(path:)))
         #expect(UsageList.leftOut(profiles, plans: plans, bundle: tr) == "Pi kendi anahtarıyla çalışır. Antigravity için giriş yapılmadı.")
     }

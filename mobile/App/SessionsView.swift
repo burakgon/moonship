@@ -185,8 +185,6 @@ extension View {
 /// the tab's own place; the list has the same in its rows.
 struct SessionsView: View {
     let host: Computer
-    let beside: TerminalID?
-    let side: Side?
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     @State private var tool: Multiplexer
@@ -194,10 +192,8 @@ struct SessionsView: View {
     @State private var issue: String?
     @State private var revision = UUID()
 
-    init(host: Computer, beside: TerminalID?, side: Side?) {
+    init(host: Computer) {
         self.host = host
-        self.beside = beside
-        self.side = side
         let focused = host.selected.flatMap { host.shells.targets[$0] }
         _tool = State(initialValue: focused?.program ?? host.profile.mode.multiplexer ?? .tmux)
     }

@@ -5,31 +5,14 @@ import Testing
 @testable import Moonship
 
 struct ProjectTests {
-    @Test @MainActor func projectMentionsRequireAnExplicitTokenAndKeepTheConfirmedComputerAndFileBytes() throws {
+    @Test @MainActor func filesThatGoWithWordsAreToldApartByTheBytesOfTheirPaths() throws {
         let draft = AgentDraft()
-        for text in ["mail@example.com", "check @me now", "use @@word", "normal text"] {
-            draft.text = text
-            #expect(draft.fileQuery == nil)
-        }
-        let fleet = Fleet(windows: ProfileWindows())
-        func reference(_ name: String, _ path: String) throws -> AttachmentReference {
-            let host = fleet.add(Profile(name: name, endpoint: .init(host: "private.invalid", user: name)))
-            let terminal = Terminal(id: 1, host: host)
-            return try AttachmentReference(name: path, path: "/project/" + path, source: ProjectSource(host, terminal))
-        }
-        let first = try reference("first", "Café.swift")
-        let current = try reference("current", "Café.swift")
-        let other = try reference("other", "Cafe\u{301}.swift")
-        #expect(first.id != other.id && first.source != current.source)
-        draft.text = "Review @caf"
-        #expect(draft.fileQuery == "caf")
-        draft.mention(first, replacing: "c")
-        #expect(draft.files.isEmpty && draft.text == "Review @caf")
-        draft.mention(first, replacing: "caf")
-        #expect(draft.files == [first] && draft.body == "Review \n" + first.quoted)
-        draft.text += "@caf"
-        draft.mention(current, replacing: "caf")
-        #expect(draft.files == [current])
+        let first = try AttachmentReference(name: "Café.swift", path: "/project/Café.swift")
+        let other = try AttachmentReference(name: "Café.swift", path: "/project/Cafe\u{301}.swift")
+        #expect(first.id != other.id)
+        draft.text = "Review"
+        draft.files = [first, other]
+        #expect(draft.body == "Review\n" + first.quoted + "\n" + other.quoted)
     }
 
     @Test func matchesDesktopRankingAndScopesRecentFilesToTheCheckout() async throws {

@@ -59,40 +59,15 @@ struct Attachment: Identifiable, Sendable {
     }
 }
 
-struct PastedImage: Transferable {
-    let image: Attachment
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(importedContentType: .image) { bytes in
-            try PastedImage(image: Attachment.image(bytes, named: "Clipboard"))
-        }
-    }
-}
-
 /// The agent protocol accepts text. Keep separate, removable references
 /// until Send, and always show the exact destination before uploading.
-struct ProjectSource: Equatable {
-    let computer: TransferTarget
-    let terminal: TerminalID
-    let folder: Data
-    let branch: Data?
-
-    @MainActor init(_ host: Computer, _ source: Terminal) {
-        computer = TransferTarget(host)
-        terminal = source.id
-        folder = Data(source.facts.folder.utf8)
-        branch = source.workspaceBranch
-    }
-}
-
 struct AttachmentReference: Identifiable, Equatable {
     let name, path, quoted: String
-    let source: ProjectSource?
     var id: Data { Data(path.utf8) }
 
-    init(name: String, path: String, source: ProjectSource? = nil) throws {
+    init(name: String, path: String) throws {
         self.name = name
         self.path = path
-        self.source = source
         quoted = try Shell.pathForPaste(path)
     }
 

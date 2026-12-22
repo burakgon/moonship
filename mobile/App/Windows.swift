@@ -52,31 +52,6 @@ final class ProfileWindows {
     /// The other windows that are open now.
     func others(than fleet: Fleet) -> [Fleet] { scenes.filter { $0 !== fleet } }
     var navigable: [Fleet] { scenes.filter(\.acceptsNavigation) }
-    var foreground: Fleet? { scenes.first { !$0.locked && !$0.suspended } }
-    func leads(_ fleet: Fleet) -> Bool {
-        let candidates = scenes
-        guard candidates.contains(where: { $0 === fleet }) else { return true }
-        return (candidates.first { !$0.suspended && !$0.locked } ?? candidates.first) === fleet
-    }
-
-    func liveHosts(for fleet: Fleet) -> [Computer] {
-        let sources = scenes
-        guard sources.contains(where: { $0 === fleet }) else { return fleet.computers.filter(\.online) }
-        var byID = [UUID: Computer]()
-        for window in sources {
-            for host in window.computers where host.online {
-                if let previous = byID[host.id] {
-                    if previous.inBackground != host.inBackground {
-                        if host.inBackground { continue }
-                    } else if (previous.connectedAt ?? .distantPast) >= (host.connectedAt ?? .distantPast) {
-                        continue
-                    }
-                }
-                byID[host.id] = host
-            }
-        }
-        return Array(byID.values)
-    }
 
     func publish(_ fleet: Fleet) {
         guard windows.contains(fleet), !fleet.finished else { return }

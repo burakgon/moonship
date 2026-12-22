@@ -85,7 +85,6 @@ struct WorkspaceDeletion: View {
     let host: Computer
     let item: ProjectWorkspace
     @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
     @State private var preview: DeletionPreview?
     @State private var problem: String?
     @State private var busy = false

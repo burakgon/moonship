@@ -3,8 +3,6 @@ import SwiftUI
 
 struct MainArea: View {
     @Bindable var host: Computer
-    let titleAtLeadingEdge: Bool
-    var desktop = false
     /// In a wide window's card, beside the panel.
     var wide = false
     var panel: Binding<Bool> = .constant(false)
@@ -476,7 +474,7 @@ struct ComputerState: View {
                         if host.profile.mode == .moonship {
                             Button("Restore saved layout") { host.perform(.restore) }
                         } else {
-                            Button("Sessions and tabs") { fleet.panel = .sessions(host.id, nil, nil) }
+                            Button("Sessions and tabs") { fleet.panel = .sessions(host.id) }
                         }
                     case .login:
                         Button("Sign in with SSH") { fleet.panel = .login(host.id) }.prominentAction()
@@ -645,7 +643,6 @@ struct PaneView: View {
     let host: Computer
     let multiple: Bool
     @State private var webLink: WebInvitation?
-    @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
     @Environment(\.theme) private var theme
     var active: Bool { host.selected == terminal.id }
@@ -681,11 +678,6 @@ struct PaneView: View {
         .modifier(PaneDestination(terminal: terminal, host: host))
         .webDestinations($webLink)
         .clipShape(PaneEdge(corner: multiple ? 16 : 0, open: !multiple))
-        .onGeometryChange(for: Measured.self) {
-            Measured(identity: ObjectIdentifier(terminal), frame: $0.frame(in: .global))
-        } action: {
-            terminal.outerFrame = $0.frame
-        }
         .onChange(of: ObjectIdentifier(terminal)) {
             webLink = nil
         }

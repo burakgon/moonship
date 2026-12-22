@@ -57,7 +57,7 @@ struct EngineTests {
         #expect(FileManager.default.fileExists(atPath: location.path) && fleet.computers.count == 2)
     }
 
-    @Test func computerSearchKeepsDifferentAccountsAndPortsDistinct() {
+    @Test func anAccountIsNamedByWhatTellsItFromOthers() {
         var profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 2244, user: "build"))
         profile.alternate = "100.64.0.4"
         profile.endpoint.fingerprints = ["SHA256:private"]
@@ -67,43 +67,13 @@ struct EngineTests {
         #expect(profile.spokenAccount.hasSuffix("2244"))
         #expect(!profile.spokenAccount.contains("100.64.0.4"))
         #expect(!profile.spokenAccount.contains("private"))
-        #expect(CommandSearch("istanbul build 2244").matches(profile))
-        #expect(CommandSearch("atlas.local:2244").matches(profile))
-        #expect(!CommandSearch("atlas:2233").matches(profile))
-        #expect(!CommandSearch("private").matches(profile))
-        #expect(!CommandSearch("100.64.0.4").matches(profile))
-        profile.endpoint.port = 2233
-        #expect(!CommandSearch("istanbul build 2244").matches(profile))
         profile.endpoint.port = 22
         #expect(profile.accountLabel == "build@atlas.local")
         #expect(profile.spokenAccount.hasSuffix("atlas.local"))
         for host in ["2001:db8::3", "[2001:db8::3]"] {
             profile.endpoint = .init(host: host, port: 2202, user: "dev")
             #expect(profile.accountLabel == "dev@[2001:db8::3]:2202")
-            #expect(CommandSearch("2001:db8 2202").matches(profile))
         }
-    }
-
-    @Test func savedComputerStatusSearchUsesWholeWordsAndOnlyTheVisibleAccount() {
-        let profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 2244, user: "build"))
-        let host = Computer(profile)
-        host.state = .idle
-        #expect(CommandSearch("offline 2244").matches(host))
-        #expect(CommandSearch("istanbul baglanti kesildi").matches(host))
-        #expect(!CommandSearch("connected").matches(host))
-        #expect(!CommandSearch("bağlı").matches(host))
-        host.state = .online
-        #expect(CommandSearch("connected build 2244").matches(host))
-        #expect(CommandSearch("bagli atlas").matches(host))
-        #expect(!CommandSearch("disconnected").matches(host))
-        host.state = .verify("private")
-        #expect(CommandSearch("verify atlas").matches(host))
-        #expect(!CommandSearch("private").matches(host))
-        host.state = .stopped("sensitive")
-        #expect(CommandSearch("stopped").matches(host))
-        #expect(!CommandSearch("sensitive").matches(host))
-        host.state = .replaced
-        #expect(CommandSearch("terminalleri incele").matches(host))
     }
 
     @Test func explicitConnectOpensOnlyTheIntendedAccountAndDoesNotRetryAChangedHost() {
@@ -410,23 +380,6 @@ struct EngineTests {
         #expect(row.divider(for: 3, toward: .left)?.position == 200_000)
         #expect(row.divider(for: 3, toward: .down) == nil)
         #expect(row.divider(for: 78, toward: .left) == nil)
-    }
-
-    @Test func recalledPromptsStaySeparateFromAgentRepliesAndEdits() {
-        let draft = AgentDraft()
-        draft.recalled[7] = .init(question: "Change the tests", task: true)
-        draft.target = 6
-        #expect(!draft.restore(7, answering: false))
-        draft.target = 7
-        #expect(!draft.restore(7, answering: true))
-        draft.text = "Keep this draft"
-        #expect(!draft.restore(7, answering: false))
-        #expect(draft.text == "Keep this draft")
-        draft.text = ""
-        #expect(draft.restore(7, answering: false))
-        #expect(draft.editing && draft.text == "Change the tests")
-        #expect(draft.recalled.isEmpty)
-        #expect(!draft.restore(7, answering: false))
     }
 
     @Test func connectionHistoryIsBoundedMonotonicAndClearedOnDisconnect() {
@@ -2554,9 +2507,6 @@ struct EngineTests {
             #expect((2...1024).contains(fit.columns) && fit.rows > 0)
             if width > 50 { #expect(Double(fit.columns) * painter.cell.width <= Double(width)) }
         }
-        let split = Pane.split(horizontal: true, children: [.terminal(1), .terminal(2)], weights: [1, 1])
-        #expect(split.needsFullWidth(669, advance: painter.cell.width))
-        #expect(!split.needsFullWidth(951, advance: painter.cell.width))
     }
 
     @Test func longHistoryAndHighRateOutput() {
@@ -2648,10 +2598,7 @@ struct EngineTests {
         draft.sent()
         #expect(try draft.request(for: first).encode() != a)
         let choices = ModelChoice.parse("m\tModel\thigh\tlow,high\nbad\nm\tDuplicate\t\t")
-        #expect(choices.count == 1)
-        #expect(choices[0].setting(provider: "agy", level: "high") == "m-high@high")
-        #expect(choices[0].setting(provider: "codex", level: "low") == "m@low")
-        #expect(choices[0].setting(provider: "codex", level: "unavailable") == "m")
+        #expect(choices.map(\.title) == ["Model"] && choices.first?.efforts == ["low", "high"])
     }
 
     @Test func loopbackRequiresAnExplicitTunnel() throws {

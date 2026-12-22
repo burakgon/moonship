@@ -352,7 +352,6 @@ final class GridView: UIView {
     private var wantsKeyboard = false
     private var fitting: GridSize?
     private var lastRow: CGFloat = 0
-    private var turningPage = false
     private var interrupted = false
     private let historyImages = HistoryImages()
     private let scrollSurface = ScrollSurface()
@@ -471,7 +470,6 @@ final class GridView: UIView {
 
     func releaseInput(keepingKeyboard: Bool = false) {
         cancelGlide(settle: true)
-        turningPage = false
         recentBand = nil
         historyImages.reset()
         scrollSurface.clear()

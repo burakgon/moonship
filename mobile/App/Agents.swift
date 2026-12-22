@@ -1,6 +1,4 @@
-import AVFAudio
 import MoonshipBridge
-import NaturalLanguage
 import SwiftUI
 
 struct ModelChoice: Equatable, Identifiable {
@@ -16,11 +14,6 @@ struct ModelChoice: Equatable, Identifiable {
                 id: fields[0], title: fields[1], standard: fields[2],
                 efforts: fields[3].split(separator: ",").map(String.init))
         }
-    }
-
-    func setting(provider: String, level: String) -> String {
-        guard efforts.contains(level) else { return id }
-        return provider == "agy" ? id + "-" + level + "@" + level : id + "@" + level
     }
 }
 
@@ -65,23 +58,6 @@ final class AgentDraft {
         ([text] + files.map(\.quoted)).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    var fileQuery: String? {
-        let start = text.lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
-        let token = text[start...]
-        guard token.first == "@", !token.dropFirst().contains("@") else { return nil }
-        return String(token.dropFirst())
-    }
-
-    func mention(_ file: AttachmentReference, replacing query: String) {
-        guard let current = fileQuery, current.utf8.elementsEqual(query.utf8) else { return }
-        if let index = files.firstIndex(where: { $0.id == file.id }) {
-            files[index] = file
-        } else {
-            files.append(file)
-        }
-        text.removeLast(query.count + 1)
-    }
-
     func appendScreen(_ output: String) {
         guard !output.isEmpty else { return }
         if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
@@ -91,23 +67,7 @@ final class AgentDraft {
     var editing = false
     var separate = false
     var provider = ""
-    var model = ""
-    var effort = ""
     var target: TerminalID?
-    var initialized = false
-    struct Returned {
-        let question: String
-        let task: Bool
-    }
-    var recalled = [TerminalID: Returned]()
-
-    func restore(_ id: TerminalID, answering: Bool) -> Bool {
-        guard !answering, target == id, body.isEmpty, let item = recalled.removeValue(forKey: id) else { return false }
-        text = item.question
-        editing = item.task
-        last = nil
-        return true
-    }
     var sending = false
     private(set) var last: Attempt?
     // Following a turn and answering a clarification on the very same

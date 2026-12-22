@@ -30,7 +30,7 @@ enum Panel: Identifiable {
     case connections
     /// One computer's page, where it needs its person before it connects.
     case connection(UUID)
-    case sessions(UUID, TerminalID?, Side?)
+    case sessions(UUID)
     case copyMode(UUID, TerminalID)
 
     /// A sheet, a cover, or one of the system's questions (renaming and
@@ -234,8 +234,6 @@ final class Fleet {
     /// cover: the ones a thumb uses most go to its foot.
     var sideBar = false
 
-    /// The list's buttons stand in its first heading, with no bar over it.
-    var listBarHidden: Bool { short && sideBar }
     var roomForPanes = false {
         didSet {
             guard oldValue != roomForPanes else { return }

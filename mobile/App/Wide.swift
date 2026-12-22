@@ -22,7 +22,7 @@ struct WideWorkspace: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            MainArea(host: host, titleAtLeadingEdge: false, wide: room, panel: $panel)
+            MainArea(host: host, wide: room, panel: $panel)
                 .clipShape(.rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
                 .frame(maxWidth: .infinity)
@@ -75,7 +75,7 @@ struct WidePanel: View {
             switch shown {
             case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
             case .pull: ColumnStack { PullRequestPage(host: host, terminal: terminal) }.id(terminal.id)
-            case .about: WideAbout(host: host, terminal: terminal).id(terminal.id)
+            case .about: WideAbout(terminal: terminal).id(terminal.id)
             case .files: ProjectPicker(host: host, terminal: terminal).id(terminal.id)
             }
         }
@@ -118,7 +118,6 @@ private struct ColumnStack<Page: View>: View {
 
 /// About in the column: the chat's panels the agent offers, one at a time.
 private struct WideAbout: View {
-    let host: Computer
     let terminal: Terminal
     @State private var chosen: ChatPanel?
 
@@ -134,7 +133,7 @@ private struct WideAbout: View {
                 .pickerStyle(.segmented).padding(.horizontal, 8).padding(.bottom, 6)
             }
             if let panel {
-                ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: panel).id(panel)
+                ChatPanelLook(feed: feed, panel: panel).id(panel)
             } else {
                 ContentUnavailableView(
                     "Nothing to show", systemImage: "info.circle",

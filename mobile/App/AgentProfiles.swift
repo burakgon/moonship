@@ -151,12 +151,6 @@ enum PlanWords {
         case (false, let when?): return String(localized: "\(window.left)% left · resets \(when)", bundle: bundle)
         }
     }
-
-    /// The windows in the order the options show them: the row's first.
-    static func ordered(_ reading: PlanReading) -> [PlanWindow] {
-        guard let show = reading.show else { return reading.windows }
-        return [reading.windows[show]] + reading.windows.enumerated().filter { $0.offset != show }.map(\.element)
-    }
 }
 
 /// When a window starts anew, in the phone's zone and words: today's as

@@ -360,17 +360,8 @@ final class Terminal: Identifiable {
     var locked: UInt8 = 0
     var grid: GridSize?
     @ObservationIgnored var paneFrame: CGRect?
-    @ObservationIgnored var outerFrame: CGRect?
     @ObservationIgnored private(set) var landing: Screen?
     @ObservationIgnored private var selectedUntil: ContinuousClock.Instant?
-
-    /// Retain the exact frame the user chose until its own stream is
-    /// attached. This is for drawing only and cannot supply input or links.
-    func holdPreview(_ preview: Screen) {
-        guard !ready, let host, host.terminals[id] === self else { return }
-        holdFrame(preview)
-        redraw()
-    }
 
     private func holdFrame(_ preview: Screen) {
         guard landing !== preview else { return }

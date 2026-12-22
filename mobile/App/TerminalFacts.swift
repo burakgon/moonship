@@ -25,16 +25,6 @@ extension Computer {
 }
 
 extension Facts {
-    var accent: Color {
-        if exitStatus != nil { return .secondary }
-        switch attentionStatus {
-        case "blocked": return StatusInk.waiting.color
-        case "done": return StatusInk.finished.color
-        case "working": return StatusInk.working.color
-        case "error": return StatusInk.error.color
-        default: return .secondary
-        }
-    }
     var glyph: String {
         if exitStatus != nil { return "stop.circle" }
         if questions > 0 && attentionKind == "question" { return "questionmark.bubble.fill" }

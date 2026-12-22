@@ -317,7 +317,6 @@ struct ProjectNames: Sendable {
     let id = UUID()
     let files: ProjectFiles
     let index: ProjectSearch
-    let read = ContinuousClock.now
 
     /// A row for one of them, and where in the project it is.
     func row(_ i: Int) -> FolderRow {

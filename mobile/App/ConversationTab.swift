@@ -294,7 +294,6 @@ private struct AskedExchange: View {
     let host: Computer
     let exchange: AskedTalk.Exchange
     let newest: Bool
-    @Environment(\.theme) private var theme
 
     private var turn: Turn { exchange.turn }
     private var agent: String { AgentName.title(turn.agent) }

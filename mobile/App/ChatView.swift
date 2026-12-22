@@ -249,7 +249,6 @@ struct ChatRowView: View {
     let terminal: Terminal
     let feed: ChatFeed
     let row: ChatFeed.Row
-    @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
     /// The width of a step's mark, as large as the type.
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
@@ -576,7 +575,6 @@ struct ChatBubble: View {
     /// "Repeat This…": a scheduled task with its words (0.30), where the
     /// computer can add a task's message to this conversation.
     var repeatThis: (() -> Void)? = nil
-    @Environment(\.theme) private var theme
     @Environment(\.chatWidth) private var width
 
     /// At most 84 % of the feed's width, and never over the way back's room.

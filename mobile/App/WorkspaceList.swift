@@ -169,47 +169,6 @@ extension WorkspaceState {
     }
 }
 
-/// The one status icon at the end of a row: a turning ring, a question, a
-/// check, or a failure.
-struct WorkspaceSignal: View {
-    let state: WorkspaceState
-    var size: CGFloat = 20
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    var body: some View {
-        switch state {
-        case .working:
-            ZStack {
-                Circle().stroke(Ink.rule, lineWidth: size * 0.085)
-                TimelineView(.animation(paused: still)) { time in
-                    let turn = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1
-                    Circle().trim(from: 0, to: 0.25)
-                        .stroke(Ink.working, style: .init(lineWidth: size * 0.085, lineCap: .round))
-                        .rotationEffect(.degrees(still ? -90 : turn * 360 - 90))
-                }
-            }
-            .frame(width: size * 0.7, height: size * 0.7).frame(width: size, height: size)
-            .accessibilityLabel("Working")
-        case .waiting:
-            Image(systemName: "questionmark.circle.fill").symbolRenderingMode(.palette)
-                .foregroundStyle(.black, Ink.waiting).font(.system(size: size * 0.9))
-                .frame(width: size, height: size).accessibilityLabel("Waiting for you")
-        case .done:
-            Image(systemName: "checkmark.circle").foregroundStyle(Ink.done).font(.system(size: size * 0.9))
-                .frame(width: size, height: size).accessibilityLabel("Done")
-        case .failed:
-            Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.failed).font(.system(size: size * 0.9))
-                .frame(width: size, height: size).accessibilityLabel("Failed")
-        case .plan, .planNeedsYou:
-            // A plan's stop is no failure: a clock, in the warning colour.
-            Image(systemName: "clock").foregroundStyle(Ink.waiting).font(.system(size: size * 0.85))
-                .frame(width: size, height: size).accessibilityLabel(Text(state.spoken ?? ""))
-        case .quiet: EmptyView()
-        }
-    }
-}
-
-
 /// The list's sizes: on the phone's page, or in the column beside the work
 /// (an iPad, an open Duo). Words grow with the person's text size, signs
 /// less.

@@ -39,14 +39,6 @@ struct DirectionKey: View {
             case .down: "down"
             }
         }
-        var side: CGSize {
-            switch self {
-            case .left: CGSize(width: -1, height: 0)
-            case .right: CGSize(width: 1, height: 0)
-            case .up: CGSize(width: 0, height: -1)
-            case .down: CGSize(width: 0, height: 1)
-            }
-        }
     }
 
     /// A finger this near to where it began rests, and nothing moves.

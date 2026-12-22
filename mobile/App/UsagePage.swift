@@ -18,11 +18,6 @@ enum UsageList {
         readings(profiles).filter { plans[$0.id].map { $0.problem == nil && !$0.windows.isEmpty } == true }
     }
 
-    /// The rings of a computer's accounts: of those shown, the first four.
-    static func rings(_ profiles: [AgentProfile], plans: [String: PlanReading]) -> [AgentProfile] {
-        Array(shown(profiles, plans: plans).filter { plans[$0.id]?.shown != nil }.prefix(4))
-    }
-
     /// One quiet sentence for the accounts left out that can say why: one
     /// signed out, one on its own key.
     static func leftOut(_ profiles: [AgentProfile], plans: [String: PlanReading], bundle: Bundle = .main) -> String {

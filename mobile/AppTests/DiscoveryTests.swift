@@ -213,11 +213,6 @@ import Testing
         #expect(listeners.map(\.endpoint) == ["localhost:1200", "localhost:3050", "[::1]:8080"])
         #expect(listeners.map(\.runtime) == ["Vite", "Node.js", "Python"])
         #expect(listeners.allSatisfy { $0.valid })
-        #expect(
-            listeners.filter { CommandSearch("studio python 8080").matches($0, on: "Stúdio") }.map(\.port) == [8080])
-        #expect(listeners.filter { CommandSearch("node 3050").matches($0, on: "Lab") }.map(\.port) == [3050])
-        #expect(!listeners.contains { CommandSearch("python 1200").matches($0, on: "Lab") })
-        #expect(!listeners.contains { CommandSearch("studio").matches($0, on: "Lab") })
         for item in listeners {
             let site = try Site("http://" + item.endpoint)
             #expect(site.loopback && site.ipv6 == item.ipv6 && site.port == Int(item.port))

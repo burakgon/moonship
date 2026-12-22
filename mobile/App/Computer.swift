@@ -85,7 +85,6 @@ final class Computer: Identifiable {
     var keeperLoss: (since: Date, mac: Bool)?
     var detail: String?
     var latency: Double?
-    var connectedAt: Date?
     var address = ""
     var layout = Sidebar()
     /// How many seconds this computer's clock is ahead of this phone's, as
@@ -123,7 +122,6 @@ final class Computer: Identifiable {
     var fixedDivision = false
     var expanded = false
     var providers = [String]()
-    @ObservationIgnored var lastModels = [String: ModelSelection]()
     /// What the plan behind each profile had left when last read, by the
     /// profile's id: shown at once the next time, while it is asked again.
     var plans = [String: PlanReading]()
@@ -175,7 +173,6 @@ final class Computer: Identifiable {
     /// New work came in front of what is still opening, or something was
     /// done on its page since: what opens stays behind that.
     @ObservationIgnored var opensBehind = false
-    var agentOpening: UUID?
     private let standaloneBrowser = Browser()
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
     private var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
@@ -1154,7 +1151,6 @@ final class Computer: Identifiable {
         state = .online
         keeperLoss = nil
         detail = nil
-        connectedAt = .now
         liveSince = .now
         firstScreenMs = Self.elapsed(since: started)
     }
@@ -1512,7 +1508,6 @@ final class Computer: Identifiable {
             lastRecoveryMs = nil
             errorCount = 0
             health = ConnectionHealth()
-            lastModels = [:]
             modelLists = [:]
             temporaryCredential = nil
             pendingStorage = nil
@@ -1563,7 +1558,6 @@ final class Computer: Identifiable {
             toolsRetry = StandbyRetry()
         }
         latency = nil
-        connectedAt = nil
         liveSince = nil
         pendingShells = false
     }

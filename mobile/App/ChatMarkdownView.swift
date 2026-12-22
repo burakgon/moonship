@@ -6,7 +6,6 @@ struct ChatMarkdownView: View {
     let blocks: [MarkdownBlock]
     /// Who said it, for VoiceOver at its first words: "Claude Code said, …".
     var said: String?
-    @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: ChatType.between) {

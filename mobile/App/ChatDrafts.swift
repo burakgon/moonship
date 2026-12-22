@@ -242,8 +242,6 @@ extension ChatValue {
 /// connection waits here too, on this phone, until it goes.
 struct ChatQueue: View {
     let feed: ChatFeed
-    let host: Computer
-    let terminal: Terminal
     @Environment(\.theme) private var theme
     @State private var all = false
 

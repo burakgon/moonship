@@ -201,7 +201,7 @@ struct WindowRoot: View {
         } else if let host = fleet.current, fleet.wide {
             WideWorkspace(host: host, book: book, fold: book ? fold : 0).id(host.id).hidesPlaces(inFront: inFront)
         } else if let host = fleet.current {
-            MainArea(host: host, titleAtLeadingEdge: false).id(host.id).hidesPlaces(inFront: inFront)
+            MainArea(host: host).id(host.id).hidesPlaces(inFront: inFront)
         } else {
             ContentUnavailableView("Choose a computer", systemImage: "laptopcomputer")
         }
@@ -345,21 +345,6 @@ struct WindowRoot: View {
 
 }
 
-extension Pane {
-    private var panesAcross: Int {
-        switch self {
-        case .terminal: 1
-        case .split(let horizontal, let parts, _):
-            horizontal ? parts.reduce(0) { $0 + $1.panesAcross } : parts.map(\.panesAcross).max() ?? 1
-        }
-    }
-    func needsFullWidth(_ width: CGFloat, advance: CGFloat) -> Bool {
-        // Leave room for the pane tools and a working line of text in
-        // each pane. Re-evaluate when the font or the window changes.
-        panesAcross > 1 && width < 260 + CGFloat(panesAcross) * (max(238, 36 * advance) + 21)
-    }
-}
-
 /// Keep the sheet mounted across tool changes. A new tool owns a fresh
 /// navigation path so a pushed detail cannot obscure the new root.
 /// Keyboard and scene changes leave the current tool's identity intact.
@@ -455,8 +440,8 @@ struct PanelContent: View {
         case .login(let id): if let host = host(id) { SignIn(computer: host) } else { unavailable }
         case .connections: MoreSheet(first: .row(.computers))
         case .connection(let id): MoreSheet(first: .computer(id))
-        case .sessions(let h, let id, let side):
-            if let c = host(h) { SessionsView(host: c, beside: id, side: side) } else { unavailable }
+        case .sessions(let h):
+            if let c = host(h) { SessionsView(host: c) } else { unavailable }
         case .settings: MoreSheet(first: .row(.settings))
         // Asked by the system's questions (`TabQuestions`), never in a sheet.
         case .rename, .close: EmptyView()

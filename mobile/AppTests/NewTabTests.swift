@@ -93,9 +93,6 @@ import Testing
         #expect(inTurkish(window(76, later)) == "%24 kaldı · 28 Aralık’ta sıfırlanır")
         #expect(inEnglish(window(76, nil)) == "24% left" && inTurkish(window(100, nil)) == "bitti")
         #expect(PlanWords.name(window(1, nil), bundle: tr) == "Haftalık")
-        // The row's window first, then the rest in the computer's order.
-        let reading = try #require(PlanReading(json: #"{"read":1,"windows":[{"kind":"week","used":1},{"kind":"month","used":2},{"kind":"five_hours","used":3}],"show":1}"#))
-        #expect(PlanWords.ordered(reading).map(\.kind) == [.month, .week, .fiveHours])
     }
 
     private let work = AgentProfile(

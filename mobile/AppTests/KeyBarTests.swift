@@ -181,9 +181,7 @@ struct KeyBarTests {
         bar.toggle(.control("A"), leftSide: true)
         bar.toggle(.code(1), leftSide: true)
         bar.toggle(.code(21), leftSide: false)
-        let count = bar.right.count
-        bar.move(IndexSet(integer: count - 1), to: 0, leftSide: false)
-        #expect(bar.keys(leftSide: false).first == .code(21))
+        #expect(bar.keys(leftSide: false).last == .code(21))
         #expect(bar.keys(leftSide: true).last == .control("A"))
         #expect(!bar.keys(leftSide: false).contains(.control("A")))
         #expect(!bar.keys(leftSide: true).contains(.code(1)))

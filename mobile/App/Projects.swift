@@ -24,12 +24,7 @@ final class Projects {
         var id: Data { workspace?.id.key ?? Data(folder.utf8) }
         var terminals: [TerminalID]
         var project: String { workspace?.project ?? (folder as NSString).lastPathComponent }
-        var name: String { workspace?.name ?? project }
         var branch: String { workspace?.branch ?? "" }
-        /// A branch, or the name somebody gave it.
-        var symbol: String {
-            !branch.isEmpty && branch == name ? "arrow.triangle.branch" : "square.3.layers.3d"
-        }
     }
 
     /// Keep the order supplied by this computer, including interleaved projects.
@@ -360,34 +355,6 @@ final class Projects {
 
     func projectName(for item: ProjectWorkspace) -> String {
         ReviewSource.visible(labels[Data(item.root.utf8)] ?? item.project)
-    }
-
-    struct Heading {
-        let project: String
-        let detail: String
-        let symbol: String
-        var title: String { detail.isEmpty ? project : project + " · " + detail }
-    }
-
-    /// A workspace stays identifiable after cd and when a linked worktree
-    /// has detached HEAD. The name somebody gave it says more than its
-    /// branch. Use its folder where it has neither.
-    func heading(for terminal: TerminalID?) -> Heading? {
-        guard let row = row(for: terminal) else { return nil }
-        var detail = row.branch
-        var symbol = row.branch.isEmpty ? "folder" : "arrow.triangle.branch"
-        if let item = row.workspace {
-            let named = item.name != item.project && !item.name.isEmpty
-            let apart = !item.folder.utf8.elementsEqual(item.root.utf8)
-            if named && (apart || item.sharesFolder || !item.branch.isEmpty) {
-                detail = item.name
-                symbol = row.symbol
-            } else if detail.isEmpty && apart {
-                detail = item.folder
-            }
-        }
-        return Heading(
-            project: ReviewSource.visible(projectName(row)), detail: ReviewSource.visible(detail), symbol: symbol)
     }
 
     func workspaceName(_ item: ProjectWorkspace) -> String {

@@ -8,7 +8,6 @@ import SwiftUI
 struct PullRequestPage: View {
     let host: Computer
     let terminal: Terminal
-    @PageStack private var stack
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var size
     @State private var handing: HandedWords?

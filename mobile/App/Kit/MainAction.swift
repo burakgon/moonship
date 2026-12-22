@@ -56,11 +56,6 @@ extension View {
     func pageFoot(cards: Bool = false, @ViewBuilder _ foot: () -> some View) -> some View {
         modifier(PageFoot(cards: cards, foot: foot()))
     }
-
-    /// A page's one main action at its foot.
-    func pageFoot(_ title: Text, busy: Bool = false, action: @escaping () -> Void) -> some View {
-        pageFoot { MainAction(title, busy: busy, action: action) }
-    }
 }
 
 private struct PageFoot<Foot: View>: ViewModifier {

@@ -90,7 +90,7 @@ struct ChatListRow: View {
                     ForEach(store.live) { ChatRowView(host: host, terminal: terminal, feed: feed, row: $0) }
                 }
             } else if id == ChatRowStore.queue {
-                ChatQueue(feed: feed, host: host, terminal: terminal).padding(.top, ChatType.between)
+                ChatQueue(feed: feed).padding(.top, ChatType.between)
             } else if let row = store.rows[id] {
                 ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
             }

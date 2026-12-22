@@ -44,8 +44,6 @@ enum ChatPanel: String, Identifiable, CaseIterable {
 
 /// What the agent tells when asked to look: read anew each time it opens.
 struct ChatPanelLook: View {
-    let host: Computer
-    let terminal: Terminal
     let feed: ChatFeed
     let panel: ChatPanel
     @State private var told: ChatValue?
