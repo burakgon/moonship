@@ -503,7 +503,7 @@ final class Computer: Identifiable {
                         retainTools(ssh, endpoint: toolsEndpoint)
                     }
                     bridge = client
-                    client.interactive = showing
+                    client.interactive = watched
                     client.conserving = constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled
                     if background { client.pauseHeartbeat() }
                     // Only a direct, already pinned Moonship workspace may try
@@ -919,26 +919,38 @@ final class Computer: Identifiable {
         upgrading = nil
     }
 
+    /// Direct answered a check of this very moment: a way over to it that
+    /// waits for its next try is tried now.
+    func directAnswered() {
+        guard directDestination == nil else { return }
+        directRetry.pathChanged()
+        bridge?.probe(fresh: true)
+    }
+
     /// Automatic can land on SSH while UDP is still finding a route.
     /// Try the paired endpoints in parallel with the live fallback.
     /// Only an idle, unchanged workspace may adopt a complete new grid.
+    /// Where a page is read instead, no terminal is in sight to wait for.
     private func tryDirectAgain(
         from current: Bridge, session: SSHSession, access: DirectAccess, routes: [Endpoint],
         commit: @escaping @MainActor (DirectConnection, Bridge) -> Void
     ) {
-        guard upgrading == nil, let proof = current.greeting, let selected, let terminal = selectedTerminal else {
-            return
-        }
-        let revision = terminal.inputGeneration
+        guard upgrading == nil, let proof = current.greeting else { return }
+        let front = showing ? selected : nil
+        let terminal = showing ? selectedTerminal : nil
+        let revision = terminal?.inputGeneration
         let savedLayout = layout
+        func settled() -> Bool {
+            guard let front, let terminal else { return !showing && measured }
+            return showing && selected == front && selectedTerminal === terminal && layout == savedLayout
+                && terminal.inputGeneration == revision && terminal.canType
+                && visible.contains(front) && visible.allSatisfy { terminals[$0]?.canSwitchStream == true }
+        }
         func eligible() -> Bool {
-            !Task.isCancelled && bridge === current && current.allowsUpgrade && canInteract && showing && !userStopped
+            !Task.isCancelled && bridge === current && current.allowsUpgrade && canInteract && !userStopped
                 && directDestination == nil && ssh === session && session.active
                 && profile.activeDirect == access && profile.installation == proof.device
-                && profile.keeper == proof.keeper && connectionAddresses == routes
-                && self.selected == selected && selectedTerminal === terminal && layout == savedLayout
-                && terminal.inputGeneration == revision && terminal.canType
-                && visible.contains(selected) && visible.allSatisfy { terminals[$0]?.canSwitchStream == true }
+                && profile.keeper == proof.keeper && connectionAddresses == routes && settled()
         }
         guard eligible() else { return }
         let destinations = directRetry.begin(
@@ -950,14 +962,14 @@ final class Computer: Identifiable {
             do {
                 guard
                     let candidate = try await DirectConnection.open(
-                        using: access, destinations: destinations, keeper: proof.keeper, selected: selected,
+                        using: access, destinations: destinations, keeper: proof.keeper, selected: front,
                         budget: .seconds(2))
                 else { return }
                 guard eligible() else {
                     candidate.pipe.close()
                     return
                 }
-                let ready = try await Bridge.prepareUpgrade(candidate.pipe, matching: proof, terminal: selected)
+                let ready = try await Bridge.prepareUpgrade(candidate.pipe, matching: proof, terminal: front)
                 guard eligible() else {
                     ready.close()
                     return
@@ -1345,21 +1357,29 @@ final class Computer: Identifiable {
     var showing = false {
         didSet {
             if showing != oldValue { fitOnShow = showing }
-            bridge?.interactive = showing
+            bridge?.interactive = watched
             if !showing {
                 selectionCheck?.cancel()
-                cancelUpgrade()
+                if !measured { cancelUpgrade() }
                 waitingForGrid = nil
                 lostAt = nil
             }
         }
     }
-    /// The page that says how the second connection stands is in front. With
-    /// no Terminal in sight that connection rests, and the page could only
-    /// ever say so.
-    @ObservationIgnored var measured = false {
-        didSet { if measured != oldValue { standby.setVisible(wantsStandby) } }
+    /// How many pages in front say how this computer is connected. With no
+    /// Terminal in sight its second connection rests and the way over to
+    /// Direct waits, and such a page could only ever say so.
+    @ObservationIgnored var measuring = 0 {
+        didSet {
+            guard (measuring > 0) != (oldValue > 0) else { return }
+            bridge?.interactive = watched
+            if !watched { cancelUpgrade() }
+            standby.setVisible(wantsStandby)
+        }
     }
+    private var measured: Bool { measuring > 0 }
+    /// Its work is in sight, or a page about its connection.
+    private var watched: Bool { showing || measured }
     /// A second connection is worth its login beside a Terminal in sight, and
     /// while its page is read.
     var wantsStandby: Bool {

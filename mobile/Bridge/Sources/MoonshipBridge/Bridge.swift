@@ -437,13 +437,14 @@ public final class Bridge {
             && lastWrite.map { now - $0 >= .milliseconds(650) } != false
     }
 
-    var upgradeReady: Bool {
-        ready && lastPong != nil && initialReads?.check?.complete == true
-    }
+    /// A fresh ping came back on this very connection.
+    var answered: Bool { ready && lastPong != nil }
+    var upgradeReady: Bool { answered && initialReads?.check?.complete == true }
 
     /// The returned bridge owns the consumed framing prefix. run() installs
     /// the real subscriptions and drains the retained packets exactly once.
-    public static func prepareUpgrade(_ pipe: DirectPipe, matching proof: Greeting, terminal: TerminalID) async throws
+    /// Without a terminal in sight there is no screen to wait for.
+    public static func prepareUpgrade(_ pipe: DirectPipe, matching proof: Greeting, terminal: TerminalID?) async throws
         -> Bridge
     {
         guard pipe.preview == terminal else { throw BridgeFailure.malformed }
@@ -458,9 +459,11 @@ public final class Bridge {
                 try Task.checkCancellation()
                 guard case .bytes(let bytes) = event else { throw BridgeFailure.malformed }
                 try bridge.receive(bytes, device: proof.device, keeper: proof.keeper) { _ in
-                    try bridge.prepareInitialReads(terminal, alreadySent: true, checking: true)
+                    if let terminal {
+                        try bridge.prepareInitialReads(terminal, alreadySent: true, checking: true)
+                    }
                 }
-                if bridge.upgradeReady { return bridge }
+                if terminal == nil ? bridge.answered : bridge.upgradeReady { return bridge }
             }
             throw BridgeFailure.disconnected
         } catch {

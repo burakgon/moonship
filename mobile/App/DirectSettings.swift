@@ -101,6 +101,7 @@ struct DirectSettings: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("direct-page")
+        .measures([host])
         .pageFoot(cards: true) { ComputerFoot(host: host) }
         .navigationTitle(Text(verbatim: "Moonship Direct")).navigationBarTitleDisplayMode(.inline)
         // Also the one that a new pairing brings, or another window writes.
@@ -326,6 +327,7 @@ struct DirectSettings: View {
                 host: route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), ticket: access.ticket)
             if let time = try? await place.ping() {
                 found = time
+                host.directAnswered()
                 return
             }
         }

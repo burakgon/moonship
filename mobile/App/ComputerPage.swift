@@ -30,6 +30,7 @@ struct ComputerPage: View {
             }
         }
         .accessibilityIdentifier("computer-page")
+        .measures([host])
         .pageFoot(cards: true) { ComputerFoot(host: host) }
         .navigationTitle(Text(verbatim: fleet.computerName(host))).navigationBarTitleDisplayMode(.inline)
         .task(id: host.state) {
@@ -160,5 +161,29 @@ extension Fleet {
         case .online, .dialing, .login, .verify, .replaced: break
         }
         if host.state == .login { panel = .login(host.id) }
+    }
+}
+
+extension View {
+    /// Said of a page that says how computers are connected, for as long as
+    /// it is in front.
+    func measures(_ hosts: [Computer]) -> some View { modifier(Measures(hosts: hosts)) }
+}
+
+private struct Measures: ViewModifier {
+    let hosts: [Computer]
+    @State private var held = [Computer]()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard held.isEmpty else { return }
+                held = hosts
+                for host in held { host.measuring += 1 }
+            }
+            .onDisappear {
+                for host in held { host.measuring -= 1 }
+                held = []
+            }
     }
 }

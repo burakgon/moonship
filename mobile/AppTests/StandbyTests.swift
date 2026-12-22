@@ -78,13 +78,17 @@ import Testing
     @Test func theSecondConnectionIsKeptWhileItsPageIsRead() {
         let host = Computer(Profile(name: "Workspace", endpoint: .init(host: "test.invalid", user: "dev")))
         host.state = .online
-        host.measured = true
+        host.measuring = 1
         #expect(!host.wantsStandby, "Only where the person asked for one")
         host.setStandby(true)
         #expect(host.wantsStandby)
-        host.measured = false
+        // One page comes before the one under it goes.
+        host.measuring += 1
+        host.measuring -= 1
+        #expect(host.wantsStandby)
+        host.measuring -= 1
         #expect(!host.wantsStandby, "No Terminal is in sight either")
-        host.measured = true
+        host.measuring = 1
         host.state = .suspended
         #expect(!host.wantsStandby)
     }

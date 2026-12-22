@@ -23,8 +23,7 @@ struct DiagnosticsPage: View {
             }
         }
         .accessibilityIdentifier("diagnostics-page")
-        .onAppear { for host in fleet.computers { host.measured = true } }
-        .onDisappear { for host in fleet.computers { host.measured = false } }
+        .measures(fleet.computers)
         .navigationTitle("Diagnostics").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             PageMenu {
@@ -96,6 +95,7 @@ struct DiagnosticsReport: View {
                 ShareLink(item: report)
             }
         }
+        .measures(fleet.computers)
         .onAppear { report = Diagnostics.report(fleet.computers) }
     }
 }
@@ -125,6 +125,7 @@ struct ConnectionHistory: View {
             }
         }
         .accessibilityIdentifier("history-page")
+        .measures([host])
         .overlay {
             if host.health.events.isEmpty {
                 CardsGround()

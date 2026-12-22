@@ -1248,6 +1248,25 @@ private let unfolded = WindowSize(
     b.close()
 }
 
+/// With no terminal in sight there is no screen to wait for: the answer to
+/// a ping is enough, and the owner's own subscriptions are the first.
+@Test @MainActor func returningDirectWithoutATerminalNeedsAnAnswerAlone() throws {
+    var sent = Data()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    let proof = try Greeting(hello)
+    try b.receive(hello, device: proof.device, keeper: proof.keeper)
+    #expect(!b.answered)
+    try b.receive(Packet.make(6, 1))
+    #expect(b.answered && !b.upgradeReady)
+    try b.deliverInitialReads()
+    sent = Data()
+    try b.subscribe(.sidebar) { _ in }
+    let first = try Packet.request(Request.sidebar.encode(), id: 1, open: true)
+    #expect(sent == first)
+    b.close()
+    #expect(!b.answered)
+}
+
 @Test @MainActor func promotionRejectsAClosedOrDifferentTerminal() throws {
     for wrong in [true, false] {
         let b = Bridge(send: { _ in }, stop: {})

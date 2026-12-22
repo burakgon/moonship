@@ -3723,6 +3723,19 @@ final class Flows: XCTestCase {
         capture("First login prefers Direct")
     }
 
+    /// A computer that is paired goes over to Direct while the page that says
+    /// how it is reached is read, though no Terminal was in front.
+    func testDirectIsTakenWhileItsPageIsRead() throws {
+        startAt("more:computers/computer/direct", extra: ["-MoonshipTestFirstSignIn"])
+        XCTAssertTrue(app.navigationBars["Moonship Direct"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 14), app.debugDescription)
+        capture("Direct, taken while its page is read", fold: false)
+        // The Terminal that comes in front then is alive.
+        homeTab("agents")
+        let keys = app.buttons["keyboard"].firstMatch
+        XCTAssertTrue(keys.waitForExistence(timeout: 8) && keys.isEnabled, app.debugDescription)
+    }
+
     func testPairingReviewAndInvalidCodeRecovery() throws {
         continueAfterFailure = false
         app.launchArguments = [
