@@ -581,3 +581,43 @@ fn a_tab_opened_elsewhere_shows_with_the_others_of_its_workspace_before_the_list
     until(|| strip(&mut app) == ["1", "2", id.as_str()]);
     orbit_keeps(&mut app, &["1", "2", &id]);
 }
+
+/// A file stands over a Split with a head of its own, and its "…" where the
+/// right pane under it has its cross: a press there is the file's, and
+/// closes no Terminal that nobody sees.
+#[test]
+fn a_press_on_the_head_of_a_file_never_closes_the_pane_it_covers() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("NOTES.md"), "# Notes\n").unwrap();
+    let [left, right] = ["Left", "Right"].map(|title| terminal_in(&host, "Orbit", title));
+    host.ok(&["join", &right, &left, "right"]);
+    host.ok(&["focus", &right]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("animate off");
+    app.ask("resize 1500 800");
+    until(|| panes(&mut app) == [left.as_str(), right.as_str()]);
+    let [x, y, w, h] = rect_of(&app.scene(), &format!("header {right} "));
+    app.click("button files");
+    see(&mut app, "\nexplorer-file NOTES.md ");
+    app.click("explorer-file NOTES.md");
+    see(&mut app, "\nfile more ");
+    let [mx, my, mw, mh] = rect_of(&app.scene(), "file more ");
+    // The cross stands 6 points from the line's end, 20 points wide.
+    let (cross, middle) = (x + w - 52, y + h / 2);
+    assert!((mx..mx + mw).contains(&cross) && (my..my + mh).contains(&middle), "{}", app.scene());
+    let press = format!("click {} {middle}", cross + 6);
+    app.ask(&press);
+    see(&mut app, "\nmenu-row 0 ");
+    let scene = app.scene();
+    assert!(scene.contains(" Find…") && !scene.contains("\nclose card ") && panes(&mut app) == [left.as_str(), right.as_str()], "{scene}");
+    send_key(&mut app, 0x35, 0);
+    // Back at the Split the cross closes its pane, as before.
+    app.click(&format!("tab {left}"));
+    until(|| !app.scene().contains("\nfile more "));
+    app.ask(&press);
+    see(&mut app, "\nclose card ");
+    app.click("close confirm");
+    until(|| panes(&mut app) == [left.as_str()]);
+}

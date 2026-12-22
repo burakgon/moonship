@@ -106,7 +106,7 @@ impl Bar {
 
     /// The mark pressed at a pixel, on a tab or on the line over a page.
     pub(super) fn page_mark_at(&self, x: f64, y: f64) -> Option<Button> {
-        let pointing = self.browsers.slots.iter().filter_map(|slot| Some((slot.key, slot.notice_line()?))).find(|(_, line)| line.contains(x, y));
+        let pointing = self.pages_in_sight().iter().filter_map(|slot| Some((slot.key, slot.notice_line()?))).find(|(_, line)| line.contains(x, y));
         if let Some((key, line)) = pointing {
             return self.pointing_buttons(key, line).into_iter().find(|(_, r)| r.contains(x, y)).map(|(button, _)| button);
         }
@@ -116,7 +116,7 @@ impl Bar {
     /// Every mark pressed on the pages' tabs and on the lines over pages.
     fn marks_shown(&self) -> Vec<(Button, Rect)> {
         let on_tabs = self.page_tabs().into_iter().map(|(key, r)| (key, r, self.tab_marks_end(r)));
-        let on_lines = self.browsers.slots.iter().filter_map(|slot| {
+        let on_lines = self.pages_in_sight().iter().filter_map(|slot| {
             let line = slot.header()?;
             Some((slot.key, line, self.page_buttons(line).0.x - self.px(4.)))
         });

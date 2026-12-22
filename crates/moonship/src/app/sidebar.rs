@@ -878,7 +878,8 @@ impl Bar {
         Rect { y: card.y + strip, height: card.height - strip, ..card }
     }
 
-    /// The button at a pixel of the window, of those shown.
+    /// The button at a pixel of the window, of those shown: a document over
+    /// the Panes covers theirs.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
         if let Some(button) = self.frame_button_at(x, y) {
             return Some(button);
@@ -895,9 +896,9 @@ impl Bar {
             .or_else(|| self.page_mark_at(x, y))
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
-            .or_else(|| self.shown.iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
+            .or_else(|| self.panes_in_sight().iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
             .or_else(|| {
-                self.browsers.slots.iter().find_map(|slot| {
+                self.pages_in_sight().iter().find_map(|slot| {
                     let (more, close) = self.page_buttons(slot.header()?);
                     if more.contains(x, y) {
                         Some(Button::PageMenu(slot.key))
@@ -1040,7 +1041,7 @@ impl Bar {
             }
             return Some(button.tip());
         }
-        if self.browsers.slots.iter().any(|slot| slot.grabbed(x, y, self.scale)) {
+        if self.pages_in_sight().iter().any(|slot| slot.grabbed(x, y, self.scale)) {
             return Some(Cow::Borrowed("Drag to resize · Double-click to balance"));
         }
         self.tab_tip(x, y)
@@ -2799,6 +2800,13 @@ mod tests {
         assert_eq!(bar.header_at(middle(line).0, middle(line).1), Some(key));
         let cross = place(&bar, &format!("button {key}.close")).unwrap();
         assert_eq!(bar.button_at(middle(cross).0, middle(cross).1), Some(Button::Close(key)));
+        // A document over both has nothing of theirs to press.
+        let more = place(&bar, &format!("button {key}.page-menu")).unwrap();
+        assert_eq!(bar.button_at(middle(more).0, middle(more).1), Some(Button::PageMenu(key)));
+        let file = documents::Document { key: 9, review: false, pull: false, path: "/Code/orbit/README.md".into(), edited: false, active: true, split: None };
+        bar.set_documents(vec![file]);
+        assert_eq!([cross, more].map(|r| bar.button_at(middle(r).0, middle(r).1)), [None, None]);
+        bar.set_documents(Vec::new());
         // The tab goes by the Terminal's name, and its cross closes the
         // Terminal alone.
         assert!(bar.describe().contains("\ntab 1 ") && !bar.describe().contains("· Orbit"), "{}", bar.describe());

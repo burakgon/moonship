@@ -2,6 +2,7 @@
 //! File keys are local to the window. They can never be mistaken for a
 //! Terminal number on a Core.
 use super::*;
+use crate::app::browser_pane::Slot;
 use std::fmt::Write as _;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -89,6 +90,18 @@ impl Bar {
     pub fn file_replaces_terminal(&self) -> bool {
         self.documents.iter().any(|d| d.active) && self.file_dock().is_none()
     }
+
+    /// The Panes that can be seen and pressed: none where a document stands
+    /// over them.
+    pub(super) fn panes_in_sight(&self) -> &[Shown] {
+        if self.file_replaces_terminal() { &[] } else { &self.shown }
+    }
+
+    /// The browser pages among them.
+    pub(super) fn pages_in_sight(&self) -> &[Slot] {
+        if self.file_replaces_terminal() { &[] } else { &self.browsers.slots }
+    }
+
     pub fn open_documents(&self) -> &[Document] {
         &self.documents
     }
