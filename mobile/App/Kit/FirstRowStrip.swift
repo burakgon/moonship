@@ -23,7 +23,7 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
     /// Where the words beneath become whole: under the strip, or near the top.
     private var clear: CGFloat { rests ? 0 : showsStrip ? rowMiddle + 26 : 14 }
     /// Where they begin to show: just under the strip's tabs.
-    private var from: CGFloat { showsStrip ? (rowMiddle + 15) / clear : 0 }
+    private var from: CGFloat { showsStrip && !rests ? (rowMiddle + 15) / clear : 0 }
 
     func body(content: Content) -> some View {
         if isOn {
