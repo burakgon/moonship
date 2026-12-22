@@ -27,6 +27,33 @@ import Testing
         }
     }
 
+    /// "+" begins one there too.
+    @Test func aFileIsOfferedOnALineOfItsOwn() async throws {
+        let talk = try await chat(["docs/ring.md", "ring.ml"])
+        defer { talk.end() }
+        talk.feed.write("Look at  these:\n@ring")
+        try await talk.press("suggest-ring.ml")
+        #expect(talk.feed.draft == "Look at  these:\n@ring.ml ")
+    }
+
+    /// The first list does not come, or has not the file the agent makes
+    /// after it.
+    @Test(arguments: [nil, ["ring.ml"]] as [[String]?]) func theFilesAreAskedForAnewForEachOne(
+        first: [String]?
+    ) async throws {
+        let talk = try await chat(first)
+        defer { talk.end() }
+        talk.feed.write("@")
+        try await talk.until { talk.computer.listings == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        talk.feed.write("")
+        try await Task.sleep(for: .milliseconds(100))
+        talk.computer.files = ["plan.md", "ring.ml"]
+        talk.feed.write("@plan")
+        try await talk.press("suggest-plan.md")
+        #expect(talk.feed.draft == "@plan.md ")
+    }
+
     @Test func aCommandIsOfferedHoweverItIsWritten() {
         let list = [("/ring", "Isıt"), ("/plan", "Önce işi böl"), ("/işle", "")].map {
             ChatSlash(name: $0.0, about: $0.1, hint: "", run: .words)

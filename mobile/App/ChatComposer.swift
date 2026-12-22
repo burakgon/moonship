@@ -138,9 +138,12 @@ struct ChatComposer<Over: View>: View {
 
     private var access: ChatAccess? { ChatAccess(feed.state) }
 
-    /// The word being written, when it is a "/" command or an "@" file.
+    /// The word being written: what stands after the last space or line break.
+    private var word: String { String(text.reversed().prefix { !$0.isWhitespace }.reversed()) }
+
+    /// That word, when it is a "/" command or an "@" file.
     private var asking: (mark: Character, query: String)? {
-        let word = text.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let word = word
         guard let first = word.first, first == "/" || first == "@" else { return nil }
         if first == "/" && text != word { return nil }
         return (first, String(word.dropFirst()))
@@ -600,9 +603,12 @@ struct ChatComposer<Over: View>: View {
                     ($0.hasPrefix("/") ? $0 : "/" + $0, ChatWords.local(command["about"]?.string ?? ""), command["hint"]?.string ?? "")
                 }
             }
-        } else if mark == "@", paths == nil, let bridge = host.bridge {
+        } else if mark == "@", let bridge = host.bridge,
+            // Anew for each: the agent makes files meanwhile. What is known
+            // is offered until then, and where the list does not come.
             let found = try? await bridge.projectFiles(terminal: terminal.id, in: feed.hello?.folder ?? "")
-            paths = await ChatFiles.of(found?.paths ?? [])
+        {
+            paths = await ChatFiles.of(found.paths)
         }
     }
 
@@ -645,10 +651,8 @@ struct ChatComposer<Over: View>: View {
         feed.typed()
     }
 
-    private func complete(with word: String) {
-        var words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        if !words.isEmpty { words.removeLast() }
-        feed.write((words + [word]).joined(separator: " ") + " ")
+    private func complete(with chosen: String) {
+        feed.write(String(text.dropLast(word.count)) + chosen + " ")
     }
 
     private func send(after asked: Bool) {

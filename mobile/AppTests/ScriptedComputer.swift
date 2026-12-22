@@ -27,8 +27,9 @@ import Testing
     /// What a chat says to a line the app wrote to it, by its Terminal.
     var talk: ((TerminalID, [String: Any]) -> [String])?
     /// The files of the workspace, as "@" in a chat asks for them; nil: they
-    /// can't be listed.
+    /// can't be listed. And how often they were asked for.
     var files: [String]?
+    private(set) var listings = 0
     /// A line not whole yet, by its stream.
     private var begun = [UInt32: String]()
     /// The streams the app has opened to each chat, the last one last.
@@ -80,7 +81,10 @@ import Testing
         }
         pipe.wrote = { [weak self] id, terminal, words in self?.wrote(words, to: terminal, on: id) }
         pipe.tell = { [weak self] receipt in self?.told(receipt) ?? [] }
-        pipe.list = { [weak self] in self?.files }
+        pipe.list = { [weak self] in
+            self?.listings += 1
+            return self?.files
+        }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
     }
