@@ -109,7 +109,7 @@ struct BrowserView: View {
                 .frame(maxWidth: column ? AddressButton.width : .infinity)
             row
         }
-        .padding(.horizontal, Measure.margin).padding(.top, 6)
+        .padding(.horizontal, Measure.edge).padding(.top, 6)
         .padding(.bottom, Measure.foot(below: below, column: column))
         .frame(maxWidth: .infinity)
         .background {
@@ -487,7 +487,7 @@ private struct AddressButton: View {
                         Text("Address or port")
                         Spacer(minLength: 0)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.secondary)
                 }
             }
             .lineLimit(1).minimumScaleFactor(0.75)
@@ -545,13 +545,13 @@ private struct AddressField: View {
     var body: some View {
         HStack(spacing: Measure.gap) {
             if !size.isAccessibilitySize {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).frame(width: 20)
+                Image(systemName: "magnifyingglass").foregroundStyle(Ink.secondary).frame(width: 20)
                     .accessibilityHidden(true)
             }
             TextField(
-                "Address or port", text: Binding(get: { browser.typed ?? "" }, set: { browser.write($0) }),
-                selection: $selection
-            )
+                text: Binding(get: { browser.typed ?? "" }, set: { browser.write($0) }), selection: $selection,
+                prompt: Text("Address or port").foregroundStyle(Ink.secondary)
+            ) { Text("Address or port") }
             .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).submitLabel(.go)
             // The largest that stands whole in the field, with a host and its port in sight.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -593,6 +593,7 @@ private struct BrowserStart: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.toolbarVerticalEdge) private var barEdge
     /// Asks again at once, not in its own time.
     @State private var attempt = 0
 
@@ -606,15 +607,14 @@ private struct BrowserStart: View {
         List {
             if !browser.pages.isEmpty {
                 Section {
-                    StartTitle(title: Text("Open Pages"), first: true)
+                    title(Text("Open Pages"), first: true)
                     ForEach(browser.pages) { row($0) }
                 }
             }
             // Out of reach with nothing read before, the line over the address says so alone.
             if host.online || browser.servers != nil {
                 Section {
-                    StartTitle(
-                        title: Text("Servers Running on \(fleet.computerName(host))"), first: browser.pages.isEmpty)
+                    title(Text("Servers Running on \(fleet.computerName(host))"), first: browser.pages.isEmpty)
                     servers
                 }
             }
@@ -631,6 +631,13 @@ private struct BrowserStart: View {
                 try? await Task.sleep(for: .seconds(browser.serversUnread ? 20 : 4))
             }
         }
+    }
+
+    /// The name over a group. The first stands clear of the time where that is
+    /// over it, and at the top where it stands in a column.
+    private func title(_ name: Text, first: Bool) -> some View {
+        name.font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
+            .titleRow(first: first && barEdge != nil).listRowBackground(Color.clear)
     }
 
     private func row(_ page: Page) -> some View {
@@ -655,10 +662,10 @@ private struct BrowserStart: View {
 
     @ViewBuilder private var servers: some View {
         if let servers = browser.servers {
-            if servers.isEmpty { Text("None running.").foregroundStyle(.secondary).modifier(StartRow()) }
+            if servers.isEmpty { Text("None running.").foregroundStyle(Ink.secondary).modifier(StartRow()) }
             ForEach(servers) { row($0) }
         } else if browser.serversUnread {
-            Text("Moonship couldn’t read the servers on this computer.").foregroundStyle(.secondary)
+            Text("Moonship couldn’t read the servers on this computer.").foregroundStyle(Ink.secondary)
                 .modifier(StartRow())
             Button("Try Again") { attempt += 1 }.fontWeight(.semibold).foregroundStyle(Brand.blue).modifier(StartRow())
         } else {
@@ -695,29 +702,8 @@ private struct BrowserStart: View {
 
     private func address(_ text: String) -> some View {
         // On one line, however large: broken anywhere, a port is not read as one.
-        Text(verbatim: text).font(.footnote.monospaced()).foregroundStyle(.secondary)
+        Text(verbatim: text).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
             .lineLimit(1).minimumScaleFactor(size.isAccessibilitySize ? 0.5 : 1).truncationMode(.middle)
-    }
-}
-
-/// The name over a group of rows, and a row itself: it goes up with them. A
-/// header of the list's own would stay as a band that cuts what passes it.
-private struct StartTitle: View {
-    let title: Text
-    /// Nothing stands over it.
-    let first: Bool
-    @Environment(\.toolbarVerticalEdge) private var barEdge
-
-    var body: some View {
-        title.font(.subheadline.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityAddTraits(.isHeader)
-            // Under a Duo's camera there is room enough.
-            .listRowInsets(
-                EdgeInsets(
-                    top: first && barEdge != nil ? 12 : 34, leading: Measure.margin, bottom: 4,
-                    trailing: Measure.margin))
-            .listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
 }
 

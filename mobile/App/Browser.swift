@@ -533,7 +533,14 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         ]
         forward?.onExpired = { [weak self] in self?.expire() }
         web.allowsBackForwardNavigationGestures = true
-        web.load(URLRequest(url: try routed(site.url)))
+        load(try routed(site.url))
+    }
+
+    /// Asks for an address. That it is on its way is told from the first
+    /// moment, while the system still makes ready to show it.
+    private func load(_ url: URL) {
+        web.load(URLRequest(url: url))
+        update()
     }
 
     /// Comes back in the place of one whose tunnel ended: what was left of
@@ -570,7 +577,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         guard let url = other.loopback ? through(other.url) : near else { return false }
         trouble = nil
         failed = nil
-        web.load(URLRequest(url: url))
+        load(url)
         return true
     }
 
@@ -580,9 +587,10 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         trouble = nil
         if let url = failed ?? (web.url == nil ? try? routed(address) : nil) {
             failed = nil
-            web.load(URLRequest(url: url))
+            load(url)
         } else {
             web.reload()
+            update()
         }
     }
 

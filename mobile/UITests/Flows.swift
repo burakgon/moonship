@@ -1719,7 +1719,7 @@ final class Flows: XCTestCase {
             dialog.buttons["Cancel"].tap()
             XCTAssertTrue(undo.isEnabled)
             close.tap()
-            dialog.buttons["Discard changes"].tap()
+            dialog.buttons["Discard Changes"].tap()
         }
         XCTAssertTrue(image.waitForNonExistence(timeout: 4))
     }
@@ -1732,7 +1732,7 @@ final class Flows: XCTestCase {
 
     /// The menu of the page in front: the system's "…" in a Duo's column,
     /// beside the address on an iPhone.
-    private func pageMenu() -> XCUIElement {
+    private func webMenu() -> XCUIElement {
         let own = app.buttons["browser-menu"].firstMatch
         if own.waitForExistence(timeout: 1) { return own }
         let system = app.buttons.matching(
@@ -1866,10 +1866,10 @@ final class Flows: XCTestCase {
         button("browser-cancel").tap()
         XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
         // A closed page leaves its neighbour in front; the last one leaves the list.
-        pageMenu().tap()
+        webMenu().tap()
         menuButton("Close Page").tap()
         XCTAssertTrue(again.waitForExistence(timeout: 5), app.debugDescription)
-        pageMenu().tap()
+        webMenu().tap()
         menuButton("Close Page").tap()
         XCTAssertTrue(app.buttons["running-server"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(pages.count, 0)
@@ -1883,7 +1883,7 @@ final class Flows: XCTestCase {
         try start()
         openBrowser()
         let first = openServerPage()
-        pageMenu().tap()
+        webMenu().tap()
         capture("Page menu", fold: false)
         menuButton("Find in Page").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
@@ -1893,7 +1893,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
         // Find's bar had the place of the address.
         XCTAssertTrue(button("browser-address").wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
-        pageMenu().tap()
+        webMenu().tap()
         menuButton("Share…").tap()
         let sharing = app.descendants(matching: .any)["ActivityListView"].firstMatch
         XCTAssertTrue(sharing.waitForExistence(timeout: 10), app.debugDescription)
@@ -1902,7 +1902,7 @@ final class Flows: XCTestCase {
         let done = app.buttons["header.closeButton"].firstMatch
         if done.exists { done.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).tap() }
         XCTAssertTrue(sharing.waitForNonExistence(timeout: 5), app.debugDescription)
-        pageMenu().tap()
+        webMenu().tap()
         menuButton("Mark Up and Send to Agent").tap()
         try markPicture("Page")
         XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)

@@ -11,6 +11,7 @@
 "Acknowledgements" = "Açık kaynak lisansları";
 "Adaptive" = "Uyarlanır";
 "Add a computer" = "Bilgisayar ekle";
+"Add a Note" = "Not Ekle";
 "Add a note" = "Not ekle";
 "Add computer" = "Bilgisayar ekle";
 "Add or remove keys" = "Tuş ekle veya kaldır";
@@ -146,7 +147,7 @@
 "Direct connections from this device will end. Your terminals stay open on the Mac." = "Bu aygıtın Direct bağlantıları sona erecek. Terminalleriniz Mac’te açık kalacak.";
 "Direct didn’t respond. Check the selected address and UDP access on the Mac." = "Direct yanıt vermedi. Mac’te seçili adresi ve UDP erişimini denetleyin.";
 "Direct only" = "Yalnızca Direct";
-"Discard changes" = "Değişiklikleri sil";
+"Discard Changes" = "Değişiklikleri Sil";
 "Discard your edits?" = "Düzenlemeleriniz silinsin mi?";
 "Disconnect" = "Bağlantıyı Kes";
 "Disconnected" = "Bağlantı kesildi";
@@ -160,7 +161,6 @@
 "Drop one item at a time." = "Her seferinde bir öğe bırakın.";
 "Earliest output" = "İlk çıktıya git";
 "Edit computer" = "Bilgisayarı Düzenle";
-"Edit note" = "Notu düzenle";
 "Editing is limited to 512 KB." = "En fazla 512 KB boyutundaki dosyalar düzenlenebilir.";
 "Empty folder" = "Boş klasör";
 "End" = "Son";

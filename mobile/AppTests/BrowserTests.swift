@@ -35,6 +35,17 @@ import UIKit
         #expect(browser.current === browser.pages.last && browser.typed == nil)
     }
 
+    /// The system makes ready for seconds to show the first page there is:
+    /// the line that tells of it stands there from the start.
+    @Test func aPageTellsFromItsFirstMomentThatItIsOnItsWay() throws {
+        let browser = Browser()
+        browser.visit("one.invalid")
+        let page = try #require(browser.current)
+        #expect(page.loading && page.progress > 0 && !page.drawn)
+        #expect(Site.written(page.address) == "one.invalid")
+        browser.reset()
+    }
+
     @Test func whatIsWrittenStaysUntilItsPageIsThere() throws {
         let browser = Browser()
         browser.startWriting()

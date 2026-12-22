@@ -397,9 +397,9 @@ struct MarkupView: View {
             capture.editingNote = true
         } label: {
             if capture.note.isEmpty {
-                Label("Add a note", systemImage: "note.text")
+                Label("Add a Note", systemImage: "note.text")
             } else {
-                Label("Edit note", systemImage: "note.text").foregroundStyle(theme.tint)
+                Label("Edit Note", systemImage: "note.text").foregroundStyle(theme.tint)
             }
         }
         .buttonStyle(IconAction()).labelStyle(.iconOnly)
@@ -478,7 +478,7 @@ struct MarkupView: View {
                     .background(.quinary, in: .rect(cornerRadius: 16))
                     .overlay(alignment: .topLeading) {
                         if capture.note.isEmpty {
-                            Text("Add a note").foregroundStyle(.secondary)
+                            Text("Add a note").foregroundStyle(Ink.secondary)
                                 .lineLimit(1).padding(.leading, 13).padding(.top, 12)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
@@ -515,7 +515,7 @@ struct MarkupView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             Label {
-                                if capture.note.isEmpty { Text("Add a note") } else { Text("Edit note") }
+                                if capture.note.isEmpty { Text("Add a Note") } else { Text("Edit Note") }
                             } icon: {
                                 Image(systemName: "note.text")
                             }.font(.headline).foregroundStyle(theme.tint)
@@ -544,7 +544,7 @@ struct MarkupView: View {
         .overlay { if phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
         .interactiveDismissDisabled()
         .alert("Discard your edits?", isPresented: $discard) {
-            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Discard Changes", role: .destructive) { dismiss() }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Cover interrupted", isPresented: $capture.reviewCover) {
