@@ -7,7 +7,6 @@
     <string name="tab_issues">Issue’lar</string>
     <string name="list_all_computers">Tüm Bilgisayarlar</string>
     <string name="add_computer_menu">Bilgisayar Ekle…</string>
-    <string name="list_swipe_told">Bir satırı kaldırmak için kaydırın: sona doğru Bitti olur, başa doğru bir süre uyur.</string>
     <string name="list_new">Yeni</string>
     <string name="inbox_older">Bildirimler Moonship 0.29 ya da sonrası olan bir bilgisayardan gelir. Burada görmek için oradaki Moonship’i güncelleyin.</string>
     <string name="more_places">Yerler</string>
@@ -35,18 +34,7 @@
     <string name="queue_edit">Düzenle</string>
     <string name="chat_fork_word">Çatalla</string>
     <!-- A workspace's head and its tabs' sheet (0.31). -->
-    <string name="workspace_terminal_word">Terminal</string>
-    <string name="workspace_chat_word">Sohbet</string>
-    <string name="tabs_needs_you">Sizi bekliyor</string>
-    <string name="tabs_working">Çalışıyor</string>
-    <string name="tabs_idle">Boşta</string>
-    <string name="tabs_this_workspace">Bu çalışma alanı</string>
     <string name="tabs_pull_number">Pull Request #%1$d</string>
-    <string name="chat_about_conversation">Bu Konuşma Hakkında</string>
-    <plurals name="workspace_tabs">
-        <item quantity="one">1 sekme</item>
-        <item quantity="other">%d sekme</item>
-    </plurals>
     <!-- The keys over the keyboard (0.31). -->
     <string name="key_attach">Resim, dosya ya da metin ekle</string>
     <string name="terminal_backtab">Shift-Tab</string>

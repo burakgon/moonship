@@ -7,7 +7,6 @@
     <string name="tab_issues">Issues</string>
     <string name="list_all_computers">All Computers</string>
     <string name="add_computer_menu">Add a Computer…</string>
-    <string name="list_swipe_told">Swipe a row to put it away: toward the end it is Done, toward the start it sleeps a while.</string>
     <string name="list_new">New</string>
     <string name="inbox_older">Notifications come from a computer with Moonship 0.29 or later. Update Moonship there to see them here.</string>
     <string name="more_places">Places</string>
@@ -35,18 +34,7 @@
     <string name="queue_edit">Edit</string>
     <string name="chat_fork_word">Fork</string>
     <!-- A workspace's head and its tabs' sheet (0.31). -->
-    <string name="workspace_terminal_word">Terminal</string>
-    <string name="workspace_chat_word">Chat</string>
-    <string name="tabs_needs_you">Needs you</string>
-    <string name="tabs_working">Working</string>
-    <string name="tabs_idle">Idle</string>
-    <string name="tabs_this_workspace">This workspace</string>
     <string name="tabs_pull_number">Pull Request #%1$d</string>
-    <string name="chat_about_conversation">About This Conversation</string>
-    <plurals name="workspace_tabs">
-        <item quantity="one">1 tab</item>
-        <item quantity="other">%d tabs</item>
-    </plurals>
     <!-- The keys over the keyboard (0.31). -->
     <string name="key_attach">Attach a picture, a file or words</string>
     <string name="terminal_backtab">Shift-Tab</string>

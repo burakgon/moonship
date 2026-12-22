@@ -1,22 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="list_done">Bitti</string>
-    <string name="list_snooze">Ertele…</string>
     <string name="list_mark_not_done">Bitmedi Olarak İşaretle</string>
     <string name="list_wake">Şimdi Uyandır</string>
-    <string name="list_archive">Arşivle (Hiçbir Şey Silinmez)</string>
     <string name="list_mute">Bildirimleri Sustur</string>
     <string name="list_unmute">Bildirimlerin Sesini Aç</string>
     <string name="list_marked_done">Bitti olarak işaretlendi.</string>
     <string name="list_not_done">Listeye geri döndü.</string>
     <string name="list_snoozed_until">%1$s olana kadar ertelendi.</string>
-    <string name="list_woken">Uyandırıldı.</string>
-    <string name="list_archived">Arşivlendi. Klasörü, dalı ve Terminalleri olduğu gibi kalır.</string>
-    <string name="list_restored">Listeye geri döndü.</string>
     <string name="list_muted">Bildirimleri susturuldu.</string>
     <string name="list_unmuted">Bildirimleri yeniden açıldı.</string>
-    <string name="list_done_line">Biten · %1$d</string>
-    <string name="list_snoozed_line">Ertelenen · %1$d</string>
     <string name="list_filter">Filtrele</string>
     <string name="list_filter_all">Tümü</string>
     <string name="list_filter_needs">Sizi Bekleyenler</string>
@@ -24,8 +17,6 @@
     <string name="list_filter_today">Bugün Benim</string>
     <string name="list_hide_done">Bitenleri Gizle</string>
     <string name="list_hide_empty">Ajanı Olmayan Çalışma Alanlarını Gizle</string>
-    <string name="list_archived_title">Arşivlenmiş Çalışma Alanları</string>
-    <string name="list_archived_none">Arşivlenmiş çalışma alanı yok.</string>
     <string name="list_restore">Geri Getir</string>
     <string name="bell_read_all">Tümünü Okundu İşaretle</string>
     <string name="bell_all_read">Tümü okundu.</string>
@@ -39,13 +30,11 @@
     <string name="pull_failing">denetimler başarısız</string>
     <string name="pull_running">denetimler sürüyor</string>
     <string name="pull_passing">denetimler geçti</string>
-    <string name="snooze_title">Ne zamana kadar</string>
     <string name="snooze_hour">1 Saat Sonra</string>
     <string name="snooze_hours">3 Saat Sonra</string>
     <string name="snooze_evening">Bu Akşam</string>
     <string name="snooze_tomorrow">Yarın</string>
     <string name="snooze_week">Gelecek Hafta</string>
-    <string name="snooze_line">O saatte geri gelir; oradaki bir ajan size yeni bir şey sorarsa ya da başarısız olursa daha erken.</string>
     <string name="snooze_until">Belirli Bir Saate Kadar…</string>
     <string name="snooze_at">Ertele</string>
     <string name="list_muted_mark">Bildirimler susturuldu</string>

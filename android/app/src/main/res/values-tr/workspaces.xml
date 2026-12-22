@@ -1,31 +1,20 @@
 <resources>
-    <string name="from_here">Buradan yeni çalışma alanı…</string>
     <string name="open_folder_here">Klasör aç…</string>
-    <string name="computer_details">Bilgisayar ayarları…</string>
     <string name="new_tab_here">Yeni sekme</string>
-    <string name="rename_space">Yeniden adlandır…</string>
-    <string name="space_offline">Çevrimdışı</string>
-    <string name="space_empty">Başlamak için bir klasör açın.</string>
-    <string name="space_name">Ad</string>
     <string name="space_working">Çalışıyor</string>
     <string name="space_done">Bitti</string>
     <string name="space_failed">Başarısız</string>
     <string name="space_waiting">Sizi bekliyor</string>
     <string name="tab_close_now">Sekmeyi kapat</string>
     <string name="tab_rename_now">Sekmeyi yeniden adlandır…</string>
-    <string name="space_full">Tam ekran</string>
     <string name="space_send">Ajana gönder</string>
     <string name="space_updated">Çalışma alanı değişti. Tekrar gözden geçirin.</string>
-    <string name="space_delete">Sil</string>
     <string name="space_find">Bul</string>
     <string name="space_screens">Ekranlar</string>
     <string name="space_question">Size bir sorusu var</string>
     <string name="online">Bağlı</string>
-    <string name="new_space_menu">Yeni çalışma alanı…</string>
     <string name="rename_title">Çalışma alanını yeniden adlandır</string>
     <string name="space_ended">Bitti</string>
-    <string name="key_photo">Fotoğraf</string>
-    <string name="key_file">Dosya</string>
     <plurals name="file_count">
         <item quantity="one">%1$d dosya</item>
         <item quantity="other">%1$d dosya</item>
@@ -46,35 +35,14 @@
     <string name="start_warning">Çalışma alanı oluşturuldu ama bazı dosyalar kopyalanamadı. .worktreeinclude dosyasına bak.</string>
     <string name="start_starting">Başlatılıyor…</string>
     <string name="start_dismiss">Kaldır</string>
-    <string name="start_again">Yeniden dene…</string>
     <string name="delete_title">“%1$s” silinsin mi?</string>
     <string name="remove_title">“%1$s” listeden kaldırılsın mı?</string>
     <string name="delete_looking">Orada ne olduğuna bakılıyor…</string>
-    <string name="delete_lost">Git onları yok saydığı için kalıcı olarak gider: %1$s.</string>
-    <plurals name="delete_lost_more">
-        <item quantity="one">Git onları yok saydığı için kalıcı olarak gider: %1$s ve %2$d tane daha.</item>
-        <item quantity="other">Git onları yok saydığı için kalıcı olarak gider: %1$s ve %2$d tane daha.</item>
-    </plurals>
     <string name="delete_working_one">%1$s orada hâlâ çalışıyor.</string>
-    <plurals name="delete_working_many">
-        <item quantity="one">Orada hâlâ %1$d ajan çalışıyor.</item>
-        <item quantity="other">Orada hâlâ %1$d ajan çalışıyor.</item>
-    </plurals>
-    <string name="delete_folder_goes">Klasörü gider.</string>
-    <string name="delete_both_go">Klasörü ve dalı gider.</string>
     <string name="delete_missing">Klasörü zaten yok.</string>
     <string name="delete_shared">Klasör kalır: başka bir çalışma alanı onu kullanıyor.</string>
     <string name="delete_kept">Klasör ve içindeki her şey yerinde kalır.</string>
-    <string name="remove_space">Listeden kaldır…</string>
     <string name="delete_space">Sil…</string>
-    <plurals name="delete_unsaved">
-        <item quantity="one">Kaydetmediğin değişiklikleri olan %1$d açık dosya.</item>
-        <item quantity="other">Kaydetmediğin değişiklikleri olan %1$d açık dosya.</item>
-    </plurals>
-    <plurals name="delete_branch_stays">
-        <item quantity="one">Klasörü gider. %1$s dalı kalır: 1 commit başka hiçbir yerde yok.</item>
-        <item quantity="other">Klasörü gider. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
-    </plurals>
     <plurals name="delete_stash">
         <item quantity="one">Commit edilmemiş 1 dosya Git\'in stash\'inde saklanır.</item>
         <item quantity="other">Commit edilmemiş %1$d dosya Git\'in stash\'inde saklanır.</item>
@@ -91,10 +59,6 @@
     <string name="list_approval">Onayınızı bekliyor</string>
     <string name="list_answer">Yanıtınızı bekliyor</string>
     <string name="list_stopped">Bir hatayla durdu</string>
-    <string name="list_fold_project">Projeyi katla</string>
-    <string name="list_show_project">Projeyi aç</string>
-    <string name="list_fold">Katla</string>
-    <string name="list_show">Aç</string>
     <plurals name="list_agents">
         <item quantity="one">%1$d ajan</item>
         <item quantity="other">%1$d ajan</item>

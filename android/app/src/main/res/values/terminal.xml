@@ -3,20 +3,11 @@
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminals</item>
     </plurals>
-    <string name="terminal_opening">Opening terminal… Input is paused.</string>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program ended with status %1$d</string>
     <string name="terminal_name">Terminal name</string>
     <string name="terminal_find">Find in terminal</string>
     <string name="pin">Pin</string>
-    <string name="unpin">Unpin</string>
-    <string name="terminal_close">Close terminal</string>
-    <string name="terminal_close_question">Close %1$s?</string>
-    <string name="terminal_close_warn">This ends the program on the computer. You can undo the close for a few seconds.</string>
-    <plurals name="terminal_close_helpers">
-        <item quantity="one">This ends the program and %1$d Helper on the computer. You can undo the close for a few seconds.</item>
-        <item quantity="other">This ends the program and %1$d Helpers on the computer. You can undo the close for a few seconds.</item>
-    </plurals>
     <string name="terminal_prompt_prev">Previous prompt</string>
     <string name="terminal_prompt_next">Next prompt</string>
     <string name="terminal_top">Scroll to top</string>

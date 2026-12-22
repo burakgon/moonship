@@ -1,9 +1,3 @@
 <resources>
-    <string name="close_busy">Devam eden işler durabilir.</string>
-    <string name="close_unsaved_files">Kapatırsanız bu yerel dosya taslaklarını kaybedersiniz. Düzenlemeye devam etmek için iptal edin.\n%1$s</string>
-    <string name="close_program">Program · %1$s</string>
-    <string name="close_helpers">Yardımcıları da kapat (%1$d)</string>
-    <string name="close_keep_helpers">Yardımcılar bilgisayarda açık kalır.</string>
-    <string name="close_group">Grubu kapat</string>
     <string name="terminal_name_limit">Tek satırda en fazla 256 karakter kullanın.</string>
 </resources>

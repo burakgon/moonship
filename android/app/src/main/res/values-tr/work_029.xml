@@ -1,19 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="hand_copied">Bu çalışma alanında açık ajan yok: metin kopyalandı, istediğiniz yere yapıştırabilirsiniz.</string>
-    <string name="actions_menu">Eylemler…</string>
     <string name="actions_title">Eylemler</string>
-    <string name="actions_none">Bu projenin henüz eylemi yok. Bilgisayardaki Moonship’te ekleyin: Dosya menüsünde Eylemleri Düzenle….</string>
     <string name="actions_broken">.moonship/actions.json okunamıyor: düzeltilene kadar eylemleri dışarıda kalır.</string>
     <string name="action_running">Çalışıyor</string>
     <string name="action_ended">%1$d ile bitti</string>
-    <string name="action_terminal">Terminalini Aç</string>
     <string name="action_stop">Durdur</string>
-    <string name="action_run">Çalıştır</string>
-    <string name="action_waits">Depodan: ancak siz izin verdiğinizde kendiliğinden çalışır.</string>
     <string name="action_allow">İzin Ver</string>
     <string name="action_runs_elsewhere">Eylem bu çalışma alanında kendi sekmesinde çalışıyor.</string>
-    <string name="action_allow_title">%1$s için izin verilsin mi?</string>
     <string name="action_allow_line">Bundan sonra %1$s kendiliğinden, kendi kabuğunuzda şu komutla çalışır:</string>
     <string name="action_when_made">her yeni çalışma alanında</string>
     <string name="action_when_deleting">bir çalışma alanı silinmeden önce</string>

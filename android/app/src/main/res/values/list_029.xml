@@ -1,22 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="list_done">Done</string>
-    <string name="list_snooze">Snooze…</string>
     <string name="list_mark_not_done">Mark as Not Done</string>
     <string name="list_wake">Wake Now</string>
-    <string name="list_archive">Archive (Deletes Nothing)</string>
     <string name="list_mute">Mute Notifications</string>
     <string name="list_unmute">Unmute Notifications</string>
     <string name="list_marked_done">Marked as done.</string>
     <string name="list_not_done">Back in the list.</string>
     <string name="list_snoozed_until">Snoozed until %1$s.</string>
-    <string name="list_woken">Woken.</string>
-    <string name="list_archived">Archived. Its folder, branch and Terminals stay as they are.</string>
-    <string name="list_restored">Back in the list.</string>
     <string name="list_muted">Its notifications are muted.</string>
     <string name="list_unmuted">Its notifications ring again.</string>
-    <string name="list_done_line">Done · %1$d</string>
-    <string name="list_snoozed_line">Snoozed · %1$d</string>
     <string name="list_filter">Filter</string>
     <string name="list_filter_all">All</string>
     <string name="list_filter_needs">Needs You</string>
@@ -24,8 +17,6 @@
     <string name="list_filter_today">Mine Today</string>
     <string name="list_hide_done">Hide Done</string>
     <string name="list_hide_empty">Hide Workspaces Without Agents</string>
-    <string name="list_archived_title">Archived Workspaces</string>
-    <string name="list_archived_none">No workspace is archived.</string>
     <string name="list_restore">Restore</string>
     <string name="bell_read_all">Mark All Read</string>
     <string name="bell_all_read">All read.</string>
@@ -39,13 +30,11 @@
     <string name="pull_failing">checks fail</string>
     <string name="pull_running">checks run</string>
     <string name="pull_passing">checks pass</string>
-    <string name="snooze_title">Snooze Until</string>
     <string name="snooze_hour">In 1 Hour</string>
     <string name="snooze_hours">In 3 Hours</string>
     <string name="snooze_evening">This Evening</string>
     <string name="snooze_tomorrow">Tomorrow</string>
     <string name="snooze_week">Next Week</string>
-    <string name="snooze_line">It comes back at that time, or earlier if an agent there asks you something new or fails.</string>
     <string name="snooze_until">Until a Time…</string>
     <string name="snooze_at">Snooze</string>
     <string name="list_muted_mark">Notifications muted</string>

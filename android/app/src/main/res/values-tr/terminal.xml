@@ -3,20 +3,11 @@
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminal</item>
     </plurals>
-    <string name="terminal_opening">Terminal açılıyor… Giriş duraklatıldı.</string>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program %1$d durum koduyla sona erdi</string>
     <string name="terminal_name">Terminal adı</string>
     <string name="terminal_find">Terminalde bul</string>
     <string name="pin">Sabitle</string>
-    <string name="unpin">Sabitlemeyi kaldır</string>
-    <string name="terminal_close">Terminali kapat</string>
-    <string name="terminal_close_question">%1$s kapatılsın mı?</string>
-    <string name="terminal_close_warn">Bilgisayardaki program sona erer. Birkaç saniye içinde kapatmayı geri alabilirsiniz.</string>
-    <plurals name="terminal_close_helpers">
-        <item quantity="one">Bilgisayardaki program ve %1$d yardımcı sona erer. Birkaç saniye içinde kapatmayı geri alabilirsiniz.</item>
-        <item quantity="other">Bilgisayardaki program ve %1$d yardımcı sona erer. Birkaç saniye içinde kapatmayı geri alabilirsiniz.</item>
-    </plurals>
     <string name="terminal_prompt_prev">Önceki komut istemi</string>
     <string name="terminal_prompt_next">Sonraki komut istemi</string>
     <string name="terminal_top">Başa git</string>
