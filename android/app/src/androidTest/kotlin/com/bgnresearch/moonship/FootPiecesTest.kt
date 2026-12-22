@@ -25,8 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -196,14 +194,7 @@ internal class FootPiecesTest {
 
     // A window with little height.
 
-    /** All of [tag], in the window: nothing over it, nothing beyond an edge. */
-    private fun whole(tag: String): Rect {
-        val node = ui.onNodeWithTag(tag).fetchSemanticsNode()
-        val all = Rect(node.positionInRoot, Size(node.size.width.toFloat(), node.size.height.toFloat()))
-        val seen = node.boundsInRoot
-        assertTrue("$tag is cut: $seen of $all", seen.height >= all.height - 1.5f && seen.width >= all.width - 1.5f)
-        return all
-    }
+    private fun whole(tag: String) = ui.whole(tag)
 
     /** On a phone on its side what stands over the field has what the head, the field and the system's bar leave of the window: none of them covers
      * another, a card's answers are whole and in sight, and what they answer scrolls. */

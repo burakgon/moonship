@@ -18,11 +18,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -31,6 +35,7 @@ import com.bgnresearch.moonship.bridge.ChatPipe
 import com.bgnresearch.moonship.bridge.Endpoint
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertTrue
 
 /** A chat that needs no computer: the test tells what its program tells, and what is asked of it is answered at once, with a refusal where the test
  * names one. So each card can be looked at and pressed at a chat's own foot, in a window of any size. It is made and told on the main thread. */
@@ -133,6 +138,15 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
     }
 }
 
+/** Where all of what carries [tag] stands: whole in the window, with nothing over it and nothing beyond an edge. */
+internal fun SemanticsNodeInteractionsProvider.whole(tag: String): Rect {
+    val node = onNodeWithTag(tag).fetchSemanticsNode()
+    val all = Rect(node.positionInRoot, Size(node.size.width.toFloat(), node.size.height.toFloat()))
+    val seen = node.boundsInRoot
+    assertTrue("$tag is cut: $seen of $all", seen.height >= all.height - 1.5f && seen.width >= all.width - 1.5f)
+    return all
+}
+
 /** [content] in a window of [width] by [height] with words [text] times as large as they are, however large the device's own window is: where that
  * is too small, all of it is drawn smaller. */
 @Composable
@@ -152,16 +166,26 @@ internal fun InWindow(width: Dp, height: Dp, text: Float = 1f, content: @Composa
     }
 }
 
+private fun ask(id: String, of: String, title: String) = JSONObject().put("id", id).put("kind", "ask").put("at", 4).put("state", "open").put("of", of).put("title", title)
+
+/** The answers of an approval: its yes, [between] them the others, and its no. */
+private fun answers(yes: String, no: String, between: Array<out JSONObject>) = JSONArray(listOf(JSONObject().put("id", "allow").put("name", yes).put("main", true)) + between +
+    JSONObject().put("id", "deny").put("name", no).put("no", true))
+
+/** A turn that is over: the conversation can go on from it with another agent. */
+internal fun turn(id: String): JSONObject = JSONObject().put("id", id).put("kind", "turn").put("at", 3).put("end", "done").put("ms", 72_000)
+
 /** What an agent asks to run: [lines] of a command, with [choices] beside its yes and its no. */
-internal fun approval(id: String, lines: Int, vararg choices: JSONObject): JSONObject = JSONObject().put("id", id).put("kind", "ask").put("at", 4).put("state", "open").put("of", "allow")
-    .put("title", "Run this command?").put("what", "in /srv/deploy").put("code", (1..lines).joinToString("\n") { "cp target/release/part-$it.bin /srv/deploy/releases/part-$it.bin" })
-    .put("why", "To put the new build in place and restart it.")
-    .put("choices", JSONArray(listOf(JSONObject().put("id", "allow").put("name", "Allow").put("main", true)) + choices + JSONObject().put("id", "deny").put("name", "Don’t Allow").put("no", true)))
+internal fun approval(id: String, lines: Int, vararg choices: JSONObject): JSONObject = ask(id, "allow", "Run this command?")
+    .put("what", "in /srv/deploy").put("code", (1..lines).joinToString("\n") { "cp target/release/part-$it.bin /srv/deploy/releases/part-$it.bin" })
+    .put("why", "To put the new build in place and restart it.").put("choices", answers("Allow", "Don’t Allow", choices))
 
 internal fun standing(id: String, name: String): JSONObject = JSONObject().put("id", id).put("name", name).put("standing", true)
 
+/** Whether to start on a plan, which itself stands in the conversation: a title and its answers, [yes] first. */
+internal fun plan(id: String, yes: String, vararg choices: JSONObject): JSONObject = ask(id, "allow", "Start on this plan?").put("choices", answers(yes, "Keep Planning", choices))
+
 /** What an agent wants to know: one question with [choices], each with a word about it. */
-internal fun question(id: String, vararg choices: String): JSONObject = JSONObject().put("id", id).put("kind", "ask").put("at", 4).put("state", "open").put("of", "choose").put("skip", "stop")
-    .put("title", "How should a hidden pane behave?")
+internal fun question(id: String, vararg choices: String): JSONObject = ask(id, "choose", "How should a hidden pane behave?").put("skip", "stop")
     .put("questions", JSONArray(listOf(JSONObject().put("id", "q1").put("title", "How should a hidden pane behave?")
         .put("choices", JSONArray(choices.map { JSONObject().put("id", it.lowercase().replace(' ', '-')).put("name", it).put("about", "What becomes of its memory") })))))

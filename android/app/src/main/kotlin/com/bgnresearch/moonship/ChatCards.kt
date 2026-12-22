@@ -60,6 +60,7 @@ import com.bgnresearch.moonship.kit.Status
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.fades
 import com.bgnresearch.moonship.kit.grown
+import com.bgnresearch.moonship.kit.lowWindow
 import com.bgnresearch.moonship.kit.tells
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -94,12 +95,13 @@ internal fun settled(room: ChatRoom, card: ChatItem): Boolean {
 private const val WRITING = 1_500L
 
 /** How high what is asked may stand before it scrolls: [lines] at the size the person reads in, and never more than a third of the window, for
- * its answers stand under it. */
+ * its answers stand under it. In a low window they stand beside it, and it is as high as the plane lets it. */
 @Composable
 internal fun most(lines: Dp): Dp {
     val density = LocalDensity.current
     val window = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
-    return minOf(lines * density.fontScale, maxOf(96.dp, window / 3))
+    val high = lines * density.fontScale
+    return if (lowWindow) high else minOf(high, maxOf(96.dp, window / 3))
 }
 
 /** Who asks. */
@@ -162,6 +164,9 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
     val alone = main == null && no == null && ask.others.isEmpty()
     // The rest of it is on its way.
     val coming = asks.cut && !asks.missed
+    // A window as low as a phone on its side has no height for a plan's answers above each other.
+    val stacked = plan && !lowWindow
+    fun other(choice: JSONObject) = if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
     AskPlane(Status.Question, head, modifier, if (folded) "card-folded" else "allow-${card.id}",
         trailing = when {
             steps > 0 -> pluralStringResource(R.plurals.card_steps, steps, steps)
@@ -173,11 +178,9 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
             else if (json.optBoolean("cut") && !asks.cut) CardNote(t(R.string.chat_cut_whole))
             when {
                 // One press each way, one above the other: the blue one first, and to keep planning last.
-                plan -> {
+                stacked -> {
                     if (main != null) MainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready, busy = coming) { allow(main.optString("id")) }
-                    for (choice in ask.others) PlainAnswer(name(choice), tag = "standing-${choice.optString("id")}", enabled = ready) {
-                        if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
-                    }
+                    for (choice in ask.others) PlainAnswer(name(choice), tag = "standing-${choice.optString("id")}", enabled = ready) { other(choice) }
                     if (no != null) PlainAnswer(name(no), tag = "deny-${card.id}", enabled = ready) { refuse(no.optString("id")) }
                 }
                 main != null && no != null -> AnswerPair(name(no), name(main), { refuse(no.optString("id")) }, { allow(main.optString("id")) },
@@ -185,8 +188,9 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
                 main != null -> MainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready, busy = coming) { allow(main.optString("id")) }
                 no != null -> PlainAnswer(name(no), tag = "deny-${card.id}", enabled = ready) { refuse(no.optString("id")) }
             }
-            if (!plan) for (choice in ask.others) StandingAnswer(name(choice), "standing-${choice.optString("id")}", ready) {
-                if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
+            if (!plan) for (choice in ask.others) StandingAnswer(name(choice), "standing-${choice.optString("id")}", ready) { other(choice) }
+            else if (!stacked) for (two in ask.others.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+                for (choice in two) PlainAnswer(name(choice), Modifier.weight(1f), "standing-${choice.optString("id")}", enabled = ready) { other(choice) }
             }
             // Some of what is asked in the agent's own Terminal is only answered there; and once an answer did not go, it can be.
             if (alone || asks.notTaken[card.id] != null) ToTerminal(room, card, main = alone)
