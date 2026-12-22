@@ -90,6 +90,8 @@ struct FolderPage: View {
             } action: { room = $0 }
         }
         .listStyle(.plain)
+        // Over the list, not in a row of it: a row cuts what was typed to one line.
+        .overlay { if findsNothing { ContentUnavailableView.search(text: listing.query) } }
         .contentMargins(.top, 0, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await read(whole: true) }
@@ -297,11 +299,6 @@ struct FolderPage: View {
                         Task { if let next = await files.find(in: listing, more: true, now: self.found) { self.found = next } }
                     }
             }
-            if found.rows.isEmpty, path == nil, !waitsForNames {
-                EmptySearch("No matching files", text: Binding(get: { listing.query }, set: { listing.query = $0 }), id: "file")
-                    .frame(maxWidth: .infinity).padding(.vertical, 40).listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
         }
         if waitsForNames {
             HStack(spacing: 12) {
@@ -313,6 +310,12 @@ struct FolderPage: View {
             Text(verbatim: ProjectCopy.message(trouble)).font(.footnote).foregroundStyle(Ink.secondary)
                 .modifier(FolderRowLook(id: "file-search-trouble"))
         }
+    }
+
+    /// No file here or in the project is named like what is typed.
+    private var findsNothing: Bool {
+        guard let found, !listing.query.isEmpty, found.query == listing.query else { return false }
+        return found.rows.isEmpty && typedPath == nil && !waitsForNames
     }
 
     private var waitsForNames: Bool {

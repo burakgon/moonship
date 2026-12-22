@@ -296,7 +296,7 @@ struct LiveScreens: View {
         // The names of the groups are lower than the rows.
         .environment(\.defaultMinListRowHeight, 1)
         .overlay {
-            if found.isEmpty { EmptySearch("No matching screens", text: $query, id: "live") }
+            if found.isEmpty { ContentUnavailableView.search(text: query) }
         }
         .searchable(
             text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a screen or window"

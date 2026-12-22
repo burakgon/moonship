@@ -103,46 +103,6 @@ final class FilterField: UITextField, UITextFieldDelegate {
     }
 }
 
-/// Keep the recovery action above the keyboard and avoid repeating a long
-/// query in a title that will truncate in a narrow sheet.
-struct EmptySearch: View {
-    let title: LocalizedStringKey
-    @Binding var text: String
-    let id: String
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var type
-
-    init(_ title: LocalizedStringKey, text: Binding<String>, id: String) {
-        self.title = title
-        _text = text
-        self.id = id
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if !type.isAccessibilitySize {
-                Image(systemName: "magnifyingglass").font(.title2.weight(.medium))
-                    .foregroundStyle(theme.muted).accessibilityHidden(true)
-            }
-            Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Text("Clear Search").fixedSize(horizontal: false, vertical: true)
-                        .frame(minHeight: 44).padding(.horizontal, 14)
-                        .background(theme.tint.opacity(0.12), in: .rect(cornerRadius: 16)).contentShape(.rect)
-                }
-                .buttonStyle(.plain).foregroundStyle(theme.tint).accessibilityIdentifier(id + "-clear-search")
-            }
-        }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 8).padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-    }
-}
-
 extension UIView {
     fileprivate var hasEditingField: Bool {
         (isFirstResponder && self is UIKeyInput) || subviews.contains(where: { $0.hasEditingField })

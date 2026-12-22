@@ -70,16 +70,10 @@ private struct FolderChoice: View {
                             .listRowSeparator(.hidden).listRowBackground(Color.clear)
                     }
                 }
-                if rows.isEmpty {
-                    Group {
-                        if query.isEmpty {
-                            ContentUnavailableView("No subfolders", systemImage: "folder")
-                        } else {
-                            EmptySearch("No matching folders", text: $query, id: "project")
-                        }
-                    }
-                    .frame(maxWidth: .infinity).padding(.vertical, 40)
-                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                if rows.isEmpty, query.isEmpty {
+                    ContentUnavailableView("No subfolders", systemImage: "folder")
+                        .frame(maxWidth: .infinity).padding(.vertical, 40)
+                        .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
@@ -87,6 +81,12 @@ private struct FolderChoice: View {
             }
         }
         .listStyle(.plain)
+        // Over the list, not in a row of it: a row cuts what was typed to one line.
+        .overlay {
+            if folders != nil, failure == nil, rows.isEmpty, !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
         .contentMargins(.top, 0, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
         .clearTop()

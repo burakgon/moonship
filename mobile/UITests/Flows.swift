@@ -2953,9 +2953,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 4), app.debugDescription)
         search.tap()
         search.typeText("nothing like it")
-        XCTAssertTrue(app.staticTexts["No matching screens"].waitForExistence(timeout: 4), app.debugDescription)
+        let nothing = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nothing like it'")).firstMatch
+        XCTAssertTrue(nothing.waitForExistence(timeout: 4), app.debugDescription)
         capture("No matching screens", fold: false)
-        button("live-clear-search").tap()
+        search.buttons["Clear text"].firstMatch.tap()
         XCTAssertTrue(app.buttons["live-source-window-notes"].waitForExistence(timeout: 4), app.debugDescription)
         search.tap()
         search.typeText("shore")
