@@ -75,7 +75,8 @@ impl Viewer {
             return self.close_pulls_page(view);
         }
         let Some(projects) = self.pulls_projects() else {
-            return self.opening_failed(view, "Update Moonship on this computer to see its pull requests here.");
+            let why = self.bar.as_ref().map(|bar| bar.projects.no_pulls()).unwrap_or_default();
+            return self.opening_failed(view, &why);
         };
         let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
         let computer = if self.connection.name() == "local" { here.to_owned() } else { self.connection.name().to_owned() };

@@ -777,6 +777,16 @@ impl Projects {
         !self.ready && self.error.is_none()
     }
 
+    /// Why this computer's pull requests do not show here: its projects are
+    /// not told yet, could not be, or its Moonship is of before 0.29.
+    pub fn no_pulls(&self) -> String {
+        match &self.error {
+            _ if self.untold() => "This computer’s projects are still being read. Try again in a moment.".into(),
+            Some(why) if !self.ready => why.clone(),
+            _ => "Update Moonship on this computer to see its pull requests here.".into(),
+        }
+    }
+
     /// How often another Terminal came in front: another number as soon as
     /// [`Self::used`] tells otherwise.
     pub fn turns(&self) -> u64 {
@@ -895,6 +905,16 @@ mod tests {
     fn list(projects: &mut Projects, workspaces: &[(&str, &[u32])]) {
         projects.workspaces = listed(workspaces);
         projects.index();
+    }
+
+    #[test]
+    fn only_a_computer_that_told_its_projects_is_said_to_need_an_update_for_its_pull_requests() {
+        let mut projects = Projects::default();
+        assert_eq!(projects.no_pulls(), "This computer’s projects are still being read. Try again in a moment.");
+        projects.error = Some("Could not load projects.".into());
+        assert_eq!(projects.no_pulls(), "Could not load projects.");
+        (projects.ready, projects.error) = (true, None);
+        assert_eq!(projects.no_pulls(), "Update Moonship on this computer to see its pull requests here.");
     }
 
     #[test]

@@ -23,7 +23,8 @@ impl Viewer {
         };
         let (number, url) = bar.pulls.get(&id).map_or((0, String::new()), |mark| (mark.number, mark.url.clone()));
         if !bar.projects.pulls && url.is_empty() {
-            return self.opening_failed(view, "Update Moonship on this computer to see its pull requests here.");
+            let why = bar.projects.no_pulls();
+            return self.opening_failed(view, &why);
         }
         self.open_pull_page_of(view, id, number, url);
     }
