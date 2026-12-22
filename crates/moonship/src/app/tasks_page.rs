@@ -25,6 +25,15 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const LIST: f64 = 300.;
+/// The least width with the list beside what is chosen in it; in a narrower
+/// page it stands over that, and a form has all of the page.
+const BESIDE: f64 = 620.;
+/// The least a field of the form has beside its name; with less, its name
+/// stands over it.
+const FIELD: f64 = 240.;
+/// The least of a template beside the others; with less, they stand under
+/// each other.
+const CARD: f64 = 180.;
 const ROW: f64 = 50.;
 const PAD: f64 = 22.;
 const LINE: f64 = 19.;
@@ -668,6 +677,8 @@ struct Layout {
     notice: Option<(NoticeLaid, Tone, String)>,
     rows: Vec<(Spot, Rect)>,
     parts: Vec<(Part, Rect)>,
+    /// How many of the parts, from the first, are the list's.
+    listed: usize,
     /// Where the list ends, and the row of the task chosen in it, in sight
     /// or not.
     end: i32,
@@ -683,9 +694,10 @@ impl Layout {
         let (end, view, scrolled) = if list {
             (self.end, self.list, self.scrolled.0)
         } else {
-            (self.parts.iter().filter(|(_, r)| r.x >= self.pane.x).map(|(_, r)| r.y + r.height).max().unwrap_or(0), self.detail, self.scrolled.1)
+            (self.parts.iter().skip(self.listed).map(|(_, r)| r.y + r.height).max().unwrap_or(0), self.detail, self.scrolled.1)
         };
-        (end + px(24., self.scale) - (view.y + view.height) + scrolled).max(0)
+        let under = end - (view.y + view.height) + scrolled;
+        if under > 0 { under + px(24., self.scale) } else { 0 }
     }
 }
 
@@ -2089,7 +2101,11 @@ impl TasksPage {
         // No task anywhere: the templates take the whole body, and there
         // is nothing to search or count.
         let empty = none && self.form.is_none();
-        let mut top = Top { search: !empty, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), plain_new: self.form.is_some(), nameless: false, clear: self.clear };
+        // A narrow page is one column: a form alone, or the list over what
+        // is chosen in it.
+        let column = sheet.width < p(BESIDE);
+        let alone = empty || column && self.form.is_some();
+        let mut top = Top { search: !alone, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), plain_new: self.form.is_some(), nameless: false, clear: self.clear };
         let mut head = top.with(|h| page::head_at(Rect { height: p(page::HEAD), ..sheet }, h, scale));
         if head.folded.contains(&page::Part::Search) {
             let searching = Top { nameless: true, typed: true, ..top };
@@ -2103,7 +2119,7 @@ impl TasksPage {
             head = top.with(|h| page::head_at(Rect { height: p(page::HEAD), ..sheet }, h, scale));
         }
         let mut body_y = sheet.y + p(page::HEAD);
-        let tabs = if empty {
+        let tabs = if alone {
             None
         } else {
             let r = Rect { y: body_y, height: p(page::TAB_ROW), ..sheet };
@@ -2111,20 +2127,17 @@ impl TasksPage {
             Some(self.with_tabs(|row| page::row_at(r, row, scale)))
         };
         let height = (sheet.y + sheet.height - body_y).max(0);
-        let list_w = if empty { 0 } else { ((sheet.width as f64 * 0.3) as i32).clamp(p(200.), p(LIST)) };
-        let list = Rect { x: sheet.x, y: body_y, width: list_w, height };
-        let mut pane = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height };
-        // The notice stands at the foot of the right, under what scrolls.
-        let notice = self.note().map(|(tone, words)| {
-            pane.height = (pane.height - p(page::NOTICE)).max(0);
-            let r = Rect { y: pane.y + pane.height, height: p(page::NOTICE), ..pane };
-            (page::notice_at(r, &Notice { tone, words: &words, ..Notice::default() }, scale), tone, words)
-        });
+        let mut list = match (alone, column) {
+            (true, _) => Rect { x: sheet.x, y: body_y, width: 0, height },
+            // At most two fifths of the page.
+            (false, true) => Rect { x: sheet.x, y: body_y, width: sheet.width, height: height * 2 / 5 },
+            (false, false) => Rect { x: sheet.x, y: body_y, width: ((sheet.width as f64 * 0.3) as i32).clamp(p(200.), p(LIST)), height },
+        };
         let mut rows = Vec::new();
         let mut parts = Vec::new();
         let mut y = list.y + p(8.) - scrolled.0;
         let mut chosen = None;
-        if !empty {
+        if !alone {
             let many = self.sections.len() > 1;
             for (at, section) in self.sections.iter().enumerate() {
                 if many {
@@ -2174,7 +2187,21 @@ impl TasksPage {
                 }
             }
         }
-        let mut layout = Layout { sheet, top, head, tabs, list, pane, detail: pane, inner: None, notice, rows, parts, end: y, chosen, scrolled, scale };
+        let mut pane = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height };
+        if column && !alone {
+            // No taller than its rows.
+            list.height = list.height.min(y + scrolled.0 + p(6.) - list.y);
+            pane = Rect { y: list.y + list.height, height: height - list.height, ..sheet };
+        }
+        // The notice stands at the foot of what is chosen, under what
+        // scrolls.
+        let notice = self.note().map(|(tone, words)| {
+            pane.height = (pane.height - p(page::NOTICE)).max(0);
+            let r = Rect { y: pane.y + pane.height, height: p(page::NOTICE), ..pane };
+            (page::notice_at(r, &Notice { tone, words: &words, ..Notice::default() }, scale), tone, words)
+        });
+        let listed = parts.len();
+        let mut layout = Layout { sheet, top, head, tabs, list, pane, detail: pane, inner: None, notice, rows, parts, listed, end: y, chosen, scrolled, scale };
         match &self.form {
             Some(form) => self.lay_out_form(form, &mut layout),
             None if empty => self.lay_out_empty(&mut layout),
@@ -2196,7 +2223,7 @@ impl TasksPage {
         let p = |n: f64| px(n, scale);
         let room = (l.detail.width - 2 * p(PAD)).min(p(760.));
         let x = l.detail.x + (l.detail.width - room) / 2;
-        let mut y = l.detail.y + p(40.);
+        let mut y = l.detail.y + p(40.) - l.scrolled.1;
         for warning in self.sections.iter().filter_map(|s| s.warning.as_ref()) {
             for said in lines_of(warning, Style::Message, room, 4, scale) {
                 l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
@@ -2210,7 +2237,11 @@ impl TasksPage {
         let card_w = (room - 2 * gap) / 3;
         let card_h = p(110.);
         for n in 0..TEMPLATES.len() {
-            let r = Rect { x: x + (card_w + gap) * n as i32, y, width: card_w, height: card_h };
+            let r = if card_w < p(CARD) {
+                Rect { x, y: y + (card_h + gap) * n as i32, width: room, height: card_h }
+            } else {
+                Rect { x: x + (card_w + gap) * n as i32, y, width: card_w, height: card_h }
+            };
             l.parts.push((Part::Template(n), r));
         }
     }
@@ -2267,7 +2298,7 @@ impl TasksPage {
         // What it is, in plain words, a fact a row.
         let label_w = p(LABEL);
         for (label, value, tone) in facts(section, task, self.now_line(self.now_wanted())) {
-            let said = lines_of(&value, Style::Message, room - label_w, 3, scale);
+            let said = lines_of(&value, Style::Message, room - label_w, 5, scale);
             let h = p(LINE) * said.len().max(1) as i32;
             l.parts.push((Part::Pair(label, said, tone), Rect { x, y, width: room, height: h }));
             y += h + p(8.);
@@ -2332,10 +2363,11 @@ impl TasksPage {
         l.detail = Rect { y: head_end, height: (l.detail.y + l.detail.height - head_end).max(0), ..l.detail };
         let mut y = head_end + p(4.) - l.scrolled.1;
         let section = self.sections.get(form.section);
-        // A field a row: its name at the left, as the drawing has it.
-        let label_w = p(LABEL);
-        let fx = x + label_w;
-        let fw = room - label_w;
+        // A field a row: its name at the left, or over it where it had too
+        // little room beside it.
+        let over = room < p(LABEL + FIELD);
+        let label_w = if over { room } else { p(LABEL) };
+        let (fx, fw) = if over { (x, room) } else { (x + label_w, room - label_w) };
         // Fields of words are no wider than a line is read.
         let text_w = fw.min(p(628.));
         let control = p(30.);
@@ -2352,9 +2384,14 @@ impl TasksPage {
             }
             y += p(8.);
         }
-        let label = |words: &str, y: i32, parts: &mut Vec<(Part, Rect)>| {
-            for (n, said) in lines_of(words, Style::Message, label_w - p(8.), 2, scale).into_iter().enumerate() {
-                parts.push((Part::Caption(said), Rect { x, y: y + p(6.) + p(LINE) * n as i32, width: label_w - p(8.), height: p(18.) }));
+        let label = |words: &str, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
+            let said = lines_of(words, Style::Message, label_w - p(8.), 2, scale);
+            let (from, lines) = (if over { *y } else { *y + p(6.) }, said.len() as i32);
+            for (n, said) in said.into_iter().enumerate() {
+                parts.push((Part::Caption(said), Rect { x, y: from + p(LINE) * n as i32, width: label_w - p(8.), height: p(18.) }));
+            }
+            if over {
+                *y += p(LINE) * lines + p(4.);
             }
         };
         // Controls in a row that goes on under itself where it has no room.
@@ -2368,11 +2405,11 @@ impl TasksPage {
             at
         };
         // 1. Name.
-        label("Name", y, &mut l.parts);
+        label("Name", &mut y, &mut l.parts);
         l.parts.push((Part::Field(F::Name, "Weekly dependency report"), Rect { x: fx, y, width: text_w, height: control }));
         y += control + p(12.);
         // 2. When: its kind and time, and the next runs in words.
-        label("When", y, &mut l.parts);
+        label("When", &mut y, &mut l.parts);
         let kind = KINDS.iter().find(|(k, _)| *k == form.kind).map_or("", |(_, w)| *w);
         let kind_w = the::select_wide(kind, scale).min(fw);
         l.parts.push((Part::Select(S::Kind, kind.into()), Rect { x: fx, y, width: kind_w, height: control }));
@@ -2400,8 +2437,8 @@ impl TasksPage {
             "weekly" => {
                 row_y += control + p(8.);
                 cx = fx;
+                let w = p(42.).min((fw - 6 * p(4.)) / 7);
                 for d in [1u8, 2, 3, 4, 5, 6, 0] {
-                    let w = p(42.);
                     l.parts.push((Part::Day(d, form.days & (1 << d) != 0), Rect { x: cx, y: row_y, width: w, height: control }));
                     cx += w + p(4.);
                 }
@@ -2429,7 +2466,7 @@ impl TasksPage {
         line(&next.0, next.1, &mut y, &mut l.parts);
         y += p(12.);
         // 3. What to say, with its files.
-        label("What to Say", y, &mut l.parts);
+        label("What to Say", &mut y, &mut l.parts);
         let words_h = form.words.height(text_w - p(20.), scale).clamp(p(60.), p(160.));
         l.parts.push((Part::Words_, Rect { x: fx, y, width: text_w, height: words_h + p(16.) }));
         y += words_h + p(22.);
@@ -2442,7 +2479,7 @@ impl TasksPage {
         y += p(22. + 16.);
         // 4. Where and who: its computer, where each run goes, and the
         // project and agent, or the conversation.
-        label("Where and Who", y, &mut l.parts);
+        label("Where and Who", &mut y, &mut l.parts);
         let mut cx = fx;
         let mut choose = |s: S, words: String, most: i32, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
             let w = the::select_wide(&words, scale).min(most).min(fw);
@@ -2487,7 +2524,7 @@ impl TasksPage {
         // time comes.
         let profile = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile));
         if form.new_workspace {
-            label("Permission", y, &mut l.parts);
+            label("Permission", &mut y, &mut l.parts);
             let words = form.may.title();
             l.parts.push((Part::Select(S::May, words.into()), Rect { x: fx, y, width: the::select_wide(words, scale).min(fw), height: control }));
             y += control + p(6.);
@@ -2507,28 +2544,30 @@ impl TasksPage {
             return;
         }
         if form.new_workspace {
-            label("Model and Branch", y, &mut l.parts);
-            let third = p(180.).min((fw - p(16.)) / 3);
+            label("Model and Branch", &mut y, &mut l.parts);
+            let each = p(180.).min(fw);
+            let mut cx = fx;
             let model = if form.model.is_empty() { "Default Model".to_owned() } else { form.model.clone() };
-            l.parts.push((Part::Select(S::Model, model), Rect { x: fx, y, width: third, height: control }));
-            let mut cx = fx + third + p(8.);
+            let at = flow(&mut cx, each, &mut y);
+            l.parts.push((Part::Select(S::Model, model), Rect { x: at, y, width: each, height: control }));
             if !form.model.is_empty() {
                 let effort = if form.effort.is_empty() { "Default Effort".to_owned() } else { crate::models::effort_label(&form.effort) };
-                l.parts.push((Part::Select(S::Effort, effort), Rect { x: cx, y, width: third, height: control }));
-                cx += third + p(8.);
+                let at = flow(&mut cx, each, &mut y);
+                l.parts.push((Part::Select(S::Effort, effort), Rect { x: at, y, width: each, height: control }));
             }
             if !plain {
-                l.parts.push((Part::Field(F::Branch, "Branch, else the usual one"), Rect { x: cx, y, width: third, height: control }));
+                let at = flow(&mut cx, each, &mut y);
+                l.parts.push((Part::Field(F::Branch, "Branch, else the usual one"), Rect { x: at, y, width: each, height: control }));
             }
             y += control + p(12.);
         }
-        label("Runs Only If", y, &mut l.parts);
+        label("Runs Only If", &mut y, &mut l.parts);
         l.parts.push((Part::Field(F::Check, "None: every run goes"), Rect { x: fx, y, width: text_w, height: control }));
         y += control + p(12.);
-        label("Time Limit", y, &mut l.parts);
+        label("Time Limit", &mut y, &mut l.parts);
         l.parts.push((Part::Select(S::Limit, limit_words(form.limit)), Rect { x: fx, y, width: fw.min(p(200.)), height: control }));
         y += control + p(12.);
-        label("If the Last Run Still Goes", y, &mut l.parts);
+        label("If the Last Run Still Goes", &mut y, &mut l.parts);
         l.parts.push((Part::Select(S::Overlap, form.overlap.title().into()), Rect { x: fx, y, width: fw.min(p(260.)), height: control }));
         y += control + p(14.);
         l.parts.push((Part::Check(Spot::CatchUp, form.catch_up, "Run a time missed while asleep once at wake".into()), Rect { x: fx, y, width: fw, height: p(22.) }));
@@ -2908,21 +2947,22 @@ impl TasksPage {
     /// Scrolls the form so that the control the keys went to shows.
     fn reveal(&mut self, layout: &Layout) {
         let Some(focus) = self.focus.clone() else { return };
-        let Some(form) = &mut self.form else { return };
-        let Some(r) = layout.parts.iter().find(|(part, _)| match (part, &focus) {
+        let Some(r) = layout.parts.iter().skip(layout.listed).find(|(part, _)| match (part, &focus) {
             (Part::Field(f, _), Spot::Field(g)) => f == g,
-            (Part::Words_, Spot::Words) => true,
+            (Part::Words_, Spot::Words) | (Part::Fold(..), Spot::MoreOptions) => true,
             (Part::Select(s, _), Spot::Select(t)) => s == t,
-            (Part::Link(spot, _) | Part::Check(spot, ..), focus) => spot == focus,
+            (Part::Link(spot, _) | Part::Check(spot, ..) | Part::Small(spot, _), focus) => spot == focus,
             (Part::Day(d, _), Spot::Day(e)) => d == e,
+            (Part::Template(n), Spot::Template(m)) => n == m,
             _ => false,
         }).map(|(_, r)| *r) else { return };
+        let scroll = self.form.as_mut().map_or(&mut self.detail_scroll, |form| &mut form.scroll);
         let margin = px(16., layout.scale);
         let view = layout.detail;
         if r.y < view.y + margin {
-            form.scroll = (layout.scrolled.1 - (view.y + margin - r.y)).max(0);
+            *scroll = (layout.scrolled.1 - (view.y + margin - r.y)).max(0);
         } else if r.y + r.height > view.y + view.height - margin {
-            form.scroll = layout.scrolled.1 + r.y + r.height - (view.y + view.height - margin);
+            *scroll = layout.scrolled.1 + r.y + r.height - (view.y + view.height - margin);
         }
     }
 
@@ -3149,12 +3189,16 @@ impl TasksPage {
             self.with_tabs(|row| page::row(&mut p, tabs, row, self.lit(&tabs.spots, tab_spot), theme, &mut page::quiet));
         }
         let hair = p.px(1.).max(1);
-        if layout.list.width > 0 {
-            p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.list.y, width: hair, height: layout.list.height }, 0., theme.edge());
+        // A line between the list and what is chosen in it.
+        let list = layout.list;
+        if list.width == layout.sheet.width {
+            p.fill(Rect { y: list.y + list.height, height: hair, ..list }, 0., theme.edge());
+        } else if list.width > 0 {
+            p.fill(Rect { x: list.x + list.width, width: hair, ..list }, 0., theme.edge());
         }
-        for (part, r) in layout.parts.iter() {
+        for (n, (part, r)) in layout.parts.iter().enumerate() {
             let r = *r;
-            let in_list = layout.list.width > 0 && r.x < layout.list.x + layout.list.width;
+            let in_list = n < layout.listed;
             // The form's head stays above what scrolls in it.
             let clip = if in_list { layout.list } else { layout.detail };
             p.marks.push(Mark::Clip(Some(clip)));
@@ -3547,6 +3591,55 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_page_has_its_list_over_the_task_chosen_and_its_form_alone() {
+        let narrow = Rect { width: px(480., SCALE), height: px(560., SCALE), ..room() };
+        let within = |layout: &Layout, wide: Rect| {
+            for (part, r) in &layout.parts {
+                assert!(r.x >= wide.x && r.x + r.width <= wide.x + wide.width, "{part:?} at {r}");
+            }
+        };
+        let mut page = page(TASKS);
+        let layout = page.lay_out(narrow, SCALE);
+        assert_eq!((layout.list.width, layout.pane.width), (narrow.width, narrow.width));
+        assert_eq!(layout.list.y + layout.list.height, layout.pane.y);
+        assert!(layout.list.height <= narrow.height * 2 / 5 && layout.pane.y + layout.pane.height == narrow.height, "{} {}", layout.list, layout.pane);
+        within(&layout, narrow);
+        // A row is pressed in the list; the list scrolls to its end, and the
+        // task under it by itself.
+        let (spot, row) = layout.rows[1].clone();
+        assert_eq!(page.at(&layout, center(row).0, center(row).1), Some(spot));
+        assert!(layout.most(true) > 0 && layout.listed == TASKS.matches("\"id\"").count(), "{} of {}", layout.listed, layout.parts.len());
+        // One task: the list is as tall as its row.
+        page.sections[0].tasks.truncate(1);
+        let one = page.lay_out(narrow, SCALE);
+        assert!(one.list.height < px(ROW + 24., SCALE) && one.most(true) == 0, "{}", one.list);
+        // The form has the page: no list, nothing to search or to filter.
+        // Its names stand beside the fields, and over them where it is
+        // narrower still.
+        page.form = Some(Form::new(0, "2026-12-21"));
+        page.form.as_mut().unwrap().more = true;
+        for (points, over) in [(480., false), (340., true)] {
+            let narrow = Rect { width: px(points, SCALE), ..narrow };
+            for kind in KINDS {
+                page.form.as_mut().unwrap().kind = kind.0;
+                let layout = page.lay_out(narrow, SCALE);
+                assert!(layout.list.width == 0 && layout.tabs.is_none() && layout.head.spots.rect(page::Part::Search).is_none());
+                within(&layout, Rect { x: px(PAD - 4., SCALE), width: narrow.width - 2 * px(PAD - 4., SCALE), ..narrow });
+                let field = |f: F| layout.parts.iter().find(|(part, _)| matches!(part, Part::Field(g, _) if *g == f)).unwrap().1;
+                let name = layout.parts.iter().find(|(part, _)| matches!(part, Part::Caption(words) if words == "Name")).unwrap().1;
+                assert_eq!(name.y + name.height <= field(F::Name).y, over, "{points}: {name} {}", field(F::Name));
+                assert!(field(F::Name).width >= px(FIELD, SCALE), "{points}: {}", field(F::Name));
+            }
+        }
+        // The templates stand under each other.
+        let mut page = self::page(r#"{"tasks":[]}"#);
+        page.form = None;
+        let layout = page.lay_out(narrow, SCALE);
+        let cards: Vec<Rect> = layout.parts.iter().filter(|(part, _)| matches!(part, Part::Template(_))).map(|(_, r)| *r).collect();
+        assert!(cards.len() == 3 && cards.windows(2).all(|two| two[0].x == two[1].x && two[0].y + two[0].height < two[1].y), "{cards:?}");
+    }
+
+    #[test]
     fn a_chosen_task_says_its_switch_and_next_run_under_its_name_and_only_the_facts_not_at_their_default() {
         let mut page = page(TASKS);
         let said = page.describe(room(), SCALE);
@@ -3642,10 +3735,14 @@ mod tests {
     #[test]
     fn what_a_narrow_head_folds_its_more_offers_and_nothing_is_lost() {
         let mut page = page(TASKS);
-        let narrow = Rect { width: px(500., SCALE), ..room() };
+        // The widest page, narrower and narrower, whose head folds its first
+        // plain button.
+        let folds = |page: &TasksPage, laid: &dyn Fn(&Layout) -> Option<bool>| {
+            (240..700).rev().map(|points| Rect { width: px(f64::from(points), SCALE), ..room() }).find(|r| laid(&page.lay_out(*r, SCALE)) == Some(true)).unwrap()
+        };
+        let narrow = folds(&page, &|layout| Some(layout.inner.as_ref()?.0.folded.contains(&page::Part::Plain(0))));
         let layout = page.lay_out(narrow, SCALE);
         let (laid, inner) = layout.inner.as_ref().unwrap();
-        assert!(laid.folded.contains(&page::Part::Plain(0)), "{:?}", laid.folded);
         page.folded = laid.folded.iter().filter_map(|part| inner.spot(*part)).collect();
         let words: Vec<String> = page.choices(S::Actions).into_iter().map(|(words, ..)| words).collect();
         assert_eq!(words.first().map(String::as_str), Some("Run Now"), "{words:?}");
@@ -3655,8 +3752,8 @@ mod tests {
         // The page's head: with the form open, New Task is plain and folds
         // first; its "…" offers it.
         page.form = Some(Form::new(0, "2026-12-21"));
+        let narrow = folds(&page, &|layout| Some(layout.head.folded.contains(&page::Part::Plain(0))));
         let layout = page.lay_out(narrow, SCALE);
-        assert!(layout.head.folded.contains(&page::Part::Plain(0)), "{:?}", layout.head.folded);
         let more = layout.head.spots.rect(page::Part::More).unwrap();
         assert_eq!(page.at(&layout, center(more).0, center(more).1), Some(Spot::PageMore));
         page.folded = TasksPage::page_folded(&layout);
