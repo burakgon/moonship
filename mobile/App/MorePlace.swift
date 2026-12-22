@@ -354,7 +354,8 @@ private struct MoreList: View {
 }
 
 /// A sign, a name, and what it says at the end; at the largest sizes the
-/// name has the whole row, and what it says stands under it.
+/// name has the whole row, in one line that gets smaller where a word would
+/// break within itself, and what it says stands under it.
 struct MoreRowFace: View {
     let symbol: String
     let title: Text
@@ -369,7 +370,7 @@ struct MoreRowFace: View {
             if !type.isAccessibilitySize {
                 Image(systemName: symbol).foregroundStyle(Ink.secondary).frame(width: 26).accessibilityHidden(true)
             }
-            title
+            title.lineLimit(type.isAccessibilitySize ? 1 : nil).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             detail?.foregroundStyle(Ink.secondary).monospacedDigit()
                 .lineLimit(type.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.85)
