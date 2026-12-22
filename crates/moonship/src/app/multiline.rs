@@ -446,17 +446,7 @@ impl Editor {
         self.changed();
         self.run.end();
         self.field.dragging = true;
-        match (drag, m.clicks) {
-            (false, 2) => self.field.select_word_at(at),
-            (false, 3..) => {
-                let line = self.line(at);
-                self.field.set_cursor(line.start, false);
-                self.field.set_cursor(line.end, true);
-            }
-            _ => self
-                .field
-                .set_cursor(at, drag || m.modifiers & modifiers::SHIFT != 0),
-        }
+        if drag { self.field.drag_to(at) } else { self.field.press_at(at, m.modifiers & modifiers::SHIFT != 0, m.clicks) }
         true
     }
     /// A place in what is laid out, as a place in what is written: the
@@ -725,6 +715,27 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clicks_take_a_word_or_a_line_and_the_pointer_held_goes_on_by_them() {
+        let mut editor = Editor::new("one two\nthree four\nfive six".into());
+        let r = Rect { x: 0, y: 0, width: 800, height: 400 };
+        let area = editor.area(r, 1.);
+        // Over the end of `before` in the line `row`.
+        let mut at = |kind, clicks, row: i32, before: &str| {
+            let (x, y) = (f64::from(area.r.x) + Style::Entry.wide(before), f64::from(area.r.y + area.line * row + area.line / 2));
+            editor.mouse(&Mouse { kind, button: 0, x, y, modifiers: 0, clicks }, r, 1.);
+            editor.field.selected_text().unwrap_or_default().to_owned()
+        };
+        assert_eq!(at(MouseKind::Down, 2, 1, "thr"), "three");
+        assert_eq!(at(MouseKind::Dragged, 2, 1, "th"), "three");
+        assert_eq!(at(MouseKind::Dragged, 2, 2, "fi"), "three four\nfive");
+        assert_eq!(at(MouseKind::Dragged, 2, 0, "one t"), "two\nthree");
+        at(MouseKind::Up, 2, 0, "one t");
+        assert_eq!(at(MouseKind::Down, 3, 1, "thr"), "three four");
+        assert_eq!(at(MouseKind::Dragged, 3, 1, "th"), "three four");
+        assert_eq!(at(MouseKind::Dragged, 3, 2, "f"), "three four\nfive six");
+        assert_eq!(at(MouseKind::Dragged, 3, 0, "o"), "one two\nthree four");
+    }
     #[test]
     fn wraps_graphemes_keeps_all_bytes_and_includes_empty_rows() {
         let text = "a🧑🏽‍💻b\n\ne\u{301}a\n";

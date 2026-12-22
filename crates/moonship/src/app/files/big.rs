@@ -141,6 +141,8 @@ pub(super) struct Big {
     goal: Option<Goal>,
     /// What is chosen: where it began, and where it is now.
     chosen: Option<(u64, u64)>,
+    /// The word a double click took: while it is held, no less is chosen.
+    word: Option<(u64, u64)>,
     dragging: bool,
     /// The line gone to.
     marked: Option<u64>,
@@ -332,6 +334,7 @@ impl Big {
             row: 0.,
             goal: None,
             chosen: None,
+            word: None,
             dragging: false,
             marked: None,
             find: None,
@@ -1097,7 +1100,7 @@ impl Big {
         self.focus = Focus::Text;
         self.marked = None;
         let Some((row, byte)) = self.at(b, x, y) else { return };
-        self.dragging = true;
+        (self.dragging, self.word) = (true, None);
         if x < f64::from(b.code.x) || clicks >= 3 {
             // Its line, as far as it is laid out.
             let all: Vec<Row> = self.laid.values().flatten().filter(|r| r.line == row.line).copied().collect();
@@ -1113,6 +1116,7 @@ impl Big {
             let start = data[..at.min(data.len())].iter().rposition(|c| !word(c)).map_or(0, |i| i + 1);
             let end = data[at.min(data.len())..].iter().position(|c| !word(c)).map_or(data.len(), |i| at + i);
             self.chosen = Some((row.start + start as u64, row.start + end as u64));
+            self.word = self.chosen;
         } else if shift && let Some((anchor, _)) = self.chosen {
             self.chosen = Some((anchor, byte));
         } else {
@@ -1130,7 +1134,11 @@ impl Big {
             self.scroll(1.);
         }
         if let (Some((anchor, _)), Some((_, byte))) = (self.chosen, self.at(b, x, y)) {
-            self.chosen = Some((anchor, byte));
+            self.chosen = Some(match self.word {
+                Some((from, to)) if byte < from => (to, byte),
+                Some((from, to)) => (from, byte.max(to)),
+                None => (anchor, byte),
+            });
         }
     }
 

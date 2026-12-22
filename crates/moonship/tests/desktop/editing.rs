@@ -595,6 +595,51 @@ fn click_in(app: &mut App, card: &str, (at, down): (i32, i32), clicks: usize) {
     }
 }
 
+/// Double clicks in the words alpha beta gamma, which stand somewhere at the
+/// height `y` in what is told as `card`: the word stays as the hand moves a
+/// little before it lets go, and the pointer goes on from it by whole words.
+#[track_caller]
+fn check_a_held_double_click(app: &mut App, card: &str, down: Option<i32>) {
+    let [left, top, width, height] = rect_of(&app.scene(), card);
+    let y = top + down.unwrap_or(height / 2);
+    let taken = |app: &mut App, x: i32, to: i32| {
+        let press = |kind: &str, x: i32, clicks: usize| format!("mouse {kind} 0 {x} {y} {clicks}");
+        app.at_once(&[press("down", x, 1), press("up", x, 1), press("down", x, 2), press("drag", to, 2), press("up", to, 2)]);
+        copied(app)
+    };
+    let beta: Vec<i32> = (left + 6..left + width.min(420) - 6).step_by(6).filter(|&x| taken(app, x, x) == "beta").collect();
+    assert!(beta.len() > 3, "{card}: {beta:?}");
+    let (first, middle, last) = (beta[0], beta[beta.len() / 2], beta[beta.len() - 1]);
+    for (x, to) in [(middle, middle + 3), (middle, middle - 3), (first, first + 3), (last, last - 3), (first, last), (last, first)] {
+        assert_eq!(taken(app, x, to), "beta", "{card}, {x} to {to}");
+    }
+    assert_eq!(taken(app, first, last + 40), "beta gamma", "{card}");
+    assert_eq!(taken(app, last, first - 40), "alpha beta", "{card}");
+}
+
+#[test]
+fn a_double_click_keeps_its_word_as_the_hand_moves_and_goes_on_by_words_in_every_text() {
+    let host = Client::new();
+    let mut app = start_with(&host, LINE_OF_TEXT[0]);
+    check_a_held_double_click(&mut app, "file-line 1 ", None);
+    write_a_task(&mut app);
+    app.ask(&format!("commit {}", LINE_OF_TEXT[0]));
+    check_a_held_double_click(&mut app, "new-words field ", Some(40));
+    press(&mut app, 0, ESCAPE);
+    app.ask("command 7");
+    until(|| !app.scene().contains("files-lines "));
+    app.ask("command 44");
+    see(&mut app, "rename card ");
+    app.ask("select-all");
+    app.ask(&format!("commit {}", LINE_OF_TEXT[0]));
+    check_a_held_double_click(&mut app, "rename card ", None);
+    press(&mut app, 0, ESCAPE);
+    app.ask("command 57");
+    see(&mut app, "picker card ");
+    app.ask(&format!("commit {}", LINE_OF_TEXT[0]));
+    check_a_held_double_click(&mut app, "picker card ", Some(54));
+}
+
 #[test]
 fn a_name_is_clicked_and_dragged_in() {
     let host = Client::new();

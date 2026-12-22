@@ -140,9 +140,7 @@ impl Editor {
             // Past the end of a row its line goes on from: on that row.
             let pos = self.on_row(index, item.start + col);
             self.move_to(pos, shift || drag);
-            if !drag && clicks == 2 {
-                self.field.select_word_at(self.field.cursor)
-            }
+            if drag { self.field.drag_to(pos) } else { self.field.press_at(pos, shift, clicks) }
         }
         self.reveal = false;
     }

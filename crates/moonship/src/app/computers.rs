@@ -428,7 +428,7 @@ struct Phone {
 
 enum Face {
     List,
-    Form(Form),
+    Form(Box<Form>),
     Phone(Phone),
 }
 
@@ -629,7 +629,7 @@ impl Computers {
         if let Face::Form(form) = std::mem::replace(&mut self.face, Face::List)
             && form.written()
         {
-            self.draft = Some(form);
+            self.draft = Some(*form);
         }
         self.hover = None;
     }
@@ -642,7 +642,7 @@ impl Computers {
     /// What was written in it for a new computer, as it goes away.
     pub fn into_draft(self) -> Option<Form> {
         match self.face {
-            Face::Form(form) if form.written() => Some(form),
+            Face::Form(form) if form.written() => Some(*form),
             _ => self.draft,
         }
     }
@@ -673,12 +673,12 @@ impl Computers {
     }
 
     pub fn edit(&mut self, machine: &Machine) {
-        self.face = Face::Form(Form::editing(machine));
+        self.face = Face::Form(Box::new(Form::editing(machine)));
         self.focus = Some(Spot::Address);
     }
 
     pub fn add(&mut self) {
-        self.face = Face::Form(self.draft.take().unwrap_or_else(Form::adding));
+        self.face = Face::Form(Box::new(self.draft.take().unwrap_or_else(Form::adding)));
         self.focus = Some(Spot::Address);
         self.select_field();
     }
@@ -1314,7 +1314,7 @@ impl Computers {
                 form.sent = None;
                 // What was written for a new one is there again next time.
                 if form.editing.is_none() {
-                    self.draft = Some(form.clone()).filter(Form::written);
+                    self.draft = form.written().then(|| (**form).clone());
                 }
                 // Opened over Settings it gives Settings' list back; opened
                 // alone, over Welcome, it goes.
@@ -1514,8 +1514,7 @@ impl Computers {
         let mut p = Paint { marks, scale };
         let title = match &self.face {
             Face::List => String::new(),
-            Face::Form(Form { editing: Some(name), .. }) => format!("Edit “{name}”"),
-            Face::Form(_) => "Add a Computer".to_owned(),
+            Face::Form(form) => form.editing.as_ref().map_or_else(|| "Add a Computer".to_owned(), |name| format!("Edit “{name}”")),
             Face::Phone(phone) => self.phone_words(phone, true).0.to_owned(),
         };
         if let Some(r) = layout.title {
@@ -1751,7 +1750,7 @@ impl Computers {
         let mut out = String::new();
         let face = match &self.face {
             Face::List => "list",
-            Face::Form(Form { editing: Some(_), .. }) => "edit",
+            Face::Form(form) if form.editing.is_some() => "edit",
             Face::Form(_) => "add",
             Face::Phone(Phone { card: Some(Err(_)), .. }) => "phone-help",
             Face::Phone(_) => "phone",

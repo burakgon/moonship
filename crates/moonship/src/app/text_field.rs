@@ -13,6 +13,7 @@ pub(super) struct TextField {
     pub(super) composing: String,
     pub(super) composing_cursor: usize,
     pub(super) dragging: bool,
+    chosen: Chosen,
     scrolled: Scrolled,
     /// Kept aside, so that a form of many fields stays small.
     history: Box<History>,
@@ -77,6 +78,26 @@ impl PartialEq for Scrolled {
 
 impl Eq for Scrolled {}
 
+/// What the last press took, by which the pointer goes on taking while it
+/// is held. It says nothing of the text, as `Scrolled` does not.
+#[derive(Clone, Copy, Debug, Default)]
+enum Chosen {
+    #[default]
+    Place,
+    /// The word of a double click.
+    Word(usize, usize),
+    /// The line of a triple one.
+    Line(usize, usize),
+}
+
+impl PartialEq for Chosen {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Chosen {}
+
 impl TextField {
     pub(super) fn new(value: String, select_all: bool) -> Self {
         let len = value.len();
@@ -87,6 +108,7 @@ impl TextField {
             composing: String::new(),
             composing_cursor: 0,
             dragging: false,
+            chosen: Chosen::default(),
             scrolled: Scrolled::default(),
             history: Box::default(),
         }
@@ -307,20 +329,18 @@ impl TextField {
         self.set_cursor(next, extend);
     }
 
-    pub(super) fn select_word_at(&mut self, pos: usize) {
+    /// The ends of the word at `pos`, or of what stands between two words.
+    fn word_at(&self, pos: usize) -> (usize, usize) {
         if self.value.is_empty() {
-            self.cursor = 0;
-            self.anchor = 0;
-            return;
+            return (0, 0);
         }
         let pos = clamp_char_boundary(&self.value, pos);
-        let at = if pos == self.value.len() {
-            prev_char_boundary(&self.value, pos)
-        } else {
-            pos
-        };
         let is_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
-        let target = self.value[at..].chars().next().is_some_and(is_word);
+        let word_from = |at: usize| self.value[at..].chars().next().is_some_and(is_word);
+        // A press on the last half letter of a word is at its end.
+        let before = prev_char_boundary(&self.value, pos);
+        let at = if pos == self.value.len() || !word_from(pos) && word_from(before) { before } else { pos };
+        let target = word_from(at);
         let mut start = at;
         while start > 0 {
             let prev = prev_char_boundary(&self.value, start);
@@ -339,8 +359,48 @@ impl TextField {
             }
             end = next;
         }
-        self.anchor = start;
-        self.cursor = end;
+        (start, end)
+    }
+
+    /// The ends of the line at `pos`: of all of the text of one line.
+    fn line_at(&self, pos: usize) -> (usize, usize) {
+        let pos = clamp_char_boundary(&self.value, pos);
+        let start = self.value[..pos].rfind('\n').map_or(0, |n| n + 1);
+        (start, self.value[pos..].find('\n').map_or(self.value.len(), |n| pos + n))
+    }
+
+    /// A press at `pos`: the cursor goes there, a second one takes the word
+    /// and a third the line.
+    pub(super) fn press_at(&mut self, pos: usize, extend: bool, clicks: usize) {
+        self.chosen = match clicks {
+            0 | 1 => {
+                self.set_cursor(pos, extend);
+                Chosen::Place
+            }
+            2 => {
+                (self.anchor, self.cursor) = self.word_at(pos);
+                Chosen::Word(self.anchor, self.cursor)
+            }
+            _ => {
+                (self.anchor, self.cursor) = self.line_at(pos);
+                Chosen::Line(self.anchor, self.cursor)
+            }
+        };
+    }
+
+    /// The pointer, held since a press, is at `pos` now: what lies between
+    /// is selected, by whole words after a double click and by lines after a
+    /// triple one, never less than what the press took. So a hand that moves
+    /// a little on a double click keeps its word.
+    pub(super) fn drag_to(&mut self, pos: usize) {
+        let ((from, to), (start, end)) = match self.chosen {
+            Chosen::Place => return self.set_cursor(pos, true),
+            Chosen::Word(from, to) => ((from, to), self.word_at(pos)),
+            Chosen::Line(from, to) => ((from, to), self.line_at(pos)),
+        };
+        // Typed in meanwhile, it can be shorter.
+        let at = |i: usize| clamp_char_boundary(&self.value, i);
+        (self.anchor, self.cursor) = if start < from { (at(to), start) } else { (at(from), at(end.max(to))) };
     }
 }
 
@@ -687,11 +747,7 @@ impl TextField {
             points[left]
         };
         self.clear_composing();
-        match clicks {
-            3.. => self.select_all(),
-            2 => self.select_word_at(i),
-            _ => self.set_cursor(i, extend),
-        }
+        if extend && self.dragging { self.drag_to(i) } else { self.press_at(i, extend, clicks) }
     }
 }
 
@@ -802,13 +858,11 @@ impl TextField {
         let right = edges.partition_point(|&edge| x(edge) < at).min(edges.len() - 1);
         let left = right.saturating_sub(1);
         let nearest = if x(edges[right]) - at < at - x(edges[left]) { right } else { left };
-        match mouse.clicks {
+        match mouse.kind {
             // On into what is cut off there.
-            _ if mouse.kind == MouseKind::Dragged && at < 0. => self.set_cursor(prev_cluster(&self.value, start), true),
-            _ if mouse.kind == MouseKind::Dragged => self.set_cursor(edges[nearest], true),
-            3.. => self.select_all(),
-            2 => self.select_word_at(edges[nearest]),
-            _ => self.set_cursor(edges[nearest], extend),
+            MouseKind::Dragged if at < 0. => self.drag_to(prev_cluster(&self.value, start)),
+            MouseKind::Dragged => self.drag_to(edges[nearest]),
+            _ => self.press_at(edges[nearest], extend, mouse.clicks),
         }
         true
     }
@@ -872,6 +926,42 @@ mod tests {
         shows(&field, true);
         field.locate_in(Style::Mono, f64::from(r.x + 2), r, 2., false, 1);
         assert!(field.cursor > 20, "{}", field.cursor);
+    }
+
+    #[test]
+    fn a_word_or_a_line_taken_by_clicks_stays_taken_while_the_pointer_is_held() {
+        let r = Rect { x: 0, y: 0, width: 900, height: 56 };
+        let mut field = TextField::new("cut the web-view.rs now".into(), false);
+        // Over the letter `n` letters in, in letters of one width.
+        let at = |n: f64| Style::Mono.wide("n") * 2. * n;
+        let held = |field: &mut TextField, clicks: usize, from: f64, to: &[f64]| {
+            field.dragging = false;
+            field.locate_in(Style::Mono, at(from), r, 2., false, clicks);
+            field.dragging = true;
+            for &to in to {
+                field.locate_in(Style::Mono, at(to), r, 2., true, 1);
+            }
+            field.selected_text().unwrap_or_default().to_owned()
+        };
+        // On its last half letter too it is the word, not the blank after it.
+        for (from, to) in [(5.5, 5.5), (5.5, 5.7), (5.5, 4.2), (4.1, 6.9), (6.8, 6.8), (6.8, 5.1)] {
+            assert_eq!(held(&mut field, 2, from, &[to]), "the", "{from} to {to}");
+        }
+        // On by whole words at either side, and back.
+        assert_eq!(held(&mut field, 2, 5.5, &[9.2]), "the web-view.rs");
+        assert_eq!(held(&mut field, 2, 5.5, &[9.2, 1.2]), "cut the");
+        assert_eq!(held(&mut field, 2, 5.5, &[9.2, 1.2, 4.8]), "the");
+        // After three clicks all of it stays, after one it goes by letters.
+        assert_eq!(held(&mut field, 3, 5.5, &[9.2]), "cut the web-view.rs now");
+        assert_eq!(held(&mut field, 1, 5., &[9.]), "he w");
+        // Written over meanwhile, it ends where the text does.
+        assert_eq!(held(&mut field, 2, 20.5, &[]), "now");
+        field.insert("\u{fc}\u{fc}", false);
+        field.set_cursor(0, false);
+        field.delete_forward(false, true);
+        field.insert("\u{fc}\u{fc}", false);
+        field.drag_to(0);
+        assert!(field.value.is_char_boundary(field.anchor) && field.value.is_char_boundary(field.cursor));
     }
 
     #[test]
