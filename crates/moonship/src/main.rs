@@ -105,6 +105,11 @@ fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
     let drew = matches!(args, ["app" | "render", ..]) || args.is_empty() && bundled();
     let result = match args {
+        // Of one command, unless it has a help of its own.
+        [command @ .., "--help" | "-h"] if let Some(help) = help_of(command) => {
+            println!("{help}");
+            Ok(())
+        }
         ["open", "--parent", id, "--", command @ ..] if !command.is_empty() => terminal_id(id).and_then(|id| open(command, Some(id), false)),
         ["open", "--tab", "--", command @ ..] if !command.is_empty() => open(command, None, true),
         ["open", "--parent" | "--tab", ..] => Err("use open --parent <id> -- <command> or open --tab -- <command>".into()),
@@ -273,6 +278,33 @@ fn bundled() -> bool {
 #[cfg(target_os="linux")]
 fn bundled()->bool{update::running_bundle().is_some()}
 
+/// What `moonship help` tells of one command, as `ask` or `skill setup`: its
+/// lines there, and for `assign` those of `ask`, whose options it takes. None
+/// for what is no command, or answers for itself.
+fn help_of(words: &[&str]) -> Option<String> {
+    const OWN: [&str; 10] = ["agent", "bridge", "browser", "hear", "help", "issues", "mcp", "projects", "review", "tasks"];
+    if !matches!(words.len(), 1 | 2) || OWN.contains(&words[0]) {
+        return None;
+    }
+    let (mut told, mut of_it) = (String::from("usage:"), false);
+    for line in USAGE.trim().replacen("usage: ", "       ", 1).lines() {
+        if let Some(form) = line.strip_prefix("       moonship ") {
+            // As `pin <id>, unpin <id>`, one line of two commands, and as
+            // `questions enable|disable`.
+            let names = |words: &[&str]| form.split(", ").any(|form| {
+                let mut form = form.split_whitespace();
+                words.iter().all(|word| form.next().is_some_and(|named| named.split('|').any(|named| named == *word)))
+            });
+            of_it = names(words) || *words == ["assign"] && names(&["ask"]);
+        }
+        if of_it {
+            told.push('\n');
+            told.push_str(line);
+        }
+    }
+    told.contains('\n').then_some(told)
+}
+
 const USAGE: &str = "
 usage: moonship open [--] <command>...   open a Terminal running a command; prints its id
                                          inside Moonship it is a Helper of this Terminal
@@ -312,7 +344,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          inspect this Terminal’s Git project
        moonship capabilities [topic] [--json]
                                          available actions, examples and limits here
-       moonship agents [--json]          programs available to ask, and live Agents
+       moonship agents [--json]          programs available to ask, and live Agents,
+                                         each with its project
        moonship usage [--json] [--kept] [<agent|profile>...]
                                          what the plan behind each profile of the
                                          agents installed, or behind those named
@@ -337,12 +370,13 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          ask in a new Helper or continue in one;
                                          a profile's id asks its agent as that
                                          profile sets it up: claude@work
-       moonship assign [options] <agent|@id> <task|->
-                                         give it a task with edits in this folder
                                          options before the target: --async, --key <key>,
                                          --tab for a new tracked conversation in a tab,
                                          --model <name>, --parent <id>, --timeout <seconds>,
                                          --json. Use - to read a message from stdin
+       moonship assign [options] <agent|@id> <task|->
+                                         give it a task with edits in this folder,
+                                         with the options of ask
        moonship answer <receipt> [--timeout <seconds>] [--json]
                                          wait for that turn, leaving the Helper open
        moonship history <receipt> [--json]

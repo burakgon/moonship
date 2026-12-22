@@ -998,6 +998,9 @@ impl Claude {
 
     fn assistant(&mut self, frame: &J) {
         let message = frame.get("message").cloned().unwrap_or_default();
+        if filler(&message) {
+            return;
+        }
         // A frame with a parent belongs inside the step of that parent, for
         // as long as the process lives, whatever came back for it.
         let inside = frame.str("parent_tool_use_id").filter(|p| !p.is_empty()).map(str::to_owned);
@@ -1969,6 +1972,13 @@ pub(super) fn allow_card(mut item: J, tool: &str, input: &J, display: Option<&st
         item.set("why", said.join("\n"));
     }
     item
+}
+
+/// What Claude Code writes down by itself where no answer was wanted, as
+/// after a turn was stopped: nobody's words, though it is in the agent's
+/// name.
+pub(crate) fn filler(message: &J) -> bool {
+    message.str("model") == Some("<synthetic>") && message.arr("content").iter().all(|b| b.str("text") == Some("No response requested."))
 }
 
 /// The tokens a conversation holds, from the usage of an answer: what its

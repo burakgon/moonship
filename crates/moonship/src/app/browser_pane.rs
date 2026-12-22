@@ -85,9 +85,27 @@ impl PageState {
     }
 }
 
+/// Where a page was as it closed: it comes back there when it opens again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Was {
+    pub number: u32,
+    pub dock: Dock,
+    side: Option<Side>,
+    share: f64,
+    pub opener: u32,
+    pub workspace: Option<String>,
+}
+
+/// As many closed pages as the browser itself remembers.
+const CLOSED: usize = 10;
+
 #[derive(Default)]
 pub struct Browsers {
     pages: Vec<Page>,
+    /// The page the person closed, until the browser tells that it is gone.
+    pub closing: Option<u32>,
+    /// Where the pages closed lately were, the last one last.
+    closed: Vec<Was>,
     /// The page in front, which keys go to.
     pub active: Option<u32>,
     clock: u64,
@@ -230,8 +248,8 @@ impl Browsers {
         key
     }
 
-    /// Takes a page that closed away: where it was, and its workspace.
-    pub fn close(&mut self, number: u32) -> Option<(Dock, Option<String>, u32)> {
+    /// Takes a page that closed away: where it was.
+    pub fn close(&mut self, number: u32) -> Option<Was> {
         let at = self.pages.iter().position(|p| p.number == number)?;
         let page = self.pages.remove(at);
         if self.active == Some(number) {
@@ -246,7 +264,29 @@ impl Browsers {
                 };
             }
         }
-        Some((page.dock, page.workspace, page.opener))
+        Some(Was { number, dock: page.dock, side: page.side, share: page.share, opener: page.opener, workspace: page.workspace })
+    }
+
+    /// Keeps where a page was that closed.
+    pub fn remember(&mut self, was: Was) {
+        if self.closed.len() >= CLOSED {
+            self.closed.remove(0);
+        }
+        self.closed.push(was);
+    }
+
+    /// Where the page was that had this number and opens again.
+    pub fn recall(&mut self, number: u32) -> Option<Was> {
+        let at = self.closed.iter().position(|was| was.number == number)?;
+        Some(self.closed.remove(at))
+    }
+
+    /// Gives a page that opened again the part of its Terminal's room it
+    /// had, on the same side.
+    pub fn share_as(&mut self, number: u32, was: &Was) {
+        if let Some(page) = self.get_mut(number) {
+            (page.side, page.share) = (was.side, was.share);
+        }
     }
 
     /// Puts a page where it goes. Beside a Terminal another page stood at
@@ -652,7 +692,8 @@ mod tests {
         browsers.retain(|id| [1, 2, 3].contains(&id));
         assert_eq!(browsers.dock_of(first), Some(Dock::Tab(Place::Last)));
         browsers.show(11);
-        assert_eq!(browsers.close(11), Some((Dock::Tab(Place::After(first)), Some("orbit".into()), 1)));
+        let was = browsers.close(11).unwrap();
+        assert_eq!((was.dock, was.workspace.as_deref(), was.opener), (Dock::Tab(Place::After(first)), Some("orbit"), 1));
         assert_eq!(browsers.active, None);
         assert_eq!(browsers.dock_of(third), Some(Dock::Tab(Place::After(first))));
         // A Core number that reaches a row key moves the key on.

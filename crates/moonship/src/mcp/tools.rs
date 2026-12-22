@@ -296,7 +296,7 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
         "agents" => {
             let mut live = directory::live()?;
             live.retain(|t| t.terminal == parent || t.parent == parent);
-            directory::json(&directory::programs(), &live)
+            directory::json(&directory::programs(), &live, &directory::places())
         }
         "signal" => {
             let mut args = vec![a.text("action"), key];

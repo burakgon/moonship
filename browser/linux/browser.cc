@@ -2001,6 +2001,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     page->perform(tokens[2]);
     return "ok";
   }
+  if (op == "closed") {
+    actionResult = closedLast();
+    return actionResult.c_str();
+  }
   // A page opened from a Terminal: its number.
   if (op == "open" || op == "new" || op == "reopen") {
     unsigned opener = tokens.size() > 1 ? (unsigned)strtoul(tokens[1].c_str(), nullptr, 10) : 0;

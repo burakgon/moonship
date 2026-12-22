@@ -34,7 +34,7 @@ use super::renderer::{Align, Mark};
 use super::theme::{HUES, Rgb, Theme};
 use super::naming::Named;
 use super::starts;
-use super::browser_pane::{Dock, Place};
+use super::browser_pane::{Dock, Place, Was};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
 pub use list::{Action, Group, Heading, How, Notice, State};
@@ -1468,6 +1468,27 @@ impl Bar {
         let key = self.browsers.open(number, from, workspace, dock, |id| sidebar.contains(id));
         self.lay_out(self.size, self.scale);
         (key, front)
+    }
+
+    /// Takes in a page that was closed and opened again, where it was:
+    /// beside its Terminal, unless that went or has another page by now,
+    /// or as a tab between the same two. None where its workspace is no
+    /// longer here: it goes where a new page would.
+    pub fn page_back(&mut self, number: u32, was: &Was) -> Option<u32> {
+        let listed = |id: &String| self.projects.workspaces.iter().any(|ws| ws.id == *id);
+        let workspace = was.workspace.clone().filter(listed).or_else(|| self.workspace_id(was.opener).map(str::to_owned))?;
+        let dock = match was.dock {
+            Dock::Beside(terminal) if !self.sidebar.contains(terminal) => Dock::Tab(Place::Last),
+            Dock::Beside(terminal) if self.browsers.beside(terminal).is_some() => Dock::Tab(Place::After(terminal)),
+            dock => dock,
+        };
+        let sidebar = &self.sidebar;
+        let key = self.browsers.open(number, was.opener, Some(workspace), dock, |id| sidebar.contains(id));
+        if dock == was.dock {
+            self.browsers.share_as(number, was);
+        }
+        self.lay_out(self.size, self.scale);
+        Some(key)
     }
 
     /// Whether a page fits beside a Terminal with both keeping 480 points.

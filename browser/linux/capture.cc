@@ -1591,19 +1591,23 @@ bool captureTest(const P &page, const std::string &action) {
 // ---- Pages closed lately ---------------------------------------------------
 
 // Only in this App: the ten last addresses, the last first to come back.
-static std::vector<std::string> closedTabs;
+static std::vector<std::pair<unsigned, std::string>> closedTabs;
 
 void rememberTab(const P &page) {
   if (page->address.size() > 8192 || !webURL(page->address))
     return;
   if (closedTabs.size() >= 10)
     closedTabs.erase(closedTabs.begin());
-  closedTabs.push_back(page->address);
+  closedTabs.emplace_back(page->number, page->address);
+}
+// The page that would open again: the number it had.
+std::string closedLast() {
+  return closedTabs.empty() ? "" : std::to_string(closedTabs.back().first);
 }
 std::string reopenAddress() {
   if (closedTabs.empty())
     return "";
-  std::string address = closedTabs.back();
+  std::string address = closedTabs.back().second;
   closedTabs.pop_back();
   return address;
 }

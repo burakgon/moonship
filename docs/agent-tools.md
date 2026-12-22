@@ -22,6 +22,14 @@ Replace `studio` with a saved computer. A failed remote check leaves that comput
 | `programs` | Distinguish an installed executable from settings alone. `skill` and `questionHooks` report local files. A null value means the check is inapplicable or unavailable. Hook trust and sign-in remain under the agent's control. |
 | `topics` | Each entry has a short explanation, availability, limits and command templates. Run `moonship capabilities TOPIC` for focused help. Some features only have an App interface. |
 
+## Other agents on the computer
+
+`moonship agents --json` lists every agent at work on the computer under `live`. Each has the `project` and the `workspace` it works in, or null where Moonship does not know them.
+
+An agent you did not start may belong to other work. Leave it alone unless the user names it. Never write to it, or to a conversation another program lists, on a guess from its name. If you fear that two of you change the same files, tell the user.
+
+Every command tells its own help: `moonship ask --help`. It runs nothing.
+
 ## Open an interactive agent
 
 Choose the agent behind the **+** beside the tabs, or give it a task with **New workspace**. Both start the agent as it is. To start one with Moonship’s tools, use the command below in a terminal. To assign a tracked job with a receipt, use `moonship assign`.

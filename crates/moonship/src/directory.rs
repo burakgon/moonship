@@ -1,8 +1,9 @@
 //! Program availability belongs to the caller's environment. Liveness
 //! belongs to the Core, including Terminals hidden in folded branches.
 use crate::agents::{self, Agent};
-use crate::json::quoted;
+use crate::json::{Kind, Value, quoted};
 use crate::wire::{Reply, Request};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub const ANTIGRAVITY: &str = "agy";
@@ -159,11 +160,49 @@ pub fn decode_programs(text: &str) -> Result<Vec<(String, &'static str)>, String
         .collect()
 }
 
+/// The project a Terminal is at work in, and its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub project: String,
+    pub workspace: String,
+}
+
+/// Which project each Terminal is of, as the list of the computer's
+/// projects tells: an agent there may be at work for something else than
+/// the one that looks. Nothing where the list cannot be read.
+pub fn places() -> HashMap<u32, Place> {
+    let listed = crate::cli::connect().map_err(|e| e.to_string()).and_then(|stream| crate::projects::run(stream, false, &["list"]));
+    listed.map(|listing| places_in(&listing)).unwrap_or_default()
+}
+
+fn places_in(listing: &str) -> HashMap<u32, Place> {
+    let Some(root) = crate::json::parse(listing) else { return HashMap::new() };
+    let mut places = HashMap::new();
+    for item in ["workspaces", "temps"].into_iter().filter_map(|key| root.get(key)).flat_map(items) {
+        let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let place = Place { project: text("project"), workspace: text("name") };
+        for terminal in item.get("terminals").into_iter().flat_map(items) {
+            if let Ok(id) = listing[terminal.start..terminal.end].parse() {
+                places.insert(id, place.clone());
+            }
+        }
+    }
+    places
+}
+
+fn items(value: &Value) -> &[Value] {
+    match &value.kind {
+        Kind::Array(items) => items,
+        _ => &[],
+    }
+}
+
 pub fn show(as_json: bool) -> Result<(), String> {
     let live = live()?;
+    let places = if live.is_empty() { HashMap::new() } else { places() };
     let programs = if crate::bridge::selected().is_some() { remote_programs()? } else { programs() };
     if as_json {
-        println!("{}", json(&programs, &live));
+        println!("{}", json(&programs, &live, &places));
     } else {
         for (name, state) in programs {
             println!("program\t{name}\t{state}");
@@ -173,23 +212,28 @@ pub fn show(as_json: bool) -> Result<(), String> {
             let availability = if e.accepting { "accepting" } else { "status-only" };
             let parent = if e.parent == 0 { String::new() } else { format!("\t{}", e.parent) };
             let attention = if e.questions == 0 { String::new() } else { format!("\tquestions={}", e.questions) };
-            println!("live\t{}\t{}\t{}\t{source}\t{availability}{parent}{attention}", e.terminal, e.app.replace(char::is_control, " "), e.status);
+            let clean = |words: &str| words.replace(char::is_control, " ");
+            let place = places.get(&e.terminal).map(|p| format!("\tproject={}\tworkspace={}", clean(&p.project), clean(&p.workspace))).unwrap_or_default();
+            println!("live\t{}\t{}\t{}\t{source}\t{availability}{parent}{attention}{place}", e.terminal, clean(&e.app), e.status);
         }
     }
     Ok(())
 }
 
-pub(crate) fn json(programs: &[(String, &str)], live: &[Live]) -> String {
+pub(crate) fn json(programs: &[(String, &str)], live: &[Live], places: &HashMap<u32, Place>) -> String {
     let programs = programs
         .iter()
         .map(|(name, availability)| format!(r#"{{"name":{},"availability":"{availability}"}}"#, quoted(name)))
         .collect::<Vec<_>>();
+    let of = |name: Option<&String>| name.map_or_else(|| "null".into(), |name| quoted(name));
     let live = live
         .iter()
         .map(|e| {
             format!(
-                r#"{{"terminal":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{},"kind":{},"openAsyncQuestions":{}}}"#,
+                r#"{{"terminal":{},"project":{},"workspace":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{},"kind":{},"openAsyncQuestions":{}}}"#,
                 e.terminal,
+                of(places.get(&e.terminal).map(|p| &p.project)),
+                of(places.get(&e.terminal).map(|p| &p.workspace)),
                 quoted(&e.app),
                 quoted(&e.status),
                 e.inferred,
@@ -201,4 +245,25 @@ pub(crate) fn json(programs: &[(String, &str)], live: &[Live]) -> String {
         })
         .collect::<Vec<_>>();
     format!(r#"{{"programs":[{}],"live":[{}]}}"#, programs.join(","), live.join(","))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_live_agent_is_told_with_its_project() {
+        let places = places_in(
+            r#"{"version":7,"workspaces":[{"id":"a","project":"Orbit","name":"fix-login","terminals":[3,9]},{"id":"b","project":"Atlas","name":"Atlas","terminals":[]}],
+                "temps":[{"id":"c","project":"notes","name":"notes","temp":true,"terminals":[12]}]}"#,
+        );
+        assert_eq!(places.len(), 3);
+        assert_eq!(places[&9], Place { project: "Orbit".into(), workspace: "fix-login".into() });
+        assert!(places_in("busy").is_empty() && places_in("{}").is_empty());
+        let live = |terminal: u32| Live { terminal, app: "codex".into(), status: "idle".into(), inferred: false, accepting: false, parent: 0, kind: String::new(), questions: 0 };
+        let told = json(&[], &[live(3), live(12), live(40)], &places);
+        assert!(told.contains(r#"{"terminal":3,"project":"Orbit","workspace":"fix-login","app":"codex""#), "{told}");
+        assert!(told.contains(r#"{"terminal":12,"project":"notes","workspace":"notes","#), "{told}");
+        assert!(told.contains(r#"{"terminal":40,"project":null,"workspace":null,"#), "{told}");
+    }
 }

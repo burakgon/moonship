@@ -217,6 +217,12 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Takes away what offers a command that no longer does what it said.
+    pub(super) fn withdraw(&mut self, command: isize) {
+        self.floating.toasts.retain(|shown| shown.action.is_none_or(|(_, offered)| offered != command));
+        self.floating.over_action = None;
+    }
+
     /// Says for a moment that something could not be done, and why.
     pub(super) fn toast_failed(&mut self, view: View, words: impl Into<String>) {
         self.toast(view, Some(Icon::Problem), words, None);

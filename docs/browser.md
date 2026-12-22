@@ -18,8 +18,10 @@ The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
   page it came from.
 - ⇧⌘B goes to the page you used last in this workspace, or opens one. From a
   page, ⇧⌘B goes back to the Terminal.
-- ⇧⌘T opens the page you closed last again. Moonship remembers the last ten
-  until it quits.
+- ⇧⌘T opens the page you closed last again, where it was: beside its Terminal
+  or as a tab between the same two. For a few seconds after you close one,
+  **Reopen** in the window's corner does the same. Moonship remembers the last
+  ten until it quits, and no private page.
 
 Chromium's own toolbar stays at the top of each page: back, forward, reload,
 the address and its menu.

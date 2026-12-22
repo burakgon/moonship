@@ -319,6 +319,12 @@ Run `moonship agents --json` before choosing an agent. Check programs for
 an available name and live for a Helper accepting your next message.
 Availability means the program can start. It can still need a login.
 
+Live names every agent on this computer, with the project it works in.
+One you did not start works for the user on something else, in another
+project or in yours. Never write to it, nor to a conversation another
+program lists, on a guess from its name: only where the user names it.
+If you fear a clash over the same files, tell the user.
+
     moonship ask --json codex "Which cases does the parser miss?"
     moonship ask @7 "Can you give a minimal example?"
     moonship assign @7 "Add the regression test in tests/parser.rs"
@@ -751,6 +757,8 @@ For parallel work, add --async and keep the receipt. Check `moonship inbox
 --wait 30 --json` for questions and results. Reply with `moonship reply
 RECEIPT TEXT` only within your authority. Collect with `moonship answer RECEIPT`.
 Keep tracking open work. Report questions only the user can answer.
+Agents you did not start may work in other projects. `moonship agents --json`
+tells each one's. Leave them alone unless the user names one.
 Use `moonship open -- <command>...` for a separate interactive program.
 
 For web links and local web apps, use `moonship browser open <url>`

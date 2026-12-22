@@ -11532,6 +11532,8 @@ fn told_where(place: &str, call: &str, names: &str) -> String {
          --wait 30 --json` for questions and results. Reply with `moonship reply\n\
          RECEIPT TEXT` only within your authority. Collect with `moonship answer RECEIPT`.\n\
          Keep tracking open work. Report questions only the user can answer.\n\
+         Agents you did not start may work in other projects. `moonship agents --json`\n\
+         tells each one's. Leave them alone unless the user names one.\n\
          Use `moonship open -- <command>...` for a separate interactive program.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
          to open Chromium inside Moonship. All agents can use all tabs. To work\n\
@@ -11694,6 +11696,28 @@ fn claude_code_of_another_account_is_set_up_as_the_usual_one_is_and_comes_back_i
     assert!(!skill.exists() && !hook.exists() && work.is_dir());
     assert_eq!(std::fs::read_to_string(&usual_hook).unwrap(), FRESH);
     assert!(usual_skill.exists());
+}
+
+/// `--help` after a command tells of it alone and does nothing else: as a
+/// program's name it opened a Terminal, and elsewhere it was no option.
+#[test]
+fn help_after_a_command_tells_of_that_command_and_runs_nothing() {
+    let ms = Moonship::with_agents();
+    let ask = ms.ok(&["ask", "--help"]);
+    assert!(ask.starts_with("usage:\n       moonship ask [options] ") && ask.contains("--timeout <seconds>"), "{ask}");
+    assert!(!ask.contains("moonship assign") && !ask.contains("moonship answer"), "{ask}");
+    let assign = ms.ok(&["assign", "-h"]);
+    assert!(assign.contains("moonship assign [options]") && assign.contains("--timeout <seconds>"), "{assign}");
+    let open = ms.ok(&["open", "--help"]);
+    assert!(open.contains("moonship open --tab -- <command>...") && !open.contains("moonship read"), "{open}");
+    assert_eq!(ms.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), 0);
+    assert_eq!(ms.ok(&["unpin", "--help"]).lines().count(), 2);
+    let versions = ms.ok(&["agents", "versions", "--help"]);
+    assert!(versions.contains("moonship agents versions") && !versions.contains("moonship agents update"), "{versions}");
+    // What a program or a person is told stays what it is.
+    let id = ms.open(&["cat"]);
+    ms.ok(&["write", &id, "--help"]);
+    ms.wait_for_screen(&id, |lines| lines.iter().any(|line| line.contains("--help")));
 }
 
 #[test]

@@ -43,6 +43,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 | Send pictures and files | **+**, or drop or paste them on the field |
 | Name a file or use a command | **@** or **/** |
 | Choose model, effort or mode | Under the field |
+| See all it did in a finished turn | Press **Worked for…**. What you said meanwhile and its answer to that stay in sight without it |
 | See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it |
 | Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |

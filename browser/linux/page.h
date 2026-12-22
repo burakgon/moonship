@@ -283,4 +283,5 @@ bool captureTest(const P &page, const std::string &action);
 bool flattenPNG(const std::string &png, std::string &out);
 // Addresses of pages closed lately, the last first to come back.
 void rememberTab(const P &page);
+std::string closedLast();
 std::string reopenAddress();

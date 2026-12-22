@@ -4,7 +4,7 @@
 //! Claude writes each block of its answer as a record of its own once the
 //! block is whole, a tool's result once it ran, and the end of a turn.
 use super::Event;
-use super::claude::{answered_card, describe, iso_ms, output_of, step_end};
+use super::claude::{answered_card, describe, filler, iso_ms, output_of, step_end};
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use std::collections::HashMap;
@@ -478,6 +478,9 @@ impl Transcript {
 
     fn assistant(&mut self, record: &J, when: f64) {
         let message = record.get("message").cloned().unwrap_or_default();
+        if filler(&message) {
+            return;
+        }
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
         let id = message.str("id").unwrap_or_default().to_owned();
         if let Some(model) = message.str("model").filter(|m| !m.starts_with('<')) {
@@ -854,6 +857,23 @@ mod tests {
         assert!(text[2].contains(r#""id":"toolu_1","kind":"step","verb":"run","title":"Ran","what":"sleep 8 && echo over","state":"done""#), "{}", text[2]);
         assert!(text[2].contains(r#""ms":8033"#) && text[2].contains(r#""out":"over""#) && text[2].contains(r#""exit":0"#), "{}", text[2]);
         assert!(text[3].contains(r#""kind":"text","text":"It printed over.","turn":"t-u1""#), "{}", text[3]);
+    }
+
+    /// As Claude Code 2.1.354 wrote it: neither the turn's last words nor
+    /// a turn of its own.
+    #[test]
+    fn what_claude_code_writes_where_no_answer_was_wanted_is_nobodys_words() {
+        let filler = |n: u32| format!(r#"{{"type":"assistant","uuid":"n{n}","timestamp":"2026-12-16T23:13:2{n}.000Z","message":{{"id":"n-{n}","model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","content":[{{"type":"text","text":"No response requested."}}]}},"isApiErrorMessage":false}}"#);
+        let (during, after) = (filler(3), filler(5));
+        let items = read(&[
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.853Z","message":{"role":"user","content":"Say it"}}"#,
+            &during,
+            r#"{"type":"assistant","uuid":"a2","timestamp":"2026-12-16T23:13:24.216Z","message":{"id":"m2","content":[{"type":"text","text":"No response requested."}],"stop_reason":"end_turn"}}"#,
+            &after,
+        ]);
+        let told: Vec<_> = items.iter().map(|i| (i.str("kind").unwrap_or_default(), i.str("id").unwrap_or_default())).collect();
+        // The same words said by the agent are its own.
+        assert_eq!(told, [("user", "u-u1"), ("turn", "t-u1"), ("text", "r-a2.0")], "{items:?}");
     }
 
     /// As Claude Code 2.1.350 wrote them, cut to what is read.

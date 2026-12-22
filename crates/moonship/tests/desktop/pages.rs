@@ -119,6 +119,63 @@ fn a_link_opens_beside_its_terminal_and_an_agents_page_beside_its_own_without_th
     assert_eq!(tabs(&mut app).0, ["1".to_owned(), "2".into(), key(&second)]);
 }
 
+/// A page closed by mistake is a press away, and comes back where it was:
+/// beside its Terminal, or as a tab between the same two. What the browser
+/// does not remember, and a page an agent closed, is not offered.
+#[test]
+fn a_page_closed_by_mistake_is_offered_again_and_comes_back_where_it_was() {
+    let host = Client::new();
+    let mut app = two(&host);
+    let offered = |app: &mut App| app.scene().lines().any(|line| line.starts_with("toast ") && line.ends_with(" Page closed | Reopen"));
+    // Presses the word at the notice's end.
+    let reopen = |app: &mut App| {
+        let scene = app.scene();
+        let line = scene.lines().find(|line| line.ends_with(" Page closed | Reopen")).unwrap();
+        let at: Vec<i32> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        app.ask(&format!("click {} {} 0", at[0] + at[2] - 30, at[1] + at[3] / 2));
+    };
+    let page = |app: &mut App, words: &str| app.ask(words).trim_start_matches("ok").trim().to_owned();
+    let agent = page(&mut app, "page agent 1 http://localhost:5173/flight");
+    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == agent && place == "beside 1 |"));
+    let (key, ..) = pages(&mut app).remove(0);
+    app.click(&format!("button {key}.close"));
+    until(|| pages(&mut app).is_empty() && offered(&mut app));
+    reopen(&mut app);
+    until(|| pages(&mut app).len() == 1);
+    let (key, number, place) = pages(&mut app).remove(0);
+    assert_eq!(place, "beside 1 |");
+    assert!(done(&mut app).contains("reopen 1"));
+    assert!(!offered(&mut app) && app.scene().contains(&format!("\nbrowser-focus {number}\n")), "{}", app.scene());
+
+    // A tab between two others comes back between them.
+    let docs = page(&mut app, "page agent 2 http://localhost:5173/docs");
+    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == docs && place == "beside 2 |"));
+    let more = page(&mut app, "page agent 2 http://localhost:5173/more");
+    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == more && place == "tab |"));
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 4);
+    let key_of = |app: &mut App, number: &str| pages(app).iter().find(|(_, n, _)| n == number).unwrap().0.clone();
+    let (more, blank) = (key_of(&mut app, &more), tabs(&mut app).1);
+    assert_eq!(tabs(&mut app).0, ["1", "2", &more, &blank]);
+    app.click(&format!("tab {more}"));
+    until(|| tabs(&mut app).1 == more);
+    app.ask("command 7");
+    until(|| offered(&mut app) && tabs(&mut app).0 == ["1", "2", &blank]);
+    // Closed in a row, only the last is offered, once.
+    app.ask("command 60");
+    until(|| tabs(&mut app).0.len() == 4);
+    let (order, front) = tabs(&mut app);
+    assert!(order[2] == front && order[3] == blank && !offered(&mut app), "{order:?} {front}");
+
+    // A blank page has nothing to come back to, and an agent closes its own.
+    app.click(&format!("tab {blank}"));
+    until(|| tabs(&mut app).1 == blank);
+    app.ask("command 7");
+    until(|| tabs(&mut app).0.len() == 3);
+    assert!(!offered(&mut app), "{}", app.scene());
+    let _ = key;
+}
+
 #[test]
 fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can() {
     let host = Client::new();

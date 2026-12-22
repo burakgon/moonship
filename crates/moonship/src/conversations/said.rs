@@ -97,6 +97,9 @@ fn claude_said(record: &J) -> Option<Said> {
         "assistant" => false,
         _ => return None,
     };
+    if !you && record.get("message").is_some_and(crate::chat::filler) {
+        return None;
+    }
     let text = match record.get("message")?.get("content")? {
         J::Str(text) => text.clone(),
         J::Arr(parts) => parts.iter().filter(|part| part.str("type") == Some("text")).filter_map(|part| part.str("text")).collect::<Vec<_>>().join("\n"),
@@ -434,6 +437,7 @@ mod tests {
         assert_eq!(said(claude_said, r#"{"type":"user","message":{"role":"user","content":"Find the bug"}}"#), one(true, "Find the bug"));
         assert_eq!(said(claude_said, r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Found it"},{"type":"tool_use","name":"Read"}]}}"#), one(false, "Found it"));
         assert_eq!(said(claude_said, r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#), None);
+        assert_eq!(said(claude_said, r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#), None);
         assert_eq!(said(claude_said, r#"{"type":"user","isMeta":true,"message":{"content":"Caveat"}}"#), None);
         assert_eq!(said(claude_said, r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"out"}]}}"#), None);
         assert_eq!(said(claude_said, r#"{"type":"user","message":{"content":"<command-name>/model</command-name>"}}"#), None);

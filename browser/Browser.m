@@ -595,7 +595,11 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
       closed = [NSMutableArray array];
     if (closed.count >= 10)
       [closed removeObjectAtIndex:0];
-    [closed addObject:@{@"address" : page.address, @"profile" : page.profile ?: @"default"}];
+    [closed addObject:@{
+      @"number" : @(page.number),
+      @"address" : page.address,
+      @"profile" : page.profile ?: @"default"
+    }];
   }
   [page.capture revoke];
   detach(page);
@@ -1894,6 +1898,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     profileNext = profileNamed(profile);
     if (!profileNext)
       return NULL;
+  }
+  // The page that would open again: the number it had.
+  if ([op isEqual:@"closed"]) {
+    actionResult = [closed.lastObject[@"number"] stringValue] ?: @"";
+    return actionResult.UTF8String;
   }
   if ([op isEqual:@"open"] || [op isEqual:@"new"] || [op isEqual:@"reopen"]) {
     unsigned opener = tokens.count > 1 ? [tokens[1] intValue] : 0;

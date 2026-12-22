@@ -749,16 +749,17 @@ impl<'a> Builder<'a> {
                 if !messages {
                     self.folded(turn, &steps, &Act::Turn(turn.id.clone()));
                 }
-                // Folded: what the person said into it, its last words, and
-                // what asks for a hand; where what worked is hidden, what
-                // went wrong stays in sight too.
+                // Folded: what the person said into it and the answer to
+                // that, its last words, and what asks for a hand; where what
+                // worked is hidden, what went wrong stays in sight too.
                 let wrong = self.opened.shows == Steps::HideWorked;
                 let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
+                let answers = answers(inside);
                 for (k, item) in inside.iter().enumerate() {
                     let shown = match item.kind.as_str() {
                         "user" => true,
                         "ask" => decided(item),
-                        "text" => Some(k) == last,
+                        "text" => Some(k) == last || answers.contains(&k),
                         "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut" | "again"),
                         "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
@@ -1474,6 +1475,20 @@ fn given(item: &Item, answer: &crate::chat::js::J, by: &str, room: f64) -> (Laid
     (laid, tops)
 }
 
+/// The agent's first words after each thing said into its turn: what was
+/// asked there is answered there, and not in the turn's last words.
+fn answers(inside: &[&Item]) -> Vec<usize> {
+    let (mut asked, mut found) = (false, Vec::new());
+    for (k, item) in inside.iter().enumerate().filter(|(_, item)| item.inside.is_none()) {
+        match item.kind.as_str() {
+            "user" => asked = true,
+            "text" if std::mem::take(&mut asked) => found.push(k),
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Questions the person answered: what they decided stays in sight.
 fn decided(item: &Item) -> bool {
     item.kind == "ask" && item.str("of") == "choose" && item.str("state") == "answered" && item.j.get("answer").is_some_and(|a| a.get("answers").is_some())
@@ -1655,6 +1670,24 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4", "foot"]);
+    }
+
+    #[test]
+    fn what_was_asked_during_a_turn_keeps_its_answer_once_the_turn_folds() {
+        let item = |id: &str, kind: &str, rest: &str| format!(r#"{{"id":"{id}","kind":"{kind}","turn":"t","at":3,{rest}}}"#);
+        let step = |id: &str| item(id, "step", r#""verb":"run","title":"Ran","what":"make","state":"done""#);
+        let said = |id: &str, text: &str| item(id, "text", &format!(r#""text":"{text}""#));
+        let asked = |id: &str, text: &str| item(id, "user", &format!(r#""text":"{text}","state":"sent""#));
+        let list = [
+            r#"{"id":"u","kind":"user","at":1,"text":"Go","state":"sent"}"#.to_owned(),
+            r#"{"id":"t","kind":"turn","at":2,"began":0,"ms":72000,"end":"done"}"#.to_owned(),
+            said("a", "I look."), step("s1"), asked("q1", "When?"), step("s2"), said("b", "Tomorrow."), said("c", "I go on."), step("s3"),
+            asked("q2", "Sure?"), asked("q3", "Really?"), said("d", "Yes."), step("s4"), said("e", "Done."),
+        ];
+        let c = conversation(&[&format!(r#"{{"n":1,"set":[{}]}}"#, list.join(","))]);
+        let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
+        let said: Vec<_> = built.rows.iter().filter(|row| ["b", "c", "d", "e", "a", "q1", "q2", "q3"].contains(&row.id.as_str()) && row.part == 0).map(|row| row.id.as_str()).collect();
+        assert_eq!(said, ["q1", "b", "q2", "q3", "d", "e"], "{:?}", kinds(&built));
     }
 
     #[test]
