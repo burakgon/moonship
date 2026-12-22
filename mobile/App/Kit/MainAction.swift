@@ -30,7 +30,8 @@ struct MainAction: View {
         Button(action: action) {
             HStack(spacing: Measure.gap) {
                 if busy {
-                    ProgressView().controlSize(.small).tint(.white)
+                    // On the gray of a button that is off, not on its blue.
+                    ProgressView().controlSize(.small).tint(Ink.secondary)
                 } else if let symbol {
                     Image(systemName: symbol).accessibilityHidden(true)
                 }
