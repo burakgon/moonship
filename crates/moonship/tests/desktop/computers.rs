@@ -508,6 +508,40 @@ fn an_action_not_added_yet_stays_with_its_computer_and_one_that_hangs_holds_up_n
     drop(held);
 }
 
+/// What `folder`'s action Serve runs: it says its address once `go` is
+/// there.
+fn serves(folder: &std::path::Path) {
+    std::fs::write(folder.join("serve.sh"), "until [ -e go ]; do sleep 0.1; done\necho http://localhost:4321/\nsleep 600\n").unwrap();
+}
+
+/// Waits until the window looks for the address of this computer's action,
+/// or has it: what its line of the scene ends with.
+fn address(app: &mut App, says: &str) {
+    until(|| app.scene().lines().any(|line| line.starts_with("actions.address local.") && line.ends_with(says)));
+}
+
+/// The address an action opens is the one its server says, never one named
+/// in its command, which its Terminal shows first.
+#[test]
+fn an_action_opens_the_address_its_server_says_and_not_one_in_its_command() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Orbit shell");
+    let folder = host.0.join("Orbit");
+    serves(&folder);
+    host.ok(&["projects", "actions", folder.to_str().unwrap(), "add", "Serve", "API=http://localhost:9000/ sh serve.sh", "--opens"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().lines().any(|line| line.starts_with("button actions.run ") && line.ends_with(" Serve idle")));
+    app.ask("command 210");
+    address(&mut app, " looked for");
+    // Its Terminal is read twice and more meanwhile, with the command in it.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert_eq!(app.ask("links").trim(), "ok");
+    std::fs::write(folder.join("go"), "").unwrap();
+    address(&mut app, " http://localhost:4321/");
+    until(|| app.ask("links").trim() == "ok http://localhost:4321/");
+}
+
 /// A server started by an action says its address once another computer is
 /// in front: nothing is opened or looked for there, and the action's own
 /// menu has the address.
@@ -517,8 +551,8 @@ fn an_address_said_once_another_computer_is_in_front_is_opened_on_neither_and_ke
     terminal_in(&pair.here, "Orbit", "Orbit shell");
     terminal_in(&pair.there, "Atlas", "Atlas shell");
     let folder = pair.here.0.join("Orbit");
-    let serve = "until [ -e go ]; do sleep 0.1; done; echo http://localhost:4321/; sleep 600";
-    pair.here.ok(&["projects", "actions", folder.to_str().unwrap(), "add", "Serve", serve, "--opens"]);
+    serves(&folder);
+    pair.here.ok(&["projects", "actions", folder.to_str().unwrap(), "add", "Serve", "sh serve.sh", "--opens"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("studio.Atlas").is_some());
@@ -526,12 +560,13 @@ fn an_address_said_once_another_computer_is_in_front_is_opened_on_neither_and_ke
     button(&mut app, " Serve idle");
     app.ask("command 210");
     button(&mut app, " Serve running");
-    // Its Terminal is looked at for the address from here on.
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    address(&mut app, " looked for");
     choose_computer(&mut app, "studio");
     see(&mut app, "active-computer studio ");
     std::fs::write(folder.join("go"), "").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(2500));
+    address(&mut app, " http://localhost:4321/");
+    // Time for studio to be asked about the port, which it is not.
+    std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(!app.scene().contains("port 4321"), "{}", app.scene());
     assert_eq!(app.ask("links").trim(), "ok");
     choose_computer(&mut app, THIS);

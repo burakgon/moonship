@@ -3586,6 +3586,7 @@ impl Viewer {
         self.describe_opening(&mut rows);
         self.describe_sent_notes(&mut rows);
         self.describe_link(&mut rows);
+        self.describe_addresses(&mut rows);
         self.describe_drops(&mut rows);
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);

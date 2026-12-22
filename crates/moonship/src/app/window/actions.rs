@@ -537,7 +537,7 @@ impl Viewer {
                 self.desk.wanted.push((of, workspace, id, since));
                 continue;
             }
-            let Some((ws, _)) = self.found_action(&workspace, &id) else { continue };
+            let Some((ws, action)) = self.found_action(&workspace, &id) else { continue };
             let state = self.bar.as_ref().map_or(State::Idle, |bar| bar.action_state(&ws, &id));
             let State::Running(terminal) = state else {
                 self.desk.wanted.push((of, workspace, id, since));
@@ -558,7 +558,8 @@ impl Viewer {
                     // Now and then the history too: a server that printed
                     // much may have scrolled its address off.
                     let Some(rows) = read_rows(&route, terminal, look % 6 == 5) else { return };
-                    if let Some(url) = crate::projects::actions::address(&rows.join("\n")) {
+                    let shown = rows.join("\n");
+                    if let Some(url) = crate::projects::actions::address(crate::projects::actions::after_command(&shown, &action.command)) {
                         if tx.send(Done::Address { of, terminal, url }).is_ok() {
                             waker.wake();
                         }
@@ -570,6 +571,17 @@ impl Viewer {
             if spawned.is_ok() {
                 self.desk.jobs.push(rx);
             }
+        }
+    }
+
+    /// The Terminals whose address is looked for, of every computer, and
+    /// what those that said theirs said, for the window's seam.
+    pub(super) fn describe_addresses(&self, rows: &mut String) {
+        let mut watched: Vec<_> = self.desk.watched.iter().collect();
+        watched.sort();
+        for of in watched {
+            let said = self.desk.addresses.get(of).map_or("looked for", String::as_str);
+            rows.push_str(&format!("actions.address {}.{} 0 0 0 0 {said}\n", of.0, of.1));
         }
     }
 

@@ -1572,6 +1572,19 @@ fn conductor(text: &str, toml: bool) -> Vec<Action> {
     out
 }
 
+/// What a Terminal shows after `command`, which [`act`] writes there before
+/// it runs it: an address named in the command is not what its server says.
+/// All of it where it does not begin with that, or no longer does.
+pub fn after_command<'a>(shown: &'a str, command: &str) -> &'a str {
+    let mut rest = shown;
+    // Without its blanks: a narrow Terminal breaks it anywhere.
+    for c in std::iter::once('$').chain(command.chars().filter(|c| !c.is_whitespace())) {
+        let Some(after) = rest.trim_start().strip_prefix(c) else { return shown };
+        rest = after;
+    }
+    rest
+}
+
 /// The first address on this computer a program printed: what a dev
 /// server says once it listens, such as `http://localhost:5173/`.
 pub fn address(text: &str) -> Option<String> {
@@ -1707,6 +1720,14 @@ mod tests {
         assert_eq!(address("see https://example.com:443/docs and http://127.0.0.1:8000/").as_deref(), Some("http://127.0.0.1:8000/"));
         assert_eq!(address("http://"), None);
         assert_eq!(address("no address"), None);
+        // Of an action's Terminal, not one its command names: shown whole,
+        // broken by a narrow Terminal, or scrolled away.
+        let command = "API=http://localhost:9000/ pnpm dev\npnpm wait http://localhost:9001/";
+        let said = |shown: &str| address(after_command(shown, command));
+        assert_eq!(said("$ API=http://localhost:9000/ pnpm dev\n  pnpm wait http://localhost:9001/\n\n"), None);
+        assert_eq!(said("$ API=http://localh\nost:9000/ pnpm dev\n  pnpm wait http://loc\nalhost:9001/\n  ➜  Local:   http://localhost:5173/\n").as_deref(), Some("http://localhost:5173/"));
+        assert_eq!(said("  ➜  Local:   http://localhost:5173/\n").as_deref(), Some("http://localhost:5173/"));
+        assert_eq!(after_command("$ pnpm d", "pnpm dev"), "$ pnpm d");
     }
 
     #[test]
