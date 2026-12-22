@@ -424,7 +424,9 @@ private struct MoreRoutePage: View {
 }
 
 /// A page about one computer. It leaves with its computer, also where that
-/// was removed in another window; it keeps its words as it goes.
+/// was removed in another window; it keeps its words as it goes. In the place
+/// of another computer's page it begins anew: a stack would hand on what that
+/// one had read and written.
 struct OfComputer<Page: View>: View {
     let id: UUID
     @ViewBuilder let page: (Computer) -> Page
@@ -436,7 +438,7 @@ struct OfComputer<Page: View>: View {
         let host = fleet.computers.first { $0.id == id }
         Group {
             if let shown = host ?? last {
-                page(shown)
+                page(shown).id(ObjectIdentifier(shown))
             } else {
                 ContentUnavailableView("This computer was removed", systemImage: MoreRow.computers.symbol)
             }

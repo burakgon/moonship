@@ -571,6 +571,45 @@ final class WindowTests: XCTestCase {
         }
     }
 
+    /// Another computer's page asked for while one is open: nothing of that
+    /// one is left on it, nor kept for it.
+    func testAComputersPageIsOfTheOneAskedForLast() async throws {
+        let scene = try await windowScene()
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.locked = false
+        fleet.started = true
+        let hosts = ["studio", "luna"].map { name in
+            fleet.add(Profile(name: name, endpoint: .init(host: name + ".invalid", user: "test")))
+        }
+        let pages = MorePages()
+        pages.path = [.computer(hosts[0].id)]
+        let stack = MoreStack(pages: pages) { Text(verbatim: "Computers") }
+        window.rootViewController = UIHostingController(
+            rootView: stack.environment(fleet).environment(Preferences.shared).environment(\.theme, .dark))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            fleet.shutdown()
+        }
+        func measured(_ counts: [Int]) async throws {
+            for _ in 0..<80 where hosts.map(\.measuring) != counts { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(hosts.map(\.measuring), counts)
+        }
+        try await measured([1, 0])
+        pages.path = [.computer(hosts[1].id)]
+        try await measured([0, 1])
+        // A page over it says how it is connected, too; then neither is open.
+        pages.open(.direct(hosts[1].id))
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertGreaterThan(hosts[1].measuring, 0)
+        pages.path = []
+        try await measured([0, 0])
+    }
+
     func testChangingWindowKeepsTheSelectionAndBothDrafts() async throws {
         let scene = try await windowScene()
         let fleet = Fleet()
